@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use rusqlite::{params, params_from_iter, OptionalExtension};
 
@@ -21,7 +21,8 @@ const MAX_ENTITIES_PER_RECALL: usize = 64;
 const MAX_CASE_IDS_PER_RECALL: usize = 128;
 const MAX_TAGS_PER_RECALL: usize = 64;
 const MAX_EXTERNAL_SEEDS_PER_RECALL: usize = 256;
-const MAX_LIKE_SCANS_PER_RECALL: usize = 12;
+const MAX_LIKE_SCANS_PER_RECALL: usize = 16;
+const MAX_NODE_ID_LIKE_SCANS_PER_RECALL: usize = 16;
 const PER_CHANNEL_CANDIDATE_LIMIT: usize = 64;
 const RRF_K: f64 = 60.0;
 const VAULT_HINTS_MAX_CASES: usize = 30;
@@ -65,6 +66,12 @@ struct FusedSeedEntry {
     rrf_score: f64,
     channels_hit: usize,
     max_hops: usize,
+}
+
+struct LexicalScanBudgets {
+    content_like_remaining: usize,
+    node_id_like_remaining: usize,
+    seen_node_id_terms: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -657,7 +664,11 @@ impl GraphDb {
         // 2. Lexical search (`nodes_fts_words` Porter + `nodes_fts` Trigram + batched CJK n-gram / bounded short-term fallback)
         let mut fused_seeds: HashMap<String, FusedSeedEntry> = HashMap::new();
         let mut principle_seed_ids: BTreeSet<String> = BTreeSet::new();
-        let mut like_budget = MAX_LIKE_SCANS_PER_RECALL;
+        let mut scan_budgets = LexicalScanBudgets {
+            content_like_remaining: MAX_LIKE_SCANS_PER_RECALL,
+            node_id_like_remaining: MAX_NODE_ID_LIKE_SCANS_PER_RECALL,
+            seen_node_id_terms: HashSet::new(),
+        };
 
         for ent_id in &entity_seed_ids {
             let entry = fused_seeds.entry(ent_id.clone()).or_default();
@@ -671,7 +682,7 @@ impl GraphDb {
                 branch_id,
                 phrase,
                 hop_depth,
-                &mut like_budget,
+                &mut scan_budgets,
                 &mut classify_seed,
                 &mut fused_seeds,
                 &mut principle_seed_ids,
@@ -1373,7 +1384,7 @@ impl GraphDb {
         branch_id: &str,
         phrase: &str,
         hop_depth: usize,
-        like_budget: &mut usize,
+        budgets: &mut LexicalScanBudgets,
         classify_seed: &mut F,
         fused: &mut HashMap<String, FusedSeedEntry>,
         principle_seeds: &mut BTreeSet<String>,
@@ -1557,7 +1568,7 @@ impl GraphDb {
                         }
                     }
 
-                    if run_hits == 0 && run_len >= 2 && *like_budget > 0 {
+                    if run_hits == 0 && run_len >= 2 && budgets.content_like_remaining > 0 {
                         let bigrams = if run_len == 2 {
                             vec![run.clone()]
                         } else {
@@ -1569,7 +1580,7 @@ impl GraphDb {
                             }
                         };
                         if !bigrams.is_empty() {
-                            *like_budget -= 1;
+                            budgets.content_like_remaining -= 1;
                             ran_cjk_like = true;
                             let hits = self.query_like_ranked_multi(
                                 branch_id,
@@ -1595,12 +1606,16 @@ impl GraphDb {
             //   preventing contractions/slashes ("what's", "I/O", "A/B") from firing vault-wide `LIKE '%s%'` scans.
             // - 2-char pure ASCII alphanumeric (e.g. "id", "ai", "db"): already matched at word boundaries by Channel A
             //   (`nodes_fts_words`); only run substring `LIKE` when non-alphanumeric (e.g. "5%", "c#") or standalone with 0 Channel-A hits.
-            // - >= 3-char non-CJK that missed `nodes_fts`: only check partial `nodes.id` (cheap PK scan), never full content LIKE.
-            if term_hits == 0 && !has_cjk && *like_budget > 0 {
+            // - >= 3-char non-CJK that missed `nodes_fts`: only check partial `nodes.id` under its own separate budget
+            //   (`node_id_like_remaining`) so missed English prose words never starve CJK/short-term `queries`.
+            if term_hits == 0 && !has_cjk {
                 let is_pure_alnum = term.chars().all(|c| c.is_ascii_alphanumeric());
                 if char_len == 1 {
-                    if is_single_term_phrase && !is_en_stopword(term) {
-                        *like_budget -= 1;
+                    if is_single_term_phrase
+                        && !is_en_stopword(term)
+                        && budgets.content_like_remaining > 0
+                    {
+                        budgets.content_like_remaining -= 1;
                         let hits = self.query_like_ranked_multi(
                             branch_id,
                             &[term.to_string()],
@@ -1613,8 +1628,10 @@ impl GraphDb {
                         }
                     }
                 } else if char_len == 2 {
-                    if !is_pure_alnum || (is_single_term_phrase && !channel_a_hit_any) {
-                        *like_budget -= 1;
+                    if (!is_pure_alnum || (is_single_term_phrase && !channel_a_hit_any))
+                        && budgets.content_like_remaining > 0
+                    {
+                        budgets.content_like_remaining -= 1;
                         let hits = self.query_like_ranked_multi(
                             branch_id,
                             &[term.to_string()],
@@ -1626,8 +1643,11 @@ impl GraphDb {
                             record_ranked_list(fused, &hits, 0.9, hop_depth);
                         }
                     }
-                } else if char_len >= 3 {
-                    *like_budget -= 1;
+                } else if char_len >= 3
+                    && budgets.node_id_like_remaining > 0
+                    && budgets.seen_node_id_terms.insert(term.to_ascii_lowercase())
+                {
+                    budgets.node_id_like_remaining -= 1;
                     let hits = self.query_node_id_like(
                         branch_id,
                         term,
@@ -1642,9 +1662,9 @@ impl GraphDb {
             } else if term_hits == 0
                 && has_cjk
                 && (char_len == 1 || (char_len == 2 && !ran_cjk_like))
-                && *like_budget > 0
+                && budgets.content_like_remaining > 0
             {
-                *like_budget -= 1;
+                budgets.content_like_remaining -= 1;
                 let hits = self.query_like_ranked_multi(
                     branch_id,
                     &[term.to_string()],

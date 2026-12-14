@@ -1802,4 +1802,26 @@ status: active
         vec!["past-a"],
         "must not leak #past-via-future (future seed) or #past-via-prin (disabled principle bridge)"
     );
+
+    // 4. Long missed English `query` (12+ non-stopword terms) must NOT starve subsequent CJK/mixed `queries`
+    let bilingual_no_starve = vault
+        .recall(&RecallRequest {
+            query: Some(
+                "production database connection pool exhaust worker threads during regional failover deployment rollout"
+                    .to_string(),
+            ),
+            queries: vec!["B站".to_string(), "3月".to_string(), "融资".to_string()],
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let bi_ids: Vec<&str> = bilingual_no_starve
+        .nodes
+        .iter()
+        .map(|n| n.id.as_str())
+        .collect();
+    assert!(
+        bi_ids.contains(&"f-bili") && bi_ids.contains(&"f-stock"),
+        "missed English words must not starve CJK/mixed queries via node_id LIKE budget: {bi_ids:?}"
+    );
 }

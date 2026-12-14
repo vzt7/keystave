@@ -128,8 +128,7 @@ impl GraphDb {
                   AND NOT (
                       (n_next.invalidated_at IS NULL OR n_next.invalidated_at = '' OR n_next.invalidated_at > ?3)
                       AND n_next.revalidated_at IS NOT NULL
-                      AND n_next.revalidated_at != ''
-                      AND n_next.revalidated_at <= ?3
+                      AND (n_next.revalidated_at = '' OR n_next.revalidated_at <= ?3)
                   )
             )
             SELECT node_id FROM downstream_chain WHERE node_id != ?1 ORDER BY node_id

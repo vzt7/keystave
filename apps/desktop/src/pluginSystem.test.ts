@@ -4927,18 +4927,19 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
   });
   assert.deepStrictEqual(mismatched, []);
 
-  // Dedup `maxHops` merge must not let a `maxHops: 0` chunk downgrade an omitted chunk (effective default 1)
+  // Dedup `maxHops` merge must not let a `maxHops: 0` chunk downgrade an omitted chunk (effective default 1),
+  // unsafe huge integers (e.g. `1e20`) must be dropped, and huge safe integers clamped to `6`.
   const snap2 = createMockSnapshot();
   const env2 = createMockEnvironment(snap2);
   const host2 = new KeystavePluginHost(env2);
-  let switchMidFlight = false;
+  let midFlightNextProject: string | null = null;
   await host2.registerPlugin(
     defineKeystavePlugin({
       manifest: {
         id: "ext.merge-and-switch-mock",
         name: "Merge & Switch Mock",
         version: "1.0.0",
-        description: "Tests maxHops dedup symmetry and post-await project-switch TOCTOU",
+        description: "Tests maxHops dedup symmetry, clamping, and post-await project-switch TOCTOU",
         slots: ["recall.seedProvider"],
       },
       activate(ctx) {
@@ -4946,8 +4947,8 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
           id: "merge-vector",
           label: "Merge Vector",
           findSeeds: async () => {
-            if (switchMidFlight) {
-              snap2.active_project_id = "proj-switched-midflight";
+            if (midFlightNextProject !== null) {
+              snap2.active_project_id = midFlightNextProject;
             }
             return [
               { nodeId: "n-omitted-first", score: 0.9 },
@@ -4956,6 +4957,8 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
               { nodeId: "#n-zero-first", score: 0.8 },
               { nodeId: "n-both-zero", score: 0.7, maxHops: 0 },
               { nodeId: "#n-both-zero", score: 0.6, maxHops: 0 },
+              { nodeId: "n-clamped", score: 0.55, maxHops: 99 },
+              { nodeId: "n-unsafe-int", score: 0.5, maxHops: 1e20 },
             ];
           },
         });
@@ -4968,16 +4971,23 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
     { node_id: "n-omitted-first", score: 0.9, provider: "merge-vector", max_hops: 1 },
     { node_id: "n-zero-first", score: 0.8, provider: "merge-vector", max_hops: 1 },
     { node_id: "n-both-zero", score: 0.7, provider: "merge-vector", max_hops: 0 },
+    { node_id: "n-clamped", score: 0.55, provider: "merge-vector", max_hops: 6 },
+    { node_id: "n-unsafe-int", score: 0.5, provider: "merge-vector" },
   ]);
 
-  // Mid-flight project switch during async findSeeds drops stale seeds even for `projectId: "default"`
-  switchMidFlight = true;
+  // Mid-flight project switch or project close during async findSeeds drops stale seeds even for `projectId: "default"`
+  midFlightNextProject = "proj-switched-midflight";
   const switchedExplicit = await host2.collectRecallSeeds({ ...queryCtx, projectId: "proj-mock" });
   assert.deepStrictEqual(switchedExplicit, []);
 
   snap2.active_project_id = "proj-mock";
   const switchedDefault = await host2.collectRecallSeeds({ ...queryCtx, projectId: "default" });
   assert.deepStrictEqual(switchedDefault, []);
+
+  snap2.active_project_id = "proj-mock";
+  midFlightNextProject = "";
+  const closedMidFlight = await host2.collectRecallSeeds({ ...queryCtx, projectId: "default" });
+  assert.deepStrictEqual(closedMidFlight, []);
 });
 
 

@@ -1532,8 +1532,10 @@ export class KeystavePluginHost {
                 continue;
               }
               const maxHops =
-                typeof item.maxHops === "number" && Number.isInteger(item.maxHops) && item.maxHops >= 0
-                  ? item.maxHops
+                typeof item.maxHops === "number" &&
+                Number.isSafeInteger(item.maxHops) &&
+                item.maxHops >= 0
+                  ? Math.min(item.maxHops, 6)
                   : undefined;
               const prev = byNode.get(cleanId);
               if (!prev) {
@@ -1564,7 +1566,7 @@ export class KeystavePluginHost {
 
     const latestProjectId = this.env.getSnapshot()?.active_project_id;
     if (
-      (initialProjectId && latestProjectId && latestProjectId !== initialProjectId) ||
+      (initialProjectId && latestProjectId !== initialProjectId) ||
       (latestProjectId &&
         ctx.projectId &&
         ctx.projectId !== "default" &&

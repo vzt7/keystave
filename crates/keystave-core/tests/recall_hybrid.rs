@@ -1484,8 +1484,22 @@ fn bitemporal_as_of_time_respects_revalidation_firewall_future_intermediates_and
     };
 
     // 1. At 2026-06-22 (after #A falsified @06-20, before #M recorded @06-25 and #B revalidated @06-27):
-    //    #A = falsified, #B & #C = stale, #D = active (because bridge #M does not exist yet!), #M absent.
-    let at_0622 = vault
+    //    Structural recall sees #A = falsified, #B & #C = stale, #D = active (bridge #M does not exist yet!), #M absent.
+    let at_0622_case = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-reval".to_string()],
+            as_of_time: Some("2026-06-22".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(status_of(&at_0622_case, "A"), "falsified");
+    assert_eq!(status_of(&at_0622_case, "B"), "stale");
+    assert_eq!(status_of(&at_0622_case, "C"), "stale");
+    assert_eq!(status_of(&at_0622_case, "D"), "active");
+    assert!(!at_0622_case.nodes.iter().any(|n| n.id == "M"));
+
+    // Entity recall at 2026-06-22: trajectory shows #B = stale, and BFS must NOT leak #D across future #M.
+    let at_0622_ent = vault
         .recall(&RecallRequest {
             case_ids: vec!["case-reval".to_string()],
             entities: vec!["EntityX".to_string()],
@@ -1493,12 +1507,8 @@ fn bitemporal_as_of_time_respects_revalidation_firewall_future_intermediates_and
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(status_of(&at_0622, "A"), "falsified");
-    assert_eq!(status_of(&at_0622, "B"), "stale");
-    assert_eq!(status_of(&at_0622, "C"), "stale");
-    assert_eq!(status_of(&at_0622, "D"), "active");
-    assert!(!at_0622.nodes.iter().any(|n| n.id == "M"));
-    let traj_0622_b = at_0622
+    assert!(!at_0622_ent.nodes.iter().any(|n| n.id == "D"));
+    let traj_0622_b = at_0622_ent
         .entity_trajectories
         .get("EntityX")
         .unwrap()
@@ -1566,4 +1576,230 @@ fn bitemporal_as_of_time_respects_revalidation_firewall_future_intermediates_and
         .vault_hints
         .expect("vault_hints at 2026-07-01");
     assert_eq!(hints_0701.total_active_nodes, 2);
+
+    // 4. Step 5 BFS MUST NOT traverse through future invisible bridge #M at 2026-06-22!
+    let bfs_0622 = vault
+        .recall(&RecallRequest {
+            query: Some("Root assumption".to_string()),
+            as_of_time: Some("2026-06-22".to_string()),
+            hop_depth: 2,
+            ..Default::default()
+        })
+        .unwrap();
+    let bfs_ids: Vec<&str> = bfs_0622.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert!(
+        !bfs_ids.contains(&"D"),
+        "BFS at 2026-06-22 must not leak #D across future bridge #M: {bfs_ids:?}"
+    );
+    assert!(bfs_ids.contains(&"A"));
+    assert!(bfs_ids.contains(&"B"));
+    assert!(bfs_ids.contains(&"C"));
+}
+
+#[test]
+fn two_char_mixed_ascii_cjk_dateless_revalidated_and_step4_5_isolation() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    // 1. 2-char mixed ASCII+CJK queries ("B站", "A股", "C端", "3月", "W总") must never hit a dead zone
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-mixed-2ch".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("渠道复盘".to_string()),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-bili".to_string(),
+                        kind: "fact".to_string(),
+                        event_time: Some("2026-03-01".to_string()),
+                        recorded_at: Some("2026-03-01".to_string()),
+                        content: "3月在B站投放了C端拉新广告".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "f-stock".to_string(),
+                        kind: "fact".to_string(),
+                        event_time: Some("2026-03-02".to_string()),
+                        recorded_at: Some("2026-03-02".to_string()),
+                        entities: vec!["W总".to_string()],
+                        content: "A股波动影响融资节奏".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    for (q, expected_id) in [
+        ("B站", "f-bili"),
+        ("C端", "f-bili"),
+        ("3月", "f-bili"),
+        ("A股", "f-stock"),
+        ("W总", "f-stock"),
+    ] {
+        let res = vault
+            .recall(&RecallRequest {
+                query: Some(q.to_string()),
+                hop_depth: 0,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            res.nodes.iter().any(|n| n.id == expected_id),
+            "2-char mixed query `{q}` must recall #{expected_id}, got {:?}",
+            res.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()
+        );
+    }
+
+    // 2. Dateless `(revalidated)` firewall must hold consistently under `as_of_time`
+    let dateless_case_path = tmp.path().join(".keystave/cases/case-dateless-reval.md");
+    fs::write(
+        &dateless_case_path,
+        r#"---
+case_id: case-dateless-reval
+title: Dateless Revalidated Firewall
+status: active
+---
+
+## Timeline
+- [fact] #dr-a @2026-06-01 (falsified @2026-06-20) Root DR-A
+- [decision] #dr-b @2026-06-05 (revalidated) Decision DR-B
+  <- causes: #dr-a
+- [outcome] #dr-c @2026-06-06 Outcome DR-C
+  <- causes: #dr-b
+"#,
+    )
+    .unwrap();
+    vault.rebuild().unwrap();
+
+    let dr_live = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-dateless-reval".to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+    let dr_as_of = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-dateless-reval".to_string()],
+            as_of_time: Some("2026-07-01".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    for (label, res) in [("live", &dr_live), ("as_of", &dr_as_of)] {
+        assert_eq!(
+            res.nodes.iter().find(|n| n.id == "dr-a").unwrap().status,
+            "falsified",
+            "{label}: dr-a"
+        );
+        assert_eq!(
+            res.nodes.iter().find(|n| n.id == "dr-b").unwrap().status,
+            "active",
+            "{label}: dateless (revalidated) dr-b must stay active"
+        );
+        assert_eq!(
+            res.nodes.iter().find(|n| n.id == "dr-c").unwrap().status,
+            "active",
+            "{label}: downstream dr-c behind dateless (revalidated) firewall must stay active"
+        );
+    }
+
+    // 3. Step 4 structural seeding must NOT seed future nodes to hop into other cases, and
+    //    Step 5 BFS with `include_principles: false` must NOT bridge across shared Tier-3 principles.
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-future-seed".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "fut-m".to_string(),
+                        kind: "note".to_string(),
+                        event_time: Some("2026-06-25".to_string()),
+                        recorded_at: Some("2026-06-25".to_string()),
+                        content: "Future node in case-future-seed".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "past-a".to_string(),
+                        kind: "fact".to_string(),
+                        event_time: Some("2026-06-01".to_string()),
+                        recorded_at: Some("2026-06-01".to_string()),
+                        content: "Past node in case-future-seed".to_string(),
+                        links: vec!["#prin-shared-bridge".to_string()],
+                        ..Default::default()
+                    },
+                ],
+                principles: vec![keystave_core::UpsertPrincipleInput {
+                    id: "prin-shared-bridge".to_string(),
+                    kind: "principle".to_string(),
+                    title: "Shared Retry Guardrail".to_string(),
+                    content: "Always bound retry attempts.".to_string(),
+                    tags: vec!["retry".to_string()],
+                    derived_from: vec![],
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-neighbor-leak".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "past-via-future".to_string(),
+                        kind: "outcome".to_string(),
+                        event_time: Some("2026-06-06".to_string()),
+                        recorded_at: Some("2026-06-06".to_string()),
+                        content: "Past node attached to future fut-m".to_string(),
+                        causes: vec!["#fut-m".to_string()],
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "past-via-prin".to_string(),
+                        kind: "decision".to_string(),
+                        event_time: Some("2026-06-02".to_string()),
+                        recorded_at: Some("2026-06-02".to_string()),
+                        content: "Unrelated case linked to shared principle".to_string(),
+                        links: vec!["#prin-shared-bridge".to_string()],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    let struct_isolated = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-future-seed".to_string()],
+            as_of_time: Some("2026-06-22".to_string()),
+            include_principles: false,
+            hop_depth: 2,
+            ..Default::default()
+        })
+        .unwrap();
+    let iso_ids: Vec<&str> = struct_isolated
+        .nodes
+        .iter()
+        .map(|n| n.id.as_str())
+        .collect();
+    assert_eq!(
+        iso_ids,
+        vec!["past-a"],
+        "must not leak #past-via-future (future seed) or #past-via-prin (disabled principle bridge)"
+    );
 }

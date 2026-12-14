@@ -376,7 +376,7 @@ fn contains_ascii_word_ci(haystack_lower: &str, needle_lower: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = pos + 1;
+        start = pos + needle_lower.chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -840,8 +840,8 @@ impl GraphDb {
                 }
             }
             if allow_principle_seeds {
-                for pid in principle_seed_ids {
-                    active_seeds.push((pid, hop_depth, 0.0));
+                for pid in &principle_seed_ids {
+                    active_seeds.push((pid.clone(), hop_depth, 0.0));
                 }
             }
         } else {
@@ -855,21 +855,39 @@ impl GraphDb {
                         }
                     }
                     let mut stmt = self.conn.prepare_cached(
-                        "SELECT id FROM nodes WHERE branch_id = ?1 AND case_id = ?2",
+                        "SELECT id, event_time, recorded_at FROM nodes WHERE branch_id = ?1 AND tier = 'case' AND case_id = ?2",
                     )?;
-                    let ids = stmt.query_map(params![branch_id, cid], |r| r.get::<_, String>(0))?;
-                    for id in ids {
-                        structural_ids.insert(id?);
+                    let rows = stmt.query_map(params![branch_id, cid], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })?;
+                    for row in rows {
+                        let (id, et, rec) = row?;
+                        if is_visible_at_time(as_of_time, et.as_deref(), &rec) {
+                            structural_ids.insert(id);
+                        }
                     }
                 }
             } else if let Some(ref allowed) = tag_allowed_case_ids {
                 for cid in allowed {
                     let mut stmt = self.conn.prepare_cached(
-                        "SELECT id FROM nodes WHERE branch_id = ?1 AND case_id = ?2",
+                        "SELECT id, event_time, recorded_at FROM nodes WHERE branch_id = ?1 AND tier = 'case' AND case_id = ?2",
                     )?;
-                    let ids = stmt.query_map(params![branch_id, cid], |r| r.get::<_, String>(0))?;
-                    for id in ids {
-                        structural_ids.insert(id?);
+                    let rows = stmt.query_map(params![branch_id, cid], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })?;
+                    for row in rows {
+                        let (id, et, rec) = row?;
+                        if is_visible_at_time(as_of_time, et.as_deref(), &rec) {
+                            structural_ids.insert(id);
+                        }
                     }
                 }
             }
@@ -881,12 +899,20 @@ impl GraphDb {
             {
                 for cls in &req.classes {
                     let mut stmt = self.conn.prepare_cached(
-                        "SELECT id FROM nodes WHERE branch_id = ?1 AND tier = 'case' AND class = ?2",
+                        "SELECT id, event_time, recorded_at FROM nodes WHERE branch_id = ?1 AND tier = 'case' AND class = ?2",
                     )?;
-                    let ids = stmt
-                        .query_map(params![branch_id, cls.as_str()], |r| r.get::<_, String>(0))?;
-                    for id in ids {
-                        structural_ids.insert(id?);
+                    let rows = stmt.query_map(params![branch_id, cls.as_str()], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })?;
+                    for row in rows {
+                        let (id, et, rec) = row?;
+                        if is_visible_at_time(as_of_time, et.as_deref(), &rec) {
+                            structural_ids.insert(id);
+                        }
                     }
                 }
             }
@@ -896,12 +922,21 @@ impl GraphDb {
                 && tag_filter.is_empty()
                 && req.classes.is_empty()
             {
-                let mut stmt = self
-                    .conn
-                    .prepare_cached("SELECT id FROM nodes WHERE branch_id = ?1")?;
-                let ids = stmt.query_map(params![branch_id], |r| r.get::<_, String>(0))?;
-                for id in ids {
-                    structural_ids.insert(id?);
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT id, event_time, recorded_at FROM nodes WHERE branch_id = ?1 AND tier = 'case'",
+                )?;
+                let rows = stmt.query_map(params![branch_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (id, et, rec) = row?;
+                    if is_visible_at_time(as_of_time, et.as_deref(), &rec) {
+                        structural_ids.insert(id);
+                    }
                 }
             }
 
@@ -931,9 +966,13 @@ impl GraphDb {
 
         let mut hop_stmt = self.conn.prepare_cached(
             r#"
-            SELECT target_id FROM edges WHERE branch_id = ?1 AND source_id = ?2
-            UNION
-            SELECT source_id FROM edges WHERE branch_id = ?1 AND target_id = ?2
+            SELECT n.id, n.tier, n.event_time, n.recorded_at
+            FROM (
+                SELECT target_id AS nb_id FROM edges WHERE branch_id = ?1 AND source_id = ?2
+                UNION
+                SELECT source_id AS nb_id FROM edges WHERE branch_id = ?1 AND target_id = ?2
+            ) e
+            JOIN nodes n ON n.branch_id = ?1 AND n.id = e.nb_id
             "#,
         )?;
         while let Some((curr_id, depth, remaining)) = queue.pop_front() {
@@ -948,10 +987,22 @@ impl GraphDb {
             }
             let next_remaining = remaining - 1;
             let next_depth = depth + 1;
-            let neighbors =
-                hop_stmt.query_map(params![branch_id, curr_id], |r| r.get::<_, String>(0))?;
+            let neighbors = hop_stmt.query_map(params![branch_id, curr_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
             for nb in neighbors {
-                let nb_id = nb?;
+                let (nb_id, nb_tier, nb_et, nb_rec) = nb?;
+                if nb_tier == "principle" && !req.include_principles {
+                    continue;
+                }
+                if !is_visible_at_time(as_of_time, nb_et.as_deref(), &nb_rec) {
+                    continue;
+                }
                 min_distance
                     .entry(nb_id.clone())
                     .and_modify(|d| *d = (*d).min(next_depth))
@@ -1242,6 +1293,7 @@ impl GraphDb {
             for pr in p_rows {
                 let p = pr?;
                 let mut is_match = linked_principle_ids.contains(&p.id)
+                    || principle_seed_ids.contains(&p.id)
                     || p.derived_from.iter().any(|d| {
                         let clean_d = normalize_node_id(d);
                         touched_case_ids.contains(&clean_d) || visible_node_ids.contains(&clean_d)
@@ -1461,6 +1513,7 @@ impl GraphDb {
             }
 
             // Unspaced CJK phrase fallback (e.g. "冷启动慢" -> 3-grams via FTS5, then batched 2-grams in one SQL scan)
+            let mut ran_cjk_like = false;
             if term_hits == 0 && has_cjk {
                 for run in extract_cjk_runs(term) {
                     let run_len = run.chars().count();
@@ -1517,6 +1570,7 @@ impl GraphDb {
                         };
                         if !bigrams.is_empty() {
                             *like_budget -= 1;
+                            ran_cjk_like = true;
                             let hits = self.query_like_ranked_multi(
                                 branch_id,
                                 &bigrams,
@@ -1585,7 +1639,11 @@ impl GraphDb {
                         record_ranked_list(fused, &hits, 1.0, hop_depth);
                     }
                 }
-            } else if term_hits == 0 && has_cjk && char_len == 1 && *like_budget > 0 {
+            } else if term_hits == 0
+                && has_cjk
+                && (char_len == 1 || (char_len == 2 && !ran_cjk_like))
+                && *like_budget > 0
+            {
                 *like_budget -= 1;
                 let hits = self.query_like_ranked_multi(
                     branch_id,
@@ -1595,7 +1653,8 @@ impl GraphDb {
                     principle_seeds,
                 )?;
                 if !hits.is_empty() {
-                    record_ranked_list(fused, &hits, 0.8, hop_depth);
+                    let weight = if char_len == 2 { 1.4 } else { 0.8 };
+                    record_ranked_list(fused, &hits, weight, hop_depth);
                 }
             }
         }

@@ -106,6 +106,8 @@ pub(crate) struct SecretBundle {
     pub project_api_keys: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_http_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_api_key: Option<String>,
 }
 
 impl fmt::Debug for SecretBundle {
@@ -114,6 +116,7 @@ impl fmt::Debug for SecretBundle {
             .field("global_api_key_set", &self.global_api_key.is_some())
             .field("project_api_keys_count", &self.project_api_keys.len())
             .field("mcp_http_token_set", &self.mcp_http_token.is_some())
+            .field("embedding_api_key_set", &self.embedding_api_key.is_some())
             .finish()
     }
 }
@@ -126,6 +129,9 @@ impl Drop for SecretBundle {
         if let Some(ref mut t) = self.mcp_http_token {
             t.zeroize();
         }
+        if let Some(ref mut k) = self.embedding_api_key {
+            k.zeroize();
+        }
         for v in self.project_api_keys.values_mut() {
             v.zeroize();
         }
@@ -137,6 +143,7 @@ impl SecretBundle {
         self.global_api_key.is_none()
             && self.project_api_keys.is_empty()
             && self.mcp_http_token.is_none()
+            && self.embedding_api_key.is_none()
     }
 
     pub fn set_global_api_key(&mut self, api_key: &str) {
@@ -170,6 +177,15 @@ impl SecretBundle {
             self.mcp_http_token = Some(trimmed.to_string());
         }
     }
+
+    pub fn set_embedding_api_key(&mut self, api_key: &str) {
+        let trimmed = api_key.trim();
+        if trimmed.is_empty() {
+            self.embedding_api_key = None;
+        } else {
+            self.embedding_api_key = Some(trimmed.to_string());
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -192,6 +208,8 @@ struct FallbackSecretsFile {
     global_api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mcp_http_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    embedding_api_key: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     project_api_keys: BTreeMap<String, String>,
 }
@@ -206,6 +224,7 @@ impl From<&SecretBundle> for FallbackSecretsFile {
             schema: FALLBACK_SECRETS_SCHEMA,
             global_api_key: b.global_api_key.clone(),
             mcp_http_token: b.mcp_http_token.clone(),
+            embedding_api_key: b.embedding_api_key.clone(),
             project_api_keys: b.project_api_keys.clone(),
         }
     }
@@ -232,6 +251,7 @@ impl From<FallbackSecretsFile> for SecretBundle {
             global_api_key: clean_opt(f.global_api_key),
             project_api_keys,
             mcp_http_token: clean_opt(f.mcp_http_token),
+            embedding_api_key: clean_opt(f.embedding_api_key),
         }
     }
 }

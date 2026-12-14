@@ -1,7 +1,7 @@
 # Three-Tier Storage & Bi-Temporal Graph Architecture
 
-- **Entry points**: `crates/keystave-core/src/{vault,graph}/`, `crates/keystave-core/src/{vault,graph,layout,router,watcher,format_versions}.rs`, [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py), `tests/datasets/`
-- **Tests**: [`m1_acceptance.rs`](../../crates/keystave-core/tests/m1_acceptance.rs), [`m2_acceptance.rs`](../../crates/keystave-core/tests/m2_acceptance.rs), [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs), [`external_edits.rs`](../../crates/keystave-core/tests/external_edits.rs), [`recall_hybrid.rs`](../../crates/keystave-core/tests/recall_hybrid.rs), [`upsert_guards.rs`](../../crates/keystave-core/tests/upsert_guards.rs), [`write_dates.rs`](../../crates/keystave-core/tests/write_dates.rs)
+- **Entry points**: `crates/keystave-core/src/{vault,graph}/`, `crates/keystave-core/src/{vault,graph,layout,router,semantic,watcher,format_versions}.rs`, [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py), `tests/datasets/`
+- **Tests**: [`m1_acceptance.rs`](../../crates/keystave-core/tests/m1_acceptance.rs), [`m2_acceptance.rs`](../../crates/keystave-core/tests/m2_acceptance.rs), [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs), [`external_edits.rs`](../../crates/keystave-core/tests/external_edits.rs), [`recall_hybrid.rs`](../../crates/keystave-core/tests/recall_hybrid.rs), [`semantic_recall.rs`](../../crates/keystave-core/tests/semantic_recall.rs), [`upsert_guards.rs`](../../crates/keystave-core/tests/upsert_guards.rs), [`write_dates.rs`](../../crates/keystave-core/tests/write_dates.rs)
 - **Related**: Markdown AST, mode & theme schemas: [`schemas-and-modes.md`](../standards/schemas-and-modes.md); IPC & MCP write contracts: [`ipc-and-mcp-contracts.md`](../standards/ipc-and-mcp-contracts.md); timeline & `what-if/*` UI: [`timeline-and-what-if.md`](../modules/timeline-and-what-if.md)
 
 ## 1. Colocated Multi-Project Vault Layout
@@ -14,17 +14,18 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 ├── tray-config.json                 # MCP project scope, active project, tray display settings (0600)
 ├── plugins.json                     # Global plugin flags, settings & KV (plugin_storage.rs)
 ├── config.toml                      # Non-secret global preferences: router routing & api_key_env, permissions, default_theme (0600)
-├── secrets.enc                      # AES-256-GCM host secrets (BYOK keys & MCP HTTP bearer token; master key in macOS Keychain / Windows DPAPI / Linux Secret Service; 0600 secrets.toml fallback when no OS keyring is available; legacy config.toml keys auto-migrate & scrub)
+├── secrets.enc                      # AES-256-GCM host secrets (BYOK keys, embedding_api_key & MCP HTTP bearer token; master key in macOS Keychain / Windows DPAPI / Linux Secret Service; 0600 secrets.toml fallback when no OS keyring is available; legacy config.toml keys auto-migrate & scrub)
 ├── modes/*.yml                      # Global user mode library (schemas-and-modes.md §2)
 └── themes/*.yml                     # Global custom canvas themes (schemas-and-modes.md §3)
 
 <project_dir>/                       # Explicit user project folder (any local directory, Obsidian vault, or Git repo)
 ├── <any nested folder>/*.{md,markdown,txt}   # Tier 1 (`sources/`): free-form notes & transcripts in place (zero copy)
 └── .keystave/                       # Project-local Keystave metadata & causal layer
-    ├── .gitignore                   # Managed block ignoring graph.sqlite*, *.lock, config.toml, secrets.*, agent-sessions/, plugin-state.json; cases/principles/what-if/modes/themes/project.json stay committable
+    ├── .gitignore                   # Managed block ignoring graph.sqlite*, vectors.sqlite*, *.lock, config.toml, secrets.*, agent-sessions/, plugin-state.json; cases/principles/what-if/modes/themes/project.json stay committable
     ├── project.json                 # ProjectSummary (project_id, name, mode, description, format version)
     ├── config.toml                  # Non-secret per-project BYOK routing overrides
     ├── graph.sqlite                 # Derived SQLite WAL + FTS5 cache + what-if/* sandboxes + mutation_log (rebuildable)
+    ├── vectors.sqlite               # Optional derived semantic vector cache (WAL, L2-normalized f16 blobs keyed by node_id/branch_id/text_hash; created only when ext.semantic-recall is enabled, rebuildable)
     ├── cases/*.md                   # Tier 2 (`cases/`): structured bi-temporal causal nodes rendered on the canvas
     ├── principles/*.md              # Tier 3 (`principles/`): cross-case principles, lore, or guidelines
     ├── what-if/*.md                 # Counterfactual what-if/<slug> incremental delta files (parent: main), replayed into SQLite

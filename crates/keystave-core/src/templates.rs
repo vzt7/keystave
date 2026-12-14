@@ -3,6 +3,9 @@ pub const KEYSTAVE_DIR_GITIGNORE: &str = r#"# >>> keystave managed
 graph.sqlite
 graph.sqlite-shm
 graph.sqlite-wal
+vectors.sqlite
+vectors.sqlite-shm
+vectors.sqlite-wal
 *.lock
 config.toml
 secrets.enc

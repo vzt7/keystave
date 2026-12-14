@@ -1799,7 +1799,14 @@ fn recall_across_projects(
             continue;
         };
         let _ = proj_vault.sync_all();
-        let Ok(mut sub) = proj_vault.recall(req) else {
+        let recall_res = if let Some(provider) =
+            crate::semantic::SemanticSeedProvider::for_project_if_enabled(&proj_root, ks_home)
+        {
+            proj_vault.recall_with_providers(req, &[&provider])
+        } else {
+            proj_vault.recall(req)
+        };
+        let Ok(mut sub) = recall_res else {
             continue;
         };
         let pid = proj.project_id.clone();
@@ -1949,11 +1956,24 @@ fn execute_single_vault_tool(
         "keystave_recall" => {
             let mut req: RecallRequest = serde_json::from_value(args)?;
             // Only the trusted built-in desktop host (`agent` channel) may pass `external_seeds`
-            // collected from bundled `recall.seedProvider` plugins; external MCP clients cannot inject seeds.
-            if effective_channel != "agent" {
+            // collected from bundled `recall.seedProvider` plugins; external MCP clients cannot
+            // inject seeds, and instead attach the host SemanticSeedProvider when enabled.
+            let mut res = if effective_channel != "agent" {
                 req.external_seeds.clear();
-            }
-            let mut res = vault.recall(&req)?;
+                let ks_home = effective_ks_home_for_vault(vault.root());
+                if let Some(provider) =
+                    crate::semantic::SemanticSeedProvider::for_project_if_enabled(
+                        vault.root(),
+                        &ks_home,
+                    )
+                {
+                    vault.recall_with_providers(&req, &[&provider])?
+                } else {
+                    vault.recall(&req)?
+                }
+            } else {
+                vault.recall(&req)?
+            };
             if let Some((_, ref active_pid, _)) = project_context {
                 res.project_id = Some(active_pid.clone());
                 res.searched_projects = vec![active_pid.clone()];

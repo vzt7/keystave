@@ -450,6 +450,39 @@ impl Vault {
         Self::write_mcp_http_token_to_ks_dir(&root.join(".keystave"), token)
     }
 
+    pub fn has_embedding_api_key_passive_in_ks_dir(ks_dir: &Path) -> bool {
+        secrets::read_secret_bundle_in_ks_dir_passive(ks_dir)
+            .ok()
+            .flatten()
+            .is_some_and(|b| {
+                b.embedding_api_key
+                    .as_deref()
+                    .is_some_and(|k| !k.trim().is_empty())
+            })
+    }
+
+    pub fn try_read_embedding_api_key_from_ks_dir(ks_dir: &Path) -> Result<Option<String>> {
+        if let Some(bundle) = secrets::read_secret_bundle_in_ks_dir(ks_dir)? {
+            if let Some(ref key) = bundle.embedding_api_key {
+                let trimmed = key.trim();
+                if !trimmed.is_empty() {
+                    return Ok(Some(trimmed.to_string()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn write_embedding_api_key_to_ks_dir(ks_dir: &Path, api_key: &str) -> Result<()> {
+        if api_key.trim().is_empty() && !secrets::secret_store_exists_in_ks_dir(ks_dir) {
+            return Ok(());
+        }
+        secrets::update_secret_bundle_in_ks_dir(ks_dir, |bundle| {
+            bundle.set_embedding_api_key(api_key);
+        })?;
+        Ok(())
+    }
+
     pub fn write_mcp_http_token_to_ks_dir(ks_dir: &Path, token: &str) -> Result<()> {
         secrets::update_secret_bundle_in_ks_dir(ks_dir, |bundle| {
             bundle.set_mcp_http_token(token);

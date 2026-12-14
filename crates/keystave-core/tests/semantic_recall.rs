@@ -1,0 +1,716 @@
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use keystave_core::{
+    dispatch_tool_call, inspect_semantic_status, sync_project_vectors, test_semantic_connection,
+    vectors_db_path, BranchWhatIfRequest, CaseMetaPatch, RecallRequest, SemanticConfigOverride,
+    SemanticProviderKind, SemanticSeedProvider, UpsertCaseRequest, UpsertNodeInput, Vault,
+    MAIN_BRANCH, SEMANTIC_RECALL_PLUGIN_ID,
+};
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+struct MockEmbedServer {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+    embed_requests: Arc<AtomicUsize>,
+    embedded_texts: Arc<AtomicUsize>,
+    seen_auth_headers: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl MockEmbedServer {
+    fn start(mode: &'static str, expected_bearer: Option<&'static str>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock embed server");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking mock listener");
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let embed_requests = Arc::new(AtomicUsize::new(0));
+        let req_bg = Arc::clone(&embed_requests);
+        let embedded_texts = Arc::new(AtomicUsize::new(0));
+        let texts_bg = Arc::clone(&embedded_texts);
+        let seen_auth_headers = Arc::new(Mutex::new(Vec::new()));
+        let auth_bg = Arc::clone(&seen_auth_headers);
+
+        let handle = thread::spawn(move || {
+            while !stop_bg.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        handle_mock_http_connection(
+                            &mut stream,
+                            mode,
+                            expected_bearer,
+                            &req_bg,
+                            &texts_bg,
+                            &auth_bg,
+                        );
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Self {
+            addr,
+            stop,
+            handle: Some(handle),
+            embed_requests,
+            embedded_texts,
+            seen_auth_headers,
+        }
+    }
+
+    fn base_url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for MockEmbedServer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn concept_vector(text: &str, dims: usize) -> Vec<f32> {
+    let lower = text.to_lowercase();
+    let mut v = vec![0.0f32; dims];
+    if lower.contains("冷启动")
+        || lower.contains("startup")
+        || lower.contains("performance bottleneck")
+        || lower.contains("latency")
+        || lower.contains("延迟")
+    {
+        v[0] = 0.98;
+        v[1] = 0.1;
+    } else if lower.contains("定价")
+        || lower.contains("按量")
+        || lower.contains("pricing")
+        || lower.contains("billing")
+    {
+        v[1] = 0.98;
+        v[2] = 0.1;
+    } else if lower.contains("安全") || lower.contains("compliance") || lower.contains("security")
+    {
+        v[2] = 0.98;
+    } else {
+        // Completely orthogonal axis for unrelated / noise text
+        v[dims - 1] = 1.0;
+    }
+    v
+}
+
+fn handle_mock_http_connection(
+    stream: &mut std::net::TcpStream,
+    mode: &str,
+    expected_bearer: Option<&str>,
+    embed_requests: &AtomicUsize,
+    embedded_texts: &AtomicUsize,
+    seen_auth_headers: &Mutex<Vec<Option<String>>>,
+) {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => return,
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            }
+            Err(_) => return,
+        }
+    };
+    let header_str = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let first_line = header_str.lines().next().unwrap_or("");
+    let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+    let mut content_length = 0usize;
+    let mut auth_header: Option<String> = None;
+    for line in header_str.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("authorization") {
+                auth_header = Some(v.trim().to_string());
+            }
+        }
+    }
+    while buf.len() < header_end + content_length {
+        match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(_) => break,
+        }
+    }
+    let body_bytes = &buf[header_end..buf.len().min(header_end + content_length)];
+    let req_val: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+
+    seen_auth_headers.lock().unwrap().push(auth_header.clone());
+
+    if let Some(expected) = expected_bearer {
+        let want = format!("Bearer {expected}");
+        if auth_header.as_deref() != Some(want.as_str()) {
+            write_http_json(
+                stream,
+                401,
+                &json!({ "error": { "message": "Invalid bearer token" } }),
+            );
+            return;
+        }
+    }
+
+    let model = req_val
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("bge-m3");
+    let dims = if model.contains("6d") { 6 } else { 4 };
+
+    match (mode, path) {
+        ("ollama", "/api/embed") => {
+            let inputs: Vec<String> = req_val
+                .get("input")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            embed_requests.fetch_add(1, Ordering::Relaxed);
+            embedded_texts.fetch_add(inputs.len(), Ordering::Relaxed);
+            let embs: Vec<Vec<f32>> = inputs.iter().map(|t| concept_vector(t, dims)).collect();
+            write_http_json(stream, 200, &json!({ "model": model, "embeddings": embs }));
+        }
+        ("ollama_legacy", "/api/embed") => {
+            write_http_json(stream, 404, &json!({ "error": "404 page not found" }));
+        }
+        ("ollama_legacy", "/api/embeddings") => {
+            let prompt = req_val.get("prompt").and_then(Value::as_str).unwrap_or("");
+            embed_requests.fetch_add(1, Ordering::Relaxed);
+            embedded_texts.fetch_add(1, Ordering::Relaxed);
+            write_http_json(
+                stream,
+                200,
+                &json!({ "embedding": concept_vector(prompt, dims) }),
+            );
+        }
+        ("openai", "/v1/embeddings") => {
+            let inputs: Vec<String> = req_val
+                .get("input")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            embed_requests.fetch_add(1, Ordering::Relaxed);
+            embedded_texts.fetch_add(inputs.len(), Ordering::Relaxed);
+            // Intentionally return items in REVERSE `index` order to test client sorting!
+            let mut data: Vec<Value> = inputs
+                .iter()
+                .enumerate()
+                .map(|(idx, t)| {
+                    json!({
+                        "object": "embedding",
+                        "index": idx,
+                        "embedding": concept_vector(t, dims),
+                    })
+                })
+                .collect();
+            data.reverse();
+            write_http_json(stream, 200, &json!({ "object": "list", "data": data }));
+        }
+        _ => {
+            write_http_json(stream, 404, &json!({ "error": "unknown mock route" }));
+        }
+    }
+}
+
+fn write_http_json(stream: &mut std::net::TcpStream, status: u16, body: &Value) {
+    let payload = serde_json::to_vec(body).unwrap();
+    let reason = match status {
+        200 => "OK",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&payload);
+    let _ = stream.flush();
+}
+
+fn write_plugins_json(ks_home: &Path, enabled: bool, settings: Value) {
+    fs::create_dir_all(ks_home).unwrap();
+    let payload = json!({
+        "version": 1,
+        "enabled_map": {
+            SEMANTIC_RECALL_PLUGIN_ID: enabled
+        },
+        "settings": {
+            SEMANTIC_RECALL_PLUGIN_ID: settings
+        },
+        "kv": {}
+    });
+    fs::write(
+        ks_home.join("plugins.json"),
+        serde_json::to_string_pretty(&payload).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn ollama_cross_lingual_recall_incremental_sync_rebuild_reuse_and_min_score_hints() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let ks_home = tmp.path().join("ks-home");
+    let proj_root = tmp.path().join("proj-a");
+
+    let mut vault = Vault::init_bare(&proj_root).unwrap();
+    // Verify managed .keystave/.gitignore ignores vectors.sqlite*
+    let gitignore = fs::read_to_string(proj_root.join(".keystave/.gitignore")).unwrap();
+    assert!(gitignore.contains("vectors.sqlite"));
+    assert!(gitignore.contains("vectors.sqlite-wal"));
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-cold-start".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("服务端冷启动治理".to_string()),
+                    tags: Some(vec!["infra".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-08".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-cold".to_string(),
+                        kind: "fact".to_string(),
+                        event_time: Some("2026-08-01".to_string()),
+                        recorded_at: Some("2026-08-01".to_string()),
+                        content: "高峰期冷启动延迟飙升至 4.2 秒".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "d-warmup".to_string(),
+                        kind: "decision".to_string(),
+                        event_time: Some("2026-08-02".to_string()),
+                        recorded_at: Some("2026-08-02".to_string()),
+                        content: "上线预热连接池".to_string(),
+                        causes: vec!["#f-cold".to_string()],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Default disabled: SemanticSeedProvider::for_project_if_enabled returns None
+    assert!(SemanticSeedProvider::for_project_if_enabled(&proj_root, &ks_home).is_none());
+
+    // Enable ext.semantic-recall with trailing `/v1` on Ollama URL to verify URL normalization
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": format!("{}/v1", server.base_url()),
+            "model": "bge-m3",
+            "topK": 10,
+            "minScore": 0.5,
+            "autoIndex": true
+        }),
+    );
+
+    // 1. First sync embeds all indexable nodes
+    let stats1 = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
+    assert_eq!(stats1.total_nodes, 2);
+    assert_eq!(stats1.indexed_nodes, 2);
+    assert_eq!(stats1.embedded_now, 2);
+    assert_eq!(stats1.dims, 4);
+    assert!(vectors_db_path(&proj_root).is_file());
+    // Ollama must NEVER receive an Authorization header
+    assert!(server
+        .seen_auth_headers
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|h| h.is_none()));
+
+    // 2. Second sync is a 0-call incremental no-op
+    let calls_before = server.embed_requests.load(Ordering::Relaxed);
+    let stats2 = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
+    assert_eq!(stats2.embedded_now, 0);
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), calls_before);
+
+    // 3. `vault.rebuild()` wipes and recreates `graph.sqlite`, yet `vectors.sqlite` keeps 100% reuse!
+    vault.rebuild().unwrap();
+    let stats3 = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
+    assert_eq!(stats3.embedded_now, 0);
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), calls_before);
+
+    // 4. English query `"performance bottleneck"` recalls Chinese `#f-cold` AND 1-hop `#d-warmup`!
+    let provider = SemanticSeedProvider::for_project_if_enabled(&proj_root, &ks_home)
+        .expect("semantic provider enabled");
+    let recalled = vault
+        .recall_with_providers(
+            &RecallRequest {
+                query: Some("performance bottleneck".to_string()),
+                hop_depth: 2,
+                ..Default::default()
+            },
+            &[&provider],
+        )
+        .unwrap();
+    let ids: Vec<&str> = recalled.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert!(
+        ids.contains(&"f-cold") && ids.contains(&"d-warmup"),
+        "expected cross-lingual semantic hit + 1-hop causal expansion, got {ids:?}"
+    );
+
+    // 5. Orthogonal unrelated query stays below `minScore = 0.5`, returning 0 nodes & triggering `vault_hints`
+    let unrelated = vault
+        .recall_with_providers(
+            &RecallRequest {
+                query: Some("quantum physics recipe".to_string()),
+                ..Default::default()
+            },
+            &[&provider],
+        )
+        .unwrap();
+    assert!(
+        unrelated.nodes.is_empty(),
+        "unrelated query must be filtered out by minScore"
+    );
+    assert!(
+        unrelated.vault_hints.is_some(),
+        "zero-hit recall must still return vault_hints"
+    );
+}
+
+#[test]
+fn what_if_zero_duplication_delta_and_model_switch_dimension_isolation() {
+    let server = MockEmbedServer::start("ollama_legacy", None);
+    let tmp = TempDir::new().unwrap();
+    let ks_home = tmp.path().join("ks-home");
+    let proj_root = tmp.path().join("proj-wi");
+
+    let mut vault = Vault::init_bare(&proj_root).unwrap();
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-main".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-cold".to_string(),
+                        kind: "fact".to_string(),
+                        content: "冷启动延迟过高".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "f-sec".to_string(),
+                        kind: "fact".to_string(),
+                        content: "安全合规审计要求".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": server.base_url(),
+            "model": "bge-m3",
+            "minScore": 0.5,
+            "autoIndex": true
+        }),
+    );
+
+    // Sync mainline via legacy Ollama `/api/embeddings` fallback
+    let s1 = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
+    assert_eq!(s1.embedded_now, 2);
+    assert_eq!(s1.dims, 4);
+
+    // Create a `what-if/*` branch adding 1 sandbox node; sync must embed ONLY that 1 delta node!
+    vault
+        .branch_what_if(&BranchWhatIfRequest {
+            branch_id: "what-if/alt-pricing".to_string(),
+            parent_branch_id: MAIN_BRANCH.to_string(),
+            pivot_node_id: "#f-cold".to_string(),
+            case_id: "case-main".to_string(),
+            title: "Alt Pricing".to_string(),
+            hypothesis: "Try metered billing".to_string(),
+            nodes: vec![UpsertNodeInput {
+                id: "wi-price".to_string(),
+                kind: "decision".to_string(),
+                content: "改用按量定价方案".to_string(),
+                causes: vec!["#f-cold".to_string()],
+                ..Default::default()
+            }],
+        })
+        .unwrap();
+
+    let texts_before = server.embedded_texts.load(Ordering::Relaxed);
+    let s2 = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
+    assert_eq!(
+        s2.embedded_now, 1,
+        "what-if sync must embed only delta nodes"
+    );
+    assert_eq!(
+        server.embedded_texts.load(Ordering::Relaxed) - texts_before,
+        1
+    );
+
+    // Recall on `what-if/alt-pricing` hits BOTH new delta node ("billing") and inherited main node ("startup slow")
+    let provider = SemanticSeedProvider::for_project_if_enabled(&proj_root, &ks_home).unwrap();
+    let wi_price = vault
+        .recall_with_providers(
+            &RecallRequest {
+                query: Some("billing".to_string()),
+                branch_id: "what-if/alt-pricing".to_string(),
+                hop_depth: 0,
+                ..Default::default()
+            },
+            &[&provider],
+        )
+        .unwrap();
+    assert_eq!(
+        wi_price
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["wi-price"]
+    );
+
+    let wi_main = vault
+        .recall_with_providers(
+            &RecallRequest {
+                query: Some("startup slow".to_string()),
+                branch_id: "what-if/alt-pricing".to_string(),
+                hop_depth: 0,
+                ..Default::default()
+            },
+            &[&provider],
+        )
+        .unwrap();
+    assert_eq!(
+        wi_main
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-cold"]
+    );
+
+    // Model switch (4d -> 6d): status immediately reports 0 indexed for the new model, recall does not crash,
+    // and syncing re-embeds into 6d cleanly.
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": server.base_url(),
+            "model": "alt-6d",
+            "minScore": 0.5,
+            "autoIndex": false
+        }),
+    );
+    let st_before = inspect_semantic_status(Some(&proj_root), &ks_home, None, false, None);
+    assert_eq!(st_before.indexed_nodes, 0);
+    assert_eq!(st_before.stale_or_missing_nodes, 3);
+
+    let provider_6d = SemanticSeedProvider::for_project_if_enabled(&proj_root, &ks_home).unwrap();
+    let empty_before_sync = vault
+        .recall_with_providers(
+            &RecallRequest {
+                query: Some("startup slow".to_string()),
+                hop_depth: 0,
+                ..Default::default()
+            },
+            &[&provider_6d],
+        )
+        .unwrap();
+    assert!(empty_before_sync.nodes.is_empty());
+
+    let s3 = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
+    assert_eq!(s3.dims, 6);
+    assert_eq!(s3.indexed_nodes, 3);
+}
+
+#[test]
+fn openai_compat_secrets_anti_exfiltration_mcp_integration_and_fail_open() {
+    let mut server = MockEmbedServer::start("openai", Some("sk-embed-secret-xyz"));
+    let tmp = TempDir::new().unwrap();
+    let proj_root = tmp.path().join("proj-openai");
+    let mut vault = Vault::init_bare(&proj_root).unwrap();
+
+    // `effective_ks_home_for_vault` on an ephemeral temp dir resolves to `<proj_root>/.keystave`
+    let ks_home = keystave_core::effective_ks_home_for_vault(&proj_root);
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-mcp".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-cold".to_string(),
+                        kind: "fact".to_string(),
+                        content: "冷启动延迟严重".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "f-price".to_string(),
+                        kind: "fact".to_string(),
+                        content: "年度定价方案调整".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Store dedicated embedding API key in host secret store — verify plugins.json & config.toml stay secret-free
+    Vault::write_embedding_api_key_to_ks_dir(&ks_home, "sk-embed-secret-xyz").unwrap();
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false,
+            "minScore": 0.5,
+            "autoIndex": true
+        }),
+    );
+    let plugins_raw = fs::read_to_string(ks_home.join("plugins.json")).unwrap();
+    assert!(!plugins_raw.contains("sk-embed-secret-xyz"));
+
+    // 1. Test connection against SAVED endpoint attaches stored key and succeeds
+    let ok_test = test_semantic_connection(&ks_home, Some(&proj_root), None, None);
+    assert!(
+        ok_test.ok,
+        "expected saved endpoint probe to pass: {ok_test:?}"
+    );
+    assert_eq!(ok_test.dims, 4);
+    assert_eq!(ok_test.provider, SemanticProviderKind::OpenaiCompat);
+
+    // 2. Anti-exfiltration: probing an UNSAVED different endpoint URL must NOT attach the stored secret!
+    let other_server = MockEmbedServer::start("openai", Some("sk-embed-secret-xyz"));
+    let exfil_test = test_semantic_connection(
+        &ks_home,
+        Some(&proj_root),
+        Some(&SemanticConfigOverride {
+            provider: Some("openai_compat".to_string()),
+            base_url: Some(format!("{}/v1", other_server.base_url())),
+            ..Default::default()
+        }),
+        None,
+    );
+    assert!(
+        !exfil_test.ok,
+        "unsaved endpoint must not receive stored key"
+    );
+    assert!(other_server
+        .seen_auth_headers
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|h| h.is_none()));
+
+    // 3. Plaintext non-loopback `http://` with an API key is rejected before sending
+    let http_reject = test_semantic_connection(
+        &ks_home,
+        Some(&proj_root),
+        Some(&SemanticConfigOverride {
+            provider: Some("openai_compat".to_string()),
+            base_url: Some("http://api.external.example/v1".to_string()),
+            ..Default::default()
+        }),
+        Some("sk-draft-secret"),
+    );
+    assert!(!http_reject.ok);
+    assert!(http_reject.message.contains("https://"));
+
+    // 4. End-to-end MCP `dispatch_tool_call` (channel `"mcp"`) automatically uses `SemanticSeedProvider`
+    //    (with inline catch-up for the 2 nodes AND reversed OpenAI `data[].index` sorting!)
+    let mcp_out = dispatch_tool_call(
+        &mut vault,
+        "keystave_recall",
+        json!({
+            "query": "performance bottleneck",
+            "hop_depth": 0
+        }),
+    )
+    .expect("mcp recall with semantic provider");
+    let mcp_nodes = mcp_out["nodes"].as_array().unwrap();
+    assert_eq!(mcp_nodes.len(), 1);
+    assert_eq!(mcp_nodes[0]["id"], "f-cold");
+
+    let mcp_pricing = dispatch_tool_call(
+        &mut vault,
+        "keystave_recall",
+        json!({
+            "query": "billing",
+            "hop_depth": 0
+        }),
+    )
+    .expect("mcp recall for billing");
+    assert_eq!(mcp_pricing["nodes"][0]["id"], "f-price");
+
+    // 5. Fail-open: shut down embedding server completely; MCP recall still succeeds via lexical FTS5!
+    server.shutdown();
+    let lexical_fallback = dispatch_tool_call(
+        &mut vault,
+        "keystave_recall",
+        json!({
+            "query": "冷启动",
+            "hop_depth": 0
+        }),
+    )
+    .expect("mcp recall must fail open when embedding backend is unreachable");
+    assert_eq!(lexical_fallback["nodes"][0]["id"], "f-cold");
+}

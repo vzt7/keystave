@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{KeystaveError, Result};
+use crate::format_versions::{PROJECT_CONFIG_SCHEMA, PROJECT_FORMAT};
 use crate::graph::{
     is_visible_at_time, ExternalRecallSeed, GraphDb, RecallRequest, RecallSeedProvider, MAIN_BRANCH,
 };
@@ -98,6 +99,42 @@ fn canonical_or_buf(path: &Path) -> PathBuf {
 
 fn same_path(a: &Path, b: &Path) -> bool {
     canonical_or_buf(a) == canonical_or_buf(b)
+}
+
+/// Returns `true` when `ks_home` points at `<project_root>/.keystave` itself (e.g. a vault
+/// opened from `/tmp` or `$TMPDIR` whose fallback resolved into the untrusted project folder).
+/// Global semantic config & credentials MUST NEVER be read from inside a project folder.
+fn is_untrusted_project_ks_home(ks_home: &Path, project_root: Option<&Path>) -> bool {
+    project_root.is_some_and(|root| same_path(ks_home, &root.join(".keystave")))
+}
+
+/// Read-only check mirroring `Vault::is_read_only_newer_format` so semantic indexing/inline
+/// catch-up never creates or writes `vectors.sqlite` inside a newer-format vault.
+fn is_root_read_only_newer_format(project_root: &Path, graph_db: &GraphDb) -> bool {
+    if graph_db.is_read_only_newer_version() {
+        return true;
+    }
+    let ks_dir = project_root.join(".keystave");
+    if let Ok(raw) = fs::read_to_string(ks_dir.join("config.toml")) {
+        if let Ok(cfg) = toml::from_str::<VaultConfigFile>(&raw) {
+            if cfg.schema > PROJECT_CONFIG_SCHEMA {
+                return true;
+            }
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(ks_dir.join("project.json")) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if val
+                .get("keystave")
+                .and_then(|k| k.get("format"))
+                .and_then(Value::as_u64)
+                .is_some_and(|v| v > u64::from(PROJECT_FORMAT))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Resolves the host-registered `project_id` in `<ks_home>/projects.json` for `project_root`
@@ -394,6 +431,9 @@ impl ResolvedKeySource {
 /// tune local search thresholds (`top_k`, `min_score`).
 pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> SemanticRecallConfig {
     let mut cfg = SemanticRecallConfig::default();
+    if is_untrusted_project_ks_home(ks_home, project_root) {
+        return cfg;
+    }
 
     let global_path = ks_home.join("plugins.json");
     if let Ok(raw) = fs::read_to_string(&global_path) {
@@ -661,16 +701,15 @@ fn resolve_matching_byok_router_meta(
     norm_embed_url: &str,
 ) -> Option<(RouterSection, Option<String>, bool)> {
     let embed_origin = parse_http_url_origin(norm_embed_url)?;
+    if is_untrusted_project_ks_home(ks_home, project_root) {
+        return None;
+    }
     let (router, proj_pid, allow_router_env) = if let Some(root) = project_root {
         let proj_ks_dir = root.join(".keystave");
-        if !same_path(ks_home, &proj_ks_dir) {
-            let proj_router = read_non_secret_router_toml(&proj_ks_dir);
-            if proj_router.override_global {
-                let registered_pid = resolve_registered_project_id(ks_home, root);
-                (proj_router, registered_pid, false)
-            } else {
-                (read_non_secret_router_toml(ks_home), None, true)
-            }
+        let proj_router = read_non_secret_router_toml(&proj_ks_dir);
+        if proj_router.override_global {
+            let registered_pid = resolve_registered_project_id(ks_home, root);
+            (proj_router, registered_pid, false)
         } else {
             (read_non_secret_router_toml(ks_home), None, true)
         }
@@ -1912,6 +1951,11 @@ pub fn sync_project_vectors(
 
     let graph_path = project_root.join(".keystave").join("graph.sqlite");
     let graph_db = GraphDb::open_read_only(&graph_path)?;
+    if is_root_read_only_newer_format(project_root, &graph_db) {
+        return Err(KeystaveError::InvalidInput(
+            "Project was written by a newer version of Keystave and is read-only".to_string(),
+        ));
+    }
     let snap = collect_indexable_docs_from_graph(graph_db.connection(), None)?;
     drop(graph_db);
 
@@ -1927,6 +1971,7 @@ pub fn sync_project_vectors(
     let mut dims = 0usize;
     let mut already_valid = 0usize;
     let mut dirty: Vec<IndexableNodeDoc> = Vec::new();
+    let mut skipped_valid: Vec<(IndexableNodeDoc, usize)> = Vec::new();
     let expected_existing_dims: Option<usize> = if force_rebuild {
         None
     } else {
@@ -1954,6 +1999,7 @@ pub fn sync_project_vectors(
                     if dims == 0 {
                         dims = meta.dims;
                     }
+                    skipped_valid.push((doc, meta.dims));
                     continue;
                 }
             }
@@ -1968,11 +2014,18 @@ pub fn sync_project_vectors(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
-    for chunk in dirty.chunks(EMBED_BATCH_SIZE) {
+    // Process `dirty` dynamically so if the first newly embedded batch reveals silent dimension
+    // drift under an unchanged `model_key` (e.g. an updated Ollama tag), all previously skipped
+    // rows with mismatched `dims` are re-embedded in the same pass (P2-3).
+    let mut cursor = 0usize;
+    let mut checked_dim_drift = false;
+    while cursor < dirty.len() {
         if cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) {
             cancelled = true;
             break;
         }
+        let end = (cursor + EMBED_BATCH_SIZE).min(dirty.len());
+        let chunk = &dirty[cursor..end];
         let texts: Vec<String> = chunk.iter().map(|d| d.text.clone()).collect();
         let vectors = embed_texts(
             cfg.provider,
@@ -1983,6 +2036,7 @@ pub fn sync_project_vectors(
             SYNC_CONNECT_TIMEOUT,
             SYNC_GLOBAL_TIMEOUT,
         )?;
+        let batch_dims = vectors.first().map_or(0, Vec::len);
         vec_conn.execute_batch("BEGIN IMMEDIATE;")?;
         let write_res = (|| -> Result<()> {
             let mut stmt = vec_conn.prepare_cached(
@@ -2014,6 +2068,18 @@ pub fn sync_project_vectors(
             Err(err) => {
                 let _ = vec_conn.execute_batch("ROLLBACK;");
                 return Err(err);
+            }
+        }
+        cursor = end;
+        if !checked_dim_drift && batch_dims > 0 {
+            checked_dim_drift = true;
+            if expected_existing_dims.is_some_and(|ed| ed != batch_dims) {
+                let mismatched: Vec<IndexableNodeDoc> = skipped_valid
+                    .drain(..)
+                    .filter_map(|(doc, d)| (d != batch_dims).then_some(doc))
+                    .collect();
+                already_valid = already_valid.saturating_sub(mismatched.len());
+                dirty.extend(mismatched);
             }
         }
     }
@@ -2135,8 +2201,8 @@ fn node_matches_recall_scope(meta: &NodeFilterMeta, scope: &SemanticRecallScopeF
 
 /// Performs semantic seed retrieval against `<project_root>/.keystave/vectors.sqlite`.
 /// - Enforces `saved.enabled == true` and anti-exfiltration secret authorization.
-/// - Pre-filters candidates by `case_ids`, `tags`, `as_of_time`, `include_principles`, and
-///   `include_folded` BEFORE truncating to `top_k` (eliminating bi-temporal/scoped starvation).
+/// - Pre-filters candidates by `case_ids`, `tags`, `as_of_time`, `classes`/`maturity`,
+///   `include_principles`, and `include_folded` BEFORE truncating to `top_k`.
 /// - Combines small inline catch-up (`1..=8` dirty nodes) and query phrases into ONE batch HTTP
 ///   call under a single `2.2s` deadline (fail-fast on error; zero double round-trips).
 pub fn search_semantic_seeds(
@@ -2147,7 +2213,7 @@ pub fn search_semantic_seeds(
     limit_override: Option<usize>,
     override_cfg: Option<&SemanticConfigOverride>,
 ) -> Result<(Vec<ExternalRecallSeed>, bool)> {
-    search_semantic_seeds_with_query_cache(
+    let (seeds, needs_bg, _) = search_semantic_seeds_detailed(
         project_root,
         ks_home,
         req,
@@ -2155,7 +2221,8 @@ pub fn search_semantic_seeds(
         limit_override,
         override_cfg,
         None,
-    )
+    )?;
+    Ok((seeds, needs_bg))
 }
 
 pub fn search_semantic_seeds_with_query_cache(
@@ -2167,14 +2234,38 @@ pub fn search_semantic_seeds_with_query_cache(
     override_cfg: Option<&SemanticConfigOverride>,
     query_cache: Option<&mut SemanticQueryVecCache>,
 ) -> Result<(Vec<ExternalRecallSeed>, bool)> {
+    let (seeds, needs_bg, _) = search_semantic_seeds_detailed(
+        project_root,
+        ks_home,
+        req,
+        branch_id,
+        limit_override,
+        override_cfg,
+        query_cache,
+    )?;
+    Ok((seeds, needs_bg))
+}
+
+/// Returns `(seeds, needs_background_sync, needs_force_rebuild)`.
+/// `needs_force_rebuild` is `true` when silent dimension drift (`stored_dims != q_dims`) is
+/// detected under an unchanged `model_key` so background indexing heals all rows in one pass.
+pub fn search_semantic_seeds_detailed(
+    project_root: &Path,
+    ks_home: &Path,
+    req: &RecallRequest,
+    branch_id: &str,
+    limit_override: Option<usize>,
+    override_cfg: Option<&SemanticConfigOverride>,
+    query_cache: Option<&mut SemanticQueryVecCache>,
+) -> Result<(Vec<ExternalRecallSeed>, bool, bool)> {
     let phrases = collect_query_phrases(req);
     if phrases.is_empty() {
-        return Ok((Vec::new(), false));
+        return Ok((Vec::new(), false, false));
     }
 
     let saved = load_semantic_config(ks_home, Some(project_root));
     if !saved.enabled {
-        return Ok((Vec::new(), false));
+        return Ok((Vec::new(), false, false));
     }
     let mut cfg = saved.clone();
     if let Some(ov) = override_cfg {
@@ -2196,11 +2287,12 @@ pub fn search_semantic_seeds_with_query_cache(
 
     let graph_path = project_root.join(".keystave").join("graph.sqlite");
     let graph_db = GraphDb::open_read_only(&graph_path)?;
+    let read_only_newer = is_root_read_only_newer_format(project_root, &graph_db);
     let snap = collect_indexable_docs_from_graph(graph_db.connection(), Some(effective_branch))?;
     drop(graph_db);
 
     if snap.active_branch_hashes.is_empty() {
-        return Ok((Vec::new(), false));
+        return Ok((Vec::new(), false, false));
     }
 
     // Build scope pre-filter set so bi-temporal (`as_of_time`), `case_ids`, `tags`,
@@ -2253,7 +2345,7 @@ pub fn search_semantic_seeds_with_query_cache(
         .collect();
 
     if eligible_node_ids.is_empty() {
-        return Ok((Vec::new(), false));
+        return Ok((Vec::new(), false, false));
     }
 
     let ro_conn_opt = open_vectors_db_ro(project_root)?;
@@ -2288,10 +2380,15 @@ pub fn search_semantic_seeds_with_query_cache(
     );
 
     let mut needs_background_sync = false;
+    let mut needs_force_rebuild = false;
     let query_vecs: Vec<Vec<f32>>;
     let mut inline_blobs: HashMap<String, (usize, Vec<u8>)> = HashMap::new();
 
-    if !dirty_docs.is_empty() && cfg.auto_index && dirty_docs.len() <= INLINE_CATCHUP_MAX_DIRTY {
+    if !read_only_newer
+        && !dirty_docs.is_empty()
+        && cfg.auto_index
+        && dirty_docs.len() <= INLINE_CATCHUP_MAX_DIRTY
+    {
         // Combine dirty nodes + query phrases into ONE HTTP batch call under a single 2.2s deadline!
         let cached_q = query_cache
             .as_deref()
@@ -2368,11 +2465,11 @@ pub fn search_semantic_seeds_with_query_cache(
             }
         }
     } else {
-        if !dirty_docs.is_empty() && cfg.auto_index {
+        if !read_only_newer && !dirty_docs.is_empty() && cfg.auto_index {
             needs_background_sync = true;
         }
         if !existing_eligible_for_model {
-            return Ok((Vec::new(), needs_background_sync));
+            return Ok((Vec::new(), needs_background_sync, false));
         }
         query_vecs = match query_cache
             .as_deref()
@@ -2398,12 +2495,13 @@ pub fn search_semantic_seeds_with_query_cache(
     }
 
     let Some(q_dims) = query_vecs.first().map(Vec::len) else {
-        return Ok((Vec::new(), needs_background_sync));
+        return Ok((Vec::new(), needs_background_sync, false));
     };
 
     // Detect silent dimension drift under an unchanged `model_key` (e.g. an updated Ollama tag
-    // producing different vector dimensions) and trigger background re-sync if enabled.
-    if cfg.auto_index
+    // producing different vector dimensions) and trigger a full background rebuild (P2-3).
+    if !read_only_newer
+        && cfg.auto_index
         && existing_meta.iter().any(|((nid, bid), m)| {
             m.model_key == model_key
                 && m.dims != q_dims
@@ -2412,6 +2510,7 @@ pub fn search_semantic_seeds_with_query_cache(
         })
     {
         needs_background_sync = true;
+        needs_force_rebuild = true;
     }
 
     // Load candidate vectors for eligible nodes in `effective_branch` (falling back to `main` for
@@ -2480,8 +2579,11 @@ pub fn search_semantic_seeds_with_query_cache(
     }
 
     // Score case nodes and principles in separate buckets so principles never crowd out case seeds
-    // under the `top_k` cap.
-    let mut scored_cases: Vec<(String, f64)> = Vec::new();
+    // under the `top_k` cap. When `hop_depth > 0` and facet filters (`classes` / `maturity`) are
+    // set, prioritize facet-matching case nodes ahead of bridge nodes (matching `recall.rs`).
+    let has_facet_filter = !req.classes.is_empty() || !req.maturity.is_empty();
+    let mut scored_cases_facet: Vec<(String, f64)> = Vec::new();
+    let mut scored_cases_bridge: Vec<(String, f64)> = Vec::new();
     let mut scored_principles: Vec<(String, f64)> = Vec::new();
     for (node_id, blob) in candidate_blobs {
         let mut best = f32::NEG_INFINITY;
@@ -2493,14 +2595,20 @@ pub fn search_semantic_seeds_with_query_cache(
         }
         let best_f64 = f64::from(best);
         if best_f64.is_finite() && best_f64 >= cfg.min_score {
-            let is_principle = snap
-                .active_branch_meta
-                .get(&node_id)
-                .is_some_and(|m| m.tier == "principle");
-            if is_principle {
-                scored_principles.push((node_id, best_f64));
-            } else {
-                scored_cases.push((node_id, best_f64));
+            if let Some(meta) = snap.active_branch_meta.get(&node_id) {
+                if meta.tier == "principle" {
+                    scored_principles.push((node_id, best_f64));
+                } else if has_facet_filter {
+                    let facets_ok = (req.classes.is_empty() || req.classes.contains(&meta.class))
+                        && (req.maturity.is_empty() || req.maturity.contains(&meta.maturity));
+                    if facets_ok {
+                        scored_cases_facet.push((node_id, best_f64));
+                    } else {
+                        scored_cases_bridge.push((node_id, best_f64));
+                    }
+                } else {
+                    scored_cases_facet.push((node_id, best_f64));
+                }
             }
         }
     }
@@ -2512,12 +2620,17 @@ pub fn search_semantic_seeds_with_query_cache(
                 .then_with(|| a.0.cmp(&b.0))
         });
     };
-    sort_desc(&mut scored_cases);
+    sort_desc(&mut scored_cases_facet);
+    sort_desc(&mut scored_cases_bridge);
     sort_desc(&mut scored_principles);
 
     let effective_limit = limit_override
         .unwrap_or(cfg.top_k)
         .clamp(1, cfg.top_k.clamp(1, MAX_SEMANTIC_TOP_K));
+    let mut scored_cases = scored_cases_facet;
+    if scored_cases.len() < effective_limit {
+        scored_cases.extend(scored_cases_bridge);
+    }
     scored_cases.truncate(effective_limit);
     scored_principles.truncate(effective_limit.min(4));
 
@@ -2538,7 +2651,7 @@ pub fn search_semantic_seeds_with_query_cache(
             .then_with(|| a.node_id.cmp(&b.node_id))
     });
 
-    Ok((seeds, needs_background_sync))
+    Ok((seeds, needs_background_sync, needs_force_rebuild))
 }
 
 /// Coalesced, concurrency-capped, failure-backed-off background indexer for standalone headless
@@ -2561,7 +2674,11 @@ fn cli_bg_sync_registry() -> &'static Mutex<CliBgSyncRegistry> {
 
 static CLI_BG_SYNC_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
-pub(crate) fn schedule_cli_background_sync(project_root: &Path, ks_home: &Path) {
+pub(crate) fn schedule_cli_background_sync(
+    project_root: &Path,
+    ks_home: &Path,
+    force_rebuild: bool,
+) {
     let key = canonical_or_buf(project_root);
     let now = Instant::now();
     {
@@ -2613,7 +2730,7 @@ pub(crate) fn schedule_cli_background_sync(project_root: &Path, ks_home: &Path) 
                 }
             }
             let mut guard = Guard { key, failed: true };
-            if sync_project_vectors(&root_owned, &home_owned, None, false, None).is_ok() {
+            if sync_project_vectors(&root_owned, &home_owned, None, force_rebuild, None).is_ok() {
                 guard.failed = false;
             }
         });
@@ -2627,12 +2744,12 @@ pub(crate) fn schedule_cli_background_sync(project_root: &Path, ks_home: &Path) 
 
 /// Pre-fetches semantic recall seeds for an incoming `POST /api/mcp` JSON-RPC `keystave_recall`
 /// call completely outside `WorkbenchController`'s mutex, sharing one query-embedding cache across
-/// projects and returning any project roots that need background bulk indexing.
+/// projects and returning `(project_root, force_rebuild)` pairs needing background bulk indexing.
 pub fn prefetch_mcp_recall_seeds(
     ks_home: &Path,
     active_project_root: Option<&Path>,
     rpc_payload: &Value,
-) -> (Option<PrecomputedSemanticRecall>, Vec<PathBuf>) {
+) -> (Option<PrecomputedSemanticRecall>, Vec<(PathBuf, bool)>) {
     if rpc_payload.get("method").and_then(Value::as_str) != Some("tools/call") {
         return (None, Vec::new());
     }
@@ -2659,8 +2776,7 @@ pub fn prefetch_mcp_recall_seeds(
         return (None, Vec::new());
     }
 
-    let (mcp_project_scope, persisted_active_pid, _, _) =
-        crate::mcp::read_mcp_tray_config_in_home(ks_home);
+    let (mcp_project_scope, _, _, _) = crate::mcp::read_mcp_tray_config_in_home(ks_home);
     let arg_project_id = args
         .get("project_id")
         .and_then(Value::as_str)
@@ -2725,24 +2841,13 @@ pub fn prefetch_mcp_recall_seeds(
     } else if let Some(root) = active_project_root {
         // Mirror `agent_mcp.rs`: desktop's active mounted vault takes precedence over `tray-config.json`.
         target_roots.push(root.to_path_buf());
-    } else if let Some(ref pid) = persisted_active_pid {
-        if let Some(root) =
-            crate::mcp::resolve_project_root_in_home(ks_home, pid, active_project_root)
-                .filter(|p| crate::mcp::is_initialized_vault_dir(p))
-        {
-            target_roots.push(root);
-        } else if let Some(first_valid) = crate::mcp::read_registered_projects_in_home(ks_home)
-            .into_iter()
-            .map(|e| PathBuf::from(e.path))
-            .find(|p| crate::mcp::is_initialized_vault_dir(p))
-        {
-            target_roots.push(first_valid);
-        }
     } else if let Some(first_valid) = crate::mcp::read_registered_projects_in_home(ks_home)
         .into_iter()
         .map(|e| PathBuf::from(e.path))
         .find(|p| crate::mcp::is_initialized_vault_dir(p))
     {
+        // Mirror `agent_mcp.rs:264-281`: when no vault is open yet, desktop mounts the first valid
+        // registered project (overwriting tray-config `active_project_id`), not `persisted_active_pid`.
         target_roots.push(first_valid);
     }
 
@@ -2764,7 +2869,7 @@ pub fn prefetch_mcp_recall_seeds(
         if !crate::mcp::is_initialized_vault_dir(&root) {
             continue;
         }
-        match search_semantic_seeds_with_query_cache(
+        match search_semantic_seeds_detailed(
             &root,
             ks_home,
             &req,
@@ -2773,10 +2878,10 @@ pub fn prefetch_mcp_recall_seeds(
             None,
             Some(&mut query_cache),
         ) {
-            Ok((seeds, needs_bg)) => {
+            Ok((seeds, needs_bg, needs_force)) => {
                 precomputed.insert(&root, seeds);
                 if needs_bg {
-                    needs_bg_roots.push(root);
+                    needs_bg_roots.push((root, needs_force));
                 }
             }
             Err(_) => {
@@ -2826,7 +2931,7 @@ impl RecallSeedProvider for SemanticSeedProvider {
 
     fn find_seeds(&self, req: &RecallRequest, branch_id: &str) -> Result<Vec<ExternalRecallSeed>> {
         let mut cache_guard = self.query_cache.lock().unwrap_or_else(|p| p.into_inner());
-        let (seeds, needs_bg) = search_semantic_seeds_with_query_cache(
+        let (seeds, needs_bg, needs_force) = search_semantic_seeds_detailed(
             &self.project_root,
             &self.ks_home,
             req,
@@ -2836,7 +2941,7 @@ impl RecallSeedProvider for SemanticSeedProvider {
             Some(&mut cache_guard),
         )?;
         if needs_bg {
-            schedule_cli_background_sync(&self.project_root, &self.ks_home);
+            schedule_cli_background_sync(&self.project_root, &self.ks_home, needs_force);
         }
         Ok(seeds)
     }

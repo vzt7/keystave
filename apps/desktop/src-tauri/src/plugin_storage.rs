@@ -151,17 +151,21 @@ fn validate_and_sanitize_nested_maps(
                         }
                     }
                 }
-                // Reject userinfo (`user:pass@host`) in `baseUrl` so credentials never land in
-                // plaintext `plugins.json`.
+                // Reject userinfo (`user:pass@host`), query strings, fragments, backslashes, or
+                // whitespace in `baseUrl` so credentials never land in plaintext `plugins.json`.
                 if key == "baseUrl" || key == "base_url" {
                     if let Some(raw_url) = val.as_str() {
                         let trimmed = raw_url.trim();
                         if !trimmed.is_empty()
-                            && keystave_core::parse_http_url_origin(trimmed).is_none()
+                            && keystave_core::normalize_base_url(
+                                keystave_core::SemanticProviderKind::OpenaiCompat,
+                                trimmed,
+                            )
+                            .is_err()
                         {
                             if strict {
                                 bail!(
-                                    "in {label} for '{plugin_id}.{key}': must be a valid http(s):// URL without userinfo or whitespace"
+                                    "in {label} for '{plugin_id}.{key}': must be a valid http(s):// URL without userinfo, query strings, fragments, or whitespace"
                                 );
                             }
                             keys_to_drop.push(key.clone());

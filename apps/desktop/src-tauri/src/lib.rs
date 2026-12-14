@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 use anyhow::{bail, Context, Result};
 use keystave_core::{
     canonical_http_origin, inspect_semantic_status, load_semantic_config,
-    prefetch_mcp_recall_seeds, search_semantic_seeds, sync_project_vectors,
+    prefetch_mcp_recall_seeds, search_semantic_seeds_detailed, sync_project_vectors,
     test_semantic_connection, GraphDb, ModeSchema, NodeClass, NodeMaturity,
     PrecomputedSemanticRecall, RecallRequest, SemanticConfigOverride, Vault, VaultWatcher,
     ViewportDimension,
@@ -108,6 +108,7 @@ impl Drop for WorkerRunningGuard {
         g.active_cancel = None;
         g.active_project = None;
         g.active_force_rebuild = false;
+        g.pending_jobs.clear();
     }
 }
 
@@ -395,7 +396,14 @@ impl SemanticIndexerState {
             g.active_cancel = None;
             g.active_project = None;
             g.active_force_rebuild = false;
+            g.pending_jobs.clear();
         }
+    }
+}
+
+impl Drop for TauriHostBridge {
+    fn drop(&mut self) {
+        self.semantic_indexer.cancel_all();
     }
 }
 
@@ -639,28 +647,32 @@ impl TauriHostBridge {
         // `WorkbenchController`'s mutex so slow Ollama/OpenAI HTTP calls never freeze desktop IPC.
         // Always pass `Some(...)` (defaulting to an empty precomputed map when disabled/empty) so
         // the locked desktop MCP path can NEVER fall back to synchronous HTTP under `controller.lock()`.
-        let precomputed_semantic: Option<PrecomputedSemanticRecall> = if command
-            == "dispatch_builtin_mcp_rpc"
-        {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
-            let rpc_ref = payload.get("rpc").unwrap_or(&payload);
-            let (pre, needs_bg_roots) = prefetch_mcp_recall_seeds(
-                &ctx.home_dir,
-                ctx.active_project_root.as_deref(),
-                rpc_ref,
-            );
-            for bg_root in needs_bg_roots {
-                self.semantic_indexer
-                    .schedule(bg_root, ctx.home_dir.clone(), None, false, false);
-            }
-            Some(pre.unwrap_or_default())
-        } else {
-            None
-        };
+        let precomputed_semantic: Option<PrecomputedSemanticRecall> =
+            if command == "dispatch_builtin_mcp_rpc" {
+                let ctx = self
+                    .read_context
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                let rpc_ref = payload.get("rpc").unwrap_or(&payload);
+                let (pre, needs_bg_roots) = prefetch_mcp_recall_seeds(
+                    &ctx.home_dir,
+                    ctx.active_project_root.as_deref(),
+                    rpc_ref,
+                );
+                for (bg_root, needs_force) in needs_bg_roots {
+                    self.semantic_indexer.schedule(
+                        bg_root,
+                        ctx.home_dir.clone(),
+                        None,
+                        needs_force,
+                        false,
+                    );
+                }
+                Some(pre.unwrap_or_default())
+            } else {
+                None
+            };
         let mut wb = self
             .controller
             .lock()
@@ -1370,9 +1382,10 @@ impl TauriHostBridge {
                     in_progress,
                     last_error,
                 );
+                // Omit `"revisions"` from lock-free semantic replies so they never advance
+                // `wb.lastSyncedRevisions` ahead of the webview's hydrated snapshot (Round-3 P1-3).
                 Ok(json!({
                     "snapshot_omitted": true,
-                    "revisions": ctx.revisions,
                     "result": serde_json::to_value(status)?,
                 }))
             })();
@@ -1391,7 +1404,8 @@ impl TauriHostBridge {
                 let origin = if raw_key.trim().is_empty() {
                     None
                 } else {
-                    p.base_url
+                    let resolved = p
+                        .base_url
                         .as_deref()
                         .and_then(canonical_http_origin)
                         .or_else(|| {
@@ -1404,7 +1418,13 @@ impl TauriHostBridge {
                             } else {
                                 None
                             }
-                        })
+                        });
+                    if resolved.is_none() {
+                        bail!(
+                            "Cannot save embedding API key without a valid http(s):// OpenAI-compatible base URL"
+                        );
+                    }
+                    resolved
                 };
                 Vault::write_embedding_api_key_with_origin_to_ks_dir(
                     &ctx.home_dir,
@@ -1418,7 +1438,6 @@ impl TauriHostBridge {
                 }
                 Ok(json!({
                     "snapshot_omitted": true,
-                    "revisions": ctx.revisions,
                     "result": {
                         "saved": true,
                         "has_embedding_api_key": !raw_key.trim().is_empty(),
@@ -1444,7 +1463,6 @@ impl TauriHostBridge {
                 );
                 Ok(json!({
                     "snapshot_omitted": true,
-                    "revisions": ctx.revisions,
                     "result": serde_json::to_value(out)?,
                 }))
             })();
@@ -1476,7 +1494,6 @@ impl TauriHostBridge {
                     )?;
                     return Ok(json!({
                         "snapshot_omitted": true,
-                        "revisions": ctx.revisions,
                         "result": serde_json::to_value(stats)?,
                     }));
                 }
@@ -1500,7 +1517,6 @@ impl TauriHostBridge {
                 );
                 Ok(json!({
                     "snapshot_omitted": true,
-                    "revisions": ctx.revisions,
                     "result": serde_json::to_value(status)?,
                 }))
             })();
@@ -1516,14 +1532,12 @@ impl TauriHostBridge {
                 if ctx.read_only_newer_format {
                     return Ok(json!({
                         "snapshot_omitted": true,
-                        "revisions": ctx.revisions,
                         "result": { "seeds": [] },
                     }));
                 }
                 let Some(root) = ctx.active_project_root.as_deref() else {
                     return Ok(json!({
                         "snapshot_omitted": true,
-                        "revisions": ctx.revisions,
                         "result": { "seeds": [] },
                     }));
                 };
@@ -1566,13 +1580,14 @@ impl TauriHostBridge {
                     branch_id: branch_id.to_string(),
                     ..Default::default()
                 };
-                let (seeds, needs_bg) = search_semantic_seeds(
+                let (seeds, needs_bg, needs_force) = search_semantic_seeds_detailed(
                     root,
                     &ctx.home_dir,
                     &req,
                     branch_id,
                     p.limit,
                     p.settings_override.as_ref(),
+                    None,
                 )?;
                 if needs_bg {
                     // Pass `override_cfg = None` so routine assistant recalls NEVER cancel or
@@ -1581,13 +1596,12 @@ impl TauriHostBridge {
                         root.to_path_buf(),
                         ctx.home_dir.clone(),
                         None,
-                        false,
+                        needs_force,
                         true,
                     );
                 }
                 Ok(json!({
                     "snapshot_omitted": true,
-                    "revisions": ctx.revisions,
                     "result": { "seeds": seeds },
                 }))
             })();
@@ -4048,7 +4062,11 @@ kinds:
     #[test]
     fn semantic_recall_ipc_runs_lock_free_and_stores_key_in_host_secrets() {
         let tmp = TempDir::new().expect("tempdir");
-        let bridge = sample_bridge(tmp.path());
+        let ks_home = tmp.path().join("ks-home");
+        let proj = tmp.path().join("proj");
+        drop(keystave_core::fixtures::init_with_w_partnership_sample(&proj).expect("sample vault"));
+        let bridge = TauriHostBridge::open_workspace(ks_home, Some(&proj), 1280, 720)
+            .expect("open workspace bridge");
 
         // Hold the WorkbenchController mutex on the test thread to PROVE semantic_recall_* IPC
         // never blocks on controller lock!
@@ -4058,15 +4076,28 @@ kinds:
             .dispatch_ipc_command("semantic_recall_status", json!({}))
             .expect("lock-free semantic_recall_status");
         assert_eq!(st["snapshot_omitted"], json!(true));
+        // Round-3 P1-3: lock-free semantic replies must omit `revisions` to avoid HUD watermark poisoning
+        assert!(st.get("revisions").is_none());
         assert_eq!(st["result"]["enabled"], json!(false));
         assert_eq!(st["result"]["has_embedding_api_key"], json!(false));
+
+        // Round-3 P1-5: refusing to save an unbound key when saved provider is Ollama and no `base_url` is given
+        assert!(bridge
+            .dispatch_ipc_command(
+                "semantic_recall_set_api_key",
+                json!({ "api_key": "sk-unbound-rejected" }),
+            )
+            .is_err());
 
         let saved = bridge
             .dispatch_ipc_command(
                 "semantic_recall_set_api_key",
-                json!({ "api_key": "sk-lockfree-embed-test" }),
+                json!({
+                    "api_key": "sk-lockfree-embed-test",
+                    "base_url": "https://api.openai.com/v1"
+                }),
             )
-            .expect("lock-free semantic_recall_set_api_key");
+            .expect("lock-free semantic_recall_set_api_key with valid origin");
         assert_eq!(saved["result"]["saved"], json!(true));
         assert_eq!(saved["result"]["has_embedding_api_key"], json!(true));
 

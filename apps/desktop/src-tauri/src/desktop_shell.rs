@@ -797,7 +797,13 @@ async fn plugin_state_load(
     tauri::async_runtime::spawn_blocking(move || {
         let global = plugin_storage::load_global(&home_dir)?;
         let project = match resolved_root.as_deref() {
-            Some(root) => plugin_storage::load_project(root)?,
+            Some(root) => plugin_storage::load_project(root).unwrap_or_else(|err| {
+                eprintln!(
+                    "[keystave] ignoring malformed project plugin-state.json in {}: {err:#}",
+                    root.display()
+                );
+                plugin_storage::ProjectPluginStateFile::default()
+            }),
             None => plugin_storage::ProjectPluginStateFile::default(),
         };
         Ok::<_, anyhow::Error>(plugin_storage::PluginStateBundle {
@@ -848,12 +854,13 @@ async fn plugin_state_save(
                             } else {
                                 None
                             };
-                        let (_, bound_origin, _, _) =
+                        let (has_emb, bound_origin, _, _) =
                             keystave_core::Vault::read_semantic_passive_secrets_in_ks_dir(
                                 &home_dir, "",
                             );
                         let origin_changed = (prev_origin.is_some() && prev_origin != next_origin)
-                            || (bound_origin.is_some() && bound_origin != next_origin);
+                            || (bound_origin.is_some() && bound_origin != next_origin)
+                            || (has_emb && bound_origin.is_none() && prev_origin != next_origin);
                         if origin_changed {
                             let _ = keystave_core::Vault::write_embedding_api_key_to_ks_dir(
                                 &home_dir, "",

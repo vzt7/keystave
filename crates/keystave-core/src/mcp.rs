@@ -845,6 +845,7 @@ fn call_tool(
             args,
             opts.channel,
             opts.precomputed_semantic,
+            None,
         ) {
             Ok(payload) => tool_result(payload),
             Err(err) => tool_error(format!("Error: {err}")),
@@ -1080,6 +1081,21 @@ pub fn effective_ks_home_for_vault(vault_root: &Path) -> PathBuf {
         return vault_root.join(".keystave");
     }
     resolve_keystave_home_dir().unwrap_or_else(|| vault_root.join(".keystave"))
+}
+
+/// Resolves the trusted global `ks_home` (`$KEYSTAVE_HOME` or `~/.keystave`) for semantic recall
+/// config & credentials. NEVER falls back to `<vault_root>/.keystave` (e.g. for vaults under `/tmp`
+/// or `$TMPDIR`), preventing untrusted project folders from hijacking semantic endpoints or
+/// exfiltrating host environment secrets (Round-3 P0-1).
+pub fn resolve_trusted_semantic_ks_home(vault_root: &Path) -> Option<PathBuf> {
+    let ks_home = resolve_keystave_home_dir()?;
+    let proj_ks = vault_root.join(".keystave");
+    let canon_home = fs::canonicalize(&ks_home).unwrap_or_else(|_| ks_home.clone());
+    let canon_proj = fs::canonicalize(&proj_ks).unwrap_or(proj_ks);
+    if canon_home == canon_proj {
+        return None;
+    }
+    Some(ks_home)
 }
 
 /// Returns whether `dir` is an initialized Keystave project root, rather than a bare `~` whose
@@ -1749,6 +1765,7 @@ fn recall_across_projects(
     req: &RecallRequest,
     requested_project_ids: &[String],
     precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
+    explicit_semantic_ks_home: Option<&Path>,
 ) -> Result<RecallResponse> {
     let all_projects = list_projects_in_home(ks_home, Some(current_vault_root));
     let filter_all = requested_project_ids.is_empty()
@@ -1824,18 +1841,29 @@ fn recall_across_projects(
             if let Some(seeds) = pre.seeds_for_root(&proj_root) {
                 proj_req.external_seeds = seeds.to_vec();
             }
-        } else if let Ok((seeds, needs_bg)) = crate::search_semantic_seeds_with_query_cache(
-            &proj_root,
-            ks_home,
-            &proj_req,
-            &branch_id,
-            None,
-            None,
-            Some(&mut query_cache),
-        ) {
-            proj_req.external_seeds = seeds;
-            if needs_bg {
-                crate::semantic::schedule_cli_background_sync(&proj_root, ks_home);
+        } else if let Some(sem_home) = explicit_semantic_ks_home
+            .map(Path::to_path_buf)
+            .or_else(|| resolve_trusted_semantic_ks_home(&proj_root))
+        {
+            if let Ok((seeds, needs_bg, needs_force)) =
+                crate::semantic::search_semantic_seeds_detailed(
+                    &proj_root,
+                    &sem_home,
+                    &proj_req,
+                    &branch_id,
+                    None,
+                    None,
+                    Some(&mut query_cache),
+                )
+            {
+                proj_req.external_seeds = seeds;
+                if needs_bg {
+                    crate::semantic::schedule_cli_background_sync(
+                        &proj_root,
+                        &sem_home,
+                        needs_force,
+                    );
+                }
             }
         }
         let Ok(mut sub) = proj_vault.recall(&proj_req) else {
@@ -1983,6 +2011,7 @@ fn execute_single_vault_tool(
     effective_channel: &str,
     project_context: Option<(String, String, Vec<ProjectSummary>)>,
     precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
+    explicit_semantic_ks_home: Option<&Path>,
 ) -> Result<Value> {
     vault.sync_all()?;
     match tool_name {
@@ -1999,18 +2028,22 @@ fn execute_single_vault_tool(
                         req.external_seeds = seeds.to_vec();
                     }
                     vault.recall(&req)?
-                } else {
-                    let ks_home = effective_ks_home_for_vault(vault.root());
+                } else if let Some(sem_home) = explicit_semantic_ks_home
+                    .map(Path::to_path_buf)
+                    .or_else(|| resolve_trusted_semantic_ks_home(vault.root()))
+                {
                     if let Some(provider) =
                         crate::semantic::SemanticSeedProvider::for_project_if_enabled(
                             vault.root(),
-                            &ks_home,
+                            &sem_home,
                         )
                     {
                         vault.recall_with_providers(&req, &[&provider])?
                     } else {
                         vault.recall(&req)?
                     }
+                } else {
+                    vault.recall(&req)?
                 }
             } else {
                 vault.recall(&req)?
@@ -2097,7 +2130,27 @@ pub fn dispatch_tool_call_with_channel(
     args: Value,
     channel: &str,
 ) -> Result<Value> {
-    dispatch_tool_call_with_channel_and_semantic(vault, tool_name, args, channel, None)
+    dispatch_tool_call_with_channel_and_semantic(vault, tool_name, args, channel, None, None)
+}
+
+/// Dispatches an MCP tool call with an explicit trusted `ks_home` for semantic recall
+/// (useful for parallel tests that isolate global `plugins.json` / secrets without mutating
+/// process-global `KEYSTAVE_HOME`).
+pub fn dispatch_tool_call_with_semantic_home(
+    vault: &mut Vault,
+    tool_name: &str,
+    args: Value,
+    channel: &str,
+    semantic_ks_home: Option<&Path>,
+) -> Result<Value> {
+    dispatch_tool_call_with_channel_and_semantic(
+        vault,
+        tool_name,
+        args,
+        channel,
+        None,
+        semantic_ks_home,
+    )
 }
 
 fn dispatch_tool_call_with_channel_and_semantic(
@@ -2106,6 +2159,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
     args: Value,
     channel: &str,
     precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
+    explicit_semantic_ks_home: Option<&Path>,
 ) -> Result<Value> {
     let effective_channel = if channel.trim().is_empty() {
         "mcp"
@@ -2115,7 +2169,15 @@ fn dispatch_tool_call_with_channel_and_semantic(
 
     // Built-in assistant runs strictly against the active project's Vault passed by the host.
     if effective_channel == "agent" {
-        return execute_single_vault_tool(vault, tool_name, args, effective_channel, None, None);
+        return execute_single_vault_tool(
+            vault,
+            tool_name,
+            args,
+            effective_channel,
+            None,
+            None,
+            None,
+        );
     }
 
     let ks_home = effective_ks_home_for_vault(vault.root());
@@ -2173,6 +2235,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
             &req,
             &arg_project_ids,
             precomputed_semantic,
+            explicit_semantic_ks_home,
         )?;
         return Ok(serde_json::to_value(res)?);
     }
@@ -2246,6 +2309,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
                 effective_channel,
                 project_context,
                 precomputed_semantic,
+                explicit_semantic_ks_home,
             );
         }
         *vault = Vault::open(&target_root)?;
@@ -2258,6 +2322,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
         effective_channel,
         project_context,
         precomputed_semantic,
+        explicit_semantic_ks_home,
     )
 }
 

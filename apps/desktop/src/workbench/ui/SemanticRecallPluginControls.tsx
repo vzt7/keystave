@@ -20,7 +20,7 @@ export interface SemanticRecallPluginControlsProps {
   lang: "zh" | "en";
   enabled: boolean;
   settingsRevision: number;
-  onBeforeAction?: () => void;
+  onBeforeAction?: () => boolean | void;
 }
 
 function isLoopbackUrl(rawUrl: string): boolean {
@@ -107,9 +107,9 @@ export function SemanticRecallPluginControls({
 
   const refreshStatus = useCallback(async () => {
     const reqSeq = ++statusReqSeqRef.current;
-    const cur = readCurrentSemanticSettings();
     try {
       await wb.pluginHost?.flushPersistence?.();
+      const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_status", {
         settings_override: toSemanticSettingsOverride(cur, enabled),
       });
@@ -183,9 +183,9 @@ export function SemanticRecallPluginControls({
   const handleSaveApiKey = async () => {
     const key = draftApiKey.trim();
     if (!key) return;
+    if (onBeforeAction?.() === false) return;
     setSavingKey(true);
     try {
-      onBeforeAction?.();
       await wb.pluginHost?.flushPersistence?.();
       const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_set_api_key", {
@@ -226,11 +226,11 @@ export function SemanticRecallPluginControls({
   };
 
   const handleTestConnection = async () => {
+    if (onBeforeAction?.() === false) return;
     const reqSeq = ++testReqSeqRef.current;
     setTesting(true);
     setTestResult(null);
     try {
-      onBeforeAction?.();
       await wb.pluginHost?.flushPersistence?.();
       const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_test", {
@@ -261,10 +261,10 @@ export function SemanticRecallPluginControls({
   };
 
   const handleSync = async (forceRebuild: boolean) => {
+    if (onBeforeAction?.() === false) return;
     const syncSeq = ++statusReqSeqRef.current;
     setSyncing(true);
     try {
-      onBeforeAction?.();
       await wb.pluginHost?.flushPersistence?.();
       const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_sync", {

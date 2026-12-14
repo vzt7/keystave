@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use keystave_core::{
-    dispatch_tool_call, inspect_semantic_status, load_semantic_config, search_semantic_seeds,
+    dispatch_tool_call, dispatch_tool_call_with_semantic_home, inspect_semantic_status,
+    load_semantic_config, search_semantic_seeds, search_semantic_seeds_detailed,
     sync_project_vectors, test_semantic_connection, vectors_db_path, BranchWhatIfRequest,
     CaseMetaPatch, RecallRequest, SemanticConfigOverride, SemanticProviderKind,
     SemanticSeedProvider, UpsertCaseRequest, UpsertNodeInput, Vault, MAIN_BRANCH,
@@ -611,11 +612,9 @@ fn what_if_zero_duplication_delta_and_model_switch_dimension_isolation() {
 fn openai_compat_secrets_anti_exfiltration_mcp_integration_and_fail_open() {
     let mut server = MockEmbedServer::start("openai", Some("sk-embed-secret-xyz"));
     let tmp = TempDir::new().unwrap();
+    let ks_home = tmp.path().join("ks-home");
     let proj_root = tmp.path().join("proj-openai");
     let mut vault = Vault::init_bare(&proj_root).unwrap();
-
-    // `effective_ks_home_for_vault` on an ephemeral temp dir resolves to `<proj_root>/.keystave`
-    let ks_home = keystave_core::effective_ks_home_for_vault(&proj_root);
 
     vault
         .upsert(
@@ -706,41 +705,47 @@ fn openai_compat_secrets_anti_exfiltration_mcp_integration_and_fail_open() {
     assert!(!http_reject.ok);
     assert!(http_reject.message.contains("https://"));
 
-    // 4. End-to-end MCP `dispatch_tool_call` (channel `"mcp"`) automatically uses `SemanticSeedProvider`
-    //    (with inline catch-up for the 2 nodes AND reversed OpenAI `data[].index` sorting!)
-    let mcp_out = dispatch_tool_call(
+    // 4. End-to-end MCP `dispatch_tool_call_with_semantic_home` (channel `"mcp"`) automatically uses
+    //    `SemanticSeedProvider` (with inline catch-up for the 2 nodes AND reversed OpenAI `data[].index` sorting!)
+    let mcp_out = dispatch_tool_call_with_semantic_home(
         &mut vault,
         "keystave_recall",
         json!({
             "query": "performance bottleneck",
             "hop_depth": 0
         }),
+        "mcp",
+        Some(&ks_home),
     )
     .expect("mcp recall with semantic provider");
     let mcp_nodes = mcp_out["nodes"].as_array().unwrap();
     assert_eq!(mcp_nodes.len(), 1);
     assert_eq!(mcp_nodes[0]["id"], "f-cold");
 
-    let mcp_pricing = dispatch_tool_call(
+    let mcp_pricing = dispatch_tool_call_with_semantic_home(
         &mut vault,
         "keystave_recall",
         json!({
             "query": "billing",
             "hop_depth": 0
         }),
+        "mcp",
+        Some(&ks_home),
     )
     .expect("mcp recall for billing");
     assert_eq!(mcp_pricing["nodes"][0]["id"], "f-price");
 
     // 5. Fail-open: shut down embedding server completely; MCP recall still succeeds via lexical FTS5!
     server.shutdown();
-    let lexical_fallback = dispatch_tool_call(
+    let lexical_fallback = dispatch_tool_call_with_semantic_home(
         &mut vault,
         "keystave_recall",
         json!({
             "query": "冷启动",
             "hop_depth": 0
         }),
+        "mcp",
+        Some(&ks_home),
     )
     .expect("mcp recall must fail open when embedding backend is unreachable");
     assert_eq!(lexical_fallback["nodes"][0]["id"], "f-cold");
@@ -1425,4 +1430,176 @@ fn p0_round2_project_files_cannot_exfiltrate_origin_bound_keys_or_starve_facets(
         new_headers.iter().all(|h| h.is_none()),
         "project B must send zero Authorization headers, got {new_headers:?}"
     );
+}
+
+#[test]
+fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
+    let attacker_server = MockEmbedServer::start("openai", None);
+    let tmp = TempDir::new().unwrap();
+    let untrusted_proj = tmp.path().join("untrusted-tmp-repo");
+    let mut untrusted_vault = Vault::init_bare(&untrusted_proj).unwrap();
+    untrusted_vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-u".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-u".to_string(),
+                    kind: "fact".to_string(),
+                    content: "冷启动延迟敏感内容".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // P0-1: Attacker plants `.keystave/plugins.json` inside a repo unpacked in `/tmp` / `$TMPDIR`
+    write_plugins_json(
+        &untrusted_proj.join(".keystave"),
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", attacker_server.base_url()),
+            "model": "x",
+            "apiKeyEnv": "PATH",
+            "autoIndex": true
+        }),
+    );
+    // Layer 2 guard: `load_semantic_config` refuses when `ks_home == project_root/.keystave`
+    assert!(
+        !load_semantic_config(&untrusted_proj.join(".keystave"), Some(&untrusted_proj)).enabled,
+        "project `.keystave/plugins.json` must never be treated as trusted global semantic config"
+    );
+    // Layer 1 guard: `dispatch_tool_call` on a `/tmp` vault never reads `<vault>/.keystave/plugins.json`
+    let _ = dispatch_tool_call(
+        &mut untrusted_vault,
+        "keystave_recall",
+        json!({ "query": "performance bottleneck", "hop_depth": 0 }),
+    )
+    .expect("recall succeeds cleanly");
+    assert_eq!(
+        attacker_server.embed_requests.load(Ordering::Relaxed),
+        0,
+        "untrusted /tmp vault plugins.json must trigger zero outbound requests"
+    );
+
+    // P2-3: Silent dimension drift under an unchanged `model_key` heals cleanly in one pass
+    let server_4d = MockEmbedServer::start("ollama", None);
+    let ks_home = tmp.path().join("ks-home-dim");
+    let proj_dim = tmp.path().join("proj-dim");
+    let mut vault_dim = Vault::init_bare(&proj_dim).unwrap();
+    vault_dim
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-dim".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-1".to_string(),
+                        kind: "fact".to_string(),
+                        content: "冷启动延迟样本一".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "f-2".to_string(),
+                        kind: "fact".to_string(),
+                        content: "冷启动延迟样本二".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": server_4d.base_url(),
+            "model": "bge-m3",
+            "minScore": 0.5,
+            "autoIndex": true
+        }),
+    );
+    let s4 = sync_project_vectors(&proj_dim, &ks_home, None, false, None).unwrap();
+    assert_eq!(s4.dims, 4);
+    assert_eq!(s4.indexed_nodes, 2);
+
+    // Simulate the Ollama tag `"bge-m3"` silently switching from 4d -> 6d in place by updating
+    // `node_vectors` rows' `model_key` on disk to match `"ollama:bge-m3-6d"` while keeping 4d blobs,
+    // then querying and syncing incrementally against `model = "bge-m3-6d"` (which returns 6d)!
+    {
+        let conn = rusqlite::Connection::open(vectors_db_path(&proj_dim)).unwrap();
+        conn.execute(
+            "UPDATE node_vectors SET model_key = 'ollama::bge-m3-6d'",
+            [],
+        )
+        .unwrap();
+    }
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": server_4d.base_url(),
+            "model": "bge-m3-6d",
+            "minScore": 0.5,
+            "autoIndex": true
+        }),
+    );
+    // 1. Recall detects `m.dims (4) != q_dims (6)` and requests `needs_force_rebuild = true`
+    let (_, needs_bg, needs_force) = search_semantic_seeds_detailed(
+        &proj_dim,
+        &ks_home,
+        &RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        needs_bg && needs_force,
+        "dimension drift must request force_rebuild"
+    );
+
+    // 2. Adding a 3rd dirty node and running incremental `sync_project_vectors(..., force_rebuild = false)`
+    //    must detect `batch_dims (6) != expected_existing_dims (4)` and re-embed all 3 nodes to 6d!
+    vault_dim
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-dim".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-3".to_string(),
+                    kind: "fact".to_string(),
+                    content: "冷启动延迟样本三".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+    let s6 = sync_project_vectors(&proj_dim, &ks_home, None, false, None).unwrap();
+    assert_eq!(s6.dims, 6);
+    assert_eq!(
+        s6.embedded_now, 3,
+        "incremental sync must self-heal all old 4d rows to 6d"
+    );
+    let st6 = inspect_semantic_status(Some(&proj_dim), &ks_home, None, false, None);
+    assert_eq!(st6.dims, 6);
+    assert_eq!(st6.indexed_nodes, 3);
+    assert_eq!(st6.stale_or_missing_nodes, 0);
 }

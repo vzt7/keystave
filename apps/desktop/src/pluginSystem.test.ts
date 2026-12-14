@@ -5087,6 +5087,7 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
   assert.strictEqual(calls[0].include_folded, true);
 
   // 2b. Fresh boot with persisted `enabledMap` parks in `dormant` until first `onRecall`
+  const bootSavedPayloads: Array<Record<string, unknown>> = [];
   const bootHost = new KeystavePluginHost({
     ...createMockEnvironment(createMockSnapshot()),
     persistenceBackend: {
@@ -5100,7 +5101,9 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
         project: { version: 1, settings: {}, kv: {} },
         projectId: "proj-mock",
       }),
-      saveGlobal: async () => {},
+      saveGlobal: async (payload) => {
+        bootSavedPayloads.push(payload.settings[SEMANTIC_RECALL_PLUGIN_ID] ?? {});
+      },
       saveProject: async () => {},
     },
   });
@@ -5114,6 +5117,16 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
     }),
   ]);
   await bootHost.hydratePersistenceFromHost("proj-mock");
+  // Round-3 P1-2: synchronous multi-field updates coalesce into ONE atomic `saveGlobal` call
+  bootHost.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "provider", "openai_compat");
+  bootHost.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "baseUrl", "https://api.openai.com/v1");
+  bootHost.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "model", "text-embedding-3-small");
+  await bootHost.flushPersistence();
+  assert.strictEqual(bootSavedPayloads.length, 1);
+  assert.strictEqual(bootSavedPayloads[0].provider, "openai_compat");
+  assert.strictEqual(bootSavedPayloads[0].baseUrl, "https://api.openai.com/v1");
+  assert.strictEqual(bootSavedPayloads[0].model, "text-embedding-3-small");
+
   assert.strictEqual(bootHost.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state, "dormant");
   assert.strictEqual(lazyFetchCount, 0);
   const lazySeeds = await bootHost.collectRecallSeeds({

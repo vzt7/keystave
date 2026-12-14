@@ -211,8 +211,16 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     reloadPlugin: vi.fn(async () => true),
   } as unknown as typeof wb.pluginHost;
 
+  // P1-1: mounting while `#settings-plugins-section` is absent (`targetEl === null`) and then
+  // re-rendering once it exists must never violate React's Rules of Hooks!
+  paneEl.remove();
   const root = renderRootSync(rootEl, <SettingsPluginsIsland />);
   unmountRoot = () => root.unmount();
+  expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).toBeNull();
+  document.body.append(paneEl);
+  act(() => {
+    root.render(<SettingsPluginsIsland container={paneEl} />);
+  });
 
   expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
   expect(paneEl.querySelector('[data-semantic-recall-controls="true"]')).not.toBeNull();
@@ -268,7 +276,15 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     fireEvent.blur(urlInput);
     renderSettingsPluginsManager();
   });
+  // P1-4: failed validation preserves draft text for correction & never persists invalid URL
   expect(settingsMap.get("baseUrl")).toBe("https://api.openai.com/v1");
+  expect(urlInput.value).toBe("https://user:pass@evil.example/v1");
+  // Pressing Escape cancels the draft without bubbling
+  await act(async () => {
+    fireEvent.keyDown(urlInput, { key: "Escape" });
+    renderSettingsPluginsManager();
+  });
+  expect(urlInput.value).toBe("https://api.openai.com/v1");
 
   // P3-2: remote Ollama baseUrl displays remote-host privacy warning instead of "never leaves this machine"
   await act(async () => {

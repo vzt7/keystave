@@ -187,6 +187,9 @@ export class PluginPersistenceStore {
     this.globalSaveChainActive = true;
     const run = async () => {
       try {
+        // Yield one microtask so synchronous multi-field updates in the same tick
+        // (e.g. switching provider + baseUrl + model) coalesce into a single atomic save (P1-2).
+        await Promise.resolve();
         while (this.globalSaveQueued) {
           this.globalSaveQueued = false;
           const snapshot = cloneGlobalStore(this.globalState);
@@ -210,6 +213,7 @@ export class PluginPersistenceStore {
     this.projectSaveChainActive.add(projectId);
     const run = async () => {
       try {
+        await Promise.resolve();
         while (this.projectSaveQueued.has(projectId)) {
           this.projectSaveQueued.delete(projectId);
           const current = this.projectStates.get(projectId) ?? createEmptyProjectStore();

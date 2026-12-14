@@ -25,14 +25,15 @@ const SEMANTIC_API_KEY_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 function isValidSemanticBaseUrlDraft(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
-  if (/[\s?#\\@]/.test(trimmed)) return false;
+  if (/[\u0000-\u001f\u007f\s?#\\@]/.test(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);
     return (
       (parsed.protocol === "http:" || parsed.protocol === "https:") &&
       !parsed.username &&
       !parsed.password &&
-      parsed.hostname.length > 0
+      parsed.hostname.length > 0 &&
+      parsed.port !== "0"
     );
   } catch {
     return false;
@@ -53,7 +54,7 @@ export function SettingsPluginsIsland({
   const [semanticDrafts, setSemanticDrafts] = useState<Record<string, string>>({});
   const semanticDraftsRef = useRef<Record<string, string>>({});
 
-  const updateSemanticDraft = (key: string, value: string | undefined) => {
+  const updateSemanticDraft = useCallback((key: string, value: string | undefined) => {
     const next = { ...semanticDraftsRef.current };
     if (value === undefined) {
       delete next[key];
@@ -62,12 +63,128 @@ export function SettingsPluginsIsland({
     }
     semanticDraftsRef.current = next;
     setSemanticDrafts(next);
-  };
+  }, []);
 
-  const clearAllSemanticDrafts = () => {
+  const clearAllSemanticDrafts = useCallback(() => {
     semanticDraftsRef.current = {};
     setSemanticDrafts({});
-  };
+  }, []);
+
+  const handleSettingChange = useCallback(
+    (pid: string, key: string, value: boolean | number | string): boolean => {
+      if (!wb.pluginHost) return false;
+      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "provider") {
+        clearAllSemanticDrafts();
+        const nextProvider = value === "openai_compat" ? "openai_compat" : "ollama";
+        const curUrl = String(
+          wb.pluginHost.getPluginSetting(pid, "baseUrl", SEMANTIC_DEFAULT_OLLAMA_URL),
+        ).trim();
+        const curModel = String(
+          wb.pluginHost.getPluginSetting(pid, "model", SEMANTIC_DEFAULT_OLLAMA_MODEL),
+        ).trim();
+        wb.pluginHost.setPluginSetting(pid, key, nextProvider);
+        if (
+          !curUrl ||
+          curUrl === SEMANTIC_DEFAULT_OLLAMA_URL ||
+          curUrl === SEMANTIC_DEFAULT_OPENAI_URL
+        ) {
+          wb.pluginHost.setPluginSetting(
+            pid,
+            "baseUrl",
+            nextProvider === "openai_compat"
+              ? SEMANTIC_DEFAULT_OPENAI_URL
+              : SEMANTIC_DEFAULT_OLLAMA_URL,
+          );
+        }
+        if (
+          !curModel ||
+          curModel === SEMANTIC_DEFAULT_OLLAMA_MODEL ||
+          curModel === SEMANTIC_DEFAULT_OPENAI_MODEL
+        ) {
+          wb.pluginHost.setPluginSetting(
+            pid,
+            "model",
+            nextProvider === "openai_compat"
+              ? SEMANTIC_DEFAULT_OPENAI_MODEL
+              : SEMANTIC_DEFAULT_OLLAMA_MODEL,
+          );
+        }
+        renderSettingsPluginsManager();
+        return true;
+      }
+      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "baseUrl") {
+        const trimmed = String(value ?? "").trim();
+        if (!isValidSemanticBaseUrlDraft(trimmed)) {
+          showToast(
+            zh
+              ? "接口地址必须是合法的 http(s):// URL，且不得包含用户名/密码、空格或查询参数"
+              : "Base URL must be a valid http(s):// URL without credentials, whitespace, or query strings",
+            "ERROR",
+          );
+          return false;
+        }
+        wb.pluginHost.setPluginSetting(pid, key, trimmed);
+        renderSettingsPluginsManager();
+        return true;
+      }
+      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "apiKeyEnv") {
+        const trimmed = String(value ?? "").trim();
+        if (trimmed.length > 0 && !SEMANTIC_API_KEY_ENV_RE.test(trimmed)) {
+          showToast(
+            zh
+              ? "环境变量名仅支持字母、数字与下划线；请勿在此粘贴密钥，请使用下方「独立 Embedding 密钥」"
+              : "Env var name may only use letters, digits, and underscores; paste raw API keys into Dedicated Embedding Key below",
+            "ERROR",
+          );
+          return false;
+        }
+        wb.pluginHost.setPluginSetting(pid, key, trimmed);
+        renderSettingsPluginsManager();
+        return true;
+      }
+      wb.pluginHost.setPluginSetting(pid, key, value);
+      renderSettingsPluginsManager();
+      return true;
+    },
+    [clearAllSemanticDrafts, zh],
+  );
+
+  const commitSemanticStringDraft = useCallback(
+    (key: string): boolean => {
+      if (!Object.prototype.hasOwnProperty.call(semanticDraftsRef.current, key)) return true;
+      const draftVal = semanticDraftsRef.current[key];
+      if (!wb.pluginHost) {
+        updateSemanticDraft(key, undefined);
+        return true;
+      }
+      const curPersisted = String(
+        wb.pluginHost.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, key) ?? "",
+      );
+      if (draftVal.trim() === curPersisted.trim()) {
+        updateSemanticDraft(key, undefined);
+        return true;
+      }
+      const ok = handleSettingChange(SEMANTIC_RECALL_PLUGIN_ID, key, draftVal.trim());
+      if (ok) {
+        updateSemanticDraft(key, undefined);
+      }
+      // On validation failure, keep the draft text intact so the user can fix the typo and
+      // signal callers (`onBeforeAction`) to abort instead of sending a key to the old URL.
+      return ok;
+    },
+    [handleSettingChange, updateSemanticDraft],
+  );
+
+  const commitAllSemanticDrafts = useCallback((): boolean => {
+    const keys = Object.keys(semanticDraftsRef.current);
+    let allOk = true;
+    for (const k of keys) {
+      if (!commitSemanticStringDraft(k)) {
+        allOk = false;
+      }
+    }
+    return allOk;
+  }, [commitSemanticStringDraft]);
 
   const targetEl = inline
     ? null
@@ -119,107 +236,6 @@ export function SettingsPluginsIsland({
       );
     }
   };
-
-  const handleSettingChange = (
-    pid: string,
-    key: string,
-    value: boolean | number | string,
-  ) => {
-    if (!wb.pluginHost) return;
-    if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "provider") {
-      clearAllSemanticDrafts();
-      const nextProvider = value === "openai_compat" ? "openai_compat" : "ollama";
-      const curUrl = String(
-        wb.pluginHost.getPluginSetting(pid, "baseUrl", SEMANTIC_DEFAULT_OLLAMA_URL),
-      ).trim();
-      const curModel = String(
-        wb.pluginHost.getPluginSetting(pid, "model", SEMANTIC_DEFAULT_OLLAMA_MODEL),
-      ).trim();
-      wb.pluginHost.setPluginSetting(pid, key, nextProvider);
-      if (
-        !curUrl ||
-        curUrl === SEMANTIC_DEFAULT_OLLAMA_URL ||
-        curUrl === SEMANTIC_DEFAULT_OPENAI_URL
-      ) {
-        wb.pluginHost.setPluginSetting(
-          pid,
-          "baseUrl",
-          nextProvider === "openai_compat"
-            ? SEMANTIC_DEFAULT_OPENAI_URL
-            : SEMANTIC_DEFAULT_OLLAMA_URL,
-        );
-      }
-      if (
-        !curModel ||
-        curModel === SEMANTIC_DEFAULT_OLLAMA_MODEL ||
-        curModel === SEMANTIC_DEFAULT_OPENAI_MODEL
-      ) {
-        wb.pluginHost.setPluginSetting(
-          pid,
-          "model",
-          nextProvider === "openai_compat"
-            ? SEMANTIC_DEFAULT_OPENAI_MODEL
-            : SEMANTIC_DEFAULT_OLLAMA_MODEL,
-        );
-      }
-      renderSettingsPluginsManager();
-      return;
-    }
-    if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "baseUrl") {
-      const trimmed = String(value ?? "").trim();
-      if (!isValidSemanticBaseUrlDraft(trimmed)) {
-        showToast(
-          zh
-            ? "接口地址必须是合法的 http(s):// URL，且不得包含用户名/密码、空格或查询参数"
-            : "Base URL must be a valid http(s):// URL without credentials, whitespace, or query strings",
-          "ERROR",
-        );
-        return;
-      }
-      wb.pluginHost.setPluginSetting(pid, key, trimmed);
-      renderSettingsPluginsManager();
-      return;
-    }
-    if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "apiKeyEnv") {
-      const trimmed = String(value ?? "").trim();
-      if (trimmed.length > 0 && !SEMANTIC_API_KEY_ENV_RE.test(trimmed)) {
-        showToast(
-          zh
-            ? "环境变量名仅支持字母、数字与下划线；请勿在此粘贴密钥，请使用下方「独立 Embedding 密钥」"
-            : "Env var name may only use letters, digits, and underscores; paste raw API keys into Dedicated Embedding Key below",
-          "ERROR",
-        );
-        return;
-      }
-      wb.pluginHost.setPluginSetting(pid, key, trimmed);
-      renderSettingsPluginsManager();
-      return;
-    }
-    wb.pluginHost.setPluginSetting(pid, key, value);
-    renderSettingsPluginsManager();
-  };
-
-  const commitSemanticStringDraft = useCallback(
-    (key: string) => {
-      if (!Object.prototype.hasOwnProperty.call(semanticDraftsRef.current, key)) return;
-      const draftVal = semanticDraftsRef.current[key];
-      updateSemanticDraft(key, undefined);
-      if (!wb.pluginHost) return;
-      const curPersisted = String(
-        wb.pluginHost.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, key, ""),
-      );
-      if (draftVal.trim() === curPersisted.trim()) return;
-      handleSettingChange(SEMANTIC_RECALL_PLUGIN_ID, key, draftVal.trim());
-    },
-    [zh],
-  );
-
-  const commitAllSemanticDrafts = useCallback(() => {
-    const keys = Object.keys(semanticDraftsRef.current);
-    for (const k of keys) {
-      commitSemanticStringDraft(k);
-    }
-  }, [commitSemanticStringDraft]);
 
   const handleRequestReset = (pid: string, pluginTitle: string) => {
     openActionConfirmModal({
@@ -495,6 +511,7 @@ export function SettingsPluginsIsland({
                                 (ev.currentTarget as HTMLInputElement).blur();
                               } else if (ev.key === "Escape") {
                                 ev.preventDefault();
+                                ev.stopPropagation();
                                 updateSemanticDraft(field.key, undefined);
                               }
                             }}

@@ -648,6 +648,13 @@ export async function callDynamicIpcResult(
       };
     }
     const rawSnap = unwrapSnapshot(rawData);
+    if (isSlimSnapshotResponse(rawSnap)) {
+      return {
+        snapshot: applySlimSnapshot(rawSnap),
+        error: ipcErrorOf(rawData),
+        result: ipcValueOf(rawData),
+      };
+    }
     const rawSnapRecord =
       rawSnap && typeof rawSnap === "object"
         ? (rawSnap as unknown as Record<string, unknown>)

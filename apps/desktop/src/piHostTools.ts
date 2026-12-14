@@ -56,7 +56,10 @@ export interface RecallSeedRequestContext {
   entities: string[];
   case_ids: string[];
   tags: string[];
+  classes?: string[];
+  maturity?: string[];
   as_of_time?: string;
+  hop_depth?: number;
   include_principles?: boolean;
   include_folded?: boolean;
   limit: number;
@@ -180,7 +183,10 @@ export async function hostRecall(
         entities,
         case_ids: params.case_ids ?? [],
         tags,
+        ...(params.classes?.length ? { classes: params.classes } : {}),
+        ...(params.maturity?.length ? { maturity: params.maturity } : {}),
         as_of_time: asOfTime,
+        hop_depth: safeHopDepth,
         include_principles: params.include_principles ?? true,
         limit: safeSeedLimit ?? 24,
       });

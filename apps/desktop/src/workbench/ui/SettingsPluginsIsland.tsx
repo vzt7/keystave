@@ -1,3 +1,4 @@
+import { useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
@@ -21,6 +22,23 @@ import { useHudStore } from "./useHudStore.ts";
 
 const SEMANTIC_API_KEY_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
+function isValidSemanticBaseUrlDraft(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (/[\s?#\\@]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.hostname.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function SettingsPluginsIsland({
   inline = false,
   container,
@@ -32,6 +50,24 @@ export function SettingsPluginsIsland({
   const settingsRevision = useStore(pluginsSettingsStore, (s) => s.revision);
   const lang = wb.currentLang === "en" ? "en" : hudLang === "en" ? "en" : "zh";
   const zh = lang === "zh";
+  const [semanticDrafts, setSemanticDrafts] = useState<Record<string, string>>({});
+  const semanticDraftsRef = useRef<Record<string, string>>({});
+
+  const updateSemanticDraft = (key: string, value: string | undefined) => {
+    const next = { ...semanticDraftsRef.current };
+    if (value === undefined) {
+      delete next[key];
+    } else {
+      next[key] = value;
+    }
+    semanticDraftsRef.current = next;
+    setSemanticDrafts(next);
+  };
+
+  const clearAllSemanticDrafts = () => {
+    semanticDraftsRef.current = {};
+    setSemanticDrafts({});
+  };
 
   const targetEl = inline
     ? null
@@ -91,6 +127,7 @@ export function SettingsPluginsIsland({
   ) => {
     if (!wb.pluginHost) return;
     if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "provider") {
+      clearAllSemanticDrafts();
       const nextProvider = value === "openai_compat" ? "openai_compat" : "ollama";
       const curUrl = String(
         wb.pluginHost.getPluginSetting(pid, "baseUrl", SEMANTIC_DEFAULT_OLLAMA_URL),
@@ -128,6 +165,21 @@ export function SettingsPluginsIsland({
       renderSettingsPluginsManager();
       return;
     }
+    if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "baseUrl") {
+      const trimmed = String(value ?? "").trim();
+      if (!isValidSemanticBaseUrlDraft(trimmed)) {
+        showToast(
+          zh
+            ? "接口地址必须是合法的 http(s):// URL，且不得包含用户名/密码、空格或查询参数"
+            : "Base URL must be a valid http(s):// URL without credentials, whitespace, or query strings",
+          "ERROR",
+        );
+        return;
+      }
+      wb.pluginHost.setPluginSetting(pid, key, trimmed);
+      renderSettingsPluginsManager();
+      return;
+    }
     if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "apiKeyEnv") {
       const trimmed = String(value ?? "").trim();
       if (trimmed.length > 0 && !SEMANTIC_API_KEY_ENV_RE.test(trimmed)) {
@@ -147,6 +199,28 @@ export function SettingsPluginsIsland({
     renderSettingsPluginsManager();
   };
 
+  const commitSemanticStringDraft = useCallback(
+    (key: string) => {
+      if (!Object.prototype.hasOwnProperty.call(semanticDraftsRef.current, key)) return;
+      const draftVal = semanticDraftsRef.current[key];
+      updateSemanticDraft(key, undefined);
+      if (!wb.pluginHost) return;
+      const curPersisted = String(
+        wb.pluginHost.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, key, ""),
+      );
+      if (draftVal.trim() === curPersisted.trim()) return;
+      handleSettingChange(SEMANTIC_RECALL_PLUGIN_ID, key, draftVal.trim());
+    },
+    [zh],
+  );
+
+  const commitAllSemanticDrafts = useCallback(() => {
+    const keys = Object.keys(semanticDraftsRef.current);
+    for (const k of keys) {
+      commitSemanticStringDraft(k);
+    }
+  }, [commitSemanticStringDraft]);
+
   const handleRequestReset = (pid: string, pluginTitle: string) => {
     openActionConfirmModal({
       actionKey: `reset-plugin-settings::${pid}`,
@@ -157,6 +231,9 @@ export function SettingsPluginsIsland({
       confirmLabel: t("confirm.resetPluginConfirmBtn"),
       onConfirm: () => {
         if (!wb.pluginHost) return;
+        if (pid === SEMANTIC_RECALL_PLUGIN_ID) {
+          clearAllSemanticDrafts();
+        }
         wb.pluginHost.resetPluginSettings(pid);
         renderSettingsPluginsManager();
         showToast(
@@ -381,6 +458,12 @@ export function SettingsPluginsIsland({
                     }
                     if (field.type === "string") {
                       const ph = resolveLocalizedText(field.placeholder, lang);
+                      const isSemanticDeferred = def.id === SEMANTIC_RECALL_PLUGIN_ID;
+                      const displayVal =
+                        isSemanticDeferred &&
+                        Object.prototype.hasOwnProperty.call(semanticDrafts, field.key)
+                          ? semanticDrafts[field.key]
+                          : String(curVal ?? field.default);
                       return (
                         <label key={field.key} className="ks-plugin-setting-item">
                           <span>{fLabel}</span>
@@ -390,11 +473,31 @@ export function SettingsPluginsIsland({
                             data-plugin-setting-plugin={def.id}
                             data-plugin-setting-key={field.key}
                             data-plugin-setting-type="string"
-                            value={String(curVal ?? field.default)}
+                            value={displayVal}
                             placeholder={ph || undefined}
-                            onChange={(ev) =>
-                              handleSettingChange(def.id, field.key, ev.target.value)
-                            }
+                            onChange={(ev) => {
+                              if (isSemanticDeferred) {
+                                updateSemanticDraft(field.key, ev.target.value);
+                              } else {
+                                handleSettingChange(def.id, field.key, ev.target.value);
+                              }
+                            }}
+                            onBlur={() => {
+                              if (isSemanticDeferred) {
+                                commitSemanticStringDraft(field.key);
+                              }
+                            }}
+                            onKeyDown={(ev) => {
+                              if (!isSemanticDeferred) return;
+                              if (ev.key === "Enter") {
+                                ev.preventDefault();
+                                commitSemanticStringDraft(field.key);
+                                (ev.currentTarget as HTMLInputElement).blur();
+                              } else if (ev.key === "Escape") {
+                                ev.preventDefault();
+                                updateSemanticDraft(field.key, undefined);
+                              }
+                            }}
                           />
                         </label>
                       );
@@ -443,6 +546,7 @@ export function SettingsPluginsIsland({
                   lang={lang}
                   enabled={isEnabled}
                   settingsRevision={settingsRevision}
+                  onBeforeAction={commitAllSemanticDrafts}
                 />
               ) : null}
 

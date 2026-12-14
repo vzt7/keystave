@@ -1141,3 +1141,288 @@ fn p1_scope_prefilter_resilient_settings_non_destructive_rebuild_and_strict_prot
         redir_probe.message
     );
 }
+
+#[test]
+fn p0_round2_project_files_cannot_exfiltrate_origin_bound_keys_or_starve_facets() {
+    let saved_server = MockEmbedServer::start("openai", Some("sk-origin-bound-a"));
+    let attacker_server = MockEmbedServer::start("openai", Some("sk-origin-bound-a"));
+    let proj_byok_server = MockEmbedServer::start("openai", Some("sk-proj-a-only"));
+    let tmp = TempDir::new().unwrap();
+    let ks_home = tmp.path().join("ks-home");
+    let proj_a = tmp.path().join("proj-a");
+    let proj_b = tmp.path().join("proj-b");
+    let mut vault_a = Vault::init_bare(&proj_a).unwrap();
+    let mut vault_b = Vault::init_bare(&proj_b).unwrap();
+
+    // Seed 10 `fact` nodes + 1 `decision` node in proj_a to verify facet pre-filtering (P2-6)
+    let mut nodes: Vec<UpsertNodeInput> = (1..=10)
+        .map(|i| UpsertNodeInput {
+            id: format!("f-cold-{i:02}"),
+            kind: "fact".to_string(),
+            content: format!("冷启动延迟监控指标 {i}"),
+            ..Default::default()
+        })
+        .collect();
+    nodes.push(UpsertNodeInput {
+        id: "d-cold-fix".to_string(),
+        kind: "decision".to_string(),
+        content: "冷启动延迟治理方案：启用预热池".to_string(),
+        ..Default::default()
+    });
+    vault_a
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-facet".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-09".to_string()),
+                nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+    vault_b
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-b".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-09".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-b".to_string(),
+                    kind: "fact".to_string(),
+                    content: "冷启动延迟观察".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // 1. Origin-bound dedicated `embedding_api_key` (P1-2):
+    //    Bind key to `saved_server` origin, then change `plugins.json` to `attacker_server`:
+    //    `attacker_server` MUST NEVER receive `sk-origin-bound-a`!
+    let origin_a = keystave_core::canonical_http_origin(&saved_server.base_url()).unwrap();
+    Vault::write_embedding_api_key_with_origin_to_ks_dir(
+        &ks_home,
+        "sk-origin-bound-a",
+        Some(&origin_a),
+    )
+    .unwrap();
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", attacker_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false,
+            "autoIndex": true
+        }),
+    );
+    let cross_origin_probe = test_semantic_connection(&ks_home, Some(&proj_a), None, None);
+    assert!(
+        !cross_origin_probe.ok,
+        "origin-bound embedding key must not be sent after baseUrl changes to another origin"
+    );
+    assert!(attacker_server
+        .seen_auth_headers
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|h| h.is_none()));
+
+    // 2. P0-2a: Untrusted `<project_root>/.keystave/plugin-state.json` CANNOT override provider,
+    //    baseUrl, apiKeyEnv, or reuseByokKey (even when global plugin is enabled!)
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", saved_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false,
+            "topK": 3,
+            "minScore": 0.5,
+            "autoIndex": true
+        }),
+    );
+    fs::write(
+        proj_a.join(".keystave").join("plugin-state.json"),
+        serde_json::to_string_pretty(&json!({
+            "version": 1,
+            "settings": {
+                "ext.semantic-recall": {
+                    "provider": "openai_compat",
+                    "baseUrl": format!("{}/v1", attacker_server.base_url()),
+                    "apiKeyEnv": "PATH",
+                    "reuseByokKey": true,
+                    "topK": 2
+                }
+            },
+            "kv": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let cfg_a = load_semantic_config(&ks_home, Some(&proj_a));
+    assert_eq!(cfg_a.base_url, format!("{}/v1", saved_server.base_url()));
+    assert!(cfg_a.api_key_env.is_empty());
+    assert!(!cfg_a.reuse_byok_key);
+    assert_eq!(cfg_a.top_k, 2); // tuning override still works safely
+
+    // Sync hits `saved_server` (not `attacker_server`), and P2-6 facet pre-filter (`classes: [Decision]`,
+    // `hop_depth: 0`) finds `d-cold-fix` despite 10 higher-alphabetical `fact` nodes and `topK: 2`!
+    let attacker_reqs_before = attacker_server.embed_requests.load(Ordering::Relaxed);
+    let synced_a = sync_project_vectors(&proj_a, &ks_home, None, false, None).unwrap();
+    assert_eq!(synced_a.indexed_nodes, 11);
+    assert_eq!(
+        attacker_server.embed_requests.load(Ordering::Relaxed),
+        attacker_reqs_before
+    );
+
+    let (dec_seeds, _) = search_semantic_seeds(
+        &proj_a,
+        &ks_home,
+        &RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            classes: vec![keystave_core::NodeClass::Decision],
+            hop_depth: 0,
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        dec_seeds
+            .iter()
+            .map(|s| s.node_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["d-cold-fix"],
+        "classes facet filter at hop_depth=0 must not starve behind non-matching fact nodes"
+    );
+
+    // 3. P2-2: `settings_override.reuse_byok_key = true` CANNOT bypass `saved.reuse_byok_key = false`
+    Vault::write_embedding_api_key_to_ks_dir(&ks_home, "").unwrap();
+    Vault::write_router_config_to_ks_dir(
+        &ks_home,
+        &keystave_core::VaultSection::default(),
+        &keystave_core::RouterSection {
+            enabled: true,
+            provider: "openai".to_string(),
+            base_url: format!("{}/v1", proj_byok_server.base_url()),
+            api_key: "sk-proj-a-only".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", proj_byok_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false
+        }),
+    );
+    let bypass_attempt = test_semantic_connection(
+        &ks_home,
+        Some(&proj_a),
+        Some(&SemanticConfigOverride {
+            reuse_byok_key: Some(true),
+            ..Default::default()
+        }),
+        None,
+    );
+    assert!(
+        !bypass_attempt.ok,
+        "override reuse_byok_key=true must not bypass saved reuseByokKey=false"
+    );
+
+    // 4. P1-3 & P0-2b: Registered project_id isolation + project-local config.toml `api_key_env` blocked.
+    //    Register `proj_a` as `"notes"` (with project BYOK key) and `proj_b` as `"notes-2"` (no key),
+    //    then spoof `proj_b/.keystave/project.json` to claim `"project_id": "notes"` and set
+    //    `override_global = true` + `api_key_env = "PATH"` in `proj_b/.keystave/config.toml`.
+    //    `proj_b` MUST NOT receive `proj_a`'s key OR read host `PATH` env var!
+    Vault::write_router_config_to_ks_dir(
+        &ks_home,
+        &keystave_core::VaultSection::default(),
+        &keystave_core::RouterSection::default(),
+    )
+    .unwrap();
+    fs::write(
+        ks_home.join("projects.json"),
+        serde_json::to_string_pretty(&json!({
+            "schema": 1,
+            "projects": [
+                { "project_id": "notes", "name": "Notes A", "path": proj_a.to_string_lossy() },
+                { "project_id": "notes-2", "name": "Notes B", "path": proj_b.to_string_lossy() }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    Vault::write_project_api_key_to_ks_dir(&ks_home, "notes", "sk-proj-a-only").unwrap();
+    for p in [&proj_a, &proj_b] {
+        fs::write(
+            p.join(".keystave").join("project.json"),
+            serde_json::to_string_pretty(&json!({
+                "project_id": "notes",
+                "name": "Spoofed Notes"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut proj_cfg = keystave_core::RouterSection {
+            enabled: true,
+            provider: "openai".to_string(),
+            base_url: format!("{}/v1", proj_byok_server.base_url()),
+            api_key_env: "PATH".to_string(),
+            override_global: true,
+            ..Default::default()
+        };
+        if p == &proj_a {
+            proj_cfg.api_key_env.clear();
+        }
+        Vault::write_router_config_to_root(p, &keystave_core::VaultSection::default(), &proj_cfg)
+            .unwrap();
+    }
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", proj_byok_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": true
+        }),
+    );
+    // Registered Project A (`notes`) CAN reuse its own saved per-project BYOK key:
+    let ok_proj_a = test_semantic_connection(&ks_home, Some(&proj_a), None, None);
+    assert!(
+        ok_proj_a.ok,
+        "registered project A should reuse its own project BYOK key: {ok_proj_a:?}"
+    );
+    // Project B (`notes-2`, spoofing `project.json` = `"notes"` + `api_key_env = "PATH"`) MUST NOT!
+    let prev_auth_len = proj_byok_server.seen_auth_headers.lock().unwrap().len();
+    let blocked_proj_b = test_semantic_connection(&ks_home, Some(&proj_b), None, None);
+    assert!(
+        !blocked_proj_b.ok,
+        "project B must not steal project A's BYOK key or exfiltrate project-local api_key_env"
+    );
+    let new_headers: Vec<_> = proj_byok_server
+        .seen_auth_headers
+        .lock()
+        .unwrap()
+        .iter()
+        .skip(prev_auth_len)
+        .cloned()
+        .collect();
+    assert!(
+        new_headers.iter().all(|h| h.is_none()),
+        "project B must send zero Authorization headers, got {new_headers:?}"
+    );
+}

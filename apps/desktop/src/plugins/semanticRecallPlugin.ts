@@ -31,7 +31,10 @@ export interface SemanticSeedsHostRequest {
   queries?: string[];
   case_ids?: string[];
   tags?: string[];
+  classes?: string[];
+  maturity?: string[];
   as_of_time?: string;
+  hop_depth?: number;
   include_principles?: boolean;
   include_folded?: boolean;
   limit: number;
@@ -226,7 +229,14 @@ export function createSemanticRecallExtensionPlugin(
             queries: queryCtx.queries,
             ...(queryCtx.caseIds.length > 0 ? { case_ids: queryCtx.caseIds } : {}),
             ...(queryCtx.tags.length > 0 ? { tags: queryCtx.tags } : {}),
+            ...(queryCtx.classes && queryCtx.classes.length > 0
+              ? { classes: queryCtx.classes }
+              : {}),
+            ...(queryCtx.maturity && queryCtx.maturity.length > 0
+              ? { maturity: queryCtx.maturity }
+              : {}),
             ...(queryCtx.asOfTime ? { as_of_time: queryCtx.asOfTime } : {}),
+            ...(queryCtx.hopDepth !== undefined ? { hop_depth: queryCtx.hopDepth } : {}),
             ...(queryCtx.includePrinciples !== undefined
               ? { include_principles: queryCtx.includePrinciples }
               : {}),

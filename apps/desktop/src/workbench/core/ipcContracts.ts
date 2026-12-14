@@ -264,6 +264,7 @@ export interface WorkbenchIpcPayloadMap {
   };
   semantic_recall_set_api_key: {
     api_key: string;
+    base_url?: string;
   };
   semantic_recall_test: {
     settings_override?: SemanticConfigOverridePayload;
@@ -280,7 +281,10 @@ export interface WorkbenchIpcPayloadMap {
     queries?: string[];
     case_ids?: string[];
     tags?: string[];
+    classes?: string[];
+    maturity?: string[];
     as_of_time?: string;
+    hop_depth?: number;
     include_principles?: boolean;
     include_folded?: boolean;
     limit?: number;

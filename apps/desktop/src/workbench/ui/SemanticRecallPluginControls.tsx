@@ -13,12 +13,24 @@ import type {
   SemanticRecallTestResult,
 } from "../core/ipcContracts.ts";
 import { wb } from "../core/state.ts";
+import { renderSettingsPluginsManager } from "../settings/pluginManager.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 export interface SemanticRecallPluginControlsProps {
   lang: "zh" | "en";
   enabled: boolean;
   settingsRevision: number;
+  onBeforeAction?: () => void;
+}
+
+function isLoopbackUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
 }
 
 function readCurrentSemanticSettings() {
@@ -65,10 +77,12 @@ export function SemanticRecallPluginControls({
   lang,
   enabled,
   settingsRevision,
+  onBeforeAction,
 }: SemanticRecallPluginControlsProps) {
   const zh = lang === "zh";
   const settings = readCurrentSemanticSettings();
   const isOpenAi = settings.provider === "openai_compat";
+  const isLocalOllama = !isOpenAi && isLoopbackUrl(settings.baseUrl);
   const activeProjectId = useHudStore((s) => s.snapshot?.active_project_id ?? "");
   const sceneRev = useHudStore((s) => s.snapshot?.revisions?.scene ?? 0);
 
@@ -159,12 +173,25 @@ export function SemanticRecallPluginControls({
     return () => window.clearInterval(timer);
   }, [status?.indexing_in_progress, refreshStatus]);
 
+  const recoverIfCircuitBroken = async () => {
+    if (wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state === "circuit-broken") {
+      await wb.pluginHost.reloadPlugin(SEMANTIC_RECALL_PLUGIN_ID);
+      renderSettingsPluginsManager();
+    }
+  };
+
   const handleSaveApiKey = async () => {
     const key = draftApiKey.trim();
     if (!key) return;
     setSavingKey(true);
     try {
-      const res = await callIpcResult("semantic_recall_set_api_key", { api_key: key });
+      onBeforeAction?.();
+      await wb.pluginHost?.flushPersistence?.();
+      const cur = readCurrentSemanticSettings();
+      const res = await callIpcResult("semantic_recall_set_api_key", {
+        api_key: key,
+        base_url: cur.baseUrl,
+      });
       if (!mountedRef.current) return;
       if (res.error) {
         showToast(res.error, "ERROR");
@@ -203,8 +230,9 @@ export function SemanticRecallPluginControls({
     setTesting(true);
     setTestResult(null);
     try {
-      const cur = readCurrentSemanticSettings();
+      onBeforeAction?.();
       await wb.pluginHost?.flushPersistence?.();
+      const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_test", {
         settings_override: toSemanticSettingsOverride(cur, enabled),
         ...(draftApiKey.trim() ? { draft_api_key: draftApiKey.trim() } : {}),
@@ -220,7 +248,11 @@ export function SemanticRecallPluginControls({
           message: res.error,
         });
       } else if (res.result && typeof res.result === "object") {
-        setTestResult(res.result as SemanticRecallTestResult);
+        const parsed = res.result as SemanticRecallTestResult;
+        setTestResult(parsed);
+        if (parsed.ok) {
+          await recoverIfCircuitBroken();
+        }
       }
       await refreshStatus();
     } finally {
@@ -232,8 +264,9 @@ export function SemanticRecallPluginControls({
     const syncSeq = ++statusReqSeqRef.current;
     setSyncing(true);
     try {
-      const cur = readCurrentSemanticSettings();
+      onBeforeAction?.();
       await wb.pluginHost?.flushPersistence?.();
+      const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_sync", {
         force_rebuild: forceRebuild,
         wait: false,
@@ -246,6 +279,7 @@ export function SemanticRecallPluginControls({
         if (syncSeq === statusReqSeqRef.current && res.result && typeof res.result === "object") {
           setStatus(res.result as SemanticRecallStatusResult);
         }
+        await recoverIfCircuitBroken();
         showToast(
           forceRebuild
             ? zh
@@ -289,9 +323,13 @@ export function SemanticRecallPluginControls({
           ? zh
             ? "隐私说明：开启后节点标题、标签与正文会发送至所选 Embedding 接口以生成向量，向量本身保存在本地 .keystave/vectors.sqlite。"
             : "Privacy: node titles, tags, and text are sent to the configured Embedding endpoint to compute local vectors in .keystave/vectors.sqlite."
-          : zh
-            ? `本地离线计算，节点正文不出本机。若尚未拉取模型，请先运行：ollama pull ${settings.model}`
-            : `Local offline embeddings; node text never leaves this machine. Pull once via: ollama pull ${settings.model}`}
+          : isLocalOllama
+            ? zh
+              ? `本地离线计算，节点正文不出本机。若尚未拉取模型，请先运行：ollama pull ${settings.model}`
+              : `Local offline embeddings; node text never leaves this machine. Pull once via: ollama pull ${settings.model}`
+            : zh
+              ? `远程 Ollama 服务：节点标题、标签与正文会发送至 ${settings.baseUrl} 以计算向量，向量保存在本地 .keystave/vectors.sqlite。`
+              : `Remote Ollama host: node titles, tags, and text will be sent to ${settings.baseUrl} to compute local vectors in .keystave/vectors.sqlite.`}
       </div>
 
       {isOpenAi ? (

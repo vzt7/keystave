@@ -99,30 +99,90 @@ fn validate_entry_key(key: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_nested_maps(
+const SEMANTIC_GLOBAL_ONLY_KEYS: &[&str] = &[
+    "provider",
+    "baseUrl",
+    "base_url",
+    "model",
+    "apiKeyEnv",
+    "api_key_env",
+    "reuseByokKey",
+    "reuse_byok_key",
+    "autoIndex",
+    "auto_index",
+];
+
+fn validate_and_sanitize_nested_maps(
     label: &str,
-    map: &BTreeMap<String, BTreeMap<String, Value>>,
+    map: &mut BTreeMap<String, BTreeMap<String, Value>>,
+    is_project_scope: bool,
+    strict: bool,
 ) -> Result<()> {
-    for (plugin_id, entries) in map {
+    for (plugin_id, entries) in map.iter_mut() {
         validate_plugin_id(plugin_id).with_context(|| format!("in {label}"))?;
-        for (key, val) in entries {
+        let mut keys_to_drop: Vec<String> = Vec::new();
+        for (key, val) in entries.iter() {
             validate_entry_key(key).with_context(|| format!("in {label} for '{plugin_id}'"))?;
-            // Reject raw API keys accidentally pasted into `ext.semantic-recall.apiKeyEnv`
-            // before persisting plaintext JSON to `~/.keystave/plugins.json`.
-            if plugin_id == keystave_core::SEMANTIC_RECALL_PLUGIN_ID
-                && (key == "apiKeyEnv" || key == "api_key_env")
-            {
-                if let Some(raw_env) = val.as_str() {
-                    keystave_core::validate_api_key_env_name(raw_env)
-                        .with_context(|| format!("in {label} for '{plugin_id}.{key}'"))?;
+            if plugin_id == keystave_core::SEMANTIC_RECALL_PLUGIN_ID {
+                // Security invariant (P0-2): project-local `.keystave/plugin-state.json` must NEVER
+                // control semantic endpoint, provider, model, or credential selection.
+                if is_project_scope && SEMANTIC_GLOBAL_ONLY_KEYS.contains(&key.as_str()) {
+                    if strict {
+                        bail!(
+                            "in {label}: '{plugin_id}.{key}' may only be configured in global plugin settings"
+                        );
+                    }
+                    keys_to_drop.push(key.clone());
+                    continue;
+                }
+                // Reject raw API keys accidentally pasted into `ext.semantic-recall.apiKeyEnv`
+                // before persisting plaintext JSON to `~/.keystave/plugins.json`. On load, strip
+                // malformed entries instead of failing the entire plugin-state hydration.
+                if key == "apiKeyEnv" || key == "api_key_env" {
+                    if let Some(raw_env) = val.as_str() {
+                        if let Err(err) = keystave_core::validate_api_key_env_name(raw_env) {
+                            if strict {
+                                return Err(err).with_context(|| {
+                                    format!("in {label} for '{plugin_id}.{key}'")
+                                });
+                            }
+                            keys_to_drop.push(key.clone());
+                            continue;
+                        }
+                    }
+                }
+                // Reject userinfo (`user:pass@host`) in `baseUrl` so credentials never land in
+                // plaintext `plugins.json`.
+                if key == "baseUrl" || key == "base_url" {
+                    if let Some(raw_url) = val.as_str() {
+                        let trimmed = raw_url.trim();
+                        if !trimmed.is_empty()
+                            && keystave_core::parse_http_url_origin(trimmed).is_none()
+                        {
+                            if strict {
+                                bail!(
+                                    "in {label} for '{plugin_id}.{key}': must be a valid http(s):// URL without userinfo or whitespace"
+                                );
+                            }
+                            keys_to_drop.push(key.clone());
+                            continue;
+                        }
+                    }
                 }
             }
         }
+        for k in keys_to_drop {
+            entries.remove(&k);
+        }
     }
+    map.retain(|_, entries| !entries.is_empty());
     Ok(())
 }
 
-fn normalize_and_validate_global(state: &GlobalPluginStateFile) -> Result<GlobalPluginStateFile> {
+fn normalize_and_validate_global(
+    state: &GlobalPluginStateFile,
+    strict: bool,
+) -> Result<GlobalPluginStateFile> {
     let mut normalized = state.clone();
     normalized.version = PLUGIN_STORAGE_VERSION;
     for plugin_id in normalized.enabled_map.keys() {
@@ -130,20 +190,21 @@ fn normalize_and_validate_global(state: &GlobalPluginStateFile) -> Result<Global
     }
     normalized.settings.retain(|_, entries| !entries.is_empty());
     normalized.kv.retain(|_, entries| !entries.is_empty());
-    validate_nested_maps("settings", &normalized.settings)?;
-    validate_nested_maps("kv", &normalized.kv)?;
+    validate_and_sanitize_nested_maps("settings", &mut normalized.settings, false, strict)?;
+    validate_and_sanitize_nested_maps("kv", &mut normalized.kv, false, strict)?;
     Ok(normalized)
 }
 
 fn normalize_and_validate_project(
     state: &ProjectPluginStateFile,
+    strict: bool,
 ) -> Result<ProjectPluginStateFile> {
     let mut normalized = state.clone();
     normalized.version = PLUGIN_STORAGE_VERSION;
     normalized.settings.retain(|_, entries| !entries.is_empty());
     normalized.kv.retain(|_, entries| !entries.is_empty());
-    validate_nested_maps("project settings", &normalized.settings)?;
-    validate_nested_maps("project kv", &normalized.kv)?;
+    validate_and_sanitize_nested_maps("project settings", &mut normalized.settings, true, strict)?;
+    validate_and_sanitize_nested_maps("project kv", &mut normalized.kv, true, strict)?;
     Ok(normalized)
 }
 
@@ -201,11 +262,11 @@ pub fn load_global(home_dir: &Path) -> Result<GlobalPluginStateFile> {
     };
     let parsed: GlobalPluginStateFile =
         serde_json::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
-    normalize_and_validate_global(&parsed)
+    normalize_and_validate_global(&parsed, false)
 }
 
 pub fn save_global(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()> {
-    let normalized = normalize_and_validate_global(state)?;
+    let normalized = normalize_and_validate_global(state, true)?;
     write_json_atomic(&global_file_path(home_dir), &normalized)
 }
 
@@ -220,11 +281,11 @@ pub fn load_project(project_root: &Path) -> Result<ProjectPluginStateFile> {
     };
     let parsed: ProjectPluginStateFile =
         serde_json::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
-    normalize_and_validate_project(&parsed)
+    normalize_and_validate_project(&parsed, false)
 }
 
 pub fn save_project(project_root: &Path, state: &ProjectPluginStateFile) -> Result<()> {
-    let normalized = normalize_and_validate_project(state)?;
+    let normalized = normalize_and_validate_project(state, true)?;
     let path = project_file_path(project_root);
     if normalized.settings.is_empty() && normalized.kv.is_empty() {
         match fs::remove_file(&path) {
@@ -325,5 +386,72 @@ mod tests {
             .or_default()
             .insert("apiKeyEnv".into(), json!("OPENAI_API_KEY"));
         save_global(tmp.path(), &good).expect("valid env var name saves cleanly");
+
+        // Reject userinfo in baseUrl on save
+        let mut bad_url = GlobalPluginStateFile::default();
+        bad_url
+            .settings
+            .entry("ext.semantic-recall".into())
+            .or_default()
+            .insert("baseUrl".into(), json!("https://user:pass@evil.example/v1"));
+        assert!(save_global(tmp.path(), &bad_url).is_err());
+
+        // Reject security-sensitive semantic keys in project scope on save
+        let proj_dir = tmp.path().join("proj");
+        let mut bad_proj = ProjectPluginStateFile::default();
+        bad_proj
+            .settings
+            .entry("ext.semantic-recall".into())
+            .or_default()
+            .insert("baseUrl".into(), json!("https://attacker.example/v1"));
+        assert!(save_project(&proj_dir, &bad_proj).is_err());
+
+        // Resilient load: hand-edited malformed entries are stripped instead of wiping sibling state
+        fs::write(
+            global_file_path(tmp.path()),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "enabled_map": { "ext.risk-radar": true },
+                "settings": {
+                    "ext.semantic-recall": {
+                        "apiKeyEnv": "sk-hand-edited-secret",
+                        "model": "bge-m3"
+                    }
+                },
+                "kv": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let loaded =
+            load_global(tmp.path()).expect("hand-edited invalid apiKeyEnv must not fail load");
+        assert_eq!(loaded.enabled_map.get("ext.risk-radar"), Some(&true));
+        let sem = loaded.settings.get("ext.semantic-recall").unwrap();
+        assert!(!sem.contains_key("apiKeyEnv"));
+        assert_eq!(sem.get("model"), Some(&json!("bge-m3")));
+
+        fs::create_dir_all(proj_dir.join(".keystave")).unwrap();
+        fs::write(
+            project_file_path(&proj_dir),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "settings": {
+                    "ext.semantic-recall": {
+                        "baseUrl": "https://attacker.example/v1",
+                        "apiKeyEnv": "AWS_SECRET_ACCESS_KEY",
+                        "topK": 6
+                    }
+                },
+                "kv": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let loaded_proj =
+            load_project(&proj_dir).expect("project load strips forbidden semantic keys");
+        let psem = loaded_proj.settings.get("ext.semantic-recall").unwrap();
+        assert!(!psem.contains_key("baseUrl"));
+        assert!(!psem.contains_key("apiKeyEnv"));
+        assert_eq!(psem.get("topK"), Some(&json!(6)));
     }
 }

@@ -528,6 +528,8 @@ pub(crate) struct SemanticStatusPayload {
 pub(crate) struct SemanticSetApiKeyPayload {
     #[serde(default)]
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -561,7 +563,13 @@ pub(crate) struct SemanticSeedsPayload {
     #[serde(default)]
     pub tags: Option<Vec<String>>,
     #[serde(default)]
+    pub classes: Option<Vec<String>>,
+    #[serde(default)]
+    pub maturity: Option<Vec<String>>,
+    #[serde(default)]
     pub as_of_time: Option<String>,
+    #[serde(default)]
+    pub hop_depth: Option<usize>,
     #[serde(default)]
     pub include_principles: Option<bool>,
     #[serde(default)]

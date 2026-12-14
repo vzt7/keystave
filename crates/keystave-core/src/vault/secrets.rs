@@ -108,6 +108,10 @@ pub(crate) struct SecretBundle {
     pub mcp_http_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedding_api_key: Option<String>,
+    /// Canonical `"scheme://host:port"` origin that `embedding_api_key` was explicitly saved for.
+    /// Prevents accidentally sending a saved OpenAI key to a newly edited/different endpoint origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_api_key_origin: Option<String>,
 }
 
 impl fmt::Debug for SecretBundle {
@@ -144,6 +148,7 @@ impl SecretBundle {
             && self.project_api_keys.is_empty()
             && self.mcp_http_token.is_none()
             && self.embedding_api_key.is_none()
+            && self.embedding_api_key_origin.is_none()
     }
 
     pub fn set_global_api_key(&mut self, api_key: &str) {
@@ -178,12 +183,17 @@ impl SecretBundle {
         }
     }
 
-    pub fn set_embedding_api_key(&mut self, api_key: &str) {
+    pub fn set_embedding_api_key_with_origin(&mut self, api_key: &str, origin: Option<&str>) {
         let trimmed = api_key.trim();
         if trimmed.is_empty() {
             self.embedding_api_key = None;
+            self.embedding_api_key_origin = None;
         } else {
             self.embedding_api_key = Some(trimmed.to_string());
+            self.embedding_api_key_origin = origin
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
         }
     }
 }
@@ -210,6 +220,8 @@ struct FallbackSecretsFile {
     mcp_http_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     embedding_api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    embedding_api_key_origin: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     project_api_keys: BTreeMap<String, String>,
 }
@@ -225,6 +237,7 @@ impl From<&SecretBundle> for FallbackSecretsFile {
             global_api_key: b.global_api_key.clone(),
             mcp_http_token: b.mcp_http_token.clone(),
             embedding_api_key: b.embedding_api_key.clone(),
+            embedding_api_key_origin: b.embedding_api_key_origin.clone(),
             project_api_keys: b.project_api_keys.clone(),
         }
     }
@@ -247,11 +260,18 @@ impl From<FallbackSecretsFile> for SecretBundle {
                 (!tk.is_empty() && !tv.is_empty()).then(|| (tk.to_string(), tv.to_string()))
             })
             .collect();
+        let embedding_api_key = clean_opt(f.embedding_api_key);
+        let embedding_api_key_origin = if embedding_api_key.is_some() {
+            clean_opt(f.embedding_api_key_origin)
+        } else {
+            None
+        };
         Self {
             global_api_key: clean_opt(f.global_api_key),
             project_api_keys,
             mcp_http_token: clean_opt(f.mcp_http_token),
-            embedding_api_key: clean_opt(f.embedding_api_key),
+            embedding_api_key,
+            embedding_api_key_origin,
         }
     }
 }

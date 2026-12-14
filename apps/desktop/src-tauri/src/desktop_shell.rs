@@ -385,8 +385,22 @@ async fn snapshot_revisions(state: State<'_, ShellState>) -> Result<Value, Strin
 /// to a snapshot (`agent_tool_call` → `AgentToolOutcome::result`, `dispatch_builtin_mcp_rpc` →
 /// `BuiltinMcpDispatchResult::rpc_response`); `callIpcResult` reads it back.
 fn ipc_reply(snapshot: Value, answer: Option<&Value>, error: Option<String>) -> Value {
-    if snapshot.get("snapshot_omitted") == Some(&Value::Bool(true)) && error.is_none() {
-        return snapshot;
+    if snapshot.get("snapshot_omitted") == Some(&Value::Bool(true)) {
+        if error.is_none() {
+            return snapshot;
+        }
+        let mut reply = match snapshot {
+            Value::Object(map) => map,
+            _ => {
+                let mut m = serde_json::Map::new();
+                m.insert("snapshot_omitted".into(), Value::Bool(true));
+                m
+            }
+        };
+        if let Some(error) = error {
+            reply.insert("error".into(), Value::String(error));
+        }
+        return Value::Object(reply);
     }
     let result = answer
         .and_then(Value::as_object)
@@ -813,13 +827,54 @@ async fn plugin_state_save(
                 .map_err(|e| format!("{e:#}"))?;
             let parsed: plugin_storage::GlobalPluginStateFile = serde_json::from_value(data)
                 .map_err(|e| format!("invalid global plugin state: {e}"))?;
-            tauri::async_runtime::spawn_blocking(move || {
-                plugin_storage::save_global(&home_dir, &parsed)
-            })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("{e:#}"))?;
-            state.bridge.notify_plugin_state_saved();
+            let semantic_indexing_changed =
+                tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<bool> {
+                    let prev = keystave_core::load_semantic_config(&home_dir, None);
+                    plugin_storage::save_global(&home_dir, &parsed)?;
+                    let next = keystave_core::load_semantic_config(&home_dir, None);
+                    // Mirror BYOK's origin-change protection: if the saved OpenAI-compatible
+                    // embedding endpoint origin changed (directly or via an Ollama detour), wipe the
+                    // old dedicated `embedding_api_key` so it is never sent to a different domain.
+                    if next.provider == keystave_core::SemanticProviderKind::OpenaiCompat {
+                        let next_origin = next
+                            .normalized_base_url()
+                            .ok()
+                            .and_then(|u| keystave_core::canonical_http_origin(&u));
+                        let prev_origin =
+                            if prev.provider == keystave_core::SemanticProviderKind::OpenaiCompat {
+                                prev.normalized_base_url()
+                                    .ok()
+                                    .and_then(|u| keystave_core::canonical_http_origin(&u))
+                            } else {
+                                None
+                            };
+                        let (_, bound_origin, _, _) =
+                            keystave_core::Vault::read_semantic_passive_secrets_in_ks_dir(
+                                &home_dir, "",
+                            );
+                        let origin_changed = (prev_origin.is_some() && prev_origin != next_origin)
+                            || (bound_origin.is_some() && bound_origin != next_origin);
+                        if origin_changed {
+                            let _ = keystave_core::Vault::write_embedding_api_key_to_ks_dir(
+                                &home_dir, "",
+                            );
+                        }
+                    }
+                    let changed = prev.enabled != next.enabled
+                        || prev.provider != next.provider
+                        || prev.base_url.trim() != next.base_url.trim()
+                        || prev.model.trim() != next.model.trim()
+                        || prev.reuse_byok_key != next.reuse_byok_key
+                        || prev.api_key_env.trim() != next.api_key_env.trim()
+                        || prev.auto_index != next.auto_index;
+                    Ok(changed)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{e:#}"))?;
+            if semantic_indexing_changed {
+                state.bridge.notify_plugin_state_saved();
+            }
             Ok(())
         }
         "project" => {
@@ -837,7 +892,6 @@ async fn plugin_state_save(
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("{e:#}"))?;
-            state.bridge.notify_plugin_state_saved();
             Ok(())
         }
         other => Err(format!("invalid plugin storage scope '{other}'")),
@@ -2096,5 +2150,20 @@ mod tests {
         .deserialize::<bool>()
         .expect("bool");
         assert!(!still_active_err, "failed stream must be unregistered");
+    }
+
+    #[test]
+    fn ipc_reply_keeps_slim_marker_top_level_on_error() {
+        let reply = ipc_reply(
+            json!({ "snapshot_omitted": true }),
+            None,
+            Some("Ollama embed request failed".to_string()),
+        );
+        assert_eq!(reply["snapshot_omitted"], json!(true));
+        assert_eq!(reply["error"], json!("Ollama embed request failed"));
+        assert!(
+            reply.get("snapshot").is_none(),
+            "slim error reply must never nest snapshot_omitted inside `snapshot`"
+        );
     }
 }

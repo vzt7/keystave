@@ -710,7 +710,10 @@ export interface RecallSeedQueryContext {
   entities: string[];
   caseIds: string[];
   tags: string[];
+  classes?: string[];
+  maturity?: string[];
   asOfTime?: string;
+  hopDepth?: number;
   includePrinciples?: boolean;
   includeFolded?: boolean;
   limit: number;

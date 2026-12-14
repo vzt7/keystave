@@ -454,22 +454,33 @@ impl Vault {
         Self::read_semantic_passive_secrets_in_ks_dir(ks_dir, "").0
     }
 
-    /// Single passive secret-store read returning `(has_embedding_api_key, has_global_byok_key, has_project_byok_key)`
+    /// Single passive secret-store read returning
+    /// `(has_embedding_api_key, embedding_api_key_origin, has_global_byok_key, has_project_byok_key)`
     /// without re-decrypting `secrets.enc` multiple times or triggering OS keyring dialogs.
     pub fn read_semantic_passive_secrets_in_ks_dir(
         ks_dir: &Path,
         project_id: &str,
-    ) -> (bool, bool, bool) {
+    ) -> (bool, Option<String>, bool, bool) {
         let Some(bundle) = secrets::read_secret_bundle_in_ks_dir_passive(ks_dir)
             .ok()
             .flatten()
         else {
-            return (false, false, false);
+            return (false, None, false, false);
         };
         let has_emb = bundle
             .embedding_api_key
             .as_deref()
             .is_some_and(|k| !k.trim().is_empty());
+        let emb_origin = if has_emb {
+            bundle
+                .embedding_api_key_origin
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
         let has_global = bundle
             .global_api_key
             .as_deref()
@@ -480,15 +491,27 @@ impl Vault {
                 .project_api_keys
                 .get(pid)
                 .is_some_and(|k| !k.trim().is_empty());
-        (has_emb, has_global, has_proj)
+        (has_emb, emb_origin, has_global, has_proj)
     }
 
     pub fn try_read_embedding_api_key_from_ks_dir(ks_dir: &Path) -> Result<Option<String>> {
+        Ok(Self::try_read_embedding_api_key_with_origin_from_ks_dir(ks_dir)?.map(|(k, _)| k))
+    }
+
+    pub fn try_read_embedding_api_key_with_origin_from_ks_dir(
+        ks_dir: &Path,
+    ) -> Result<Option<(String, Option<String>)>> {
         if let Some(bundle) = secrets::read_secret_bundle_in_ks_dir(ks_dir)? {
             if let Some(ref key) = bundle.embedding_api_key {
                 let trimmed = key.trim();
                 if !trimmed.is_empty() {
-                    return Ok(Some(trimmed.to_string()));
+                    let origin = bundle
+                        .embedding_api_key_origin
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    return Ok(Some((trimmed.to_string(), origin)));
                 }
             }
         }
@@ -496,11 +519,19 @@ impl Vault {
     }
 
     pub fn write_embedding_api_key_to_ks_dir(ks_dir: &Path, api_key: &str) -> Result<()> {
+        Self::write_embedding_api_key_with_origin_to_ks_dir(ks_dir, api_key, None)
+    }
+
+    pub fn write_embedding_api_key_with_origin_to_ks_dir(
+        ks_dir: &Path,
+        api_key: &str,
+        origin: Option<&str>,
+    ) -> Result<()> {
         if api_key.trim().is_empty() && !secrets::secret_store_exists_in_ks_dir(ks_dir) {
             return Ok(());
         }
         secrets::update_secret_bundle_in_ks_dir(ks_dir, |bundle| {
-            bundle.set_embedding_api_key(api_key);
+            bundle.set_embedding_api_key_with_origin(api_key, origin);
         })?;
         Ok(())
     }

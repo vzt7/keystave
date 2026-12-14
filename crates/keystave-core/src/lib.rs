@@ -85,8 +85,8 @@ pub use mode::{
 };
 pub use router::{StructurerRouter, StructuringContext};
 pub use semantic::{
-    inspect_semantic_status, is_loopback_http_url, load_semantic_config, normalize_base_url,
-    parse_http_url_origin, prefetch_mcp_recall_seeds, search_semantic_seeds,
+    canonical_http_origin, inspect_semantic_status, is_loopback_http_url, load_semantic_config,
+    normalize_base_url, parse_http_url_origin, prefetch_mcp_recall_seeds, search_semantic_seeds,
     search_semantic_seeds_with_query_cache, sync_project_vectors, test_semantic_connection,
     vectors_db_path, PrecomputedSemanticRecall, SemanticConfigOverride, SemanticProviderKind,
     SemanticQueryVecCache, SemanticRecallConfig, SemanticRecallStatus, SemanticSeedProvider,

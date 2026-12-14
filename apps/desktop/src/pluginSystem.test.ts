@@ -5061,7 +5061,10 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
     entities: [],
     caseIds: ["case-old"],
     tags: ["legacy"],
+    classes: ["decision"],
+    maturity: ["settled"],
     asOfTime: "2026-02-01",
+    hopDepth: 0,
     includePrinciples: false,
     includeFolded: true,
     limit: 20,
@@ -5073,10 +5076,13 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
   assert.strictEqual((calls[0].settings_override as Record<string, unknown>).provider, "openai_compat");
   assert.strictEqual((calls[0].settings_override as Record<string, unknown>).min_score, 0.55);
   assert.strictEqual(calls[0].limit, 12);
-  // P1-4: scope filters forwarded to host semantic seed IPC
+  // P1-4 & P2-6: scope & facet filters forwarded to host semantic seed IPC
   assert.deepStrictEqual(calls[0].case_ids, ["case-old"]);
   assert.deepStrictEqual(calls[0].tags, ["legacy"]);
+  assert.deepStrictEqual(calls[0].classes, ["decision"]);
+  assert.deepStrictEqual(calls[0].maturity, ["settled"]);
   assert.strictEqual(calls[0].as_of_time, "2026-02-01");
+  assert.strictEqual(calls[0].hop_depth, 0);
   assert.strictEqual(calls[0].include_principles, false);
   assert.strictEqual(calls[0].include_folded, true);
 

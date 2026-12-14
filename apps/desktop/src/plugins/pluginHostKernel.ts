@@ -457,8 +457,11 @@ export class KeystavePluginHost {
     }
   }
 
-  flushPersistence(): Promise<void> {
-    return this.persistence.flushPendingSaves();
+  async flushPersistence(): Promise<void> {
+    if (this.hydratePromise) {
+      await this.hydratePromise;
+    }
+    await this.persistence.flushPendingSaves();
   }
 
   /** Restarts a plugin, e.g. to retry after `error` or `circuit-broken`. */

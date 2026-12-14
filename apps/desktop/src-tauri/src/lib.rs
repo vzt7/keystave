@@ -1,11 +1,13 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    inspect_semantic_status, load_semantic_config, prefetch_mcp_recall_seeds,
-    search_semantic_seeds, sync_project_vectors, test_semantic_connection, GraphDb, ModeSchema,
+    canonical_http_origin, inspect_semantic_status, load_semantic_config,
+    prefetch_mcp_recall_seeds, search_semantic_seeds, sync_project_vectors,
+    test_semantic_connection, GraphDb, ModeSchema, NodeClass, NodeMaturity,
     PrecomputedSemanticRecall, RecallRequest, SemanticConfigOverride, Vault, VaultWatcher,
     ViewportDimension,
 };
@@ -48,6 +50,8 @@ impl BridgeReadContext {
     }
 }
 
+const MAX_PENDING_SEMANTIC_JOBS: usize = 32;
+
 #[derive(Debug, Clone)]
 struct SemanticSyncJob {
     project_root: PathBuf,
@@ -61,8 +65,9 @@ struct SemanticIndexerInner {
     worker_running: bool,
     in_progress: bool,
     active_project: Option<PathBuf>,
+    active_force_rebuild: bool,
     active_cancel: Option<Arc<AtomicBool>>,
-    pending_job: Option<SemanticSyncJob>,
+    pending_jobs: VecDeque<SemanticSyncJob>,
     last_error_project: Option<PathBuf>,
     last_error: Option<String>,
 }
@@ -74,12 +79,25 @@ struct SemanticIndexerState {
     sync_io_lock: Mutex<()>,
 }
 
+/// Panic-unwind safety guard. Normal exit disarms it **inside** the same `state.inner` mutex
+/// hold that checks `pending_jobs.pop_front()` so a concurrent `schedule()` can never suffer a
+/// lost wakeup.
 struct WorkerRunningGuard {
     state: Arc<SemanticIndexerState>,
+    armed: bool,
+}
+
+impl WorkerRunningGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
 }
 
 impl Drop for WorkerRunningGuard {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let mut g = self
             .state
             .inner
@@ -89,6 +107,7 @@ impl Drop for WorkerRunningGuard {
         g.worker_running = false;
         g.active_cancel = None;
         g.active_project = None;
+        g.active_force_rebuild = false;
     }
 }
 
@@ -113,9 +132,9 @@ impl SemanticIndexerState {
         let active_match = guard.in_progress && guard.active_project.as_deref() == project_root;
         let pending_match = project_root.is_some()
             && guard
-                .pending_job
-                .as_ref()
-                .is_some_and(|j| Some(j.project_root.as_path()) == project_root);
+                .pending_jobs
+                .iter()
+                .any(|j| Some(j.project_root.as_path()) == project_root);
         let in_progress = active_match || pending_match;
         let last_error = if guard.last_error_project.as_deref() == project_root {
             guard.last_error.clone()
@@ -123,6 +142,16 @@ impl SemanticIndexerState {
             None
         };
         (in_progress, last_error)
+    }
+
+    fn clear_error_for(&self, project_root: Option<&Path>) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if project_root.is_none() || guard.last_error_project.as_deref() == project_root {
+            guard.last_error = None;
+        }
     }
 
     fn cancel_if_different_project(&self, next_root: Option<&Path>) {
@@ -135,13 +164,9 @@ impl SemanticIndexerState {
                 cancel.store(true, Ordering::Relaxed);
             }
         }
-        if guard
-            .pending_job
-            .as_ref()
-            .is_some_and(|j| Some(j.project_root.as_path()) != next_root)
-        {
-            guard.pending_job = None;
-        }
+        guard
+            .pending_jobs
+            .retain(|j| Some(j.project_root.as_path()) == next_root);
     }
 
     fn cancel_all(&self) {
@@ -152,7 +177,7 @@ impl SemanticIndexerState {
         if let Some(ref cancel) = guard.active_cancel {
             cancel.store(true, Ordering::Relaxed);
         }
-        guard.pending_job = None;
+        guard.pending_jobs.clear();
     }
 
     fn run_sync_blocking(
@@ -172,13 +197,9 @@ impl SemanticIndexerState {
                     cancel.store(true, Ordering::Relaxed);
                 }
             }
-            if guard
-                .pending_job
-                .as_ref()
-                .is_some_and(|j| j.project_root.as_path() == project_root)
-            {
-                guard.pending_job = None;
-            }
+            guard
+                .pending_jobs
+                .retain(|j| j.project_root.as_path() != project_root);
         }
         let _io = self
             .sync_io_lock
@@ -203,39 +224,94 @@ impl SemanticIndexerState {
         Ok(res?)
     }
 
+    /// Schedules background vector sync for `project_root`.
+    /// - When `preempt` is `true` (active project explicit Sync/Rebuild or auto-sync): prioritizes
+    ///   `project_root` at the front of the queue, cancels an active job for a *different* project,
+    ///   and avoids cancelling or downgrading an already-running same-project sync/rebuild on
+    ///   routine incremental triggers (`!force_rebuild && override_cfg.is_none()`).
+    /// - When `preempt` is `false` (secondary cross-project roots from `POST /api/mcp` recall):
+    ///   appends to the bounded deduplicated queue without cancelling the currently active project.
     fn schedule(
         self: &Arc<Self>,
         project_root: PathBuf,
         home_dir: PathBuf,
         override_cfg: Option<SemanticConfigOverride>,
         force_rebuild: bool,
+        preempt: bool,
     ) {
         let mut guard = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.active_project.as_deref() != Some(project_root.as_path())
-            || force_rebuild
-            || override_cfg.is_some()
+
+        let same_active =
+            guard.in_progress && guard.active_project.as_deref() == Some(project_root.as_path());
+        if preempt {
+            let need_cancel_active = if same_active {
+                (force_rebuild && !guard.active_force_rebuild) || override_cfg.is_some()
+            } else {
+                guard.in_progress
+            };
+            if need_cancel_active {
+                if let Some(ref cancel) = guard.active_cancel {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            } else if same_active && !force_rebuild && override_cfg.is_none() {
+                // Keep the already-running sync/rebuild alive; queue a trailing incremental pass
+                // only if not already queued, preserving any queued `force_rebuild`.
+                if guard
+                    .pending_jobs
+                    .iter()
+                    .any(|j| j.project_root == project_root)
+                {
+                    return;
+                }
+            }
+        } else if same_active
+            || guard
+                .pending_jobs
+                .iter()
+                .any(|j| j.project_root == project_root)
         {
-            if let Some(ref cancel) = guard.active_cancel {
-                cancel.store(true, Ordering::Relaxed);
+            return;
+        }
+
+        let mut merged_force = force_rebuild;
+        if same_active
+            && guard.active_force_rebuild
+            && ((force_rebuild && !guard.active_force_rebuild) || override_cfg.is_some())
+        {
+            // Never silently downgrade an active rebuild being restarted for config update.
+            merged_force = true;
+        }
+        let mut kept = VecDeque::with_capacity(guard.pending_jobs.len());
+        while let Some(prev) = guard.pending_jobs.pop_front() {
+            if prev.project_root == project_root {
+                merged_force |= prev.force_rebuild;
+            } else {
+                kept.push_back(prev);
             }
         }
-        let merged_force = force_rebuild
-            || guard
-                .pending_job
-                .as_ref()
-                .is_some_and(|prev| prev.project_root == project_root && prev.force_rebuild);
+        guard.pending_jobs = kept;
+
         if guard.last_error_project.as_deref() == Some(project_root.as_path()) {
             guard.last_error = None;
         }
-        guard.pending_job = Some(SemanticSyncJob {
+        let job = SemanticSyncJob {
             project_root,
             home_dir,
             override_cfg,
             force_rebuild: merged_force,
-        });
+        };
+        if preempt {
+            if guard.pending_jobs.len() >= MAX_PENDING_SEMANTIC_JOBS {
+                guard.pending_jobs.pop_back();
+            }
+            guard.pending_jobs.push_front(job);
+        } else if guard.pending_jobs.len() < MAX_PENDING_SEMANTIC_JOBS {
+            guard.pending_jobs.push_back(job);
+        }
+
         if guard.worker_running {
             return;
         }
@@ -245,8 +321,9 @@ impl SemanticIndexerState {
         let spawned = std::thread::Builder::new()
             .name("keystave-semantic-indexer".to_string())
             .spawn(move || {
-                let _worker_guard = WorkerRunningGuard {
+                let mut worker_guard = WorkerRunningGuard {
                     state: Arc::clone(&state),
+                    armed: true,
                 };
                 loop {
                     let (job, cancel) = {
@@ -254,12 +331,21 @@ impl SemanticIndexerState {
                             .inner
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let Some(next) = g.pending_job.take() else {
+                        let Some(next) = g.pending_jobs.pop_front() else {
+                            // Clear worker state atomically under the SAME mutex hold that
+                            // observed an empty queue (prevents P1-1 lost wakeup).
+                            g.worker_running = false;
+                            g.in_progress = false;
+                            g.active_cancel = None;
+                            g.active_project = None;
+                            g.active_force_rebuild = false;
+                            worker_guard.disarm();
                             return;
                         };
                         let cancel = Arc::new(AtomicBool::new(false));
                         g.in_progress = true;
                         g.active_project = Some(next.project_root.clone());
+                        g.active_force_rebuild = next.force_rebuild;
                         g.active_cancel = Some(Arc::clone(&cancel));
                         (next, cancel)
                     };
@@ -308,6 +394,7 @@ impl SemanticIndexerState {
             g.in_progress = false;
             g.active_cancel = None;
             g.active_project = None;
+            g.active_force_rebuild = false;
         }
     }
 }
@@ -461,7 +548,7 @@ impl TauriHostBridge {
         self.maybe_schedule_auto_semantic_sync();
     }
 
-    fn sync_read_context_from(&self, wb: &WorkbenchController) {
+    fn sync_read_context_from(&self, wb: &WorkbenchController) -> bool {
         let next = BridgeReadContext::from_controller(wb);
         let prev_root = {
             let mut slot = self
@@ -472,11 +559,12 @@ impl TauriHostBridge {
             *slot = next.clone();
             prev
         };
-        if prev_root != next.active_project_root {
+        let project_changed = prev_root != next.active_project_root;
+        if project_changed {
             self.semantic_indexer
                 .cancel_if_different_project(next.active_project_root.as_deref());
-            self.maybe_schedule_auto_semantic_sync();
         }
+        project_changed
     }
 
     fn maybe_schedule_auto_semantic_sync(&self) {
@@ -494,7 +582,7 @@ impl TauriHostBridge {
         let cfg = load_semantic_config(&ctx.home_dir, Some(&root));
         if cfg.enabled && cfg.auto_index {
             self.semantic_indexer
-                .schedule(root, ctx.home_dir, None, false);
+                .schedule(root, ctx.home_dir, None, false, true);
         }
     }
 
@@ -549,27 +637,30 @@ impl TauriHostBridge {
         }
         // Pre-fetch semantic recall seeds for `POST /api/mcp` `keystave_recall` completely off
         // `WorkbenchController`'s mutex so slow Ollama/OpenAI HTTP calls never freeze desktop IPC.
-        let precomputed_semantic: Option<PrecomputedSemanticRecall> =
-            if command == "dispatch_builtin_mcp_rpc" {
-                let ctx = self
-                    .read_context
-                    .read()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .clone();
-                let rpc_ref = payload.get("rpc").unwrap_or(&payload);
-                let (pre, needs_bg_roots) = prefetch_mcp_recall_seeds(
-                    &ctx.home_dir,
-                    ctx.active_project_root.as_deref(),
-                    rpc_ref,
-                );
-                for bg_root in needs_bg_roots {
-                    self.semantic_indexer
-                        .schedule(bg_root, ctx.home_dir.clone(), None, false);
-                }
-                pre
-            } else {
-                None
-            };
+        // Always pass `Some(...)` (defaulting to an empty precomputed map when disabled/empty) so
+        // the locked desktop MCP path can NEVER fall back to synchronous HTTP under `controller.lock()`.
+        let precomputed_semantic: Option<PrecomputedSemanticRecall> = if command
+            == "dispatch_builtin_mcp_rpc"
+        {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let rpc_ref = payload.get("rpc").unwrap_or(&payload);
+            let (pre, needs_bg_roots) = prefetch_mcp_recall_seeds(
+                &ctx.home_dir,
+                ctx.active_project_root.as_deref(),
+                rpc_ref,
+            );
+            for bg_root in needs_bg_roots {
+                self.semantic_indexer
+                    .schedule(bg_root, ctx.home_dir.clone(), None, false, false);
+            }
+            Some(pre.unwrap_or_default())
+        } else {
+            None
+        };
         let mut wb = self
             .controller
             .lock()
@@ -582,10 +673,10 @@ impl TauriHostBridge {
             known_revisions,
             precomputed_semantic.as_ref(),
         );
-        self.sync_read_context_from(&wb);
+        let project_changed = self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();
         drop(wb);
-        if after_revisions.scene != before_revisions.scene {
+        if project_changed || after_revisions.scene != before_revisions.scene {
             self.maybe_schedule_auto_semantic_sync();
         }
         if let (Ok(ref mut val), Some(known)) = (&mut outcome, known_revisions) {
@@ -1297,7 +1388,34 @@ impl TauriHostBridge {
                 let p: ipc_payloads::SemanticSetApiKeyPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
                 let raw_key = p.api_key.as_deref().unwrap_or("");
-                Vault::write_embedding_api_key_to_ks_dir(&ctx.home_dir, raw_key)?;
+                let origin = if raw_key.trim().is_empty() {
+                    None
+                } else {
+                    p.base_url
+                        .as_deref()
+                        .and_then(canonical_http_origin)
+                        .or_else(|| {
+                            let saved = load_semantic_config(&ctx.home_dir, None);
+                            if saved.provider == keystave_core::SemanticProviderKind::OpenaiCompat {
+                                saved
+                                    .normalized_base_url()
+                                    .ok()
+                                    .and_then(|u| canonical_http_origin(&u))
+                            } else {
+                                None
+                            }
+                        })
+                };
+                Vault::write_embedding_api_key_with_origin_to_ks_dir(
+                    &ctx.home_dir,
+                    raw_key,
+                    origin.as_deref(),
+                )?;
+                self.semantic_indexer
+                    .clear_error_for(ctx.active_project_root.as_deref());
+                if !raw_key.trim().is_empty() {
+                    self.maybe_schedule_auto_semantic_sync();
+                }
                 Ok(json!({
                     "snapshot_omitted": true,
                     "revisions": ctx.revisions,
@@ -1370,6 +1488,7 @@ impl TauriHostBridge {
                     ctx.home_dir.clone(),
                     p.settings_override.clone(),
                     force_rebuild,
+                    true,
                 );
                 let (_, last_error) = self.semantic_indexer.status_for(Some(root));
                 let status = inspect_semantic_status(
@@ -1415,12 +1534,33 @@ impl TauriHostBridge {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or(keystave_core::MAIN_BRANCH);
+                let parsed_classes: Vec<NodeClass> = p
+                    .classes
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|s| {
+                        if s.trim().eq_ignore_ascii_case("unclassified") {
+                            Some(NodeClass::Unclassified)
+                        } else {
+                            NodeClass::parse_authored(s)
+                        }
+                    })
+                    .collect();
+                let parsed_maturity: Vec<NodeMaturity> = p
+                    .maturity
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|s| NodeMaturity::parse_opt(s))
+                    .collect();
                 let req = RecallRequest {
                     query: p.query,
                     queries: p.queries.unwrap_or_default(),
                     case_ids: p.case_ids.unwrap_or_default(),
                     tags: p.tags.unwrap_or_default(),
+                    classes: parsed_classes,
+                    maturity: parsed_maturity,
                     as_of_time: p.as_of_time,
+                    hop_depth: p.hop_depth.unwrap_or(2),
                     include_principles: p.include_principles.unwrap_or(true),
                     include_folded: p.include_folded.unwrap_or(false),
                     branch_id: branch_id.to_string(),
@@ -1435,11 +1575,14 @@ impl TauriHostBridge {
                     p.settings_override.as_ref(),
                 )?;
                 if needs_bg {
+                    // Pass `override_cfg = None` so routine assistant recalls NEVER cancel or
+                    // downgrade an in-progress sync/rebuild for the active project (P1-5).
                     self.semantic_indexer.schedule(
                         root.to_path_buf(),
                         ctx.home_dir.clone(),
-                        p.settings_override.clone(),
+                        None,
                         false,
+                        true,
                     );
                 }
                 Ok(json!({
@@ -1562,7 +1705,11 @@ impl TauriHostBridge {
             .lock()
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
         let out = f(&mut wb);
-        self.sync_read_context_from(&wb);
+        let project_changed = self.sync_read_context_from(&wb);
+        drop(wb);
+        if project_changed {
+            self.maybe_schedule_auto_semantic_sync();
+        }
         out
     }
 
@@ -3999,5 +4146,74 @@ kinds:
             )
             .expect("lock-free semantic_recall_seeds");
         assert_eq!(seeds["result"]["seeds"], json!([]));
+    }
+
+    #[test]
+    fn semantic_indexer_preserves_active_rebuild_and_drains_multi_project_queue() {
+        let tmp = TempDir::new().expect("tempdir");
+        let ks_home = tmp.path().join("ks-home");
+        let proj_a = tmp.path().join("proj-a");
+        let proj_b = tmp.path().join("proj-b");
+        std::fs::create_dir_all(&ks_home).unwrap();
+        std::fs::create_dir_all(&proj_a).unwrap();
+        std::fs::create_dir_all(&proj_b).unwrap();
+
+        let indexer = Arc::new(SemanticIndexerState::default());
+        // Simulate an active `force_rebuild` on `proj_a` and verify routine auto-sync (P1-5)
+        // does NOT set its cancel flag or downgrade it, while secondary cross-project scheduling
+        // (P2-1) queues `proj_b` without cancelling `proj_a`.
+        let fake_cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut g = indexer.inner.lock().unwrap();
+            g.worker_running = true;
+            g.in_progress = true;
+            g.active_project = Some(proj_a.clone());
+            g.active_force_rebuild = true;
+            g.active_cancel = Some(Arc::clone(&fake_cancel));
+        }
+        indexer.schedule(proj_a.clone(), ks_home.clone(), None, false, true);
+        assert!(
+            !fake_cancel.load(Ordering::Relaxed),
+            "routine incremental auto-sync must not cancel an active same-project rebuild"
+        );
+        indexer.schedule(proj_b.clone(), ks_home.clone(), None, false, false);
+        assert!(
+            !fake_cancel.load(Ordering::Relaxed),
+            "secondary cross-project sync must not cancel the active project's sync"
+        );
+        {
+            let g = indexer.inner.lock().unwrap();
+            assert!(
+                g.pending_jobs.iter().any(|j| j.project_root == proj_b),
+                "secondary project must remain queued in VecDeque"
+            );
+        }
+        // Reset fake active worker state and schedule real disabled-plugin jobs to verify the
+        // worker exits atomically with `worker_running == false` and `in_progress == false` (P1-1).
+        {
+            let mut g = indexer.inner.lock().unwrap();
+            g.worker_running = false;
+            g.in_progress = false;
+            g.active_project = None;
+            g.active_force_rebuild = false;
+            g.active_cancel = None;
+            g.pending_jobs.clear();
+        }
+        indexer.schedule(proj_a.clone(), ks_home.clone(), None, false, true);
+        indexer.schedule(proj_b.clone(), ks_home.clone(), None, false, false);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let (in_prog_a, _) = indexer.status_for(Some(&proj_a));
+            let (in_prog_b, _) = indexer.status_for(Some(&proj_b));
+            let running = indexer.inner.lock().unwrap().worker_running;
+            if !in_prog_a && !in_prog_b && !running {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "semantic indexer must drain queue and clear worker_running without lost wakeup"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

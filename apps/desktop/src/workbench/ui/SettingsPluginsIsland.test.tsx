@@ -238,18 +238,54 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     paneEl.querySelector('[data-semantic-privacy-provider="openai_compat"]')?.textContent,
   ).toContain("vectors.sqlite");
 
-  // P2-13: invalid `apiKeyEnv` (e.g. raw `sk-...` key pasted by mistake) must be rejected & never persisted
+  // P1-2: typing into string settings keeps local draft and does NOT persist per keystroke;
+  // invalid `apiKeyEnv` (`sk-...`) and `baseUrl` with userinfo (`user:pass@...`) are rejected on blur.
+  const setPluginSettingMock = wb.pluginHost!.setPluginSetting as ReturnType<typeof vi.fn>;
+  setPluginSettingMock.mockClear();
   const envInput = paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="apiKeyEnv"]')!;
   await act(async () => {
     fireEvent.change(envInput, { target: { value: "sk-raw-secret-paste" } });
+  });
+  expect(setPluginSettingMock).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.blur(envInput);
     renderSettingsPluginsManager();
   });
   expect(settingsMap.get("apiKeyEnv")).toBe("");
   await act(async () => {
     fireEvent.change(envInput, { target: { value: "OPENAI_API_KEY" } });
+  });
+  expect(setPluginSettingMock).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.blur(envInput);
     renderSettingsPluginsManager();
   });
   expect(settingsMap.get("apiKeyEnv")).toBe("OPENAI_API_KEY");
+
+  const urlInput = paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="baseUrl"]')!;
+  await act(async () => {
+    fireEvent.change(urlInput, { target: { value: "https://user:pass@evil.example/v1" } });
+    fireEvent.blur(urlInput);
+    renderSettingsPluginsManager();
+  });
+  expect(settingsMap.get("baseUrl")).toBe("https://api.openai.com/v1");
+
+  // P3-2: remote Ollama baseUrl displays remote-host privacy warning instead of "never leaves this machine"
+  await act(async () => {
+    fireEvent.change(providerSelect, { target: { value: "ollama" } });
+    renderSettingsPluginsManager();
+  });
+  const ollamaUrlInput = paneEl.querySelector<HTMLInputElement>(
+    '[data-plugin-setting-key="baseUrl"]',
+  )!;
+  await act(async () => {
+    fireEvent.change(ollamaUrlInput, { target: { value: "http://192.168.1.50:11434" } });
+    fireEvent.blur(ollamaUrlInput);
+    renderSettingsPluginsManager();
+  });
+  expect(
+    paneEl.querySelector('[data-semantic-privacy-provider="ollama"]')?.textContent,
+  ).toContain("192.168.1.50:11434");
 
   // P2-12: `circuit-broken` enabled plugin must keep its settings & controls visible for recovery
   records[0].state = "circuit-broken";

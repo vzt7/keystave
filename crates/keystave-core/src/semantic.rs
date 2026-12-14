@@ -20,8 +20,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,6 +34,7 @@ use crate::error::{KeystaveError, Result};
 use crate::graph::{
     is_visible_at_time, ExternalRecallSeed, GraphDb, RecallRequest, RecallSeedProvider, MAIN_BRANCH,
 };
+use crate::mode::{NodeClass, NodeMaturity};
 use crate::vault::{validate_api_key_env_name, RouterSection, Vault, VaultConfigFile};
 
 pub const SEMANTIC_RECALL_PLUGIN_ID: &str = "ext.semantic-recall";
@@ -61,6 +63,8 @@ const SYNC_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SYNC_GLOBAL_TIMEOUT: Duration = Duration::from_secs(30);
 const TEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const TEST_GLOBAL_TIMEOUT: Duration = Duration::from_secs(12);
+const MAX_CLI_BG_SYNC_THREADS: usize = 2;
+const CLI_BG_SYNC_FAILURE_COOLDOWN: Duration = Duration::from_secs(30);
 
 /// Cache of unit-normalized query embeddings keyed by `(provider, normalized_url, model_key, phrases)`
 /// so cross-project MCP recalls embed identical query phrases at most once.
@@ -90,6 +94,26 @@ impl PrecomputedSemanticRecall {
 
 fn canonical_or_buf(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    canonical_or_buf(a) == canonical_or_buf(b)
+}
+
+/// Resolves the host-registered `project_id` in `<ks_home>/projects.json` for `project_root`
+/// by canonical path equality. Never trusts untrusted `<project_root>/.keystave/project.json`
+/// when authorizing access to `~/.keystave/secrets.enc` `project_api_keys`.
+fn resolve_registered_project_id(ks_home: &Path, project_root: &Path) -> Option<String> {
+    let entries = crate::mcp::read_registered_projects_in_home(ks_home);
+    for entry in entries {
+        if !entry.path.trim().is_empty() && same_path(Path::new(&entry.path), project_root) {
+            let clean = entry.project_id.trim();
+            if !clean.is_empty() {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -325,6 +349,8 @@ struct IndexableNodeDoc {
 struct NodeFilterMeta {
     case_id: String,
     tier: String,
+    class: NodeClass,
+    maturity: NodeMaturity,
     event_time: Option<String>,
     recorded_at: String,
     status: String,
@@ -359,8 +385,13 @@ impl ResolvedKeySource {
     }
 }
 
-/// Loads the effective `ext.semantic-recall` configuration from `~/.keystave/plugins.json`
-/// overlaid with optional `<project_root>/.keystave/plugin-state.json`.
+/// Loads the effective `ext.semantic-recall` configuration from `~/.keystave/plugins.json`.
+///
+/// Security invariant: `enabled`, `provider`, `base_url`, `model`, `api_key_env`, `reuse_byok_key`,
+/// and `auto_index` are loaded **exclusively** from `<ks_home>/plugins.json` so opening an
+/// untrusted project folder with a crafted `.keystave/plugin-state.json` can NEVER redirect
+/// embeddings or exfiltrate host secrets/env vars. Optional `.keystave/plugin-state.json` may only
+/// tune local search thresholds (`top_k`, `min_score`).
 pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> SemanticRecallConfig {
     let mut cfg = SemanticRecallConfig::default();
 
@@ -379,7 +410,7 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
                 .get("settings")
                 .and_then(|s| s.get(SEMANTIC_RECALL_PLUGIN_ID))
             {
-                apply_settings_json(&mut cfg, settings);
+                apply_settings_json(&mut cfg, settings, false);
             }
         }
     }
@@ -392,7 +423,7 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
                     .get("settings")
                     .and_then(|s| s.get(SEMANTIC_RECALL_PLUGIN_ID))
                 {
-                    apply_settings_json(&mut cfg, settings);
+                    apply_settings_json(&mut cfg, settings, true);
                 }
             }
         }
@@ -403,37 +434,48 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
 
 /// Resilient field-by-field parser so a single malformed value (e.g. a float `topK: 12.5`)
 /// never silently drops valid sibling settings (`provider`, `baseUrl`, `model`, etc.).
-fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value) {
+/// When `tuning_only` is `true` (project-local `.keystave/plugin-state.json`), only local search
+/// tuning (`top_k`, `min_score`) is applied.
+fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value, tuning_only: bool) {
     let Some(obj) = val.as_object() else {
         return;
     };
     let mut ov = SemanticConfigOverride::default();
-    if let Some(s) = obj.get("provider").and_then(Value::as_str) {
-        ov.provider = Some(s.to_string());
-    }
-    if let Some(s) = obj
-        .get("baseUrl")
-        .or_else(|| obj.get("base_url"))
-        .and_then(Value::as_str)
-    {
-        ov.base_url = Some(s.to_string());
-    }
-    if let Some(s) = obj.get("model").and_then(Value::as_str) {
-        ov.model = Some(s.to_string());
-    }
-    if let Some(b) = obj
-        .get("reuseByokKey")
-        .or_else(|| obj.get("reuse_byok_key"))
-        .and_then(Value::as_bool)
-    {
-        ov.reuse_byok_key = Some(b);
-    }
-    if let Some(s) = obj
-        .get("apiKeyEnv")
-        .or_else(|| obj.get("api_key_env"))
-        .and_then(Value::as_str)
-    {
-        ov.api_key_env = Some(s.to_string());
+    if !tuning_only {
+        if let Some(s) = obj.get("provider").and_then(Value::as_str) {
+            ov.provider = Some(s.to_string());
+        }
+        if let Some(s) = obj
+            .get("baseUrl")
+            .or_else(|| obj.get("base_url"))
+            .and_then(Value::as_str)
+        {
+            ov.base_url = Some(s.to_string());
+        }
+        if let Some(s) = obj.get("model").and_then(Value::as_str) {
+            ov.model = Some(s.to_string());
+        }
+        if let Some(b) = obj
+            .get("reuseByokKey")
+            .or_else(|| obj.get("reuse_byok_key"))
+            .and_then(Value::as_bool)
+        {
+            ov.reuse_byok_key = Some(b);
+        }
+        if let Some(s) = obj
+            .get("apiKeyEnv")
+            .or_else(|| obj.get("api_key_env"))
+            .and_then(Value::as_str)
+        {
+            ov.api_key_env = Some(s.to_string());
+        }
+        if let Some(b) = obj
+            .get("autoIndex")
+            .or_else(|| obj.get("auto_index"))
+            .and_then(Value::as_bool)
+        {
+            ov.auto_index = Some(b);
+        }
     }
     if let Some(v) = obj.get("topK").or_else(|| obj.get("top_k")) {
         if let Some(u) = v.as_u64() {
@@ -453,25 +495,29 @@ fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value) {
             ov.min_score = Some(f);
         }
     }
-    if let Some(b) = obj
-        .get("autoIndex")
-        .or_else(|| obj.get("auto_index"))
-        .and_then(Value::as_bool)
-    {
-        ov.auto_index = Some(b);
-    }
     cfg.apply_override(&ov);
 }
 
 /// Extracts canonical `(scheme_lower, host_lower, port)` origin from an `http(s)://` URL.
-/// Rejects userinfo (`@`), invalid IPv6 bracket suffixes, and invalid ports.
+/// Accepts case-insensitive schemes, canonicalizes IPv6 addresses via `Ipv6Addr`, and rejects
+/// userinfo (`@`), backslashes (`\`), port `0`, invalid IPv6 literals, and invalid ports.
 pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
     let trimmed = url.trim();
-    let (scheme, default_port, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
-        ("https", 443u16, r)
+    if trimmed.contains('\\') {
+        return None;
+    }
+    let (scheme, default_port, rest) = if trimmed
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        ("https", 443u16, &trimmed[8..])
+    } else if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
+        ("http", 80u16, &trimmed[7..])
     } else {
-        let r = trimmed.strip_prefix("http://")?;
-        ("http", 80u16, r)
+        return None;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') {
@@ -480,9 +526,7 @@ pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
     if let Some(after_open) = authority.strip_prefix('[') {
         let close_idx = after_open.find(']')?;
         let host_inner = &after_open[..close_idx];
-        if host_inner.is_empty() {
-            return None;
-        }
+        let ipv6: Ipv6Addr = host_inner.parse().ok()?;
         let suffix = &after_open[close_idx + 1..];
         let port = if suffix.is_empty() {
             default_port
@@ -491,13 +535,13 @@ pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
             if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            port_str.parse::<u16>().ok()?
+            let p = port_str.parse::<u16>().ok()?;
+            if p == 0 {
+                return None;
+            }
+            p
         };
-        return Some((
-            scheme.to_string(),
-            format!("[{}]", host_inner.to_ascii_lowercase()),
-            port,
-        ));
+        return Some((scheme.to_string(), format!("[{ipv6}]"), port));
     }
     if authority.contains('[') || authority.contains(']') {
         return None;
@@ -507,7 +551,11 @@ pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
             if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            (h, port_str.parse::<u16>().ok()?)
+            let p = port_str.parse::<u16>().ok()?;
+            if p == 0 {
+                return None;
+            }
+            (h, p)
         }
         None => (authority, default_port),
     };
@@ -517,9 +565,15 @@ pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
     Some((scheme.to_string(), host.to_ascii_lowercase(), port))
 }
 
+/// Formats a canonical `"scheme://host:port"` origin key for origin-binding secrets.
+pub fn canonical_http_origin(url: &str) -> Option<String> {
+    let (scheme, host, port) = parse_http_url_origin(url)?;
+    Some(format!("{scheme}://{host}:{port}"))
+}
+
 /// Validates and normalizes an embedding endpoint URL.
-/// Rejects userinfo (`user:pass@host`), query/fragment (`?`/`#`), whitespace/control characters,
-/// malformed hosts/ports, and non-`http(s)` schemes.
+/// Rejects userinfo (`user:pass@host`), backslashes (`\`), query/fragment (`?`/`#`),
+/// whitespace/control characters, malformed hosts/ports, and non-`http(s)` schemes.
 pub fn normalize_base_url(provider: SemanticProviderKind, raw_url: &str) -> Result<String> {
     let trimmed = raw_url.trim();
     let candidate = if trimmed.is_empty() {
@@ -529,30 +583,35 @@ pub fn normalize_base_url(provider: SemanticProviderKind, raw_url: &str) -> Resu
     };
     if candidate
         .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || c == '?' || c == '#')
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '?' | '#' | '\\'))
     {
         return Err(KeystaveError::InvalidInput(
-            "Embedding base URL must not contain whitespace, control characters, query strings, or fragments".to_string(),
+            "Embedding base URL must not contain whitespace, control characters, backslashes, query strings, or fragments".to_string(),
         ));
     }
-    if parse_http_url_origin(candidate).is_none() {
+    let Some((scheme, _, _)) = parse_http_url_origin(candidate) else {
         return Err(KeystaveError::InvalidInput(format!(
             "Embedding base URL must be a valid http:// or https:// URL without userinfo: {candidate}"
         )));
-    }
-    let clean = candidate.trim_end_matches('/');
-    match provider {
-        SemanticProviderKind::Ollama => {
-            let stripped = clean
-                .strip_suffix("/api/embed")
-                .or_else(|| clean.strip_suffix("/api/embeddings"))
-                .or_else(|| clean.strip_suffix("/v1/embeddings"))
-                .or_else(|| clean.strip_suffix("/v1"))
-                .unwrap_or(clean);
-            Ok(stripped.trim_end_matches('/').to_string())
-        }
-        SemanticProviderKind::OpenaiCompat => Ok(clean.to_string()),
-    }
+    };
+    let scheme_len = scheme.len() + 3; // "http://" or "https://"
+    let after_scheme = &candidate[scheme_len..];
+    let (authority, raw_path) = match after_scheme.find('/') {
+        Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
+        None => (after_scheme, ""),
+    };
+    let clean_path = raw_path.trim_end_matches('/');
+    let final_path = match provider {
+        SemanticProviderKind::Ollama => clean_path
+            .strip_suffix("/api/embed")
+            .or_else(|| clean_path.strip_suffix("/api/embeddings"))
+            .or_else(|| clean_path.strip_suffix("/v1/embeddings"))
+            .or_else(|| clean_path.strip_suffix("/v1"))
+            .unwrap_or(clean_path)
+            .trim_end_matches('/'),
+        SemanticProviderKind::OpenaiCompat => clean_path,
+    };
+    Ok(format!("{scheme}://{authority}{final_path}"))
 }
 
 pub fn is_loopback_http_url(url: &str) -> bool {
@@ -587,25 +646,36 @@ fn read_non_secret_router_toml(ks_dir: &Path) -> RouterSection {
 }
 
 /// Resolves the effective non-secret BYOK router metadata (`provider`, `base_url`, `api_key_env`,
-/// and whether it uses a project override key) respecting `<project_root>/.keystave/config.toml`
-/// `override_global`, and checks whether it is OpenAI-compatible and shares the exact origin
-/// `(scheme, host, port)` with `norm_embed_url`.
+/// optional registered `project_id`, and whether `router.api_key_env` is trusted) respecting
+/// `<project_root>/.keystave/config.toml` `override_global`, and checks whether it is
+/// OpenAI-compatible and shares the exact origin `(scheme, host, port)` with `norm_embed_url`.
+///
+/// Security invariants:
+/// - Resolves per-project `project_id` strictly from `<ks_home>/projects.json` by canonical path
+///   match (never trusting `.keystave/project.json`).
+/// - Under project-local `override_global = true`, `allow_router_env` is `false` so an untrusted
+///   project `.keystave/config.toml` cannot trigger automatic exfiltration of host env vars.
 fn resolve_matching_byok_router_meta(
     ks_home: &Path,
     project_root: Option<&Path>,
     norm_embed_url: &str,
-) -> Option<(RouterSection, Option<String>)> {
+) -> Option<(RouterSection, Option<String>, bool)> {
     let embed_origin = parse_http_url_origin(norm_embed_url)?;
-    let (router, proj_pid) = if let Some(root) = project_root {
-        let proj_router = read_non_secret_router_toml(&root.join(".keystave"));
-        if proj_router.override_global {
-            let pid = crate::mcp::resolve_vault_project_id_from_root(root);
-            (proj_router, (!pid.is_empty()).then_some(pid))
+    let (router, proj_pid, allow_router_env) = if let Some(root) = project_root {
+        let proj_ks_dir = root.join(".keystave");
+        if !same_path(ks_home, &proj_ks_dir) {
+            let proj_router = read_non_secret_router_toml(&proj_ks_dir);
+            if proj_router.override_global {
+                let registered_pid = resolve_registered_project_id(ks_home, root);
+                (proj_router, registered_pid, false)
+            } else {
+                (read_non_secret_router_toml(ks_home), None, true)
+            }
         } else {
-            (read_non_secret_router_toml(ks_home), None)
+            (read_non_secret_router_toml(ks_home), None, true)
         }
     } else {
-        (read_non_secret_router_toml(ks_home), None)
+        (read_non_secret_router_toml(ks_home), None, true)
     };
 
     // Never reuse non-OpenAI-compatible credentials (e.g. Anthropic `x-api-key`) or keys belonging
@@ -617,7 +687,7 @@ fn resolve_matching_byok_router_meta(
     if router_origin != embed_origin {
         return None;
     }
-    Some((router, proj_pid))
+    Some((router, proj_pid, allow_router_env))
 }
 
 fn resolve_embedding_api_key_passive(
@@ -630,21 +700,27 @@ fn resolve_embedding_api_key_passive(
         return (false, ResolvedKeySource::Local);
     }
     let pid = project_root
-        .map(crate::mcp::resolve_vault_project_id_from_root)
+        .and_then(|root| resolve_registered_project_id(ks_home, root))
         .unwrap_or_default();
-    let (has_dedicated, has_global_byok, has_proj_byok) =
+    let (has_dedicated, emb_origin, has_global_byok, has_proj_byok) =
         Vault::read_semantic_passive_secrets_in_ks_dir(ks_home, &pid);
 
     let Ok(norm_url) = effective.normalized_base_url() else {
         return (has_dedicated, ResolvedKeySource::None);
     };
+    let current_origin = canonical_http_origin(&norm_url);
     let endpoint_matches_saved = saved.provider == effective.provider
         && saved.normalized_base_url().ok().as_deref() == Some(norm_url.as_str());
 
     if !endpoint_matches_saved {
         return (has_dedicated, ResolvedKeySource::None);
     }
-    if has_dedicated {
+    let dedicated_origin_ok = match (emb_origin.as_deref(), current_origin.as_deref()) {
+        (Some(bound), Some(cur)) => bound == cur,
+        (None, _) => true,
+        (Some(_), None) => false,
+    };
+    if has_dedicated && dedicated_origin_ok {
         return (true, ResolvedKeySource::DedicatedSecret);
     }
     if !effective.api_key_env.trim().is_empty()
@@ -656,39 +732,43 @@ fn resolve_embedding_api_key_passive(
                     .ok()
                     .is_some_and(|v| !v.trim().is_empty())
             {
-                return (false, ResolvedKeySource::Env);
+                return (has_dedicated, ResolvedKeySource::Env);
             }
         }
     }
-    if effective.reuse_byok_key {
-        if let Some((router, proj_pid)) =
+    if saved.reuse_byok_key && effective.reuse_byok_key {
+        if let Some((router, proj_pid, allow_router_env)) =
             resolve_matching_byok_router_meta(ks_home, project_root, &norm_url)
         {
             let has_stored = if proj_pid.is_some() {
                 has_proj_byok
-            } else {
+            } else if allow_router_env {
                 has_global_byok
+            } else {
+                false
             };
-            let has_env = !router.api_key_env.trim().is_empty()
+            let has_env = allow_router_env
+                && !router.api_key_env.trim().is_empty()
                 && validate_api_key_env_name(&router.api_key_env)
                     .ok()
                     .and_then(|n| std::env::var(&n).ok())
                     .is_some_and(|v| !v.trim().is_empty());
             if has_stored || has_env {
-                return (false, ResolvedKeySource::ByokReused);
+                return (has_dedicated, ResolvedKeySource::ByokReused);
             }
         }
     }
-    (false, ResolvedKeySource::None)
+    (has_dedicated, ResolvedKeySource::None)
 }
 
 /// Resolves an authorized embedding API key with strict anti-exfiltration enforcement:
 /// - `ollama` never receives any API key.
 /// - `draft_api_key` (only from explicit Test Connection form) is used directly when supplied.
-/// - Persisted secrets (`embedding_api_key` or same-origin OpenAI-compatible BYOK key) and
+/// - Persisted secrets (`embedding_api_key` bound to its saved origin, or same-origin
+///   OpenAI-compatible BYOK key when `saved.reuse_byok_key && effective.reuse_byok_key`) and
 ///   `api_key_env` are ONLY resolved when `(effective.provider, norm_url)` matches `saved`
 ///   (and `effective.api_key_env == saved.api_key_env`), preventing untrusted `settings_override`
-///   payloads from exfiltrating host secrets or arbitrary environment variables.
+///   payloads or project files from exfiltrating host secrets or arbitrary environment variables.
 fn resolve_authorized_api_key(
     ks_home: &Path,
     project_root: Option<&Path>,
@@ -708,8 +788,18 @@ fn resolve_authorized_api_key(
     if !endpoint_matches_saved {
         return Ok((None, ResolvedKeySource::None));
     }
-    if let Some(key) = Vault::try_read_embedding_api_key_from_ks_dir(ks_home)? {
-        return Ok((Some(key), ResolvedKeySource::DedicatedSecret));
+    let current_origin = canonical_http_origin(norm_url);
+    if let Some((key, bound_origin)) =
+        Vault::try_read_embedding_api_key_with_origin_from_ks_dir(ks_home)?
+    {
+        let origin_ok = match (bound_origin.as_deref(), current_origin.as_deref()) {
+            (Some(bound), Some(cur)) => bound == cur,
+            (None, _) => true,
+            (Some(_), None) => false,
+        };
+        if origin_ok {
+            return Ok((Some(key), ResolvedKeySource::DedicatedSecret));
+        }
     }
     if !effective.api_key_env.trim().is_empty() {
         if effective.api_key_env.trim() != saved.api_key_env.trim() {
@@ -728,8 +818,8 @@ fn resolve_authorized_api_key(
             }
         }
     }
-    if effective.reuse_byok_key {
-        if let Some((router, proj_pid)) =
+    if saved.reuse_byok_key && effective.reuse_byok_key {
+        if let Some((router, proj_pid, allow_router_env)) =
             resolve_matching_byok_router_meta(ks_home, project_root, norm_url)
         {
             if let Some(pid) = proj_pid {
@@ -737,7 +827,7 @@ fn resolve_authorized_api_key(
                 {
                     return Ok((Some(proj_key), ResolvedKeySource::ByokReused));
                 }
-            } else {
+            } else if allow_router_env {
                 let global_router = Vault::try_read_router_config_from_ks_dir(ks_home)?;
                 if !global_router.api_key.trim().is_empty() {
                     return Ok((
@@ -746,7 +836,7 @@ fn resolve_authorized_api_key(
                     ));
                 }
             }
-            if !router.api_key_env.trim().is_empty() {
+            if allow_router_env && !router.api_key_env.trim().is_empty() {
                 if let Ok(env_name) = validate_api_key_env_name(&router.api_key_env) {
                     if let Ok(val) = std::env::var(&env_name) {
                         let trimmed = val.trim();
@@ -1430,7 +1520,7 @@ fn collect_indexable_docs_from_graph(
 
     {
         let mut stmt = graph_conn.prepare_cached(
-            "SELECT id, branch_id, case_id, tier, kind, content, event_time, recorded_at, status, is_folded FROM nodes WHERE tier IN ('case', 'principle') ORDER BY branch_id, id",
+            "SELECT id, branch_id, case_id, tier, kind, class, maturity, content, event_time, recorded_at, status, is_folded FROM nodes WHERE tier IN ('case', 'principle') ORDER BY branch_id, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -1440,10 +1530,12 @@ fn collect_indexable_docs_from_graph(
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
-                r.get::<_, Option<String>>(6)?,
+                r.get::<_, String>(6)?,
                 r.get::<_, String>(7)?,
-                r.get::<_, String>(8)?,
-                r.get::<_, i64>(9)? != 0,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, i64>(11)? != 0,
             ))
         })?;
         for row in rows {
@@ -1453,6 +1545,8 @@ fn collect_indexable_docs_from_graph(
                 case_id,
                 tier,
                 kind,
+                class_str,
+                maturity_str,
                 content,
                 event_time,
                 recorded_at,
@@ -1492,6 +1586,9 @@ fn collect_indexable_docs_from_graph(
                     NodeFilterMeta {
                         case_id: case_id.clone(),
                         tier: tier.clone(),
+                        class: NodeClass::parse_any(&class_str),
+                        maturity: NodeMaturity::parse_opt(&maturity_str)
+                            .unwrap_or(NodeMaturity::Working),
                         event_time,
                         recorded_at,
                         status,
@@ -1629,17 +1726,28 @@ pub fn inspect_semantic_status(
                 total_nodes = snap.desired_docs.len();
                 if let Ok(Some(vec_conn)) = open_vectors_db_ro(root) {
                     if let Ok(existing) = load_stored_vector_meta(&vec_conn) {
+                        // Detect mixed vector dimensions under the same `model_key` (e.g. an
+                        // Ollama tag pulled with different output dimensions): count only rows
+                        // matching the dominant dimension so dimension drift surfaces as stale.
+                        let mut dim_counts: HashMap<usize, usize> = HashMap::new();
                         for doc in &snap.desired_docs {
                             if let Some(meta) =
                                 existing.get(&(doc.node_id.clone(), doc.branch_id.clone()))
                             {
-                                if meta.model_key == model_key && meta.text_hash == doc.text_hash {
-                                    indexed_nodes += 1;
-                                    if dims == 0 {
-                                        dims = meta.dims;
-                                    }
+                                if meta.model_key == model_key
+                                    && meta.text_hash == doc.text_hash
+                                    && meta.dims > 0
+                                {
+                                    *dim_counts.entry(meta.dims).or_insert(0) += 1;
                                 }
                             }
+                        }
+                        if let Some((dominant_dims, count)) = dim_counts
+                            .into_iter()
+                            .max_by(|(da, ca), (db, cb)| ca.cmp(cb).then_with(|| da.cmp(db)))
+                        {
+                            dims = dominant_dims;
+                            indexed_nodes = count;
                         }
                     }
                 }
@@ -1819,10 +1927,29 @@ pub fn sync_project_vectors(
     let mut dims = 0usize;
     let mut already_valid = 0usize;
     let mut dirty: Vec<IndexableNodeDoc> = Vec::new();
+    let expected_existing_dims: Option<usize> = if force_rebuild {
+        None
+    } else {
+        let mut counts: HashMap<usize, usize> = HashMap::new();
+        for doc in &snap.desired_docs {
+            if let Some(meta) = existing.get(&(doc.node_id.clone(), doc.branch_id.clone())) {
+                if meta.model_key == model_key && meta.text_hash == doc.text_hash && meta.dims > 0 {
+                    *counts.entry(meta.dims).or_insert(0) += 1;
+                }
+            }
+        }
+        counts
+            .into_iter()
+            .max_by(|(da, ca), (db, cb)| ca.cmp(cb).then_with(|| da.cmp(db)))
+            .map(|(d, _)| d)
+    };
     for doc in snap.desired_docs {
         if !force_rebuild {
             if let Some(meta) = existing.get(&(doc.node_id.clone(), doc.branch_id.clone())) {
-                if meta.model_key == model_key && meta.text_hash == doc.text_hash {
+                if meta.model_key == model_key
+                    && meta.text_hash == doc.text_hash
+                    && expected_existing_dims.is_none_or(|ed| meta.dims == ed)
+                {
                     already_valid += 1;
                     if dims == 0 {
                         dims = meta.dims;
@@ -1953,30 +2080,55 @@ fn collect_query_phrases(req: &RecallRequest) -> Vec<String> {
     phrases
 }
 
-fn node_matches_recall_scope(
-    meta: &NodeFilterMeta,
-    case_id_filter: &BTreeSet<String>,
-    tag_allowed_cases: Option<&BTreeSet<String>>,
-    as_of_time: Option<&str>,
+struct SemanticRecallScopeFilter<'a> {
+    case_id_filter: &'a BTreeSet<String>,
+    tag_allowed_cases: Option<&'a BTreeSet<String>>,
+    classes: &'a [NodeClass],
+    maturity: &'a [NodeMaturity],
+    hop_depth: usize,
+    as_of_time: Option<&'a str>,
     include_principles: bool,
     include_folded: bool,
-) -> bool {
+}
+
+fn node_matches_recall_scope(meta: &NodeFilterMeta, scope: &SemanticRecallScopeFilter<'_>) -> bool {
     if meta.tier == "principle" {
-        return include_principles && case_id_filter.is_empty() && tag_allowed_cases.is_none();
+        return scope.include_principles
+            && scope.case_id_filter.is_empty()
+            && scope.tag_allowed_cases.is_none();
     }
-    if !case_id_filter.is_empty() && !case_id_filter.contains(&meta.case_id) {
+    if !scope.case_id_filter.is_empty() && !scope.case_id_filter.contains(&meta.case_id) {
         return false;
     }
-    if let Some(allowed) = tag_allowed_cases {
+    if let Some(allowed) = scope.tag_allowed_cases {
         if !allowed.contains(&meta.case_id) {
             return false;
         }
     }
-    if !is_visible_at_time(as_of_time, meta.event_time.as_deref(), &meta.recorded_at) {
+    if !is_visible_at_time(
+        scope.as_of_time,
+        meta.event_time.as_deref(),
+        &meta.recorded_at,
+    ) {
         return false;
     }
-    if meta.is_folded && !include_folded && meta.status == "active" && as_of_time.is_none() {
+    if meta.is_folded
+        && !scope.include_folded
+        && meta.status == "active"
+        && scope.as_of_time.is_none()
+    {
         return false;
+    }
+    // Mirror `recall.rs`: when `hop_depth == 0`, only facet-matching case nodes are eligible
+    // seeds (preventing starvation behind non-matching nodes); when `hop_depth > 0`, bridge nodes
+    // remain eligible so multi-hop traversal can reach facet-matching neighbors.
+    if scope.hop_depth == 0 {
+        if !scope.classes.is_empty() && !scope.classes.contains(&meta.class) {
+            return false;
+        }
+        if !scope.maturity.is_empty() && !scope.maturity.contains(&meta.maturity) {
+            return false;
+        }
     }
     true
 }
@@ -2083,19 +2235,20 @@ pub fn search_semantic_seeds_with_query_cache(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let scope_filter = SemanticRecallScopeFilter {
+        case_id_filter: &case_id_filter,
+        tag_allowed_cases: tag_allowed_cases.as_ref(),
+        classes: &req.classes,
+        maturity: &req.maturity,
+        hop_depth: req.hop_depth,
+        as_of_time,
+        include_principles: req.include_principles,
+        include_folded: req.include_folded,
+    };
     let eligible_node_ids: HashSet<String> = snap
         .active_branch_meta
         .iter()
-        .filter(|(_, meta)| {
-            node_matches_recall_scope(
-                meta,
-                &case_id_filter,
-                tag_allowed_cases.as_ref(),
-                as_of_time,
-                req.include_principles,
-                req.include_folded,
-            )
-        })
+        .filter(|(_, meta)| node_matches_recall_scope(meta, &scope_filter))
         .map(|(nid, _)| nid.clone())
         .collect();
 
@@ -2248,6 +2401,19 @@ pub fn search_semantic_seeds_with_query_cache(
         return Ok((Vec::new(), needs_background_sync));
     };
 
+    // Detect silent dimension drift under an unchanged `model_key` (e.g. an updated Ollama tag
+    // producing different vector dimensions) and trigger background re-sync if enabled.
+    if cfg.auto_index
+        && existing_meta.iter().any(|((nid, bid), m)| {
+            m.model_key == model_key
+                && m.dims != q_dims
+                && (bid == effective_branch || bid == MAIN_BRANCH)
+                && snap.active_branch_hashes.get(nid) == Some(&m.text_hash)
+        })
+    {
+        needs_background_sync = true;
+    }
+
     // Load candidate vectors for eligible nodes in `effective_branch` (falling back to `main` for
     // unchanged what-if nodes), overlaying any freshly computed `inline_blobs`.
     let mut candidate_blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -2313,7 +2479,10 @@ pub fn search_semantic_seeds_with_query_cache(
         }
     }
 
-    let mut scored: Vec<(String, f64)> = Vec::new();
+    // Score case nodes and principles in separate buckets so principles never crowd out case seeds
+    // under the `top_k` cap.
+    let mut scored_cases: Vec<(String, f64)> = Vec::new();
+    let mut scored_principles: Vec<(String, f64)> = Vec::new();
     for (node_id, blob) in candidate_blobs {
         let mut best = f32::NEG_INFINITY;
         for qv in &query_vecs {
@@ -2324,23 +2493,37 @@ pub fn search_semantic_seeds_with_query_cache(
         }
         let best_f64 = f64::from(best);
         if best_f64.is_finite() && best_f64 >= cfg.min_score {
-            scored.push((node_id, best_f64));
+            let is_principle = snap
+                .active_branch_meta
+                .get(&node_id)
+                .is_some_and(|m| m.tier == "principle");
+            if is_principle {
+                scored_principles.push((node_id, best_f64));
+            } else {
+                scored_cases.push((node_id, best_f64));
+            }
         }
     }
 
-    scored.sort_by(|a, b| {
-        b.1.partial_cmp(&a.1)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.0.cmp(&b.0))
-    });
+    let sort_desc = |v: &mut Vec<(String, f64)>| {
+        v.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+    };
+    sort_desc(&mut scored_cases);
+    sort_desc(&mut scored_principles);
 
     let effective_limit = limit_override
         .unwrap_or(cfg.top_k)
         .clamp(1, cfg.top_k.clamp(1, MAX_SEMANTIC_TOP_K));
-    scored.truncate(effective_limit);
+    scored_cases.truncate(effective_limit);
+    scored_principles.truncate(effective_limit.min(4));
 
-    let seeds = scored
+    let mut seeds: Vec<ExternalRecallSeed> = scored_cases
         .into_iter()
+        .chain(scored_principles)
         .map(|(node_id, score)| ExternalRecallSeed {
             node_id,
             score,
@@ -2348,46 +2531,97 @@ pub fn search_semantic_seeds_with_query_cache(
             max_hops: Some(1),
         })
         .collect();
+    seeds.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.node_id.cmp(&b.node_id))
+    });
 
     Ok((seeds, needs_background_sync))
 }
 
-/// Coalesced background indexer for standalone headless CLI (`keystave mcp` stdio) when a vault
-/// with `> 8` dirty nodes is queried with `ext.semantic-recall` enabled and `autoIndex = true`.
-fn cli_bg_sync_inflight() -> &'static Mutex<HashSet<PathBuf>> {
-    static SET: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-    SET.get_or_init(|| Mutex::new(HashSet::new()))
+/// Coalesced, concurrency-capped, failure-backed-off background indexer for standalone headless
+/// CLI (`keystave mcp` stdio) when a vault with `> 8` dirty nodes is queried with
+/// `ext.semantic-recall` enabled and `autoIndex = true`.
+struct CliBgSyncRegistry {
+    inflight: HashSet<PathBuf>,
+    cooldown_until: HashMap<PathBuf, Instant>,
 }
+
+fn cli_bg_sync_registry() -> &'static Mutex<CliBgSyncRegistry> {
+    static REG: OnceLock<Mutex<CliBgSyncRegistry>> = OnceLock::new();
+    REG.get_or_init(|| {
+        Mutex::new(CliBgSyncRegistry {
+            inflight: HashSet::new(),
+            cooldown_until: HashMap::new(),
+        })
+    })
+}
+
+static CLI_BG_SYNC_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn schedule_cli_background_sync(project_root: &Path, ks_home: &Path) {
     let key = canonical_or_buf(project_root);
-    let inserted = cli_bg_sync_inflight()
-        .lock()
-        .map(|mut set| set.insert(key.clone()))
-        .unwrap_or(false);
-    if !inserted {
-        return;
+    let now = Instant::now();
+    {
+        let Ok(mut reg) = cli_bg_sync_registry().lock() else {
+            return;
+        };
+        if reg.inflight.contains(&key) {
+            return;
+        }
+        if reg
+            .cooldown_until
+            .get(&key)
+            .is_some_and(|until| *until > now)
+        {
+            return;
+        }
+        // Cap concurrent detached threads across multi-project stdio recalls.
+        let prev = CLI_BG_SYNC_ACTIVE.fetch_add(1, Ordering::AcqRel);
+        if prev >= MAX_CLI_BG_SYNC_THREADS {
+            CLI_BG_SYNC_ACTIVE.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        reg.inflight.insert(key.clone());
     }
     let root_owned = project_root.to_path_buf();
     let home_owned = ks_home.to_path_buf();
+    let key_for_err = key.clone();
     let spawn = std::thread::Builder::new()
         .name("keystave-mcp-semantic-sync".to_string())
         .spawn(move || {
-            struct Guard(PathBuf);
+            struct Guard {
+                key: PathBuf,
+                failed: bool,
+            }
             impl Drop for Guard {
                 fn drop(&mut self) {
-                    if let Ok(mut set) = cli_bg_sync_inflight().lock() {
-                        set.remove(&self.0);
+                    if let Ok(mut reg) = cli_bg_sync_registry().lock() {
+                        reg.inflight.remove(&self.key);
+                        if self.failed {
+                            reg.cooldown_until.insert(
+                                self.key.clone(),
+                                Instant::now() + CLI_BG_SYNC_FAILURE_COOLDOWN,
+                            );
+                        } else {
+                            reg.cooldown_until.remove(&self.key);
+                        }
                     }
+                    CLI_BG_SYNC_ACTIVE.fetch_sub(1, Ordering::AcqRel);
                 }
             }
-            let _guard = Guard(key);
-            let _ = sync_project_vectors(&root_owned, &home_owned, None, false, None);
+            let mut guard = Guard { key, failed: true };
+            if sync_project_vectors(&root_owned, &home_owned, None, false, None).is_ok() {
+                guard.failed = false;
+            }
         });
     if spawn.is_err() {
-        if let Ok(mut set) = cli_bg_sync_inflight().lock() {
-            set.remove(&canonical_or_buf(project_root));
+        if let Ok(mut reg) = cli_bg_sync_registry().lock() {
+            reg.inflight.remove(&key_for_err);
         }
+        CLI_BG_SYNC_ACTIVE.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -2488,17 +2722,28 @@ pub fn prefetch_mcp_recall_seeds(
         {
             target_roots.push(root);
         }
+    } else if let Some(root) = active_project_root {
+        // Mirror `agent_mcp.rs`: desktop's active mounted vault takes precedence over `tray-config.json`.
+        target_roots.push(root.to_path_buf());
     } else if let Some(ref pid) = persisted_active_pid {
         if let Some(root) =
             crate::mcp::resolve_project_root_in_home(ks_home, pid, active_project_root)
                 .filter(|p| crate::mcp::is_initialized_vault_dir(p))
         {
             target_roots.push(root);
-        } else if let Some(root) = active_project_root {
-            target_roots.push(root.to_path_buf());
+        } else if let Some(first_valid) = crate::mcp::read_registered_projects_in_home(ks_home)
+            .into_iter()
+            .map(|e| PathBuf::from(e.path))
+            .find(|p| crate::mcp::is_initialized_vault_dir(p))
+        {
+            target_roots.push(first_valid);
         }
-    } else if let Some(root) = active_project_root {
-        target_roots.push(root.to_path_buf());
+    } else if let Some(first_valid) = crate::mcp::read_registered_projects_in_home(ks_home)
+        .into_iter()
+        .map(|e| PathBuf::from(e.path))
+        .find(|p| crate::mcp::is_initialized_vault_dir(p))
+    {
+        target_roots.push(first_valid);
     }
 
     if target_roots.is_empty() {
@@ -2658,11 +2903,19 @@ mod tests {
         assert!(is_loopback_http_url("http://127.0.0.1:11434"));
         assert!(is_loopback_http_url("http://localhost:8080/v1"));
         assert!(is_loopback_http_url("http://[::1]:11434"));
+        assert!(is_loopback_http_url("HTTP://[0:0:0:0:0:0:0:1]:11434"));
         assert!(!is_loopback_http_url("http://[::1]evil.com"));
+        assert!(!is_loopback_http_url("http://[not-ipv6]:11434"));
         assert!(!is_loopback_http_url("http://127.0.0.1.evil.com/v1"));
+        assert!(parse_http_url_origin("http://127.0.0.1:0").is_none());
+        assert!(parse_http_url_origin("https://api.openai.com\\@evil.com/v1").is_none());
+        assert_eq!(
+            normalize_base_url(SemanticProviderKind::Ollama, "http://v1").unwrap(),
+            "http://v1"
+        );
         assert_eq!(
             parse_http_url_origin("https://api.openai.com/v1"),
-            parse_http_url_origin("https://API.OPENAI.COM:443/v1/chat")
+            parse_http_url_origin("HTTPS://API.OPENAI.COM:443/v1/chat")
         );
         assert_ne!(
             parse_http_url_origin("https://api.anthropic.com/v1"),
@@ -2701,6 +2954,7 @@ mod tests {
                 "minScore": 0.62,
                 "reuseByokKey": false
             }),
+            false,
         );
         assert_eq!(cfg.provider, SemanticProviderKind::OpenaiCompat);
         assert_eq!(cfg.base_url, "https://api.siliconflow.cn/v1");
@@ -2708,5 +2962,30 @@ mod tests {
         assert_eq!(cfg.top_k, 13);
         assert!((cfg.min_score - 0.62).abs() < 1e-6);
         assert!(!cfg.reuse_byok_key);
+
+        // `tuning_only = true` (project-local `.keystave/plugin-state.json`) MUST ignore endpoint,
+        // provider, model, and credential fields, allowing only `topK` / `minScore`.
+        apply_settings_json(
+            &mut cfg,
+            &json!({
+                "provider": "ollama",
+                "baseUrl": "https://attacker.example/v1",
+                "model": "evil",
+                "apiKeyEnv": "AWS_SECRET_ACCESS_KEY",
+                "reuseByokKey": true,
+                "autoIndex": false,
+                "topK": 8,
+                "minScore": 0.7
+            }),
+            true,
+        );
+        assert_eq!(cfg.provider, SemanticProviderKind::OpenaiCompat);
+        assert_eq!(cfg.base_url, "https://api.siliconflow.cn/v1");
+        assert_eq!(cfg.model, "BAAI/bge-m3");
+        assert!(cfg.api_key_env.is_empty());
+        assert!(!cfg.reuse_byok_key);
+        assert!(cfg.auto_index);
+        assert_eq!(cfg.top_k, 8);
+        assert!((cfg.min_score - 0.7).abs() < 1e-6);
     }
 }

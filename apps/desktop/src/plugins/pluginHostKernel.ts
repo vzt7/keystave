@@ -1492,6 +1492,14 @@ export class KeystavePluginHost {
     const entries = this.slots.entries("recall.seedProvider");
     if (entries.length === 0) return [];
     const snapshot = this.env.getSnapshot();
+    if (
+      snapshot?.active_project_id &&
+      ctx.projectId &&
+      ctx.projectId !== "default" &&
+      snapshot.active_project_id !== ctx.projectId
+    ) {
+      return [];
+    }
 
     const perProvider = await Promise.all(
       entries.map(async (entry) => {
@@ -1513,7 +1521,8 @@ export class KeystavePluginHost {
                 `Recall seed provider '${entry.ext.id}' must return an array of { nodeId, score } candidates`,
               );
             }
-            const normalized: CollectedExternalRecallSeed[] = [];
+            // Deduplicate by `node_id` before capping so chunk-level hits for one node don't crowd out others.
+            const byNode = new Map<string, CollectedExternalRecallSeed>();
             for (const item of raw as RecallSeedCandidate[]) {
               if (!item || typeof item.nodeId !== "string") continue;
               const cleanId = item.nodeId.trim().replace(/^#/, "");
@@ -1521,17 +1530,28 @@ export class KeystavePluginHost {
               if (typeof item.score !== "number" || !Number.isFinite(item.score) || item.score <= 0) {
                 continue;
               }
-              const seed: CollectedExternalRecallSeed = {
-                node_id: cleanId,
-                score: item.score,
-                provider: entry.ext.id,
-              };
-              if (typeof item.maxHops === "number" && Number.isInteger(item.maxHops) && item.maxHops >= 0) {
-                seed.max_hops = item.maxHops;
+              const maxHops =
+                typeof item.maxHops === "number" && Number.isInteger(item.maxHops) && item.maxHops >= 0
+                  ? item.maxHops
+                  : undefined;
+              const prev = byNode.get(cleanId);
+              if (!prev) {
+                const seed: CollectedExternalRecallSeed = {
+                  node_id: cleanId,
+                  score: item.score,
+                  provider: entry.ext.id,
+                };
+                if (maxHops !== undefined) seed.max_hops = maxHops;
+                byNode.set(cleanId, seed);
+              } else {
+                if (item.score > prev.score) prev.score = item.score;
+                if (maxHops !== undefined) {
+                  prev.max_hops = prev.max_hops !== undefined ? Math.max(prev.max_hops, maxHops) : maxHops;
+                }
               }
-              normalized.push(seed);
             }
             const cap = Math.max(1, Math.min(ctx.limit || 24, 64));
+            const normalized = Array.from(byNode.values());
             normalized.sort((a, b) => b.score - a.score || a.node_id.localeCompare(b.node_id));
             return normalized.slice(0, cap);
           },

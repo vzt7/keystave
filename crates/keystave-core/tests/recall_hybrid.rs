@@ -958,4 +958,348 @@ fn folded_nodes_cannot_crowd_seeds_and_entity_tags_and_blank_external_seeds_beha
         blank_ext.nodes.iter().any(|n| n.id == "f-cold"),
         "blank external seed must not suppress structural case_ids recall"
     );
+
+    // 5. Blank `entities` and blank `as_of_time` normalize cleanly
+    let blank_ent = vault
+        .recall(&RecallRequest {
+            entities: vec!["  ".to_string(), "@".to_string()],
+            case_ids: vec!["2026-cold-start".to_string()],
+            as_of_time: Some("   ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(blank_ent.nodes.iter().any(|n| n.id == "f-cold"));
+}
+
+#[test]
+fn contractions_and_short_ascii_tokens_do_not_flood_recall_or_suppress_vault_hints() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-en-case".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Service Evidence Review".to_string()),
+                    tags: Some(vec!["service".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-ev-1".to_string(),
+                        kind: "fact".to_string(),
+                        content: "Valid evidence shows main service detail without failures"
+                            .to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "f-ai-zh".to_string(),
+                        kind: "fact".to_string(),
+                        content: "跨境AI硬件原型延迟评估".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                principles: vec![keystave_core::UpsertPrincipleInput {
+                    id: "prin-strict".to_string(),
+                    kind: "principle".to_string(),
+                    title: "Strict Evidence".to_string(),
+                    content: "Always inspect system logs".to_string(),
+                    tags: vec!["ops".to_string()],
+                    derived_from: vec![],
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Contractions ("what's", "don't", "Keystave's"), slashes ("I/O"), and 2-char alphanumeric ("id", "ai")
+    // inside multi-word zero-hit queries must NEVER trigger LIKE '%s%' / '%o%' / '%id%' / '%ai%' noise floods.
+    for query in [
+        "what's the nonexistent feature",
+        "don't retry nonexistent outage",
+        "Keystave's unknown billing",
+        "I/O nonexistent glitch",
+        "id nonexistent check",
+        "ai nonexistent outage",
+    ] {
+        let res = vault
+            .recall(&RecallRequest {
+                query: Some(query.to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            res.nodes.is_empty(),
+            "query `{query}` should not flood with substring LIKE noise: {:?}",
+            res.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()
+        );
+        assert!(
+            res.vault_hints.is_some(),
+            "query `{query}` should surface vault_hints on zero-hit"
+        );
+    }
+
+    // Possessive query with a real keyword still matches cleanly
+    let possessive_hit = vault
+        .recall(&RecallRequest {
+            query: Some("service's evidence".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        possessive_hit.nodes.first().map(|n| n.id.as_str()),
+        Some("f-ev-1"),
+        "possessive 'service's evidence' must rank exact content+title match #f-ev-1 first"
+    );
+
+    // Standalone 2-char query ("AI") still matches unspaced CJK+ASCII "跨境AI硬件"
+    let standalone_ai = vault
+        .recall(&RecallRequest {
+            query: Some("AI".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        standalone_ai.nodes.iter().any(|n| n.id == "f-ai-zh"),
+        "standalone 'AI' should still recall '跨境AI硬件'"
+    );
+}
+
+#[test]
+fn principle_seeds_respect_case_scope_and_include_principles_false() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-a".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Alpha Case".to_string()),
+                    tags: Some(vec!["alpha".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-alpha".to_string(),
+                    kind: "fact".to_string(),
+                    content: "Unrelated alpha fact".to_string(),
+                    ..Default::default()
+                }],
+                principles: vec![keystave_core::UpsertPrincipleInput {
+                    id: "prin-guard".to_string(),
+                    kind: "principle".to_string(),
+                    title: "Guardrail Mandate".to_string(),
+                    content: "Enforce guardrail checks before rollout".to_string(),
+                    tags: vec!["guardrail".to_string()],
+                    derived_from: vec![],
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-b".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Beta Secret Case".to_string()),
+                    tags: Some(vec!["beta".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "d-beta-secret".to_string(),
+                    kind: "decision".to_string(),
+                    content: "Beta rollout decision".to_string(),
+                    links: vec!["#prin-guard".to_string()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Scoped to `case-a`: matching `#prin-guard` must NOT expand backward into `case-b`!
+    let scoped = vault
+        .recall(&RecallRequest {
+            query: Some("guardrail".to_string()),
+            case_ids: vec!["case-a".to_string()],
+            hop_depth: 2,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        scoped.nodes.is_empty(),
+        "principle seed must not leak case-b into case-a scoped recall: {:?}",
+        scoped.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()
+    );
+    assert!(scoped.vault_hints.is_some());
+
+    // `include_principles: false`: must NOT seed or expand through `#prin-guard`!
+    let no_prin = vault
+        .recall(&RecallRequest {
+            query: Some("guardrail".to_string()),
+            include_principles: false,
+            hop_depth: 2,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        no_prin.nodes.is_empty(),
+        "include_principles=false must not expand via principle nodes"
+    );
+}
+
+#[test]
+fn class_prefilter_prevents_starvation_structural_intersects_tags_and_concurrent_open_preserves_db()
+{
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    // 70 `note` nodes + 1 `decision` node all matching "latency"
+    let mut nodes: Vec<UpsertNodeInput> = (0..70)
+        .map(|i| UpsertNodeInput {
+            id: format!("n-lat-{i:02}"),
+            kind: "note".to_string(),
+            event_time: Some("2026-04-01".to_string()),
+            recorded_at: Some("2026-04-01".to_string()),
+            content: format!("latency latency observation #{i}"),
+            ..Default::default()
+        })
+        .collect();
+    nodes.push(UpsertNodeInput {
+        id: "d-lat-target".to_string(),
+        kind: "decision".to_string(),
+        event_time: Some("2026-04-02".to_string()),
+        recorded_at: Some("2026-04-02".to_string()),
+        content: "Final latency mitigation decision".to_string(),
+        causes: vec!["#n-lat-00".to_string()],
+        ..Default::default()
+    });
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-lat".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Latency Decisions".to_string()),
+                    tags: Some(vec!["perf".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Class filter must NOT starve behind 70 matching `note` nodes for either hop_depth=0 or hop_depth=2
+    for depth in [0usize, 2usize] {
+        let res = vault
+            .recall(&RecallRequest {
+                query: Some("latency".to_string()),
+                classes: vec![keystave_core::NodeClass::Decision],
+                hop_depth: depth,
+                seed_limit: Some(5),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            res.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["d-lat-target"],
+            "hop_depth={depth} must recall d-lat-target without starvation"
+        );
+    }
+
+    // Structural fallback with disjoint `case_ids` and `tags` must intersect (0 nodes), not ignore `tags`
+    let disjoint = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-lat".to_string()],
+            tags: vec!["billing".to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(disjoint.nodes.is_empty());
+
+    // Historical `as_of_time` stale cascade stays accurate even with `hop_depth: 0` when root is falsified
+    vault
+        .invalidate(
+            &keystave_core::InvalidateRequest {
+                case_id: "case-lat".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                target_node_id: "#n-lat-00".to_string(),
+                falsified_by_node_id: None,
+                invalidated_at: Some("2026-04-05".to_string()),
+            },
+            "test",
+        )
+        .unwrap();
+    let stale_hop0 = vault
+        .recall(&RecallRequest {
+            query: Some("Final latency mitigation".to_string()),
+            as_of_time: Some("2026-04-10".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let target = stale_hop0
+        .nodes
+        .iter()
+        .find(|n| n.id == "d-lat-target")
+        .expect("d-lat-target recalled");
+    assert_eq!(target.status, "stale");
+
+    // Concurrent `Vault::open` while another connection holds a brief write lock must wait via busy_timeout
+    // and NEVER delete `graph.sqlite` or wipe `mutation_log`.
+    let sqlite_path = tmp.path().join(".keystave/graph.sqlite");
+    vault
+        .db()
+        .record_mutation(
+            "mut-concurrent-preserve",
+            "case-lat",
+            "cases/case-lat.md",
+            "test",
+            "Survive busy lock",
+            "",
+            "hash-busy",
+        )
+        .unwrap();
+    drop(vault);
+
+    let lock_path = sqlite_path.clone();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let locker = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(&lock_path).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        locked_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        conn.execute_batch("COMMIT;").unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let reopened = Vault::open(tmp.path()).expect("Vault::open must wait out brief write lock");
+    locker.join().unwrap();
+    let preserved: String = reopened
+        .db()
+        .connection()
+        .query_row(
+            "SELECT summary FROM mutation_log WHERE mutation_id = 'mut-concurrent-preserve'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("mutation_log must survive concurrent open");
+    assert_eq!(preserved, "Survive busy lock");
 }

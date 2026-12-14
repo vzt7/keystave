@@ -41,7 +41,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 
 ## 2. SQLite Schema Contract (`.keystave/graph.sqlite`)
 
-Authoritative DDL lives in [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs) (`PRAGMA user_version = 1`; older/incompatible caches rebuild automatically from Markdown, newer versions open read-only). `GraphDb::open_read_only` uses `PRAGMA query_only = ON` for concurrent WAL reads.
+Authoritative DDL lives in [`crates/keystave-core/src/graph/schema.rs`](../../crates/keystave-core/src/graph/schema.rs) (`PRAGMA user_version = 1`; older/incompatible caches rebuild automatically from Markdown, newer versions open read-only). `GraphDb::open_read_only` uses `PRAGMA query_only = ON` for concurrent WAL reads.
 
 | Table | Primary Key | Key Columns & Constraints |
 | :--- | :--- | :--- |

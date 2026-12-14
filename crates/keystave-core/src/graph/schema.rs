@@ -190,157 +190,175 @@ fn ensure_additive_column(
     Ok(())
 }
 
+fn fts_tables_need_upgrade(conn: &Connection) -> Result<bool> {
+    let fts_cols = table_columns(conn, "nodes_fts")?;
+    let words_cols = table_columns(conn, "nodes_fts_words")?;
+    Ok(!fts_cols.contains("case_title")
+        || !fts_cols.contains("case_summary")
+        || !words_cols.contains("case_title")
+        || !words_cols.contains("case_summary"))
+}
+
+/// Drops, recreates, and repopulates `nodes_fts` and `nodes_fts_words` from `nodes` / `cases` /
+/// `principles` / `node_entities` on `conn`. Caller must already hold an active write transaction.
+pub(super) fn rebuild_fts_tables_in_active_tx(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        r#"
+        DROP TABLE IF EXISTS nodes_fts;
+        DROP TABLE IF EXISTS nodes_fts_words;
+
+        CREATE VIRTUAL TABLE nodes_fts USING fts5(
+            node_id UNINDEXED,
+            branch_id UNINDEXED,
+            case_id,
+            kind,
+            class,
+            entities,
+            tags,
+            case_title,
+            case_summary,
+            content,
+            tokenize = 'trigram'
+        );
+
+        CREATE VIRTUAL TABLE nodes_fts_words USING fts5(
+            node_id UNINDEXED,
+            branch_id UNINDEXED,
+            case_id,
+            kind,
+            class,
+            entities,
+            tags,
+            case_title,
+            case_summary,
+            content,
+            tokenize = 'porter unicode61'
+        );
+        "#,
+    )?;
+
+    let mut stmt = conn.prepare(
+        r#"
+        SELECT n.id, n.branch_id, n.case_id, n.tier, n.kind, n.class, n.content,
+               COALESCE(c.title, ''), COALESCE(c.summary, ''), COALESCE(c.tags_json, '[]'),
+               COALESCE(p.title, ''), COALESCE(p.tags_json, '[]')
+        FROM nodes n
+        LEFT JOIN cases c ON c.case_id = n.case_id AND n.tier = 'case'
+        LEFT JOIN principles p ON p.id = n.id AND n.tier = 'principle'
+        "#,
+    )?;
+    let mut ent_stmt = conn.prepare(
+        "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
+    )?;
+    let mut ins_trigram = conn.prepare(
+        r#"
+        INSERT INTO nodes_fts (
+            node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        "#,
+    )?;
+    let mut ins_words = conn.prepare(
+        r#"
+        INSERT INTO nodes_fts_words (
+            node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        "#,
+    )?;
+
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
+            r.get::<_, String>(6)?,
+            r.get::<_, String>(7)?,
+            r.get::<_, String>(8)?,
+            r.get::<_, String>(9)?,
+            r.get::<_, String>(10)?,
+            r.get::<_, String>(11)?,
+        ))
+    })?;
+
+    for row in rows {
+        let (
+            node_id,
+            branch_id,
+            case_id,
+            tier,
+            kind,
+            class,
+            content,
+            case_title,
+            case_summary,
+            case_tags_json,
+            prin_title,
+            prin_tags_json,
+        ) = row?;
+        let entities_joined = if tier == "case" {
+            let ents: Vec<String> = ent_stmt
+                .query_map(rusqlite::params![&branch_id, &node_id], |r| r.get(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            ents.join(" ")
+        } else {
+            String::new()
+        };
+        let (title, summary, tags_json) = if tier == "principle" {
+            (prin_title, String::new(), prin_tags_json)
+        } else {
+            (case_title, case_summary, case_tags_json)
+        };
+        let tags_joined = serde_json::from_str::<Vec<String>>(&tags_json)
+            .unwrap_or_default()
+            .join(" ");
+        ins_trigram.execute(rusqlite::params![
+            &node_id,
+            &branch_id,
+            &case_id,
+            &kind,
+            &class,
+            &entities_joined,
+            &tags_joined,
+            &title,
+            &summary,
+            &content,
+        ])?;
+        ins_words.execute(rusqlite::params![
+            &node_id,
+            &branch_id,
+            &case_id,
+            &kind,
+            &class,
+            &entities_joined,
+            &tags_joined,
+            &title,
+            &summary,
+            &content,
+        ])?;
+    }
+    Ok(())
+}
+
 fn rebuild_fts_tables_from_existing_rows(conn: &Connection) -> Result<()> {
-    conn.execute_batch("SAVEPOINT ks_fts_upgrade;")?;
+    // Acquire write lock up front (`BEGIN IMMEDIATE`) and re-check inside the lock so two
+    // concurrent processes opening a legacy DB serialize cleanly and only upgrade once.
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
     let outcome = (|| -> Result<()> {
-        conn.execute_batch(
-            r#"
-            DROP TABLE IF EXISTS nodes_fts;
-            DROP TABLE IF EXISTS nodes_fts_words;
-
-            CREATE VIRTUAL TABLE nodes_fts USING fts5(
-                node_id UNINDEXED,
-                branch_id UNINDEXED,
-                case_id,
-                kind,
-                class,
-                entities,
-                tags,
-                case_title,
-                case_summary,
-                content,
-                tokenize = 'trigram'
-            );
-
-            CREATE VIRTUAL TABLE nodes_fts_words USING fts5(
-                node_id UNINDEXED,
-                branch_id UNINDEXED,
-                case_id,
-                kind,
-                class,
-                entities,
-                tags,
-                case_title,
-                case_summary,
-                content,
-                tokenize = 'porter unicode61'
-            );
-            "#,
-        )?;
-
-        let mut stmt = conn.prepare(
-            r#"
-            SELECT n.id, n.branch_id, n.case_id, n.tier, n.kind, n.class, n.content,
-                   COALESCE(c.title, ''), COALESCE(c.summary, ''), COALESCE(c.tags_json, '[]'),
-                   COALESCE(p.title, ''), COALESCE(p.tags_json, '[]')
-            FROM nodes n
-            LEFT JOIN cases c ON c.case_id = n.case_id AND n.tier = 'case'
-            LEFT JOIN principles p ON p.id = n.id AND n.tier = 'principle'
-            "#,
-        )?;
-        let mut ent_stmt = conn.prepare(
-            "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
-        )?;
-        let mut ins_trigram = conn.prepare(
-            r#"
-            INSERT INTO nodes_fts (
-                node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-            "#,
-        )?;
-        let mut ins_words = conn.prepare(
-            r#"
-            INSERT INTO nodes_fts_words (
-                node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-            "#,
-        )?;
-
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, String>(6)?,
-                r.get::<_, String>(7)?,
-                r.get::<_, String>(8)?,
-                r.get::<_, String>(9)?,
-                r.get::<_, String>(10)?,
-                r.get::<_, String>(11)?,
-            ))
-        })?;
-
-        for row in rows {
-            let (
-                node_id,
-                branch_id,
-                case_id,
-                tier,
-                kind,
-                class,
-                content,
-                case_title,
-                case_summary,
-                case_tags_json,
-                prin_title,
-                prin_tags_json,
-            ) = row?;
-            let entities_joined = if tier == "case" {
-                let ents: Vec<String> = ent_stmt
-                    .query_map(rusqlite::params![&branch_id, &node_id], |r| r.get(0))?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                ents.join(" ")
-            } else {
-                String::new()
-            };
-            let (title, summary, tags_json) = if tier == "principle" {
-                (prin_title, String::new(), prin_tags_json)
-            } else {
-                (case_title, case_summary, case_tags_json)
-            };
-            let tags_joined = serde_json::from_str::<Vec<String>>(&tags_json)
-                .unwrap_or_default()
-                .join(" ");
-            ins_trigram.execute(rusqlite::params![
-                &node_id,
-                &branch_id,
-                &case_id,
-                &kind,
-                &class,
-                &entities_joined,
-                &tags_joined,
-                &title,
-                &summary,
-                &content,
-            ])?;
-            ins_words.execute(rusqlite::params![
-                &node_id,
-                &branch_id,
-                &case_id,
-                &kind,
-                &class,
-                &entities_joined,
-                &tags_joined,
-                &title,
-                &summary,
-                &content,
-            ])?;
+        if !fts_tables_need_upgrade(conn)? {
+            return Ok(());
         }
-        Ok(())
+        rebuild_fts_tables_in_active_tx(conn)
     })();
 
     match outcome {
         Ok(()) => {
-            conn.execute_batch("RELEASE SAVEPOINT ks_fts_upgrade;")?;
+            conn.execute_batch("COMMIT;")?;
             Ok(())
         }
         Err(err) => {
-            let _ = conn.execute_batch(
-                "ROLLBACK TO SAVEPOINT ks_fts_upgrade; RELEASE SAVEPOINT ks_fts_upgrade;",
-            );
+            let _ = conn.execute_batch("ROLLBACK;");
             Err(err)
         }
     }
@@ -373,30 +391,20 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         && ["case_id", "title", "summary", "tags_json"]
             .iter()
             .all(|c| cases_cols.contains(*c));
-    if core_ready {
-        let fts_cols = table_columns(conn, "nodes_fts")?;
-        let words_cols = table_columns(conn, "nodes_fts_words")?;
-        let fts_needs_upgrade = !fts_cols.contains("case_title")
-            || !fts_cols.contains("case_summary")
-            || !words_cols.contains("case_title")
-            || !words_cols.contains("case_summary");
-        if fts_needs_upgrade {
-            rebuild_fts_tables_from_existing_rows(conn)?;
-        }
+    if core_ready && fts_tables_need_upgrade(conn)? {
+        rebuild_fts_tables_from_existing_rows(conn)?;
     }
     Ok(())
 }
 
-pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> bool {
+pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
     for &(table, expected_cols) in EXPECTED_SQLITE_TABLES {
-        let Ok(cols) = table_columns(conn, table) else {
-            return false;
-        };
+        let cols = table_columns(conn, table)?;
         if expected_cols.iter().any(|col| !cols.contains(*col)) {
-            return false;
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
 impl GraphDb {

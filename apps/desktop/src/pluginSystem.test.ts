@@ -4856,7 +4856,7 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
   assert.strictEqual(host.getPlugin("ext.cloud-vector-mock")?.state, "dormant");
 
   const queryCtx = {
-    projectId: "proj-1",
+    projectId: "proj-mock",
     branchId: "main",
     query: "startup slow",
     queries: ["performance bottleneck"],
@@ -4905,6 +4905,7 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
           findSeeds: () => [
             { nodeId: "n-low", score: 0.2 },
             { nodeId: "n-top", score: 0.99 },
+            { nodeId: "#n-top", score: 0.85, maxHops: 2 },
             { nodeId: "n-mid", score: 0.6 },
           ],
         });
@@ -4914,9 +4915,17 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
   );
   const capped = await host.collectRecallSeeds({ ...queryCtx, query: "other", limit: 2 });
   assert.deepStrictEqual(capped, [
-    { node_id: "n-top", score: 0.99, provider: "chatty-vector" },
+    { node_id: "n-top", score: 0.99, provider: "chatty-vector", max_hops: 2 },
     { node_id: "n-mid", score: 0.6, provider: "chatty-vector" },
   ]);
+
+  // Project-switch TOCTOU guard: if snapshot's active project mismatches ctx.projectId, return empty seeds
+  const mismatched = await host.collectRecallSeeds({
+    ...queryCtx,
+    projectId: "proj-other-stale",
+    query: "other",
+  });
+  assert.deepStrictEqual(mismatched, []);
 });
 
 

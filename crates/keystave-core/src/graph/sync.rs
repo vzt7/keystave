@@ -149,12 +149,6 @@ impl GraphDb {
             let mut upd = tx.prepare_cached(
                 "UPDATE nodes SET class = ?1, rank = ?2 WHERE id = ?3 AND branch_id = ?4",
             )?;
-            let mut upd_fts = tx.prepare_cached(
-                "UPDATE nodes_fts SET class = ?1 WHERE node_id = ?2 AND branch_id = ?3",
-            )?;
-            let mut upd_fts_words = tx.prepare_cached(
-                "UPDATE nodes_fts_words SET class = ?1 WHERE node_id = ?2 AND branch_id = ?3",
-            )?;
             for (id, branch_id, tier, kind) in rows {
                 let (cls, rank) = if tier == "principle" {
                     (NodeClass::Principle, NodeClass::Principle.default_rank())
@@ -163,10 +157,9 @@ impl GraphDb {
                     (res.class, res.rank)
                 };
                 upd.execute(params![cls.as_str(), rank, id, branch_id])?;
-                let _ = upd_fts.execute(params![cls.as_str(), id, branch_id]);
-                let _ = upd_fts_words.execute(params![cls.as_str(), id, branch_id]);
             }
         }
+        super::schema::rebuild_fts_tables_in_active_tx(&tx)?;
         tx.commit()?;
         Ok(())
     }

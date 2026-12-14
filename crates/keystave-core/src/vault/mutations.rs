@@ -644,9 +644,10 @@ impl Vault {
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         let mode_schema = self.active_mode_schema()?;
+        let recall_query: String = raw_text.trim().chars().take(240).collect();
         let recall_ctx = self
             .recall(&RecallRequest {
-                query: Some(raw_text.to_string()),
+                query: (!recall_query.is_empty()).then_some(recall_query),
                 include_principles: true,
                 ..Default::default()
             })
@@ -677,9 +678,10 @@ impl Vault {
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         let mode_schema = self.active_mode_schema()?;
+        let recall_query: String = raw_text.trim().chars().take(240).collect();
         let recall_ctx = self
             .recall(&RecallRequest {
-                query: Some(raw_text.to_string()),
+                query: (!recall_query.is_empty()).then_some(recall_query),
                 include_principles: true,
                 ..Default::default()
             })

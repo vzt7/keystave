@@ -126,7 +126,8 @@ export const HostRecallParamsSchema = Type.Object({
   tags: Type.Optional(Type.Array(Type.String(), { description: "Limit to cases carrying any of these tags" })),
   classes: Type.Optional(
     Type.Array(Type.String(), {
-      description: "Filter by semantic class: evidence, claim, question, option, decision, outcome, goal, principle",
+      description:
+        "Filter by semantic class: evidence, claim, question, option, decision, outcome, goal, principle, unclassified",
     }),
   ),
   maturity: Type.Optional(
@@ -215,7 +216,7 @@ export async function hostRecall(
   const result: any = await deps.callTool("keystave_recall", args);
   const nodes = Array.isArray(result?.nodes) ? result.nodes.length : 0;
   const principles = Array.isArray(result?.matched_principles) ? result.matched_principles.length : 0;
-  const hasVaultHints = Boolean(result?.vault_hints && Array.isArray(result.vault_hints.cases));
+  const hasVaultHints = Boolean(result?.vault_hints);
   const trace = [
     args.query ? `query=${String(args.query).slice(0, 24)}` : "",
     queries.length ? `+${queries.length}q` : "",

@@ -1622,8 +1622,8 @@ pub fn mcp_tool_definitions() -> Value {
                     "classes": { "type": "array", "items": { "type": "string", "enum": ["evidence", "claim", "question", "option", "decision", "outcome", "goal", "principle", "unclassified"] }, "description": "Optional filter by semantic node classes" },
                     "maturity": { "type": "array", "items": { "type": "string", "enum": ["draft", "working", "settled"] }, "description": "Optional filter by author-declared node maturity" },
                     "as_of_time": { "type": "string", "description": "Optional ISO-8601 cognitive time-travel timestamp to restore historical snapshot" },
-                    "hop_depth": { "type": "integer", "default": 2, "description": "Number of causal hops to expand" },
-                    "seed_limit": { "type": "integer", "default": 24, "description": "Optional cap on ranked seed nodes before causal hop expansion" },
+                    "hop_depth": { "type": "integer", "default": 2, "minimum": 0, "maximum": 6, "description": "Number of causal hops to expand" },
+                    "seed_limit": { "type": "integer", "default": 24, "minimum": 1, "maximum": 256, "description": "Optional cap on ranked seed nodes before causal hop expansion" },
                     "include_principles": { "type": "boolean", "default": true, "description": "Whether to automatically include matching principles from principles/*.md" }
                 }
             }

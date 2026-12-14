@@ -187,7 +187,9 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
   const shellSuffix = hasExplicitVault ? ` --vault ${formatShellVaultArg(cleanPath)}` : "";
   switch (kind) {
     case "prompt":
-      return `Connect to Keystave MCP (command: keystave mcp${shellSuffix}) and call keystave_overview to inspect all projects in the workspace.`;
+      return hasExplicitVault
+        ? `Configure Keystave as a stdio MCP server in your MCP settings (name: "keystave", command: "keystave", args: ["mcp", "--vault", ${JSON.stringify(cleanPath)}]) and confirm once it is set up.`
+        : `Configure Keystave as a stdio MCP server in your MCP settings (name: "keystave", command: "keystave", args: ["mcp"]) and confirm once it is set up.`;
     case "cursor":
     case "pi":
     case "claude_desktop":

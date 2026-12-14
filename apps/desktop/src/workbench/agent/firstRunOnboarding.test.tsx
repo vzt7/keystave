@@ -787,7 +787,8 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   const tabs = [...byId("onboarding-mcp-tabs").querySelectorAll<HTMLElement>("[data-onboarding-mcp-client]")];
   expect(tabs[0]?.getAttribute("data-onboarding-mcp-client")).toBe("prompt");
   expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
-  expect(byId("onboarding-mcp-code").textContent).toContain("Connect to Keystave MCP");
+  expect(byId("onboarding-mcp-code").textContent).toContain("Configure Keystave as a stdio MCP server");
+  expect(byId("onboarding-mcp-code").textContent).not.toContain("keystave_overview");
   expect(tabs.slice(1, 7).every((el) => el.getAttribute("data-cli-installed") === "true")).toBe(true);
   expect(tabs.every((el) => el.querySelector("[data-agent-brand-logo] svg") !== null)).toBe(true);
   const codeBox = document.querySelector<HTMLElement>("#onboarding-mcp-panel .ks-onb-code-box")!;

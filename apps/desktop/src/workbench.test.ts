@@ -8510,11 +8510,13 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(!INDEX_HTML.includes("Windsurf") && !launchpadMarkup.includes("Windsurf"));
   assert.ok(!INDEX_HTML.includes("推荐使用外部 AI 工具") && !launchpadMarkup.includes("推荐使用外部 AI 工具"));
 
-  // 5. Default prompt is a concise single-line English conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
-  assert.ok(KEYSTAVE_VAULT_PROMPT.startsWith("Connect to Keystave MCP"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("command: keystave mcp)"));
+  // 5. Default prompt is a concise single-line English MCP setup prompt (no workspace inspection, no AGENTS.md)
+  assert.ok(KEYSTAVE_VAULT_PROMPT.startsWith("Configure Keystave as a stdio MCP server"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes('name: "keystave"'));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes('command: "keystave"'));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes('args: ["mcp"]'));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("./my-vault"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
+  assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("AGENTS.md"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("\n"));
 
@@ -8537,7 +8539,7 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   );
   assert.ok(
     buildMcpClientSnippet("prompt", "/Users/alice/KeystaveVault").includes(
-      "keystave mcp --vault /Users/alice/KeystaveVault",
+      'args: ["mcp", "--vault", "/Users/alice/KeystaveVault"]',
     ),
   );
   assert.equal(

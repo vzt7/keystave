@@ -368,3 +368,55 @@ test("source extraction secondary confirmation popover state machine and DOM con
   });
   assert.equal(state.isOpen, false);
 });
+
+test("hostRecall forwards queries/tags/seed_limit, merges Route-3 plugin external_seeds, and fails open on plugin errors", async () => {
+  const { calls, deps } = fakeHost(
+    { project_id: "proj-perf" },
+    {
+      keystave_recall: {
+        nodes: [{ id: "f-cold" }],
+        matched_principles: [],
+        vault_hints: { reason: "no_matching_nodes", cases: [] },
+      },
+    },
+  );
+  const capturedCtx: any[] = [];
+  deps.collectRecallSeeds = async (ctx) => {
+    capturedCtx.push(ctx);
+    return [
+      { node_id: "f-cold", score: 0.92, provider: "ext.cloud-vector", max_hops: 1 },
+      { node_id: "bad-score", score: 0, provider: "ext.cloud-vector" },
+    ];
+  };
+
+  const res = await hostRecall(deps, {
+    query: "startup slow",
+    queries: ["cold start", "冷启动", "  "],
+    tags: ["perf"],
+    seed_limit: 12,
+  });
+  assert.equal(capturedCtx.length, 1);
+  assert.equal(capturedCtx[0].project_id, "proj-perf");
+  assert.deepEqual(capturedCtx[0].queries, ["cold start", "冷启动"]);
+  assert.deepEqual(capturedCtx[0].tags, ["perf"]);
+  assert.equal(capturedCtx[0].limit, 12);
+
+  assert.equal(calls[0].tool, "keystave_recall");
+  assert.deepEqual(calls[0].args.queries, ["cold start", "冷启动"]);
+  assert.deepEqual(calls[0].args.tags, ["perf"]);
+  assert.equal(calls[0].args.seed_limit, 12);
+  assert.deepEqual(calls[0].args.external_seeds, [
+    { node_id: "f-cold", score: 0.92, provider: "ext.cloud-vector", max_hops: 1 },
+  ]);
+  assert.equal(res.details.externalSeedCount, 1);
+  assert.equal(res.details.hasVaultHints, true);
+
+  // When a semantic plugin rejects, hostRecall fails open and still runs lexical recall
+  deps.collectRecallSeeds = async () => {
+    throw new Error("cloud vector endpoint unreachable");
+  };
+  const fallback = await hostRecall(deps, { query: "冷启动" });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].args.external_seeds, undefined);
+  assert.equal(fallback.details.externalSeedCount, 0);
+});

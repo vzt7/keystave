@@ -13,13 +13,13 @@ Plugins are **bundled, trusted, in-process modules** compiled into `workbench-bu
 States: `disabled` → `dormant` / `standby` → `activating` → `active`, plus `error` and `circuit-broken`.
 
 - **Install & topological activation**: Eager plugins (`*`, `onStartup`, or omitted `activationEvents`) activate synchronously at boot so initial HUD renders include plugin slots (`trustTier: "builtin"` stays locked on; `"official"` restores persisted enablement). Upstream `manifest.dependencies` start first and may expose typed services (`registerService` / `getService`); missing dependencies enter `error`, while inactive dependencies park dependents in `standby`. Async activation is timeout-bounded and late continuations on disposed contexts are quarantined.
-- **Lazy `activationEvents`**: Scoped triggers (`onCommand`, `onSlashCommand`, `onTool`, `onCanvasView`, `onSidebarTab`, `onBottomDockTab`, `onRightDrawerTab`, `onLint`, `onImport`, `onExport`) start plugins in `dormant` and wake them (plus any dormant dependencies) on first invocation.
+- **Lazy `activationEvents`**: Scoped triggers (`onCommand`, `onSlashCommand`, `onTool`, `onCanvasView`, `onSidebarTab`, `onBottomDockTab`, `onRightDrawerTab`, `onLint`, `onRecall`, `onImport`, `onExport`) start plugins in `dormant` and wake them (plus any dormant dependencies) on first invocation.
 - **Deterministic teardown**: Deactivates active dependents first (`standby`), runs timeout-bounded `deactivate()`, then disposes all subscriptions, spotlight ownership, bottom-dock holds, and modals.
 - **Slot guards & per-hook circuit breaker**: Registrations must be declared in `manifest.slots` with globally unique IDs. Three consecutive faults on the same hook trip an `official` plugin into `circuit-broken` (reset only on a subsequent success of that hook); `reloadPlugin` retries and reactivates `standby` dependents.
 
 ---
 
-## 2. 18 Extension Slots & 7 Domain Bridges
+## 2. 19 Extension Slots & 7 Domain Bridges
 
 Plugins register disposables on `PluginContext` across 7 bridges (`ctx.vault`, `ctx.settings`, `ctx.canvas`, `ctx.editor`, `ctx.agent`, `ctx.ui`, `ctx.storage`):
 
@@ -29,7 +29,7 @@ Plugins register disposables on `PluginContext` across 7 bridges (`ctx.vault`, `
 | **Bottom Dock & Drawer** | `bottomDock.tab` (with ref-counted `holdBottomDockOpen`), `rightDrawer.tab`, `editor.headerAction` (writes restricted to writable `sources/*`) |
 | **Canvas** | `canvas.cardChip`, `canvas.decorator` (memoized per pass, [PIT-27](../lessons/pitfalls.md)), `canvas.view`, `canvas.layout`, `canvas.style`, `canvas.toolbar` |
 | **Editor & Assistant** | `editor.tokenRule`, `agent.slashCommand`, `agent.tool` (risk defaults to `write`; cannot shadow built-in tools), `command` |
-| **Vault Pipelines** | `lint.rule`, `source.importer`, `vault.exporter` |
+| **Vault Pipelines** | `lint.rule`, `source.importer`, `vault.exporter`, `recall.seedProvider` (fail-open external/semantic seed providers fused via RRF into `keystave_recall`) |
 
 - **Indexed graph bridge (`vaultGraphIndex.ts`)**: Provides $O(1)$ revision-anchored active-branch graph queries and memoized positive-edge downstream traversal (`depends_on` inverted; negative edges excluded) so render passes never re-walk raw scene arrays.
 - **Sanitized UI modals (`ctx.ui`)**: `ui.openModal` closes host popups and mounts into Base UI `<Dialog>` via `<PluginModalHost>` after sanitizing HTML fragments (stripping scripts, handlers, `srcdoc`, and dangerous URIs).

@@ -32,6 +32,8 @@ import {
   type PluginSlotKind,
   type PluginSlotTypeMap,
   type PluginStorageScopeOptions,
+  type RecallSeedCandidate,
+  type RecallSeedQueryContext,
   type SetBottomDockOpenOptions,
   type SourceImporterInput,
   type UiPrimitiveFactory,
@@ -116,6 +118,20 @@ export type VaultExporterDescriptor = {
   label: string;
   description?: string;
   format: string;
+};
+
+export type RecallSeedProviderDescriptor = {
+  pluginId: string;
+  id: string;
+  label: string;
+  description?: string;
+};
+
+export type CollectedExternalRecallSeed = {
+  node_id: string;
+  score: number;
+  provider: string;
+  max_hops?: number;
 };
 
 function isEagerManifest(manifest: KeystavePluginManifest): boolean {
@@ -1050,6 +1066,7 @@ export class KeystavePluginHost {
       registerLintRule: (ext) => register("lint.rule", ext),
       registerSourceImporter: (ext) => register("source.importer", ext),
       registerVaultExporter: (ext) => register("vault.exporter", ext),
+      registerRecallSeedProvider: (ext) => register("recall.seedProvider", ext),
     };
   }
 
@@ -1450,6 +1467,76 @@ export class KeystavePluginHost {
       pluginId: entry.pluginId,
       artifact: hookRes.output as ExportedVaultArtifact,
     };
+  }
+
+  listRecallSeedProviders(): RecallSeedProviderDescriptor[] {
+    const lang = this.env.getLang();
+    return this.slots.entries("recall.seedProvider").map(({ pluginId, ext }) => ({
+      pluginId,
+      id: ext.id,
+      label: resolveLocalizedText(ext.label, lang),
+      description: ext.description ? resolveLocalizedText(ext.description, lang) : undefined,
+    }));
+  }
+
+  /**
+   * Queries all active `recall.seedProvider` plugins in parallel (Route 3 semantic/cloud vector seam).
+   * Wakes dormant `onRecall` plugins, enforces per-provider timeout and circuit-breaker isolation,
+   * and fails open so lexical recall never stalls or errors when an external provider is unavailable.
+   */
+  async collectRecallSeeds(
+    ctx: RecallSeedQueryContext,
+    defaultTimeoutMs = 2500,
+  ): Promise<CollectedExternalRecallSeed[]> {
+    await this.triggerActivationEvent("onRecall");
+    const entries = this.slots.entries("recall.seedProvider");
+    if (entries.length === 0) return [];
+    const snapshot = this.env.getSnapshot();
+
+    const perProvider = await Promise.all(
+      entries.map(async (entry) => {
+        const timeoutMs =
+          typeof entry.ext.timeoutMs === "number" && entry.ext.timeoutMs > 0
+            ? entry.ext.timeoutMs
+            : defaultTimeoutMs;
+        const hookRes = await this.runTimedHook(
+          entry,
+          "recall.seedProvider",
+          `Recall seed provider '${entry.ext.id}'`,
+          timeoutMs,
+          async () => {
+            const raw = await entry.ext.findSeeds(ctx, snapshot);
+            if (!Array.isArray(raw)) {
+              throw new Error(
+                `Recall seed provider '${entry.ext.id}' must return an array of { nodeId, score } candidates`,
+              );
+            }
+            const normalized: CollectedExternalRecallSeed[] = [];
+            for (const item of raw as RecallSeedCandidate[]) {
+              if (!item || typeof item.nodeId !== "string") continue;
+              const cleanId = item.nodeId.trim().replace(/^#/, "");
+              if (!cleanId) continue;
+              if (typeof item.score !== "number" || !Number.isFinite(item.score) || item.score <= 0) {
+                continue;
+              }
+              const seed: CollectedExternalRecallSeed = {
+                node_id: cleanId,
+                score: item.score,
+                provider: entry.ext.id,
+              };
+              if (typeof item.maxHops === "number" && Number.isInteger(item.maxHops) && item.maxHops >= 0) {
+                seed.max_hops = item.maxHops;
+              }
+              normalized.push(seed);
+            }
+            return normalized;
+          },
+        );
+        return hookRes.error ? [] : ((hookRes.output as CollectedExternalRecallSeed[]) ?? []);
+      }),
+    );
+
+    return perProvider.flat();
   }
 
   async executeAgentTool(

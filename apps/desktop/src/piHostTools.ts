@@ -31,6 +31,7 @@ interface HostEdge {
 }
 
 export interface HostVaultView {
+  project_id?: string;
   active_branch_id: string;
   active_file_path: string;
   scrubber_timestamp: string | null;
@@ -38,6 +39,25 @@ export interface HostVaultView {
   active_mode_schema?: ModeSchemaManifest | null;
   nodes: HostNode[];
   edges: HostEdge[];
+}
+
+export interface ExternalRecallSeedPayload {
+  node_id: string;
+  score: number;
+  provider?: string;
+  max_hops?: number;
+}
+
+export interface RecallSeedRequestContext {
+  project_id: string;
+  branch_id: string;
+  query?: string;
+  queries: string[];
+  entities: string[];
+  case_ids: string[];
+  tags: string[];
+  as_of_time?: string;
+  limit: number;
 }
 
 /** One deduction step for `upsert_what_if_node` (supports multi-edges, entities, sources, and dates). */
@@ -63,6 +83,7 @@ export interface WhatIfStep {
 export interface HostToolDeps {
   callTool: (tool: string, args: Record<string, unknown>) => Promise<unknown>;
   upsertWhatIfNode?: (step: WhatIfStep) => Promise<void>;
+  collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   getVaultContext: () => HostVaultView;
 }
 
@@ -88,9 +109,21 @@ function caseOfActiveFile(view: HostVaultView): string | undefined {
 }
 
 export const HostRecallParamsSchema = Type.Object({
-  query: Type.Optional(Type.String({ description: "Keywords or a question (FTS5 + substring match)" })),
+  query: Type.Optional(
+    Type.String({
+      description:
+        "Primary keywords or topic phrase (BM25 + English stemming + CJK match; pair with `queries` for bilingual/synonym terms)",
+    }),
+  ),
+  queries: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        "Additional bilingual or synonym keywords (e.g. ['cold start', 'startup latency', '冷启动', '延迟']) so lexical recall hits notes written in Chinese or English",
+    }),
+  ),
   entities: Type.Optional(Type.Array(Type.String(), { description: "@entity names to follow across cases" })),
   case_ids: Type.Optional(Type.Array(Type.String(), { description: "Limit to these case ids" })),
+  tags: Type.Optional(Type.Array(Type.String(), { description: "Limit to cases carrying any of these tags" })),
   classes: Type.Optional(
     Type.Array(Type.String(), {
       description: "Filter by semantic class: evidence, claim, question, option, decision, outcome, goal, principle",
@@ -103,6 +136,7 @@ export const HostRecallParamsSchema = Type.Object({
     Type.String({ description: "ISO date to recall the graph as it was then; defaults to the user's time slice" }),
   ),
   hop_depth: Type.Optional(Type.Integer({ description: "Causal hops to expand (default 2)" })),
+  seed_limit: Type.Optional(Type.Integer({ description: "Cap ranked seed nodes before hop expansion (default 24)" })),
   include_principles: Type.Optional(Type.Boolean({ description: "Include matching principles (default true)" })),
 });
 
@@ -113,32 +147,82 @@ export async function hostRecall(
   const view = deps.getVaultContext();
   const seed = params.seed_node_id ? view.nodes.find((n) => cleanId(n.node_id) === cleanId(params.seed_node_id!)) : undefined;
   const entities = params.entities ?? (params.entity ? [params.entity.replace(/^@/, "")] : []);
+  const queries = Array.isArray(params.queries)
+    ? params.queries.map((q) => String(q).trim()).filter(Boolean)
+    : [];
+  const tags = Array.isArray(params.tags)
+    ? params.tags.map((t) => String(t).trim()).filter(Boolean)
+    : [];
+  const primaryQuery = params.query?.trim() || seed?.content;
+  const branchId = view.active_branch_id || "main";
+  const asOfTime = params.as_of_time ?? view.scrubber_timestamp ?? undefined;
+
+  let externalSeeds: ExternalRecallSeedPayload[] = [];
+  if (deps.collectRecallSeeds && (primaryQuery || queries.length > 0)) {
+    try {
+      const collected = await deps.collectRecallSeeds({
+        project_id: view.project_id ?? "default",
+        branch_id: branchId,
+        query: primaryQuery,
+        queries,
+        entities,
+        case_ids: params.case_ids ?? [],
+        tags,
+        as_of_time: asOfTime,
+        limit: params.seed_limit && params.seed_limit > 0 ? params.seed_limit : 24,
+      });
+      if (Array.isArray(collected)) {
+        externalSeeds = collected.filter(
+          (s) =>
+            s &&
+            typeof s.node_id === "string" &&
+            s.node_id.trim().length > 0 &&
+            typeof s.score === "number" &&
+            Number.isFinite(s.score) &&
+            s.score > 0,
+        );
+      }
+    } catch {
+      // Fail-open: semantic/vector seed plugin errors must never block lexical recall.
+      externalSeeds = [];
+    }
+  }
+
   const args: Record<string, unknown> = {
-    query: params.query || seed?.content,
+    query: primaryQuery,
+    ...(queries.length ? { queries } : {}),
     entities,
     case_ids: params.case_ids ?? [],
+    ...(tags.length ? { tags } : {}),
     ...(params.classes?.length ? { classes: params.classes } : {}),
     ...(params.maturity?.length ? { maturity: params.maturity } : {}),
-    as_of_time: params.as_of_time ?? view.scrubber_timestamp ?? undefined,
+    as_of_time: asOfTime,
     hop_depth: params.hop_depth ?? 2,
+    ...(params.seed_limit ? { seed_limit: params.seed_limit } : {}),
+    ...(externalSeeds.length ? { external_seeds: externalSeeds } : {}),
     include_principles: params.include_principles ?? true,
-    branch_id: view.active_branch_id || "main",
+    branch_id: branchId,
   };
   const result: any = await deps.callTool("keystave_recall", args);
   const nodes = Array.isArray(result?.nodes) ? result.nodes.length : 0;
   const principles = Array.isArray(result?.matched_principles) ? result.matched_principles.length : 0;
+  const hasVaultHints = Boolean(result?.vault_hints && Array.isArray(result.vault_hints.cases));
   const trace = [
     args.query ? `query=${String(args.query).slice(0, 24)}` : "",
+    queries.length ? `+${queries.length}q` : "",
     entities.length ? `entities=${entities.join(",")}` : "",
+    externalSeeds.length ? `pluginSeeds=${externalSeeds.length}` : "",
     args.as_of_time ? `as_of=${args.as_of_time}` : "",
     isWhatIf(String(args.branch_id)) ? `branch=${args.branch_id}` : "",
   ].filter(Boolean);
   return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
     kind: "recall",
     traceDetail: trace.join(" ") || "vault",
-    traceResult: `${nodes} nodes, ${principles} principles`,
+    traceResult: `${nodes} nodes, ${principles} principles${hasVaultHints ? " (+hints)" : ""}`,
     recalledCount: nodes,
     principlesRecalled: principles,
+    externalSeedCount: externalSeeds.length,
+    hasVaultHints,
   });
 }
 

@@ -43,7 +43,8 @@ export type PluginSlotKind =
   | "command"
   | "lint.rule"
   | "source.importer"
-  | "vault.exporter";
+  | "vault.exporter"
+  | "recall.seedProvider";
 
 /**
  * Plugins are bundled, in-process modules: `builtin` ones cannot be disabled, `official` ones can.
@@ -107,6 +108,7 @@ export type PluginActivationEvent =
   | `onBottomDockTab:${string}`
   | `onRightDrawerTab:${string}`
   | "onLint"
+  | "onRecall"
   | `onImport:${string}`
   | `onExport:${string}`;
 
@@ -692,6 +694,38 @@ export interface VaultExporterExtension {
   ) => Promise<ExportedVaultArtifact> | ExportedVaultArtifact;
 }
 
+export interface RecallSeedCandidate {
+  nodeId: string;
+  /** Positive relevance / cosine similarity score (higher is better). */
+  score: number;
+  /** Optional causal hop cap for semantic-only seeds (clamped to `hop_depth`; defaults to 1 in core). */
+  maxHops?: number;
+}
+
+export interface RecallSeedQueryContext {
+  projectId: string;
+  branchId: string;
+  query?: string;
+  queries: string[];
+  entities: string[];
+  caseIds: string[];
+  tags: string[];
+  asOfTime?: string;
+  limit: number;
+}
+
+export interface RecallSeedProviderExtension {
+  id: string;
+  label: string | { zh: string; en: string };
+  description?: string | { zh: string; en: string };
+  /** Optional per-call timeout cap in ms (default 2500ms; fails open to lexical recall on timeout/error). */
+  timeoutMs?: number;
+  findSeeds: (
+    ctx: RecallSeedQueryContext,
+    snapshot: WorkbenchSnapshot,
+  ) => Promise<RecallSeedCandidate[]> | RecallSeedCandidate[];
+}
+
 export interface PluginSlotTypeMap {
   "sidebar.tab": SidebarTabExtension;
   "sidebar.headerAction": SidebarHeaderActionSpec;
@@ -711,6 +745,7 @@ export interface PluginSlotTypeMap {
   "lint.rule": LintRuleExtension;
   "source.importer": SourceImporterExtension;
   "vault.exporter": VaultExporterExtension;
+  "recall.seedProvider": RecallSeedProviderExtension;
 }
 
 // ── 1.6 Bidirectional Bridges (`CanvasBridge`, `EditorBridge`, `AgentBridge`, `VaultBridge`, `UiPrimitiveFactory`) ──
@@ -910,6 +945,7 @@ export interface PluginContext {
   registerLintRule(ext: LintRuleExtension): Disposable;
   registerSourceImporter(ext: SourceImporterExtension): Disposable;
   registerVaultExporter(ext: VaultExporterExtension): Disposable;
+  registerRecallSeedProvider(ext: RecallSeedProviderExtension): Disposable;
 }
 
 export interface KeystavePluginDefinition {

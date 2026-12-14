@@ -97,6 +97,20 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
         if (error) throw new Error(error);
       }
     : undefined,
+  collectRecallSeeds: (ctx) =>
+    wb.pluginHost
+      ? wb.pluginHost.collectRecallSeeds({
+          projectId: ctx.project_id,
+          branchId: ctx.branch_id,
+          query: ctx.query,
+          queries: ctx.queries,
+          entities: ctx.entities,
+          caseIds: ctx.case_ids,
+          tags: ctx.tags,
+          asOfTime: ctx.as_of_time,
+          limit: ctx.limit,
+        })
+      : Promise.resolve([]),
   getVaultContext: () => {
     const activeProj =
       wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP?.projects[0];

@@ -38,7 +38,9 @@ import {
   hostUpsert,
   HostRecallParamsSchema,
   UpsertParamsSchema,
+  type ExternalRecallSeedPayload,
   type HostToolDeps,
+  type RecallSeedRequestContext,
   type WhatIfStep,
 } from "./piHostTools.ts";
 import {
@@ -164,6 +166,8 @@ export interface KeystavePiHostAdapter {
   callTool?: (tool: string, args: Record<string, unknown>) => Promise<unknown>;
   /** A What-If step inside the active what-if branch (`upsert_what_if_node`, persisted in `.keystave/what-if/<slug>.md`). */
   upsertWhatIfNode?: (step: WhatIfStep) => Promise<void>;
+  /** Optional Route-3 plugin seed provider bridge (`KeystavePluginHost.collectRecallSeeds`). */
+  collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   /** The HUD's own navigation (open a document, focus a node, time slice, entity, branch, view). */
   navigate?: (action: NavigateAction, value: string) => Promise<void>;
   /** A workbench IPC command, as the HUD sends it; rejects with the host's error. */
@@ -391,7 +395,7 @@ function cleanId(id: string): string {
 
 const KEYSTAVE_SYSTEM_PROMPT = [
   "You are the assistant inside Keystave, a workbench of bi-temporal causal notes kept as Markdown (cases/*.md, principles/*.md, sources/*.md).",
-  "- Ground answers in the vault: call keystave_recall before answering about its contents, and never invent node ids, dates or files.",
+  "- Ground answers in the vault: call keystave_recall before answering about its contents, and never invent node ids, dates or files. Pass 2-4 concise bilingual/synonym keywords in `queries` when notes may use Chinese or English wording; if `nodes` is empty, inspect `vault_hints` (`cases`, `top_entities`, `available_tags`) and retry once with matching `case_ids` or `entities`.",
   "- Change the vault only through the tools. Read a document (keystave_read_document) before changing it; `cases/*.md` and `principles/*.md` are structured and cannot be free-edited (`keystave_edit_document` is only for free-form `sources/*.md` notes); use keystave_upsert to add/rewrite structured nodes and edges, keystave_invalidate with apply=true only when the user asks to falsify (nodes are never deleted). Every write is undoable; say what you changed.",
   "- When onboarding a newly imported project or scanning multiple source notes (sources/*.md): follow a two-phase confirm-before-write flow. In Phase 1 (planning), call ONLY read tools (keystave_overview, keystave_list_sources, keystave_read_document on key/selected files) and NEVER call keystave_upsert or keystave_create_document yet; present a clear topic-grouped extraction plan (proposed cases/<slug>.md files, source mapping, key @entities, estimated node count) and ask the user to confirm or adjust. Only in Phase 2 (after the user confirms) execute the writes.",
   "- When extracting a source note (sources/*.md) into structured nodes: read the source document (keystave_read_document) and inspect existing cases (keystave_overview / keystave_recall). Route each distinct topic to the best-matching cases/<case_id>.md — splitting points across multiple cases/*.md documents when the source spans multiple topics, or creating a new case document (keystave_create_document) when a topic is new. Write nodes with keystave_upsert including sources: [\"sources/<file>.md#L<start>-L<end> \\\"<Title>\\\"\"] and polarized causal edges (causes, supports, depends_on, links, falsifies, supersedes).",
@@ -1472,7 +1476,7 @@ export class KeystavePiAgentRuntime {
       name: "keystave_recall",
       label: "Keystave Bi-Temporal Context Recall",
       description:
-        "Recalls structured Fact/Note/Idea/Decision nodes, causal edges, and Layer 5 Principles from SQLite FTS5 + graph traversal.",
+        "Recalls ranked structured nodes, causal edges, @entity trajectories, and principles via hybrid BM25/trigram/CJK search, optional semantic recall plugins, and N-hop graph traversal. Pair `query` with 2-4 bilingual/synonym `queries`; if 0 nodes match, inspect `vault_hints` to pivot by `case_ids` or `entities`.",
       parameters: RecallParamsSchema,
       execute: async (
         _toolCallId: string,
@@ -1758,6 +1762,7 @@ export class KeystavePiAgentRuntime {
             await this.adapter.upsertWhatIfNode!(step);
           }
         : undefined,
+      collectRecallSeeds: this.adapter.collectRecallSeeds,
       getVaultContext: () => this.sessionVaultContext(sessionKey),
     };
   }

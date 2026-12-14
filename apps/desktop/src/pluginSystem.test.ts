@@ -4793,3 +4793,100 @@ test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quar
   );
 });
 
+test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization, fail-open isolation, and circuit breaker", async () => {
+  const env = createMockEnvironment(createMockSnapshot());
+  const host = new KeystavePluginHost(env);
+  const activations: string[] = [];
+  let flakyCalls = 0;
+
+  host.registerBuiltinPlugins([
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.cloud-vector-mock",
+        name: "Cloud Vector Mock",
+        version: "1.0.0",
+        description: "Simulates a lazy semantic vector recall provider",
+        slots: ["recall.seedProvider"],
+        activationEvents: ["onRecall"],
+      },
+      activate(ctx) {
+        activations.push("ext.cloud-vector-mock");
+        ctx.registerRecallSeedProvider({
+          id: "cloud-vector",
+          label: "Cloud Vector",
+          findSeeds: async (q) => {
+            if (q.query?.includes("startup")) {
+              return [
+                { nodeId: "#f-cold", score: 0.93, maxHops: 1 },
+                { nodeId: "invalid-zero", score: 0 },
+                { nodeId: "invalid-nan", score: Number.NaN },
+                { nodeId: "   ", score: 0.8 },
+              ];
+            }
+            return [];
+          },
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.flaky-vector-mock",
+        name: "Flaky Vector Mock",
+        version: "1.0.0",
+        description: "Always throws to verify fail-open isolation and circuit breaker",
+        slots: ["recall.seedProvider"],
+        activationEvents: ["onRecall"],
+      },
+      activate(ctx) {
+        activations.push("ext.flaky-vector-mock");
+        ctx.registerRecallSeedProvider({
+          id: "flaky-vector",
+          label: "Flaky Vector",
+          findSeeds: async () => {
+            flakyCalls += 1;
+            throw new Error("503 vector endpoint unavailable");
+          },
+        });
+      },
+    }),
+  ]);
+
+  // Both start dormant until first recall
+  assert.deepStrictEqual(activations, []);
+  assert.strictEqual(host.getPlugin("ext.cloud-vector-mock")?.state, "dormant");
+
+  const queryCtx = {
+    projectId: "proj-1",
+    branchId: "main",
+    query: "startup slow",
+    queries: ["performance bottleneck"],
+    entities: [],
+    caseIds: [],
+    tags: [],
+    limit: 24,
+  };
+
+  // First recall wakes both; flaky provider fails open without dropping cloud-vector seeds
+  const seeds1 = await host.collectRecallSeeds(queryCtx);
+  assert.deepStrictEqual(activations, ["ext.cloud-vector-mock", "ext.flaky-vector-mock"]);
+  assert.deepStrictEqual(seeds1, [
+    { node_id: "f-cold", score: 0.93, provider: "cloud-vector", max_hops: 1 },
+  ]);
+  assert.strictEqual(host.listRecallSeedProviders().length, 2);
+
+  // Two more consecutive failures trip `ext.flaky-vector-mock` into circuit-broken while healthy provider stays active
+  await host.collectRecallSeeds(queryCtx);
+  await host.collectRecallSeeds(queryCtx);
+  assert.strictEqual(flakyCalls, 3);
+  assert.strictEqual(host.getPlugin("ext.flaky-vector-mock")?.state, "circuit-broken");
+  assert.strictEqual(host.getPlugin("ext.cloud-vector-mock")?.state, "active");
+
+  // Subsequent recall no longer invokes the circuit-broken provider
+  const seeds4 = await host.collectRecallSeeds(queryCtx);
+  assert.strictEqual(flakyCalls, 3);
+  assert.deepStrictEqual(seeds4, [
+    { node_id: "f-cold", score: 0.93, provider: "cloud-vector", max_hops: 1 },
+  ]);
+});
+
+

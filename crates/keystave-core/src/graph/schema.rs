@@ -174,14 +174,18 @@ fn table_columns(conn: &Connection, table: &str) -> Result<BTreeSet<String>> {
     Ok(cols)
 }
 
-fn ensure_additive_column(
+fn table_missing_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let cols = table_columns(conn, table)?;
+    Ok(!cols.is_empty() && !cols.contains(column))
+}
+
+fn ensure_additive_column_in_tx(
     conn: &Connection,
     table: &str,
     column: &str,
     column_def: &str,
 ) -> Result<()> {
-    let cols = table_columns(conn, table)?;
-    if !cols.is_empty() && !cols.contains(column) {
+    if table_missing_column(conn, table, column)? {
         conn.execute(
             &format!("ALTER TABLE {table} ADD COLUMN {column} {column_def}"),
             [],
@@ -341,43 +345,10 @@ pub(super) fn rebuild_fts_tables_in_active_tx(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn rebuild_fts_tables_from_existing_rows(conn: &Connection) -> Result<()> {
-    // Acquire write lock up front (`BEGIN IMMEDIATE`) and re-check inside the lock so two
-    // concurrent processes opening a legacy DB serialize cleanly and only upgrade once.
-    conn.execute_batch("BEGIN IMMEDIATE;")?;
-    let outcome = (|| -> Result<()> {
-        if !fts_tables_need_upgrade(conn)? {
-            return Ok(());
-        }
-        rebuild_fts_tables_in_active_tx(conn)
-    })();
-
-    match outcome {
-        Ok(()) => {
-            conn.execute_batch("COMMIT;")?;
-            Ok(())
-        }
-        Err(err) => {
-            let _ = conn.execute_batch("ROLLBACK;");
-            Err(err)
-        }
-    }
-}
-
-pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
-    ensure_additive_column(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
-    ensure_additive_column(
-        conn,
-        "mutation_log",
-        "files_snapshot_json",
-        "TEXT NOT NULL DEFAULT '[]'",
-    )?;
-
-    // Upgrade FTS5 indexes in place (preserving `mutation_log`) only when core tables already
-    // match the current schema (pre-v2 incompatible DBs fall through to full Markdown rebuild).
+fn core_tables_ready_for_fts_upgrade(conn: &Connection) -> Result<bool> {
     let nodes_cols = table_columns(conn, "nodes")?;
     let cases_cols = table_columns(conn, "cases")?;
-    let core_ready = [
+    Ok([
         "id",
         "branch_id",
         "case_id",
@@ -390,11 +361,48 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
     .all(|c| nodes_cols.contains(*c))
         && ["case_id", "title", "summary", "tags_json"]
             .iter()
-            .all(|c| cases_cols.contains(*c));
-    if core_ready && fts_tables_need_upgrade(conn)? {
-        rebuild_fts_tables_from_existing_rows(conn)?;
+            .all(|c| cases_cols.contains(*c)))
+}
+
+pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
+    // Fast read-only pre-check so already-current DBs avoid taking a write lock on open.
+    let needs_branches_case_id = table_missing_column(conn, "branches", "case_id")?;
+    let needs_files_snapshot = table_missing_column(conn, "mutation_log", "files_snapshot_json")?;
+    let needs_fts_upgrade =
+        core_tables_ready_for_fts_upgrade(conn)? && fts_tables_need_upgrade(conn)?;
+    if !needs_branches_case_id && !needs_files_snapshot && !needs_fts_upgrade {
+        return Ok(());
     }
-    Ok(())
+
+    // Acquire write lock up front (`BEGIN IMMEDIATE`) and re-check inside the lock so two
+    // concurrent processes opening a legacy DB serialize cleanly and never hit duplicate-column DDL races.
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    let outcome = (|| -> Result<()> {
+        ensure_additive_column_in_tx(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_additive_column_in_tx(
+            conn,
+            "mutation_log",
+            "files_snapshot_json",
+            "TEXT NOT NULL DEFAULT '[]'",
+        )?;
+        // Upgrade FTS5 indexes in place (preserving `mutation_log`) only when core tables already
+        // match the current schema (pre-v2 incompatible DBs fall through to full Markdown rebuild).
+        if core_tables_ready_for_fts_upgrade(conn)? && fts_tables_need_upgrade(conn)? {
+            rebuild_fts_tables_in_active_tx(conn)?;
+        }
+        Ok(())
+    })();
+
+    match outcome {
+        Ok(()) => {
+            conn.execute_batch("COMMIT;")?;
+            Ok(())
+        }
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(err)
+        }
+    }
 }
 
 pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {

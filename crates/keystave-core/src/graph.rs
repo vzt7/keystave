@@ -140,9 +140,7 @@ impl GraphDb {
             "PRAGMA query_only = ON;
 PRAGMA busy_timeout = 5000;",
         )?;
-        let user_version: i32 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .unwrap_or(0);
+        let user_version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if user_version != GRAPH_DB_VERSION || !schema::sqlite_schema_matches_current(&conn)? {
             return Err(KeystaveError::InvalidInput(format!(
                 "Read-only graph cache version or schema mismatch (user_version={user_version}, expected={GRAPH_DB_VERSION})"

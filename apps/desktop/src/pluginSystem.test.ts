@@ -4926,6 +4926,58 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
     query: "other",
   });
   assert.deepStrictEqual(mismatched, []);
+
+  // Dedup `maxHops` merge must not let a `maxHops: 0` chunk downgrade an omitted chunk (effective default 1)
+  const snap2 = createMockSnapshot();
+  const env2 = createMockEnvironment(snap2);
+  const host2 = new KeystavePluginHost(env2);
+  let switchMidFlight = false;
+  await host2.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.merge-and-switch-mock",
+        name: "Merge & Switch Mock",
+        version: "1.0.0",
+        description: "Tests maxHops dedup symmetry and post-await project-switch TOCTOU",
+        slots: ["recall.seedProvider"],
+      },
+      activate(ctx) {
+        ctx.registerRecallSeedProvider({
+          id: "merge-vector",
+          label: "Merge Vector",
+          findSeeds: async () => {
+            if (switchMidFlight) {
+              snap2.active_project_id = "proj-switched-midflight";
+            }
+            return [
+              { nodeId: "n-omitted-first", score: 0.9 },
+              { nodeId: "#n-omitted-first", score: 0.4, maxHops: 0 },
+              { nodeId: "n-zero-first", score: 0.5, maxHops: 0 },
+              { nodeId: "#n-zero-first", score: 0.8 },
+              { nodeId: "n-both-zero", score: 0.7, maxHops: 0 },
+              { nodeId: "#n-both-zero", score: 0.6, maxHops: 0 },
+            ];
+          },
+        });
+      },
+    }),
+    { forceEnable: true },
+  );
+  const merged = await host2.collectRecallSeeds({ ...queryCtx, limit: 10 });
+  assert.deepStrictEqual(merged, [
+    { node_id: "n-omitted-first", score: 0.9, provider: "merge-vector", max_hops: 1 },
+    { node_id: "n-zero-first", score: 0.8, provider: "merge-vector", max_hops: 1 },
+    { node_id: "n-both-zero", score: 0.7, provider: "merge-vector", max_hops: 0 },
+  ]);
+
+  // Mid-flight project switch during async findSeeds drops stale seeds even for `projectId: "default"`
+  switchMidFlight = true;
+  const switchedExplicit = await host2.collectRecallSeeds({ ...queryCtx, projectId: "proj-mock" });
+  assert.deepStrictEqual(switchedExplicit, []);
+
+  snap2.active_project_id = "proj-mock";
+  const switchedDefault = await host2.collectRecallSeeds({ ...queryCtx, projectId: "default" });
+  assert.deepStrictEqual(switchedDefault, []);
 });
 
 

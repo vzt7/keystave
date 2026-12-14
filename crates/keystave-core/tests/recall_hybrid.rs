@@ -1303,3 +1303,267 @@ fn class_prefilter_prevents_starvation_structural_intersects_tags_and_concurrent
         .expect("mutation_log must survive concurrent open");
     assert_eq!(preserved, "Survive busy lock");
 }
+
+#[test]
+fn multibyte_utf8_contractions_never_panic_and_uppercase_plural_principles_match() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-utf8".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("UTF-8 Contraction & Principle Case".to_string()),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-cold".to_string(),
+                    kind: "fact".to_string(),
+                    event_time: Some("2026-05-01".to_string()),
+                    recorded_at: Some("2026-05-01".to_string()),
+                    content: "冷启动延迟在高峰期飙升".to_string(),
+                    ..Default::default()
+                }],
+                principles: vec![keystave_core::UpsertPrincipleInput {
+                    id: "prin-outage".to_string(),
+                    kind: "principle".to_string(),
+                    title: "Outage Mitigation Playbook".to_string(),
+                    content: "Isolate upstream timeouts before cascading.".to_string(),
+                    tags: vec!["reliability".to_string()],
+                    derived_from: vec![],
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Multi-byte UTF-8 punctuation / CJK directly before `n't` contractions must never slice mid-char
+    for tricky in [
+        "“don't”",
+        "为什么isn't它工作",
+        "（doesn't）",
+        "—can't",
+        "我didn't发现冷启动",
+    ] {
+        let res = vault
+            .recall(&RecallRequest {
+                query: Some(tricky.to_string()),
+                ..Default::default()
+            })
+            .expect("multibyte contraction query must never panic or error");
+        if tricky.contains("冷启动") {
+            assert!(
+                res.nodes.iter().any(|n| n.id == "f-cold"),
+                "query `{tricky}` should still recall #f-cold"
+            );
+        }
+    }
+
+    // Uppercase plural `OUTAGES` stems to `outage` and matches the principle
+    let upper = vault
+        .recall(&RecallRequest {
+            query: Some("OUTAGES".to_string()),
+            include_principles: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        upper
+            .matched_principles
+            .iter()
+            .any(|p| p.id == "prin-outage"),
+        "uppercase plural query should match principle via case-insensitive stemming"
+    );
+}
+
+#[test]
+fn bitemporal_as_of_time_respects_revalidation_firewall_future_intermediates_and_vault_hints() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-reval".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Revalidation Firewall".to_string()),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Timeline".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "A".to_string(),
+                        kind: "fact".to_string(),
+                        event_time: Some("2026-06-01".to_string()),
+                        recorded_at: Some("2026-06-01".to_string()),
+                        entities: vec!["EntityX".to_string()],
+                        content: "Root assumption A".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "B".to_string(),
+                        kind: "decision".to_string(),
+                        event_time: Some("2026-06-05".to_string()),
+                        recorded_at: Some("2026-06-05".to_string()),
+                        entities: vec!["EntityX".to_string()],
+                        content: "Downstream decision B".to_string(),
+                        causes: vec!["#A".to_string()],
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "C".to_string(),
+                        kind: "outcome".to_string(),
+                        event_time: Some("2026-06-06".to_string()),
+                        recorded_at: Some("2026-06-06".to_string()),
+                        content: "Transitive outcome C".to_string(),
+                        causes: vec!["#B".to_string()],
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "M".to_string(),
+                        kind: "note".to_string(),
+                        event_time: Some("2026-06-25".to_string()),
+                        recorded_at: Some("2026-06-25".to_string()),
+                        content: "Future intermediate bridge M".to_string(),
+                        causes: vec!["#A".to_string()],
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "D".to_string(),
+                        kind: "outcome".to_string(),
+                        event_time: Some("2026-06-06".to_string()),
+                        recorded_at: Some("2026-06-06".to_string()),
+                        content: "Node D linked only via future bridge M".to_string(),
+                        causes: vec!["#M".to_string()],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    vault
+        .invalidate(
+            &keystave_core::InvalidateRequest {
+                case_id: "case-reval".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                target_node_id: "#A".to_string(),
+                falsified_by_node_id: None,
+                invalidated_at: Some("2026-06-20".to_string()),
+            },
+            "test",
+        )
+        .unwrap();
+
+    vault
+        .revalidate(
+            &keystave_core::RevalidateRequest {
+                case_id: "case-reval".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                target_node_id: "#B".to_string(),
+                revalidated_at: Some("2026-06-27".to_string()),
+            },
+            "test",
+        )
+        .unwrap();
+
+    let status_of = |res: &keystave_core::RecallResponse, id: &str| -> String {
+        res.nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap_or_else(|| panic!("missing node #{id}"))
+            .status
+            .clone()
+    };
+
+    // 1. At 2026-06-22 (after #A falsified @06-20, before #M recorded @06-25 and #B revalidated @06-27):
+    //    #A = falsified, #B & #C = stale, #D = active (because bridge #M does not exist yet!), #M absent.
+    let at_0622 = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-reval".to_string()],
+            entities: vec!["EntityX".to_string()],
+            as_of_time: Some("2026-06-22".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(status_of(&at_0622, "A"), "falsified");
+    assert_eq!(status_of(&at_0622, "B"), "stale");
+    assert_eq!(status_of(&at_0622, "C"), "stale");
+    assert_eq!(status_of(&at_0622, "D"), "active");
+    assert!(!at_0622.nodes.iter().any(|n| n.id == "M"));
+    let traj_0622_b = at_0622
+        .entity_trajectories
+        .get("EntityX")
+        .unwrap()
+        .iter()
+        .find(|p| p.node_id == "B")
+        .unwrap();
+    assert_eq!(traj_0622_b.status, "stale");
+
+    // Zero-hit vault_hints at 2026-06-22 must exclude historically stale (#B, #C) and falsified (#A): only #D is active.
+    let hints_0622 = vault
+        .recall(&RecallRequest {
+            query: Some("nonexistentxyzterm".to_string()),
+            as_of_time: Some("2026-06-22".to_string()),
+            ..Default::default()
+        })
+        .unwrap()
+        .vault_hints
+        .expect("vault_hints at 2026-06-22");
+    assert_eq!(hints_0622.total_active_nodes, 1);
+
+    // 2. At 2026-06-26 (#M now visible, #B not yet revalidated): #M and #D are now stale too.
+    let at_0626 = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-reval".to_string()],
+            as_of_time: Some("2026-06-26".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(status_of(&at_0626, "B"), "stale");
+    assert_eq!(status_of(&at_0626, "C"), "stale");
+    assert_eq!(status_of(&at_0626, "M"), "stale");
+    assert_eq!(status_of(&at_0626, "D"), "stale");
+
+    // 3. At 2026-07-01 (after #B revalidated @06-27): #B firewall restores #B and #C to active,
+    //    while #M and #D remain stale — matching live state identically!
+    let at_0701 = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["case-reval".to_string()],
+            entities: vec!["EntityX".to_string()],
+            as_of_time: Some("2026-07-01".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(status_of(&at_0701, "A"), "falsified");
+    assert_eq!(status_of(&at_0701, "B"), "active");
+    assert_eq!(status_of(&at_0701, "C"), "active");
+    assert_eq!(status_of(&at_0701, "M"), "stale");
+    assert_eq!(status_of(&at_0701, "D"), "stale");
+    let traj_0701_b = at_0701
+        .entity_trajectories
+        .get("EntityX")
+        .unwrap()
+        .iter()
+        .find(|p| p.node_id == "B")
+        .unwrap();
+    assert_eq!(traj_0701_b.status, "active");
+
+    let hints_0701 = vault
+        .recall(&RecallRequest {
+            query: Some("nonexistentxyzterm".to_string()),
+            as_of_time: Some("2026-07-01".to_string()),
+            ..Default::default()
+        })
+        .unwrap()
+        .vault_hints
+        .expect("vault_hints at 2026-07-01");
+    assert_eq!(hints_0701.total_active_nodes, 2);
+}

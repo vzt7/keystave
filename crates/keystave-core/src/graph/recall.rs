@@ -65,7 +65,6 @@ struct FusedSeedEntry {
     rrf_score: f64,
     channels_hit: usize,
     max_hops: usize,
-    matches_facets: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,8 +180,10 @@ fn strip_en_contractions(phrase: &str) -> String {
                 if suffix == "t" && chars[i - 1].eq_ignore_ascii_case(&'n') {
                     // Strip trailing `n` of common `n't` contractions (`don't`, `isn't`, `doesn't` -> `do`, `is`, `does`).
                     let stem_start = out
-                        .rfind(|c: char| !c.is_ascii_alphabetic())
-                        .map(|p| p + 1)
+                        .char_indices()
+                        .rev()
+                        .find(|&(_, c)| !c.is_ascii_alphabetic())
+                        .map(|(p, c)| p + c.len_utf8())
                         .unwrap_or(0);
                     let stem = out[stem_start..].to_ascii_lowercase();
                     if matches!(
@@ -341,13 +342,13 @@ fn normalize_entities(raw_entities: &[String]) -> Vec<String> {
 
 fn record_ranked_list(
     fused: &mut HashMap<String, FusedSeedEntry>,
-    ranked_ids: &[(String, bool)],
+    ranked_ids: &[String],
     weight: f64,
     hop_budget: usize,
 ) {
     let mut seen_in_list = BTreeSet::new();
     let mut rank_idx = 0usize;
-    for (node_id, matches_facets) in ranked_ids {
+    for node_id in ranked_ids {
         if !seen_in_list.insert(node_id.as_str()) {
             continue;
         }
@@ -356,9 +357,6 @@ fn record_ranked_list(
         entry.rrf_score += delta;
         entry.channels_hit += 1;
         entry.max_hops = entry.max_hops.max(hop_budget);
-        if *matches_facets {
-            entry.matches_facets = true;
-        }
         rank_idx += 1;
     }
 }
@@ -435,7 +433,8 @@ fn principle_matches_phrase(p: &MatchedPrinciple, phrase: &str) -> bool {
         }
         // English simple plural/stem prefix fallback on principles
         if term.is_ascii() && term.len() >= 5 {
-            if let Some(stem) = term.strip_suffix('s') {
+            let lower = term.to_ascii_lowercase();
+            if let Some(stem) = lower.strip_suffix('s') {
                 if contains_ci(stem) {
                     return true;
                 }
@@ -665,7 +664,6 @@ impl GraphDb {
             entry.rrf_score += 2.0 / (RRF_K + 1.0);
             entry.channels_hit += 1;
             entry.max_hops = hop_depth;
-            entry.matches_facets = true;
         }
 
         for phrase in &raw_queries {
@@ -753,23 +751,19 @@ impl GraphDb {
             });
             let mut rank_idx = 0usize;
             for (node_id, _score, hop_cap) in ranked {
-                let matches_facets = match classify_seed(&node_id)? {
+                match classify_seed(&node_id)? {
                     SeedEligibility::Ineligible => continue,
                     SeedEligibility::PrincipleNode => {
                         principle_seed_ids.insert(node_id);
                         continue;
                     }
-                    SeedEligibility::CaseNodeFacetMatch => true,
-                    SeedEligibility::CaseNodeBridge => false,
-                };
+                    SeedEligibility::CaseNodeFacetMatch | SeedEligibility::CaseNodeBridge => {}
+                }
                 let delta = 1.0 / (RRF_K + (rank_idx as f64) + 1.0);
                 let entry = fused_seeds.entry(node_id).or_default();
                 entry.rrf_score += delta;
                 entry.channels_hit += 1;
                 entry.max_hops = entry.max_hops.max(hop_cap);
-                if matches_facets {
-                    entry.matches_facets = true;
-                }
                 rank_idx += 1;
             }
         }
@@ -1110,6 +1104,7 @@ impl GraphDb {
             }
         }
 
+        let mut stale_at_time: BTreeSet<String> = BTreeSet::new();
         if let Some(scrubber) = as_of_time {
             // Query all roots falsified on or before `scrubber` in `branch_id` so downstream
             // dependents remain accurately marked `stale` even when the falsified root is outside `hop_depth`.
@@ -1131,13 +1126,14 @@ impl GraphDb {
                     r.get::<_, String>(2)?,
                 ))
             })?;
-            let mut stale_at_time = BTreeSet::new();
             for row in falsified_rows {
                 let (fid, et, rec) = row?;
                 if !is_visible_at_time(Some(scrubber), et.as_deref(), &rec) {
                     continue;
                 }
-                for dep in self.find_downstream_dependent_nodes(branch_id, &fid)? {
+                for dep in
+                    self.find_unrevalidated_downstream_nodes_as_of(branch_id, &fid, scrubber)?
+                {
                     stale_at_time.insert(dep);
                 }
             }
@@ -1280,7 +1276,7 @@ impl GraphDb {
             || !req.classes.is_empty()
             || !req.maturity.is_empty();
         let vault_hints = if recalled_nodes.is_empty() && has_any_selector {
-            self.build_vault_hints(branch_id, as_of_time)?
+            self.build_vault_hints(branch_id, as_of_time, &stale_at_time)?
         } else {
             None
         };
@@ -1430,13 +1426,9 @@ impl GraphDb {
                 }
                 if let Some(exact_id) = found_id {
                     match classify_seed(&exact_id)? {
-                        SeedEligibility::CaseNodeFacetMatch => {
+                        SeedEligibility::CaseNodeFacetMatch | SeedEligibility::CaseNodeBridge => {
                             term_hits += 1;
-                            record_ranked_list(fused, &[(exact_id, true)], 3.0, hop_depth);
-                        }
-                        SeedEligibility::CaseNodeBridge => {
-                            term_hits += 1;
-                            record_ranked_list(fused, &[(exact_id, false)], 3.0, hop_depth);
+                            record_ranked_list(fused, &[exact_id], 3.0, hop_depth);
                         }
                         SeedEligibility::PrincipleNode => {
                             term_hits += 1;
@@ -1619,7 +1611,7 @@ impl GraphDb {
         limit: usize,
         classify_seed: &mut F,
         principle_seeds: &mut BTreeSet<String>,
-    ) -> Result<Vec<(String, bool)>>
+    ) -> Result<Vec<String>>
     where
         F: FnMut(&str) -> Result<SeedEligibility>,
     {
@@ -1642,14 +1634,14 @@ impl GraphDb {
                     principle_seeds.insert(node_id);
                 }
                 SeedEligibility::CaseNodeFacetMatch => {
-                    facet_hits.push((node_id, true));
+                    facet_hits.push(node_id);
                     if facet_hits.len() >= limit {
                         break;
                     }
                 }
                 SeedEligibility::CaseNodeBridge => {
                     if bridge_hits.len() < limit {
-                        bridge_hits.push((node_id, false));
+                        bridge_hits.push(node_id);
                     }
                 }
             }
@@ -1667,7 +1659,7 @@ impl GraphDb {
         limit: usize,
         classify_seed: &mut F,
         principle_seeds: &mut BTreeSet<String>,
-    ) -> Result<Vec<(String, bool)>>
+    ) -> Result<Vec<String>>
     where
         F: FnMut(&str) -> Result<SeedEligibility>,
     {
@@ -1752,14 +1744,14 @@ impl GraphDb {
                     principle_seeds.insert(node_id);
                 }
                 SeedEligibility::CaseNodeFacetMatch => {
-                    facet_hits.push((node_id, true));
+                    facet_hits.push(node_id);
                     if facet_hits.len() >= limit {
                         break;
                     }
                 }
                 SeedEligibility::CaseNodeBridge => {
                     if bridge_hits.len() < limit {
-                        bridge_hits.push((node_id, false));
+                        bridge_hits.push(node_id);
                     }
                 }
             }
@@ -1775,7 +1767,7 @@ impl GraphDb {
         limit: usize,
         classify_seed: &mut F,
         principle_seeds: &mut BTreeSet<String>,
-    ) -> Result<Vec<(String, bool)>>
+    ) -> Result<Vec<String>>
     where
         F: FnMut(&str) -> Result<SeedEligibility>,
     {
@@ -1795,14 +1787,14 @@ impl GraphDb {
                     principle_seeds.insert(node_id);
                 }
                 SeedEligibility::CaseNodeFacetMatch => {
-                    facet_hits.push((node_id, true));
+                    facet_hits.push(node_id);
                     if facet_hits.len() >= limit {
                         break;
                     }
                 }
                 SeedEligibility::CaseNodeBridge => {
                     if bridge_hits.len() < limit {
-                        bridge_hits.push((node_id, false));
+                        bridge_hits.push(node_id);
                     }
                 }
             }
@@ -1815,6 +1807,7 @@ impl GraphDb {
         &self,
         branch_id: &str,
         as_of_time: Option<&str>,
+        stale_at_time: &BTreeSet<String>,
     ) -> Result<Option<RecallVaultHints>> {
         let has_as_of = as_of_time.is_some();
         let mut visible_case_ids: BTreeSet<String> = BTreeSet::new();
@@ -1827,26 +1820,27 @@ impl GraphDb {
             )?
         } else {
             let mut stmt = self.conn.prepare_cached(
-                "SELECT case_id, event_time, recorded_at, invalidated_at, status FROM nodes WHERE branch_id = ?1 AND tier = 'case'",
+                "SELECT id, case_id, event_time, recorded_at, invalidated_at, status FROM nodes WHERE branch_id = ?1 AND tier = 'case'",
             )?;
             let rows = stmt.query_map(params![branch_id], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, String>(5)?,
                 ))
             })?;
             let mut count = 0usize;
             for r in rows {
-                let (case_id, et, rec, inv, status) = r?;
+                let (id, case_id, et, rec, inv, status) = r?;
                 if !is_visible_at_time(as_of_time, et.as_deref(), &rec) {
                     continue;
                 }
                 visible_case_ids.insert(case_id);
                 let eff = compute_effective_status(as_of_time, &status, inv.as_deref());
-                if eff == "active" {
+                if eff == "active" && (!has_as_of || !stale_at_time.contains(&id)) {
                     count += 1;
                 }
             }

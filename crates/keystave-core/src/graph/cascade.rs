@@ -89,6 +89,62 @@ impl GraphDb {
         Ok(rows)
     }
 
+    /// Bi-temporal variant of [`Self::find_unrevalidated_downstream_nodes`] evaluated at `as_of_time`.
+    /// Only traverses intermediate/downstream nodes visible at `as_of_time` (per `recorded_at` and
+    /// `event_time`) and stops at any node that had already been revalidated by `as_of_time` while
+    /// not itself falsified at `as_of_time`.
+    pub(super) fn find_unrevalidated_downstream_nodes_as_of(
+        &self,
+        branch_id: &str,
+        target_id: &str,
+        as_of_time: &str,
+    ) -> Result<Vec<String>> {
+        let norm_target = normalize_node_id(target_id);
+        let mut stmt = self.conn.prepare_cached(
+            r#"
+            WITH RECURSIVE downstream_chain(node_id) AS (
+                SELECT ?1
+                UNION
+                SELECT
+                    CASE
+                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
+                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
+                    END AS next_node_id
+                FROM edges e
+                JOIN downstream_chain dc ON (
+                    (e.relation IN ('CAUSES', 'SUPPORTS') AND e.source_id = dc.node_id)
+                    OR (e.relation = 'DEPENDS_ON' AND e.target_id = dc.node_id)
+                )
+                JOIN nodes n_next ON n_next.branch_id = e.branch_id AND n_next.id = (
+                    CASE
+                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
+                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
+                    END
+                )
+                WHERE e.branch_id = ?2
+                  AND e.polarity = 'positive'
+                  AND (n_next.recorded_at = ?4 OR n_next.recorded_at <= ?3)
+                  AND (n_next.event_time IS NULL OR n_next.event_time = '' OR n_next.event_time <= ?3)
+                  AND NOT (
+                      (n_next.invalidated_at IS NULL OR n_next.invalidated_at = '' OR n_next.invalidated_at > ?3)
+                      AND n_next.revalidated_at IS NOT NULL
+                      AND n_next.revalidated_at != ''
+                      AND n_next.revalidated_at <= ?3
+                  )
+            )
+            SELECT node_id FROM downstream_chain WHERE node_id != ?1 ORDER BY node_id
+            "#,
+        )?;
+
+        let rows = stmt
+            .query_map(
+                params![norm_target, branch_id, as_of_time, DETERMINISTIC_EPOCH],
+                |row| row.get(0),
+            )?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn find_downstream_dependent_nodes(
         &self,
         branch_id: &str,

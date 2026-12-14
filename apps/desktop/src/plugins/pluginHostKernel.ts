@@ -1492,11 +1492,12 @@ export class KeystavePluginHost {
     const entries = this.slots.entries("recall.seedProvider");
     if (entries.length === 0) return [];
     const snapshot = this.env.getSnapshot();
+    const initialProjectId = snapshot?.active_project_id;
     if (
-      snapshot?.active_project_id &&
+      initialProjectId &&
       ctx.projectId &&
       ctx.projectId !== "default" &&
-      snapshot.active_project_id !== ctx.projectId
+      initialProjectId !== ctx.projectId
     ) {
       return [];
     }
@@ -1545,8 +1546,9 @@ export class KeystavePluginHost {
                 byNode.set(cleanId, seed);
               } else {
                 if (item.score > prev.score) prev.score = item.score;
-                if (maxHops !== undefined) {
-                  prev.max_hops = prev.max_hops !== undefined ? Math.max(prev.max_hops, maxHops) : maxHops;
+                if (prev.max_hops !== undefined || maxHops !== undefined) {
+                  // Match Rust's default `max_hops = 1` when omitted so a `maxHops: 0` chunk never downgrades an omitted chunk.
+                  prev.max_hops = Math.max(prev.max_hops ?? 1, maxHops ?? 1);
                 }
               }
             }
@@ -1559,6 +1561,17 @@ export class KeystavePluginHost {
         return hookRes.error ? [] : ((hookRes.output as CollectedExternalRecallSeed[]) ?? []);
       }),
     );
+
+    const latestProjectId = this.env.getSnapshot()?.active_project_id;
+    if (
+      (initialProjectId && latestProjectId && latestProjectId !== initialProjectId) ||
+      (latestProjectId &&
+        ctx.projectId &&
+        ctx.projectId !== "default" &&
+        latestProjectId !== ctx.projectId)
+    ) {
+      return [];
+    }
 
     return perProvider.flat();
   }

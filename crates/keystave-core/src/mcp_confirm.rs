@@ -5,10 +5,14 @@
 //! elicitation, `allow_writes` (the default) lets writes run (MCP clients usually ask on their own
 //! side; every write is still undoable from `mutation_log`). Reads are never gated.
 //!
-//! Asking uses MCP 2026-07-28 multi round-trip requests: the tool call answers with an
-//! `InputRequiredResult` holding an `elicitation/create` form and a signed `requestState`; the
-//! client shows the form and retries with the answer. A client without the `elicitation`
-//! capability gets `MissingRequiredClientCapability`; nothing runs unasked.
+//! - **MCP `2026-07-28` (stateless)**: the tool call answers with an `InputRequiredResult`
+//!   holding an `elicitation/create` form and a blake3-MAC signed `requestState`; the client shows
+//!   the form and retries with `inputResponses`. A `2026-07-28` client without `elicitation` gets
+//!   `MissingRequiredClientCapability` (`-32021`).
+//! - **Legacy handshake (`2024-11-05` ..= `2025-11-25`)**: on `stdio` when the client negotiated
+//!   `elicitation` (`2025-06-18` / `2025-11-25`), the server sends a synchronous server-initiated
+//!   `elicitation/create` request and awaits the user's decision; on stateless HTTP or clients
+//!   without `elicitation`, writes return a clear `isError: true` refusal without executing.
 
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -61,12 +65,36 @@ pub fn is_write_tool(name: &str) -> bool {
     )
 }
 
+/// Whether the client's declared capability object supports form-mode MCP elicitation.
+pub fn client_supports_elicitation(capabilities: &Value) -> bool {
+    capabilities
+        .get("elicitation")
+        .and_then(Value::as_object)
+        .is_some_and(|e| e.is_empty() || e.contains_key("form"))
+}
+
 /// The elicitation form asking the user to allow one write (form mode, one boolean).
 pub fn confirm_elicitation(tool: &str, args: &Value) -> Value {
-    json!({
-        "mode": "form",
-        "message": format!("Keystave: allow an external agent to {}?", describe_write(tool, args)),
-        "requestedSchema": {
+    confirm_elicitation_for_version(tool, args, crate::MCP_PROTOCOL_VERSION)
+}
+
+/// Version-aware `elicitation/create` params (`2025-06-18` omits `"mode"`, while `2025-11-25` and
+/// `2026-07-28` set `"mode": "form"`).
+pub fn confirm_elicitation_for_version(tool: &str, args: &Value, protocol_version: &str) -> Value {
+    let mut obj = serde_json::Map::new();
+    if protocol_version != "2025-06-18" {
+        obj.insert("mode".to_string(), json!("form"));
+    }
+    obj.insert(
+        "message".to_string(),
+        json!(format!(
+            "Keystave: allow an external agent to {}?",
+            describe_write(tool, args)
+        )),
+    );
+    obj.insert(
+        "requestedSchema".to_string(),
+        json!({
             "type": "object",
             "properties": {
                 "confirm": {
@@ -77,8 +105,18 @@ pub fn confirm_elicitation(tool: &str, args: &Value) -> Value {
                 }
             },
             "required": ["confirm"]
-        }
-    })
+        }),
+    );
+    Value::Object(obj)
+}
+
+/// Clear `isError: true` guidance returned when `confirm_writes` cannot interactively elicit the
+/// user on a legacy handshake client or stateless HTTP transport.
+pub fn legacy_confirm_refusal(tool: &str, args: &Value) -> String {
+    format!(
+        "Refused: Keystave's MCP permission is confirm_writes, and this MCP connection does not support interactive write confirmation (MCP elicitation). Proposed change: {}. Show the proposed change to the user, or ask them to switch Keystave › Settings › MCP permission to allow_writes (every write is recorded and undoable from mutation history).",
+        describe_write(tool, args)
+    )
 }
 
 /// `accept` with `confirm: true` approves; anything else (decline, cancel, false) does not.

@@ -3,10 +3,9 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    dispatch_tool_call_with_channel, handle_rpc_value_with_options, is_initialized_vault_dir,
-    mcp_tool_definitions, read_registered_projects_in_home, resolve_vault_project_id_from_root,
-    write_mcp_tray_config_in_home, JsonRpcError, JsonRpcResponse, McpCallOptions, McpPermission,
-    Vault, MCP_PROTOCOL_VERSION,
+    dispatch_tool_call_with_channel, handle_rpc_message_in_session, is_initialized_vault_dir,
+    read_registered_projects_in_home, resolve_vault_project_id_from_root,
+    write_mcp_tray_config_in_home, McpCallOptions, McpPermission, McpRpcOutcome, Vault,
 };
 use serde_json::{json, Value};
 
@@ -272,59 +271,72 @@ impl WorkbenchController {
             }
         }
 
-        let Some(ref mut vault) = self.vault else {
-            let resp = handle_no_active_project_mcp_rpc(&rpc_payload);
-            self.mcp_call_count += 1;
-            self.last_mcp_tool = Some(tool_label);
-            self.last_mcp_agent = Some(channel);
-            self.revisions.tray += 1;
-            let snapshot = self.snapshot_state()?;
-            return Ok(BuiltinMcpDispatchResult {
-                rpc_response: serde_json::to_value(resp)?,
-                snapshot,
-            });
-        };
-
         let opts = McpCallOptions {
             channel: &channel,
             permission: McpPermission::parse(&self.mcp_permission)
                 .unwrap_or(McpPermission::AllowWrites),
         };
-        let resp = handle_rpc_value_with_options(vault, &rpc_payload, &opts);
+        let outcome = handle_rpc_message_in_session(self.vault.as_mut(), &rpc_payload, &opts, None);
+        let resp = match outcome {
+            McpRpcOutcome::NoResponse => {
+                let snapshot = self.snapshot_state()?;
+                return Ok(BuiltinMcpDispatchResult {
+                    rpc_response: Value::Null,
+                    snapshot,
+                });
+            }
+            McpRpcOutcome::Response(resp) => resp,
+        };
 
-        let current_root = vault.root().to_path_buf();
-        let entries = read_registered_projects_in_home(&self.home_dir);
-        let vault_pid = entries
-            .iter()
-            .find(|e| same_path(Path::new(&e.path), &current_root))
-            .map(|e| e.project_id.clone())
-            .unwrap_or_else(|| resolve_vault_project_id_from_root(&current_root));
+        if let Some(ref mut vault) = self.vault {
+            let current_root = vault.root().to_path_buf();
+            let entries = read_registered_projects_in_home(&self.home_dir);
+            let vault_pid = entries
+                .iter()
+                .find(|e| same_path(Path::new(&e.path), &current_root))
+                .map(|e| e.project_id.clone())
+                .unwrap_or_else(|| resolve_vault_project_id_from_root(&current_root));
 
-        let is_write_mcp_tool = method == "tools/call"
-            && !matches!(
-                tool_label.as_str(),
-                "keystave_recall"
-                    | "keystave_overview"
-                    | "keystave_list_sources"
-                    | "keystave_read_document"
-            );
+            let is_write_mcp_tool = method == "tools/call"
+                && !matches!(
+                    tool_label.as_str(),
+                    "keystave_recall"
+                        | "keystave_overview"
+                        | "keystave_list_sources"
+                        | "keystave_read_document"
+                );
+            let write_succeeded = is_write_mcp_tool
+                && resp.error.is_none()
+                && resp
+                    .result
+                    .as_ref()
+                    .and_then(|r| r.get("isError"))
+                    .and_then(Value::as_bool)
+                    != Some(true)
+                && resp
+                    .result
+                    .as_ref()
+                    .and_then(|r| r.get("resultType"))
+                    .and_then(Value::as_str)
+                    != Some("input_required");
 
-        if vault_pid != self.active_project_id {
-            let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
-            let next_default_file = default_active_file(vault);
-            self.active_project_id = vault_pid;
-            self.active_branch_id = "main".to_string();
-            self.active_file_path = next_default_file;
-            self.current_scene = next_scene;
-            self.view.set_scrubber_timestamp(None);
-            self.view.set_highlighted_entity(None);
-            self.reload_canvas_themes();
-            self.bump_all_revisions();
-        } else if is_write_mcp_tool {
-            self.current_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
-            self.revisions.scene += 1;
-            self.revisions.files += 1;
-            self.revisions.mutations += 1;
+            if vault_pid != self.active_project_id {
+                let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+                let next_default_file = default_active_file(vault);
+                self.active_project_id = vault_pid;
+                self.active_branch_id = "main".to_string();
+                self.active_file_path = next_default_file;
+                self.current_scene = next_scene;
+                self.view.set_scrubber_timestamp(None);
+                self.view.set_highlighted_entity(None);
+                self.reload_canvas_themes();
+                self.bump_all_revisions();
+            } else if write_succeeded {
+                self.current_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+                self.revisions.scene += 1;
+                self.revisions.files += 1;
+                self.revisions.mutations += 1;
+            }
         }
 
         self.mcp_call_count += 1;
@@ -337,110 +349,5 @@ impl WorkbenchController {
             rpc_response: serde_json::to_value(resp)?,
             snapshot,
         })
-    }
-}
-
-fn handle_no_active_project_mcp_rpc(payload: &Value) -> JsonRpcResponse {
-    let id = payload.get("id").cloned().unwrap_or_else(|| json!(1));
-    let Some(method) = payload.get("method").and_then(Value::as_str) else {
-        return JsonRpcResponse {
-            jsonrpc: "2.0",
-            id,
-            result: None,
-            error: Some(JsonRpcError {
-                code: -32600,
-                message: "Invalid Request: missing `method` field".to_string(),
-                data: None,
-            }),
-        };
-    };
-    let meta = payload
-        .get("params")
-        .and_then(|p| p.get("_meta"))
-        .and_then(Value::as_object);
-    let version = meta
-        .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
-        .and_then(Value::as_str);
-    if version != Some(MCP_PROTOCOL_VERSION) {
-        return JsonRpcResponse {
-            jsonrpc: "2.0",
-            id,
-            result: None,
-            error: Some(JsonRpcError {
-                code: -32000,
-                message: format!(
-                    "Unsupported protocol version: Keystave's MCP server speaks {MCP_PROTOCOL_VERSION} only"
-                ),
-                data: Some(json!({ "supported": [MCP_PROTOCOL_VERSION], "requested": version.unwrap_or("") })),
-            }),
-        };
-    }
-    let has_caps = meta
-        .and_then(|m| m.get("io.modelcontextprotocol/clientCapabilities"))
-        .is_some_and(Value::is_object);
-    if !has_caps {
-        return JsonRpcResponse {
-            jsonrpc: "2.0",
-            id,
-            result: None,
-            error: Some(JsonRpcError {
-                code: -32602,
-                message:
-                    "Invalid params: _meta is missing io.modelcontextprotocol/clientCapabilities"
-                        .to_string(),
-                data: None,
-            }),
-        };
-    }
-    let server_meta = json!({
-        "io.modelcontextprotocol/serverInfo": {
-            "name": "keystave",
-            "version": env!("CARGO_PKG_VERSION"),
-        }
-    });
-    let result = match method {
-        "server/discover" => json!({
-            "resultType": "complete",
-            "_meta": server_meta,
-            "supportedVersions": [MCP_PROTOCOL_VERSION],
-            "capabilities": { "tools": {} },
-            "instructions": keystave_core::agent_rules::mcp_server_instructions(),
-        }),
-        "ping" => json!({
-            "resultType": "complete",
-            "_meta": server_meta,
-        }),
-        "tools/list" => json!({
-            "resultType": "complete",
-            "_meta": server_meta,
-            "tools": mcp_tool_definitions(),
-        }),
-        "tools/call" => json!({
-            "resultType": "complete",
-            "_meta": server_meta,
-            "content": [{
-                "type": "text",
-                "text": "Error: No project directory is open in Keystave yet. Open or initialize a local project folder in the Keystave desktop app (or run `ks init <dir>`) first."
-            }],
-            "isError": true,
-        }),
-        _ => {
-            return JsonRpcResponse {
-                jsonrpc: "2.0",
-                id,
-                result: None,
-                error: Some(JsonRpcError {
-                    code: -32601,
-                    message: format!("Method not found: {method}"),
-                    data: None,
-                }),
-            };
-        }
-    };
-    JsonRpcResponse {
-        jsonrpc: "2.0",
-        id,
-        result: Some(result),
-        error: None,
     }
 }

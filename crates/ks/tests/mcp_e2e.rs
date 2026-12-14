@@ -162,9 +162,14 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         .contains(&json!("2026-07-28")));
     assert_eq!(lines[1]["result"]["resultType"], "complete");
     assert_eq!(
-        lines[5]["error"]["code"], -32022,
-        "a handshake client is told which version to speak"
+        lines[5]["result"]["protocolVersion"], "2025-11-25",
+        "legacy handshake clients negotiate cleanly with instructions: {}",
+        lines[5]
     );
+    assert!(lines[5]["result"]["instructions"]
+        .as_str()
+        .unwrap_or("")
+        .contains("keystave_recall"));
 
     // Verify Step B: 7 MCP tools exposed (recall, upsert, invalidate, branch_what_if, overview, list_sources, read_document)
     let tools = lines[1]["result"]["tools"].as_array().unwrap();
@@ -480,4 +485,121 @@ fn test_gen_stress_project_200_nodes_rebuild_and_determinism() {
     assert_eq!(ov["total_cases"].as_u64().unwrap(), 6);
     assert_eq!(ov["falsified_nodes"].as_u64().unwrap(), 4);
     assert!(ov["stale_nodes"].as_u64().unwrap() >= 4);
+}
+
+#[test]
+fn test_legacy_handshake_stdio_client_prompts_and_empty_workspace_resilience() {
+    let tmp = TempDir::new().unwrap();
+    let ks_home = tmp.path().join("ks-home");
+    let empty_cwd = tmp.path().join("empty-cwd");
+    std::fs::create_dir_all(&empty_cwd).unwrap();
+    let ks_bin = env!("CARGO_BIN_EXE_keystave");
+
+    // 1. Even with zero registered projects and no `--vault`, `keystave mcp` starts cleanly,
+    //    completes `initialize` + `prompts/list`, and returns a helpful `isError` on `tools/call`.
+    let mut empty_child = Command::new(ks_bin)
+        .current_dir(&empty_cwd)
+        .env("KEYSTAVE_HOME", &ks_home)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn keystave mcp without vault");
+    {
+        let stdin = empty_child.stdin.as_mut().unwrap();
+        for msg in [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "claude-code", "version": "1.0" } } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "prompts/list", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "keystave_overview", "arguments": {} } }),
+        ] {
+            writeln!(stdin, "{}", serde_json::to_string(&msg).unwrap()).unwrap();
+        }
+    }
+    let empty_out = empty_child.wait_with_output().unwrap();
+    assert!(
+        empty_out.status.success(),
+        "empty-workspace mcp exited non-zero: {}",
+        String::from_utf8_lossy(&empty_out.stderr)
+    );
+    let empty_lines: Vec<Value> = String::from_utf8(empty_out.stdout)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(empty_lines.len(), 3);
+    assert_eq!(empty_lines[0]["result"]["protocolVersion"], "2025-11-25");
+    assert!(empty_lines[0]["result"]["capabilities"]["prompts"].is_object());
+    assert_eq!(
+        empty_lines[1]["result"]["prompts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert_eq!(empty_lines[2]["result"]["isError"], true);
+    assert!(empty_lines[2]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("No project directory"));
+
+    // 2. Full legacy handshake session against a real vault: initialize -> notifications/initialized
+    //    -> tools/list -> prompts/get -> keystave_recall -> keystave_upsert.
+    let vault_path = tmp.path().join("vault");
+    let init_out = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
+        .arg("init")
+        .arg(&vault_path)
+        .output()
+        .expect("ks init");
+    assert!(init_out.status.success());
+    swap_tutorial_for_sample(&vault_path);
+
+    let mut child = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
+        .arg("mcp")
+        .arg("--vault")
+        .arg(&vault_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn keystave mcp");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for msg in [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": { "name": "cursor", "version": "1.0" } } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": { "name": "record-decision", "arguments": { "topic": "oral equity" } } }),
+            json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "keystave_recall", "arguments": { "query": "失约" } } }),
+        ] {
+            writeln!(stdin, "{}", serde_json::to_string(&msg).unwrap()).unwrap();
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let lines: Vec<Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
+    assert!(lines[0]["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("keystave_recall"));
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    let prompt_body = lines[2]["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt_body.contains("oral equity"));
+    assert!(prompt_body.contains("keystave_upsert"));
+    assert_eq!(lines[3]["result"]["isError"], false);
+    assert!(!lines[3]["result"]["structuredContent"]["nodes"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }

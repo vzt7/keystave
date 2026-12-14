@@ -3230,4 +3230,112 @@ kinds:
         assert_eq!(clone_detail["title"], "修订后方案名 (Copy)");
         assert_eq!(clone_detail["node_count"], 3);
     }
+
+    #[test]
+    fn no_active_project_mcp_rpc_shares_dual_era_dispatcher_and_ignores_notifications() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ks_home = tmp.path().join("ks-home");
+        let bridge = TauriHostBridge::open_workspace(ks_home, None, 1280, 720).expect("workspace");
+
+        // Legacy `initialize` works identically with `serverInfo.name == "keystave-mcp"`
+        let init = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:claude-code",
+                    "rpc": {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
+                    }
+                }),
+            )
+            .expect("initialize");
+        assert_eq!(
+            init["rpc_response"]["result"]["protocolVersion"],
+            "2025-11-25"
+        );
+        assert_eq!(
+            init["rpc_response"]["result"]["serverInfo"]["name"],
+            "keystave-mcp"
+        );
+        assert!(init["rpc_response"]["result"]["capabilities"]["prompts"].is_object());
+        assert_eq!(init["snapshot"]["system_tray"]["mcp_call_count"], 1);
+
+        // Notification yields null rpc_response without bumping `mcp_call_count`
+        let notif = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:claude-code",
+                    "rpc": { "jsonrpc": "2.0", "method": "notifications/initialized" }
+                }),
+            )
+            .expect("notification");
+        assert!(notif["rpc_response"].is_null());
+        assert_eq!(notif["snapshot"]["system_tray"]["mcp_call_count"], 1);
+
+        // 2026-07-28 `server/discover` & unsupported version code `-32022` stay consistent
+        let discover = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:modern",
+                    "rpc": {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "server/discover",
+                        "params": { "_meta": mcp_meta() }
+                    }
+                }),
+            )
+            .expect("discover");
+        assert_eq!(
+            discover["rpc_response"]["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]
+                ["name"],
+            "keystave-mcp"
+        );
+        let bad_ver = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:modern",
+                    "rpc": {
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/list",
+                        "params": {
+                            "_meta": {
+                                "io.modelcontextprotocol/protocolVersion": "2099-01-01",
+                                "io.modelcontextprotocol/clientCapabilities": {}
+                            }
+                        }
+                    }
+                }),
+            )
+            .expect("bad version");
+        assert_eq!(bad_ver["rpc_response"]["error"]["code"], -32022);
+
+        // `tools/call` without an open project returns friendly `isError: true`
+        let tool = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:claude-code",
+                    "rpc": {
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "tools/call",
+                        "params": { "name": "keystave_overview", "arguments": {} }
+                    }
+                }),
+            )
+            .expect("tool");
+        assert_eq!(tool["rpc_response"]["result"]["isError"], true);
+        assert!(tool["rpc_response"]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("No project directory"));
+    }
 }

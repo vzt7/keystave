@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::json;
 
@@ -92,12 +92,7 @@ fn main() -> Result<()> {
     let cli = parse_args(std::env::args().skip(1));
 
     if cli.run_stdio_mcp {
-        let vault_path =
-            keystave_core::resolve_default_workspace_vault_path(cli.vault_path.as_deref())
-                .context(
-                    "No active Keystave project directory configured. Pass `--vault <dir>` or open a project folder in Keystave first.",
-                )?;
-        return keystave_core::run_mcp_stdio(&vault_path);
+        return keystave_core::run_mcp_stdio_optional(cli.vault_path.as_deref());
     }
 
     let home_dir = resolve_desktop_home_dir();

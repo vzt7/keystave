@@ -112,9 +112,10 @@ fn main() -> Result<()> {
                 } else {
                     keystave_core::record_default_workspace_vault_path(explicit);
                 }
+                mcp::run_mcp_stdio(explicit)?;
+            } else {
+                mcp::run_mcp_stdio_optional(None)?;
             }
-            let vault_path = require_vault_path(vault.as_deref())?;
-            mcp::run_mcp_stdio(&vault_path)?;
         }
         Commands::Lint { json, vault } => {
             let vault_path = require_vault_path(vault.as_deref())?;

@@ -1,6 +1,6 @@
 # Host IPC & MCP Protocol Contracts
 
-- **Entry points**: `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads,desktop_shell,lib}.rs`, `apps/desktop/src/workbench/core/{ipc,ipcContracts}.ts`
+- **Entry points**: `crates/keystave-core/src/{mcp,mcp_confirm,mcp_prompts,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads,desktop_shell,lib}.rs`, `apps/desktop/src/workbench/core/{ipc,ipcContracts}.ts`
 - **Tests**: [`mcp_e2e.rs`](../../crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs), [`lint_cli.rs`](../../crates/ks/tests/lint_cli.rs), [`mcp_protocol.rs`](../../crates/keystave-core/tests/mcp_protocol.rs), `mcp_http.rs` & `lib.rs` tests, [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
 - **Related**: host security boundary & tray lifecycle: [`system-and-host.md`](../arch/system-and-host.md); vault storage, secrets & bi-temporal rules: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); built-in assistant tool risk gate: [`assistant.md`](../modules/assistant.md)
 
@@ -49,15 +49,18 @@ The authoritative command list and typed payload schemas live in [`ipc_payloads.
 
 ## 3. MCP Transports and HTTP Access Control
 
-The stateless JSON-RPC 2.0 MCP dispatcher in [`crates/keystave-core/src/mcp.rs`](../../crates/keystave-core/src/mcp.rs) powers `keystave mcp` (CLI stdio), `keystave-desktop-tauri --mcp` (stdio), `POST /api/mcp` ([`mcp_http.rs`](../../apps/desktop/src-tauri/src/mcp_http.rs), default loopback port `4319` with fallback to next free port), and `dispatch_builtin_mcp_rpc`.
+The unified JSON-RPC 2.0 MCP dispatcher in [`crates/keystave-core/src/mcp.rs`](../../crates/keystave-core/src/mcp.rs) powers `keystave mcp` (CLI stdio), `keystave-desktop-tauri --mcp` (stdio), `POST /api/mcp` ([`mcp_http.rs`](../../apps/desktop/src-tauri/src/mcp_http.rs), default loopback port `4319` with fallback to next free port), and `dispatch_builtin_mcp_rpc` (including when no project is open yet, with lazy vault resolution on `stdio`).
 
-`POST /api/mcp` access checks (no CORS headers are ever sent):
+`POST /api/mcp` access checks & Streamable HTTP behavior (no CORS headers are ever sent):
 1. `Host` must be `127.0.0.1:<port>`, `localhost:<port>`, or `[::1]:<port>` (`403` otherwise — defeats DNS rebinding).
 2. `Origin` header must be absent (`403` otherwise — blocks browser cross-site requests).
 3. `Authorization: Bearer <token>` must match the MCP HTTP bearer token stored in the host secret store ([`storage-and-bitemporal.md` §1](../arch/storage-and-bitemporal.md#1-colocated-multi-project-vault-layout)) (`401` + `WWW-Authenticate` otherwise).
-4. Any other path or method returns `404` / `405`.
+4. Any other path returns `404`; non-`POST` methods return `405` with `Allow: POST`.
+5. `POST /api/mcp` stays stateless (no `Mcp-Session-Id`), accepts `Content-Length` and `Transfer-Encoding: chunked` (plus `Expect: 100-continue`), validates any `MCP-Protocol-Version` header against supported revisions (`400` + `-32022` otherwise), supports JSON-RPC batch arrays, and replies `202 Accepted` with an empty body to JSON-RPC notifications (`notifications/initialized`, etc.) and notification-only batches.
 
-Protocol revision **`2026-07-28`**: every request is stateless and carries `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in `_meta` (`server/discover` advertises `supportedVersions: ["2026-07-28"]`; every result carries `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`). Legacy handshake `initialize` or unsupported versions return `-32022`; missing version/capabilities return `-32602`. All tools declare `openWorldHint: false`; `keystave_recall`, `keystave_overview`, `keystave_list_sources`, and `keystave_read_document` set `readOnlyHint: true`, while write tools set `readOnlyHint: false, destructiveHint: false`.
+Dual-era protocol support (`2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`):
+- **`2026-07-28` (stateless core)**: requests carrying `io.modelcontextprotocol/protocolVersion` / `io.modelcontextprotocol/clientCapabilities` in `_meta` (or calling `server/discover`) validate strictly (`-32022` on unsupported version, `-32602` on missing `_meta` fields); `server/discover` advertises all supported versions and `capabilities: { "tools": {}, "prompts": {} }`, and every `2026-07-28` result carries `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
+- **Legacy handshake (`2024-11-05` ..= `2025-11-25`)**: `initialize` negotiates a supported legacy revision (falling back to `2025-11-25` on unknown versions) and returns `protocolVersion`, `capabilities: { "tools": {}, "prompts": {} }`, `serverInfo`, and `instructions`; `notifications/initialized` is silent on `stdio` and `202 Accepted` over HTTP; subsequent requests run without `_meta` and return standard legacy results. All tools declare `openWorldHint: false`; `keystave_recall`, `keystave_overview`, `keystave_list_sources`, and `keystave_read_document` set `readOnlyHint: true`, while write tools set `readOnlyHint: false, destructiveHint: false`.
 
 ---
 
@@ -73,13 +76,18 @@ Protocol revision **`2026-07-28`**: every request is stateless and carries `io.m
 | `keystave_list_sources` | — | `project_id`, `switch_project`, `dir`, `unextracted_only` (`false`), `query`, `limit` (`50`, max `200`) | Read-only listing of free-form notes in `sources/` with size, mtime, `@source` citation count, and `extracted` flag; supports post-import onboarding and incremental digestion. |
 | `keystave_read_document` | `path` | `project_id`, `switch_project` | Read-only fetch of any logical vault file (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`, `what-if/<slug>.md`), path-traversal guarded and capped at 200 KB. |
 
+**MCP Prompts (`prompts/list`, `prompts/get` in [`mcp_prompts.rs`](../../crates/keystave-core/src/mcp_prompts.rs))**:
+- Exposes 6 cross-client workflow prompts (0–2 optional string args each, dynamically injecting the active project ID and domain mode `kinds` when a vault is open): `onboard-sources`, `recall-before-task`, `record-decision`, `diagnose-stale`, `explore-what-if`, and `distill-principle`. Unknown or missing `name` returns `-32602`.
+
 ---
 
 ## 5. MCP Write Permission, Server Instructions & `keystave` CLI
 
 - **Write permission (`[mcp] permission` in `~/.keystave/config.toml`)**:
   - `allow_writes` *(default)*: writes execute immediately.
-  - `confirm_writes` ([`mcp_confirm.rs`](../../crates/keystave-core/src/mcp_confirm.rs)): write calls return `resultType: "input_required"` with `inputRequests.keystave_confirm` (`elicitation/create`, boolean `confirm`) and a 5-minute blake3-MAC `requestState` bound to tool + arguments. Retrying with `inputResponses.keystave_confirm` (`action: "accept"`, `confirm: true`) + matching `requestState` executes the write; declines return `isError`, tampered states return `-32602`, and clients lacking `elicitation` receive `-32021`.
+  - `confirm_writes` ([`mcp_confirm.rs`](../../crates/keystave-core/src/mcp_confirm.rs)):
+    - On **`2026-07-28`**: write calls return `resultType: "input_required"` with `inputRequests.keystave_confirm` (`elicitation/create`, boolean `confirm`) and a 5-minute blake3-MAC `requestState` bound to tool + arguments. Retrying with `inputResponses.keystave_confirm` (`action: "accept"`, `confirm: true`) + matching `requestState` executes the write; declines return `isError`, tampered states return `-32602`, and `2026-07-28` clients lacking `elicitation` receive `-32021`.
+    - On **legacy handshake (`2024-11-05` ..= `2025-11-25`)**: `stdio` clients that negotiate `2025-06-18`/`2025-11-25` with `capabilities.elicitation` receive a synchronous server-initiated `elicitation/create` prompt (`2025-06-18` omits `"mode"`) before writing; stateless HTTP and clients without `elicitation` return a readable `isError: true` refusal describing the proposed write and never write unconfirmed.
   - `read_only`: writes return `isError`.
-- **MCP server instructions ([`agent_rules.rs`](../../crates/keystave-core/src/agent_rules.rs))**: delivered directly over MCP in `server/discover.instructions` (`mcp_server_instructions()`), with no repository rule-file injection. Contract: recall before touching recorded topics (passing 2–4 bilingual/synonym terms in `queries`, pivoting via `vault_hints` on zero hits); `keystave_upsert` settled decisions/root causes; `keystave_invalidate` only with user agreement after upserting evidence; `keystave_branch_what_if` for options; pass `project_id` with `switch_project: false`.
-- **CLI ([`crates/ks/src/main.rs`](../../crates/ks/src/main.rs))**: `keystave init [path]`, `status [--vault]`, `rebuild [--vault]`, `undo [--vault]`, `mcp [--vault]`, `lint [--json] [--vault]` (non-blocking schema/edge lint from active mode rules). Vault resolution (`try_resolve_default_workspace_vault_path`): `--vault` → `$KEYSTAVE_VAULT` → current/ancestor dir where `is_initialized_vault_dir` holds (ignoring `~/.keystave`) → active valid project in `~/.keystave/projects.json` (`register_project_in_home` / `record_default_workspace_vault_path`).
+- **MCP server instructions ([`agent_rules.rs`](../../crates/keystave-core/src/agent_rules.rs))**: delivered directly over MCP in both `initialize.instructions` and `server/discover.instructions` (`mcp_server_instructions()`), with no repository rule-file injection. Contract: recall before touching recorded topics (passing 2–4 bilingual/synonym terms in `queries`, pivoting via `vault_hints` on zero hits); `keystave_upsert` settled decisions/root causes; `keystave_invalidate` only with user agreement after upserting evidence; `keystave_branch_what_if` for options; pass `project_id` with `switch_project: false`.
+- **CLI ([`crates/ks/src/main.rs`](../../crates/ks/src/main.rs))**: `keystave init [path]`, `status [--vault]`, `rebuild [--vault]`, `undo [--vault]`, `mcp [--vault]` (starts gracefully even when no project is registered yet and lazily mounts a project once initialized), `lint [--json] [--vault]` (non-blocking schema/edge lint from active mode rules). Vault resolution (`try_resolve_default_workspace_vault_path`): `--vault` → `$KEYSTAVE_VAULT` → current/ancestor dir where `is_initialized_vault_dir` holds (ignoring `~/.keystave`) → active valid project in `~/.keystave/projects.json` (`register_project_in_home` / `record_default_workspace_vault_path`).

@@ -155,7 +155,27 @@ impl McpHttpServer {
             return HttpResponse::error(404, "Not Found", "unknown route");
         }
         if !request.method.eq_ignore_ascii_case("POST") {
-            return HttpResponse::error(405, "Method Not Allowed", "use POST");
+            let mut resp = HttpResponse::error(405, "Method Not Allowed", "use POST");
+            resp.extra_headers.push(("Allow".into(), "POST".into()));
+            return resp;
+        }
+        if let Some(proto_ver) = request
+            .header("mcp-protocol-version")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !keystave_core::is_supported_protocol_version(proto_ver) {
+                let err = keystave_core::JsonRpcError::unsupported_version(proto_ver);
+                return HttpResponse::json(
+                    400,
+                    "Bad Request",
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": err,
+                    }),
+                );
+            }
         }
 
         let rpc: Value = match serde_json::from_slice(&request.body) {
@@ -172,6 +192,41 @@ impl McpHttpServer {
                 )
             }
         };
+
+        if let Value::Array(items) = rpc {
+            if items.is_empty() {
+                return HttpResponse::json(
+                    400,
+                    "Bad Request",
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": { "code": -32600, "message": "Invalid Request: empty JSON-RPC batch" }
+                    }),
+                );
+            }
+            let mut replies = Vec::new();
+            for item in items {
+                if let Some(reply) = self.dispatch_single_rpc(item) {
+                    replies.push(reply);
+                }
+            }
+            if replies.is_empty() {
+                return HttpResponse::accepted_empty();
+            }
+            return HttpResponse::json(200, "OK", &Value::Array(replies));
+        }
+
+        match self.dispatch_single_rpc(rpc) {
+            Some(rpc_response) => HttpResponse::json(200, "OK", &rpc_response),
+            None => HttpResponse::accepted_empty(),
+        }
+    }
+
+    fn dispatch_single_rpc(&self, rpc: Value) -> Option<Value> {
+        if keystave_core::is_jsonrpc_notification_or_response(&rpc) {
+            return None;
+        }
         let result = self
             .bridge
             .dispatch_ipc_command(
@@ -181,7 +236,11 @@ impl McpHttpServer {
             .unwrap_or_else(|e| json!({ "error": e.to_string() }));
         (self.on_rpc)();
         let rpc_response = result.get("rpc_response").cloned().unwrap_or(result);
-        HttpResponse::json(200, "OK", &rpc_response)
+        if rpc_response.is_null() {
+            None
+        } else {
+            Some(rpc_response)
+        }
     }
 
     fn authorize(&self, request: &HttpRequest) -> Result<(), HttpResponse> {
@@ -268,6 +327,15 @@ impl HttpResponse {
     fn error(status: u16, reason: &'static str, message: &str) -> Self {
         Self::json(status, reason, &json!({ "error": message }))
     }
+
+    fn accepted_empty() -> Self {
+        Self {
+            status: 202,
+            reason: "Accepted",
+            body: Vec::new(),
+            extra_headers: Vec::new(),
+        }
+    }
 }
 
 fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>> {
@@ -275,7 +343,9 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>> {
     let mut buf = Vec::with_capacity(8192);
     let mut chunk = [0u8; 8192];
     let mut header_end: Option<usize> = None;
+    let mut headers: HashMap<String, String> = HashMap::new();
     let mut content_length: usize = 0;
+    let mut is_chunked = false;
 
     loop {
         let n = match stream.read(&mut chunk) {
@@ -297,14 +367,34 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>> {
         if header_end.is_none() {
             if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4) {
                 header_end = Some(end);
-                content_length = parse_headers(&buf[..end])
-                    .get("content-length")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0);
+                headers = parse_headers(&buf[..end]);
+                if headers
+                    .get("expect")
+                    .is_some_and(|v| v.to_ascii_lowercase().contains("100-continue"))
+                {
+                    let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+                    let _ = stream.flush();
+                }
+                is_chunked = headers
+                    .get("transfer-encoding")
+                    .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+                if !is_chunked {
+                    content_length = headers
+                        .get("content-length")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    if content_length > MAX_REQUEST_BYTES {
+                        anyhow::bail!("request exceeds {MAX_REQUEST_BYTES} bytes");
+                    }
+                }
             }
         }
         if let Some(end) = header_end {
-            if buf.len() >= end + content_length {
+            if is_chunked {
+                if decode_chunked_body(&buf[end..])?.is_some() {
+                    break;
+                }
+            } else if buf.len() >= end + content_length {
                 break;
             }
         }
@@ -323,13 +413,56 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>> {
         .next()
         .unwrap_or("/")
         .to_string();
-    let body_end = (end + content_length).min(buf.len());
+    let body = if is_chunked {
+        decode_chunked_body(&buf[end..])?
+            .ok_or_else(|| anyhow::anyhow!("incomplete chunked HTTP request body"))?
+    } else {
+        let body_end = (end + content_length).min(buf.len());
+        buf[end..body_end].to_vec()
+    };
     Ok(Some(HttpRequest {
         method,
         path,
-        headers: parse_headers(&buf[..end]),
-        body: buf[end..body_end].to_vec(),
+        headers,
+        body,
     }))
+}
+
+fn decode_chunked_body(raw: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let Some(rel_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return Ok(None);
+        };
+        let line_end = pos + rel_crlf;
+        let size_line =
+            std::str::from_utf8(&raw[pos..line_end]).context("invalid UTF-8 in HTTP chunk size")?;
+        let hex = size_line.split(';').next().unwrap_or("").trim();
+        if hex.is_empty() {
+            anyhow::bail!("empty HTTP chunk size");
+        }
+        let chunk_size = usize::from_str_radix(hex, 16).context("invalid hex HTTP chunk size")?;
+        pos = line_end + 2;
+        if chunk_size == 0 {
+            let tail = &raw[pos..];
+            if tail.starts_with(b"\r\n") || tail.windows(4).any(|w| w == b"\r\n\r\n") {
+                return Ok(Some(out));
+            }
+            return Ok(None);
+        }
+        if out.len().saturating_add(chunk_size) > MAX_REQUEST_BYTES {
+            anyhow::bail!("chunked request exceeds {MAX_REQUEST_BYTES} bytes");
+        }
+        if raw.len() < pos + chunk_size + 2 {
+            return Ok(None);
+        }
+        if &raw[pos + chunk_size..pos + chunk_size + 2] != b"\r\n" {
+            anyhow::bail!("missing CRLF terminator after HTTP chunk");
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_size]);
+        pos += chunk_size + 2;
+    }
 }
 
 fn parse_headers(head: &[u8]) -> HashMap<String, String> {
@@ -342,18 +475,27 @@ fn parse_headers(head: &[u8]) -> HashMap<String, String> {
 }
 
 fn write_http_response(stream: &mut TcpStream, response: &HttpResponse) -> Result<()> {
-    let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
-        response.status,
-        response.reason,
-        response.body.len()
-    );
+    let mut head = if response.body.is_empty() && matches!(response.status, 202 | 204) {
+        format!(
+            "HTTP/1.1 {} {}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n",
+            response.status, response.reason,
+        )
+    } else {
+        format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+            response.status,
+            response.reason,
+            response.body.len()
+        )
+    };
     for (name, value) in &response.extra_headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
-    stream.write_all(&response.body)?;
+    if !response.body.is_empty() {
+        stream.write_all(&response.body)?;
+    }
     Ok(())
 }
 
@@ -457,7 +599,12 @@ mod tests {
         assert_eq!(srv.respond(&req).status, 404);
         req.path = MCP_HTTP_PATH.into();
         req.method = "GET".into();
-        assert_eq!(srv.respond(&req).status, 405);
+        let method_not_allowed = srv.respond(&req);
+        assert_eq!(method_not_allowed.status, 405);
+        assert!(method_not_allowed
+            .extra_headers
+            .iter()
+            .any(|(k, v)| k == "Allow" && v == "POST"));
     }
 
     #[test]
@@ -739,5 +886,159 @@ mod tests {
         )
         .expect("read case");
         assert!(disk.contains("#f-109"), "expected #f-109 on disk:\n{disk}");
+    }
+
+    fn post_raw_http(port: u16, raw_request: &str) -> (u16, String, Vec<u8>) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect loopback");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(raw_request.as_bytes())
+            .expect("write raw http");
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).expect("read response");
+        let sep = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("http header separator");
+        let head = String::from_utf8_lossy(&raw[..sep]).into_owned();
+        let status: u16 = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse().ok())
+            .expect("http status");
+        (status, head, raw[sep + 4..].to_vec())
+    }
+
+    #[test]
+    fn legacy_streamable_http_handshake_202_notifications_chunked_prompts_and_confirm_fallback() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bridge = Arc::new(TauriHostBridge::open_or_init(tmp.path(), 800, 600).expect("bridge"));
+        let token = load_or_create_access_token(tmp.path()).expect("token");
+        bridge
+            .dispatch_ipc_command("set_mcp_permission", json!({ "level": "confirm_writes" }))
+            .expect("set_mcp_permission");
+
+        let (listener, port) = bind_loopback_listener(0).expect("bind ephemeral port");
+        let rpc_calls = Arc::new(AtomicUsize::new(0));
+        let rpc_calls_hook = Arc::clone(&rpc_calls);
+        let srv = McpHttpServer::new(Arc::clone(&bridge), token.clone(), port).with_rpc_hook(
+            Arc::new(move || {
+                rpc_calls_hook.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        std::thread::spawn(move || srv.serve(listener));
+
+        // 1. Legacy `initialize` handshake over POST /api/mcp
+        let (s1, r1) = post_mcp_http(
+            port,
+            &token,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "claude-code", "version": "1.0" } }
+            }),
+        );
+        assert_eq!(s1, 200);
+        assert_eq!(r1["result"]["protocolVersion"], "2025-11-25");
+        assert!(r1["result"]["capabilities"]["prompts"].is_object());
+        assert!(r1["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("keystave_recall"));
+        assert!(r1["result"].get("resultType").is_none());
+
+        // 2. `notifications/initialized` returns `202 Accepted` with empty body (never forges id: 1)
+        let notif_body = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let notif_req = format!(
+            "POST {MCP_HTTP_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nMCP-Protocol-Version: 2025-11-25\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{notif_body}",
+            notif_body.len()
+        );
+        let (s2, _h2, b2) = post_raw_http(port, &notif_req);
+        assert_eq!(s2, 202);
+        assert!(b2.is_empty(), "202 Accepted must have empty body");
+        assert_eq!(
+            rpc_calls.load(Ordering::SeqCst),
+            1,
+            "notification must not increment rpc call counter"
+        );
+
+        // 3. `Transfer-Encoding: chunked` POST for `prompts/list` with `MCP-Protocol-Version`
+        let p_list = r#"{"jsonrpc":"2.0","id":2,"method":"prompts/list","params":{}}"#;
+        let split = 20;
+        let chunked = format!(
+            "{:x}\r\n{}\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+            split,
+            &p_list[..split],
+            p_list.len() - split,
+            &p_list[split..]
+        );
+        let chunked_req = format!(
+            "POST {MCP_HTTP_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nMCP-Protocol-Version: 2025-11-25\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{chunked}"
+        );
+        let (s3, _h3, b3) = post_raw_http(port, &chunked_req);
+        assert_eq!(s3, 200);
+        let r3: Value = serde_json::from_slice(&b3).expect("chunked json");
+        assert_eq!(r3["result"]["prompts"].as_array().unwrap().len(), 6);
+
+        // 4. Unsupported `MCP-Protocol-Version` header returns 400 with -32022
+        let bad_ver_body = r#"{"jsonrpc":"2.0","id":3,"method":"ping","params":{}}"#;
+        let bad_ver_req = format!(
+            "POST {MCP_HTTP_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nMCP-Protocol-Version: 2099-01-01\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad_ver_body}",
+            bad_ver_body.len()
+        );
+        let (s4, _h4, b4) = post_raw_http(port, &bad_ver_req);
+        assert_eq!(s4, 400);
+        let r4: Value = serde_json::from_slice(&b4).expect("bad ver json");
+        assert_eq!(r4["error"]["code"], -32022);
+
+        // 5. JSON-RPC batch (mixed notification + request -> 200 array; notification-only -> 202)
+        let (s5, r5) = post_mcp_http(
+            port,
+            &token,
+            &json!([
+                { "jsonrpc": "2.0", "method": "notifications/initialized" },
+                { "jsonrpc": "2.0", "id": 5, "method": "prompts/get", "params": { "name": "onboard-sources" } }
+            ]),
+        );
+        assert_eq!(s5, 200);
+        let batch = r5.as_array().expect("batch array");
+        assert_eq!(batch.len(), 1);
+        assert!(batch[0]["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("keystave_list_sources"));
+
+        // 6. Legacy write under `confirm_writes` over stateless HTTP returns readable `isError: true`
+        //    (never `-32021` or `input_required`) and never writes to disk.
+        let (s6, r6) = post_mcp_http(
+            port,
+            &token,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "keystave_upsert",
+                    "arguments": {
+                        "case_id": "new-case",
+                        "nodes": [{ "id": "f-1", "kind": "fact", "content": "should be blocked" }]
+                    }
+                }
+            }),
+        );
+        assert_eq!(s6, 200);
+        assert!(r6.get("error").is_none());
+        assert_eq!(r6["result"]["isError"], true);
+        assert!(r6["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("confirm_writes"));
+        assert!(!tmp.path().join(".keystave/cases/new-case.md").exists());
     }
 }

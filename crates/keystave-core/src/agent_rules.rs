@@ -1,5 +1,5 @@
-//! MCP server instructions (`server/discover`) telling external agents when and how to use
-//! Keystave: recall before acting, record settled decisions, and falsify only with the user.
+//! MCP server instructions (`initialize` & `server/discover`) telling external agents when and how
+//! to use Keystave: recall before acting, record settled decisions, and falsify only with the user.
 
 const ABOUT: &str = "Keystave is a bi-temporal causal notebook kept as Markdown: cases of dated nodes joined by polarized edges (causes, supports, depends_on, links, falsifies, supersedes), plus principles reused across cases.";
 
@@ -18,8 +18,8 @@ pub fn agent_contract() -> String {
     .join("\n")
 }
 
-/// The `instructions` of `server/discover`: what Keystave is, when to call it, and how projects
-/// are addressed over MCP.
+/// The `instructions` of `initialize` and `server/discover`: what Keystave is, when to call it,
+/// and how projects are addressed over MCP.
 pub fn mcp_server_instructions() -> String {
     format!(
         "{ABOUT}\n\nWhen to use it:\n{}\n\nProjects: one workspace hosts several. keystave_overview lists available_projects and active_project_id. Name a project with project_id and pass switch_project: false so the user's active project in Keystave stays put; keystave_recall also takes project_id: 'all' (or cross_project: true) to search every project.\n\n{SAFETY}",

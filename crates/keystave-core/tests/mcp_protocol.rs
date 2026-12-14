@@ -1,10 +1,15 @@
-//! MCP protocol behaviour (2026-07-28 only): per-request `_meta`, tool annotations, and the
-//! `[mcp] permission` gate with its multi round-trip confirmation.
+//! MCP protocol behaviour (dual-era: `2026-07-28` stateless `_meta` + `2024-11-05`..=`2025-11-25`
+//! handshake), `prompts/list` + `prompts/get`, tool annotations, and the `[mcp] permission` gate.
 
 use std::fs;
-use std::io::Cursor;
+use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
+use std::sync::mpsc;
+use std::thread;
 
-use keystave_core::{fixtures, handle_rpc_value, serve_mcp_stdio, Vault};
+use keystave_core::{
+    fixtures, handle_rpc_value, serve_mcp_stdio, serve_mcp_stdio_optional, Vault, MCP_PROMPT_NAMES,
+    MCP_SUPPORTED_PROTOCOL_VERSIONS,
+};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -173,8 +178,10 @@ fn requests_are_stateless_and_versioned() {
     assert_eq!(discover["result"]["resultType"], "complete");
     assert_eq!(
         discover["result"]["supportedVersions"],
-        json!(["2026-07-28"])
+        json!(MCP_SUPPORTED_PROTOCOL_VERSIONS)
     );
+    assert!(discover["result"]["capabilities"]["tools"].is_object());
+    assert!(discover["result"]["capabilities"]["prompts"].is_object());
     assert_eq!(
         discover["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         "keystave-mcp"
@@ -192,7 +199,10 @@ fn requests_are_stateless_and_versioned() {
     other["io.modelcontextprotocol/protocolVersion"] = json!("2030-01-01");
     let refused = rpc(&mut vault, "tools/list", json!({ "_meta": other }));
     assert_eq!(refused["error"]["code"], -32022);
-    assert_eq!(refused["error"]["data"]["supported"], json!(["2026-07-28"]));
+    assert_eq!(
+        refused["error"]["data"]["supported"],
+        json!(MCP_SUPPORTED_PROTOCOL_VERSIONS)
+    );
 
     let mut no_capabilities = meta(json!({}));
     no_capabilities
@@ -207,26 +217,116 @@ fn requests_are_stateless_and_versioned() {
         )["error"]["code"],
         -32602
     );
+
+    // `server/discover` without `_meta` still enforces 2026-07-28 `_meta` requirements.
+    let bare_discover = raw(&mut vault, "server/discover", json!({}));
+    assert_eq!(bare_discover["error"]["code"], -32602);
+    assert_eq!(
+        bare_discover["error"]["data"]["supported"],
+        json!(MCP_SUPPORTED_PROTOCOL_VERSIONS)
+    );
 }
 
 #[test]
-fn handshake_clients_are_told_which_version_to_speak() {
+fn legacy_handshake_negotiates_versions_and_delivers_instructions_and_prompts() {
     let (_tmp, mut vault) = fresh_vault();
-    let initialize = raw(
+
+    for ver in ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] {
+        let init = raw(
+            &mut vault,
+            "initialize",
+            json!({
+                "protocolVersion": ver,
+                "capabilities": {},
+                "clientInfo": { "name": "legacy-client", "version": "1.0" }
+            }),
+        );
+        assert!(init.get("error").is_none(), "unexpected error: {init}");
+        assert_eq!(init["result"]["protocolVersion"], ver);
+        assert_eq!(init["result"]["serverInfo"]["name"], "keystave-mcp");
+        assert!(init["result"]["capabilities"]["tools"].is_object());
+        assert!(init["result"]["capabilities"]["prompts"].is_object());
+        assert_eq!(
+            init["result"]["instructions"].as_str().unwrap(),
+            keystave_core::agent_rules::mcp_server_instructions()
+        );
+        assert!(
+            init["result"].get("resultType").is_none(),
+            "legacy InitializeResult must not carry 2026-07-28 resultType: {init}"
+        );
+    }
+
+    // Unknown legacy protocol version falls back to latest legacy revision per MCP lifecycle spec.
+    let fallback = raw(
         &mut vault,
         "initialize",
-        json!({ "protocolVersion": "2025-11-25", "capabilities": {} }),
+        json!({ "protocolVersion": "2024-10-07", "capabilities": {} }),
     );
-    assert_eq!(initialize["error"]["code"], -32022);
-    assert_eq!(initialize["error"]["data"]["requested"], "2025-11-25");
-    assert!(initialize["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("2026-07-28"));
+    assert_eq!(fallback["result"]["protocolVersion"], "2025-11-25");
 
-    let bare = raw(&mut vault, "tools/list", json!({}));
-    assert_eq!(bare["error"]["code"], -32602);
-    assert_eq!(bare["error"]["data"]["supported"], json!(["2026-07-28"]));
+    // Full legacy stdio session: initialize -> notifications/initialized -> tools/list -> prompts/list -> prompts/get -> tools/call
+    let input = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {} } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "prompts/get", "params": { "name": "recall-before-task", "arguments": { "topic": "equity" } } }),
+        json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "keystave_recall", "arguments": { "query": "失约" } } }),
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let mut output = Vec::new();
+    serve_mcp_stdio(&mut vault, Cursor::new(input), &mut output).expect("serve legacy");
+    let lines: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 5, "notification must produce no stdout line");
+    assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert!(lines[1]["result"].get("resultType").is_none());
+    let prompts = lines[2]["result"]["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), MCP_PROMPT_NAMES.len());
+    let prompt_text = lines[3]["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt_text.contains("equity"));
+    assert!(prompt_text.contains("keystave_recall"));
+    assert!(prompt_text.contains("Active domain mode"));
+    assert_eq!(lines[4]["result"]["isError"], false);
+}
+
+#[test]
+fn prompts_work_in_modern_2026_mode_and_validate_params() {
+    let (_tmp, mut vault) = fresh_vault();
+    let listed = rpc(&mut vault, "prompts/list", json!({}));
+    assert_eq!(listed["result"]["resultType"], "complete");
+    let prompts = listed["result"]["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), MCP_PROMPT_NAMES.len());
+    for name in MCP_PROMPT_NAMES {
+        assert!(prompts.iter().any(|p| p["name"] == name), "missing {name}");
+    }
+
+    let got = rpc(
+        &mut vault,
+        "prompts/get",
+        json!({ "name": "onboard-sources", "arguments": { "dir": "interviews" } }),
+    );
+    assert_eq!(got["result"]["resultType"], "complete");
+    let body = got["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(body.contains("interviews"));
+    assert!(body.contains("keystave_list_sources"));
+    assert!(body.contains("do NOT call `keystave_upsert`"));
+
+    let unknown = rpc(&mut vault, "prompts/get", json!({ "name": "nope" }));
+    assert_eq!(unknown["error"]["code"], -32602);
+    let missing_name = rpc(&mut vault, "prompts/get", json!({}));
+    assert_eq!(missing_name["error"]["code"], -32602);
 }
 
 #[test]
@@ -422,4 +522,209 @@ fn recall_schema_exposes_queries_and_returns_vault_hints_on_zero_hit() {
         0,
         "external MCP channel must strip client-supplied external_seeds"
     );
+}
+
+struct ChannelReader {
+    rx: mpsc::Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl Read for ChannelReader {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.buf.len() {
+            match self.rx.recv() {
+                Ok(chunk) => {
+                    self.buf = chunk;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = (self.buf.len() - self.pos).min(dst.len());
+        dst[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+struct ChannelWriter {
+    tx: mpsc::Sender<Vec<u8>>,
+}
+
+impl Write for ChannelWriter {
+    fn write(&mut self, src: &[u8]) -> io::Result<usize> {
+        self.tx
+            .send(src.to_vec())
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "closed"))?;
+        Ok(src.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn confirm_writes_handles_legacy_stdio_elicitation_and_non_elicitation_fallback() {
+    let (tmp, mut vault) = fresh_vault();
+    Vault::write_mcp_permission_to_root(tmp.path(), "confirm_writes").unwrap();
+
+    // 1. Legacy client WITHOUT elicitation gets a clean `isError: true` refusal (no `-32021`).
+    let no_elicit_input = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {} } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "keystave_upsert", "arguments": upsert_args() } }),
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let mut no_elicit_out = Vec::new();
+    serve_mcp_stdio(&mut vault, Cursor::new(no_elicit_input), &mut no_elicit_out).expect("serve");
+    let replies: Vec<Value> = String::from_utf8(no_elicit_out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert!(replies[1].get("error").is_none());
+    assert_eq!(replies[1]["result"]["isError"], true);
+    assert!(text(&replies[1]).contains("confirm_writes"));
+    assert!(text(&replies[1]).contains("allow_writes"));
+    assert!(!fs::read_to_string(tmp.path().join(CASE))
+        .unwrap()
+        .contains("n-950"));
+
+    // 2. Legacy `2025-06-18` / `2025-11-25` stdio client WITH elicitation gets server-initiated
+    //    `elicitation/create` over stdio (with interleaved ping support, decline, then approve).
+    let (c2s_tx, c2s_rx) = mpsc::channel::<Vec<u8>>();
+    let (s2c_tx, s2c_rx) = mpsc::channel::<Vec<u8>>();
+    let vault_root = tmp.path().to_path_buf();
+    let server_handle = thread::spawn(move || {
+        let mut srv_vault = Vault::open(&vault_root).expect("open vault");
+        let reader = BufReader::new(ChannelReader {
+            rx: c2s_rx,
+            buf: Vec::new(),
+            pos: 0,
+        });
+        let writer = ChannelWriter { tx: s2c_tx };
+        serve_mcp_stdio(&mut srv_vault, reader, writer).expect("serve interactive");
+    });
+
+    let mut s2c_reader = BufReader::new(ChannelReader {
+        rx: s2c_rx,
+        buf: Vec::new(),
+        pos: 0,
+    });
+    let send = |msg: Value| {
+        c2s_tx
+            .send(format!("{}\n", serde_json::to_string(&msg).unwrap()).into_bytes())
+            .expect("send");
+    };
+    let mut recv = || -> Value {
+        let mut line = String::new();
+        assert!(s2c_reader.read_line(&mut line).expect("read") > 0);
+        serde_json::from_str(line.trim()).expect("json")
+    };
+
+    // Handshake with `2025-06-18` + `elicitation: {}`
+    send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "protocolVersion": "2025-06-18", "capabilities": { "elicitation": {} } }
+    }));
+    let init = recv();
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+    // Call 1: decline after an interleaved ping
+    send(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "keystave_upsert", "arguments": upsert_args() }
+    }));
+    let elicit1 = recv();
+    assert_eq!(elicit1["method"], "elicitation/create");
+    assert!(
+        elicit1["params"].get("mode").is_none(),
+        "2025-06-18 elicitation omits `mode`: {elicit1}"
+    );
+    let elicit1_id = elicit1["id"].clone();
+
+    // Interleaved ping while awaiting user confirmation
+    send(json!({ "jsonrpc": "2.0", "id": 99, "method": "ping", "params": {} }));
+    let pong = recv();
+    assert_eq!(pong["id"], 99);
+
+    send(json!({
+        "jsonrpc": "2.0",
+        "id": elicit1_id,
+        "result": { "action": "decline" }
+    }));
+    let call1 = recv();
+    assert_eq!(call1["id"], 2);
+    assert_eq!(call1["result"]["isError"], true);
+    assert!(text(&call1).contains("declined"));
+    assert!(!fs::read_to_string(tmp.path().join(CASE))
+        .unwrap()
+        .contains("n-950"));
+
+    // Call 2: approve
+    send(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": { "name": "keystave_upsert", "arguments": upsert_args() }
+    }));
+    let elicit2 = recv();
+    assert_eq!(elicit2["method"], "elicitation/create");
+    send(json!({
+        "jsonrpc": "2.0",
+        "id": elicit2["id"],
+        "result": { "action": "accept", "content": { "confirm": true } }
+    }));
+    let call2 = recv();
+    assert_eq!(call2["id"], 3);
+    assert_eq!(call2["result"]["isError"], false, "{call2}");
+    assert!(fs::read_to_string(tmp.path().join(CASE))
+        .unwrap()
+        .contains("n-950"));
+
+    drop(c2s_tx);
+    server_handle.join().expect("join server");
+}
+
+#[test]
+fn stdio_handles_jsonrpc_batches_and_no_vault_gracefully() {
+    let input = [
+        json!([
+            { "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {} } },
+            { "jsonrpc": "2.0", "method": "notifications/initialized" },
+            { "jsonrpc": "2.0", "id": 2, "method": "prompts/list", "params": {} }
+        ]),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "keystave_overview", "arguments": {} } }),
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let mut output = Vec::new();
+    serve_mcp_stdio_optional(None, Cursor::new(input), &mut output).expect("serve no-vault");
+    let lines: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    let batch = lines[0].as_array().expect("batch response array");
+    assert_eq!(batch.len(), 2, "notification omitted from batch reply");
+    assert_eq!(batch[0]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(
+        batch[1]["result"]["prompts"].as_array().unwrap().len(),
+        MCP_PROMPT_NAMES.len()
+    );
+    assert_eq!(lines[1]["result"]["isError"], true);
+    assert!(text(&lines[1]).contains("No project directory"));
 }

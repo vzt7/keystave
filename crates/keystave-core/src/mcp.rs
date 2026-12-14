@@ -1,9 +1,13 @@
-//! Keystave's MCP server: one dispatcher for `ks mcp` (stdio), the desktop host's `--mcp`
+//! Keystave's MCP server: one dispatcher for `keystave mcp` (stdio), the desktop host's `--mcp`
 //! (stdio) and `POST /api/mcp` (HTTP, through `dispatch_builtin_mcp_rpc`).
 //!
-//! It speaks MCP 2026-07-28 only: every request is stateless and carries its protocol version and
-//! client capabilities in `_meta`; there is no `initialize` handshake (a client that sends one is
-//! told which version to use). Writes pass the `[mcp] permission` gate (`mcp_confirm.rs`).
+//! It speaks dual-era MCP:
+//! - **MCP `2026-07-28` (stateless core)**: per-request `_meta` (`protocolVersion` +
+//!   `clientCapabilities`), `server/discover`, `resultType` / `_meta.serverInfo`, and signed
+//!   multi round-trip `confirm_writes` (`inputRequests` / `requestState`).
+//! - **MCP `2024-11-05` ..= `2025-11-25` (handshake era)**: `initialize` version negotiation with
+//!   `instructions`, silent `notifications/initialized`, standard tools + prompts, synchronous
+//!   `stdio` `elicitation/create` when declared, and safe `isError: true` refusal otherwise.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::mcp_confirm::{
-    confirm_elicitation, elicitation_approved, is_write_tool, sign_request_state,
+    client_supports_elicitation, confirm_elicitation, confirm_elicitation_for_version,
+    elicitation_approved, is_write_tool, legacy_confirm_refusal, sign_request_state,
     verify_request_state, McpPermission, CONFIRM_INPUT_KEY,
 };
 use crate::{
@@ -24,6 +29,17 @@ use crate::{
 };
 
 pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
+pub const MCP_DEFAULT_LEGACY_VERSION: &str = "2025-11-25";
+pub const MCP_SUPPORTED_LEGACY_VERSIONS: [&str; 4] =
+    ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+pub const MCP_SUPPORTED_PROTOCOL_VERSIONS: [&str; 5] = [
+    MCP_PROTOCOL_VERSION,
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
+
 const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
@@ -32,6 +48,59 @@ const MISSING_CLIENT_CAPABILITY: i64 = -32021;
 
 const READ_ONLY_REFUSAL: &str = "Refused: Keystave's MCP permission is read_only, so external agents cannot change the vault. Describe the change so the user can make it, or ask them to allow writes in Keystave › Settings › MCP.";
 const DECLINED: &str = "The user declined this change in Keystave's confirmation. Do not retry it; ask what they would like instead.";
+const NO_ACTIVE_PROJECT_ERROR: &str = "Error: No project directory is open in Keystave yet. Open or initialize a local project folder in the Keystave desktop app (or run `keystave init <dir>`) first.";
+
+/// Returns whether `version` is supported by Keystave's dual-era MCP server.
+pub fn is_supported_protocol_version(version: &str) -> bool {
+    MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(&version)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpProtocolEra {
+    /// MCP `2026-07-28` stateless request/response core.
+    Modern2026,
+    /// MCP `2024-11-05` ..= `2025-11-25` handshake-era protocol.
+    LegacyHandshake,
+}
+
+/// Per-connection session state (used by `stdio` transports and tests).
+#[derive(Debug, Clone)]
+pub struct McpSessionState {
+    pub era: McpProtocolEra,
+    pub protocol_version: String,
+    pub client_capabilities: Value,
+    pub initialized: bool,
+}
+
+impl Default for McpSessionState {
+    fn default() -> Self {
+        Self {
+            era: McpProtocolEra::LegacyHandshake,
+            protocol_version: MCP_DEFAULT_LEGACY_VERSION.to_string(),
+            client_capabilities: json!({}),
+            initialized: false,
+        }
+    }
+}
+
+/// Result of dispatching a single JSON-RPC 2.0 message.
+#[derive(Debug, Clone)]
+pub enum McpRpcOutcome {
+    Response(JsonRpcResponse),
+    /// Notification or client response: silent on stdio; HTTP `202 Accepted` on Streamable HTTP.
+    NoResponse,
+}
+
+/// Decision returned by a transport-level synchronous elicitation callback (used on legacy stdio).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyElicitationDecision {
+    Approved,
+    Declined,
+    Unsupported,
+}
+
+pub type LegacyElicitationHandler<'a> =
+    dyn FnMut(&str, &Value, &str) -> LegacyElicitationDecision + 'a;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct JsonRpcRequest {
@@ -70,13 +139,17 @@ impl JsonRpcError {
         }
     }
 
-    fn unsupported_version(requested: &str) -> Self {
+    pub fn unsupported_version(requested: &str) -> Self {
         Self {
             code: UNSUPPORTED_PROTOCOL_VERSION,
             message: format!(
-                "Unsupported protocol version: Keystave's MCP server speaks {MCP_PROTOCOL_VERSION} only (per-request _meta, no initialize handshake)"
+                "Unsupported protocol version `{requested}`: Keystave's MCP server supports {}",
+                MCP_SUPPORTED_PROTOCOL_VERSIONS.join(", ")
             ),
-            data: Some(json!({ "supported": [MCP_PROTOCOL_VERSION], "requested": requested })),
+            data: Some(json!({
+                "supported": MCP_SUPPORTED_PROTOCOL_VERSIONS,
+                "requested": requested
+            })),
         }
     }
 }
@@ -85,6 +158,19 @@ impl JsonRpcError {
 pub struct McpCallOptions<'a> {
     pub channel: &'a str,
     pub permission: McpPermission,
+}
+
+/// Returns `true` when `payload` is a JSON-RPC 2.0 notification (has `method` string, omits `id`)
+/// or a client-to-server JSON-RPC response (omits `method`, carries `result` or `error`).
+pub fn is_jsonrpc_notification_or_response(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return false;
+    };
+    let has_method = obj.get("method").and_then(Value::as_str).is_some();
+    if has_method {
+        return !obj.contains_key("id");
+    }
+    obj.contains_key("result") || obj.contains_key("error")
 }
 
 /// `[mcp] permission` for an external MCP call: checks any explicit project-level override in
@@ -103,7 +189,8 @@ pub fn mcp_permission_of(vault: &Vault) -> McpPermission {
         .unwrap_or(McpPermission::AllowWrites)
 }
 
-/// Runs the Keystave Headless MCP Server over `stdio` (JSON-RPC 2.0 line-delimited).
+/// Runs the Keystave Headless MCP Server over `stdio` (JSON-RPC 2.0 line-delimited) against an
+/// explicit vault path.
 pub fn run_mcp_stdio(vault_root: &Path) -> Result<()> {
     let mut vault = if is_initialized_vault_dir(vault_root) {
         Vault::open(vault_root)?
@@ -116,16 +203,73 @@ pub fn run_mcp_stdio(vault_root: &Path) -> Result<()> {
     serve_mcp_stdio(&mut vault, stdin.lock(), stdout.lock())
 }
 
-/// The stdio loop over any line streams (tests drive it with buffers). Each request is handled
-/// on its own; the `[mcp] permission` is re-read for each one, so a change in Settings applies
-/// to a running `ks mcp` at once.
+/// Runs the Keystave Headless MCP Server over `stdio`, starting gracefully even when no project
+/// directory has been registered yet and lazily mounting a project if one appears later.
+pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
+    let mut vault = match try_resolve_default_workspace_vault_path(explicit_vault) {
+        Some(root) => {
+            let mut v = if is_initialized_vault_dir(&root) {
+                Vault::open(&root)?
+            } else {
+                Vault::init(&root)?
+            };
+            v.sync_all()?;
+            Some(v)
+        }
+        None => None,
+    };
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    serve_mcp_stdio_with_vault_resolver(
+        &mut vault,
+        || {
+            let root = try_resolve_default_workspace_vault_path(explicit_vault)?;
+            if !is_initialized_vault_dir(&root) {
+                return None;
+            }
+            let mut v = Vault::open(&root).ok()?;
+            let _ = v.sync_all();
+            Some(v)
+        },
+        stdin.lock(),
+        stdout.lock(),
+    )
+}
+
+/// The stdio loop over any line streams (tests drive it with buffers). Supports both stateless
+/// `2026-07-28` and legacy `initialize` sessions; re-reads `[mcp] permission` for each request so
+/// changes in Settings apply immediately.
 pub fn serve_mcp_stdio<R: BufRead, W: Write>(
     vault: &mut Vault,
     reader: R,
+    writer: W,
+) -> Result<()> {
+    serve_mcp_stdio_inner(Some(vault), reader, writer)
+}
+
+/// Variant of [`serve_mcp_stdio`] that also runs when no vault is open (`None`).
+pub fn serve_mcp_stdio_optional<R: BufRead, W: Write>(
+    vault: Option<&mut Vault>,
+    reader: R,
+    writer: W,
+) -> Result<()> {
+    serve_mcp_stdio_inner(vault, reader, writer)
+}
+
+fn serve_mcp_stdio_inner<R: BufRead, W: Write>(
+    mut vault: Option<&mut Vault>,
+    mut reader: R,
     mut writer: W,
 ) -> Result<()> {
-    for line in reader.lines() {
-        let line = line?;
+    let mut session = McpSessionState::default();
+    let mut next_server_req_id: u64 = 1;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 {
+            break;
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -133,28 +277,241 @@ pub fn serve_mcp_stdio<R: BufRead, W: Write>(
         let message: Value = match serde_json::from_str(trimmed) {
             Ok(value) => value,
             Err(e) => {
-                write_line(
+                write_json_line(
                     &mut writer,
-                    &error_response(
+                    &serde_json::to_value(error_response(
                         Value::Null,
                         JsonRpcError::new(-32700, format!("Parse error: {e}")),
-                    ),
+                    ))?,
                 )?;
                 continue;
             }
         };
-        // Responses and notifications (no `method`, or no `id`) need no answer.
-        let (Some(_), Some(id)) = (message.get("method"), message.get("id").cloned()) else {
-            continue;
-        };
-        let response = handle_rpc_value(vault, &message, "mcp");
-        write_line(&mut writer, &JsonRpcResponse { id, ..response })?;
+        serve_stdio_parsed_message(
+            vault.as_deref_mut(),
+            &message,
+            &mut session,
+            &mut next_server_req_id,
+            &mut reader,
+            &mut writer,
+        )?;
     }
     Ok(())
 }
 
-fn write_line<W: Write>(writer: &mut W, response: &JsonRpcResponse) -> Result<()> {
-    writeln!(writer, "{}", serde_json::to_string(response)?)?;
+fn serve_mcp_stdio_with_vault_resolver<R: BufRead, W: Write, F>(
+    vault: &mut Option<Vault>,
+    mut try_resolve: F,
+    mut reader: R,
+    mut writer: W,
+) -> Result<()>
+where
+    F: FnMut() -> Option<Vault>,
+{
+    let mut session = McpSessionState::default();
+    let mut next_server_req_id: u64 = 1;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let message: Value = match serde_json::from_str(trimmed) {
+            Ok(value) => value,
+            Err(e) => {
+                write_json_line(
+                    &mut writer,
+                    &serde_json::to_value(error_response(
+                        Value::Null,
+                        JsonRpcError::new(-32700, format!("Parse error: {e}")),
+                    ))?,
+                )?;
+                continue;
+            }
+        };
+        if vault.is_none() && message_may_need_vault(&message) {
+            *vault = try_resolve();
+        }
+        serve_stdio_parsed_message(
+            vault.as_mut(),
+            &message,
+            &mut session,
+            &mut next_server_req_id,
+            &mut reader,
+            &mut writer,
+        )?;
+    }
+    Ok(())
+}
+
+fn message_may_need_vault(message: &Value) -> bool {
+    if let Some(arr) = message.as_array() {
+        return arr.iter().any(message_may_need_vault);
+    }
+    matches!(
+        message.get("method").and_then(Value::as_str),
+        Some("tools/call" | "prompts/get")
+    )
+}
+
+fn serve_stdio_parsed_message<R: BufRead, W: Write>(
+    mut vault: Option<&mut Vault>,
+    message: &Value,
+    session: &mut McpSessionState,
+    next_server_req_id: &mut u64,
+    reader: &mut R,
+    writer: &mut W,
+) -> Result<()> {
+    if let Some(batch) = message.as_array() {
+        if batch.is_empty() {
+            write_json_line(
+                writer,
+                &serde_json::to_value(error_response(
+                    Value::Null,
+                    JsonRpcError::new(-32600, "Invalid Request: empty JSON-RPC batch"),
+                ))?,
+            )?;
+            return Ok(());
+        }
+        let mut replies = Vec::new();
+        for item in batch {
+            if let McpRpcOutcome::Response(resp) = dispatch_stdio_single(
+                vault.as_deref_mut(),
+                item,
+                session,
+                next_server_req_id,
+                reader,
+                writer,
+            ) {
+                replies.push(serde_json::to_value(resp)?);
+            }
+        }
+        if !replies.is_empty() {
+            write_json_line(writer, &Value::Array(replies))?;
+        }
+        return Ok(());
+    }
+    if let McpRpcOutcome::Response(resp) =
+        dispatch_stdio_single(vault, message, session, next_server_req_id, reader, writer)
+    {
+        write_json_line(writer, &serde_json::to_value(resp)?)?;
+    }
+    Ok(())
+}
+
+fn dispatch_stdio_single<R: BufRead, W: Write>(
+    vault: Option<&mut Vault>,
+    message: &Value,
+    session: &mut McpSessionState,
+    next_server_req_id: &mut u64,
+    reader: &mut R,
+    writer: &mut W,
+) -> McpRpcOutcome {
+    let permission = vault
+        .as_deref()
+        .map(mcp_permission_of)
+        .unwrap_or(McpPermission::AllowWrites);
+    let opts = McpCallOptions {
+        channel: "mcp",
+        permission,
+    };
+    let in_flight_id = message.get("id").cloned();
+    let mut elicit = |tool: &str, args: &Value, protocol_version: &str| {
+        ask_stdio_elicitation(
+            reader,
+            writer,
+            next_server_req_id,
+            in_flight_id.as_ref(),
+            tool,
+            args,
+            protocol_version,
+        )
+    };
+    handle_rpc_message_with_elicit(vault, message, &opts, Some(session), Some(&mut elicit))
+}
+
+fn ask_stdio_elicitation<R: BufRead, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    next_server_req_id: &mut u64,
+    in_flight_id: Option<&Value>,
+    tool: &str,
+    args: &Value,
+    protocol_version: &str,
+) -> LegacyElicitationDecision {
+    let req_id = format!("ks-elicit-{}", *next_server_req_id);
+    *next_server_req_id += 1;
+    let elicit_req = json!({
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "method": "elicitation/create",
+        "params": confirm_elicitation_for_version(tool, args, protocol_version),
+    });
+    if write_json_line(writer, &elicit_req).is_err() {
+        return LegacyElicitationDecision::Declined;
+    }
+
+    let expected_id = Value::String(req_id);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let Ok(read) = reader.read_line(&mut line) else {
+            return LegacyElicitationDecision::Declined;
+        };
+        if read == 0 {
+            return LegacyElicitationDecision::Declined;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        // Match the client's reply to our `elicitation/create` request.
+        if msg.get("method").is_none() && msg.get("id") == Some(&expected_id) {
+            if let Some(err) = msg.get("error") {
+                if err.get("code").and_then(Value::as_i64) == Some(-32601) {
+                    return LegacyElicitationDecision::Unsupported;
+                }
+                return LegacyElicitationDecision::Declined;
+            }
+            if let Some(result) = msg.get("result") {
+                return if elicitation_approved(result) {
+                    LegacyElicitationDecision::Approved
+                } else {
+                    LegacyElicitationDecision::Declined
+                };
+            }
+            return LegacyElicitationDecision::Declined;
+        }
+        // Cancellation of the pending `tools/call` aborts confirmation immediately.
+        if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
+            let cancelled_id = msg.get("params").and_then(|p| p.get("requestId"));
+            if in_flight_id.is_some() && cancelled_id == in_flight_id {
+                return LegacyElicitationDecision::Declined;
+            }
+            continue;
+        }
+        // Answer interleaved `ping` probes so keepalive checks do not time out during approval.
+        if msg.get("method").and_then(Value::as_str) == Some("ping") {
+            if let Some(ping_id) = msg.get("id").cloned() {
+                let _ = write_json_line(
+                    writer,
+                    &json!({ "jsonrpc": "2.0", "id": ping_id, "result": {} }),
+                );
+            }
+        }
+    }
+}
+
+fn write_json_line<W: Write>(writer: &mut W, value: &Value) -> Result<()> {
+    writeln!(writer, "{}", serde_json::to_string(value)?)?;
     writer.flush()?;
     Ok(())
 }
@@ -186,7 +543,8 @@ pub fn handle_rpc_request_with_channel(
     handle_rpc_request_with_options(vault, id, method, params, &opts)
 }
 
-/// Handles one 2026-07-28 request: checks its `_meta`, then serves it.
+/// Handles one MCP JSON-RPC request (either `2026-07-28` with `_meta`, `initialize`, or a
+/// legacy-era method call).
 pub fn handle_rpc_request_with_options(
     vault: &mut Vault,
     id: Value,
@@ -194,11 +552,26 @@ pub fn handle_rpc_request_with_options(
     params: &Value,
     opts: &McpCallOptions<'_>,
 ) -> JsonRpcResponse {
-    match serve(vault, method, params, opts) {
-        Ok(result) => JsonRpcResponse {
+    handle_rpc_request_internal(Some(vault), id, method, params, opts, None, None)
+}
+
+fn handle_rpc_request_internal(
+    vault: Option<&mut Vault>,
+    id: Value,
+    method: &str,
+    params: &Value,
+    opts: &McpCallOptions<'_>,
+    session: Option<&mut McpSessionState>,
+    elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
+) -> JsonRpcResponse {
+    match serve(vault, method, params, opts, session, elicit_handler) {
+        Ok((era, result)) => JsonRpcResponse {
             jsonrpc: "2.0",
             id,
-            result: Some(complete(result)),
+            result: Some(match era {
+                McpProtocolEra::Modern2026 => complete(result),
+                McpProtocolEra::LegacyHandshake => result,
+            }),
             error: None,
         },
         Err(error) => error_response(id, error),
@@ -218,53 +591,149 @@ fn server_info() -> Value {
     json!({ "name": "keystave-mcp", "version": env!("CARGO_PKG_VERSION") })
 }
 
+fn server_capabilities() -> Value {
+    json!({ "tools": {}, "prompts": {} })
+}
+
+fn negotiate_legacy_version(requested: &str) -> &'static str {
+    MCP_SUPPORTED_LEGACY_VERSIONS
+        .into_iter()
+        .find(|v| *v == requested)
+        .unwrap_or(MCP_DEFAULT_LEGACY_VERSION)
+}
+
 fn serve(
-    vault: &mut Vault,
+    vault: Option<&mut Vault>,
     method: &str,
     params: &Value,
     opts: &McpCallOptions<'_>,
-) -> Result<Value, JsonRpcError> {
-    let meta = params.get("_meta");
+    mut session: Option<&mut McpSessionState>,
+    elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
+) -> Result<(McpProtocolEra, Value), JsonRpcError> {
     if method == "initialize" {
         let requested = params
             .get("protocolVersion")
             .and_then(Value::as_str)
             .unwrap_or("");
-        return Err(JsonRpcError::unsupported_version(requested));
-    }
-    let Some(version) = meta
-        .and_then(|m| m.get(META_PROTOCOL_VERSION))
-        .and_then(Value::as_str)
-    else {
-        return Err(JsonRpcError {
-            code: -32602,
-            message: format!(
-                "Invalid params: _meta is missing {META_PROTOCOL_VERSION} (this server speaks MCP {MCP_PROTOCOL_VERSION})"
-            ),
-            data: Some(json!({ "supported": [MCP_PROTOCOL_VERSION] })),
-        });
-    };
-    if version != MCP_PROTOCOL_VERSION {
-        return Err(JsonRpcError::unsupported_version(version));
-    }
-    let Some(capabilities) = meta
-        .and_then(|m| m.get(META_CLIENT_CAPABILITIES))
-        .filter(|c| c.is_object())
-    else {
-        return Err(JsonRpcError::new(
-            -32602,
-            format!("Invalid params: _meta is missing {META_CLIENT_CAPABILITIES}"),
+        let negotiated = negotiate_legacy_version(requested);
+        let client_caps = params
+            .get("capabilities")
+            .filter(|c| c.is_object())
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if let Some(sess) = session.as_deref_mut() {
+            sess.era = McpProtocolEra::LegacyHandshake;
+            sess.protocol_version = negotiated.to_string();
+            sess.client_capabilities = client_caps;
+        }
+        return Ok((
+            McpProtocolEra::LegacyHandshake,
+            json!({
+                "protocolVersion": negotiated,
+                "capabilities": server_capabilities(),
+                "serverInfo": server_info(),
+                "instructions": crate::agent_rules::mcp_server_instructions(),
+            }),
         ));
+    }
+
+    let meta = params.get("_meta").and_then(Value::as_object);
+    let has_modern_meta = meta.is_some_and(|m| {
+        m.contains_key(META_PROTOCOL_VERSION) || m.contains_key(META_CLIENT_CAPABILITIES)
+    });
+
+    if has_modern_meta || method == "server/discover" {
+        let Some(version) = meta
+            .and_then(|m| m.get(META_PROTOCOL_VERSION))
+            .and_then(Value::as_str)
+        else {
+            return Err(JsonRpcError {
+                code: -32602,
+                message: format!(
+                    "Invalid params: _meta is missing {META_PROTOCOL_VERSION} (this server supports {})",
+                    MCP_SUPPORTED_PROTOCOL_VERSIONS.join(", ")
+                ),
+                data: Some(json!({ "supported": MCP_SUPPORTED_PROTOCOL_VERSIONS })),
+            });
+        };
+        if version != MCP_PROTOCOL_VERSION {
+            return Err(JsonRpcError::unsupported_version(version));
+        }
+        let Some(capabilities) = meta
+            .and_then(|m| m.get(META_CLIENT_CAPABILITIES))
+            .filter(|c| c.is_object())
+        else {
+            return Err(JsonRpcError::new(
+                -32602,
+                format!("Invalid params: _meta is missing {META_CLIENT_CAPABILITIES}"),
+            ));
+        };
+        if let Some(sess) = session.as_deref_mut() {
+            sess.era = McpProtocolEra::Modern2026;
+            sess.protocol_version = MCP_PROTOCOL_VERSION.to_string();
+            sess.client_capabilities = capabilities.clone();
+        }
+        let result = dispatch_method(
+            vault,
+            method,
+            params,
+            opts,
+            McpProtocolEra::Modern2026,
+            MCP_PROTOCOL_VERSION,
+            capabilities,
+            None,
+        )?;
+        return Ok((McpProtocolEra::Modern2026, result));
+    }
+
+    let fallback_caps = json!({});
+    let (protocol_version, capabilities) = match session.as_deref() {
+        Some(sess) => (sess.protocol_version.as_str(), &sess.client_capabilities),
+        None => (MCP_DEFAULT_LEGACY_VERSION, &fallback_caps),
     };
+    let result = dispatch_method(
+        vault,
+        method,
+        params,
+        opts,
+        McpProtocolEra::LegacyHandshake,
+        protocol_version,
+        capabilities,
+        elicit_handler,
+    )?;
+    Ok((McpProtocolEra::LegacyHandshake, result))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_method(
+    vault: Option<&mut Vault>,
+    method: &str,
+    params: &Value,
+    opts: &McpCallOptions<'_>,
+    era: McpProtocolEra,
+    protocol_version: &str,
+    capabilities: &Value,
+    elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
+) -> Result<Value, JsonRpcError> {
     Ok(match method {
         "server/discover" => json!({
-            "supportedVersions": [MCP_PROTOCOL_VERSION],
-            "capabilities": { "tools": {} },
+            "supportedVersions": MCP_SUPPORTED_PROTOCOL_VERSIONS,
+            "capabilities": server_capabilities(),
             "instructions": crate::agent_rules::mcp_server_instructions()
         }),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": mcp_tool_definitions() }),
-        "tools/call" => call_tool(vault, params, opts, capabilities)?,
+        "tools/call" => call_tool(
+            vault,
+            params,
+            opts,
+            era,
+            protocol_version,
+            capabilities,
+            elicit_handler,
+        )?,
+        "prompts/list" => json!({ "prompts": crate::mcp_prompts::mcp_prompt_definitions() }),
+        "prompts/get" => get_prompt(vault, params)?,
         _ => {
             return Err(JsonRpcError::new(
                 -32601,
@@ -274,7 +743,34 @@ fn serve(
     })
 }
 
-/// Stamps a result: `resultType` (unless it is already `input_required`) and serverInfo.
+fn get_prompt(vault: Option<&mut Vault>, params: &Value) -> Result<Value, JsonRpcError> {
+    let Some(name) = params
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(JsonRpcError::new(
+            -32602,
+            "Invalid params: prompts/get requires a non-empty `name` string",
+        ));
+    };
+    let arguments = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !arguments.is_object() {
+        return Err(JsonRpcError::new(
+            -32602,
+            "Invalid params: prompts/get `arguments` must be an object",
+        ));
+    }
+    crate::mcp_prompts::render_mcp_prompt(vault, name, &arguments)
+        .map_err(|msg| JsonRpcError::new(-32602, format!("Invalid params: {msg}")))
+}
+
+/// Stamps a `2026-07-28` result: `resultType` (unless it is already `input_required`) and
+/// `_meta["io.modelcontextprotocol/serverInfo"]`.
 fn complete(mut result: Value) -> Value {
     if let Some(obj) = result.as_object_mut() {
         obj.entry("resultType").or_insert_with(|| json!("complete"));
@@ -300,11 +796,17 @@ fn tool_error(text: impl Into<String>) -> Value {
 
 /// `tools/call` behind the permission gate.
 fn call_tool(
-    vault: &mut Vault,
+    vault: Option<&mut Vault>,
     params: &Value,
     opts: &McpCallOptions<'_>,
+    era: McpProtocolEra,
+    protocol_version: &str,
     capabilities: &Value,
+    elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
 ) -> Result<Value, JsonRpcError> {
+    let Some(vault) = vault else {
+        return Ok(tool_error(NO_ACTIVE_PROJECT_ERROR));
+    };
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -318,7 +820,15 @@ fn call_tool(
             McpPermission::AllowWrites => {}
             McpPermission::ReadOnly => return Ok(tool_error(READ_ONLY_REFUSAL)),
             McpPermission::ConfirmWrites => {
-                if let Some(instead) = confirm_write(params, name, &args, capabilities)? {
+                if let Some(instead) = confirm_write(
+                    params,
+                    name,
+                    &args,
+                    era,
+                    protocol_version,
+                    capabilities,
+                    elicit_handler,
+                )? {
                     return Ok(instead);
                 }
             }
@@ -332,49 +842,69 @@ fn call_tool(
     )
 }
 
-/// Asks the user through a multi round-trip request. `Ok(None)`: the user approved, run the
-/// call. `Ok(Some(result))`: answer with this instead (the `InputRequiredResult` that asks, or
-/// the refusal after a decline).
+/// Asks the user before an external write.
+/// `Ok(None)`: approved, execute the tool call.
+/// `Ok(Some(result))`: return this instead (2026-07-28 `InputRequiredResult`, decline, or legacy
+/// safe refusal).
 fn confirm_write(
     params: &Value,
     name: &str,
     args: &Value,
+    era: McpProtocolEra,
+    protocol_version: &str,
     capabilities: &Value,
+    elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
 ) -> Result<Option<Value>, JsonRpcError> {
-    let can_ask = capabilities
-        .get("elicitation")
-        .and_then(Value::as_object)
-        .is_some_and(|e| e.is_empty() || e.contains_key("form"));
-    if !can_ask {
-        return Err(JsonRpcError {
-            code: MISSING_CLIENT_CAPABILITY,
-            message:
-                "Missing required client capability: Keystave asks the user before external writes"
-                    .to_string(),
-            data: Some(json!({ "requiredCapabilities": { "elicitation": { "form": {} } } })),
-        });
-    }
-    let answer = params
-        .get("inputResponses")
-        .and_then(|r| r.get(CONFIRM_INPUT_KEY));
-    let state = params.get("requestState").and_then(Value::as_str);
-    match (answer, state) {
-        (Some(answer), Some(state)) => {
-            if !verify_request_state(state, name, args) {
-                return Err(JsonRpcError::new(
-                    -32602,
-                    "Invalid params: requestState is invalid or expired; call the tool again",
-                ));
+    match era {
+        McpProtocolEra::Modern2026 => {
+            if !client_supports_elicitation(capabilities) {
+                return Err(JsonRpcError {
+                    code: MISSING_CLIENT_CAPABILITY,
+                    message:
+                        "Missing required client capability: Keystave asks the user before external writes"
+                            .to_string(),
+                    data: Some(json!({ "requiredCapabilities": { "elicitation": { "form": {} } } })),
+                });
             }
-            Ok((!elicitation_approved(answer)).then(|| tool_error(DECLINED)))
+            let answer = params
+                .get("inputResponses")
+                .and_then(|r| r.get(CONFIRM_INPUT_KEY));
+            let state = params.get("requestState").and_then(Value::as_str);
+            match (answer, state) {
+                (Some(answer), Some(state)) => {
+                    if !verify_request_state(state, name, args) {
+                        return Err(JsonRpcError::new(
+                            -32602,
+                            "Invalid params: requestState is invalid or expired; call the tool again",
+                        ));
+                    }
+                    Ok((!elicitation_approved(answer)).then(|| tool_error(DECLINED)))
+                }
+                _ => Ok(Some(json!({
+                    "resultType": "input_required",
+                    "inputRequests": {
+                        CONFIRM_INPUT_KEY: { "method": "elicitation/create", "params": confirm_elicitation(name, args) }
+                    },
+                    "requestState": sign_request_state(name, args)
+                }))),
+            }
         }
-        _ => Ok(Some(json!({
-            "resultType": "input_required",
-            "inputRequests": {
-                CONFIRM_INPUT_KEY: { "method": "elicitation/create", "params": confirm_elicitation(name, args) }
-            },
-            "requestState": sign_request_state(name, args)
-        }))),
+        McpProtocolEra::LegacyHandshake => {
+            let can_elicit = matches!(protocol_version, "2025-11-25" | "2025-06-18")
+                && client_supports_elicitation(capabilities);
+            if can_elicit {
+                if let Some(handler) = elicit_handler {
+                    return Ok(match handler(name, args, protocol_version) {
+                        LegacyElicitationDecision::Approved => None,
+                        LegacyElicitationDecision::Declined => Some(tool_error(DECLINED)),
+                        LegacyElicitationDecision::Unsupported => {
+                            Some(tool_error(legacy_confirm_refusal(name, args)))
+                        }
+                    });
+                }
+            }
+            Ok(Some(tool_error(legacy_confirm_refusal(name, args))))
+        }
     }
 }
 
@@ -394,18 +924,64 @@ pub fn handle_rpc_value_with_options(
     payload: &Value,
     opts: &McpCallOptions<'_>,
 ) -> JsonRpcResponse {
-    let id = payload.get("id").cloned().unwrap_or_else(|| json!(1));
+    match handle_rpc_message_in_session(Some(vault), payload, opts, None) {
+        McpRpcOutcome::Response(resp) => resp,
+        McpRpcOutcome::NoResponse => JsonRpcResponse {
+            jsonrpc: "2.0",
+            id: Value::Null,
+            result: Some(json!({})),
+            error: None,
+        },
+    }
+}
+
+/// Unified dual-era message dispatcher supporting optional `Vault` (so desktop host and CLI share
+/// one exact implementation even before any project is opened) and distinguishing notifications
+/// ([`McpRpcOutcome::NoResponse`]) from requests ([`McpRpcOutcome::Response`]).
+pub fn handle_rpc_message_in_session(
+    vault: Option<&mut Vault>,
+    payload: &Value,
+    opts: &McpCallOptions<'_>,
+    session: Option<&mut McpSessionState>,
+) -> McpRpcOutcome {
+    handle_rpc_message_with_elicit(vault, payload, opts, session, None)
+}
+
+fn handle_rpc_message_with_elicit(
+    vault: Option<&mut Vault>,
+    payload: &Value,
+    opts: &McpCallOptions<'_>,
+    mut session: Option<&mut McpSessionState>,
+    elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
+) -> McpRpcOutcome {
+    if is_jsonrpc_notification_or_response(payload) {
+        if payload.get("method").and_then(Value::as_str) == Some("notifications/initialized") {
+            if let Some(sess) = session.as_deref_mut() {
+                sess.initialized = true;
+            }
+        }
+        return McpRpcOutcome::NoResponse;
+    }
+    let id = payload.get("id").cloned().unwrap_or(Value::Null);
     let Some(method) = payload.get("method").and_then(|v| v.as_str()) else {
-        return error_response(
+        return McpRpcOutcome::Response(error_response(
             id,
             JsonRpcError::new(-32600, "Invalid Request: missing `method` field"),
-        );
+        ));
     };
     let params = payload
         .get("params")
         .cloned()
         .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-    handle_rpc_request_with_options(vault, id, method, &params, opts)
+    McpRpcOutcome::Response(handle_rpc_request_internal(
+        vault,
+        id,
+        method,
+        &params,
+        opts,
+        session,
+        elicit_handler,
+    ))
 }
 
 pub fn sanitize_project_slug(raw: &str, fallback: &str) -> String {

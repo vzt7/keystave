@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use keystave_core::{
     dispatch_tool_call, dispatch_tool_call_with_semantic_home, inspect_semantic_status,
-    load_semantic_config, search_semantic_seeds, search_semantic_seeds_detailed,
-    sync_project_vectors, test_semantic_connection, vectors_db_path, BranchWhatIfRequest,
-    CaseMetaPatch, RecallRequest, SemanticConfigOverride, SemanticProviderKind,
-    SemanticSeedProvider, UpsertCaseRequest, UpsertNodeInput, Vault, MAIN_BRANCH,
-    SEMANTIC_RECALL_PLUGIN_ID,
+    is_untrusted_project_ks_home, load_semantic_config, parse_http_url_origin,
+    search_semantic_seeds, search_semantic_seeds_detailed, sync_project_vectors,
+    test_semantic_connection, vectors_db_path, BranchWhatIfRequest, CaseMetaPatch, RecallRequest,
+    SemanticConfigOverride, SemanticProviderKind, SemanticSeedProvider, UpsertCaseRequest,
+    UpsertNodeInput, Vault, MAIN_BRANCH, SEMANTIC_RECALL_PLUGIN_ID,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -1468,11 +1468,34 @@ fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
             "autoIndex": true
         }),
     );
-    // Layer 2 guard: `load_semantic_config` refuses when `ks_home == project_root/.keystave`
+    // Layer 2 guard: `load_semantic_config` refuses when `ks_home` is inside a project vault
+    // (both with `Some(&untrusted_proj)` AND with `None`, via project-vault marker detection!)
     assert!(
         !load_semantic_config(&untrusted_proj.join(".keystave"), Some(&untrusted_proj)).enabled,
         "project `.keystave/plugins.json` must never be treated as trusted global semantic config"
     );
+    assert!(
+        !load_semantic_config(&untrusted_proj.join(".keystave"), None).enabled,
+        "project `.keystave/` carrying project markers must be rejected even when project_root=None"
+    );
+    assert!(
+        is_untrusted_project_ks_home(
+            &untrusted_proj.join("nested").join("ks"),
+            Some(&untrusted_proj)
+        ),
+        "nested non-existent ks_home inside project_root must be rejected"
+    );
+    let legitimate_global = tmp.path().join("legit-global-home");
+    fs::create_dir_all(legitimate_global.join("modes")).unwrap();
+    assert!(
+        !is_untrusted_project_ks_home(&legitimate_global, Some(&untrusted_proj)),
+        "global ~/.keystave with modes/ library must stay trusted"
+    );
+    // Round-4 P2-1: `parse_http_url_origin` rejects whitespace/control chars in authority and empty ports
+    assert!(parse_http_url_origin("https://a b/v1").is_none());
+    assert!(parse_http_url_origin("https://a\tb/v1").is_none());
+    assert!(parse_http_url_origin("http://127.0.0.1:").is_none());
+    assert!(parse_http_url_origin("http://[::1]:/v1").is_none());
     // Layer 1 guard: `dispatch_tool_call` on a `/tmp` vault never reads `<vault>/.keystave/plugins.json`
     let _ = dispatch_tool_call(
         &mut untrusted_vault,

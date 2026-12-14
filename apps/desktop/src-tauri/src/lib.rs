@@ -268,20 +268,29 @@ impl SemanticIndexerState {
                     return;
                 }
             }
-        } else if same_active
-            || guard
+        } else {
+            // Non-preempting schedule (e.g. background cross-project catch-up or dimension-drift
+            // force_rebuild): never cancel the active job, but upgrade an already-queued job to
+            // `force_rebuild` if needed, and enqueue a trailing rebuild when an incremental sync is
+            // currently active for the same project.
+            if let Some(existing) = guard
                 .pending_jobs
-                .iter()
-                .any(|j| j.project_root == project_root)
-        {
-            return;
+                .iter_mut()
+                .find(|j| j.project_root == project_root)
+            {
+                existing.force_rebuild |= force_rebuild;
+                if override_cfg.is_some() {
+                    existing.override_cfg = override_cfg;
+                }
+                return;
+            }
+            if same_active && (!force_rebuild || guard.active_force_rebuild) {
+                return;
+            }
         }
 
         let mut merged_force = force_rebuild;
-        if same_active
-            && guard.active_force_rebuild
-            && ((force_rebuild && !guard.active_force_rebuild) || override_cfg.is_some())
-        {
+        if same_active && guard.active_force_rebuild && override_cfg.is_some() {
             // Never silently downgrade an active rebuild being restarted for config update.
             merged_force = true;
         }
@@ -1400,25 +1409,39 @@ impl TauriHostBridge {
             let res = (|| -> Result<Value> {
                 let p: ipc_payloads::SemanticSetApiKeyPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
+                if keystave_core::is_untrusted_project_ks_home(
+                    &ctx.home_dir,
+                    ctx.active_project_root.as_deref(),
+                ) {
+                    bail!("Refusing to store embedding API key inside a project directory");
+                }
                 let raw_key = p.api_key.as_deref().unwrap_or("");
                 let origin = if raw_key.trim().is_empty() {
                     None
                 } else {
-                    let resolved = p
+                    let explicit_base_url = p
                         .base_url
                         .as_deref()
-                        .and_then(canonical_http_origin)
-                        .or_else(|| {
-                            let saved = load_semantic_config(&ctx.home_dir, None);
-                            if saved.provider == keystave_core::SemanticProviderKind::OpenaiCompat {
-                                saved
-                                    .normalized_base_url()
-                                    .ok()
-                                    .and_then(|u| canonical_http_origin(&u))
-                            } else {
-                                None
-                            }
-                        });
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let resolved = if let Some(raw_url) = explicit_base_url {
+                        let norm = keystave_core::normalize_base_url(
+                            keystave_core::SemanticProviderKind::OpenaiCompat,
+                            raw_url,
+                        )?;
+                        canonical_http_origin(&norm)
+                    } else {
+                        let saved =
+                            load_semantic_config(&ctx.home_dir, ctx.active_project_root.as_deref());
+                        if saved.provider == keystave_core::SemanticProviderKind::OpenaiCompat {
+                            saved
+                                .normalized_base_url()
+                                .ok()
+                                .and_then(|u| canonical_http_origin(&u))
+                        } else {
+                            None
+                        }
+                    };
                     if resolved.is_none() {
                         bail!(
                             "Cannot save embedding API key without a valid http(s):// OpenAI-compatible base URL"
@@ -1507,12 +1530,12 @@ impl TauriHostBridge {
                     force_rebuild,
                     true,
                 );
-                let (_, last_error) = self.semantic_indexer.status_for(Some(root));
+                let (in_progress, last_error) = self.semantic_indexer.status_for(Some(root));
                 let status = inspect_semantic_status(
                     Some(root),
                     &ctx.home_dir,
                     p.settings_override.as_ref(),
-                    true,
+                    in_progress,
                     last_error,
                 );
                 Ok(json!({
@@ -4164,10 +4187,49 @@ kinds:
             json!("dedicated_secret")
         );
 
+        // Round-4 P2-1: explicit invalid `base_url` must fail loudly rather than silently
+        // falling back to the previously saved OpenAI origin.
+        assert!(bridge
+            .dispatch_ipc_command(
+                "semantic_recall_set_api_key",
+                json!({
+                    "api_key": "sk-bad-explicit-url",
+                    "base_url": "http://127.0.0.1:"
+                }),
+            )
+            .is_err());
+        assert!(bridge
+            .dispatch_ipc_command(
+                "semantic_recall_set_api_key",
+                json!({
+                    "api_key": "sk-bad-space-url",
+                    "base_url": "https://a b/v1"
+                }),
+            )
+            .is_err());
+
         let cleared = bridge
             .dispatch_ipc_command("semantic_recall_set_api_key", json!({ "api_key": "" }))
             .expect("clear embedding key");
         assert_eq!(cleared["result"]["has_embedding_api_key"], json!(false));
+
+        // Round-4 P1-1: bridge whose `home_dir` points inside a project folder refuses writing secrets
+        let colocated_proj = tmp.path().join("colocated-proj");
+        drop(
+            keystave_core::fixtures::init_with_w_partnership_sample(&colocated_proj)
+                .expect("colocated sample"),
+        );
+        let colocated_bridge =
+            TauriHostBridge::open_or_init(&colocated_proj, 1280, 720).expect("open_or_init");
+        assert!(colocated_bridge
+            .dispatch_ipc_command(
+                "semantic_recall_set_api_key",
+                json!({
+                    "api_key": "sk-never-in-project",
+                    "base_url": "https://api.openai.com/v1"
+                }),
+            )
+            .is_err());
 
         // Disabled -> semantic_recall_seeds returns empty cleanly without network
         let seeds = bridge
@@ -4218,6 +4280,47 @@ kinds:
                 g.pending_jobs.iter().any(|j| j.project_root == proj_b),
                 "secondary project must remain queued in VecDeque"
             );
+        }
+        // Round-4 P2-2: non-preempting `force_rebuild = true` upgrades an already-queued
+        // incremental job in place without cancelling `proj_a`, and enqueues a trailing rebuild
+        // when an incremental sync is active on the same project.
+        indexer.schedule(proj_b.clone(), ks_home.clone(), None, true, false);
+        assert!(
+            !fake_cancel.load(Ordering::Relaxed),
+            "upgrading queued secondary job to force_rebuild must not cancel active job"
+        );
+        {
+            let g = indexer.inner.lock().unwrap();
+            let b_job = g
+                .pending_jobs
+                .iter()
+                .find(|j| j.project_root == proj_b)
+                .expect("proj_b queued");
+            assert!(
+                b_job.force_rebuild,
+                "already-queued incremental job must upgrade to force_rebuild=true"
+            );
+        }
+        // Now mark active `proj_a` as incremental (`active_force_rebuild = false`) and schedule a
+        // non-preempting `force_rebuild = true` for `proj_a` -> must queue a trailing rebuild!
+        {
+            let mut g = indexer.inner.lock().unwrap();
+            g.active_force_rebuild = false;
+            g.pending_jobs.retain(|j| j.project_root != proj_a);
+        }
+        indexer.schedule(proj_a.clone(), ks_home.clone(), None, true, false);
+        assert!(
+            !fake_cancel.load(Ordering::Relaxed),
+            "non-preempting trailing force_rebuild must not cancel active incremental sync"
+        );
+        {
+            let g = indexer.inner.lock().unwrap();
+            let a_job = g
+                .pending_jobs
+                .iter()
+                .find(|j| j.project_root == proj_a)
+                .expect("trailing proj_a rebuild queued");
+            assert!(a_job.force_rebuild);
         }
         // Reset fake active worker state and schedule real disabled-plugin jobs to verify the
         // worker exits atomically with `worker_running == false` and `in_progress == false` (P1-1).

@@ -827,21 +827,33 @@ async fn plugin_state_save(
 ) -> Result<(), String> {
     match scope.as_str() {
         "global" => {
-            let home_dir = state
+            let (home_dir, active_root) = state
                 .bridge
-                .with_controller(|wb| Ok(wb.home_dir.clone()))
+                .with_controller(|wb| {
+                    Ok((
+                        wb.home_dir.clone(),
+                        wb.active_project_root().map(std::path::Path::to_path_buf),
+                    ))
+                })
                 .map_err(|e| format!("{e:#}"))?;
             let parsed: plugin_storage::GlobalPluginStateFile = serde_json::from_value(data)
                 .map_err(|e| format!("invalid global plugin state: {e}"))?;
             let semantic_indexing_changed =
                 tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<bool> {
-                    let prev = keystave_core::load_semantic_config(&home_dir, None);
+                    let prev =
+                        keystave_core::load_semantic_config(&home_dir, active_root.as_deref());
                     plugin_storage::save_global(&home_dir, &parsed)?;
-                    let next = keystave_core::load_semantic_config(&home_dir, None);
+                    let next =
+                        keystave_core::load_semantic_config(&home_dir, active_root.as_deref());
                     // Mirror BYOK's origin-change protection: if the saved OpenAI-compatible
                     // embedding endpoint origin changed (directly or via an Ollama detour), wipe the
                     // old dedicated `embedding_api_key` so it is never sent to a different domain.
-                    if next.provider == keystave_core::SemanticProviderKind::OpenaiCompat {
+                    if next.provider == keystave_core::SemanticProviderKind::OpenaiCompat
+                        && !keystave_core::is_untrusted_project_ks_home(
+                            &home_dir,
+                            active_root.as_deref(),
+                        )
+                    {
                         let next_origin = next
                             .normalized_base_url()
                             .ok()

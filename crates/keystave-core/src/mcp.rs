@@ -1089,10 +1089,7 @@ pub fn effective_ks_home_for_vault(vault_root: &Path) -> PathBuf {
 /// exfiltrating host environment secrets (Round-3 P0-1).
 pub fn resolve_trusted_semantic_ks_home(vault_root: &Path) -> Option<PathBuf> {
     let ks_home = resolve_keystave_home_dir()?;
-    let proj_ks = vault_root.join(".keystave");
-    let canon_home = fs::canonicalize(&ks_home).unwrap_or_else(|_| ks_home.clone());
-    let canon_proj = fs::canonicalize(&proj_ks).unwrap_or(proj_ks);
-    if canon_home == canon_proj {
+    if crate::semantic::is_untrusted_project_ks_home(&ks_home, Some(vault_root)) {
         return None;
     }
     Some(ks_home)

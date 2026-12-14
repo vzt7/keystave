@@ -286,6 +286,23 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   });
   expect(urlInput.value).toBe("https://api.openai.com/v1");
 
+  // Round-4 P2-1: empty-port authorities (`http://127.0.0.1:` / `http://[::1]:/v1`) match Rust
+  // validation and are rejected on blur without persisting.
+  for (const badPortUrl of ["http://127.0.0.1:", "http://[::1]:/v1"]) {
+    await act(async () => {
+      fireEvent.change(urlInput, { target: { value: badPortUrl } });
+      fireEvent.blur(urlInput);
+      renderSettingsPluginsManager();
+    });
+    expect(settingsMap.get("baseUrl")).toBe("https://api.openai.com/v1");
+    expect(urlInput.value).toBe(badPortUrl);
+  }
+  await act(async () => {
+    fireEvent.keyDown(urlInput, { key: "Escape" });
+    renderSettingsPluginsManager();
+  });
+  expect(urlInput.value).toBe("https://api.openai.com/v1");
+
   // P3-2: remote Ollama baseUrl displays remote-host privacy warning instead of "never leaves this machine"
   await act(async () => {
     fireEvent.change(providerSelect, { target: { value: "ollama" } });

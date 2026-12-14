@@ -80,12 +80,13 @@ pub struct PrecomputedSemanticRecall {
 
 impl PrecomputedSemanticRecall {
     pub fn seeds_for_root(&self, root: &Path) -> Option<&[ExternalRecallSeed]> {
-        let key = canonical_or_buf(root);
+        let key = canonical_or_logical_path(root);
         self.seeds_by_root.get(&key).map(Vec::as_slice)
     }
 
     pub fn insert(&mut self, root: &Path, seeds: Vec<ExternalRecallSeed>) {
-        self.seeds_by_root.insert(canonical_or_buf(root), seeds);
+        self.seeds_by_root
+            .insert(canonical_or_logical_path(root), seeds);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -93,19 +94,80 @@ impl PrecomputedSemanticRecall {
     }
 }
 
-fn canonical_or_buf(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+/// Ancestor-aware canonicalization: resolves relative paths against the current working directory,
+/// canonicalizes the deepest existing ancestor (handling symlinks such as `/var` -> `/private/var`
+/// even when leaf directories do not exist yet), and replays remaining path components.
+pub(crate) fn canonical_or_logical_path(path: &Path) -> PathBuf {
+    let abs = if path.is_relative() {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    if let Ok(canon) = fs::canonicalize(&abs) {
+        return canon;
+    }
+    enum SuffixComp {
+        Normal(std::ffi::OsString),
+        Parent,
+    }
+    let mut missing = Vec::new();
+    let mut cur: &Path = &abs;
+    let mut base: Option<PathBuf> = None;
+    loop {
+        if let Ok(canon) = fs::canonicalize(cur) {
+            base = Some(canon);
+            break;
+        }
+        match cur.components().next_back() {
+            Some(std::path::Component::Normal(name)) => {
+                missing.push(SuffixComp::Normal(name.to_os_string()));
+            }
+            Some(std::path::Component::ParentDir) => missing.push(SuffixComp::Parent),
+            Some(std::path::Component::CurDir) => {}
+            _ => break,
+        }
+        match cur.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() && parent != cur => cur = parent,
+            _ => break,
+        }
+    }
+    let Some(mut out) = base else {
+        return abs;
+    };
+    for comp in missing.into_iter().rev() {
+        match comp {
+            SuffixComp::Normal(name) => out.push(name),
+            SuffixComp::Parent => {
+                out.pop();
+            }
+        }
+    }
+    out
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    canonical_or_buf(a) == canonical_or_buf(b)
+    canonical_or_logical_path(a) == canonical_or_logical_path(b)
 }
 
-/// Returns `true` when `ks_home` points at `<project_root>/.keystave` itself (e.g. a vault
-/// opened from `/tmp` or `$TMPDIR` whose fallback resolved into the untrusted project folder).
-/// Global semantic config & credentials MUST NEVER be read from inside a project folder.
-fn is_untrusted_project_ks_home(ks_home: &Path, project_root: Option<&Path>) -> bool {
-    project_root.is_some_and(|root| same_path(ks_home, &root.join(".keystave")))
+/// Returns `true` when `ks_home` points inside a project vault (e.g. `<project_root>/.keystave`,
+/// a nested path under `project_root`, or any directory carrying project-vault markers such as
+/// `project.json`, `graph.sqlite`, or `cases/`).
+/// Global semantic config & credentials MUST NEVER be read from or stored inside a project folder.
+pub fn is_untrusted_project_ks_home(ks_home: &Path, project_root: Option<&Path>) -> bool {
+    let canon_home = canonical_or_logical_path(ks_home);
+    if canon_home.join("project.json").is_file()
+        || canon_home.join("graph.sqlite").is_file()
+        || canon_home.join("cases").is_dir()
+    {
+        return true;
+    }
+    project_root.is_some_and(|root| {
+        let canon_root = canonical_or_logical_path(root);
+        let canon_proj = canonical_or_logical_path(&root.join(".keystave"));
+        canon_home == canon_proj || canon_home.starts_with(&canon_root)
+    })
 }
 
 /// Read-only check mirroring `Vault::is_read_only_newer_format` so semantic indexing/inline
@@ -560,7 +622,12 @@ pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
         return None;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
         return None;
     }
     if let Some(after_open) = authority.strip_prefix('[') {
@@ -738,6 +805,9 @@ fn resolve_embedding_api_key_passive(
     if effective.provider == SemanticProviderKind::Ollama {
         return (false, ResolvedKeySource::Local);
     }
+    if is_untrusted_project_ks_home(ks_home, project_root) {
+        return (false, ResolvedKeySource::None);
+    }
     let pid = project_root
         .and_then(|root| resolve_registered_project_id(ks_home, root))
         .unwrap_or_default();
@@ -821,6 +891,9 @@ fn resolve_authorized_api_key(
     }
     if let Some(draft) = draft_api_key.map(str::trim).filter(|s| !s.is_empty()) {
         return Ok((Some(draft.to_string()), ResolvedKeySource::DedicatedSecret));
+    }
+    if is_untrusted_project_ks_home(ks_home, project_root) {
+        return Ok((None, ResolvedKeySource::None));
     }
     let endpoint_matches_saved = saved.provider == effective.provider
         && saved.normalized_base_url().ok().as_deref() == Some(norm_url);
@@ -1993,6 +2066,7 @@ pub fn sync_project_vectors(
             if let Some(meta) = existing.get(&(doc.node_id.clone(), doc.branch_id.clone())) {
                 if meta.model_key == model_key
                     && meta.text_hash == doc.text_hash
+                    && meta.dims > 0
                     && expected_existing_dims.is_none_or(|ed| meta.dims == ed)
                 {
                     already_valid += 1;
@@ -2679,7 +2753,7 @@ pub(crate) fn schedule_cli_background_sync(
     ks_home: &Path,
     force_rebuild: bool,
 ) {
-    let key = canonical_or_buf(project_root);
+    let key = canonical_or_logical_path(project_root);
     let now = Instant::now();
     {
         let Ok(mut reg) = cli_bg_sync_registry().lock() else {
@@ -2771,8 +2845,8 @@ pub fn prefetch_mcp_recall_seeds(
         return (None, Vec::new());
     }
 
-    // Fast exit if plugin is disabled globally.
-    if !load_semantic_config(ks_home, None).enabled {
+    // Fast exit if plugin is disabled globally or `ks_home` points inside a project vault.
+    if !load_semantic_config(ks_home, active_project_root).enabled {
         return (None, Vec::new());
     }
 

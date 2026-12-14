@@ -84,8 +84,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> CliArgs {
     cli
 }
 
-fn resolve_desktop_home_dir() -> PathBuf {
-    keystave_core::resolve_keystave_home_dir().unwrap_or_else(|| PathBuf::from(".keystave"))
+fn resolve_desktop_home_dir() -> Result<PathBuf> {
+    keystave_core::resolve_keystave_home_dir().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Cannot resolve Keystave home directory: set KEYSTAVE_HOME or HOME (USERPROFILE on Windows)"
+        )
+    })
 }
 
 fn main() -> Result<()> {
@@ -95,7 +99,7 @@ fn main() -> Result<()> {
         return keystave_core::run_mcp_stdio_optional(cli.vault_path.as_deref());
     }
 
-    let home_dir = resolve_desktop_home_dir();
+    let home_dir = resolve_desktop_home_dir()?;
     let bridge = Arc::new(TauriHostBridge::open_workspace(
         home_dir.clone(),
         cli.vault_path.as_deref(),

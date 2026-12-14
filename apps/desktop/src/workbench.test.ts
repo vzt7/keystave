@@ -8529,7 +8529,7 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
     buildMcpClientSnippet("cursor"),
     '{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }',
   );
-  assert.equal(buildMcpClientSnippet("codex"), 'codex --mcp "keystave mcp"');
+  assert.equal(buildMcpClientSnippet("codex"), "codex mcp add keystave -- keystave mcp");
   assert.equal(resolveMcpWorkspaceVaultPath(null), "./my-vault");
   assert.equal(
     resolveMcpWorkspaceVaultPath({
@@ -8553,7 +8553,7 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   );
   assert.equal(
     buildMcpClientSnippet("codex", "/Users/alice/KeystaveVault"),
-    'codex --mcp "keystave mcp --vault /Users/alice/KeystaveVault"',
+    "codex mcp add keystave -- keystave mcp --vault /Users/alice/KeystaveVault",
   );
 
   // 6. Generous lateral spacing, equal-height cmd row, faded tabs border, and smooth tab active transition

@@ -211,9 +211,7 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
     case "gemini_cli":
       return `gemini mcp add keystave keystave mcp${shellSuffix}`;
     case "codex":
-      return hasExplicitVault
-        ? `codex --mcp "keystave mcp --vault ${cleanPath.replace(/"/g, '\\"')}"`
-        : `codex --mcp "keystave mcp"`;
+      return `codex mcp add keystave -- keystave mcp${shellSuffix}`;
     case "dsh":
       return `dsh mcp add keystave -- keystave mcp${shellSuffix}`;
     case "opencode":

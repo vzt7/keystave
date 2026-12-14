@@ -847,3 +847,115 @@ fn like_wildcards_are_escaped_and_what_if_vault_hints_stay_branch_scoped() {
     let hinted_cases: Vec<&str> = wi_hints.cases.iter().map(|c| c.case_id.as_str()).collect();
     assert_eq!(hinted_cases, vec!["2026-cold-start"]);
 }
+
+#[test]
+fn folded_nodes_cannot_crowd_seeds_and_entity_tags_and_blank_external_seeds_behave_consistently() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = seed_cold_start_vault(&tmp);
+
+    // 1. Add 15 folded active nodes mentioning "latency" plus 1 unfolded active node mentioning "latency"
+    let mut extra_nodes: Vec<UpsertNodeInput> = (0..15)
+        .map(|i| UpsertNodeInput {
+            id: format!("n-fold-{i:02}"),
+            kind: "note".to_string(),
+            is_folded: Some(true),
+            content: format!("archived folded latency latency note #{i}"),
+            ..Default::default()
+        })
+        .collect();
+    extra_nodes.push(UpsertNodeInput {
+        id: "f-visible-lat".to_string(),
+        kind: "fact".to_string(),
+        is_folded: Some(false),
+        content: "active unfolded latency observation".to_string(),
+        ..Default::default()
+    });
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-folded-check".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Folded Check".to_string()),
+                    tags: Some(vec!["folded-test".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: extra_nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    let unfolded = vault
+        .recall(&RecallRequest {
+            query: Some("latency".to_string()),
+            include_folded: false,
+            hop_depth: 0,
+            seed_limit: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        unfolded
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-visible-lat"],
+        "folded active nodes must never consume seed_limit slots when include_folded=false"
+    );
+
+    // 2. Partial >=3-char node ID substring (`visible-lat`) still resolves via indexed id lookup
+    let by_partial_id = vault
+        .recall(&RecallRequest {
+            query: Some("visible-lat".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        by_partial_id
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-visible-lat"]
+    );
+
+    // 3. Entity trajectory honors `tags` filter consistently with recalled `nodes`
+    let mismatched_ent = vault
+        .recall(&RecallRequest {
+            entities: vec!["InitPool".to_string()],
+            tags: vec!["folded-test".to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(mismatched_ent.nodes.is_empty());
+    assert!(
+        mismatched_ent
+            .entity_trajectories
+            .get("InitPool")
+            .is_some_and(Vec::is_empty),
+        "entity trajectory must obey tags filter consistently"
+    );
+
+    // 4. Blank `external_seeds` `node_id` does not falsely trigger search-driven empty recall
+    let blank_ext = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["2026-cold-start".to_string()],
+            external_seeds: vec![ExternalRecallSeed {
+                node_id: "   ".to_string(),
+                score: 0.9,
+                provider: "ext.test".to_string(),
+                max_hops: None,
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        blank_ext.nodes.iter().any(|n| n.id == "f-cold"),
+        "blank external seed must not suppress structural case_ids recall"
+    );
+}

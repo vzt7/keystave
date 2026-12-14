@@ -1496,8 +1496,10 @@ export class KeystavePluginHost {
     const perProvider = await Promise.all(
       entries.map(async (entry) => {
         const timeoutMs =
-          typeof entry.ext.timeoutMs === "number" && entry.ext.timeoutMs > 0
-            ? entry.ext.timeoutMs
+          typeof entry.ext.timeoutMs === "number" &&
+          Number.isFinite(entry.ext.timeoutMs) &&
+          entry.ext.timeoutMs > 0
+            ? Math.min(entry.ext.timeoutMs, 10000)
             : defaultTimeoutMs;
         const hookRes = await this.runTimedHook(
           entry,

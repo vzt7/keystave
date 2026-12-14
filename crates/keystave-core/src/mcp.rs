@@ -1210,7 +1210,7 @@ fn recall_across_projects(
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut related_cases = Vec::new();
-    let mut merged_hint_cases = Vec::new();
+    let mut per_project_hint_cases: Vec<Vec<crate::RelatedCaseSummary>> = Vec::new();
     let mut merged_hint_entities: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut merged_hint_tags = std::collections::BTreeSet::new();
     let mut merged_hint_total_cases = 0usize;
@@ -1263,9 +1263,9 @@ fn recall_across_projects(
             }
             for c in &mut hints.cases {
                 c.project_id = Some(pid.clone());
-                if merged_hint_cases.len() < 30 {
-                    merged_hint_cases.push(c.clone());
-                }
+            }
+            if !hints.cases.is_empty() {
+                per_project_hint_cases.push(hints.cases);
             }
             for ent in hints.top_entities {
                 let entry = merged_hint_entities
@@ -1302,6 +1302,25 @@ fn recall_across_projects(
     let vault_hints = if nodes.is_empty()
         && (merged_hint_total_cases > 0 || merged_hint_total_active_nodes > 0)
     {
+        // Round-robin interleave hinted cases across projects so no single large project starves others.
+        let mut merged_hint_cases = Vec::new();
+        let mut depth = 0usize;
+        while merged_hint_cases.len() < 30 {
+            let mut added_any = false;
+            for proj_cases in &per_project_hint_cases {
+                if let Some(c) = proj_cases.get(depth) {
+                    merged_hint_cases.push(c.clone());
+                    added_any = true;
+                    if merged_hint_cases.len() >= 30 {
+                        break;
+                    }
+                }
+            }
+            if !added_any {
+                break;
+            }
+            depth += 1;
+        }
         let mut top_entities: Vec<crate::EntityStat> = merged_hint_entities
             .into_iter()
             .map(
@@ -1352,7 +1371,12 @@ fn execute_single_vault_tool(
     vault.sync_all()?;
     match tool_name {
         "keystave_recall" => {
-            let req: RecallRequest = serde_json::from_value(args)?;
+            let mut req: RecallRequest = serde_json::from_value(args)?;
+            // Only the trusted built-in desktop host (`agent` channel) may pass `external_seeds`
+            // collected from bundled `recall.seedProvider` plugins; external MCP clients cannot inject seeds.
+            if effective_channel != "agent" {
+                req.external_seeds.clear();
+            }
             let mut res = vault.recall(&req)?;
             if let Some((_, ref active_pid, _)) = project_context {
                 res.project_id = Some(active_pid.clone());
@@ -1492,7 +1516,10 @@ pub fn dispatch_tool_call_with_channel(
             || !arg_project_ids.is_empty()
             || matches!(arg_project_id.as_deref(), Some("all" | "*")))
     {
-        let req: RecallRequest = serde_json::from_value(args)?;
+        let mut req: RecallRequest = serde_json::from_value(args)?;
+        if effective_channel != "agent" {
+            req.external_seeds.clear();
+        }
         let res = recall_across_projects(&ks_home, vault.root(), &req, &arg_project_ids)?;
         return Ok(serde_json::to_value(res)?);
     }

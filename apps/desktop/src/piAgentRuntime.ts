@@ -1762,7 +1762,12 @@ export class KeystavePiAgentRuntime {
             await this.adapter.upsertWhatIfNode!(step);
           }
         : undefined,
-      collectRecallSeeds: this.adapter.collectRecallSeeds,
+      collectRecallSeeds: this.adapter.collectRecallSeeds
+        ? async (ctx) => {
+            this.assertHostProjectMatch(sessionKey, "keystave_recall");
+            return this.adapter.collectRecallSeeds!(ctx);
+          }
+        : undefined,
       getVaultContext: () => this.sessionVaultContext(sessionKey),
     };
   }

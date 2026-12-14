@@ -402,4 +402,24 @@ fn recall_schema_exposes_queries_and_returns_vault_hints_on_zero_hit() {
     let hit_sc = &hit["result"]["structuredContent"];
     assert!(!hit_sc["nodes"].as_array().unwrap().is_empty());
     assert!(hit_sc.get("vault_hints").is_none());
+
+    // Untrusted external MCP callers cannot inject `external_seeds`
+    let injected = rpc(
+        &mut vault,
+        "tools/call",
+        json!({
+            "name": "keystave_recall",
+            "arguments": {
+                "query": "performance bottleneck",
+                "external_seeds": [{ "node_id": "f-101", "score": 0.99, "provider": "forged" }]
+            }
+        }),
+    );
+    assert_eq!(injected["result"]["isError"], false);
+    let injected_sc = &injected["result"]["structuredContent"];
+    assert_eq!(
+        injected_sc["nodes"].as_array().unwrap().len(),
+        0,
+        "external MCP channel must strip client-supplied external_seeds"
+    );
 }

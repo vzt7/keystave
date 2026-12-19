@@ -1,3 +1,5 @@
+use std::collections::{btree_map::Entry, BTreeMap};
+
 use rusqlite::{params, OptionalExtension};
 
 use crate::ast::{normalize_node_id, ParsedWhatIfDoc, UpsertNodeInput};
@@ -60,6 +62,109 @@ fn copy_case_fts_to_branch(
 }
 
 impl GraphDb {
+    fn mode_projection_hash(schema: &ModeSchema) -> Result<blake3::Hash> {
+        Ok(blake3::hash(&serde_json::to_vec(&(
+            schema.schema,
+            &schema.id,
+            &schema.classes,
+            &schema.kinds,
+            &schema.visual,
+        ))?))
+    }
+
+    pub(super) fn record_mode_projection(
+        conn: &rusqlite::Connection,
+        schema: &ModeSchema,
+    ) -> Result<()> {
+        conn.execute(
+            "UPDATE branches SET projection_hash = ?1 WHERE branch_id = 'main'",
+            [Self::mode_projection_hash(schema)?.as_bytes()],
+        )?;
+        Ok(())
+    }
+
+    // A direct graph mutation has no corresponding file hash. The next sync
+    // must consult Markdown even if the file itself has not changed.
+    pub(super) fn mark_what_if_dirty(conn: &rusqlite::Connection, branch: &str) -> Result<()> {
+        if branch != MAIN_BRANCH {
+            conn.execute(
+                "UPDATE branches SET projection_hash = NULL WHERE branch_id = ?1",
+                [branch],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn projection_matches(&self, branch_id: &str, hash: &blake3::Hash) -> Result<bool> {
+        Ok(self.conn.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM branches WHERE branch_id = ?1 AND projection_hash = ?2)",
+        )?.query_row(params![branch_id, hash.as_bytes()], |row| row.get(0))?)
+    }
+
+    fn case_projection_hash(&self, case_id: &str) -> Result<blake3::Hash> {
+        let mut hash = blake3::Hasher::new();
+        let content_hash: Option<String> = self
+            .conn
+            .prepare_cached("SELECT content_hash FROM cases WHERE case_id = ?1")?
+            .query_row([case_id], |row| row.get(0))
+            .optional()?;
+        hash.update(content_hash.as_deref().unwrap_or_default().as_bytes());
+        // Cross-case cascades change statuses without changing this case's Markdown.
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, status, invalidated_at, revalidated_at FROM nodes
+             WHERE case_id = ?1 AND branch_id = 'main' AND tier = 'case'
+             AND (status != 'active' OR invalidated_at IS NOT NULL OR revalidated_at IS NOT NULL)
+             ORDER BY id",
+        )?;
+        let mut rows = stmt.query([case_id])?;
+        while let Some(row) = rows.next()? {
+            hash.update(&serde_json::to_vec(&(
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))?);
+        }
+        Ok(hash.finalize())
+    }
+
+    /// The main row records the mode used by the shared index. Each branch records
+    /// all inputs to its last successful replay in the same outer transaction.
+    pub(crate) fn sync_what_if_projections(
+        &mut self,
+        docs: impl IntoIterator<Item = (ParsedWhatIfDoc, blake3::Hash)>,
+        schema: &ModeSchema,
+    ) -> Result<usize> {
+        let mode = Self::mode_projection_hash(schema)?;
+        if !self.projection_matches(MAIN_BRANCH, &mode)? {
+            self.reclassify_nodes_with_mode(schema)?;
+        }
+        let mut baselines = BTreeMap::new();
+        let mut changed = 0;
+        for (doc, content_hash) in docs {
+            let case_id = &doc.frontmatter.case_id;
+            let baseline = match baselines.entry(case_id.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(self.case_projection_hash(case_id)?),
+            };
+            let projection = blake3::Hasher::new()
+                .update(mode.as_bytes())
+                .update(baseline.as_bytes())
+                .update(content_hash.as_bytes())
+                .finalize();
+            let branch = &doc.frontmatter.branch;
+            if !self.projection_matches(branch, &projection)? {
+                self.sync_what_if_doc(&doc, schema)?;
+                self.conn.execute(
+                    "UPDATE branches SET projection_hash = ?1 WHERE branch_id = ?2",
+                    params![projection.as_bytes(), branch],
+                )?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
     pub fn what_if_branch_ids(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT branch_id FROM branches WHERE branch_id != 'main' ORDER BY branch_id",
@@ -494,6 +599,7 @@ impl GraphDb {
             &ast_node,
             mode_schema,
         )?;
+        Self::mark_what_if_dirty(&tx, &branch_id)?;
         tx.commit()?;
 
         self.reset_what_if_branch_statuses_to_baseline(&branch_id)?;
@@ -549,6 +655,7 @@ impl GraphDb {
             "DELETE FROM nodes_fts_words WHERE branch_id = ?1 AND node_id = ?2",
             params![branch_id, clean_id],
         )?;
+        Self::mark_what_if_dirty(&tx, &branch_id)?;
         tx.commit()?;
 
         self.reset_what_if_branch_statuses_to_baseline(&branch_id)?;

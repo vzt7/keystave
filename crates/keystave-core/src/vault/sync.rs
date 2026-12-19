@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -7,6 +7,7 @@ use crate::ast::{
     parse_case_markdown, parse_principles_markdown, parse_what_if_markdown, ParsedWhatIfDoc,
 };
 use crate::error::Result;
+use crate::mode::ModeSchema;
 
 use super::{RebuildStats, Vault};
 
@@ -35,6 +36,16 @@ fn markdown_paths(dir: &Path) -> Result<Vec<PathBuf>> {
         paths.sort();
     }
     Ok(paths)
+}
+
+fn parse_branch(path: &Path, raw: &str) -> Result<ParsedWhatIfDoc> {
+    let mut doc = parse_what_if_markdown(raw)?;
+    if doc.frontmatter.branch == "what-if/" {
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            doc.frontmatter.branch = format!("what-if/{stem}");
+        }
+    }
+    Ok(doc)
 }
 
 impl Vault {
@@ -69,10 +80,20 @@ impl Vault {
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
-        self.with_index_transaction(Self::sync_all_inner)
+        self.with_index_transaction(|vault| {
+            let mode = vault.active_mode_schema()?;
+            vault.sync_all_inner(&mode)
+        })
     }
 
-    fn sync_all_inner(&mut self) -> Result<(usize, usize)> {
+    pub(super) fn reset_and_sync_index(&mut self) -> Result<(usize, usize)> {
+        self.invalidate_mode_cache();
+        let mode = self.active_mode_schema()?;
+        self.db.reset_derived_schema(&mode)?;
+        self.sync_all_inner(&mode)
+    }
+
+    fn sync_all_inner(&mut self, mode: &ModeSchema) -> Result<(usize, usize)> {
         let (mut cases_forgotten, mut principles_forgotten) = (0usize, 0usize);
         for rel_path in self.db.indexed_document_paths()? {
             let physical = Self::resolve_rel_path_in_root(&self.root, &rel_path)
@@ -89,7 +110,7 @@ impl Vault {
         let mut principles_synced = principles_forgotten;
         let principles_dir = self.root.join(".keystave").join("principles");
         for path in markdown_paths(&principles_dir)? {
-            if self.sync_file_inner(&path, false)? {
+            if self.sync_file_with_mode(&path, false, mode)? {
                 principles_synced += 1;
             }
         }
@@ -97,28 +118,31 @@ impl Vault {
         let mut cases_synced = cases_forgotten;
         let cases_dir = self.root.join(".keystave").join("cases");
         for path in markdown_paths(&cases_dir)? {
-            if self.sync_file_inner(&path, false)? {
+            if self.sync_file_with_mode(&path, false, mode)? {
                 cases_synced += 1;
             }
         }
 
-        self.sync_what_if_branches_inner()?;
+        self.sync_what_if_branches_inner(mode)?;
 
         Ok((cases_synced, principles_synced))
     }
 
-    /// Replays all `.keystave/what-if/*.md` files over the current `main` baseline in SQLite and
-    /// drops any SQLite `what-if/*` branch whose file was deleted on disk.
+    /// Returns the number of branches replayed or removed. Unchanged projections
+    /// are reused across connections and never write to the index.
     pub fn sync_what_if_branches(&mut self) -> Result<usize> {
-        self.with_index_transaction(Self::sync_what_if_branches_inner)
+        self.with_index_transaction(|vault| {
+            let mode = vault.active_mode_schema()?;
+            vault.sync_what_if_branches_inner(&mode)
+        })
     }
 
-    fn sync_what_if_branches_inner(&mut self) -> Result<usize> {
+    fn sync_what_if_branches_inner(&mut self, mode: &ModeSchema) -> Result<usize> {
         let what_if_dir = self.root.join(".keystave").join("what-if");
         let disk_files = markdown_paths(&what_if_dir)?;
 
-        let mut on_disk_branches: BTreeSet<String> = BTreeSet::new();
-        let mut parsed_docs: Vec<ParsedWhatIfDoc> = Vec::with_capacity(disk_files.len());
+        // The last path in sorted order wins if two files name the same branch.
+        let mut parsed_docs = BTreeMap::new();
         for path in disk_files {
             if path
                 .file_name()
@@ -127,32 +151,24 @@ impl Vault {
                 continue;
             }
             let raw = fs::read_to_string(&path)?;
-            let mut doc = parse_what_if_markdown(&raw)?;
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                if doc.frontmatter.branch.trim().is_empty() || doc.frontmatter.branch == "what-if/"
-                {
-                    doc.frontmatter.branch = format!("what-if/{stem}");
-                }
-            }
-            on_disk_branches.insert(doc.frontmatter.branch.clone());
-            parsed_docs.push(doc);
+            let doc = parse_branch(&path, &raw)?;
+            parsed_docs.insert(
+                doc.frontmatter.branch.clone(),
+                (doc, blake3::hash(raw.as_bytes())),
+            );
         }
 
+        let mut removed = 0;
         for existing_branch in self.db.what_if_branch_ids()? {
-            if !on_disk_branches.contains(&existing_branch) {
-                let _ = self.db.forget_what_if_branch(&existing_branch)?;
+            if !parsed_docs.contains_key(&existing_branch) {
+                removed += usize::from(self.db.forget_what_if_branch(&existing_branch)?);
             }
         }
 
-        if parsed_docs.is_empty() {
-            return Ok(0);
-        }
-        let mode_schema = self.active_mode_schema()?;
-        let count = parsed_docs.len();
-        for doc in &parsed_docs {
-            self.db.sync_what_if_doc(doc, &mode_schema)?;
-        }
-        Ok(count)
+        Ok(removed
+            + self
+                .db
+                .sync_what_if_projections(parsed_docs.into_values(), mode)?)
     }
 
     pub fn sync_file(&mut self, file_path: &Path) -> Result<bool> {
@@ -163,6 +179,16 @@ impl Vault {
         &mut self,
         file_path: &Path,
         replay_what_if: bool,
+    ) -> Result<bool> {
+        let mode = self.active_mode_schema()?;
+        self.sync_file_with_mode(file_path, replay_what_if, &mode)
+    }
+
+    fn sync_file_with_mode(
+        &mut self,
+        file_path: &Path,
+        replay_what_if: bool,
+        mode: &ModeSchema,
     ) -> Result<bool> {
         let abs_path = if file_path.is_absolute() {
             file_path.to_path_buf()
@@ -179,7 +205,7 @@ impl Vault {
         };
         let canon_abs = fs::canonicalize(&abs_path).unwrap_or_else(|_| abs_path.clone());
         let raw = fs::read_to_string(&canon_abs)?;
-        let content_hash = blake3::hash(raw.as_bytes()).to_hex().to_string();
+        let content_hash = blake3::hash(raw.as_bytes());
         let rel_path = Self::rel_path_from_abs(&self.root, &canon_abs).unwrap_or_else(|| {
             canon_abs
                 .strip_prefix(&self.root)
@@ -192,25 +218,30 @@ impl Vault {
             Ok(false)
         } else if rel_path.starts_with("principles/") {
             let doc = parse_principles_markdown(&raw)?;
-            self.db.sync_principles_doc(&rel_path, &content_hash, &doc)
+            self.db
+                .sync_principles_doc(&rel_path, content_hash.to_hex().as_str(), &doc)
         } else if rel_path.starts_with("what-if/") {
-            let doc = parse_what_if_markdown(&raw)?;
-            let mode_schema = self.active_mode_schema()?;
-            self.db.sync_what_if_doc(&doc, &mode_schema)?;
-            Ok(true)
+            let doc = parse_branch(&canon_abs, &raw)?;
+            Ok(self
+                .db
+                .sync_what_if_projections([(doc, content_hash)], mode)?
+                > 0)
         } else if rel_path.starts_with(".keystave/project.json")
             || rel_path.starts_with(".keystave/modes/")
             || rel_path.starts_with(".keystave/config.toml")
         {
-            Ok(false)
+            let before = self.db.connection().total_changes();
+            if replay_what_if {
+                self.sync_what_if_branches_inner(mode)?;
+            }
+            Ok(self.db.connection().total_changes() != before)
         } else {
             let doc = parse_case_markdown(&raw)?;
-            let mode_schema = self.active_mode_schema()?;
-            let changed = self
-                .db
-                .sync_case_doc(&rel_path, &content_hash, &doc, &mode_schema)?;
+            let changed =
+                self.db
+                    .sync_case_doc(&rel_path, content_hash.to_hex().as_str(), &doc, mode)?;
             if changed && replay_what_if {
-                self.sync_what_if_branches_inner()?;
+                self.sync_what_if_branches_inner(mode)?;
             }
             Ok(changed)
         }
@@ -221,9 +252,7 @@ impl Vault {
         self.check_writable()?;
         let ((cases_synced, principles_synced), snapshot_hash) =
             self.with_index_transaction(|vault| {
-                vault.invalidate_mode_cache();
-                vault.db.reset_derived_schema()?;
-                let counts = vault.sync_all_inner()?;
+                let counts = vault.reset_and_sync_index()?;
                 Ok((counts, vault.db.snapshot_hash()?))
             })?;
 

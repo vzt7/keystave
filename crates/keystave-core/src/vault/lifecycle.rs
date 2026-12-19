@@ -180,10 +180,7 @@ impl Vault {
         vault.recover_interrupted_write()?;
         let _ = ensure_managed_keystave_gitignore(&vault.root.join(".keystave").join(".gitignore"));
         if vault.db.needs_index_rebuild()? {
-            vault.with_index_transaction(|vault| {
-                vault.db.reset_derived_schema()?;
-                vault.sync_all()
-            })?;
+            vault.with_index_transaction(Self::reset_and_sync_index)?;
         }
         Ok(vault)
     }

@@ -55,7 +55,7 @@ Authoritative DDL lives in [`crates/keystave-core/src/graph/schema.rs`](../../cr
 | `nodes_fts_words` | Virtual `fts5` | `porter unicode61` index over the same columns for English stemming & BM25 ranking (upgraded in place alongside `nodes_fts` without dropping `mutation_log`) |
 | `principles` | `id` | `principles_set`, `file_path`, `content_hash`, `kind`, `class` (`principle`), `title`, `tags_json`, `derived_from_json`, `content`, `line_number` |
 | `principle_docs` | `file_path` | `principles_set`, `content_hash` (tracks empty principle files so `sync_all` stays a no-op, [PIT-38](../lessons/pitfalls.md)) |
-| `branches` | `branch_id` | `parent_branch_id`, `case_id`, `pivot_node_id`, `title`, `hypothesis` (`main` or `what-if/<slug>`) |
+| `branches` | `branch_id` | `parent_branch_id`, `case_id`, `pivot_node_id`, `title`, `hypothesis`, `projection_hash` for `main` and each `what-if/<slug>` |
 | `mutation_log` | `mutation_id` | `case_id`, `file_path`, `source_channel`, `summary`, `previous_markdown`, `files_snapshot_json`, `after_hash`, `what_if_snapshot_json`, `undone` |
 | `file_commit` | `id = 1` | Last file batch token, initialized on the first write and committed with the index and history |
 
@@ -68,6 +68,8 @@ The graph is derived. **History and the recovery marker are local state**. `Vaul
 3. **External edits (`VaultWatcher`)**: Watches the active project folder (re-aimed on project switch) with debounced batching and full rescan on OS queue overflow. `Vault::sync_all` compares BLAKE3 content hashes so self-writes are no-ops, re-indexes changed files, replays `what-if/*.md` over `main`, and forgets deleted documents. `sync_all` also runs on project switch, before MCP tool calls, on CLI startup, and when `graph.sqlite` is absent.
 4. **History.** Each recorded edit gets a unique mutation ID. `files_snapshot_json` distinguishes an absent file from an empty one. `after_hash` stores a single file's BLAKE3 digest or `absent`. Multiple files use a versioned digest over the ordered paths, presence flags and content hashes. Editor saves with identical bytes leave history alone.
 5. **Undo.** An omitted ID selects the latest pending entry. An explicit ID must match a pending entry exactly. [Undo](../../crates/keystave-core/src/vault/undo.rs) verifies every target before restoring bytes, deleting files created by that entry, re-indexing and marking the entry undone in one batch. External changes, later edits to a target and unverifiable legacy hashes such as length-only records leave the files and entry untouched. Older entries with verifiable content hashes remain usable.
+
+**Branch reuse.** [Branch sync](../../crates/keystave-core/src/graph/what_if.rs) stores the resolved classification and visual mode fingerprint on `main`. Each branch combines it with its Markdown digest and the parent case digest including cross-case status changes. Missing or changed fingerprints trigger replay. Deleting a file drops that branch. On an unchanged project, even after reopening, [repeated sync and MCP reads](../../crates/keystave-core/tests/what_if_sync.rs) add zero SQLite row changes. The cache key is independent of the branch's creation-time baseline used to guard promotion.
 
 The M1 latency gate measures three genuine single-file edits without concurrent fixture flushes from the other M1 tests. The fastest sync must stay below 5 ms and recall over 1,000 nodes below 3 ms. A separate two-connection test exercises concurrent ID allocation and undo ordering.
 

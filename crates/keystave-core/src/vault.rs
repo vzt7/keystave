@@ -43,7 +43,7 @@ pub struct Vault {
     pub(super) root: PathBuf,
     pub(super) config: VaultConfigFile,
     pub(super) db: GraphDb,
-    pub(super) mode_cache: std::collections::BTreeMap<String, ModeSchema>,
+    pub(super) mode_cache: std::collections::BTreeMap<String, (blake3::Hash, ModeSchema)>,
 }
 
 impl Vault {
@@ -121,12 +121,28 @@ impl Vault {
     }
 
     pub(super) fn get_mode_schema(&mut self, mode_id: &str) -> Result<ModeSchema> {
-        if let Some(s) = self.mode_cache.get(mode_id) {
-            return Ok(s.clone());
+        // Another client may replace the project's snapshot under the same mode ID.
+        // Inherited and library modes can depend on files outside this snapshot.
+        let path = self
+            .root
+            .join(".keystave/modes")
+            .join(format!("{mode_id}.yml"));
+        if let Ok(raw) = fs::read_to_string(path) {
+            let hash = blake3::hash(raw.as_bytes());
+            if let Some((cached, schema)) = self.mode_cache.get(mode_id) {
+                if hash == *cached {
+                    return Ok(schema.clone());
+                }
+            }
+            if let Ok(schema) = ModeSchema::parse_and_resolve_yaml(&raw, Some(&self.root)) {
+                if schema.extends.is_none() {
+                    self.mode_cache
+                        .insert(mode_id.to_string(), (hash, schema.clone()));
+                }
+                return Ok(schema);
+            }
         }
-        let s = ModeSchema::load_from_vault(&self.root, mode_id)?;
-        self.mode_cache.insert(mode_id.to_string(), s.clone());
-        Ok(s)
+        ModeSchema::load_from_vault(&self.root, mode_id)
     }
 
     pub fn root(&self) -> &Path {

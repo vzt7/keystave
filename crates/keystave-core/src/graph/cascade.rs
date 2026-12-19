@@ -390,6 +390,7 @@ impl GraphDb {
                 params![dep_id, req.branch_id],
             )?;
         }
+        Self::mark_what_if_dirty(&tx, &req.branch_id)?;
         tx.commit()?;
 
         Ok(InvalidateResponse {
@@ -440,6 +441,7 @@ impl GraphDb {
                 params![dep_id, branch_id],
             )?;
         }
+        Self::mark_what_if_dirty(&tx, &branch_id)?;
         tx.commit()?;
 
         self.recompute_falsification_cascades(&branch_id)?;

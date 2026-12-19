@@ -427,7 +427,6 @@ impl Vault {
         )?;
 
         self.invalidate_mode_cache();
-        self.mode_cache.insert(active_id, validated.clone());
         self.db.reclassify_nodes_with_mode(&validated)?;
         self.sync_what_if_branches()?;
 

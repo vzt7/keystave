@@ -222,6 +222,7 @@ impl GraphDb {
             }
         }
         super::schema::rebuild_fts_tables_in_active_tx(&tx)?;
+        Self::record_mode_projection(&tx, mode_schema)?;
         tx.commit()?;
         Ok(())
     }

@@ -75,7 +75,10 @@ impl Vault {
         let parsed = parse_what_if_markdown(&rendered)?;
         let mode_schema = self.active_mode_schema()?;
         self.replace_file(rel_path, previous, Some(&rendered))?;
-        self.db.sync_what_if_doc(&parsed, &mode_schema)
+        let content_hash = blake3::hash(rendered.as_bytes());
+        self.db
+            .sync_what_if_projections([(parsed, content_hash)], &mode_schema)?;
+        Ok(())
     }
 
     pub fn branch_what_if(&mut self, req: &BranchWhatIfRequest) -> Result<BranchWhatIfResponse> {

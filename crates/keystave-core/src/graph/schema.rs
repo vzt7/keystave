@@ -139,6 +139,7 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
             "pivot_node_id",
             "title",
             "hypothesis",
+            "projection_hash",
             "created_at",
         ],
     ),
@@ -359,6 +360,7 @@ fn upgrade_history_columns(conn: &Connection) -> Result<()> {
 /// Recheck under the writer lock in case another opener has already updated the schema.
 pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
     ensure_additive_column_in_tx(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_additive_column_in_tx(conn, "branches", "projection_hash", "BLOB")?;
     upgrade_history_columns(conn)?;
     if fts_tables_need_upgrade(conn)? && tables_match(conn, false)? {
         rebuild_fts_tables_in_active_tx(conn)?;
@@ -393,8 +395,10 @@ impl GraphDb {
         Ok(())
     }
 
-    pub(crate) fn reset_derived_schema(&self) -> Result<()> {
-        reset_derived_schema(&self.conn)
+    pub(crate) fn reset_derived_schema(&self, mode: &crate::mode::ModeSchema) -> Result<()> {
+        reset_derived_schema(&self.conn)?;
+        // The cold replay already applies this mode to every inserted document.
+        Self::record_mode_projection(&self.conn, mode)
     }
 }
 
@@ -543,6 +547,7 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
                 pivot_node_id TEXT,
                 title TEXT NOT NULL,
                 hypothesis TEXT DEFAULT '',
+                projection_hash BLOB,
                 created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'
             );
 

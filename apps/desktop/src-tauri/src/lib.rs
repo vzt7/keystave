@@ -2916,8 +2916,8 @@ mod tests {
                     "branch_id": r16["active_branch_id"],
                     "source_path": "sources/2026-07-01-board-notes.md",
                     "case_id": "2025-w-partnership",
-                    "raw_excerpt": "2026-07-01 @老张 在投委会上决定：所有新合资主体必须先完成穿透尽调与共管开户",
-                    "line_range": "L10-L12"
+                    "raw_excerpt": "2026-07-01 @老张 在投委会上确认：所有新合资主体必须先完成穿透尽调与共管开户",
+                    "line_range": "L1"
                 }),
             )
             .expect("ipc 17 extract_from_source_to_case");
@@ -2925,7 +2925,7 @@ mod tests {
         assert!(r17["active_file_content"]
             .as_str()
             .unwrap()
-            .contains("@source: sources/2026-07-01-board-notes.md#L10-L12"));
+            .contains("@source: sources/2026-07-01-board-notes.md#L1"));
 
         // 18. Global App-Level BYOK Configuration (shared across all projects by default)
         let r18 = bridge

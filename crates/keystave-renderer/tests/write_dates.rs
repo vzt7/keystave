@@ -55,6 +55,11 @@ fn an_undated_cmd_k_capture_is_dated_today() {
 #[test]
 fn an_undated_source_extraction_is_dated_today() {
     let (tmp, mut wb) = workbench();
+    fs::write(
+        tmp.path().join("2026-06-17-w-meeting.md"),
+        "# Notes\n\n@老张 同意补签书面协议\n",
+    )
+    .unwrap();
     wb.extract_from_source_to_case(
         Some("sources/2026-06-17-w-meeting.md".to_string()),
         Some(SAMPLE_CASE.to_string()),

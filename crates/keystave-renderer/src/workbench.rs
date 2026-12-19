@@ -20,6 +20,7 @@ mod helpers;
 mod modes;
 mod projects;
 mod settings_tray;
+mod source_passage;
 mod types;
 mod viewport;
 mod what_if;

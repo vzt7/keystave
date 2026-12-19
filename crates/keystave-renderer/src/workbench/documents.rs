@@ -15,6 +15,7 @@ use super::helpers::{
     extract_title_from_md, list_markdown_files_and_dirs_in_vault, move_path_to_trash,
     normalize_rel_path_slashes, same_path,
 };
+use super::source_passage::{EXTRACTION_HINT, NOTE_PROMPT};
 use super::types::{
     CmdKDumpResult, LiveGrowthTelemetry, UndoRefreshResult, WorkbenchHudSnapshot, INBOX_CASE_ID,
 };
@@ -590,7 +591,7 @@ impl WorkbenchController {
                 .unwrap_or_default();
             let today = local_today();
             format!(
-                "# {effective_title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可在左侧文档列表悬停或右键触发「提炼为节点」，萃取为结构化卷宗节点并自动挂载 `@source` 溯源锚点。\n"
+                "# {effective_title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} {NOTE_PROMPT}\n- {EXTRACTION_HINT}\n"
             )
         });
 
@@ -911,7 +912,17 @@ impl WorkbenchController {
         };
 
         let abs_source = Vault::resolve_rel_path_in_root(&root, &clean_source_path)?;
-        let source_raw = fs::read_to_string(&abs_source).unwrap_or_default();
+        self.ensure_project_writable()?;
+        if !abs_source.is_file() {
+            bail!("Source note is missing or not a regular file: {clean_source_path}");
+        }
+        let source_raw = fs::read_to_string(&abs_source)
+            .with_context(|| format!("Could not read source note {clean_source_path}"))?;
+        let (excerpt_text, anchor) = super::source_passage::resolve(
+            &source_raw,
+            raw_excerpt.as_deref(),
+            line_range.as_deref(),
+        )?;
         let source_title =
             extract_title_from_md(&source_raw).unwrap_or_else(|| clean_source_path.clone());
 
@@ -932,42 +943,7 @@ impl WorkbenchController {
             .or(inferred_case_from_source)
             .unwrap_or_else(|| self.implicit_target_case());
 
-        let excerpt_text = raw_excerpt
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| {
-                let mut bullets: Vec<String> = source_raw
-                    .lines()
-                    .map(|l| l.trim())
-                    .filter(|l| {
-                        !l.is_empty()
-                            && !l.starts_with('#')
-                            && !l.starts_with('>')
-                            && !l.starts_with("---")
-                    })
-                    .map(|l| {
-                        l.trim_start_matches("- ")
-                            .trim_start_matches("* ")
-                            .to_string()
-                    })
-                    .take(2)
-                    .collect();
-                if bullets.is_empty() {
-                    bullets.push(format!(
-                        "从来源手稿《{source_title}》提炼的核心事实与决策结论"
-                    ));
-                }
-                bullets.join("；")
-            });
-
-        let range_suffix = line_range
-            .filter(|r| !r.trim().is_empty())
-            .map(|r| {
-                let clean = r.trim().trim_start_matches('#');
-                format!("#{clean}")
-            })
-            .unwrap_or_else(|| "#L1-L15".to_string());
-
-        let citation = format!("{clean_source_path}{range_suffix} \"{source_title}\"");
+        let citation = format!("{clean_source_path}#{anchor} \"{source_title}\"");
         self.append_capture(
             target_case,
             "从来源手稿提炼 (Distilled from Sources)",

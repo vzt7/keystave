@@ -354,7 +354,7 @@ fn empty_workspace_and_three_state_mount_and_explorer_ops() {
         .extract_from_source_to_case(
             Some("sources/literature/2026/paper-a.md".to_string()),
             Some("wal-review".to_string()),
-            Some("Distributed WAL batching cuts fsync tail latency".to_string()),
+            Some("Key findings on distributed WAL.".to_string()),
             Some("L1-L3".to_string()),
         )
         .expect("extract");

@@ -55,7 +55,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 2. **2-space indented sub-items**:
    - Positive edges: `- <- causes: #id1, #id2`, `- <- supports: #id1`, `- <- depends_on: #id1`, `- -> links: #prin-001`
    - Negative edges: `- ! falsifies: #target1`, `- ! supersedes: #old1`
-   - Source citation: `- @source: sources/<subpath>.{md,markdown,txt}[#L<start>-L<end>] ["<label>"]`
+   - Source citation: `- @source: sources/<subpath>.{md,markdown,txt}[#L<start>[-L<end>]] ["<label>"]`
 
 ### 1.2 `principles/*.md` Syntax
 

@@ -1596,6 +1596,17 @@ mod tests {
                 wb.submit_cmd_k_dump(Some(scope.into()), "Private capture")
                     .unwrap();
             } else {
+                // A rejected extraction must not consume the one-shot provider.
+                for (file, range) in [("deleted.md", None), ("note.md", Some("L2-L3"))] {
+                    assert!(wb
+                        .extract_from_source_to_case(
+                            Some(format!("sources/{file}")),
+                            Some(scope.into()),
+                            None,
+                            range.map(str::to_owned),
+                        )
+                        .is_err());
+                }
                 wb.extract_from_source_to_case(
                     Some("sources/note.md".into()),
                     Some(scope.into()),
@@ -1607,6 +1618,9 @@ mod tests {
             let snap = wb.snapshot_state().unwrap();
             assert!(snap.active_file_content.contains("Mock structured fact"));
             let request = server.join().unwrap();
+            if scope == "project" {
+                assert!(request.contains("Private fact"));
+            }
             assert!(request.contains(&format!("Authorization: Bearer {key}\r\n")));
             assert!(request.contains(r#""model":"test-model""#));
             assert!(wb

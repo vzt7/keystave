@@ -112,7 +112,16 @@ export interface OpenWhatIfStepDialogInput {
   defaultRelation?: WhatIfStepRelationKind;
 }
 
+export interface DraftRecovery {
+  location: string;
+  markdown: string;
+  copyPath: string | null;
+  discard: () => void;
+  saveCopy: () => Promise<void>;
+}
+
 export interface DialogStoreState {
+  draftRecovery: DraftRecovery | null;
   actionConfirm: ActionConfirmModalState;
   actionConfirmCallback: (() => void | Promise<void>) | null;
   createDoc: CreateDocDialogState;
@@ -239,6 +248,7 @@ const INITIAL_ENTITY_AVATAR_PICKER: EntityAvatarPickerDialogState = {
 export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   actionConfirm: createInitialActionConfirmModalState(),
   actionConfirmCallback: null,
+  draftRecovery: null,
   createDoc: INITIAL_CREATE_DOC,
   createWhatIf: INITIAL_CREATE_WHATIF,
   editWhatIfMeta: INITIAL_EDIT_WHATIF_META,
@@ -475,6 +485,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   hasOpenDialog: () => {
     const s = get();
     return (
+      s.draftRecovery !== null ||
       s.actionConfirm.isOpen ||
       s.createDoc.open ||
       s.createWhatIf.open ||
@@ -492,6 +503,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   closeAll: () => {
     const s = get();
     const hadAny =
+      s.draftRecovery !== null ||
       s.actionConfirm.isOpen ||
       s.actionConfirmCallback !== null ||
       s.createDoc.open ||
@@ -506,6 +518,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.entityAvatarPicker.open;
     if (!hadAny) return false;
     set({
+      draftRecovery: null,
       actionConfirm: createInitialActionConfirmModalState(),
       actionConfirmCallback: null,
       createDoc: { ...s.createDoc, open: false },

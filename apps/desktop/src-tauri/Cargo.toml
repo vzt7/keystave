@@ -23,6 +23,10 @@ tauri-plugin-updater = "2"
 ureq.workspace = true
 uuid.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder"] }
+
 [features]
 # Embeds `frontendDist` and serves it over `tauri://localhost`; disable only to load `build.devUrl`.
 default = ["custom-protocol"]

@@ -3,9 +3,11 @@
 import { Compartment, EditorState, Prec, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { splitMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
+import { dialogStore, type DraftRecovery } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, type WorkbenchIpcCommand, type WorkbenchIpcPayloadMap } from "../core/ipc.ts";
+import { matchesScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 
@@ -17,6 +19,8 @@ interface Buffer {
   draft: string | null;
   saving: Promise<boolean> | null;
   conflicted?: boolean;
+  recovery?: DraftRecovery;
+  copying?: boolean;
   reconcile?: (snapshot: RuntimeSnapshot) => void;
 }
 
@@ -109,6 +113,7 @@ function stage(path: string, content: string) {
   if (!active || !wb.editorView || boundView !== wb.editorView) bindEditorDocument(snap);
   if (!active || active.key !== JSON.stringify(targetOf(snap))) return null;
   cancelDebounce();
+  dismissRecovery(active);
   active.draft = content;
   unsaved.set(active.key, active);
   return active;
@@ -146,6 +151,7 @@ async function write(doc: Buffer, content: string): Promise<boolean> {
     doc.baseline = content;
     if (doc === active) wb.lastLoadedFullContent = content;
     if (doc.draft === content) {
+      dismissRecovery(doc);
       doc.draft = null;
       unsaved.delete(doc.key);
       // A newer host snapshot may already have been published while this draft
@@ -173,6 +179,7 @@ async function persist(doc: Buffer): Promise<boolean> {
     if (!await doc.saving) return false;
   }
   if (doc.draft === null) return true;
+  if (doc.copying) return false;
   if (active !== doc || !wb.SNAP || JSON.stringify(targetOf(wb.SNAP)) !== doc.key) return false;
   doc.saving = write(doc, doc.draft).finally(() => { doc.saving = null; });
   return doc.saving;
@@ -215,8 +222,8 @@ export async function prepareEditorRelease(signal?: AbortSignal): Promise<(() =>
     if (signal?.aborted) return null;
     const dirty = unsaved.values().next().value;
     if (!dirty) return release;
-    showToast(tf("doc.saveBeforeClose", { path: draftLocation(dirty) }), "ERROR", { id: "ks-unsaved-close" });
     release();
+    offerRecovery(dirty);
     return null;
   } catch (err) {
     release();
@@ -226,6 +233,7 @@ export async function prepareEditorRelease(signal?: AbortSignal): Promise<(() =>
 
 export function resetDocumentSessionForTest() {
   cancelDebounce();
+  dialogStore.setState({ draftRecovery: null });
   unsaved.clear();
   active = null;
   boundView = null;
@@ -243,6 +251,61 @@ const navigationCommands = new Set<string>([
 
 function draftLocation({ target }: Buffer) {
   return `${target.project_root}/${target.rel_path.slice("sources/".length)} (${target.branch_id})`;
+}
+
+function dismissRecovery(doc: Buffer) {
+  if (doc.recovery && dialogStore.getState().draftRecovery === doc.recovery) {
+    dialogStore.setState({ draftRecovery: null });
+  }
+  doc.recovery = undefined;
+}
+
+// The original path or even its branch can disappear while a draft is parked.
+// Never retarget a draft automatically or overwrite a file to resolve a conflict.
+function offerRecovery(doc: Buffer) {
+  const markdown = doc.draft;
+  if (markdown === null || doc.saving || doc.copying) return;
+  const { project_id, project_root } = doc.target;
+  const scope = { project_id, project_root, branch_id: "main" };
+  const copyPath = markdown.trim() && matchesScope(scope, wb.SNAP) && !wb.SNAP?.read_only_newer_format
+    ? `sources/recovered-${Date.now()}.md` : null;
+  const current = () => unsaved.get(doc.key) === doc && doc.recovery === recovery &&
+    dialogStore.getState().draftRecovery === recovery && !doc.saving && !doc.copying;
+  function discard() {
+    if (!current()) return;
+    dismissRecovery(doc);
+    unsaved.delete(doc.key);
+    doc.draft = null;
+    if (active === doc) {
+      cancelDebounce();
+      active = null;
+      if (wb.SNAP) doc.reconcile?.(wb.SNAP);
+    }
+  }
+  const recovery: DraftRecovery = {
+    markdown, location: draftLocation(doc), copyPath, discard,
+    async saveCopy() {
+      if (!current() || !copyPath || !matchesScope(scope, wb.SNAP)) {
+        throw new Error(t("doc.saveScopeChanged"));
+      }
+      doc.copying = true;
+      try {
+        const { error, result } = await callIpcResult("create_source_file", {
+          ...scope, source_id: copyPath, content: markdown,
+        }, scope);
+        if (error) throw new Error(error);
+        if (result?.file_path !== copyPath || result.project_id !== project_id ||
+            result.branch_id !== "main" || !result.mutation_id?.trim()) {
+          throw new Error(t("doc.saveUnconfirmed"));
+        }
+      } finally {
+        doc.copying = false;
+      }
+      discard();
+    },
+  };
+  doc.recovery = recovery;
+  dialogStore.setState({ draftRecovery: recovery });
 }
 
 function normalizedPath(path: string) {
@@ -269,14 +332,13 @@ function retiringBinding(origin: RuntimeSnapshot, command: string, payload: Reco
   }
 }
 
-function hasDraftUnder(scope: RuntimeSnapshot, path: string) {
-  const from = normalizedPath(path);
-  for (const { target } of unsaved.values()) {
-    if (target.project_id !== scope.active_project_id || target.project_root !== (scope.active_project_root ?? "")) continue;
-    if (target.rel_path === from || target.rel_path.startsWith(from + "/") ||
-        (!from.startsWith("sources/") && target.rel_path.startsWith("sources/" + from + "/"))) return true;
-  }
-  return false;
+function affectedDraft(scope: RuntimeSnapshot, paths?: string[]) {
+  const targets = paths?.map(normalizedPath);
+  return Array.from(unsaved.values()).find(({ target }) =>
+    target.project_id === scope.active_project_id && target.project_root === (scope.active_project_root ?? "") &&
+    (!targets || targets.some(from => target.rel_path === from || target.rel_path.startsWith(from + "/") ||
+      (from.startsWith("what-if/") && target.branch_id === from.replace(/\.md$/, "")) ||
+      (!from.startsWith("sources/") && target.rel_path.startsWith("sources/" + from + "/")))));
 }
 
 // A failed save leaves a recoverable draft under its original key. Navigation
@@ -294,7 +356,7 @@ async function prepareNavigation(
   retires?: (doc: Buffer) => boolean,
 ) {
   const hadDraft = unsaved.size > 0;
-  const saved = !active || active.draft === null || await flush(active);
+  if (active?.draft != null) await flush(active);
   if (wb.SNAP?.active_project_id !== origin.active_project_id ||
       wb.SNAP?.active_project_root !== origin.active_project_root ||
       wb.SNAP?.active_branch_id !== origin.active_branch_id) {
@@ -302,7 +364,10 @@ async function prepareNavigation(
   }
   if (retires) {
     for (const draft of unsaved.values()) {
-      if (retires(draft)) return { error: tf("doc.saveBeforeUnbind", { path: draftLocation(draft) }) };
+      if (retires(draft)) {
+        offerRecovery(draft);
+        return { error: tf("doc.saveBeforeUnbind", { path: draftLocation(draft) }) };
+      }
     }
     if (command !== "trash_vault_entry") return { payload, release: holdEditor() };
   }
@@ -312,14 +377,24 @@ async function prepareNavigation(
     const before = origin.overview?.recent_mutations.find((m) =>
       payload.mutation_id === undefined ? !m.undone : m.mutation_id === payload.mutation_id);
     const target = payload.mutation_id ?? before?.mutation_id;
-    if (!target || (before ? hasDraftUnder(origin, before.file_path) : !saved)) {
+    // Older entries may have fallen out of the recent history. Without a known
+    // target, resolving this project's parked drafts must precede the undo.
+    const paths = before ? [before.file_path] : undefined;
+    if (before?.source_move) paths?.push(before.source_move.from, before.source_move.to);
+    const draft = affectedDraft(origin, paths);
+    if (!target || draft) {
+      if (draft) offerRecovery(draft);
       return { error: t("doc.saveBeforeUndo") };
     }
     return { payload: { ...payload, mutation_id: target }, release: holdEditor() };
   }
   if (command === "move_source_entry" || command === "trash_vault_entry") {
     const from = String(payload.from_rel ?? payload.from_rel_path ?? payload.rel_path ?? "");
-    if (hasDraftUnder(origin, from)) return { error: t("doc.saveBeforeMove") };
+    const draft = affectedDraft(origin, [from]);
+    if (draft) {
+      offerRecovery(draft);
+      return { error: t("doc.saveBeforeMove") };
+    }
     return { payload, release: holdEditor() };
   }
   return { payload };

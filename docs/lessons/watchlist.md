@@ -1,11 +1,15 @@
 # Engineering Watchlist, Known Limits & Ongoing Trade-Offs
 
 - **Scope**: cross-cutting architectural watchpoints, unguarded invariants, platform quirks, and open design trade-offs
-- **Related**: recurring bug history (`PIT-01..50`): [`pitfalls.md`](pitfalls.md); HUD & React Islands rules: [`frontend-and-canvas.md`](../standards/frontend-and-canvas.md); visual system: [`DESIGN.md`](../../DESIGN.md); canvas engine: [`canvas-engine.md`](../modules/canvas-engine.md); plugin kernel: [`plugin-kernel.md`](../modules/plugin-kernel.md)
+- **Related**: recurring bug history (`PIT-01..61`): [`pitfalls.md`](pitfalls.md); HUD & React Islands rules: [`frontend-and-canvas.md`](../standards/frontend-and-canvas.md); visual system: [`DESIGN.md`](../../DESIGN.md); canvas engine: [`canvas-engine.md`](../modules/canvas-engine.md); plugin kernel: [`plugin-kernel.md`](../modules/plugin-kernel.md)
 
 While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never recur, this watchlist tracks **active constraints, invariants without automated test coverage, and deliberate architectural boundaries** reviewers and agents must keep in mind.
 
 ---
+
+## Native window release
+
+- Recheck macOS Dock Quit with a dirty editor and a conflicting draft when upgrading Tao or AppKit. The [termination hook](../arch/system-and-host.md#4-system-tray--lightweight-background-mode) relies on the delegate having no existing `applicationShouldTerminate:` implementation. On Windows check a stalled updater download and an install veto with a real update package. Mock tests cover ordering and cancellation.
 
 ## 1. Invariants Reliant on Code Review (No Automated Guard Yet)
 

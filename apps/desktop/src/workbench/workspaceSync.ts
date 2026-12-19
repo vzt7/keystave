@@ -113,6 +113,9 @@ export function syncEditorDocument(snapshot: RuntimeSnapshot) {
       if (!previous.has(line) && line.trim().startsWith("- [")) added.push(idx + 1);
     });
     wb.editorView.dispatch({
+      // A move or undo still holds the user input gate while installing its
+      // trusted host reply. The new baseline must reach the view in this dispatch.
+      filter: false,
       changes: { from: 0, to: wb.editorView.state.doc.length, insert: body },
       annotations: Transaction.addToHistory.of(false),
       effects: added.length ? [setNewlyWovenLinesEffect.of(added)] : [],

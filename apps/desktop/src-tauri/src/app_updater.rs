@@ -4,8 +4,10 @@
 //! stay inside the Rust host so the webview CSP (`connect-src 'self' ipc: http://ipc.localhost`)
 //! remains strictly loopback/IPC-only.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Runtime};
@@ -105,7 +107,11 @@ pub async fn check<R: Runtime>(
         return Ok(status_from_update(&current_version, guard.as_ref()));
     }
 
-    let updater = app.updater().map_err(|e| format!("{e:#}"))?;
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("{e:#}"))?;
     let found = updater.check().await.map_err(|e| format!("{e:#}"))?;
     let status = status_from_update(&current_version, found.as_ref());
     let mut guard = slot
@@ -116,26 +122,39 @@ pub async fn check<R: Runtime>(
     Ok(status)
 }
 
-impl UpdaterSlot {
-    pub fn has_pending(&self) -> bool {
-        self.pending
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .is_some()
+// Never hold a release permit during the download. The Windows installer
+// exits the process on success. If it returns, drop the permit and let the
+// same editor continue accepting input and handling close requests.
+async fn download_then_install<P>(
+    download: impl Future<Output = Result<Vec<u8>, String>>,
+    release: impl Future<Output = Result<Option<P>, String>>,
+    allow_exit: &AtomicBool,
+    install: impl FnOnce(Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
+    let bytes = download.await?;
+    let permit = release.await?;
+    if permit.is_some() {
+        allow_exit.store(true, Ordering::Release);
     }
+    let result = install(bytes);
+    if permit.is_some() {
+        allow_exit.store(false, Ordering::Release);
+    }
+    result
 }
 
-pub async fn install_pending(
+pub async fn install_pending<P>(
     slot: &UpdaterSlot,
     allow_exit: &AtomicBool,
     on_event: Channel<UpdateInstallEvent>,
+    release: impl Future<Output = Result<Option<P>, String>>,
 ) -> Result<UpdateInstallOutcome, String> {
     if slot.installing.swap(true, Ordering::AcqRel) {
         return Err("an update installation is already in progress".to_string());
     }
     let _guard = InstallGuard(&slot.installing);
 
-    let update = {
+    let mut update = {
         let guard = slot
             .pending
             .lock()
@@ -144,33 +163,30 @@ pub async fn install_pending(
     }
     .ok_or_else(|| "no pending update; run app_update_check first".to_string())?;
 
-    // Windows installers exit the host process at the end of `download_and_install`; permit exit
-    // before launching so the lightweight-mode `ExitRequested` guard never blocks the installer.
-    if cfg!(target_os = "windows") {
-        allow_exit.store(true, Ordering::Release);
-    }
-
+    // The plugin has a separate timeout field on the update package itself.
+    update.timeout = Some(Duration::from_secs(600));
     let mut downloaded_bytes: u64 = 0;
-    let install_res = update
-        .download_and_install(
-            |chunk_len, total_bytes| {
-                downloaded_bytes = downloaded_bytes.saturating_add(chunk_len as u64);
-                let _ = on_event.send(UpdateInstallEvent::Progress {
-                    downloaded_bytes,
-                    total_bytes,
-                });
-            },
-            || {
-                let _ = on_event.send(UpdateInstallEvent::Downloaded);
-            },
-        )
-        .await;
-
-    if cfg!(target_os = "windows") {
-        // An installer that returns leaves a live editor in the process.
-        allow_exit.store(false, Ordering::Release);
-    }
-    install_res.map_err(|err| format!("{err:#}"))?;
+    let download = async {
+        update
+            .download(
+                |chunk_len, total_bytes| {
+                    downloaded_bytes = downloaded_bytes.saturating_add(chunk_len as u64);
+                    let _ = on_event.send(UpdateInstallEvent::Progress {
+                        downloaded_bytes,
+                        total_bytes,
+                    });
+                },
+                || {
+                    let _ = on_event.send(UpdateInstallEvent::Downloaded);
+                },
+            )
+            .await
+            .map_err(|err| format!("{err:#}"))
+    };
+    download_then_install(download, release, allow_exit, |bytes| {
+        update.install(bytes).map_err(|err| format!("{err:#}"))
+    })
+    .await?;
 
     {
         let mut guard = slot
@@ -190,6 +206,42 @@ pub async fn install_pending(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_only_requests_release_after_download_and_obeys_editor_veto() {
+        for (downloaded, approved) in [(false, false), (true, false), (true, true)] {
+            let allow_exit = AtomicBool::new(false);
+            let requested = AtomicBool::new(false);
+            let installed = AtomicBool::new(false);
+            let result = tauri::async_runtime::block_on(download_then_install(
+                async {
+                    assert!(!requested.load(Ordering::Acquire));
+                    assert!(!allow_exit.load(Ordering::Acquire));
+                    downloaded
+                        .then_some(vec![42])
+                        .ok_or_else(|| "timeout".to_owned())
+                },
+                async {
+                    requested.store(true, Ordering::Release);
+                    assert!(!allow_exit.load(Ordering::Acquire));
+                    approved
+                        .then_some(Some(()))
+                        .ok_or_else(|| "draft".to_owned())
+                },
+                &allow_exit,
+                |bytes| {
+                    assert_eq!(bytes, [42]);
+                    assert!(allow_exit.load(Ordering::Acquire));
+                    installed.store(true, Ordering::Release);
+                    Err("installer failed".to_owned())
+                },
+            ));
+            assert!(result.is_err());
+            assert_eq!(requested.load(Ordering::Acquire), downloaded);
+            assert_eq!(installed.load(Ordering::Acquire), downloaded && approved);
+            assert!(!allow_exit.load(Ordering::Acquire));
+        }
+    }
 
     #[test]
     fn release_url_normalizes_leading_v_and_falls_back_to_latest() {

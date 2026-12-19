@@ -15,6 +15,7 @@ import { CanvasNodeDetailIsland } from "./ui/CanvasNodeDetailIsland.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
+import { DraftRecoveryDialog } from "./ui/DraftRecoveryDialog.tsx";
 import { EntityAvatarPickerDialog } from "./ui/EntityAvatarPickerDialog.tsx";
 import { FirstRunOnboardingIsland } from "./ui/FirstRunOnboardingIsland.tsx";
 import { NodeInspectorDialog } from "./ui/NodeInspectorDialog.tsx";
@@ -69,6 +70,7 @@ export function HudRoot() {
       <NodeInspectorDialog />
       <EntityAvatarPickerDialog />
       <ActionConfirmDialog />
+      <DraftRecoveryDialog />
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -435,6 +436,104 @@ test("a host undo does not accept local edits before its result is installed", a
   expect(body()).toBe("restored");
   expect(wb.editorView!.state.readOnly).toBe(false);
   expect(wb.saveDebounceTimer).toBeNull();
+});
+
+test.each(["undo_last_mutation", "move_source_entry"] as const)(
+  "a locked structured document accepts the same-path %s snapshot without local history",
+  async command => {
+    const file = { active_file_path: "cases/case-a.md" };
+    open(snapshot("project", "# After", file));
+    const restored = snapshot("project", "# Before", file);
+    invoke.mockResolvedValueOnce(restored);
+    if (command === "undo_last_mutation") await callIpcResult(command, { mutation_id: "restore" });
+    else await callIpcResult(command, { from_rel: path, to_rel: "sources/renamed.md" });
+    expect(body()).toBe("# Before");
+    open(restored);
+    expect(body()).toBe("# Before");
+    expect(undo(wb.editorView!)).toBe(false);
+    expect(wb.saveDebounceTimer).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("external rename allows saving an exact copy only in the original project after a release veto", async () => {
+  const front = "---\ntitle: My note\n---\n";
+  open(snapshot("lost", front + "original"));
+  edit("my draft");
+  open(snapshot("lost", "other", { active_file_path: "cases/other.md" }));
+  expect(await prepareEditorRelease()).toBeNull();
+  const first = dialogStore.getState().draftRecovery!;
+  expect(first.markdown).toBe(front + "my draft");
+  expect(first.location).toContain("/lost/notes.md");
+  dialogStore.getState().closeAll();
+  first.discard();
+  open(snapshot("another", "unrelated"));
+  await expect(first.saveCopy()).rejects.toThrow();
+  expect(await prepareEditorRelease()).toBeNull();
+  expect(dialogStore.getState().draftRecovery?.copyPath).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  open(snapshot("lost", "other", { active_file_path: "cases/other.md" }));
+  expect(await prepareEditorRelease()).toBeNull();
+  const copy = dialogStore.getState().draftRecovery!;
+  invoke.mockResolvedValueOnce({ snapshot_omitted: true });
+  await expect(copy.saveCopy()).rejects.toThrow();
+  expect(dialogStore.getState().draftRecovery).toBe(copy);
+  invoke.mockResolvedValueOnce({
+    snapshot: snapshot("lost", copy.markdown, { active_file_path: copy.copyPath! }),
+    result: { project_id: "lost", branch_id: "main", file_path: copy.copyPath, mutation_id: "copy" },
+  });
+  await copy.saveCopy();
+  expect(invoke.mock.lastCall?.[1]).toMatchObject({
+    command: "create_source_file",
+    payload: { source_id: copy.copyPath, content: front + "my draft", project_id: "lost", project_root: "/lost" },
+  });
+  expect(dialogStore.getState().draftRecovery).toBeNull();
+  expect(body()).toBe("my draft");
+  const release = await prepareEditorRelease();
+  expect(release).toBeTypeOf("function");
+  release!();
+});
+
+test("discard is explicit, ignores stale dialogs and resets the current editor to its remote baseline", async () => {
+  open(snapshot("conflict", "original"));
+  edit("first");
+  invoke.mockResolvedValue({ error: "conflict", snapshot: snapshot("conflict", "external") });
+  expect(await prepareEditorRelease()).toBeNull();
+  const recovery = dialogStore.getState().draftRecovery!;
+  edit("second");
+  recovery.discard();
+  expect(await prepareEditorRelease()).toBeNull();
+  expect(dialogStore.getState().draftRecovery?.markdown).toBe("second");
+  dialogStore.getState().draftRecovery!.discard();
+  expect(body()).toBe("external");
+  expect(undo(wb.editorView!)).toBe(false);
+  expect(wb.saveDebounceTimer).toBeNull();
+  const release = await prepareEditorRelease();
+  expect(release).toBeTypeOf("function");
+  release!();
+});
+
+test.each([
+  { file_path: "what-if/plan.md" },
+  { file_path: "cases/other.md", source_move: { from: path, to: "sources/other.md" } },
+  { file_path: "cases/other.md", source_move: { from: "sources/other.md", to: path } },
+  null,
+])("undo cannot detach a parked draft or guess an unknown write set (%j)", async entry => {
+  open(snapshot("retained", "before", { active_branch_id: "what-if/plan" }));
+  edit("parked");
+  const main = snapshot("retained", "after", {
+    overview: { recent_mutations: entry ? [{ mutation_id: "target", ...entry }] : [] } as RuntimeSnapshot["overview"],
+  });
+  open(main);
+  expect((await callIpcResult("undo_last_mutation", { mutation_id: "target" })).error).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+  const recovery = dialogStore.getState().draftRecovery!;
+  expect(recovery.markdown).toBe("parked");
+  expect(recovery.location).toContain("what-if/plan");
+  recovery.discard();
+  invoke.mockResolvedValueOnce(main);
+  expect((await callIpcResult("undo_last_mutation", { mutation_id: "target" })).error).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(1);
 });
 
 test("release drains the debounce and holds input through host acknowledgement", async () => {

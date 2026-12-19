@@ -2353,6 +2353,8 @@ dependencies = [
  "anyhow",
  "keystave-core",
  "keystave-renderer",
+ "objc2",
+ "objc2-app-kit",
  "rfd",
  "serde",
  "serde_json",

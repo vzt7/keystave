@@ -1,6 +1,8 @@
 //! Tauri v2 desktop shell: the main workbench window, the menu-bar tray, the macOS Dock icon and
 //! lightweight mode, which destroys the webview while the vault, MCP endpoints and tray keep running.
 
+#[cfg(target_os = "macos")]
+mod macos_termination;
 mod window_release;
 
 use std::net::TcpListener;
@@ -243,6 +245,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             }
         })
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            macos_termination::install(app.handle())?;
             #[cfg(target_os = "macos")]
             if start_lightweight {
                 let _ = crate::macos_dock_icon::apply_process_name(WINDOW_TITLE);
@@ -1137,15 +1141,14 @@ async fn app_update_install<R: Runtime>(
 ) -> Result<UpdateInstallOutcome, String> {
     // Only Windows exits from inside the installer. Other platforms keep
     // accepting edits until the user explicitly restarts the app.
-    let _release = if cfg!(target_os = "windows") {
-        if !state.updater_slot.has_pending() {
-            return Err("no pending update; run app_update_check first".to_string());
+    let release = async {
+        if cfg!(target_os = "windows") {
+            ReleasePermit::request_async(&app).await.map(Some)
+        } else {
+            Ok(None)
         }
-        Some(ReleasePermit::request_async(&app).await?)
-    } else {
-        None
     };
-    app_updater::install_pending(&state.updater_slot, &state.allow_exit, on_event).await
+    app_updater::install_pending(&state.updater_slot, &state.allow_exit, on_event, release).await
 }
 
 /// Relaunches the desktop application after an in-app update is installed on macOS / Linux.
@@ -1891,6 +1894,28 @@ mod tests {
         let permit = pending.join().unwrap().unwrap();
         assert!(!ack(&request, true));
         permit.commit();
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn native_termination_only_bypasses_release_without_an_editor_or_after_approval() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_shell_app(tmp.path());
+        let mut queued = false;
+        assert!(macos_termination::can_terminate(app.handle(), || panic!(
+            "no webview"
+        )));
+        let _main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        assert!(!macos_termination::can_terminate(app.handle(), || queued = true));
+        assert!(queued);
+        app.state::<ShellState>()
+            .allow_exit
+            .store(true, Ordering::Release);
+        assert!(macos_termination::can_terminate(app.handle(), || panic!(
+            "already approved"
+        )));
     }
 
     #[test]

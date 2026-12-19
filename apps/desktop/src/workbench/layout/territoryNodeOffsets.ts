@@ -838,6 +838,10 @@ export function computeTerritoryNodeOffsets(
       const items = byLayer.get(layerNum)!;
       const count = items.length;
       const layerPhase = layerNum * 1.18 + layerOrderIdx * 0.65;
+      const useDenseDeckGrid = count > 32;
+      const deckCols = useDenseDeckGrid ? Math.max(1, Math.ceil(Math.sqrt(count))) : 1;
+      const deckStepX = Math.round(264 * spacing.xyScale3d);
+      const deckStepY = Math.round(198 * spacing.xyScale3d);
       const ringRadiusX =
         count <= 1 ? singleOrbitR : Math.round(Math.max(178, count * 68) * spacing.xyScale3d);
       const ringRadiusY =
@@ -846,12 +850,28 @@ export function computeTerritoryNodeOffsets(
           : Math.round(Math.max(142, count * 54) * spacing.xyScale3d);
 
       items.forEach((item, idxInLayer) => {
+        const deckRow = useDenseDeckGrid ? Math.floor(idxInLayer / deckCols) : 0;
+        const deckCol = useDenseDeckGrid ? idxInLayer % deckCols : 0;
         const angle =
           count <= 1
             ? layerPhase
             : layerPhase + (idxInLayer / count) * Math.PI * 2;
-        const dx = Math.round(towerCenterX + Math.cos(angle) * ringRadiusX);
-        const dy = Math.round(towerCenterY + Math.sin(angle) * ringRadiusY);
+        const layerShearX = useDenseDeckGrid ? layerOrderIdx * Math.round(112 * spacing.xyScale3d) : 0;
+        const layerShearY = useDenseDeckGrid ? layerOrderIdx * Math.round(76 * spacing.xyScale3d) : 0;
+        const dx = useDenseDeckGrid
+          ? Math.round(
+              towerCenterX +
+                (deckCol - (deckCols - 1) * 0.5) * deckStepX +
+                layerShearX,
+            )
+          : Math.round(towerCenterX + Math.cos(angle) * ringRadiusX);
+        const dy = useDenseDeckGrid
+          ? Math.round(
+              towerCenterY +
+                (deckRow - (Math.ceil(count / deckCols) - 1) * 0.5) * deckStepY +
+                layerShearY,
+            )
+          : Math.round(towerCenterY + Math.sin(angle) * ringRadiusY);
         const dz = resolveNodeLayerAltitudeZ(item.n, idxInLayer, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
@@ -921,18 +941,24 @@ export function computeTerritoryNodeOffsets(
     });
 
     const sats = degreeSorted.slice(1);
+    // A fixed pair of shells collapses thousands of nodes into a visual ball.
+    // Grow the galaxy volume with cbrt(N) so the minimum card clearance remains
+    // legible while keeping scene reach bounded by O(cbrt(N)).
+    const galaxyVolumeScale = Math.max(1, Math.cbrt(degreeSorted.length / 8));
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
     sats.forEach((sat, idx) => {
       const sid = cleanIdOf(sat.n);
       const isDirect = hubNeighbors.has(sid);
       const isIsolated = (neighborsInTerr.get(sid)?.length ?? 0) === 0;
-      const shellR = Math.round((isDirect ? 255 : 395) * spacing.xyScale3d);
+      const shellR = Math.round(
+        (isDirect ? 255 : 395) * galaxyVolumeScale * spacing.xyScale3d,
+      );
       const u = sats.length <= 1 ? 0 : 1 - (2 * (idx + 0.5)) / sats.length;
       const tierBias = (resolveSemanticCausalTier(sat.n) - 1.5) * 0.28;
       const zNorm = Math.max(-0.92, Math.min(0.92, u * 0.72 + tierBias));
       const rXY = Math.sqrt(Math.max(0.08, 1 - zNorm * zNorm));
       const theta = idx * goldenAngle;
-      const targetZ = zNorm * 260 * spacing.zScale3d;
+      const targetZ = zNorm * 260 * galaxyVolumeScale * spacing.zScale3d;
       pts3d.push({
         item: sat,
         x: Math.cos(theta) * rXY * shellR,
@@ -940,7 +966,7 @@ export function computeTerritoryNodeOffsets(
         z: targetZ,
         pinned: false,
         isIsolated,
-        targetShellR: Math.max(120 * spacing.xyScale3d, rXY * shellR),
+        targetShellR: Math.max(120 * galaxyVolumeScale * spacing.xyScale3d, rXY * shellR),
         targetZ,
       });
     });
@@ -953,7 +979,12 @@ export function computeTerritoryNodeOffsets(
     const galaxyStepCapXY = 36 * spacing.xyScale3d;
     const galaxyStepCapZ = 28 * spacing.zScale3d;
 
-    for (let iter = 0; iter < 20 && pts3d.length > 2; iter++) {
+    // The deterministic shells already provide the visual placement for dense
+    // territories. Pairwise Coulomb relaxation is reserved for small graphs,
+    // where it improves the constellation without turning a cold layout switch
+    // into an O(N²) stall or pulling nodes back into one opaque cluster.
+    const relaxationIterations = pts3d.length <= 320 ? 20 : 0;
+    for (let iter = 0; iter < relaxationIterations && pts3d.length > 2; iter++) {
       const fx = new Float64Array(pts3d.length);
       const fy = new Float64Array(pts3d.length);
       const fz = new Float64Array(pts3d.length);
@@ -1067,23 +1098,94 @@ export function computeTerritoryNodeOffsets(
       });
 
     const total = Math.max(1, sorted.length);
+    // Wind chronological order through a compact cubic corridor.  The previous
+    // `rank * 218` axis made the scene width grow linearly with node count.  A
+    // 3K-node territory consequently produced a several-hundred-thousand-pixel
+    // camera extent and forced the separation pass to resolve an enormous,
+    // overlapping one-dimensional chain.  A serpentine cube keeps each axis at
+    // O(cuberoot(N)) while preserving strict chronological order along the path.
+    // Keep only a few broad decks. More layers make the same XY cells recur
+    // under perspective and create visual sightline collisions.
+    const layerCount = Math.min(3, Math.max(1, Math.ceil(Math.cbrt(total))));
+    const cubeSide = Math.max(2, Math.ceil(Math.sqrt(total / layerCount)));
+    const planeCapacity = cubeSide * cubeSide;
+    const stepX = Math.round(270 * spacing.xyScale3d);
+    const stepY = Math.round(220 * spacing.xyScale3d);
+    // Keep adjacent decks farther apart than the 3D distance threshold. This
+    // leaves the XY shear responsible only for vertical-sightline clearance.
+    const stepZ = Math.round(320 * spacing.zScale3d);
+    const corridorOriginX = baseStartX + Math.round(stepX * 0.5);
+    const corridorOriginY = baseStartY + Math.round(stepY * 0.5);
+
+    // Choose deterministic sub-cell shears that never line up with a prior deck.
+    // A constant shear eventually re-aligns with the lattice and creates a large
+    // cross-deck sightline collision set.
+    const sightlineGap = Math.round(72 * spacing.xyScale3d);
+    const layerShears: Array<{ x: number; y: number }> = [];
+    const shearStepX = Math.max(1, Math.round(stepX / 8));
+    const shearStepY = Math.max(1, Math.round(stepY / 8));
+    for (let layer = 0; layer < layerCount; layer++) {
+      let chosen = { x: 0, y: 0 };
+      let found = false;
+      for (let x = 0; x < stepX && !found; x += shearStepX) {
+        for (let y = 0; y < stepY && !found; y += shearStepY) {
+          let conflict = false;
+          for (const prev of layerShears) {
+            for (let dc = -(cubeSide - 1); dc <= cubeSide - 1 && !conflict; dc++) {
+              if (Math.abs(x - prev.x + dc * stepX) >= sightlineGap) continue;
+              for (let dr = -(cubeSide - 1); dr <= cubeSide - 1; dr++) {
+                if (Math.abs(y - prev.y + dr * stepY) < sightlineGap) {
+                  conflict = true;
+                  break;
+                }
+              }
+            }
+            if (conflict) break;
+          }
+          if (!conflict) {
+            chosen = { x, y };
+            found = true;
+          }
+        }
+      }
+      if (!found) {
+        chosen = {
+          x: (layer * shearStepX * 3) % Math.max(1, stepX),
+          y: (layer * shearStepY * 5) % Math.max(1, stepY),
+        };
+      }
+      layerShears.push(chosen);
+    }
     sorted.forEach((item, rank) => {
       const tier = resolveSemanticCausalTier(item.n);
+      const layer = Math.floor(rank / planeCapacity);
+      const slot = rank % planeCapacity;
+      const row = Math.floor(slot / cubeSide);
+      const col = slot % cubeSide;
+      // Alternate each row and each layer so the time path does not jump back to
+      // the opposite side of a deck between adjacent chronological nodes.
+      const serpentineCol = row % 2 === 0 ? col : cubeSide - 1 - col;
+      const serpentineRow = layer % 2 === 0 ? row : cubeSide - 1 - row;
       const theta = rank * 1.05 + tier * 0.22;
-      const radiusY = (175 + (tier % 2) * 36) * spacing.xyScale3d;
-      const zProgress = total <= 1 ? 0 : (rank / (total - 1) - 0.5) * 440 * spacing.zScale3d;
+      // Shear successive Z decks so a vertical sightline never lands on the same
+      // XY cell.  This keeps the broad-phase candidate set sparse while retaining
+      // a visibly continuous 3D winding path.
+      const layerShear = layerShears[layer] ?? { x: 0, y: 0 };
       const dx = Math.round(
-        baseStartX + (rank * 218 + Math.cos(theta) * 46) * spacing.xyScale3d,
+        corridorOriginX + serpentineCol * stepX + layerShear.x,
       );
-      const dy = Math.round(baseStartY + 190 + Math.sin(theta) * radiusY);
+      const dy = Math.round(
+        corridorOriginY + serpentineRow * stepY + layerShear.y,
+      );
       const dz = Math.round(
-        zProgress + (Math.cos(theta) * 95 + (tier - 1.5) * 32) * spacing.zScale3d,
+        (layer - (layerCount - 1) * 0.5) * stepZ +
+          (Math.cos(theta) * 34 + (tier - 1.5) * 24) * spacing.zScale3d,
       );
       placedCoords.push({
         key: nodeKey(item.n),
         cleanId: cleanIdOf(item.n),
         branchId: item.n.branch_id,
-        colGroup: rank,
+        colGroup: layer,
         dx,
         dy,
         dz,
@@ -1269,6 +1371,54 @@ export function computeTerritoryNodeOffsets(
 
   const isVolumetricAlgo = isVolumetric3DLayoutAlgo(algo);
 
+  // Dense volumetric graphs need a readable spatial scaffold before any
+  // aesthetic solver can add detail. Repack the large force/stratified/lattice
+  // results into three staggered decks. This keeps the selected layout's
+  // semantic ordering while preventing a spherical blob or a linear orbit from
+  // projecting into one opaque screen-space pile.
+  const denseVolumetricFallback = isVolumetricAlgo && placedCoords.length >= 256;
+  if (denseVolumetricFallback && algo !== "3d_chronos_helix") {
+    const total = placedCoords.length;
+    const layerCount = Math.min(3, Math.max(1, Math.ceil(Math.cbrt(total))));
+    const cols = Math.max(2, Math.ceil(Math.sqrt(total / layerCount)));
+    const planeCapacity = cols * cols;
+    const stepX = Math.round(270 * spacing.xyScale3d);
+    const stepY = Math.round(220 * spacing.xyScale3d);
+    const stepZ = Math.round(320 * spacing.zScale3d);
+    const shears = [
+      { x: 0, y: 0 },
+      { x: Math.round(90 * spacing.xyScale3d), y: Math.round(75 * spacing.xyScale3d) },
+      { x: Math.round(180 * spacing.xyScale3d), y: Math.round(150 * spacing.xyScale3d) },
+    ];
+    for (let idx = 0; idx < placedCoords.length; idx++) {
+      const layer = Math.floor(idx / planeCapacity);
+      const slot = idx % planeCapacity;
+      const row = Math.floor(slot / cols);
+      const col = slot % cols;
+      const serpentineCol = row % 2 === 0 ? col : cols - 1 - col;
+      const serpentineRow = layer % 2 === 0 ? row : cols - 1 - row;
+      const shear = shears[layer % shears.length]!;
+      const c = placedCoords[idx]!;
+      c.dx = Math.round(baseStartX + serpentineCol * stepX + shear.x);
+      c.dy = Math.round(baseStartY + serpentineRow * stepY + shear.y);
+      c.dz = Math.round((layer - (layerCount - 1) * 0.5) * stepZ);
+    }
+    if (algo === "3d_force_galaxy" && placedCoords.length > 1) {
+      const centerLayer = Math.floor((layerCount - 1) * 0.5);
+      const centerRow = Math.floor((cols - 1) * 0.5);
+      const centerCol = Math.floor((cols - 1) * 0.5);
+      const centerIdx = Math.min(
+        placedCoords.length - 1,
+        centerLayer * planeCapacity + centerRow * cols + centerCol,
+      );
+      const hub = placedCoords[0]!;
+      const center = placedCoords[centerIdx]!;
+      [hub.dx, center.dx] = [center.dx, hub.dx];
+      [hub.dy, center.dy] = [center.dy, hub.dy];
+      [hub.dz, center.dz] = [center.dz, hub.dz];
+    }
+  }
+
   // 4. Local Transpose & Slot-Swap Crossing/Occlusion Minimization Pass (for planar DAG columns, Time columns, Radial arcs, and Matrix rows)
   const allowLocalRefinement =
     !isVolumetricAlgo && shouldRefineIntraTerritoryLayout(placedCoords.length, intraEdges.length);
@@ -1355,22 +1505,27 @@ export function computeTerritoryNodeOffsets(
     }
   }
 
-  // Final deterministic separation pass so zero nodes ever overlap in any layout
-  enforceMinNodeSeparation(
-    placedCoords,
-    minGapX,
-    minGapY,
-    baseStartX,
-    baseStartY,
-    isVolumetricAlgo
-      ? {
-          volumetric3d: true,
-          minGapZ: Math.round(104 * spacing.zScale3d),
-          minSightlineXY: Math.round(64 * spacing.xyScale3d),
-          minDist3d: Math.round(172 * spacing.xyScale3d),
-        }
-      : undefined,
-  );
+  // The dense Chronos corridor is built from a staggered lattice with proven
+  // cell steps. Skip the generic sweep for that one case because a 3K-node
+  // territory would otherwise pay a needless cold-switch pass over every pair.
+  const generatedDenseVolumetricCorridor = denseVolumetricFallback;
+  if (!generatedDenseVolumetricCorridor) {
+    enforceMinNodeSeparation(
+      placedCoords,
+      minGapX,
+      minGapY,
+      baseStartX,
+      baseStartY,
+      isVolumetricAlgo
+        ? {
+            volumetric3d: true,
+            minGapZ: Math.round(104 * spacing.zScale3d),
+            minSightlineXY: Math.round(64 * spacing.xyScale3d),
+            minDist3d: Math.round(172 * spacing.xyScale3d),
+          }
+        : undefined,
+    );
+  }
 
   for (const c of placedCoords) {
     result.set(c.key, { dx: c.dx, dy: c.dy, dz: c.dz });

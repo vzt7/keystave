@@ -234,13 +234,190 @@ export function enforceMinNodeSeparation(
   const minGapZ = options?.minGapZ ?? 104;
   const minSightlineXY = options?.minSightlineXY ?? 60;
   const minDist3d = options?.minDist3d ?? 124;
-  const maxPasses = coords.length > 120 ? 24 : 40;
+  // Compact 3D corridors can still move a node across a broad-phase bucket in
+  // the final sweep.  Give large scenes a few extra convergence passes so the
+  // deterministic safety invariant reaches a stable fixed point.
+  const maxPasses = coords.length > 120 ? 32 : 40;
+
+  // The old all-pairs sweep made volumetric layouts quadratic in both the number of
+  // nodes and the number of convergence passes.  A 3K-node territory could therefore
+  // spend hundreds of millions of iterations in this final safety pass.  Keep the
+  // exact overlap predicate below, but use a broad phase with deterministic spatial
+  // buckets.  Buckets are rebuilt once per pass because coordinates move during the
+  // sweep.  The XY index is intentionally retained for 3D too.  Nodes on different
+  // Z decks still need the vertical-sightline clearance check, so a Z-only index
+  // would miss those pairs.
+  const cellX = Math.max(1, minGapX);
+  const cellY = Math.max(1, minGapY);
+  const cellZ = Math.max(1, minGapZ);
+  const sightlineCell = Math.max(1, minSightlineXY);
+  const xyCellKey = (x: number, y: number) =>
+    `${Math.floor(x / cellX)}:${Math.floor(y / cellY)}`;
+  const sightlineCellKey = (x: number, y: number) =>
+    `${Math.floor(x / sightlineCell)}:${Math.floor(y / sightlineCell)}`;
+  const xyzCellKey = (x: number, y: number, z: number) =>
+    `${Math.floor(x / cellX)}:${Math.floor(y / cellY)}:${Math.floor(z / cellZ)}`;
+  const addBucket = (grid: Map<string, number[]>, key: string, index: number) => {
+    const bucket = grid.get(key);
+    if (bucket) bucket.push(index);
+    else grid.set(key, [index]);
+  };
+  const collectBucketCandidates = (
+    grid: Map<string, number[]>,
+    x: number,
+    y: number,
+    z: number,
+    radiusX: number,
+    radiusY: number,
+    radiusZ: number,
+    includeZ: boolean,
+    gridCellX: number,
+    gridCellY: number,
+    candidates: number[],
+    seen: Int32Array,
+    stamp: number,
+  ) => {
+    const addCandidates = (bucket: number[] | undefined) => {
+      if (!bucket) return;
+      for (const index of bucket) {
+        if (seen[index] === stamp) continue;
+        seen[index] = stamp;
+        candidates.push(index);
+      }
+    };
+    const ix = Math.floor(x / gridCellX);
+    const iy = Math.floor(y / gridCellY);
+    const iz = Math.floor(z / cellZ);
+    for (let ox = -radiusX; ox <= radiusX; ox++) {
+      for (let oy = -radiusY; oy <= radiusY; oy++) {
+        if (includeZ) {
+          for (let oz = -radiusZ; oz <= radiusZ; oz++) {
+            addCandidates(grid.get(`${ix + ox}:${iy + oy}:${iz + oz}`));
+          }
+        } else {
+          addCandidates(grid.get(`${ix + ox}:${iy + oy}`));
+        }
+      }
+    }
+  };
 
   for (let pass = 0; pass < maxPasses; pass++) {
+    const xyGrid = new Map<string, number[]>();
+    const sightlineGrid = new Map<string, number[]>();
+    const xyzGrid = new Map<string, number[]>();
+    const currentXYKeys = new Array<string | undefined>(coords.length);
+    const currentSightlineKeys = new Array<string | undefined>(coords.length);
+    const currentXYZKeys = new Array<string | undefined>(coords.length);
+    for (let index = 0; index < coords.length; index++) {
+      const c = coords[index];
+      if (volumetric3d) {
+        const sightKey = sightlineCellKey(c.dx, c.dy);
+        const xyzKey = xyzCellKey(c.dx, c.dy, c.dz ?? 0);
+        currentSightlineKeys[index] = sightKey;
+        currentXYZKeys[index] = xyzKey;
+        addBucket(sightlineGrid, sightKey, index);
+        addBucket(xyzGrid, xyzKey, index);
+      } else {
+        const xyKey = xyCellKey(c.dx, c.dy);
+        currentXYKeys[index] = xyKey;
+        addBucket(xyGrid, xyKey, index);
+      }
+
+    }
+
+    const reindexMovedNode = (index: number) => {
+      const c = coords[index];
+      if (volumetric3d) {
+        const sightKey = sightlineCellKey(c.dx, c.dy);
+        if (sightKey !== currentSightlineKeys[index]) {
+          currentSightlineKeys[index] = sightKey;
+          addBucket(sightlineGrid, sightKey, index);
+        }
+        const xyzKey = xyzCellKey(c.dx, c.dy, c.dz ?? 0);
+        if (xyzKey !== currentXYZKeys[index]) {
+          currentXYZKeys[index] = xyzKey;
+          addBucket(xyzGrid, xyzKey, index);
+        }
+      } else {
+        const xyKey = xyCellKey(c.dx, c.dy);
+        if (xyKey !== currentXYKeys[index]) {
+          currentXYKeys[index] = xyKey;
+          addBucket(xyGrid, xyKey, index);
+        }
+      }
+    };
+
     let movedAny = false;
+    const seenCandidates = new Int32Array(coords.length);
+    const candidates: number[] = [];
+    let candidateStamp = 0;
     for (let i = 0; i < coords.length; i++) {
-      for (let j = i + 1; j < coords.length; j++) {
-        const a = coords[i];
+      const a = coords[i];
+      candidates.length = 0;
+      candidateStamp++;
+      if (candidateStamp === 2_147_483_647) {
+        seenCandidates.fill(0);
+        candidateStamp = 1;
+      }
+      // A radius of two keeps the broad phase conservative when a node crosses a
+      // bucket boundary after an earlier pair in the same pass moved it.  Under the
+      // normal predicate a valid pair lives in an adjacent bucket at most.
+      if (volumetric3d) {
+        // Distinct Z decks only need the smaller sightline clearance.  A compact
+        // XY cell avoids collecting every node stacked in one column of the 3D
+        // corridor, which would reintroduce a near-quadratic candidate set.
+        collectBucketCandidates(
+          sightlineGrid,
+          a.dx,
+          a.dy,
+          a.dz ?? 0,
+          Math.ceil(minSightlineXY / sightlineCell),
+          Math.ceil(minSightlineXY / sightlineCell),
+          0,
+          false,
+          sightlineCell,
+          sightlineCell,
+          candidates,
+          seenCandidates,
+          candidateStamp,
+        );
+        collectBucketCandidates(
+          xyzGrid,
+          a.dx,
+          a.dy,
+          a.dz ?? 0,
+          2,
+          2,
+          2,
+          true,
+          cellX,
+          cellY,
+          candidates,
+          seenCandidates,
+          candidateStamp,
+        );
+      } else {
+        collectBucketCandidates(
+          xyGrid,
+          a.dx,
+          a.dy,
+          a.dz ?? 0,
+          2,
+          2,
+          0,
+          false,
+          cellX,
+          cellY,
+          candidates,
+          seenCandidates,
+          candidateStamp,
+        );
+      }
+
+      // Bucket insertion and traversal are deterministic, so a reused candidate
+      // array avoids the per-node Set/Array.from/sort allocation on dense scenes.
+      for (const j of candidates) {
+        if (j <= i) continue;
         const b = coords[j];
         const diffX = b.dx - a.dx;
         const diffY = b.dy - a.dy;
@@ -273,6 +450,8 @@ export function enforceMinNodeSeparation(
             const halfB = totalShift - halfA;
             a.dx = Math.round(a.dx - signX * halfA);
             b.dx = Math.round(b.dx + signX * halfB);
+            reindexMovedNode(i);
+            reindexMovedNode(j);
           } else {
             const signY = diffY === 0 ? ((i + j) % 2 === 0 ? 1 : -1) : diffY > 0 ? 1 : -1;
             const totalShift = penY + 4;
@@ -280,6 +459,8 @@ export function enforceMinNodeSeparation(
             const halfB = totalShift - halfA;
             a.dy = Math.round(a.dy - signY * halfA);
             b.dy = Math.round(b.dy + signY * halfB);
+            reindexMovedNode(i);
+            reindexMovedNode(j);
           }
           movedAny = true;
         }

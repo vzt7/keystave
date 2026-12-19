@@ -23,6 +23,11 @@ import {
   shouldKeepNodeUnculled,
 } from "../viewCulling.ts";
 import { liveSandboxSceneReach3D } from "../sandboxProjection.ts";
+import {
+  buildDenseNodeRenderOrderIndices,
+  DENSE_EDGE_INTERACTION_BUDGET,
+  resolveDenseNodeRenderStride3D,
+} from "../lod.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 import type { SandboxTerritoryLayout3D } from "./territories3d.ts";
 
@@ -37,12 +42,43 @@ export function renderSandboxGpuBase3D(
   territoryLayout: SandboxTerritoryLayout3D,
   activelyDraggedNodeId: string | null = null,
 ) {
-  const { isNodeSelected, primarySandboxEntries, rig, selectedCleanId } = scene;
+  const { isNodeSelected, primarySandboxEntries, rig, selectedCleanId, spotlightSet } = scene;
   const { preparedTerritories } = territoryLayout;
   const canvasRect3d = computeVisibleCanvasRect3D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
+  const denseNodeRenderStride3d = resolveDenseNodeRenderStride3D(
+    primarySandboxEntries.length,
+    wb.zoom,
+  );
+  const denseNodeOrderIndices3d =
+    denseNodeRenderStride3d > 1
+      ? buildDenseNodeRenderOrderIndices(
+          primarySandboxEntries.length,
+          denseNodeRenderStride3d,
+          (nodeIdx) => {
+            const pair = primarySandboxEntries[nodeIdx];
+            if (!pair) return false;
+            const item = pair[1];
+            const cleanId = item.cleanId;
+            if (item.isDimmedOtherDoc) return false;
+            return Boolean(
+              isNodeSelected(cleanId) ||
+                wb.hoveredNodeId === cleanId ||
+                selectedCleanId === cleanId ||
+                item.isHighlightedEntity ||
+                item.expandMix > 0.01 ||
+                item.temporalPulse > 0.28 ||
+                (spotlightSet && item.inSpotlight),
+            );
+          },
+          DENSE_EDGE_INTERACTION_BUDGET,
+        )
+      : null;
+  const nodeRenderEntries3d = denseNodeOrderIndices3d
+    ? denseNodeOrderIndices3d.map((idx) => primarySandboxEntries[idx]!).filter(Boolean)
+    : primarySandboxEntries;
   // Filter visible 3D node models first, then depth-sort only the visible subset
-  const sortedModels = primarySandboxEntries;
-  const visibleModels = primarySandboxEntries
+  const sortedModels = nodeRenderEntries3d;
+  const visibleModels = nodeRenderEntries3d
     .filter(([, item]) => {
       if (item.temporalPresence < 0.012) {
         return false;

@@ -67,7 +67,13 @@ import {
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
-import { resolveEdgeLodTier } from "../lod.ts";
+import {
+  buildDenseEdgeRouteOrderIndices,
+  resolveDenseEdgeBundleMemberStride3D,
+  DENSE_EDGE_INTERACTION_BUDGET,
+  resolveDenseEdgeRouteStride3D,
+  resolveEdgeLodTier,
+} from "../lod.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
@@ -95,6 +101,10 @@ const reusableBundleBadges3D: EdgeBundleBadge[] = [];
 let bundleMemberLiftPrev3D = new Float64Array(0);
 let bundleMemberLiftNext3D = new Float64Array(0);
 let lastBundleSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
+let lastDenseRouteSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
+let lastDenseRouteInteractionKey3d = "";
+let lastDenseRouteStride3d = 1;
+let lastDenseRouteOrderIndices3d: number[] | null = null;
 
 
 /** Draws the dashed counterfactual plinth rings under `what-if/*` sculptures. */
@@ -192,6 +202,97 @@ export function routeSandboxEdges3D(
   const { edgeSourceNodeIdx, edgeTargetNodeIdx } = sceneStatic.activeModeStatic;
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
+  const denseEdgeRouteStride3d = resolveDenseEdgeRouteStride3D(edgeCount, wb.zoom);
+  const isFocusedDenseEdge3d = (
+    orderIdx: number,
+    sClean: string,
+    tClean: string,
+    edgeKey?: string,
+    bundleIdx = -1,
+  ) => {
+    if (
+      wb.selectedNodeIds.has(sClean) ||
+      wb.selectedNodeIds.has(tClean) ||
+      selectedCleanId === sClean ||
+      selectedCleanId === tClean ||
+      wb.hoveredNodeId === sClean ||
+      wb.hoveredNodeId === tClean ||
+      spotlightSet?.has(sClean) ||
+      spotlightSet?.has(tClean)
+    ) {
+      return true;
+    }
+    const source = placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]];
+    const target = placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]];
+    if (source?.isHighlightedEntity || target?.isHighlightedEntity) return true;
+    if (edgeKey && (wb.edgeHighlightMixMap.get(edgeKey) ?? 0) > 0.3) return true;
+    if (wb.hoveredEdgeBundleKey !== null && bundleIdx >= 0) {
+      const bundle = sceneStatic.edgeBundles[bundleIdx];
+      if (bundle && edgeBundleKey(bundle) === wb.hoveredEdgeBundleKey) return true;
+    }
+    return false;
+  };
+  const keepDenseEdge3d = (
+    orderIdx: number,
+    sClean: string,
+    tClean: string,
+    edgeKey?: string,
+    bundleIdx = -1,
+  ) =>
+    denseEdgeRouteStride3d === 1 ||
+    orderIdx % denseEdgeRouteStride3d === 0 ||
+    isFocusedDenseEdge3d(orderIdx, sClean, tClean, edgeKey, bundleIdx);
+  const hasForcedDenseEdges =
+    wb.selectedNodeIds.size > 0 ||
+    selectedCleanId !== null ||
+    wb.hoveredNodeId !== null ||
+    wb.hoveredEdgeBundleKey !== null ||
+    Boolean(spotlightSet && spotlightSet.size > 0) ||
+    primarySandboxEntries.some(([, item]) => item.isHighlightedEntity);
+  const denseRouteInteractionKey3d = [
+    Array.from(wb.selectedNodeIds).join(","),
+    selectedCleanId ?? "",
+    wb.hoveredNodeId ?? "",
+    wb.hoveredEdgeBundleKey ?? "",
+    spotlightSet ? Array.from(spotlightSet).join(",") : "",
+    scene.activeEntitySpotlightName ?? "",
+  ].join("|");
+  let denseRouteOrderIndices3d: number[] | null;
+  if (
+    lastDenseRouteSceneStatic3d === sceneStatic &&
+    lastDenseRouteInteractionKey3d === denseRouteInteractionKey3d &&
+    lastDenseRouteStride3d === denseEdgeRouteStride3d
+  ) {
+    denseRouteOrderIndices3d = lastDenseRouteOrderIndices3d;
+  } else {
+    denseRouteOrderIndices3d =
+      denseEdgeRouteStride3d > 1
+        ? buildDenseEdgeRouteOrderIndices(
+            edgeCount,
+            denseEdgeRouteStride3d,
+            hasForcedDenseEdges
+              ? (orderIdx) => {
+                  const staticEdge = staticEdges[orderIdx];
+                  return Boolean(
+                    staticEdge &&
+                      isFocusedDenseEdge3d(
+                        orderIdx,
+                        staticEdge.sClean,
+                        staticEdge.tClean,
+                        staticEdge.edgeKey3d,
+                        staticEdge.bundleIdx,
+                      ),
+                  );
+                }
+              : undefined,
+            DENSE_EDGE_INTERACTION_BUDGET,
+          )
+        : null;
+    lastDenseRouteSceneStatic3d = sceneStatic;
+    lastDenseRouteInteractionKey3d = denseRouteInteractionKey3d;
+    lastDenseRouteStride3d = denseEdgeRouteStride3d;
+    lastDenseRouteOrderIndices3d = denseRouteOrderIndices3d;
+  }
   const { canvasRect3d } = gpuPass;
   const viewCenterCx = (canvasRect3d.minX + canvasRect3d.maxX) * 0.5;
   const viewCenterCy = (canvasRect3d.minY + canvasRect3d.maxY) * 0.5;
@@ -242,7 +343,14 @@ export function routeSandboxEdges3D(
     for (let bundleIdx = 0; bundleIdx < edgeBundles.length; bundleIdx++) {
       const trunk = reusableBundleTrunks3D[bundleIdx]!;
       resetEdgeBundleTrunk(trunk);
-      for (const orderIdx of edgeBundles[bundleIdx]!.members) {
+      const members = edgeBundles[bundleIdx]!.members;
+      const memberStride = resolveDenseEdgeBundleMemberStride3D(
+        members.length,
+        edgeCount,
+        wb.zoom,
+      );
+      for (let memberOffset = 0; memberOffset < members.length; memberOffset += memberStride) {
+        const orderIdx = members[memberOffset]!;
         const s = placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]];
         const tNode = placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]];
         if (!s || !tNode || s.temporalPresence < 0.15 || tNode.temporalPresence < 0.15) continue;
@@ -312,7 +420,9 @@ export function routeSandboxEdges3D(
   };
   const candidates3d: PreparedEdge3D[] = [];
 
-  for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+  const routeOrderCount3d = denseRouteOrderIndices3d?.length ?? edgeCount;
+  for (let routeOrderIdx = 0; routeOrderIdx < routeOrderCount3d; routeOrderIdx++) {
+    const orderIdx = denseRouteOrderIndices3d?.[routeOrderIdx] ?? routeOrderIdx;
     const sIdx = edgeSourceNodeIdx[orderIdx];
     const tIdx = edgeTargetNodeIdx[orderIdx];
     if (sIdx < 0 || tIdx < 0) continue;
@@ -321,6 +431,18 @@ export function routeSandboxEdges3D(
     if (!s || !tNode) continue;
 
     const edgeMeta = staticEdges[orderIdx];
+    if (
+      !edgeMeta ||
+      !keepDenseEdge3d(
+        orderIdx,
+        edgeMeta.sClean,
+        edgeMeta.tClean,
+        edgeMeta.edgeKey3d,
+        edgeMeta.bundleIdx,
+      )
+    ) {
+      continue;
+    }
     const {
       edge: e,
       sClean,

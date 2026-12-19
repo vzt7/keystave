@@ -136,6 +136,56 @@ test("dense 3K territory placement stays within the layout budget", () => {
   assert.deepEqual([...offsets.entries()], [...repeat.entries()]);
 });
 
+test("dense 3D chronos helix stays compact and deterministic", () => {
+  const { nodes, edges } = denseTerritory(3_000, 0);
+  const offsets = computeTerritoryNodeOffsets(nodes, edges, "3d_chronos_helix", "3d");
+  assert.equal(offsets.size, nodes.length);
+
+  const positions = [...offsets.values()];
+  const spanX = Math.max(...positions.map((p) => p.dx)) - Math.min(...positions.map((p) => p.dx));
+  const spanY = Math.max(...positions.map((p) => p.dy)) - Math.min(...positions.map((p) => p.dy));
+  const spanZ =
+    Math.max(...positions.map((p) => p.dz ?? 0)) - Math.min(...positions.map((p) => p.dz ?? 0));
+  // The old rank-linear helix produced a >600Kpx X extent for 3K nodes.  The
+  // bounded cubic corridor keeps all three axes in a practical camera range.
+  assert.ok(spanX < 20_000, `chronos X extent grew unexpectedly: ${spanX}`);
+  assert.ok(spanY < 20_000, `chronos Y extent grew unexpectedly: ${spanY}`);
+  assert.ok(spanZ < 20_000, `chronos Z extent grew unexpectedly: ${spanZ}`);
+  assert.ok(new Set(positions.map((p) => p.dz ?? 0)).size >= 3);
+
+  const repeat = computeTerritoryNodeOffsets(nodes, edges, "3d_chronos_helix", "3d");
+  assert.deepEqual([...offsets.entries()], [...repeat.entries()]);
+});
+
+test("3D chronos separation keeps neighboring cards out of the same corridor", () => {
+  const { nodes, edges } = denseTerritory(300, 0);
+  const assertSeparated = (algo: "3d_chronos_helix" | "3d_stratified" | "3d_force_galaxy" | "3d_lattice") => {
+    const offsets = computeTerritoryNodeOffsets(nodes, edges, algo, "3d");
+    const positions = nodes.map((node) => offsets.get(`${node.node_id}::main`)!);
+    for (let i = 0; i < positions.length; i++) {
+      const a = positions[i];
+      for (let j = i + 1; j < positions.length; j++) {
+        const b = positions[j];
+        const dx = Math.abs(a.dx - b.dx);
+        const dy = Math.abs(a.dy - b.dy);
+        const dz = Math.abs((a.dz ?? 0) - (b.dz ?? 0));
+        let req = 236;
+        if (dz >= 104) {
+          const needXY = dz < 172 ? Math.ceil(Math.sqrt(Math.max(0, 172 * 172 - dz * dz))) : 0;
+          req = Math.max(64, needXY);
+        }
+        assert.ok(
+          !(dx < req && dy < (dz >= 104 ? req : 170)),
+          `${algo} corridor overlap at pair ${i}/${j} (dx=${dx}, dy=${dy}, dz=${dz})`,
+        );
+      }
+    }
+  };
+  for (const algo of ["3d_chronos_helix", "3d_stratified", "3d_force_galaxy", "3d_lattice"] as const) {
+    assertSeparated(algo);
+  }
+});
+
 test("dense 3K/24K canonical solve stays on the deterministic base path", () => {
   const { files, nodes, edges } = denseProject();
   const solve = () =>
@@ -154,4 +204,24 @@ test("dense 3K/24K canonical solve stays on the deterministic base path", () => 
   assert.equal(first.placedTerritories.length, 40);
   const repeat = solve();
   assert.deepEqual([...first.nodeOffsets.entries()], [...repeat.nodeOffsets.entries()]);
+});
+
+test("dense volumetric territory placement stays bounded across 3D layouts", () => {
+  const { files, nodes, edges } = denseProject();
+  for (const algo of ["3d_stratified", "3d_force_galaxy", "3d_chronos_helix", "3d_lattice"] as const) {
+    const solved = solveCanonicalSpatialLayoutCore({
+      mode: "3d",
+      algo,
+      files,
+      rawSceneNodes: nodes,
+      rawSceneEdges: edges,
+      paddingPreset: "standard",
+      activeBranchId: "main",
+      includeAllWhatIfBranches: false,
+    });
+    const xs = solved.placedTerritories.map((item) => item.originX + item.bounds.localMinX);
+    const ys = solved.placedTerritories.map((item) => item.originY + item.bounds.localMinY);
+    assert.ok(Math.max(...xs) - Math.min(...xs) < 20_000, `${algo} X scene span is too wide`);
+    assert.ok(Math.max(...ys) - Math.min(...ys) < 20_000, `${algo} Y scene span is too wide`);
+  }
 });

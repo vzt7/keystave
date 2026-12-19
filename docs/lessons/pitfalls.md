@@ -361,6 +361,6 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 ### [PIT-61] Confirmed and persisted values differ
 - Resolve and freeze the destination before approval. Check source selections under the writer lock and parse candidate Markdown before commit. Guarded by `piAgentPermissions.test.ts`, `document_history.rs` and `what_if_identity.rs`.
 
-### [PIT-62] Dense frame budget
-- **Rule**: Bound layout work and sample dense graph edges/cards at every zoom, retaining focused items.
-- **Guard**: `layoutPerf`, `canvasPerf`, `scenarios`.
+### [PIT-62] Dense graph readability
+- **Rule**: Bound dense 2D/3D layout. Volumetric graphs above 256 nodes use three staggered decks and preserve semantic order.
+- **Guard**: `layoutPerf`, `canvasPerf`.

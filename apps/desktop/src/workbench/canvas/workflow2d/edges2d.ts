@@ -69,7 +69,12 @@ import {
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
-import { resolveDenseEdgeRouteStride2D, resolveEdgeLodTier } from "../lod.ts";
+import {
+  buildDenseEdgeRouteOrderIndices,
+  DENSE_EDGE_INTERACTION_BUDGET,
+  resolveDenseEdgeRouteStride2D,
+  resolveEdgeLodTier,
+} from "../lod.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
@@ -103,6 +108,8 @@ let reusableInFanOffsetByEdgeIdx = new Float32Array(0);
 let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
 let lastGeometryDigest2d = 0;
 let lastDenseEdgeRouteStride2d = 1;
+let lastDenseRouteInteractionKey2d = "";
+let lastDenseRouteOrderIndices2d: number[] | null = null;
 const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
 const reusableRelLabelCandidates2d: EdgeRelationLabelInput[] = [];
 const reusableBundleTrunks2D: EdgeBundleTrunk[] = [];
@@ -127,20 +134,19 @@ export function routeWorkflowEdges2D(
     sceneStatic,
     selectedCleanId,
     spotlightSet,
+    activeEntitySpotlightName,
   } = scene;
   const { edgeSourceNodeIdx, edgeTargetNodeIdx, mappedNodes } = sceneStatic.activeModeStatic;
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
   const denseEdgeRouteStride2d = resolveDenseEdgeRouteStride2D(edgeCount, wb.zoom);
-  const keepDenseEdge = (
+  const isFocusedDenseEdge = (
     orderIdx: number,
     sClean: string,
     tClean: string,
     edgeKey?: string,
     bundleIdx = -1,
   ) => {
-    if (denseEdgeRouteStride2d === 1) return true;
-    if (orderIdx % denseEdgeRouteStride2d === 0) return true;
     if (
       wb.selectedNodeIds.has(sClean) ||
       wb.selectedNodeIds.has(tClean) ||
@@ -153,6 +159,9 @@ export function routeWorkflowEdges2D(
     ) {
       return true;
     }
+    const source = placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]];
+    const target = placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]];
+    if (source?.isHighlightedEntity || target?.isHighlightedEntity) return true;
     if (edgeKey && (wb.edgeHighlightMixMap.get(edgeKey) ?? 0) > 0.3) return true;
     if (wb.hoveredEdgeBundleKey !== null && bundleIdx >= 0) {
       const bundle = sceneStatic.edgeBundles[bundleIdx];
@@ -160,41 +169,65 @@ export function routeWorkflowEdges2D(
     }
     return false;
   };
+  const keepDenseEdge = (
+    orderIdx: number,
+    sClean: string,
+    tClean: string,
+    edgeKey?: string,
+    bundleIdx = -1,
+  ) =>
+    denseEdgeRouteStride2d === 1 ||
+    orderIdx % denseEdgeRouteStride2d === 0 ||
+    isFocusedDenseEdge(orderIdx, sClean, tClean, edgeKey, bundleIdx);
   // Keep the hot candidate loop bounded as well as the final draw list. The
   // sampled order is stable, while selected/hovered/highlighted edges are added
   // only when an interaction actually asks for them.
-  let denseRouteOrderIndices: number[] | null = null;
-  if (denseEdgeRouteStride2d > 1) {
-    denseRouteOrderIndices = [];
-    for (let orderIdx = 0; orderIdx < edgeCount; orderIdx += denseEdgeRouteStride2d) {
-      denseRouteOrderIndices.push(orderIdx);
-    }
-    const hasForcedEdges =
-      wb.selectedNodeIds.size > 0 ||
-      selectedCleanId !== null ||
-      wb.hoveredNodeId !== null ||
-      wb.hoveredEdgeBundleKey !== null ||
-      Boolean(spotlightSet && spotlightSet.size > 0);
-    if (hasForcedEdges) {
-      const seen = new Set(denseRouteOrderIndices);
-      for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
-        const staticEdge = staticEdges[orderIdx];
-        if (
-          staticEdge &&
-          !seen.has(orderIdx) &&
-          keepDenseEdge(
-            orderIdx,
-            staticEdge.sClean,
-            staticEdge.tClean,
-            staticEdge.edgeKey2d,
-            staticEdge.bundleIdx,
-          )
-        ) {
-          denseRouteOrderIndices.push(orderIdx);
-          seen.add(orderIdx);
-        }
-      }
-    }
+  const hasForcedEdges =
+    wb.selectedNodeIds.size > 0 ||
+    selectedCleanId !== null ||
+    wb.hoveredNodeId !== null ||
+    wb.hoveredEdgeBundleKey !== null ||
+    Boolean(spotlightSet && spotlightSet.size > 0) ||
+    Boolean(activeEntitySpotlightName);
+  const denseRouteInteractionKey2d = [
+    Array.from(wb.selectedNodeIds).join(","),
+    selectedCleanId ?? "",
+    wb.hoveredNodeId ?? "",
+    wb.hoveredEdgeBundleKey ?? "",
+    spotlightSet ? Array.from(spotlightSet).join(",") : "",
+    activeEntitySpotlightName ?? "",
+  ].join("|");
+  let denseRouteOrderIndices: number[] | null;
+  if (
+    lastSceneStatic2d === sceneStatic &&
+    lastDenseEdgeRouteStride2d === denseEdgeRouteStride2d &&
+    lastDenseRouteInteractionKey2d === denseRouteInteractionKey2d
+  ) {
+    denseRouteOrderIndices = lastDenseRouteOrderIndices2d;
+  } else {
+    denseRouteOrderIndices = buildDenseEdgeRouteOrderIndices(
+      edgeCount,
+      denseEdgeRouteStride2d,
+      hasForcedEdges
+        ? (orderIdx) => {
+            const staticEdge = staticEdges[orderIdx];
+            return Boolean(
+              staticEdge &&
+                isFocusedDenseEdge(
+                  orderIdx,
+                  staticEdge.sClean,
+                  staticEdge.tClean,
+                  staticEdge.edgeKey2d,
+                  staticEdge.bundleIdx,
+                ),
+            );
+          }
+        : undefined,
+      DENSE_EDGE_INTERACTION_BUDGET,
+    );
+    lastDenseEdgeRouteStride2d = denseEdgeRouteStride2d;
+    lastDenseRouteInteractionKey2d = denseRouteInteractionKey2d;
+    lastDenseRouteOrderIndices2d = denseRouteOrderIndices;
   }
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   const viewCenterWx = (viewRect2d.minX + viewRect2d.maxX) * 0.5;

@@ -819,27 +819,59 @@ export function solveCanonicalSpatialLayoutCore(params: {
       return populatedFiles.indexOf(a) - populatedFiles.indexOf(b);
     });
 
-    let cursorX = 0;
     const total = Math.max(1, chronoOrderedFiles.length);
+    // Keep the chronological spine readable when a project contains many
+    // territories. A single X-axis corridor makes the camera fit the whole
+    // project into a hairline. Pack the ordered territories into a compact
+    // serpentine 3D lattice whose side grows with cbrt(N), while retaining
+    // chronology in the traversal order and the Z climb between layers.
+    const cubeSide = Math.max(2, Math.ceil(Math.cbrt(total)));
+    const planeCapacity = cubeSide * cubeSide;
+    const layerCount = Math.max(1, Math.ceil(total / planeCapacity));
+    const colWidths = new Array<number>(cubeSide).fill(0);
+    const rowHeights = new Array<number>(cubeSide).fill(0);
     chronoOrderedFiles.forEach((vf, idx) => {
       const bnd = territoryBounds.get(vf.id)!;
+      const slot = idx % planeCapacity;
+      const row = Math.floor(slot / cubeSide);
+      const col = slot % cubeSide;
+      colWidths[col] = Math.max(colWidths[col]!, bnd.width);
+      rowHeights[row] = Math.max(rowHeights[row]!, bnd.height);
+    });
+    const colLeftX = new Array<number>(cubeSide).fill(0);
+    const rowTopY = new Array<number>(cubeSide).fill(0);
+    for (let col = 1; col < cubeSide; col++) {
+      colLeftX[col] = colLeftX[col - 1]! + colWidths[col - 1]! + interGapX;
+    }
+    for (let row = 1; row < cubeSide; row++) {
+      rowTopY[row] = rowTopY[row - 1]! + rowHeights[row - 1]! + interGapY;
+    }
+    chronoOrderedFiles.forEach((vf, idx) => {
+      const bnd = territoryBounds.get(vf.id)!;
+      const layer = Math.floor(idx / planeCapacity);
+      const slot = idx % planeCapacity;
+      const row = Math.floor(slot / cubeSide);
+      const col = slot % cubeSide;
+      const serpentineCol = row % 2 === 0 ? col : cubeSide - 1 - col;
+      const serpentineRow = layer % 2 === 0 ? row : cubeSide - 1 - row;
       const helixPhase = idx * 1.15;
-      const waveY = Math.round(Math.sin(helixPhase) * (bnd.height * 0.42 + interGapY * 0.55));
       const climbZ =
         vf.kind === "principle"
           ? Math.round(320 * spacing.zScale3d)
-          : total <= 1
+          : layerCount <= 1
             ? 0
-            : Math.round(((idx / (total - 1) - 0.5) * 480 + Math.cos(helixPhase) * 75) * spacing.zScale3d);
+            : Math.round(
+                ((layer / (layerCount - 1) - 0.5) * 480 + Math.cos(helixPhase) * 75) *
+                  spacing.zScale3d,
+              );
       placedTerritories.push({
         vf,
         id: vf.id,
-        originX: Math.round(cursorX - bnd.localMinX),
-        originY: Math.round(320 + waveY - (bnd.localMinY + bnd.height * 0.5)),
+        originX: Math.round(colLeftX[serpentineCol]! - bnd.localMinX),
+        originY: Math.round(rowTopY[serpentineRow]! - bnd.localMinY),
         originZ: climbZ,
         bounds: bnd,
       });
-      cursorX += Math.round(bnd.width + interGapX);
     });
   } else if (algo === "3d_lattice") {
     // ── Volumetric 3D Inter-Territory Layout 4: 3D Stratified Lattice (`3d_lattice`) ──
@@ -949,6 +981,49 @@ export function solveCanonicalSpatialLayoutCore(params: {
         bounds: bnd,
       });
     });
+  }
+
+  // Dense volumetric projects use a compact three-deck territory scaffold. The
+  // existing order remains the semantic cue, while shell/ring radius growth is
+  // prevented from shrinking the whole project to an unreadable overview.
+  if (mode === "3d" && isVolumetric3DLayoutAlgo(algo) && placedTerritories.length > 16) {
+    const total = placedTerritories.length;
+    const layerCount = Math.min(3, Math.max(1, Math.ceil(Math.cbrt(total))));
+    const cols = Math.max(2, Math.ceil(Math.sqrt(total / layerCount)));
+    const planeCapacity = cols * cols;
+    const colWidths = new Array<number>(cols).fill(0);
+    const rowHeights = new Array<number>(cols).fill(0);
+    for (let idx = 0; idx < total; idx++) {
+      const bnd = placedTerritories[idx]!.bounds;
+      const slot = idx % planeCapacity;
+      colWidths[slot % cols] = Math.max(colWidths[slot % cols]!, bnd.width);
+      rowHeights[Math.floor(slot / cols)] = Math.max(rowHeights[Math.floor(slot / cols)]!, bnd.height);
+    }
+    const colLeftX = new Array<number>(cols).fill(0);
+    const rowTopY = new Array<number>(cols).fill(0);
+    for (let col = 1; col < cols; col++) colLeftX[col] = colLeftX[col - 1]! + colWidths[col - 1]! + interGapX;
+    for (let row = 1; row < cols; row++) rowTopY[row] = rowTopY[row - 1]! + rowHeights[row - 1]! + interGapY;
+    const shears = [
+      { x: 0, y: 0 },
+      { x: Math.round(90 * spacing.xyScale3d), y: Math.round(75 * spacing.xyScale3d) },
+      { x: Math.round(180 * spacing.xyScale3d), y: Math.round(150 * spacing.xyScale3d) },
+    ];
+    for (let idx = 0; idx < total; idx++) {
+      const item = placedTerritories[idx]!;
+      const bnd = item.bounds;
+      const layer = Math.floor(idx / planeCapacity);
+      const slot = idx % planeCapacity;
+      const row = Math.floor(slot / cols);
+      const col = slot % cols;
+      const serpentineCol = row % 2 === 0 ? col : cols - 1 - col;
+      const serpentineRow = layer % 2 === 0 ? row : cols - 1 - row;
+      const shear = shears[layer % shears.length]!;
+      item.originX = Math.round(colLeftX[serpentineCol]! + shear.x + (colWidths[serpentineCol]! - bnd.width) * 0.5 - bnd.localMinX);
+      item.originY = Math.round(rowTopY[serpentineRow]! + shear.y + (rowHeights[serpentineRow]! - bnd.height) * 0.5 - bnd.localMinY);
+      item.originZ = item.vf.kind === "principle"
+        ? Math.round(280 * spacing.zScale3d)
+        : Math.round((layer - (layerCount - 1) * 0.5) * 260 * spacing.zScale3d);
+    }
   }
 
   // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
@@ -1074,7 +1149,10 @@ export function computeProjectSpatialLayout(options?: {
   // P3 (`T3.2`): While a cold built-in layout solve for `cacheKey` is in flight on the background Worker,
   // keep the previous settled layout on screen so the main thread never stalls on 10k-node cold solves.
   if (wb.pendingWorkerLayoutKey === cacheKey && isBuiltinLayoutAlgo(algo)) {
-    const prevSettled = wb.lastSettledSpatialLayoutByMode.get(modeSettledKey);
+    const previousModeKey = `${projectId}::${mode === "3d" ? "2d" : "3d"}`;
+    const prevSettled =
+      wb.lastSettledSpatialLayoutByMode.get(modeSettledKey) ??
+      wb.lastSettledSpatialLayoutByMode.get(previousModeKey);
     if (
       prevSettled &&
       prevSettled.vaultFilesRef === vaultFiles &&

@@ -135,14 +135,25 @@ import {
 } from "./edgeSplines.ts";
 import { setHeadlessTestSnapshot } from "./headlessSnapshot.ts";
 import {
+  buildDenseEdgeRouteOrderIndices,
+  buildDenseNodeRenderOrderIndices,
   DENSE_EDGE_ROUTE_BUDGET_2D,
+  DENSE_EDGE_ROUTE_BUDGET_3D,
   DENSE_EDGE_GRAPH_THRESHOLD_2D,
+  DENSE_EDGE_GRAPH_THRESHOLD_3D,
+  DENSE_EDGE_BUNDLE_MEMBER_BUDGET_3D,
+  DENSE_EDGE_INTERACTION_BUDGET,
   DENSE_NODE_RENDER_BUDGET_2D,
+  DENSE_NODE_RENDER_BUDGET_3D,
   DENSE_NODE_GRAPH_THRESHOLD_2D,
+  DENSE_NODE_GRAPH_THRESHOLD_3D,
   resetLodAlphaState,
   resolve2DCardLodTier,
   resolveDenseEdgeRouteStride2D,
+  resolveDenseEdgeBundleMemberStride3D,
+  resolveDenseEdgeRouteStride3D,
   resolveDenseNodeRenderStride2D,
+  resolveDenseNodeRenderStride3D,
   resolve3DCaptionLodTier,
   resolveEdgeLodTier,
   resolveTerritoryCaptionLodTier,
@@ -375,9 +386,61 @@ describe("Dense intra-territory layout regression budget", () => {
     assert.equal(resolveDenseEdgeRouteStride2D(24_000, 0.2), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_2D));
     assert.equal(resolveDenseEdgeRouteStride2D(24_000, 0.92), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_2D));
     assert.equal(resolveDenseEdgeRouteStride2D(DENSE_EDGE_GRAPH_THRESHOLD_2D - 1, 0.2), 1);
+    assert.equal(DENSE_EDGE_ROUTE_BUDGET_3D, DENSE_EDGE_ROUTE_BUDGET_2D);
+    assert.equal(DENSE_EDGE_GRAPH_THRESHOLD_3D, DENSE_EDGE_GRAPH_THRESHOLD_2D);
+    assert.equal(resolveDenseEdgeRouteStride3D(24_000, 0.2), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_3D));
+    assert.equal(resolveDenseEdgeRouteStride3D(DENSE_EDGE_GRAPH_THRESHOLD_3D - 1, 0.2), 1);
+    assert.equal(
+      resolveDenseEdgeBundleMemberStride3D(
+        24_000,
+        24_000,
+        0.92,
+      ),
+      Math.ceil(24_000 / DENSE_EDGE_BUNDLE_MEMBER_BUDGET_3D),
+    );
+    assert.equal(resolveDenseEdgeBundleMemberStride3D(64, 24_000, 0.92), 1);
+    const denseEdgeOrder = buildDenseEdgeRouteOrderIndices(
+      24_000,
+      resolveDenseEdgeRouteStride3D(24_000, 0.2),
+      (idx) => idx === 1 || idx === 23_999,
+    );
+    assert.ok(denseEdgeOrder);
+    assert.ok(denseEdgeOrder!.length <= DENSE_EDGE_INTERACTION_BUDGET);
+    assert.ok(denseEdgeOrder!.includes(1));
+    assert.ok(denseEdgeOrder!.includes(23_999));
+    const workerDenseEdgeOrder = buildDenseEdgeRouteOrderIndices(
+      24_000,
+      resolveDenseEdgeRouteStride3D(24_000, 0.2),
+    );
+    assert.equal(workerDenseEdgeOrder?.length, DENSE_EDGE_ROUTE_BUDGET_3D);
+    const cappedEdgeOrder = buildDenseEdgeRouteOrderIndices(
+      24_000,
+      resolveDenseEdgeRouteStride3D(24_000, 0.2),
+      () => true,
+    );
+    assert.equal(cappedEdgeOrder?.length, DENSE_EDGE_INTERACTION_BUDGET);
     assert.equal(resolveDenseNodeRenderStride2D(3_000, 0.2), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_2D));
     assert.equal(resolveDenseNodeRenderStride2D(3_000, 0.92), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_2D));
     assert.equal(resolveDenseNodeRenderStride2D(DENSE_NODE_GRAPH_THRESHOLD_2D - 1, 0.2), 1);
+    assert.equal(DENSE_NODE_RENDER_BUDGET_3D, DENSE_NODE_RENDER_BUDGET_2D);
+    assert.equal(DENSE_NODE_GRAPH_THRESHOLD_3D, DENSE_NODE_GRAPH_THRESHOLD_2D);
+    assert.equal(resolveDenseNodeRenderStride3D(3_000, 0.2), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_3D));
+    assert.equal(resolveDenseNodeRenderStride3D(DENSE_NODE_GRAPH_THRESHOLD_3D - 1, 0.2), 1);
+    const denseNodeOrder = buildDenseNodeRenderOrderIndices(
+      3_000,
+      resolveDenseNodeRenderStride3D(3_000, 0.2),
+      (idx) => idx === 1 || idx === 2_999,
+    );
+    assert.ok(denseNodeOrder);
+    assert.ok(denseNodeOrder!.length <= DENSE_EDGE_INTERACTION_BUDGET);
+    assert.ok(denseNodeOrder!.includes(1));
+    assert.ok(denseNodeOrder!.includes(2_999));
+    const cappedNodeOrder = buildDenseNodeRenderOrderIndices(
+      3_000,
+      resolveDenseNodeRenderStride3D(3_000, 0.2),
+      () => true,
+    );
+    assert.equal(cappedNodeOrder?.length, DENSE_EDGE_INTERACTION_BUDGET);
   });
 });
 

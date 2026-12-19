@@ -11,6 +11,14 @@ export const DENSE_EDGE_ROUTE_BUDGET_2D = 128;
 export const DENSE_NODE_RENDER_BUDGET_2D = 128;
 export const DENSE_EDGE_GRAPH_THRESHOLD_2D = 12_000;
 export const DENSE_NODE_GRAPH_THRESHOLD_2D = 1_000;
+/** 3D elevated arches share the same deterministic dense-graph route budget. */
+export const DENSE_EDGE_ROUTE_BUDGET_3D = DENSE_EDGE_ROUTE_BUDGET_2D;
+export const DENSE_EDGE_GRAPH_THRESHOLD_3D = DENSE_EDGE_GRAPH_THRESHOLD_2D;
+/** Interaction focus may add a bounded second sample over the resting wire sample. */
+export const DENSE_EDGE_INTERACTION_BUDGET = DENSE_EDGE_ROUTE_BUDGET_3D * 2;
+export const DENSE_NODE_RENDER_BUDGET_3D = DENSE_NODE_RENDER_BUDGET_2D;
+export const DENSE_NODE_GRAPH_THRESHOLD_3D = DENSE_NODE_GRAPH_THRESHOLD_2D;
+export const DENSE_EDGE_BUNDLE_MEMBER_BUDGET_3D = 64;
 
 export interface LodDetailAlphas {
   tier: CanvasLodTier;
@@ -95,6 +103,64 @@ export function resolveDenseEdgeRouteStride2D(edgeCount: number, zoom: number): 
   return Math.max(1, Math.ceil(edgeCount / DENSE_EDGE_ROUTE_BUDGET_2D));
 }
 
+/** Returns the deterministic route stride for dense 3D elevated arches. */
+export function resolveDenseEdgeRouteStride3D(edgeCount: number, zoom: number): number {
+  void zoom;
+  if (
+    edgeCount < DENSE_EDGE_GRAPH_THRESHOLD_3D ||
+    edgeCount <= DENSE_EDGE_ROUTE_BUDGET_3D
+  ) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(edgeCount / DENSE_EDGE_ROUTE_BUDGET_3D));
+}
+
+/** Returns a bounded member stride for dense 3D bundle-trunk rebuilds. */
+export function resolveDenseEdgeBundleMemberStride3D(
+  memberCount: number,
+  totalEdgeCount: number,
+  zoom: number,
+): number {
+  void zoom;
+  if (
+    totalEdgeCount < DENSE_EDGE_GRAPH_THRESHOLD_3D ||
+    memberCount <= DENSE_EDGE_BUNDLE_MEMBER_BUDGET_3D
+  ) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(memberCount / DENSE_EDGE_BUNDLE_MEMBER_BUDGET_3D));
+}
+
+/**
+ * Builds a stable dense-graph route order from a stride and optional focus predicate.
+ * The resting sample stays bounded by `maxItems`; focus edges are admitted up to the
+ * interaction budget so a selected hub cannot turn one frame into an O(E) route pass.
+ */
+export function buildDenseEdgeRouteOrderIndices(
+  edgeCount: number,
+  stride: number,
+  shouldKeepFocused?: (orderIdx: number) => boolean,
+  maxItems = DENSE_EDGE_INTERACTION_BUDGET,
+): number[] | null {
+  if (stride <= 1 || edgeCount <= 0) return null;
+  const safeMaxItems = Math.max(1, Math.floor(maxItems));
+  const sampled: number[] = [];
+  const seen = new Set<number>();
+  if (shouldKeepFocused) {
+    for (let orderIdx = 0; orderIdx < edgeCount && sampled.length < safeMaxItems; orderIdx++) {
+      if (!shouldKeepFocused(orderIdx)) continue;
+      sampled.push(orderIdx);
+      seen.add(orderIdx);
+    }
+  }
+  for (let orderIdx = 0; orderIdx < edgeCount && sampled.length < safeMaxItems; orderIdx += stride) {
+    if (seen.has(orderIdx)) continue;
+    sampled.push(orderIdx);
+    seen.add(orderIdx);
+  }
+  return sampled;
+}
+
 /** Returns a deterministic node sampling stride for dense graph views. */
 export function resolveDenseNodeRenderStride2D(nodeCount: number, zoom: number): number {
   void zoom;
@@ -105,6 +171,44 @@ export function resolveDenseNodeRenderStride2D(nodeCount: number, zoom: number):
     return 1;
   }
   return Math.max(1, Math.ceil(nodeCount / DENSE_NODE_RENDER_BUDGET_2D));
+}
+
+/** Returns the deterministic node sample stride for dense 3D sculpture scenes. */
+export function resolveDenseNodeRenderStride3D(nodeCount: number, zoom: number): number {
+  void zoom;
+  if (
+    nodeCount < DENSE_NODE_GRAPH_THRESHOLD_3D ||
+    nodeCount <= DENSE_NODE_RENDER_BUDGET_3D
+  ) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(nodeCount / DENSE_NODE_RENDER_BUDGET_3D));
+}
+
+/** Builds a stable dense 3D node order, retaining focused nodes up to the shared interaction cap. */
+export function buildDenseNodeRenderOrderIndices(
+  nodeCount: number,
+  stride: number,
+  shouldKeepFocused?: (nodeIdx: number) => boolean,
+  maxItems = DENSE_EDGE_INTERACTION_BUDGET,
+): number[] | null {
+  if (stride <= 1 || nodeCount <= 0) return null;
+  const safeMaxItems = Math.max(1, Math.floor(maxItems));
+  const sampled: number[] = [];
+  const seen = new Set<number>();
+  if (shouldKeepFocused) {
+    for (let nodeIdx = 0; nodeIdx < nodeCount && sampled.length < safeMaxItems; nodeIdx++) {
+      if (!shouldKeepFocused(nodeIdx)) continue;
+      sampled.push(nodeIdx);
+      seen.add(nodeIdx);
+    }
+  }
+  for (let nodeIdx = 0; nodeIdx < nodeCount && sampled.length < safeMaxItems; nodeIdx += stride) {
+    if (seen.has(nodeIdx)) continue;
+    sampled.push(nodeIdx);
+    seen.add(nodeIdx);
+  }
+  return sampled;
 }
 
 /**

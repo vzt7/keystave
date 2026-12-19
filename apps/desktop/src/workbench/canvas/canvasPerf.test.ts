@@ -39,6 +39,10 @@ import {
   observeCanvasBoundingRect,
 } from "./sceneBounds.ts";
 import { computeProjectSpatialLayout } from "../layout/projectLayout.ts";
+import {
+  MAX_INTRA_REFINEMENT_WORK,
+  shouldRefineIntraTerritoryLayout,
+} from "../layout/layoutCost.ts";
 import { setSpatialLayoutAlgorithm } from "../toolbar/viewControls.ts";
 import { batchPreSolveEdgeRoutes } from "./worker/canvasComputeCore.ts";
 import {
@@ -332,6 +336,35 @@ describe("Canvas performance profiler & scenarios (T0.2 / T0.3)", () => {
     setHeadlessTestSnapshot(null);
     setFrameProfilerEnabled(false);
     resetFrameProfiler();
+  });
+});
+
+describe("Dense intra-territory layout regression budget", () => {
+  it("keeps the 3K/24K dense profile off the quadratic local refinement path", () => {
+    // The stress-3k-dense fixture has 3,000 nodes and 24,000 edges spread over
+    // 40 territories. Its even per-territory profile is 75 nodes / 600 edges.
+    // This is a deterministic work-budget guard and does not depend on host CPU
+    // speed or a wall-clock threshold.
+    const territoryCount = 40;
+    const nodeCount = 3_000;
+    const edgeCount = 24_000;
+    assert.equal(nodeCount % territoryCount, 0);
+    assert.equal(edgeCount % territoryCount, 0);
+
+    const nodesPerTerritory = nodeCount / territoryCount;
+    const edgesPerTerritory = edgeCount / territoryCount;
+    const candidateWork = nodesPerTerritory * nodesPerTerritory * edgesPerTerritory;
+    assert.ok(candidateWork > MAX_INTRA_REFINEMENT_WORK);
+    assert.equal(
+      shouldRefineIntraTerritoryLayout(nodesPerTerritory, edgesPerTerritory),
+      false,
+      "dense 3K local refinement must stay on the deterministic base layout",
+    );
+
+    // Keep the quality path enabled for a small graph where the exact cost is
+    // bounded and remains useful for crossing/occlusion cleanup.
+    assert.equal(shouldRefineIntraTerritoryLayout(24, 96), true);
+    assert.equal(shouldRefineIntraTerritoryLayout(2, 1), false);
   });
 });
 

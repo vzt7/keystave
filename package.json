@@ -20,6 +20,7 @@
     "test": "pnpm --filter @keystave/desktop test",
     "test:agentic": "pnpm --filter @keystave/desktop run test:agentic",
     "test:projects": "pnpm build && cargo build -p keystave-desktop-tauri --example agent_ipc_stdio && node tests/project-e2e/run.mjs",
+    "test:projects:scale": "pnpm build && cargo build -p keystave-desktop-tauri && node tests/project-e2e/scale-host.mjs",
     "projects:open": "pnpm build && node tests/project-e2e/open.mjs",
     "eval:agent": "node ./tests/agentic-e2e/t3Runner.ts"
   },

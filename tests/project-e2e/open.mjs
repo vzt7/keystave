@@ -8,16 +8,16 @@ import { parseArgs } from "node:util";
 
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2).filter(arg => arg !== "--"), allowPositionals: true,
-  options: { run: { type: "string" }, once: { type: "boolean" } },
+  options: { run: { type: "string" }, once: { type: "boolean" }, scale: { type: "boolean" } },
 });
 const base = path.resolve(import.meta.dirname, "../../demo-projects");
-const pointer = path.join(base, ".latest-project-test");
+const pointer = path.join(base, values.scale ? ".latest-scale-test" : ".latest-project-test");
 assert.ok(values.run || fs.existsSync(pointer), "Run pnpm test:projects --keep first");
 const run = values.run ?? fs.readFileSync(pointer, "utf8").trim();
-assert.match(run, /^ks-projects-[a-zA-Z0-9]{6}$/);
+assert.match(run, /^ks-(?:projects|scale)-[a-zA-Z0-9]{6}$/);
 const root = path.join(base, run);
 const id = positionals[0] ?? "proj-atlas-growth";
-assert.ok(positionals.length <= 1 && /^[a-z0-9-]+$/.test(id), "Usage: pnpm projects:open [folder] [--run name] [--once]");
+assert.ok(positionals.length <= 1 && /^[a-z0-9-]+$/.test(id), "Usage: pnpm projects:open [folder] [--run name] [--scale] [--once]");
 const project = path.join(root, "projects", id);
 const home = path.join(root, "ks-home");
 assert.ok(fs.existsSync(path.join(project, ".keystave/project.json")) &&

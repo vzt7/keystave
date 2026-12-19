@@ -10,7 +10,7 @@ const followUp = "确认试办时段为周五 19:30 至 21:00，首场限 18 人
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
 const docTitle = (rel) => '#active-tab-filename[title$="/' + rel + '"]';
 
-async function openFolder(app, dir, kind, first = false) {
+export async function openFolder(app, dir, kind, first = false) {
   const { page } = app;
   if (first) {
     await page.locator("#empty-workspace-open-btn").click();
@@ -23,7 +23,7 @@ async function openFolder(app, dir, kind, first = false) {
   await page.locator('#new-proj-detect-banner[data-detect-state="' + kind + '"]').waitFor();
 }
 
-async function submit({ page, host, calls, errors }, dir) {
+export async function submit({ page, host, calls, errors }, dir) {
   await page.locator("#create-project-submit-btn").click();
   await page.locator("#create-project-modal").waitFor({ state: "hidden" });
   await page.locator('#agent-panel-view[data-byok-ready="false"] #agent-byok-hijack-view').waitFor();
@@ -40,12 +40,12 @@ async function submit({ page, host, calls, errors }, dir) {
   return snap;
 }
 
-async function expand(page, selector, label) {
+export async function expand(page, selector, label) {
   const row = page.locator(selector);
   if (await row.getAttribute("data-folder-collapsed") === "true") await row.locator(label).click();
 }
 
-async function openSource(page, filename) {
+export async function openSource(page, filename) {
   const rel = "sources/" + filename;
   await page.locator('.tree-item[data-rel-path="' + rel + '"] .tree-title').click();
   await page.locator(docTitle(rel)).waitFor();
@@ -83,7 +83,7 @@ export async function importNotes(app, dir) {
   assert.equal(read(dir, notesFile), original + followUp);
   assert.ok(app.calls.includes("save_markdown_file"));
   await app.capture("notes-editor");
-  return { id: snap.active_project_id, name, mode: snap.overview.active_mode };
+  return { id: snap.active_project_id, name, mode: snap.overview.active_mode, folder: "bookshop" };
 }
 
 async function checkFileTree(page, snap) {
@@ -95,15 +95,22 @@ async function checkFileTree(page, snap) {
   const menu = await page.locator("#scope-droplist-docs-scroll [data-scope-doc-path]").evaluateAll(items =>
     Object.fromEntries(items.map(el => [el.dataset.scopeDocPath, el.querySelector(".ks-scope-doc-count").textContent])));
   assert.deepEqual(Object.keys(rows).sort(), snap.vault_files.map(f => f.rel_path).sort());
-  for (const file of snap.vault_files.filter(f => f.kind !== "source")) {
-    const count = snap.scene.nodes.filter(n =>
-      n.branch_id === "main" && n.tier === file.kind && n.case_id === file.id).length;
+  const counts = new Map();
+  for (const node of snap.scene.nodes) {
+    if (node.branch_id !== "main") continue;
+    const key = node.tier + "/" + node.case_id;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const docs = snap.vault_files.filter(f => f.kind !== "source");
+  assert.equal(Object.keys(menu).length, Math.min(40, docs.length));
+  for (const [index, file] of docs.entries()) {
+    const count = counts.get(file.kind + "/" + file.id) ?? 0;
     assert.equal(rows[file.rel_path], String(count), file.rel_path);
-    assert.equal(menu[file.rel_path], count + "N", file.rel_path);
+    if (index < 40) assert.equal(menu[file.rel_path], count + "N", file.rel_path);
   }
 }
 
-async function checkCanvas(app, snap) {
+async function checkCanvas(app, snap, stress) {
   const { page } = app;
   await page.locator("#stage-toggle-canvas").click();
   await page.locator("#bitemporal-graph-canvas").waitFor();
@@ -116,12 +123,26 @@ async function checkCanvas(app, snap) {
   await page.mouse.move(330, 120);
   await page.locator("#canvas-zoom-label").click();
   await page.evaluate(() => { window.__ksPerf.reset(); window.__ksPerf.enable(true); });
+  const expected = [snap.scene.nodes.length, snap.scene.edges.length];
   await page.waitForFunction(([nodes, edges]) => {
     const p = window.__ksPerf.report();
     return p.sampleCount >= 25 && p.totalNodes === nodes && p.totalEdges === edges &&
       p.visibleNodes > 0 && p.visibleEdges > 0;
-  }, [snap.scene.nodes.length, snap.scene.edges.length]);
-  await page.evaluate(() => window.__ksPerf.enable(false));
+  }, expected);
+  if (stress) {
+    // Measure an actual interaction after warm-up, separate from import and first layout.
+    await page.mouse.move(850, 450);
+    await page.evaluate(() => window.__ksPerf.reset());
+    for (const dy of [-120, -120, 120, 120]) await page.mouse.wheel(0, dy);
+    await page.waitForFunction(() => window.__ksPerf.report().sampleCount >= 60);
+  }
+  const perf = await page.evaluate(() => {
+    const p = window.__ksPerf.report();
+    window.__ksPerf.enable(false);
+    return p;
+  });
+  assert.deepEqual([perf.totalNodes, perf.totalEdges], expected);
+  assert.ok(perf.visibleNodes && perf.visibleEdges && perf.total.p95 > 0);
   const canvas = page.locator("#ks-canvas-overlay");
   await canvas.waitFor();
   const inkPixels = await canvas.evaluate(el => {
@@ -138,6 +159,7 @@ async function checkCanvas(app, snap) {
   });
   assert.ok(inkPixels > 50, "Missing canvas foreground: " + inkPixels);
   await app.capture(snap.active_project_id + "-canvas");
+  return perf;
 }
 
 async function checkEntity({ page, host }) {
@@ -153,11 +175,13 @@ async function checkEntity({ page, host }) {
   await page.locator("#ribbon-docs-btn").click();
 }
 
-export async function inspectTemplate(app, dir, { id, mode, expected, sample }) {
+export async function inspectTemplate(app, dir, { id, mode, expected, sample, stress }) {
   const { page } = app;
   const { name } = JSON.parse(read(dir, ".keystave/project.json"));
   await openFolder(app, dir, "existing_project");
+  const start = performance.now();
   const snap = await submit(app, dir);
+  const openMs = Math.round(performance.now() - start);
   assert.equal(snap.active_project_id, id);
   assert.equal(snap.active_mode_schema.id, mode);
   assert.equal(snap.overview.active_mode, mode);
@@ -168,7 +192,32 @@ export async function inspectTemplate(app, dir, { id, mode, expected, sample }) 
   }
   assert.ok((await page.locator(switcher).innerText()).includes(name));
   await checkFileTree(page, snap);
-  await checkCanvas(app, snap);
+  const perf = await checkCanvas(app, snap, stress);
+  if (stress) {
+    assert.equal(perf.totalNodes, stress.nodes + expected.total_principles);
+    assert.equal(perf.totalEdges, expected.total_edges);
+    // Exercise the document beyond the first 40 entries, including search and file scope.
+    const doc = "cases/stress-case-" + String(expected.total_cases).padStart(3, "0") + ".md";
+    const beforeSearch = performance.now();
+    await page.locator("#scope-toggle-btn").hover();
+    await page.locator("#scope-doc-search-input").fill(path.basename(doc, ".md"));
+    const row = page.locator('#scope-droplist-docs-scroll [data-scope-doc-path="' + doc + '"]');
+    const lastCount = snap.scene.nodes.filter(n => n.case_id === path.basename(doc, ".md")).length;
+    assert.ok(lastCount > 0);
+    assert.equal(await row.locator(".ks-scope-doc-count").innerText(), lastCount + "N");
+    await row.click();
+    await page.mouse.move(850, 450);
+    await page.locator('#scope-toggle-btn[data-canvas-scope="file"]').waitFor();
+    await page.locator(docTitle(doc)).waitFor({ state: "attached" });
+    const focusMs = Math.round(performance.now() - beforeSearch);
+    await app.capture(id + "-focus");
+    await page.locator("#scope-toggle-btn").click();
+    await page.locator('#scope-toggle-btn[data-canvas-scope="project"]').waitFor();
+    await page.locator("#stage-toggle-agent").click();
+    assert.deepEqual(app.errors, []);
+    console.log(id, { openMs, focusMs, frames: perf.sampleCount, p95: perf.total.p95 });
+    return { id, name, mode, doc, expected, stress, openMs, focusMs, perf };
+  }
   if (id.startsWith("proj-")) await checkEntity(app);
   await page.locator("#sidebar-chronicle-toggle-btn").click();
   const node = snap.scene.nodes.find(n => n.node_id === sample.node_id);
@@ -196,13 +245,18 @@ export async function inspectTemplate(app, dir, { id, mode, expected, sample }) 
   await page.locator('#agent-context-bar [data-ctx-key="node:' + node.node_id + '"]').waitFor({ state: "attached" });
   assert.deepEqual(app.errors, []);
   const pending = snap.overview.source_inventory.recent_unextracted?.[0]?.rel_path;
-  return { id, name, mode, doc, source, sample, expected, pending };
+  return { id, name, mode, doc, source, sample, expected, pending, openMs, perf };
 }
 
 export async function checkRestart({ page, host, errors, calls }, entries) {
   const ids = entries.map(e => e.id);
   assert.deepEqual(host.snap.projects.map(p => p.project_id).sort(), [...ids].sort());
   assert.equal(host.snap.active_project_id, ids.at(-1));
+  const last = entries.at(-1);
+  assert.equal(host.snap.scene.nodes.length, last.stress.nodes + last.expected.total_principles);
+  assert.equal(host.snap.scene.edges.length, last.expected.total_edges);
+  await expand(page, '[data-folder-tier="cases"]', ".tree-folder-left");
+  await page.locator('.tree-item[data-rel-path="' + last.doc + '"]').waitFor({ state: "attached" });
   for (const entry of [entries[0], entries.find(e => e.id === "proj-atlas-growth")]) {
     await page.locator(switcher).click();
     const menu = page.locator("#ks-custom-select-portal");

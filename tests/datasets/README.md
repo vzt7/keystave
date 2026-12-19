@@ -17,18 +17,24 @@ Run these commands from the repository root with Rust, Python 3, Node.js 24+ and
 ```bash
 pnpm install --frozen-lockfile
 pnpm exec playwright install --only-shell chromium   # once, add --with-deps on Linux
-pnpm test:projects                                   # fresh temporary data, saved report
+pnpm test:projects                                   # 16 templates + archive + 1K canvas
+pnpm test:projects --stress                          # also 1K and dense 3K in the browser
+pnpm test:projects:scale                             # Rust host smoke for all five large scales
+pnpm test:projects:scale --keep                      # retain the five large projects for manual use
 pnpm test:projects --keep                            # fresh data and report, both retained
 pnpm projects:open                                   # latest successful retained batch, Atlas
 pnpm projects:open proj-supply-chain                 # or choose another folder from the table
 pnpm projects:open bookshop                          # notes imported without a graph
+pnpm projects:open proj-stress-30k --scale           # open a retained 30K host project
 ```
 
 The [runner](../project-e2e/run.mjs) creates new directories and sets a private `KEYSTAVE_HOME` with an empty registry. [Playwright](../project-e2e/workbench.mjs) serves the built desktop assets in memory and forwards the UI's IPC payloads and known revisions over pipes to the [Rust bridge](../../apps/desktop/src-tauri/examples/agent_ipc_stdio.rs). The OS directory picker returns the selected fixture path. Model setup, app updates, external applications, plugin persistence and chat history use offline stand-ins. No API keys or listening ports are needed.
 
 The [scenarios](../project-e2e/scenarios.mjs) start at first launch and import [three bookshop notes](../project-e2e/notes) in a nested tree. They choose Knowledge Inquiry, check that no starter case appears, edit a note through CodeMirror, and check the bytes including frontmatter. For every manifest entry they mount the existing folder via the project dialog, check the mode and statistics, compare explorer and scope counts, verify rendered nodes, edges and foreground pixels, and follow the sample citation from the chronicle to the highlighted excerpt and back. Project fixtures also exercise entity filtering. A new browser context and Rust process verify registry persistence, search, switching and the saved edit.
 
-Each run prints an offline HTML gallery and JSON results path. Failures record the scenario, recent commands and a screenshot when the page is available. Ordinary runs leave reports under `target/project-e2e/` and remove their temporary projects. Linux CI archives the report for seven days. Chromium uses the 2D fallback at 1440 × 900 for deterministic checks. Use the desktop for WebGL2, native picker, tray and platform-specific T2 smoke.
+Each run prints an offline HTML gallery and JSON results path. Failures record the scenario, recent commands, completed scenarios and a screenshot when the page is available. Ordinary runs leave reports under `target/project-e2e/` and remove their temporary projects. Linux CI archives the report for seven days. Chromium uses the 2D fallback at 1440 × 900 for deterministic checks. Use the desktop for WebGL2, native picker, tray and platform-specific T2 smoke.
+
+`--stress` adds generated 1K and dense 3K projects to the browser walkthrough. The dense 3K fixture has 24K edges. `pnpm test:projects:scale` runs the Rust host smoke for 1K, 3K, dense 3K, 10K and 30K nodes. The largest fixture has 60K edges across 360 case files. The browser runner checks a full snapshot, a four-scroll interaction, scope search for the last case file and a restart. Its HTML table records import and focus times plus frame P50/P95. These are local comparison measurements, while the native WebGL gate remains separate.
 
 With `--keep`, each batch under `demo-projects/ks-projects-*/` contains sibling `projects/`, `ks-home/` and `report/` directories. The [desktop launcher](../project-e2e/open.mjs) pins this home and uses the normal project switcher. Project edits persist. [WebView preferences](../../docs/arch/system-and-host.md#2-host-layout--run-modes) reset when the window is destroyed. Reruns leave prior batches in place. Each report includes the specific `--run` argument for reopening its own batch.
 
@@ -52,6 +58,10 @@ To repeat the initial import manually, make a fresh copy of the bookshop notes o
 | `proj-mobile-platform` | adr_architect | ADR-101..105: state management, offline sync, crash budget, package slimming, release train |
 | `proj-orion-lore` | narrative_engine | Narrative bible: canon, folded Layer-3 drafts, foreshadowing, payoff, continuity corrections |
 | `proj-stress-mesh` | decision_os | 120-node / 135-edge chain from January 2026 to January 2027 with a multi-hop `stale` cascade for layout and timeline scrubber passes |
+| `proj-night-shift` | decision_os | Shift work, study interruptions, portfolio experiments and care commitments across six months |
+| `proj-ferry-archive` | research_inquiry | Conflicting oral histories, map evidence, a late bulletin and bounded historical conclusions |
+| `proj-study-circle` | knowledge_inquiry | Bilingual recognition versus transfer, delayed recall and paired classroom attendance |
+| `proj-courtyard` | universal_core | Shared courtyard renovation, delivery constraints, rainy-day inspection and resident handover |
 
 ## Layout of a Dataset Project
 

@@ -37,7 +37,7 @@ async function bindWorkbench(browser, host, output) {
     }
     return route.fulfill({ path: path.join(DESKTOP_DIR, "dist", url.pathname.slice(1)) });
   });
-  await page.exposeFunction("invokeDesktop", async (cmd, args = {}) => {
+  async function invokeDesktop(cmd, args = {}) {
     try {
       switch (cmd) {
         case "dispatch_ipc": {
@@ -68,9 +68,12 @@ async function bindWorkbench(browser, host, output) {
       errors.push((args.command || cmd) + ": " + error.message);
       throw error;
     }
-  });
+  }
+  // A 30k scene has millions of fields. Transport a JSON reply, avoiding a separate
+  // Playwright protocol wrapper for each field of every node and edge.
+  await page.exposeFunction("invokeDesktop", async (...args) => JSON.stringify(await invokeDesktop(...args)));
   await page.addInitScript(() => {
-    window.__TAURI__ = { core: { invoke: (...args) => window.invokeDesktop(...args) } };
+    window.__TAURI__ = { core: { invoke: async (...args) => JSON.parse(await window.invokeDesktop(...args)) } };
   });
   return {
     host, page, errors, calls,

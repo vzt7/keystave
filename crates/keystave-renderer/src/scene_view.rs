@@ -14,9 +14,6 @@ use serde::{Deserialize, Serialize};
 use crate::camera::CameraRig;
 use crate::theme::VisualTheme;
 
-/// Scrubber position meaning "live" (no historical snapshot).
-const LIVE_SCRUBBER_DAY: f32 = 1_000_000_000.0;
-
 /// What one step of the host-side scene state reports to the HUD.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrameTelemetry {
@@ -26,9 +23,9 @@ pub struct FrameTelemetry {
     pub node_count: usize,
     pub edge_count: usize,
     /// Nodes the scrubber shows, all nodes when live: recorded on or before its day and, when they
-    /// have an event time, happened on or before it (the `as_of_time` filter, storage-and-schema §5).
+    /// have an event time, happened on or before it (the `as_of_time` filter, storage-and-bitemporal §4).
     pub active_visible_nodes_at_scrubber: usize,
-    /// Nodes falsified now but still standing at the scrubber (`invalidated_at > scrubber`).
+    /// Nodes falsified now but still standing at the scrubber.
     pub restored_falsified_nodes_at_scrubber: usize,
     pub active_theme_id: String,
     pub active_dimension: ViewportDimension,
@@ -79,32 +76,14 @@ impl SceneView {
         self.elapsed_time_seconds += dt_seconds.max(0.0);
         self.camera.step(dt_seconds);
 
-        let scrubber_day = self
-            .scrubber_timestamp
-            .as_deref()
-            .map(date_to_day_index)
-            .unwrap_or(LIVE_SCRUBBER_DAY);
-        let live = scrubber_day >= LIVE_SCRUBBER_DAY;
+        let at = self.scrubber_timestamp.as_deref();
         let (mut visible, mut restored) = (0usize, 0usize);
         for node in &scene.nodes {
-            if live {
-                visible += 1;
-                continue;
-            }
-            let happened_later = node
-                .event_time
-                .as_deref()
-                .is_some_and(|t| date_to_day_index(t) > scrubber_day);
-            if date_to_day_index(&node.recorded_at) > scrubber_day || happened_later {
+            if !node.is_visible_at_time(at) {
                 continue;
             }
             visible += 1;
-            let invalidated_day = node
-                .invalidated_at
-                .as_deref()
-                .map(date_to_day_index)
-                .unwrap_or(LIVE_SCRUBBER_DAY);
-            if node.status == "falsified" && invalidated_day > scrubber_day {
+            if node.status == "falsified" && node.status_at(at) != "falsified" {
                 restored += 1;
             }
         }
@@ -155,6 +134,7 @@ mod tests {
             event_time: event_time.map(str::to_string),
             recorded_at: recorded_at.to_string(),
             invalidated_at: None,
+            status_changes: vec![],
             content: String::new(),
             line_number: 0,
             sources: vec![],
@@ -162,6 +142,17 @@ mod tests {
             pos_2_5d: Vec3::new(0.0, 0.0, 0.0),
             pos_3d: Vec3::new(0.0, 0.0, 0.0),
         }
+    }
+
+    #[test]
+    fn legacy_scene_without_transitions_retains_only_dated_falsification() {
+        let mut root = node("root", None, "1970-01-01T00:00:00Z");
+        root.status = "falsified".to_owned();
+        assert!(root.is_visible_at_time(Some("1969-12-31")));
+        assert_eq!(root.status_at(None), "falsified");
+        assert_eq!(root.status_at(Some("2026-01-03")), "active");
+        root.invalidated_at = Some("2026-01-03T23:30:00-08:00".to_owned());
+        assert_eq!(root.status_at(Some("2026-01-03")), "falsified");
     }
 
     /// The scrubber count follows the `as_of_time` filter: a node must be both recorded and

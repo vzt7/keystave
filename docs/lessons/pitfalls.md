@@ -325,9 +325,9 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `write_dates.rs` (core & renderer) and `workbench.test.ts` PIT-35 tests.
 
 ### [PIT-36] The time scrubber shows what had happened, not what was known
-- **Cause**: Missing transaction times collapsed `recorded_at` into `event_time`.
-- **Rule**: Stamp `recorded_at` via `keystave_core::resolve_recorded_at` and filter both `isNodeKnownAsOf` and `active_visible_nodes_at_scrubber` by `recorded_at <= d AND (event_time IS NULL OR event_time <= d)` ([storage-and-bitemporal.md](../arch/storage-and-bitemporal.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md)).
-- **Guard**: `write_dates.rs`, `scene_view.rs`, and `workbench.test.ts` PIT-36 tests.
+- Missing transaction times and live statuses in past slices distorted history.
+- Stamp `recorded_at` with `resolve_recorded_at`. Use [Core calendar days and transitions](../arch/storage-and-bitemporal.md#4-bi-temporal-queries--non-destructive-stale-cascade) for visibility and status.
+- Guards include `write_dates.rs`, `scene_view.rs`, `history_slices.rs` and `workbench.test.ts`.
 
 ### [PIT-37] A write with no target lands in the starter sample
 - **Cause**: Untargeted writes fell back to sample IDs (`2025-w-partnership`, `#f-101`, `#prin-001`).

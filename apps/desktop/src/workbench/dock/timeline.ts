@@ -110,7 +110,7 @@ export function formatTimelineItemSummary(rawContent: string, fallbackSummary: s
 /** The scene fields the timeline reads. */
 export type TimelineSourceNode = Pick<
   NodeSpatialLayout,
-  "node_id" | "kind" | "class" | "status" | "event_time" | "recorded_at" | "invalidated_at" | "content"
+  "node_id" | "kind" | "class" | "status" | "event_time" | "recorded_at" | "invalidated_at" | "status_changes" | "content"
 >;
 
 /** `recorded_at` of a node with no date at all (storage-and-bitemporal.md §2.1): not a day anything happened. */
@@ -150,7 +150,7 @@ function noteNode(tally: TimelineDayTally, nodeId: string, content: string): voi
 
 /**
  * The timeline's points, from the scene alone: one per day on which a node happened (`event_time`,
- * else `recorded_at`) or was invalidated, oldest first, then the live point (`date: null`) with
+ * else `recorded_at`) or changed status, oldest first, then the live point (`date: null`) with
  * the counts of every node and the falsified ones. Undated nodes get no day of their own.
  */
 export function buildTimelinePoints(
@@ -179,6 +179,11 @@ export function buildTimelinePoints(
       const tally = tallyOn(dayOf(n.invalidated_at));
       noteNode(tally, nodeId, n.content);
       tally.falsifiedCount += 1;
+    }
+    // A scoped view can contain dependents without their root. Include the day a cascade
+    // starts or ends without counting the dependent as a newly created node.
+    for (const change of n.status_changes ?? []) {
+      noteNode(tallyOn(change.day), nodeId, n.content);
     }
     countNodeClass(live, n.class);
     if (n.status === "falsified") live.falsifiedCount += 1;
@@ -254,9 +259,9 @@ export function triggerSmoothTemporalSliceTransition(
     const isDirectSliceEvent =
       sliceIds.has(cleanId) ||
       (targetDate !== null &&
-        (n.event_time === targetDate ||
-          n.recorded_at.slice(0, 10) === targetDate ||
-          (n.invalidated_at && n.invalidated_at.slice(0, 10) === targetDate)));
+        (dayOf(n.event_time ?? "") === targetDate ||
+          dayOf(n.recorded_at) === targetDate ||
+          (n.invalidated_at && dayOf(n.invalidated_at) === targetDate)));
     const existing = wb.nodeTemporalStateMap.get(key);
 
     if (hasPrevSlice) {

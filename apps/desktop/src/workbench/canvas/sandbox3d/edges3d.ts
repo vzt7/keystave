@@ -953,8 +953,8 @@ export function drawSandboxEdges3D(
         branchId: e.branch_id,
         sourceAccentHex: s.smoothAccent,
         targetAccentHex: tNode.smoothAccent,
-        sourceStatus: s.node.status,
-        targetStatus: tNode.node.status,
+        sourceStatus: s.effectiveStatus,
+        targetStatus: tNode.effectiveStatus,
         relation: e.relation,
       });
       const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
@@ -963,8 +963,8 @@ export function drawSandboxEdges3D(
         isDimmed: isEdgeOutsideActiveFile,
         isNeg,
         isWhatIf,
-        sourceStatus: s.node.status,
-        targetStatus: tNode.node.status,
+        sourceStatus: s.effectiveStatus,
+        targetStatus: tNode.effectiveStatus,
       });
 
       // Smooth 3D depth cueing: distant resting arches recede gently behind foreground wires
@@ -1150,8 +1150,8 @@ export function drawSandboxEdges3D(
       branchId: e.branch_id,
       sourceAccentHex: s.smoothAccent,
       targetAccentHex: tNode.smoothAccent,
-      sourceStatus: s.node.status,
-      targetStatus: tNode.node.status,
+      sourceStatus: s.effectiveStatus,
+      targetStatus: tNode.effectiveStatus,
       relation: e.relation,
     });
     const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
@@ -1160,8 +1160,8 @@ export function drawSandboxEdges3D(
       isDimmed: isEdgeOutsideActiveFile,
       isNeg,
       isWhatIf,
-      sourceStatus: s.node.status,
-      targetStatus: tNode.node.status,
+      sourceStatus: s.effectiveStatus,
+      targetStatus: tNode.effectiveStatus,
     });
     const pipeColor = edgeColors.midHex;
 

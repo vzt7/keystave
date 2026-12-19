@@ -1671,9 +1671,9 @@ status: active
 ## Timeline
 - [fact] #dr-a @2026-06-01 (falsified @2026-06-20) Root DR-A
 - [decision] #dr-b @2026-06-05 (revalidated) Decision DR-B
-  <- causes: #dr-a
+  - <- causes: #dr-a
 - [outcome] #dr-c @2026-06-06 Outcome DR-C
-  <- causes: #dr-b
+  - <- causes: #dr-b
 "#,
     )
     .unwrap();
@@ -1824,4 +1824,47 @@ status: active
         bi_ids.contains(&"f-bili") && bi_ids.contains(&"f-stock"),
         "missed English words must not starve CJK/mixed queries via node_id LIKE budget: {bi_ids:?}"
     );
+}
+
+#[test]
+fn historical_cascades_merge_overlapping_paths_and_stop_at_cycles() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    fs::write(
+        tmp.path().join(".keystave/cases/windows.md"),
+        r#"---
+case_id: windows
+title: Overlapping paths
+---
+- [fact] #late @2026-01-01 (recorded @2026-01-04T23:00:00Z, falsified @2026-01-03) Late record
+- [decision] #first @2026-01-01 (revalidated @2026-01-07) First path
+  - <- causes: #late
+- [fact] #second @2026-01-01 (falsified @2026-01-06) Independent second path
+- [decision] #both @2026-01-01 (falsified @2026-01-08) Later falsified itself
+  - <- causes: #first, #second, #cycle
+- [outcome] #cycle @2026-01-01 A cycle
+  - <- supports: #both
+"#,
+    )
+    .unwrap();
+    vault.rebuild().unwrap();
+
+    let scene = vault.compute_layout(false, false).unwrap();
+    let changes = |id: &str| {
+        let node = scene.nodes.iter().find(|n| n.node_id == id).unwrap();
+        node.status_changes
+            .iter()
+            .map(|change| (change.day.as_str(), change.status.as_str()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(changes("late"), [("2026-01-04", "falsified")]);
+    assert_eq!(
+        changes("first"),
+        [("2026-01-04", "stale"), ("2026-01-07", "active")]
+    );
+    assert_eq!(
+        changes("both"),
+        [("2026-01-04", "stale"), ("2026-01-08", "falsified")]
+    );
+    assert_eq!(changes("cycle"), [("2026-01-04", "stale")]);
 }

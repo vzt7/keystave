@@ -1145,8 +1145,8 @@ export function drawWorkflowEdges2D(
         branchId: e.branch_id,
         sourceAccentHex: s.smoothAccent,
         targetAccentHex: tNode.smoothAccent,
-        sourceStatus: s.node.status,
-        targetStatus: tNode.node.status,
+        sourceStatus: s.effectiveStatus,
+        targetStatus: tNode.effectiveStatus,
         relation: e.relation,
       });
       const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
@@ -1155,8 +1155,8 @@ export function drawWorkflowEdges2D(
         isDimmed: touchesOtherDoc,
         isNeg,
         isWhatIf,
-        sourceStatus: s.node.status,
-        targetStatus: tNode.node.status,
+        sourceStatus: s.effectiveStatus,
+        targetStatus: tNode.effectiveStatus,
       });
 
       const hasRibbon =
@@ -1331,8 +1331,8 @@ export function drawWorkflowEdges2D(
       branchId: e.branch_id,
       sourceAccentHex: s.smoothAccent,
       targetAccentHex: tNode.smoothAccent,
-      sourceStatus: s.node.status,
-      targetStatus: tNode.node.status,
+      sourceStatus: s.effectiveStatus,
+      targetStatus: tNode.effectiveStatus,
       relation: e.relation,
     });
     const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
@@ -1341,8 +1341,8 @@ export function drawWorkflowEdges2D(
       isDimmed: touchesOtherDoc,
       isNeg,
       isWhatIf,
-      sourceStatus: s.node.status,
-      targetStatus: tNode.node.status,
+      sourceStatus: s.effectiveStatus,
+      targetStatus: tNode.effectiveStatus,
     });
     const wireColor = edgeColors.midHex;
 

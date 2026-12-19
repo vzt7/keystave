@@ -8,6 +8,7 @@ use crate::error::{KeystaveError, Result};
 use crate::format_versions::GRAPH_DB_VERSION;
 
 mod cascade;
+mod history;
 mod mutations;
 mod overview;
 mod recall;
@@ -16,6 +17,8 @@ mod sync;
 mod types;
 mod what_if;
 
+pub use history::StatusChange;
+pub(crate) use history::{is_visible_at_time, status_at};
 pub use recall::RecallSeedProvider;
 pub use types::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint,
@@ -144,49 +147,6 @@ PRAGMA busy_timeout = 5000;",
     pub fn is_read_only_newer_version(&self) -> bool {
         self.read_only_newer_version
     }
-}
-
-pub(super) fn is_visible_at_time(
-    as_of_time: Option<&str>,
-    event_time: Option<&str>,
-    recorded_at: &str,
-) -> bool {
-    let Some(scrubber) = as_of_time else {
-        return true;
-    };
-    let scrubber = scrubber.trim();
-    if scrubber.is_empty() {
-        return true;
-    }
-    if recorded_at != DETERMINISTIC_EPOCH && recorded_at > scrubber {
-        return false;
-    }
-    if let Some(et) = event_time {
-        if !et.is_empty() && et > scrubber {
-            return false;
-        }
-    }
-    true
-}
-
-pub(super) fn compute_effective_status(
-    as_of_time: Option<&str>,
-    current_status: &str,
-    invalidated_at: Option<&str>,
-) -> String {
-    let Some(scrubber) = as_of_time else {
-        return current_status.to_string();
-    };
-    let scrubber = scrubber.trim();
-    if scrubber.is_empty() {
-        return current_status.to_string();
-    }
-    if let Some(inv) = invalidated_at {
-        if !inv.is_empty() && inv <= scrubber {
-            return "falsified".to_string();
-        }
-    }
-    "active".to_string()
 }
 
 #[cfg(test)]

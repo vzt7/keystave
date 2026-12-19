@@ -9,9 +9,7 @@ use crate::mode::{NodeClass, NodeMaturity};
 use super::types::{
     InvalidateRequest, InvalidateResponse, RecalledNode, RevalidateRequest, RevalidateResponse,
 };
-use super::{
-    compute_effective_status, is_visible_at_time, GraphDb, DETERMINISTIC_EPOCH, MAIN_BRANCH,
-};
+use super::{GraphDb, DETERMINISTIC_EPOCH, MAIN_BRANCH};
 
 impl GraphDb {
     pub fn recompute_falsification_cascades(&self, branch_id: &str) -> Result<()> {
@@ -85,61 +83,6 @@ impl GraphDb {
 
         let rows = stmt
             .query_map(params![norm_target, branch_id], |row| row.get(0))?
-            .collect::<std::result::Result<Vec<String>, _>>()?;
-        Ok(rows)
-    }
-
-    /// Bi-temporal variant of [`Self::find_unrevalidated_downstream_nodes`] evaluated at `as_of_time`.
-    /// Only traverses intermediate/downstream nodes visible at `as_of_time` (per `recorded_at` and
-    /// `event_time`) and stops at any node that had already been revalidated by `as_of_time` while
-    /// not itself falsified at `as_of_time`.
-    pub(super) fn find_unrevalidated_downstream_nodes_as_of(
-        &self,
-        branch_id: &str,
-        target_id: &str,
-        as_of_time: &str,
-    ) -> Result<Vec<String>> {
-        let norm_target = normalize_node_id(target_id);
-        let mut stmt = self.conn.prepare_cached(
-            r#"
-            WITH RECURSIVE downstream_chain(node_id) AS (
-                SELECT ?1
-                UNION
-                SELECT
-                    CASE
-                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
-                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
-                    END AS next_node_id
-                FROM edges e
-                JOIN downstream_chain dc ON (
-                    (e.relation IN ('CAUSES', 'SUPPORTS') AND e.source_id = dc.node_id)
-                    OR (e.relation = 'DEPENDS_ON' AND e.target_id = dc.node_id)
-                )
-                JOIN nodes n_next ON n_next.branch_id = e.branch_id AND n_next.id = (
-                    CASE
-                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
-                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
-                    END
-                )
-                WHERE e.branch_id = ?2
-                  AND e.polarity = 'positive'
-                  AND (n_next.recorded_at = ?4 OR n_next.recorded_at <= ?3)
-                  AND (n_next.event_time IS NULL OR n_next.event_time = '' OR n_next.event_time <= ?3)
-                  AND NOT (
-                      (n_next.invalidated_at IS NULL OR n_next.invalidated_at = '' OR n_next.invalidated_at > ?3)
-                      AND n_next.revalidated_at IS NOT NULL
-                      AND (n_next.revalidated_at = '' OR n_next.revalidated_at <= ?3)
-                  )
-            )
-            SELECT node_id FROM downstream_chain WHERE node_id != ?1 ORDER BY node_id
-            "#,
-        )?;
-
-        let rows = stmt
-            .query_map(
-                params![norm_target, branch_id, as_of_time, DETERMINISTIC_EPOCH],
-                |row| row.get(0),
-            )?
             .collect::<std::result::Result<Vec<String>, _>>()?;
         Ok(rows)
     }
@@ -218,7 +161,7 @@ impl GraphDb {
 
         let mut out = Vec::new();
         for uid in upstream_ids {
-            if let Some(node) = self.fetch_recalled_node_by_id(b_id, &uid, None, true)? {
+            if let Some(node) = self.fetch_recalled_node_by_id(b_id, &uid)? {
                 out.push(node);
             }
         }
@@ -232,12 +175,10 @@ impl GraphDb {
         Ok(out)
     }
 
-    pub(super) fn fetch_recalled_node_by_id(
+    fn fetch_recalled_node_by_id(
         &self,
         branch_id: &str,
         node_id: &str,
-        as_of_time: Option<&str>,
-        include_folded: bool,
     ) -> Result<Option<RecalledNode>> {
         let row_opt = self
             .conn
@@ -293,17 +234,6 @@ impl GraphDb {
             return Ok(None);
         }
 
-        if !is_visible_at_time(as_of_time, event_time.as_deref(), &recorded_at) {
-            return Ok(None);
-        }
-
-        let effective_status =
-            compute_effective_status(as_of_time, &status, invalidated_at.as_deref());
-
-        if is_folded && !include_folded && effective_status == "active" && as_of_time.is_none() {
-            return Ok(None);
-        }
-
         let mut ent_stmt = self.conn.prepare_cached(
             "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
         )?;
@@ -325,12 +255,12 @@ impl GraphDb {
             is_principle_candidate: class == NodeClass::Principle,
             event_time,
             recorded_at,
-            invalidated_at: if effective_status == "falsified" {
+            invalidated_at: if status == "falsified" {
                 invalidated_at
             } else {
                 None
             },
-            status: effective_status,
+            status,
             is_folded,
             entities,
             content,

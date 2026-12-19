@@ -1,0 +1,55 @@
+{
+  "nodes": {
+    "fact": {
+      "event_time": "2026-01-01",
+      "recorded_at": "2026-01-01",
+      "invalidated_at": "2026-01-10T23:50:00-10:00",
+      "status": "falsified",
+      "status_changes": [{ "day": "2026-01-10", "status": "falsified" }]
+    },
+    "decision": {
+      "event_time": "2026-01-02",
+      "recorded_at": "2026-01-02",
+      "invalidated_at": null,
+      "status": "stale",
+      "status_changes": [{ "day": "2026-01-10", "status": "stale" }]
+    },
+    "morning": {
+      "event_time": "2026-01-03T07:00:00+14:00",
+      "recorded_at": "2026-01-03T09:30:00+14:00",
+      "invalidated_at": null,
+      "status": "active"
+    },
+    "review": {
+      "event_time": "2026-01-02",
+      "recorded_at": "2026-01-04T23:55:00Z",
+      "invalidated_at": null,
+      "status": "active",
+      "status_changes": [
+        { "day": "2026-01-10", "status": "stale" },
+        { "day": "2026-01-12", "status": "active" }
+      ]
+    },
+    "outcome": {
+      "event_time": "2026-01-05T09:00:00Z",
+      "recorded_at": "2026-01-04",
+      "invalidated_at": null,
+      "status": "stale",
+      "status_changes": [
+        { "day": "2026-01-10", "status": "stale" },
+        { "day": "2026-01-12", "status": "active" },
+        { "day": "2026-01-14", "status": "stale" }
+      ]
+    }
+  },
+  "slices": [
+    { "at": "2026-01-02", "visible": { "fact": "active", "decision": "active" } },
+    { "at": "2026-01-03", "visible": { "fact": "active", "decision": "active", "morning": "active" } },
+    { "at": "2026-01-04", "visible": { "fact": "active", "decision": "active", "morning": "active", "review": "active" } },
+    { "at": "2026-01-05T00:00:00+14:00", "visible": { "fact": "active", "decision": "active", "morning": "active", "review": "active", "outcome": "active" } },
+    { "at": "2026-01-10", "visible": { "fact": "falsified", "decision": "stale", "morning": "active", "review": "stale", "outcome": "stale" } },
+    { "at": "2026-01-12", "visible": { "fact": "falsified", "decision": "stale", "morning": "active", "review": "active", "outcome": "active" } },
+    { "at": "2026-01-14", "visible": { "fact": "falsified", "decision": "stale", "morning": "active", "review": "active", "outcome": "stale" } },
+    { "at": null, "visible": { "fact": "falsified", "decision": "stale", "morning": "active", "review": "active", "outcome": "stale" } }
+  ]
+}

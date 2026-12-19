@@ -28,6 +28,7 @@ The canvas stage (`#ks-graph-pane`) renders the active project's causal graph in
 - **2D (`CANVAS_PASS_ORDER_2D`)**: `backdrop2d` → `territories2d` → `edges` (adaptive ports + obstacle-avoiding cubic Béziers) → `particles` → HDR selective bloom resolve → `cards2d`.
 - **3D (`CANVAS_PASS_ORDER_3D`)**: `territory_field` → `backdrop` (2.5D world floor, or volumetric studio cyclorama + recessed datum stage) → `ao_splat` → `slabs` → `territory_captions` → `what_if_rings` → `edges` (arc-length parameterized dashes/pulses, elevated arches) → `particles` → `caption_order` → `sculptures` (linear PBR, studio softbox IBL, AgX tone mapping) → HDR selective bloom resolve (`gl/bloomPass.ts`, graceful SDR no-op when float FBOs are unavailable) → `node_captions` (priority declutter).
 - **Resting restraint**: Healthy resting wires and sculptures stay neutral with zero idle bloom; focus, hover, alerts (`stale`/`falsified`), and causal ripples selectively emit HDR radiance before cards/captions composite on top.
+- During [timeline playback](timeline-and-what-if.md) the 2D and 3D edge passes take endpoint status from the current frame. A later invalidation must not tint an earlier slice.
 
 ### 2.2 Theme Runtime & Style Slots
 

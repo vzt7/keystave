@@ -5,7 +5,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::graph::{GraphDb, MAIN_BRANCH};
+use crate::graph::{is_visible_at_time, status_at, GraphDb, StatusChange, MAIN_BRANCH};
 use crate::mode::{ModeSchema, NodeClass, NodeMaturity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +74,9 @@ pub struct NodeSpatialLayout {
     pub event_time: Option<String>,
     pub recorded_at: String,
     pub invalidated_at: Option<String>,
+    /// Sorted transitions from the default historical state (active). Live uses `status`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_changes: Vec<StatusChange>,
     pub content: String,
     pub line_number: usize,
     #[serde(default)]
@@ -81,6 +84,21 @@ pub struct NodeSpatialLayout {
     pub pos_2d: Vec3,
     pub pos_2_5d: Vec3,
     pub pos_3d: Vec3,
+}
+
+impl NodeSpatialLayout {
+    pub fn is_visible_at_time(&self, at: Option<&str>) -> bool {
+        is_visible_at_time(at, self.event_time.as_deref(), &self.recorded_at)
+    }
+
+    pub fn status_at(&self, at: Option<&str>) -> &str {
+        status_at(
+            at,
+            &self.status,
+            &self.status_changes,
+            self.invalidated_at.as_deref(),
+        )
+    }
 }
 
 fn default_case_tier() -> String {
@@ -221,6 +239,15 @@ impl GraphDb {
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
         };
 
+        // A falsified root is included in the scene even when folded. Skip the history
+        // query entirely for branches with no dated invalidations.
+        let mut histories = HashMap::new();
+        for row in &raw_nodes {
+            if row.invalidated_at.is_some() && !histories.contains_key(&row.branch_id) {
+                histories.insert(row.branch_id.clone(), self.status_history(&row.branch_id)?);
+            }
+        }
+
         raw_nodes.sort_unstable_by(|a, b| {
             let et_a = a.event_time.as_deref().unwrap_or("9999-99-99");
             let et_b = b.event_time.as_deref().unwrap_or("9999-99-99");
@@ -350,7 +377,12 @@ impl GraphDb {
                 (t_idx as f64) * 20.0 + branch_z_3d,
             );
 
+            let status_changes = histories
+                .get_mut(&r.branch_id)
+                .map(|history| history.take(&r.id))
+                .unwrap_or_default();
             node_layouts.push(NodeSpatialLayout {
+                status_changes,
                 node_id: r.id,
                 branch_id: r.branch_id,
                 case_id: r.case_id,

@@ -9048,6 +9048,7 @@ test("the canvas shows a node at a scrubber date only once it was recorded and h
   // No event time: recorded_at alone decides, compared by day, so a timestamp on the day counts.
   assert.equal(isNodeKnownAsOf(node(null, "2026-06-15T09:30:00Z"), "2026-06-15"), true);
   assert.equal(isNodeKnownAsOf(node(null, "1970-01-01T00:00:00Z"), "2026-06-15"), true);
+  assert.equal(isNodeKnownAsOf(node(null, "1970-01-01T00:00:00Z"), "1969-12-31"), true);
   assert.equal(isNodeKnownAsOf(node(null, "2026-06-16"), "2026-06-15"), false);
 
   // A falsification after the scrubber day is not yet in effect; on the day it is.
@@ -9055,12 +9056,45 @@ test("the canvas shows a node at a scrubber date only once it was recorded and h
   assert.equal(statusAsOf(falsified, "2026-06-15"), "active");
   assert.equal(statusAsOf(falsified, "2026-06-20"), "falsified");
   assert.equal(statusAsOf(falsified, null), "falsified");
+  assert.equal(statusAsOf({ ...falsified, invalidated_at: null }, "2026-06-21"), "active");
 
   // Both canvas passes use the shared predicate instead of their own date comparisons.
   for (const file of ["sceneStatic.ts", "sceneBounds.ts"]) {
     const code = readFileSync(new URL(`./workbench/canvas/${file}`, import.meta.url), "utf8");
     assert.match(code, /isNodeKnownAsOf\(n, scrubDate\)/, file);
     assert.doesNotMatch(code, /recorded_at > scrubDate/, file);
+  }
+});
+
+test("the canvas and Core agree on daily visibility, cascading stale and revalidation", async () => {
+  const { isNodeKnownAsOf, statusAsOf } = await import("./workbench/canvas/asOfTime.ts");
+  const { buildTimelinePoints } = await import("./workbench/dock/timeline.ts");
+  const fixture: {
+    nodes: Record<string, import("./workbench/canvas/asOfTime.ts").AsOfTimeNode>;
+    slices: { at: string | null; visible: Record<string, string> }[];
+  } = JSON.parse(readFileSync(new URL("../../../tests/history-slices.json", import.meta.url), "utf8"));
+
+  for (const { at, visible } of fixture.slices) {
+    const actual = Object.fromEntries(Object.entries(fixture.nodes)
+      .filter(([, node]) => isNodeKnownAsOf(node, at))
+      .map(([id, node]) => [id, statusAsOf(node, at)]));
+    assert.deepEqual(actual, visible, at ?? "live");
+  }
+
+  // File scope may hide the direct cause. Keep the dependent's transitions navigable.
+  const points = buildTimelinePoints(
+    [{ ...fixture.nodes.outcome, node_id: "outcome", kind: "outcome", class: "outcome", content: "Outcome" }],
+    { liveTick: "Live", liveSummary: "All" },
+  );
+  assert.deepEqual(points.map(p => p.date), ["2026-01-05", "2026-01-10", "2026-01-12", "2026-01-14", null]);
+  assert.deepEqual(points.map(p => p.falsifiedCount), [0, 0, 0, 0, 0]);
+
+  // Edges must read the same historical status as the nodes at their endpoints.
+  for (const file of ["workflow2d/edges2d.ts", "sandbox3d/edges3d.ts"]) {
+    const code = readFileSync(new URL(`./workbench/canvas/${file}`, import.meta.url), "utf8");
+    assert.match(code, /sourceStatus: s\.effectiveStatus/, file);
+    assert.match(code, /targetStatus: tNode\.effectiveStatus/, file);
+    assert.doesNotMatch(code, /(source|target)Status: \w+\.node\.status/, file);
   }
 });
 

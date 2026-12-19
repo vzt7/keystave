@@ -907,9 +907,9 @@ export function focusTimelineSliceOnCanvas(
   const visibleSliceMatched = knownAtTarget.filter(
     (e) =>
       sliceIds.has(e.cleanId) ||
-      e.node.event_time === targetDate ||
-      e.node.recorded_at.slice(0, 10) === targetDate ||
-      (e.node.invalidated_at && e.node.invalidated_at.slice(0, 10) === targetDate),
+      dayOf(e.node.event_time ?? "") === targetDate ||
+      dayOf(e.node.recorded_at) === targetDate ||
+      (e.node.invalidated_at && dayOf(e.node.invalidated_at) === targetDate),
   );
 
   let matched = visibleSliceMatched;

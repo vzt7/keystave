@@ -74,6 +74,7 @@ Color resolution ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/
 | Landmark | `goal` | `goal_beacon` | Maritime lighthouse |
 
 - **Status & tiny-LOD forms**: `stale` adds a base ring; `falsified` cleaves the upper figurine along a tilted rose-lit plane and desaturates the body. Below pixel-radius thresholds, sculptures fall back to flat class glyphs and then points.
+- Node and edge status colors use the selected [timeline slice](../modules/timeline-and-what-if.md). The live point uses indexed status.
 
 ### 3.3 Edge Relations, Status Hue & Document Bundling
 

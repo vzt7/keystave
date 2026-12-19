@@ -1,11 +1,11 @@
-// What the canvas shows at a scrubber date: the `as_of_time` rules of storage-and-bitemporal.md §5.
+// What the canvas shows at a scrubber date: the `as_of_time` rules of storage-and-bitemporal.md §4.
 
-export interface AsOfTimeNode {
-  status: string;
-  event_time: string | null;
-  recorded_at: string;
-  invalidated_at: string | null;
-}
+import type { NodeSpatialLayout } from "../core/types.ts";
+
+export type AsOfTimeNode = Pick<
+  NodeSpatialLayout,
+  "status" | "event_time" | "recorded_at" | "invalidated_at" | "status_changes"
+>;
 
 /** The `YYYY-MM-DD` day of a date or ISO timestamp. The scrubber works in whole days, like the host. */
 export function dayOf(date: string): string {
@@ -20,19 +20,30 @@ export function dayOf(date: string): string {
 export function isNodeKnownAsOf(node: AsOfTimeNode, scrubDate: string | null): boolean {
   if (!scrubDate) return true;
   const day = dayOf(scrubDate);
-  if (dayOf(node.recorded_at) > day) return false;
+  if (!day) return true;
+  const recorded = node.recorded_at.trim();
+  if (recorded !== "1970-01-01T00:00:00Z" && dayOf(recorded) > day) return false;
   return !node.event_time || dayOf(node.event_time) <= day;
 }
 
-/** The status `node` draws with at `scrubDate`: a falsification dated after that day is not yet in effect. */
+/** Core emits sorted changes from an initially active historical state. Scrubbing only looks
+ * up the last change through the selected calendar day, without walking edges or calling IPC. */
 export function statusAsOf(node: AsOfTimeNode, scrubDate: string | null): string {
-  if (
-    scrubDate &&
-    node.status === "falsified" &&
-    node.invalidated_at &&
-    dayOf(node.invalidated_at) > dayOf(scrubDate)
-  ) {
-    return "active";
+  if (!scrubDate) return node.status;
+  const day = dayOf(scrubDate);
+  if (!day) return node.status;
+  const changes = node.status_changes;
+  if (!changes?.length) {
+    // A scene from an older host can still carry a directly dated falsification.
+    const invalidated = node.invalidated_at && dayOf(node.invalidated_at);
+    return invalidated && invalidated <= day ? "falsified" : "active";
   }
-  return node.status;
+  let lo = 0;
+  let hi = changes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (changes[mid].day <= day) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo === 0 ? "active" : changes[lo - 1].status;
 }

@@ -10,7 +10,7 @@ use super::types::{
     EntityStat, EntityTrajectoryPoint, ExternalRecallSeed, MatchedPrinciple, RecallRequest,
     RecallResponse, RecallVaultHints, RecalledEdge, RecalledNode, RelatedCaseSummary,
 };
-use super::{compute_effective_status, is_visible_at_time, GraphDb, MAIN_BRANCH};
+use super::{history::StatusHistory, is_visible_at_time, GraphDb, MAIN_BRANCH};
 
 const DEFAULT_QUERY_SEED_LIMIT: usize = 24;
 const MAX_QUERY_SEED_LIMIT: usize = 256;
@@ -482,6 +482,11 @@ impl GraphDb {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let history = if as_of_time.is_some() {
+            self.status_history(branch_id)?
+        } else {
+            StatusHistory::default()
+        };
         let hop_depth = req.hop_depth.min(MAX_HOP_DEPTH);
         let raw_queries = collect_raw_queries(req);
         let has_query = !raw_queries.is_empty();
@@ -631,8 +636,7 @@ impl GraphDb {
                 if !is_visible_at_time(as_of_time, event_time.as_deref(), &recorded_at) {
                     continue;
                 }
-                let effective_status =
-                    compute_effective_status(as_of_time, &status, invalidated_at.as_deref());
+                let effective_status = history.status(&node_id, as_of_time, &status).to_owned();
                 if is_folded
                     && !req.include_folded
                     && effective_status == "active"
@@ -1122,8 +1126,7 @@ impl GraphDb {
                     continue;
                 }
 
-                let effective_status =
-                    compute_effective_status(as_of_time, &status, invalidated_at.as_deref());
+                let effective_status = history.status(&id, as_of_time, &status).to_owned();
 
                 if is_folded
                     && !req.include_folded
@@ -1163,61 +1166,6 @@ impl GraphDb {
                     content,
                     sources,
                 });
-            }
-        }
-
-        let mut stale_at_time: BTreeSet<String> = BTreeSet::new();
-        if let Some(scrubber) = as_of_time {
-            // Query all roots falsified on or before `scrubber` in `branch_id` so downstream
-            // dependents remain accurately marked `stale` even when the falsified root is outside `hop_depth`.
-            let mut falsified_stmt = self.conn.prepare_cached(
-                r#"
-                SELECT id, event_time, recorded_at
-                FROM nodes
-                WHERE branch_id = ?1
-                  AND tier = 'case'
-                  AND invalidated_at IS NOT NULL
-                  AND invalidated_at != ''
-                  AND invalidated_at <= ?2
-                "#,
-            )?;
-            let falsified_rows = falsified_stmt.query_map(params![branch_id, scrubber], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })?;
-            for row in falsified_rows {
-                let (fid, et, rec) = row?;
-                if !is_visible_at_time(Some(scrubber), et.as_deref(), &rec) {
-                    continue;
-                }
-                for dep in
-                    self.find_unrevalidated_downstream_nodes_as_of(branch_id, &fid, scrubber)?
-                {
-                    stale_at_time.insert(dep);
-                }
-            }
-            for node in &mut recalled_nodes {
-                if node.status != "falsified" {
-                    if stale_at_time.contains(&node.id) {
-                        node.status = "stale".to_string();
-                    } else {
-                        node.status = "active".to_string();
-                    }
-                }
-            }
-            for pts in entity_trajectories.values_mut() {
-                for pt in pts {
-                    if pt.status != "falsified" {
-                        if stale_at_time.contains(&pt.node_id) {
-                            pt.status = "stale".to_string();
-                        } else {
-                            pt.status = "active".to_string();
-                        }
-                    }
-                }
             }
         }
 
@@ -1339,7 +1287,7 @@ impl GraphDb {
             || !req.classes.is_empty()
             || !req.maturity.is_empty();
         let vault_hints = if recalled_nodes.is_empty() && has_any_selector {
-            self.build_vault_hints(branch_id, as_of_time, &stale_at_time)?
+            self.build_vault_hints(branch_id, as_of_time, &history)?
         } else {
             None
         };
@@ -1886,7 +1834,7 @@ impl GraphDb {
         &self,
         branch_id: &str,
         as_of_time: Option<&str>,
-        stale_at_time: &BTreeSet<String>,
+        history: &StatusHistory,
     ) -> Result<Option<RecallVaultHints>> {
         let has_as_of = as_of_time.is_some();
         let mut visible_case_ids: BTreeSet<String> = BTreeSet::new();
@@ -1899,7 +1847,7 @@ impl GraphDb {
             )?
         } else {
             let mut stmt = self.conn.prepare_cached(
-                "SELECT id, case_id, event_time, recorded_at, invalidated_at, status FROM nodes WHERE branch_id = ?1 AND tier = 'case'",
+                "SELECT id, case_id, event_time, recorded_at, status FROM nodes WHERE branch_id = ?1 AND tier = 'case'",
             )?;
             let rows = stmt.query_map(params![branch_id], |r| {
                 Ok((
@@ -1907,19 +1855,17 @@ impl GraphDb {
                     r.get::<_, String>(1)?,
                     r.get::<_, Option<String>>(2)?,
                     r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(4)?,
                 ))
             })?;
             let mut count = 0usize;
             for r in rows {
-                let (id, case_id, et, rec, inv, status) = r?;
+                let (id, case_id, et, rec, status) = r?;
                 if !is_visible_at_time(as_of_time, et.as_deref(), &rec) {
                     continue;
                 }
                 visible_case_ids.insert(case_id);
-                let eff = compute_effective_status(as_of_time, &status, inv.as_deref());
-                if eff == "active" && (!has_as_of || !stale_at_time.contains(&id)) {
+                if history.status(&id, as_of_time, &status) == "active" {
                     count += 1;
                 }
             }

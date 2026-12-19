@@ -59,6 +59,7 @@ export interface NodeSpatialLayout {
   event_time: string | null;
   recorded_at: string;
   invalidated_at: string | null;
+  status_changes?: readonly { day: string; status: "active" | "falsified" | "stale" }[];
   content: string;
   line_number: number;
   sources?: string[];

@@ -75,9 +75,10 @@ The M1 latency gate measures three genuine single-file edits without concurrent 
 
 ## 4. Bi-Temporal Queries & Non-Destructive `stale` Cascade
 
-1. **Historical `as_of_time` predicate (`:scrubber_time`)**:
-   - Visibility: `recorded_at <= :scrubber_time AND (event_time IS NULL OR event_time <= :scrubber_time)`.
-   - Effective status: `falsified` iff `invalidated_at IS NOT NULL AND invalidated_at <= :scrubber_time`, else `active`.
+1. **Historical queries.** [Core history](../../crates/keystave-core/src/graph/history.rs) supplies both recall and scene layouts. [Shared slices](../../tests/history-slices.json) exercise both Rust and TypeScript.
+   - Compare the calendar day as written (`YYYY-MM-DD`), including the entire selected day. Ignore clock time and keep the original date even when an offset crosses midnight in UTC. Both `recorded_at` and any `event_time` must be on or before that day. The undated epoch sentinel places no lower bound on visibility.
+   - Historical nodes start `active`. A dated `invalidated_at` takes precedence as `falsified` from that day. Incoming positive dependencies can make a visible node `stale` until its revalidation day. An undated revalidation blocks incoming propagation throughout. Folded nodes and nodes in other cases can carry the cascade. Live views use indexed status.
+   - The available metadata limits replay. Historical views use current text and edges and cannot reconstruct overwritten or missing dates. Rewriting a node keeps its first record date.
    - Keystave writes stamp `recorded_at` via `keystave_core::resolve_recorded_at` ([`schemas-and-modes.md` §1.1](../standards/schemas-and-modes.md#11-casesmd-syntax)), keeping backfilled nodes (`recorded_at > event_time`) hidden before the day the vault learned them ([PIT-36](../lessons/pitfalls.md)).
 2. **Downstream `stale` cascade & `revalidated` firewall**:
    - Traverses positive edges downstream from `:target_id` with cycle detection (`source_id -> target_id` for `CAUSES`/`SUPPORTS`; `target_id -> source_id` for `DEPENDS_ON`).

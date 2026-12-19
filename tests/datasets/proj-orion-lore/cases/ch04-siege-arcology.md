@@ -1,7 +1,6 @@
 ---
 case_id: "ch04-siege-arcology"
 title: "第四章：穹顶围城与回声簿"
-mode: "narrative_engine"
 track: "Main-Line"
 tags: ["arcology", "payoff", "echo-book"]
 status: "draft"
@@ -11,8 +10,10 @@ summary: "回收第一章伏笔：抽签篡改与回声簿的家族责任正面�
 # 第四章：穹顶围城与回声簿
 
 ## 伏笔回收与转折
+- [人物抉择] #d-703 @2026-07-19 @苏弥 即使家族会失去守簿资格，也要带原始副本出席听证
+  - <- causes: #g-701
 - [scene] #s-903 @2026-07-20 @苏弥 @穹顶议会 护盾抽签结果公布，苏弥当众指出回声簿的三处涂改痕迹
-  - <- causes: #fo-701
+  - <- causes: #fo-701, #d-703
 - [payoff] #po-801 @2026-07-22 @苏弥 回收：第一章"抽签被篡改"伏笔，来源为家族留存的原始回声簿副本
   - <- causes: #s-903
   - -> links: #prin-401

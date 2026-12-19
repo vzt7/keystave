@@ -5,13 +5,12 @@ Unified plain-Markdown test and showcase datasets for automated corpus tests, Ag
 ```bash
 python3 scripts/seed-mock-data.py --list
 python3 scripts/seed-mock-data.py --verify-manifest
-python3 scripts/seed-mock-data.py --vault ./demo-vault --force
-python3 scripts/seed-mock-data.py --vault ./demo-vault --only ds-adr-incident,ds-venture-bitemporal
+python3 scripts/seed-mock-data.py --no-register --vault ./demo-projects --only ds-adr-incident,ds-venture-bitemporal
 ```
 
 ## Scenario Matrix
 
-Machine-checked expected counts and unknown-mode invariants live in [`manifest.json`](manifest.json) and are guarded across platforms by [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs).
+[The manifest](manifest.json) defines the expected counts and unclassified tags. Each `sample.node_id` must have a first citation whose range contains `sample.excerpt`. [Corpus checks](../../crates/keystave-core/tests/datasets_corpus.rs) cover these excerpts, all source ranges, graph endpoints and dated transitions. The four multi-case showcases each have all eight semantic classes, live cross-case dependencies and one unextracted follow-up note for manual practice.
 
 | Dataset ID | Mode ([schema](../../docs/standards/schemas-and-modes.md)) | Scenario & Edge Cases Covered |
 | :--- | :--- | :--- |
@@ -22,11 +21,11 @@ Machine-checked expected counts and unknown-mode invariants live in [`manifest.j
 | `ds-research-forensics` | research_inquiry | Patent prior-art forensics across two cases with `#Lstart-Lend` citations and cross-case `<- depends_on:` reverse `stale` cascade |
 | `ds-knowledge-dialectic` | knowledge_inquiry | Epistemology reading notes, mixed CJK/ASCII FTS5 trigram recall (`FTS5`, `波普尔`, `贝叶斯`), distilled principle, plus zero-entry `principles/open-questions.md` (`principle_docs` hash tracking) |
 | `ds-mode-compat-edges` | clinical_trial | Custom project-bundled `modes/clinical_trial.yml` (`schema: 1`, `extends: decision_os`), cross-mode Chinese tags, and legacy frontmatter `mode:` lossless preservation |
-| `proj-atlas-growth` | decision_os | SaaS pricing reset, channel audit (falsified click-fraud hypothesis), onboarding funnel, enterprise pilot, churn postmortem, partner integration |
-| `proj-supply-chain` | decision_os | Dual sourcing, chip stockpile counterfactual, factory quality incident with `stale` cascade, logistics reroute, tariff compliance |
+| `proj-atlas-growth` | venture_decision | SaaS pricing reset, channel audit (falsified click-fraud hypothesis), onboarding funnel, enterprise pilot, churn postmortem, partner integration |
+| `proj-supply-chain` | supply_ops | Bundled extension of venture_decision. Dual sourcing, chip stockpile counterfactual, factory quality incident with `stale` cascade, logistics reroute, tariff compliance |
 | `proj-mobile-platform` | adr_architect | ADR-101..105: state management, offline sync, crash budget, package slimming, release train |
 | `proj-orion-lore` | narrative_engine | Narrative bible: canon, folded Layer-3 drafts, foreshadowing, payoff, continuity corrections |
-| `proj-stress-mesh` | decision_os | 120-node / 135-edge chain spread across 2026 with a multi-hop `stale` cascade for layout and timeline scrubber passes |
+| `proj-stress-mesh` | decision_os | 120-node / 135-edge chain from January 2026 to January 2027 with a multi-hop `stale` cascade for layout and timeline scrubber passes |
 
 ## Layout of a Dataset Project
 

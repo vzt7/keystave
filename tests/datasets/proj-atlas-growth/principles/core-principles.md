@@ -1,6 +1,5 @@
 ---
 principles_set: "core-principles"
-mode: "decision_os"
 ---
 
 # 核心经验与决策原则库

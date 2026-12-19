@@ -24,13 +24,13 @@ summary: "验证 evidence/claim/question/option/decision/outcome/goal/principle 
 -->
 
 - [goal] #g-01 @2026-09-01 @[New York] (settled) Q4 北美首月留存率达到 45% 且崩溃率低于 0.1%
-- [fact] #e-01 @2026-09-02 @[New York] 内测 120 名用户首周日志显示冷启动平均耗时 2.8s
+- [fact] #e-01 @2026-09-02 @[New York] 内测 120 台设备的日志显示冷启动 P50 为 2.8s，P95 达 4.6s
   - @source: sources/2026-09-01-launch-memo.md#L1-L4 "北美内测遥测备忘"
 - [note] #c-01 @2026-09-03 首屏同步拉取全量配置包是导致冷启动超标的根因
   - <- causes: #e-01
 - [question] #q-01 @2026-09-03 (draft, folded) 增量配置缓存切分后是否会影响离线首开体验？
   - <- depends_on: #c-01
-- [option] #opt-01 @2026-09-04 (draft) 方案A：维持全量拉取但启用 Brotli 预压缩字典
+- [option] #opt-01 @2026-09-04 (draft, falsified @2026-09-05) 方案A：维持全量拉取但启用 Brotli 预压缩字典
   - <- supports: #c-01
 - [option] #opt-02 @2026-09-04 (working) 方案B：首屏仅加载核心最小配置，非关键模块后台静默水合
   - <- supports: #c-01

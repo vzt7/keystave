@@ -3,6 +3,7 @@
   "datasets": [
     {
       "id": "ds-adr-incident",
+      "sample": { "node_id": "m-101", "excerpt": "Gateway p99 延迟从 3.2ms 跳变至 190ms" },
       "mode": "adr_architect",
       "scenario": "线上尾延迟故障排查：指标证伪、stale 级联、中段 revalidated 防火墙阻断与待提炼值班手稿",
       "expected": {
@@ -18,6 +19,7 @@
     },
     {
       "id": "ds-knowledge-dialectic",
+      "sample": { "node_id": "k-101", "excerpt": "衡量一个系统理论含金量的标准" },
       "mode": "knowledge_inquiry",
       "scenario": "科学哲学与概率推断读书思辨：中英术语 FTS5 trigram 召回与空原则文件哈希追踪",
       "expected": {
@@ -33,6 +35,7 @@
     },
     {
       "id": "ds-mode-compat-edges",
+      "sample": { "node_id": "ct-101", "excerpt": "KX09 平均达峰时间 3.9h" },
       "mode": "clinical_trial",
       "scenario": "模式兼容边界：自定义 modes/clinical_trial.yml、extends 继承中文语义标签与旧 frontmatter 兼容保留",
       "expected": {
@@ -48,6 +51,7 @@
     },
     {
       "id": "ds-research-forensics",
+      "sample": { "node_id": "r-101", "excerpt": "证据编号 PA-07" },
       "mode": "research_inquiry",
       "scenario": "专利无效抗辩背调：多段 #Lstart-Lend 证据引用与跨卷宗 depends_on 反向级联失效",
       "expected": {
@@ -63,6 +67,7 @@
     },
     {
       "id": "ds-schema-v2-classes",
+      "sample": { "node_id": "e-01", "excerpt": "冷启动 P50 为 2.8s" },
       "mode": "universal_core",
       "scenario": "Schema v2 全语义类基准：覆盖 8 个固定语义类、maturity 三档、@[带空格实体] 与代码块/任务列表隔离",
       "expected": {
@@ -78,6 +83,7 @@
     },
     {
       "id": "ds-universal-custom",
+      "sample": { "node_id": "u-101", "excerpt": "晨间皮质醇偏高" },
       "mode": "universal_core",
       "scenario": "个人万象记录：未声明自定义 [标签] 归入 unclassified_kinds、多格式章节日期自动继承与无日期节点",
       "expected": {
@@ -109,6 +115,7 @@
     },
     {
       "id": "ds-venture-bitemporal",
+      "sample": { "node_id": "v-102", "excerpt": "连续停机 47 天" },
       "mode": "venture_decision",
       "scenario": "原材料长单尽调对冲：跨季度补录 (recorded @...) vs @event_time 双时态时间旅行与 supersedes 迭代",
       "expected": {
@@ -124,51 +131,55 @@
     },
     {
       "id": "proj-atlas-growth",
-      "mode": "decision_os",
+      "sample": { "node_id": "f-111", "excerpt": "成本 610 元/条" },
+      "mode": "venture_decision",
       "scenario": "B2B SaaS 定价重构、渠道审计刷量假说证伪、新手引导漏斗、企业试点与流失复盘",
       "expected": {
         "total_cases": 6,
-        "source_files": 3,
+        "source_files": 4,
         "total_principles": 3,
-        "active_nodes": 28,
-        "falsified_nodes": 5,
-        "stale_nodes": 2,
-        "total_edges": 34,
+        "active_nodes": 33,
+        "falsified_nodes": 4,
+        "stale_nodes": 1,
+        "total_edges": 43,
         "unclassified_kinds": []
       }
     },
     {
       "id": "proj-mobile-platform",
+      "sample": { "node_id": "m-603", "excerpt": "下载体积 48.6 MB" },
       "mode": "adr_architect",
       "scenario": "ADR-101..105 移动端状态管理、离线同步、崩溃预算、包体瘦身与发布列车",
       "expected": {
         "total_cases": 5,
-        "source_files": 2,
+        "source_files": 4,
         "total_principles": 3,
-        "active_nodes": 19,
-        "falsified_nodes": 2,
-        "stale_nodes": 4,
-        "total_edges": 25,
+        "active_nodes": 27,
+        "falsified_nodes": 1,
+        "stale_nodes": 1,
+        "total_edges": 31,
         "unclassified_kinds": []
       }
     },
     {
       "id": "proj-orion-lore",
+      "sample": { "node_id": "f-801", "excerpt": "上限为 27 年" },
       "mode": "narrative_engine",
       "scenario": "叙事设定集：正史设定、伏笔埋设、名场面回收与连续性吃书证伪修正",
       "expected": {
         "total_cases": 5,
-        "source_files": 2,
+        "source_files": 3,
         "total_principles": 2,
-        "active_nodes": 17,
+        "active_nodes": 20,
         "falsified_nodes": 1,
         "stale_nodes": 0,
-        "total_edges": 20,
+        "total_edges": 27,
         "unclassified_kinds": []
       }
     },
     {
       "id": "proj-stress-mesh",
+      "sample": { "node_id": "s-0-001", "excerpt": "抽检批次 BA1000" },
       "mode": "decision_os",
       "scenario": "120 节点 / 135 边中规模压测网格，含长链路真实 stale 级联与全年时间跨度",
       "expected": {
@@ -184,16 +195,17 @@
     },
     {
       "id": "proj-supply-chain",
-      "mode": "decision_os",
+      "sample": { "node_id": "f-221", "excerpt": "报价 6,800" },
+      "mode": "supply_ops",
       "scenario": "硬件供应链双源备份、芯片囤货反事实、良率事故 stale 级联、物流改道与关税合规",
       "expected": {
         "total_cases": 5,
-        "source_files": 3,
+        "source_files": 5,
         "total_principles": 3,
-        "active_nodes": 17,
+        "active_nodes": 23,
         "falsified_nodes": 2,
-        "stale_nodes": 4,
-        "total_edges": 24,
+        "stale_nodes": 2,
+        "total_edges": 30,
         "unclassified_kinds": []
       }
     }

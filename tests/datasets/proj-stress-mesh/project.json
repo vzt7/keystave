@@ -1,6 +1,6 @@
 {
   "project_id": "proj-stress-mesh",
-  "name": "压测大图谱（120 节点 / 120+ 边）",
+  "name": "压测大图谱（120 节点 / 135 边）",
   "mode": "decision_os",
   "description": "自动生成的批次质量链条，用于验证四套布局算法、时间轴回溯、实体线程与帧率预算"
 }

@@ -4,14 +4,14 @@
 > 关联卷宗：`cases/adr-103-crash-budget.md`
 
 ## 1. 导出窗口
-- 2026-02-20 ~ 2026-03-01，灰度版本 8.12.0-rc1，覆盖 12 万日活。
+- 2026-02-20 ~ 2026-03-01，灰度版本 8.12.0-rc1，共覆盖 12 万用户，其中 1,704 人至少发生过一次崩溃（1.42%）。
 
-## 2. 崩溃 Top 5（按影响用户数）
-- `NullPointerException @ SyncWorker.applyPatch` — 影响 4,180 用户，崩溃率 1.42%
-- `ANR @ SqliteWalCheckpoint` — 影响 1,320 用户
-- `IllegalStateException @ FragmentManager.commit` — 影响 860 用户
-- `OOM @ ImagePipeline.decode` — 影响 540 用户
-- `Timeout @ GrpcChannel.awaitReady` — 影响 210 用户
+## 2. 崩溃 Top 5（按发生次数，同一用户可重复触发）
+- `NullPointerException @ SyncWorker.applyPatch` — 4,180 次
+- `ANR @ SqliteWalCheckpoint` — 1,320 次
+- `IllegalStateException @ FragmentManager.commit` — 860 次
+- `OOM @ ImagePipeline.decode` — 540 次
+- `Timeout @ GrpcChannel.awaitReady` — 210 次
 
 ## 3. 结论
 - 崩溃集中在离线同步后的补丁应用阶段，且与"弱网 + 后台唤醒"强相关。

@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use keystave_core::{
-    parse_case_markdown, InvalidateRequest, ModeSchema, NodeClass, RecallRequest,
-    UnclassifiedKindUse, Vault,
+    parse_case_markdown, vault::source_line_bounds, InvalidateRequest, ModeSchema, NodeClass,
+    RecallRequest, UnclassifiedKindUse, Vault,
 };
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -19,7 +19,14 @@ struct DatasetManifest {
 struct DatasetEntry {
     id: String,
     mode: String,
+    sample: CitationSample,
     expected: ExpectedStats,
+}
+
+#[derive(Debug, Deserialize)]
+struct CitationSample {
+    node_id: String,
+    excerpt: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,16 +149,85 @@ fn snapshot_all_markdown_bytes(root: &Path) -> BTreeMap<String, Vec<u8>> {
     map
 }
 
+fn source_passage(files: &BTreeMap<String, Vec<u8>>, source: &str, id: &str) -> String {
+    let anchor = source.split_once(" \"").map_or(source, |(s, _)| s);
+    let (path, range) = anchor
+        .split_once('#')
+        .map_or((anchor, None), |(path, range)| (path, Some(range)));
+    let bytes = files
+        .get(path)
+        .filter(|_| path.starts_with("sources/"))
+        .unwrap_or_else(|| panic!("{id}: missing source {path}"));
+    let text = std::str::from_utf8(bytes).unwrap();
+    let Some(range) = range else {
+        return text.to_owned();
+    };
+    let lines: Vec<_> = text.lines().collect();
+    let (start, end) =
+        source_line_bounds(range, lines.len()).unwrap_or_else(|e| panic!("{id}: {source}: {e}"));
+    lines[start - 1..end].join("\n")
+}
+
+fn check_dataset_graph(entry: &DatasetEntry, vault: &Vault, files: &BTreeMap<String, Vec<u8>>) {
+    let id = entry.id.as_str();
+    let graph = vault
+        .recall(&RecallRequest {
+            include_folded: true,
+            ..Default::default()
+        })
+        .unwrap();
+    // Recall omits dangling edges, even when the raw overview count still matches.
+    assert_eq!(graph.edges.len(), entry.expected.total_edges, "{id}");
+    let nodes: BTreeMap<_, _> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    for edge in &graph.edges {
+        if edge.relation == "CAUSES" {
+            let from = nodes[edge.source_id.as_str()];
+            let to = nodes[edge.target_id.as_str()];
+            if let (Some(a), Some(b)) = (&from.event_time, &to.event_time) {
+                assert!(a <= b, "{id}: #{} occurs after #{}", from.id, to.id);
+            }
+        }
+    }
+    let mut sample_found = false;
+    for node in &graph.nodes {
+        // A bare negative edge changes the live graph but cannot date a timeline transition.
+        if node.status == "falsified" {
+            let date = node
+                .invalidated_at
+                .as_ref()
+                .unwrap_or_else(|| panic!("{id}: #{} needs a dated falsification", node.id));
+            assert!(
+                node.event_time.as_ref().is_none_or(|event| date >= event),
+                "{id}: #{} invalidated before the event",
+                node.id
+            );
+        }
+        for (index, source) in node.sources.iter().enumerate() {
+            let passage = source_passage(files, source, id);
+            assert!(!passage.trim().is_empty(), "{id}: empty citation {source}");
+            // The desktop scenario follows the first citation on this node.
+            if node.id == entry.sample.node_id && index == 0 {
+                let excerpt = entry.sample.excerpt.trim();
+                assert!(
+                    !excerpt.is_empty() && passage.contains(excerpt),
+                    "{id}: missing {excerpt:?} in {source}"
+                );
+                sample_found = true;
+            }
+        }
+    }
+    assert!(sample_found, "{id}: missing sample {:?}", entry.sample);
+}
+
 #[test]
 fn all_datasets_match_manifest_and_rebuild_deterministically() {
     let manifest_raw =
         fs::read_to_string(datasets_root().join("manifest.json")).expect("read manifest.json");
     let manifest: DatasetManifest = serde_json::from_str(&manifest_raw).expect("parse manifest");
     assert_eq!(manifest.schema_version, 1);
-    assert!(
-        manifest.datasets.len() >= 11,
-        "expected unified suite of at least 11 datasets"
-    );
+    let ids: BTreeSet<_> = manifest.datasets.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids.len(), manifest.datasets.len(), "duplicate dataset ID");
+    assert!(ids.len() >= 12, "expected at least 12 distinct datasets");
 
     for entry in &manifest.datasets {
         let (tmp, mut vault) = open_seeded_dataset(&entry.id);
@@ -175,6 +251,13 @@ fn all_datasets_match_manifest_and_rebuild_deterministically() {
         );
 
         let ov = vault.overview().expect("overview after sync_all");
+        assert_eq!(
+            ov.active_mode.as_deref(),
+            Some(entry.mode.as_str()),
+            "{}",
+            entry.id
+        );
+        check_dataset_graph(entry, &vault, &before_md);
         assert_eq!(
             ov.total_cases, entry.expected.total_cases,
             "{}: total_cases",
@@ -234,6 +317,51 @@ fn all_datasets_match_manifest_and_rebuild_deterministically() {
 }
 
 #[test]
+fn showcase_projects_keep_all_classes_and_working_cross_case_dependencies_after_reopen() {
+    for (id, downstream, upstream) in [
+        ("proj-atlas-growth", "d-451", "d-402"),
+        ("proj-mobile-platform", "d-402", "d-401"),
+        ("proj-orion-lore", "po-801", "fo-701"),
+        ("proj-supply-chain", "o-512", "d-401"),
+    ] {
+        let (tmp, vault) = open_seeded_dataset(id);
+        drop(vault);
+        let vault = Vault::open(tmp.path()).expect("reopen showcase");
+        let inventory = vault.source_inventory_summary(1).unwrap();
+        assert_eq!(
+            inventory.unextracted_sources, 1,
+            "{id}: keep one follow-up note for extraction"
+        );
+        let findings = vault.lint_findings("main").unwrap();
+        assert!(findings.is_empty(), "{id}: {findings:?}");
+        let graph = vault
+            .recall(&RecallRequest {
+                include_folded: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut classes: BTreeSet<_> = graph.nodes.iter().map(|n| n.class).collect();
+        if !graph.matched_principles.is_empty() {
+            classes.insert(NodeClass::Principle);
+        }
+        assert_eq!(classes, BTreeSet::from(NodeClass::AUTHORED_CLASSES), "{id}");
+        let target = graph
+            .nodes
+            .iter()
+            .find(|node| node.id == downstream)
+            .unwrap();
+        assert_eq!(target.status, "active", "{id}: #{downstream}");
+        let grounds = vault.db().grounds_of("main", downstream).unwrap();
+        assert!(
+            grounds
+                .iter()
+                .any(|g| g.id == upstream && g.case_id != target.case_id && g.status == "active"),
+            "{id}: #{downstream} must remain grounded in #{upstream}"
+        );
+    }
+}
+
+#[test]
 fn venture_bitemporal_dataset_respects_recorded_at_vs_event_time_visibility() {
     let (_tmp, vault) = open_seeded_dataset("ds-venture-bitemporal");
 
@@ -249,7 +377,10 @@ fn venture_bitemporal_dataset_respects_recorded_at_vs_event_time_visibility() {
     let march_ids: Vec<&str> = march.nodes.iter().map(|n| n.id.as_str()).collect();
     assert!(march_ids.contains(&"v-101"));
     assert!(march_ids.contains(&"v-201"));
-    assert!(march_ids.contains(&"v-401"));
+    assert!(march
+        .nodes
+        .iter()
+        .any(|n| n.id == "v-401" && n.status == "active"));
     assert!(
         !march_ids.contains(&"v-102"),
         "backfilled node recorded @2026-05-20 must not leak into 2026-03-15 view: {march_ids:?}"
@@ -267,6 +398,10 @@ fn venture_bitemporal_dataset_respects_recorded_at_vs_event_time_visibility() {
     let june_ids: Vec<&str> = june.nodes.iter().map(|n| n.id.as_str()).collect();
     assert!(june_ids.contains(&"v-102"));
     assert!(june_ids.contains(&"v-402"));
+    assert!(june
+        .nodes
+        .iter()
+        .any(|n| n.id == "v-401" && n.status == "falsified"));
 }
 
 #[test]

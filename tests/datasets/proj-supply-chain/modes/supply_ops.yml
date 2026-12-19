@@ -1,0 +1,30 @@
+schema: 1
+id: supply_ops
+extends: venture_decision
+name: { zh: "供应链韧性与合规", en: "Supply Chain Operations" }
+description:
+  zh: "把审厂、缺料、质量事故和物流报价串到采购决策与验收结果。"
+  en: "Connect audits, shortages, defects and freight quotes to sourcing decisions and outcomes."
+entity_label: { zh: "工厂/物料/负责人", en: "Factory / Part / Owner" }
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  实测:
+    class: evidence
+    aliases: ["审厂", "报价", "质检"]
+    label: { zh: "实测", en: "Measurement" }
+  归因:
+    class: claim
+    label: { zh: "归因", en: "Root cause" }
+  处置:
+    class: decision
+    label: { zh: "处置", en: "Disposition" }
+  验收:
+    class: outcome
+    label: { zh: "验收", en: "Acceptance" }
+structuring_guide:
+  zh: |
+    用 [实测] 标注有批次、日期或报价的证据，用 [归因] 记录待核验的原因。
+    将 [变数]、[预案] 与 [处置] 分开，执行后用 [验收] 记录实际损失或准交率。
+  en: |
+    Use [实测] for dated evidence, [归因] for suspected causes and [变数] for open questions.
+    Separate contingencies [预案] from decisions [处置] and record observed outcomes as [验收].

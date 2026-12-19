@@ -3,6 +3,8 @@
 // imports .tsx itself, so `node --test` (which cannot load .tsx) keeps importing it.
 import "./browserEntry.ts";
 import { installWorkbenchHooks } from "./workbench/core/hooks.ts";
+import { listenForWindowRelease } from "./workbench/editor/windowRelease.ts";
 import { mountHudRoot } from "./workbench/hudRoot.tsx";
 
 installWorkbenchHooks({ mountHudRoot });
+void listenForWindowRelease().catch(console.error);

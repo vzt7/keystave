@@ -177,7 +177,12 @@ export async function installPendingAppUpdate(): Promise<void> {
 export async function restartAppForUpdate(): Promise<void> {
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) return;
-  await tauriInvoke("app_restart", {});
+  try {
+    await tauriInvoke("app_restart", {});
+  } catch (err) {
+    // A vetoed restart leaves the installed update ready to retry.
+    showToast(sanitizeUpdaterErrorMessage(err), "ERROR");
+  }
 }
 
 export function openUpdatesSettingsAndCheck(): void {

@@ -1,10 +1,13 @@
 //! Tauri v2 desktop shell: the main workbench window, the menu-bar tray, the macOS Dock icon and
 //! lightweight mode, which destroys the webview while the vault, MCP endpoints and tray keep running.
 
+mod window_release;
+
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use window_release::{ReleaseGate, ReleasePermit};
 
 use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::{json, Value};
@@ -84,6 +87,7 @@ struct ShellState {
     updater_slot: Arc<UpdaterSlot>,
     /// Set right before an in-app update install / restart so the lightweight-mode exit guard allows shutdown.
     allow_exit: Arc<AtomicBool>,
+    release_gate: ReleaseGate,
     /// Active UI zoom factor (`0.75..=1.75`), preserved across lightweight-mode window remounts
     /// and used to normalize native DragDrop coordinates into CSS viewport pixels.
     app_zoom: Mutex<f64>,
@@ -126,7 +130,16 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
     }
     let allow_exit = Arc::new(AtomicBool::new(false));
     let allow_exit_for_run = Arc::clone(&allow_exit);
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(menu_with_checked_quit)
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == CHECKED_QUIT_ID {
+                spawn_shell_task(app.clone(), |app| quit_after_save(app, 0));
+            }
+        });
+    let app = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ShellState {
             bridge,
@@ -137,10 +150,12 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             relay_streams: Arc::default(),
             updater_slot: Arc::default(),
             allow_exit,
+            release_gate: ReleaseGate::default(),
             app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
         })
         .invoke_handler(tauri::generate_handler![
             dispatch_ipc,
+            ack_window_release,
             snapshot_revisions,
             pick_project_directory,
             reveal_in_file_manager,
@@ -175,7 +190,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
                         if app.state::<ShellState>().bridge.close_to_tray_enabled() {
                             release_to_tray(app);
                         } else {
-                            app.exit(0);
+                            quit_after_save(app, 0);
                         }
                     });
                 }
@@ -254,12 +269,18 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
         })
         .build(context)?;
 
-    app.run(move |_app, event| {
-        // The last window being destroyed (lightweight mode) must not end the process;
-        // explicit quits (`app.exit`, tray "退出", Cmd+Q) and in-app updater restarts bypass this.
+    app.run(move |app, event| {
         if let RunEvent::ExitRequested { api, code, .. } = event {
-            if code.is_none() && !allow_exit_for_run.load(Ordering::Acquire) {
-                api.prevent_exit();
+            if !allow_exit_for_run.load(Ordering::Acquire) {
+                if is_desktop_mounted(app) {
+                    api.prevent_exit();
+                    spawn_shell_task(app.clone(), move |app| {
+                        quit_after_save(app, code.unwrap_or(0))
+                    });
+                } else if code.is_none() {
+                    // Destroying the last window for tray mode must keep MCP alive.
+                    api.prevent_exit();
+                }
             }
         }
     });
@@ -278,6 +299,20 @@ fn apply_dev_url(_context: &mut tauri::Context, dev_url: &str) -> anyhow::Result
         "[keystave] ignoring --dev-url {dev_url}: this build embeds its frontend (rebuild with --no-default-features)"
     );
     Ok(())
+}
+
+#[tauri::command]
+fn ack_window_release(state: State<'_, ShellState>, request_id: String, saved: bool) -> bool {
+    state.release_gate.acknowledge(&request_id, saved)
+}
+
+fn releases_window(command: &str, payload: &Value) -> bool {
+    use keystave_renderer::AppRuntimeMode;
+    command == "enter_lightweight_mcp_mode"
+        || (command == "set_app_runtime_mode"
+            && payload["mode"].as_str().is_some_and(|mode| {
+                AppRuntimeMode::from_input(mode) == AppRuntimeMode::HeadlessMcp
+            }))
 }
 
 /// Front-end IPC entry point: runs a workbench command, applies its shell side effects and
@@ -299,6 +334,16 @@ async fn dispatch_ipc<R: Runtime>(
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("{e:#}"));
     }
+    // Request a flush before changing the runtime mode. Waiting here leaves
+    // dispatch_ipc available for the editor's nested save_markdown_file.
+    let release = if releases_window(&command, &payload) {
+        match ReleasePermit::request_async(&app).await {
+            Ok(permit) => Some(permit),
+            Err(err) => return Ok(ipc_reply(json!({"snapshot_omitted":true}), None, Some(err))),
+        }
+    } else {
+        None
+    };
     let (cmd, args) = (command.clone(), payload.clone());
     let (snapshot, answer, error) = tauri::async_runtime::spawn_blocking(move || {
         // A failed command still answers with the current snapshot so the HUD re-syncs; the failure
@@ -343,30 +388,23 @@ async fn dispatch_ipc<R: Runtime>(
     .await
     .map_err(|e| e.to_string())?;
 
-    match command.as_str() {
-        "enter_lightweight_mcp_mode" => spawn_shell_task(app, release_to_tray),
-        "wake_workbench_from_tray" => {
-            spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly))
-        }
-        "set_app_runtime_mode" => {
-            let mode = payload
-                .get("mode")
-                .and_then(Value::as_str)
-                .unwrap_or("workbench");
-            if mode.eq_ignore_ascii_case("headless_mcp") || mode.eq_ignore_ascii_case("lightweight")
-            {
-                spawn_shell_task(app, release_to_tray);
-            } else {
-                spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly));
+    if error.is_none() {
+        if let Some(permit) = release {
+            spawn_shell_task(app, |app| destroy_for_tray(app, permit));
+        } else {
+            match command.as_str() {
+                "wake_workbench_from_tray" | "set_app_runtime_mode" => {
+                    spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly))
+                }
+                "snapshot_state"
+                | "semantic_recall_status"
+                | "semantic_recall_set_api_key"
+                | "semantic_recall_test"
+                | "semantic_recall_sync"
+                | "semantic_recall_seeds" => {}
+                _ => request_tray_refresh(app),
             }
         }
-        "snapshot_state"
-        | "semantic_recall_status"
-        | "semantic_recall_set_api_key"
-        | "semantic_recall_test"
-        | "semantic_recall_sync"
-        | "semantic_recall_seeds" => {}
-        _ => request_tray_refresh(app),
     }
     let snapshot = snapshot.map_err(|e| e.to_string())?;
     Ok(ipc_reply(snapshot, answer.as_ref(), error))
@@ -1092,18 +1130,34 @@ async fn app_update_check<R: Runtime>(
 
 /// Downloads, verifies and installs the pending signed update, streaming byte progress to `on_event`.
 #[tauri::command]
-async fn app_update_install(
+async fn app_update_install<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, ShellState>,
     on_event: Channel<UpdateInstallEvent>,
 ) -> Result<UpdateInstallOutcome, String> {
+    // Only Windows exits from inside the installer. Other platforms keep
+    // accepting edits until the user explicitly restarts the app.
+    let _release = if cfg!(target_os = "windows") {
+        if !state.updater_slot.has_pending() {
+            return Err("no pending update; run app_update_check first".to_string());
+        }
+        Some(ReleasePermit::request_async(&app).await?)
+    } else {
+        None
+    };
     app_updater::install_pending(&state.updater_slot, &state.allow_exit, on_event).await
 }
 
 /// Relaunches the desktop application after an in-app update is installed on macOS / Linux.
 #[tauri::command]
-fn app_restart<R: Runtime>(app: AppHandle<R>, state: State<'_, ShellState>) -> Result<(), String> {
+async fn app_restart<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ShellState>,
+) -> Result<(), String> {
+    let release = ReleasePermit::request_async(&app).await?;
     state.allow_exit.store(true, Ordering::Release);
     app.request_restart();
+    release.commit();
     Ok(())
 }
 
@@ -1192,10 +1246,67 @@ fn mount_main_window<R: Runtime>(app: &AppHandle<R>, action: WakeAction) -> taur
 
 /// Lightweight mode: drop the window and its webview process; the tray and MCP keep serving.
 fn release_to_tray<R: Runtime>(app: &AppHandle<R>) {
-    let _ = bridge(app).dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}));
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let _ = window.destroy();
+    if !is_desktop_mounted(app) {
+        return;
     }
+    let Ok(permit) = ReleasePermit::request(app) else {
+        return;
+    };
+    if bridge(app)
+        .dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}))
+        .is_ok()
+    {
+        destroy_for_tray(app, permit);
+    }
+}
+
+#[cfg(target_os = "macos")]
+const CHECKED_QUIT_ID: &str = "keystave_quit_after_save";
+
+// The predefined macOS Quit item sends terminate: directly to NSApplication.
+// Keep the standard menu and localized title, but route Cmd+Q through the
+// same asynchronous flush as the tray, before Cocoa begins termination.
+#[cfg(target_os = "macos")]
+fn menu_with_checked_quit<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+    let menu = Menu::default(app)?;
+    let quit_title = PredefinedMenuItem::quit(app, None)?.text()?;
+    for submenu in menu.items()?.iter().filter_map(MenuItemKind::as_submenu) {
+        for (index, item) in submenu.items()?.iter().enumerate() {
+            if let MenuItemKind::Predefined(native) = item {
+                if native.text()? == quit_title {
+                    let quit =
+                        MenuItem::with_id(app, CHECKED_QUIT_ID, &quit_title, true, Some("Cmd+Q"))?;
+                    submenu.remove_at(index)?;
+                    submenu.insert(&quit, index)?;
+                    return Ok(menu);
+                }
+            }
+        }
+    }
+    Err(std::io::Error::other("Default application menu has no Quit command").into())
+}
+
+fn quit_after_save<R: Runtime>(app: &AppHandle<R>, code: i32) {
+    let Ok(permit) = ReleasePermit::request(app) else {
+        return;
+    };
+    app.state::<ShellState>()
+        .allow_exit
+        .store(true, Ordering::Release);
+    app.exit(code);
+    permit.commit();
+}
+
+fn destroy_for_tray<R: Runtime>(app: &AppHandle<R>, permit: ReleasePermit<R>) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        if window.destroy().is_err() {
+            let _ = bridge(app).dispatch_ipc_command("wake_workbench_from_tray", json!({}));
+            sync_webview_if_mounted(app);
+            return;
+        }
+    }
+    permit.commit();
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     refresh_tray(app, false);
@@ -1344,7 +1455,7 @@ fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
             let state = app.state::<ShellState>();
             copy_text_to_system_clipboard(&mcp_client_config_json(&state));
         }
-        "tray_quit_app" => app.exit(0),
+        "tray_quit_app" => spawn_shell_task(app.clone(), |app| quit_after_save(app, 0)),
         other => {
             if let Some(scope) = other.strip_prefix("tray_scope:") {
                 let scope = scope.to_string();
@@ -1443,10 +1554,12 @@ mod tests {
                 relay_streams: Arc::default(),
                 updater_slot: Arc::default(),
                 allow_exit: Arc::new(AtomicBool::new(false)),
+                release_gate: ReleaseGate::default(),
                 app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
             })
             .invoke_handler(tauri::generate_handler![
                 dispatch_ipc,
+                ack_window_release,
                 snapshot_revisions,
                 pick_project_directory,
                 reveal_in_file_manager,
@@ -1701,6 +1814,132 @@ mod tests {
             std::fs::read_to_string(tmp.path().join("safe.md")).unwrap(),
             "keep"
         );
+    }
+
+    #[test]
+    fn window_release_requires_a_matching_ack_and_rejects_replays_and_timeouts() {
+        use std::time::Duration;
+        use tauri::Listener;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_shell_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.listen("ks://prepare-window-release", move |event| {
+            tx.send(serde_json::from_str::<String>(event.payload()).unwrap())
+                .unwrap();
+        });
+        let ack = |request_id: &str, saved: bool| {
+            get_ipc_response(
+                &main,
+                invoke(
+                    "ack_window_release",
+                    json!({
+                        "requestId":request_id, "saved":saved,
+                    }),
+                ),
+            )
+            .unwrap()
+            .deserialize::<bool>()
+            .unwrap()
+        };
+        assert!(!ack("unsolicited", true));
+        assert!(ReleasePermit::acquire(app.handle(), Duration::ZERO).is_err());
+        let expired = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let handle = app.handle().clone();
+        let pending = std::thread::spawn(move || ReleasePermit::request(&handle));
+        let request = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            ReleasePermit::request(app.handle()).is_err(),
+            "duplicate close must wait"
+        );
+        assert!(!ack(&expired, true));
+        assert!(!pending.is_finished());
+
+        // The webview must be able to issue its final nested save over the same
+        // IPC bridge before it acknowledges. No controller lock may span the wait.
+        let note = tmp.path().join("release.md");
+        std::fs::write(&note, "old").unwrap();
+        let payload = scoped(
+            &snapshot(app.handle()),
+            json!({
+                "rel_path":"sources/release.md", "content":"final edit", "expected_content":"old"
+            }),
+        );
+        let saved = get_ipc_response(
+            &main,
+            invoke(
+                "dispatch_ipc",
+                json!({"command":"save_markdown_file", "payload":payload}),
+            ),
+        )
+        .unwrap()
+        .deserialize::<Value>()
+        .unwrap();
+        assert!(saved.get("error").is_none(), "{saved}");
+        assert_eq!(std::fs::read_to_string(note).unwrap(), "final edit");
+        assert!(!pending.is_finished());
+        assert!(ack(&request, true));
+        let permit = pending.join().unwrap().unwrap();
+        assert!(!ack(&request, true));
+        permit.commit();
+    }
+
+    #[test]
+    fn unsaved_editor_vetoes_tray_quit_and_every_lightweight_mode_alias() {
+        use tauri::Listener;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_shell_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let handle = app.handle().clone();
+        app.listen("ks://prepare-window-release", move |event| {
+            let request_id = serde_json::from_str::<String>(event.payload()).unwrap();
+            assert!(handle
+                .state::<ShellState>()
+                .release_gate
+                .acknowledge(&request_id, false));
+        });
+        let initial = snapshot(app.handle());
+        release_to_tray(app.handle());
+        quit_after_save(app.handle(), 0);
+        assert!(get_ipc_response(&main, invoke("app_restart", json!({}))).is_err());
+        for mode in [
+            "",
+            "headless",
+            "headless_mcp",
+            "lightweight",
+            "lightweight_mcp",
+            "mcp_only",
+        ] {
+            let command = if mode.is_empty() {
+                "enter_lightweight_mcp_mode"
+            } else {
+                "set_app_runtime_mode"
+            };
+            let reply = get_ipc_response(
+                &main,
+                invoke(
+                    "dispatch_ipc",
+                    json!({
+                        "command":command, "payload":{"mode":mode},
+                    }),
+                ),
+            )
+            .unwrap()
+            .deserialize::<Value>()
+            .unwrap();
+            assert!(reply["error"].as_str().unwrap().contains("unsaved"));
+        }
+        assert!(!app.state::<ShellState>().allow_exit.load(Ordering::Acquire));
+        assert!(is_desktop_mounted(app.handle()));
+        let after = snapshot(app.handle());
+        assert_eq!(after["system_tray"]["runtime_mode"], "workbench");
+        assert_eq!(after["revisions"], initial["revisions"]);
     }
 
     #[test]
@@ -1987,6 +2226,10 @@ mod tests {
             ("app_update_check", json!({ "checkRemote": false })),
             ("app_update_install", json!({ "onEvent": "__CHANNEL__:1" })),
             ("app_restart", json!({})),
+            (
+                "ack_window_release",
+                json!({"requestId":"stale", "saved":true}),
+            ),
             ("set_app_zoom", json!({ "factor": 1.25 })),
         ] {
             assert!(
@@ -2243,6 +2486,7 @@ mod tests {
                 relay_streams: Arc::default(),
                 updater_slot: Arc::default(),
                 allow_exit: Arc::new(AtomicBool::new(false)),
+                release_gate: ReleaseGate::default(),
                 app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
             })
             .invoke_handler(tauri::generate_handler![

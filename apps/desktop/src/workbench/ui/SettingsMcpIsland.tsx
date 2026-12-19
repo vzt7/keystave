@@ -15,7 +15,7 @@ import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { closeSettingsModal } from "../settings/settingsModal.ts";
-import { syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
+import { enterLightweightMode, syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
 import { buildMcpClientSnippet, stepSystemTrayRuntimeState } from "../tray/trayModel.ts";
 import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySettingsStore.ts";
 import { useHudStore } from "./useHudStore.ts";
@@ -161,15 +161,8 @@ export function SettingsMcpIsland({
   const selectedFollowLabel =
     followValue === "on" ? t("settings.followOn") : t("settings.followOff");
 
-  const handleEnterLightweight = () => {
-    closeSettingsModal();
-    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-      type: "enter_lightweight_mcp",
-    });
-    void callIpc("enter_lightweight_mcp_mode", {}).then(() => {
-      syncSystemTrayAndLightweightUi();
-      showToast(t("tray.enteredLightweightToast"), "HEADLESS MCP");
-    });
+  const handleEnterLightweight = async () => {
+    if (await enterLightweightMode()) closeSettingsModal();
   };
 
   const handleScopeChange = async (next: string) => {

@@ -536,6 +536,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
   ) as { permissions: string[] };
   assert.deepEqual(capability.permissions, [
     "allow-dispatch-ipc",
+    "allow-ack-window-release",
     "allow-snapshot-revisions",
     "allow-pick-project-directory",
     "allow-reveal-in-file-manager",
@@ -5370,6 +5371,9 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.ok(shellRs.includes("TrayIconBuilder::with_id(TRAY_ID)"), "desktop shell must mount a real OS system tray icon");
   assert.ok(shellRs.includes("fn release_to_tray") && shellRs.includes("window.destroy()"), "lightweight mode must destroy the window + webview");
   assert.ok(shellRs.includes("fn wake_or_mount"), "desktop shell must remount the window when waking from the tray");
+  assert.match(shellRs, /\.menu\(menu_with_checked_quit\)[\s\S]*?CHECKED_QUIT_ID[\s\S]*?quit_after_save\(app, 0\)/,
+    "macOS Quit must reach the editor flush before native termination");
+  assert.match(shellRs, /CHECKED_QUIT_ID,[\s\S]*?Some\("Cmd\+Q"\)/);
   assert.ok(shellRs.includes("api.prevent_exit()"), "destroying the last window must not quit the tray app");
   assert.ok(!indexHtml.includes('id="ks-system-tray-btn"'), "index.html topbar must not include redundant in-window tray button");
   for (const requiredId of [

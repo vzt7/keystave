@@ -116,6 +116,15 @@ pub async fn check<R: Runtime>(
     Ok(status)
 }
 
+impl UpdaterSlot {
+    pub fn has_pending(&self) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .is_some()
+    }
+}
+
 pub async fn install_pending(
     slot: &UpdaterSlot,
     allow_exit: &AtomicBool,
@@ -137,7 +146,9 @@ pub async fn install_pending(
 
     // Windows installers exit the host process at the end of `download_and_install`; permit exit
     // before launching so the lightweight-mode `ExitRequested` guard never blocks the installer.
-    allow_exit.store(true, Ordering::Release);
+    if cfg!(target_os = "windows") {
+        allow_exit.store(true, Ordering::Release);
+    }
 
     let mut downloaded_bytes: u64 = 0;
     let install_res = update
@@ -155,10 +166,11 @@ pub async fn install_pending(
         )
         .await;
 
-    if let Err(err) = install_res {
+    if cfg!(target_os = "windows") {
+        // An installer that returns leaves a live editor in the process.
         allow_exit.store(false, Ordering::Release);
-        return Err(format!("{err:#}"));
     }
+    install_res.map_err(|err| format!("{err:#}"))?;
 
     {
         let mut guard = slot

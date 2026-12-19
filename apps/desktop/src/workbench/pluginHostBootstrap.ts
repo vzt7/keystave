@@ -41,6 +41,7 @@ import {
   closePluginModalsByPlugin,
   openPluginModal,
 } from "./core/pluginModalStore.ts";
+import { editorInputBlocked } from "./editor/documentSession.ts";
 import { wb } from "./core/state.ts";
 import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type RuntimeSnapshot, type SidebarTabId } from "./core/types.ts";
 import {
@@ -80,7 +81,7 @@ function serializePluginToolOutput(output: unknown): string {
 
 export function isActiveDocumentPluginWritable(): boolean {
   const path = wb.SNAP?.active_file_path;
-  return Boolean(path && !wb.SNAP?.read_only_newer_format && path.startsWith("sources/"));
+  return Boolean(path && !editorInputBlocked() && !wb.SNAP?.read_only_newer_format && path.startsWith("sources/"));
 }
 
 export function syncPluginAgentToolsToPiRuntime() {

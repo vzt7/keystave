@@ -103,9 +103,13 @@ test("SettingsAppUpdateIsland runs check -> available -> install progress -> res
   expect(document.getElementById("settings-restart-update-btn")?.hidden).toBe(false);
   expect(ribbonDot.getAttribute("data-update-tone")).toBe("installed");
 
-  // Trigger restart
+  // A refused release must leave the update installed and restart available.
+  invoke.mockRejectedValueOnce(new Error("unsaved document"));
   fireEvent.click(document.getElementById("settings-restart-update-btn")!);
   await waitFor(() => {
     expect(invoke).toHaveBeenCalledWith("app_restart", {});
   });
+  expect(document.getElementById("settings-update-status-pill")?.getAttribute("data-update-state")).toBe("installed");
+  fireEvent.click(document.getElementById("settings-restart-update-btn")!);
+  await waitFor(() => expect(invoke.mock.calls.filter(([cmd]) => cmd === "app_restart")).toHaveLength(2));
 });

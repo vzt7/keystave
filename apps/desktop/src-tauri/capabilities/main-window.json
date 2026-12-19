@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "allow-dispatch-ipc",
+    "allow-ack-window-release",
     "allow-snapshot-revisions",
     "allow-pick-project-directory",
     "allow-reveal-in-file-manager",

@@ -17,7 +17,7 @@ export interface WorkbenchHooks {
   /** Finish an edit under its original project and branch before navigating away. */
   prepareEditorNavigation(
     command: string, payload: Record<string, unknown>,
-  ): Promise<{ error: string } | { payload: Record<string, unknown> }> | undefined;
+  ): Promise<{ error: string } | { payload: Record<string, unknown>; release?: () => void }> | undefined;
   /** Re-renders HUD panels (`#vault-file-list`, `#project-select`, etc.) from `wb.SNAP` + `wb` state. */
   syncWorkspaceUi(): void;
   /** `setRightPanelView("agent")` re-renders the agent panel through this. */

@@ -4,6 +4,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "dispatch_ipc",
+            "ack_window_release",
             "snapshot_revisions",
             "pick_project_directory",
             "reveal_in_file_manager",

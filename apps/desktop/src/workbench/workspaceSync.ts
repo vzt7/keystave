@@ -41,7 +41,7 @@ import { bumpDocHeaderRev } from "./drawer/drawerStore.ts";
 import { closeMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { Transaction } from "@codemirror/state";
-import { bindEditorDocument } from "./editor/documentSession.ts";
+import { bindEditorDocument, syncEditorInputGate } from "./editor/documentSession.ts";
 import { resetEditorBuffer, syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { closeOpenTargetMenu, refreshAvailableOpenTargets } from "./project/projectExport.ts";
@@ -92,7 +92,7 @@ export function computeHorizontalWheelTranslation(
 }
 
 export function syncEditorDocument(snapshot: RuntimeSnapshot) {
-  const change = bindEditorDocument(snapshot);
+  const change = bindEditorDocument(snapshot, syncEditorDocument);
   if (snapshot.active_file_path && typeof snapshot.active_file_content === "string") {
     wb.fileContentByRelPathCache.set(snapshot.active_file_path, snapshot.active_file_content);
   }
@@ -118,6 +118,7 @@ export function syncEditorDocument(snapshot: RuntimeSnapshot) {
       effects: added.length ? [setNewlyWovenLinesEffect.of(added)] : [],
     });
   } finally {
+    syncEditorInputGate();
     wb.isApplyingRemoteDoc = false;
   }
 }

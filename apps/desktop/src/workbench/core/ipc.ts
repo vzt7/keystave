@@ -412,35 +412,45 @@ export async function callDynamicIpcResult(
   }
 
   const navigation = hooks.prepareEditorNavigation(command, payload);
+  let release: (() => void) | undefined;
   if (navigation) {
     const decision = await navigation;
     if ("error" in decision) {
       return { snapshot: wb.SNAP as RuntimeSnapshot, error: decision.error, result: null };
     }
     payload = decision.payload;
+    release = decision.release;
   }
-  if (source) {
-    if (!stillCurrent()) return stale();
-    payload = { ...payload, _origin: source };
-  }
-
-  const request = beginSnapshotRequest();
-  const { known: knownRevisions } = request;
-  const raw = await tauriInvoke("dispatch_ipc", knownRevisions
-    ? { command, payload, knownRevisions }
-    : { command, payload });
-  // A bridge call with no reply carries no snapshot or revisions to install.
-  if (raw != null && !applyReply(raw, command, request)) {
-    // Retry only the read, never the command (which may have written to disk).
-    const retry = beginSnapshotRequest(false);
-    const full = await tauriInvoke("dispatch_ipc", { command: "snapshot_state", payload: {} });
-    if (!applyReply(full, command, retry)) {
-      throw new Error("Host did not provide a complete workbench snapshot");
+  try {
+    if (source) {
+      if (!stillCurrent()) return stale();
+      payload = { ...payload, _origin: source };
     }
+
+    const request = beginSnapshotRequest();
+    const { known: knownRevisions } = request;
+    const raw = await tauriInvoke("dispatch_ipc", knownRevisions
+      ? { command, payload, knownRevisions }
+      : { command, payload });
+    // A bridge call with no reply carries no snapshot or revisions to install.
+    if (raw == null && access === "Project") {
+      return { snapshot: wb.SNAP as RuntimeSnapshot, result: null,
+        error: t(command === "save_markdown_file" ? "doc.saveUnconfirmed" : "agent.writeUnconfirmed") };
+    }
+    if (raw != null && !applyReply(raw, command, request)) {
+      // Retry only the read, never the command (which may have written to disk).
+      const retry = beginSnapshotRequest(false);
+      const full = await tauriInvoke("dispatch_ipc", { command: "snapshot_state", payload: {} });
+      if (!applyReply(full, command, retry)) {
+        throw new Error("Host did not provide a complete workbench snapshot");
+      }
+    }
+    // An MCP overview is allowed to select another project. Other late successes
+    // cannot authorize follow-up UI actions on a different project.
+    const error = ipcErrorOf(raw);
+    if (!error && access !== "Mcp" && !sameProject()) return stale();
+    return { snapshot: wb.SNAP as RuntimeSnapshot, error, result: ipcValueOf(raw) };
+  } finally {
+    release?.();
   }
-  // An MCP overview is allowed to select another project. Other late successes
-  // cannot authorize follow-up UI actions on a different project.
-  const error = ipcErrorOf(raw);
-  if (!error && access !== "Mcp" && !sameProject()) return stale();
-  return { snapshot: wb.SNAP as RuntimeSnapshot, error, result: ipcValueOf(raw) };
 }

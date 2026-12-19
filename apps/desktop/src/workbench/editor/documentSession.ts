@@ -1,5 +1,8 @@
 // Only dirty buffers survive navigation. The baseline belongs to the edited document,
 // never to the snapshot returned by a later command (which may contain an error).
+import { Compartment, EditorState, Prec, StateEffect } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { splitMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, type WorkbenchIpcCommand, type WorkbenchIpcPayloadMap } from "../core/ipc.ts";
@@ -13,11 +16,52 @@ interface Buffer {
   baseline: string;
   draft: string | null;
   saving: Promise<boolean> | null;
+  conflicted?: boolean;
+  reconcile?: (snapshot: RuntimeSnapshot) => void;
 }
 
 let active: Buffer | null = null;
 let boundView = wb.editorView;
 const unsaved = new Map<string, Buffer>();
+
+// Once a move, trash or undo has reached the host, accepting new edits would
+// attach them to a path that might no longer exist. Also freeze the tiny gap
+// between acknowledging a close request and native destruction of the view.
+const editGate = new Compartment();
+const blocked = [
+  Prec.highest(EditorState.readOnly.of(true)),
+  EditorView.editable.of(false),
+  EditorState.transactionFilter.of(tr => tr.docChanged ? [] : tr),
+];
+let locks = 0;
+
+export function editorInputBlocked() {
+  return locks > 0;
+}
+
+/** Reinstall the guard if a snapshot replaced the CodeMirror state during the operation. */
+export function syncEditorInputGate() {
+  const view = wb.editorView;
+  if (!view) return;
+  const current = editGate.get(view.state);
+  if (locks > 0 && current !== blocked) {
+    view.dispatch({ effects: current ? editGate.reconfigure(blocked) : StateEffect.appendConfig.of(editGate.of(blocked)) });
+  } else if (locks === 0 && current === blocked) {
+    view.dispatch({ effects: editGate.reconfigure([]) });
+  }
+}
+
+function holdEditor() {
+  locks++;
+  syncEditorInputGate();
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    locks--;
+    syncEditorInputGate();
+  };
+}
 
 function targetOf(snap: RuntimeSnapshot): Target {
   return {
@@ -34,7 +78,7 @@ function cancelDebounce() {
 }
 
 /** A null result leaves the editor, selection and user undo history untouched. */
-export function bindEditorDocument(snap: RuntimeSnapshot) {
+export function bindEditorDocument(snap: RuntimeSnapshot, reconcile?: (latest: RuntimeSnapshot) => void) {
   const target = targetOf(snap);
   const key = JSON.stringify(target);
   const baseline = snap.active_file_content ?? "";
@@ -50,6 +94,7 @@ export function bindEditorDocument(snap: RuntimeSnapshot) {
     wb.fileContentByRelPathCache.clear();
   }
   active = unsaved.get(key) ?? { key, target, baseline, draft: null, saving: null };
+  active.reconcile = reconcile;
   boundView = wb.editorView;
   wb.lastLoadedFullContent = active.baseline;
   return { switched: true, markdown: active.draft ?? active.baseline };
@@ -57,7 +102,7 @@ export function bindEditorDocument(snap: RuntimeSnapshot) {
 
 function stage(path: string, content: string) {
   const snap = wb.SNAP;
-  if (!snap || snap.active_file_path !== path || !path.startsWith("sources/") || snap.read_only_newer_format) {
+  if (editorInputBlocked() || !snap || snap.active_file_path !== path || !path.startsWith("sources/") || snap.read_only_newer_format) {
     return null;
   }
   // Plugins can also edit a note when no CodeMirror view is mounted.
@@ -69,17 +114,47 @@ function stage(path: string, content: string) {
   return active;
 }
 
+function matchesDiskAfterConflict(doc: Buffer, content: string, disk: string) {
+  if (!doc.conflicted) return false;
+  if (content === disk) return true;
+  // CodeMirror exposes only the body and normalizes line breaks. The user
+  // cannot type a changed read-only header or CRLFs back into the editor.
+  const { rawFrontmatterBlock } = splitMarkdownFrontmatterAndBody(doc.baseline);
+  return content === rawFrontmatterBlock + splitMarkdownFrontmatterAndBody(disk).bodyMarkdown;
+}
+
 async function write(doc: Buffer, content: string): Promise<boolean> {
   try {
+    const submittedAt = wb.SNAP;
+    // A user can type the disk version back after a conflict. Ask the host to
+    // compare those exact bytes before clearing the draft. Matching bytes are
+    // a no-op and a newer external edit must still fail the comparison.
+    const disk = submittedAt?.active_file_content;
+    const restore = typeof disk === "string" && matchesDiskAfterConflict(doc, content, disk)
+      ? disk : undefined;
     const { error } = await callIpcResult("save_markdown_file", {
-      ...doc.target, expected_content: doc.baseline, content,
+      ...doc.target, expected_content: restore ?? doc.baseline, content: restore ?? content,
     }, doc.target);
-    if (error) throw new Error(error);
+    if (error) {
+      doc.conflicted = true;
+      throw new Error(error);
+    }
+    // A newer edit still carries the old header. It must keep its original
+    // baseline until the host and editor agree on the whole document.
+    if (restore !== undefined && restore !== content && doc.draft !== content) return true;
+    doc.conflicted = false;
     doc.baseline = content;
     if (doc === active) wb.lastLoadedFullContent = content;
     if (doc.draft === content) {
       doc.draft = null;
       unsaved.delete(doc.key);
+      // A newer host snapshot may already have been published while this draft
+      // was protected. Its revision will never trigger another refresh.
+      const latest = wb.SNAP;
+      if (doc === active && latest && (latest !== submittedAt || restore !== undefined) && JSON.stringify(targetOf(latest)) === doc.key &&
+          latest.active_file_content !== content) {
+        doc.reconcile?.(latest);
+      }
     }
     return true;
   } catch (err) {
@@ -128,6 +203,35 @@ async function flush(doc: Buffer): Promise<boolean> {
   return true;
 }
 
+/** Keep the editor locked until the host either destroys the window or cancels. */
+export async function prepareEditorRelease(signal?: AbortSignal): Promise<(() => void) | null> {
+  const release = holdEditor();
+  signal?.addEventListener("abort", release, { once: true });
+  try {
+    if (active?.draft != null) {
+      cancelDebounce();
+      await persist(active);
+    }
+    if (signal?.aborted) return null;
+    const dirty = unsaved.values().next().value;
+    if (!dirty) return release;
+    showToast(tf("doc.saveBeforeClose", { path: draftLocation(dirty) }), "ERROR", { id: "ks-unsaved-close" });
+    release();
+    return null;
+  } catch (err) {
+    release();
+    throw err;
+  }
+}
+
+export function resetDocumentSessionForTest() {
+  cancelDebounce();
+  unsaved.clear();
+  active = null;
+  boundView = null;
+  locks = 0;
+}
+
 const navigationCommands = new Set<string>([
   "open_markdown_file", "switch_project", "open_or_init_project_directory",
   "relocate_project_directory", "remove_project_from_registry", "set_active_branch",
@@ -137,11 +241,40 @@ const navigationCommands = new Set<string>([
   "import_external_paths_to_source_dir", "upsert_structured_node", "promote_node_to_principle",
 ] satisfies WorkbenchIpcCommand[]);
 
+function draftLocation({ target }: Buffer) {
+  return `${target.project_root}/${target.rel_path.slice("sources/".length)} (${target.branch_id})`;
+}
+
+function normalizedPath(path: string) {
+  return path.trim().replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/^\/+|\/+$/g, "");
+}
+
+// Removing a project or retiring a branch can make a parked draft unreachable,
+// even if the command originated from a different project or from main.
+function retiringBinding(origin: RuntimeSnapshot, command: string, payload: Record<string, unknown>) {
+  if (command === "remove_project_from_registry" || command === "relocate_project_directory") {
+    const project = String(payload.project_id ?? "").trim();
+    return ({ target }: Buffer) => target.project_id === project;
+  }
+  const trashPath = command === "trash_vault_entry" ? normalizedPath(String(payload.rel_path)) : "";
+  if (command === "promote_what_if_branch" || command === "discard_what_if_branch" ||
+      trashPath.startsWith("what-if/")) {
+    const raw = trashPath || String(payload.branch_id ?? payload.branch_slug ?? "");
+    // The host accepts both a qualified ID and a legacy bare slug.
+    const branch = raw.startsWith("what-if/")
+      ? raw.trim().replace(/(\.md)+$/, "").replace(/^what-if\/+/, "what-if/").replace(/\/+$/, "")
+      : `what-if/${raw.replace(/[^A-Za-z0-9_]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "agent-plan"}`;
+    return ({ target }: Buffer) => target.project_id === origin.active_project_id &&
+      target.project_root === (origin.active_project_root ?? "") && target.branch_id === branch;
+  }
+}
+
 function hasDraftUnder(scope: RuntimeSnapshot, path: string) {
-  const from = path.replace(/\/+$/, "");
+  const from = normalizedPath(path);
   for (const { target } of unsaved.values()) {
-    if (target.project_id !== scope.active_project_id || target.project_root !== scope.active_project_root) continue;
-    if (target.rel_path === from || target.rel_path.startsWith(from + "/")) return true;
+    if (target.project_id !== scope.active_project_id || target.project_root !== (scope.active_project_root ?? "")) continue;
+    if (target.rel_path === from || target.rel_path.startsWith(from + "/") ||
+        (!from.startsWith("sources/") && target.rel_path.startsWith("sources/" + from + "/"))) return true;
   }
   return false;
 }
@@ -149,20 +282,32 @@ function hasDraftUnder(scope: RuntimeSnapshot, path: string) {
 // A failed save leaves a recoverable draft under its original key. Navigation
 // can continue, but a move, trash or undo must not orphan that draft.
 export function prepareEditorNavigation(command: string, payload: Record<string, unknown>) {
-  if (!unsaved.size || !wb.SNAP || !navigationCommands.has(command)) return;
-  return prepareNavigation(wb.SNAP, command, payload);
+  if (!wb.SNAP || !navigationCommands.has(command)) return;
+  const retires = retiringBinding(wb.SNAP, command, payload);
+  if (!unsaved.size && !retires && command !== "move_source_entry" && command !== "trash_vault_entry" &&
+      command !== "undo_last_mutation") return;
+  return prepareNavigation(wb.SNAP, command, payload, retires);
 }
 
 async function prepareNavigation(
   origin: RuntimeSnapshot, command: string, payload: Record<string, unknown>,
+  retires?: (doc: Buffer) => boolean,
 ) {
-  const saved = !active || await flush(active);
+  const hadDraft = unsaved.size > 0;
+  const saved = !active || active.draft === null || await flush(active);
   if (wb.SNAP?.active_project_id !== origin.active_project_id ||
       wb.SNAP?.active_project_root !== origin.active_project_root ||
       wb.SNAP?.active_branch_id !== origin.active_branch_id) {
     return { error: t("doc.saveScopeChanged") };
   }
+  if (retires) {
+    for (const draft of unsaved.values()) {
+      if (retires(draft)) return { error: tf("doc.saveBeforeUnbind", { path: draftLocation(draft) }) };
+    }
+    if (command !== "trash_vault_entry") return { payload, release: holdEditor() };
+  }
   if (command === "undo_last_mutation") {
+    if (!hadDraft) return { payload, release: holdEditor() };
     // Flushing can itself create a history entry. Preserve the pre-flush selection.
     const before = origin.overview?.recent_mutations.find((m) =>
       payload.mutation_id === undefined ? !m.undone : m.mutation_id === payload.mutation_id);
@@ -170,11 +315,12 @@ async function prepareNavigation(
     if (!target || (before ? hasDraftUnder(origin, before.file_path) : !saved)) {
       return { error: t("doc.saveBeforeUndo") };
     }
-    return { payload: { ...payload, mutation_id: target } };
+    return { payload: { ...payload, mutation_id: target }, release: holdEditor() };
   }
   if (command === "move_source_entry" || command === "trash_vault_entry") {
     const from = String(payload.from_rel ?? payload.from_rel_path ?? payload.rel_path ?? "");
     if (hasDraftUnder(origin, from)) return { error: t("doc.saveBeforeMove") };
+    return { payload, release: holdEditor() };
   }
   return { payload };
 }

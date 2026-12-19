@@ -4,9 +4,11 @@ import { hooks } from "../core/hooks.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { enterLightweightMode } from "../tray/systemTray.ts";
 import { syncEditorDocument } from "../workspaceSync.ts";
 import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
-import { saveMarkdownNow } from "./documentSession.ts";
+import { prepareEditorRelease, resetDocumentSessionForTest, saveMarkdownNow } from "./documentSession.ts";
+import { listenForWindowRelease } from "./windowRelease.ts";
 
 const invoke = vi.fn();
 const path = "sources/notes.md";
@@ -50,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   window.removeEventListener("selectionchange", stopSynchronousSelection, true);
+  resetDocumentSessionForTest();
   vi.useRealTimers();
   if (wb.saveDebounceTimer) clearTimeout(wb.saveDebounceTimer);
   wb.saveDebounceTimer = null;
@@ -167,6 +170,128 @@ test("a pending write cannot acknowledge a later edit and successive saves use c
   expect(undo(wb.editorView!)).toBe(true);
 });
 
+test("manually matching a conflict verifies the latest disk bytes before clearing a draft", async () => {
+  open(snapshot("resolve", "original"));
+  edit("my version");
+  invoke.mockResolvedValueOnce({ error: "conflict", snapshot: snapshot("resolve", "external") });
+  expect(await saveMarkdownNow(path, body())).toBe(false);
+  edit("external");
+  invoke.mockResolvedValueOnce({ error: "conflict", snapshot: snapshot("resolve", "newer") });
+  expect(await saveMarkdownNow(path, body())).toBe(false);
+  expect(invoke.mock.lastCall?.[1].payload).toMatchObject({ expected_content: "external", content: "external" });
+  expect(body()).toBe("external");
+  expect(wb.lastLoadedFullContent).toBe("original");
+  edit("my merged version");
+  invoke.mockResolvedValueOnce({ error: "conflict", snapshot: snapshot("resolve", "newer") });
+  expect(await saveMarkdownNow(path, body())).toBe(false);
+  expect(invoke.mock.lastCall?.[1].payload.expected_content).toBe("original");
+  open(snapshot("elsewhere", "other"));
+  open(snapshot("resolve", "newer"));
+  expect(body()).toBe("my merged version");
+  edit("newer");
+  invoke.mockResolvedValueOnce({ snapshot_omitted: true });
+  const release = await prepareEditorRelease();
+  expect(release).toBeTypeOf("function");
+  expect(invoke.mock.lastCall?.[1].payload).toMatchObject({ expected_content: "newer", content: "newer" });
+  expect(wb.lastLoadedFullContent).toBe("newer");
+  release!();
+});
+
+test("manually restoring the body keeps external metadata and CRLF bytes", async () => {
+  const latest = "---\r\ntitle: New\r\n---\r\nremote\r\nbody";
+  open(snapshot("headers", "---\ntitle: Old\n---\nold"));
+  edit("mine");
+  invoke.mockResolvedValueOnce({ error: "conflict", snapshot: snapshot("headers", latest) });
+  expect(await prepareEditorRelease()).toBeNull();
+  edit("remote\nbody");
+  invoke.mockResolvedValueOnce({ snapshot_omitted: true });
+  const release = await prepareEditorRelease();
+  expect(invoke.mock.lastCall?.[1].payload).toMatchObject({ expected_content: latest, content: latest });
+  expect(release).toBeTypeOf("function");
+  expect(wb.lastLoadedFullContent).toBe(latest);
+  expect(wb.currentRawFrontmatterBlock).toContain("title: New");
+  expect(body()).toBe("remote\nbody");
+  release!();
+});
+
+const retiring = [
+  ["discard_what_if_branch", { branch_id: "what-if/plan" }],
+  ["promote_what_if_branch", { branch_slug: "plan" }],
+  ["remove_project_from_registry", { project_id: "source" }],
+  ["relocate_project_directory", { project_id: "source", new_path: "/new" }],
+] as const;
+
+test.each(retiring)("%s cannot detach a conflicting draft or a parked one", async (command, payload) => {
+  const original = snapshot("source", "disk", { active_branch_id: "what-if/plan" });
+  const external = { ...original, active_file_content: "external" };
+  open(original);
+  edit("my draft");
+  invoke.mockResolvedValueOnce({ error: "conflict", snapshot: external });
+  expect((await callIpcResult(command, payload)).error).toContain("what-if/plan");
+  expect(body()).toBe("my draft");
+  open(snapshot("project_id" in payload ? "different" : "source", "main branch"));
+  expect((await callIpcResult(command, payload)).error).toContain("notes.md");
+  expect(invoke.mock.calls.map(([, args]) => args.command)).toEqual(["save_markdown_file"]);
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  open(external);
+  expect(body()).toBe("my draft");
+  edit("external");
+  invoke.mockResolvedValueOnce(external).mockResolvedValueOnce(snapshot("source", "done"));
+  expect((await callIpcResult(command, payload)).error).toBeNull();
+  expect(invoke.mock.calls.map(([, args]) => args.command))
+    .toEqual(["save_markdown_file", "save_markdown_file", command]);
+  expect(wb.editorView!.state.readOnly).toBe(false);
+});
+
+test.each(retiring)("%s prevents new edits until the host reply arrives", async (command, payload) => {
+  open(snapshot("source", "disk", { active_branch_id: "what-if/plan" }));
+  let finish!: (s: RuntimeSnapshot) => void;
+  invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; }));
+  const pending = callIpcResult(command, payload);
+  await Promise.resolve();
+  expect(wb.editorView!.state.readOnly).toBe(true);
+  edit("late text");
+  expect(body()).toBe("disk");
+  finish(snapshot("source", "after"));
+  await pending;
+  expect(body()).toBe("after");
+  expect(wb.editorView!.state.readOnly).toBe(false);
+});
+
+test("an unrelated project or branch can still be removed while another binding holds a draft", async () => {
+  const source = snapshot("source", "disk", { active_branch_id: "what-if/plan" });
+  open(source);
+  edit("preserve");
+  const main = snapshot("source", "main branch");
+  open(main);
+  invoke.mockResolvedValue(main);
+  expect((await callIpcResult("discard_what_if_branch", { branch_id: "what-if/other" })).error).toBeNull();
+  expect((await callIpcResult("remove_project_from_registry", { project_id: "other" })).error).toBeNull();
+  open(snapshot("other", "elsewhere"));
+  invoke.mockResolvedValue(snapshot("other", "elsewhere"));
+  expect((await callIpcResult("discard_what_if_branch", { branch_id: "what-if/plan" })).error).toBeNull();
+  open(source);
+  expect(body()).toBe("preserve");
+});
+
+test("path aliases cannot bypass the draft guard for a branch, note or source folder", async () => {
+  const source = snapshot("source", "disk", {
+    active_branch_id: "what-if/plan",
+    active_file_path: "sources/folder/notes.md",
+  });
+  open(source);
+  edit("preserve");
+  open(snapshot("source", "main"));
+  const scope = { project_id: "source", project_root: "/source", branch_id: "main" };
+  for (const rel_path of ["./what-if/plan.md", "sources\\folder\\notes.md", "folder/"]) {
+    expect((await callIpcResult("trash_vault_entry", { ...scope, rel_path })).error).toBeTruthy();
+  }
+  expect((await callIpcResult("discard_what_if_branch", { branch_slug: "Plan" })).error).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+  open(source);
+  expect(body()).toBe("preserve");
+});
+
 test("an external replacement cannot replay earlier undo steps onto the new bytes", async () => {
   open(snapshot("external", "previous-text"));
   edit("savedText");
@@ -228,6 +353,196 @@ test("a failed or redirected flush cannot send the following destructive command
   expect(redirected.error).toBeTruthy();
   expect(invoke.mock.calls.map(([, args]) => args.command)).toEqual(["save_markdown_file", "save_markdown_file"]);
   expect(body()).toBe("unrelated");
+});
+
+test.each([false, true])("a later file revision wins over a delayed local ACK (new draft %s)", async laterInput => {
+  const version = (body: string, files: number) => snapshot("reordered", body, {
+    revisions: { scene: 1, files, mutations: files, config: 1, tray: 1 },
+  });
+  open(version("A", 1));
+  let finish!: (snapshot: RuntimeSnapshot) => void;
+  invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; }));
+  edit("B");
+  const saving = saveMarkdownNow(path, body());
+  if (laterInput) edit("D");
+  invoke.mockResolvedValueOnce(version("C", 3));
+  await callIpcResult("snapshot_state");
+  expect(body()).toBe(laterInput ? "D" : "B");
+  finish(version("B", 2));
+  expect(await saving).toBe(true);
+  expect(wb.SNAP?.active_file_content).toBe("C");
+  expect(body()).toBe(laterInput ? "D" : "C");
+  expect(wb.lastLoadedFullContent).toBe(laterInput ? "B" : "C");
+  if (!laterInput) expect(undo(wb.editorView!)).toBe(false);
+  invoke.mockResolvedValueOnce(laterInput ? { error: "conflict", snapshot: version("C", 3) } : version("E", 4));
+  expect(await saveMarkdownNow(path, laterInput ? "D" : "E")).toBe(!laterInput);
+  expect(invoke.mock.lastCall?.[1].payload.expected_content).toBe(laterInput ? "B" : "C");
+  if (laterInput) expect(body()).toBe("D");
+});
+
+test.each([false, true])("the affected editor stays locked throughout a move (directory %s)", async directory => {
+  const from = "sources/folder/notes.md";
+  const to = "sources/other/notes.md";
+  open(snapshot("move", "old", { active_file_path: from }));
+  let finish!: (snapshot: RuntimeSnapshot) => void;
+  invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; }));
+  const moving = callIpcResult("move_source_entry", directory
+    ? { from_rel_path: "sources/folder", to_dir: "sources", new_name: "other" }
+    : { from_rel: from, to_rel: to });
+  await Promise.resolve();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(wb.editorView!.state.readOnly).toBe(true);
+  edit("must not be staged under the old path");
+  expect(body()).toBe("old");
+  expect(wb.saveDebounceTimer).toBeNull();
+  finish(snapshot("move", "old", { active_file_path: to }));
+  expect((await moving).error).toBeNull();
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  edit("after");
+  invoke.mockResolvedValueOnce(snapshot("move", "after", { active_file_path: to }));
+  expect(await saveMarkdownNow(to, body())).toBe(true);
+  expect(invoke.mock.lastCall?.[1].payload.rel_path).toBe(to);
+});
+
+test.each(["error", "transport"])("failed move releases the old editor and its undo history (%s)", async failure => {
+  open(snapshot("failure", "before"));
+  edit("saved");
+  invoke.mockResolvedValueOnce(snapshot("failure", "saved"));
+  await saveMarkdownNow(path, body());
+  if (failure === "error") {
+    invoke.mockResolvedValueOnce({ error: "collision", snapshot: snapshot("failure", "saved") });
+  } else {
+    invoke.mockRejectedValueOnce(new Error("offline"));
+  }
+  const moving = callIpcResult("move_source_entry", { from_rel: path, to_rel: "sources/moved.md" });
+  if (failure === "error") expect((await moving).error).toBe("collision");
+  else await expect(moving).rejects.toThrow("offline");
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  expect(undo(wb.editorView!)).toBe(true);
+  expect(body()).toBe("before");
+});
+
+test("a host undo does not accept local edits before its result is installed", async () => {
+  open(snapshot("undo-delay", "after"));
+  let finish!: (snapshot: RuntimeSnapshot) => void;
+  invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; }));
+  const pending = callIpcResult("undo_last_mutation", { mutation_id: "restore" });
+  await Promise.resolve();
+  expect(wb.editorView!.state.readOnly).toBe(true);
+  edit("unexpected local edit");
+  finish(snapshot("undo-delay", "restored"));
+  await pending;
+  expect(body()).toBe("restored");
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  expect(wb.saveDebounceTimer).toBeNull();
+});
+
+test("release drains the debounce and holds input through host acknowledgement", async () => {
+  open(snapshot("closing", "before"));
+  edit("pending");
+  let finish!: (snapshot: RuntimeSnapshot) => void;
+  invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; }));
+  const pending = prepareEditorRelease();
+  expect(wb.editorView!.state.readOnly).toBe(true);
+  expect(invoke.mock.calls[0][1].payload.content).toBe("pending");
+  expect(wb.saveDebounceTimer).toBeNull();
+  finish(snapshot("closing", "pending"));
+  const release = await pending;
+  expect(release).toBeTypeOf("function");
+  expect(wb.editorView!.state.readOnly).toBe(true);
+  release!();
+  expect(wb.editorView!.state.readOnly).toBe(false);
+});
+
+test("a conflict or a parked edit vetoes release without deleting the draft", async () => {
+  open(snapshot("refusing", "before"));
+  edit("mine");
+  invoke.mockResolvedValueOnce({ error: "conflict", snapshot: snapshot("refusing", "other") });
+  expect(await prepareEditorRelease()).toBeNull();
+  expect(body()).toBe("mine");
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  open(snapshot("other", "another"));
+  expect(await prepareEditorRelease()).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  open(snapshot("refusing", "other"));
+  expect(body()).toBe("mine");
+});
+
+async function mockReleaseEvents() {
+  type Handler = (event: { payload: string }) => void | Promise<void>;
+  const handlers = new Map<string, Handler>();
+  const listen = async (name: string, handler: Handler) => {
+    handlers.set(name, handler);
+    return () => handlers.delete(name);
+  };
+  vi.stubGlobal("__TAURI__", { core: { invoke }, event: { listen } });
+  await listenForWindowRelease();
+  return {
+    request: (payload: string) => handlers.get("ks://prepare-window-release")!({ payload }),
+    cancel: (payload: string) => handlers.get("ks://cancel-window-release")!({ payload }),
+  };
+}
+
+test("native close acknowledges only after saving and only a matching cancellation restores input", async () => {
+  const host = await mockReleaseEvents();
+  open(snapshot("native", "disk"));
+  edit("now");
+  let finish!: (snapshot: RuntimeSnapshot) => void;
+  invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; })).mockResolvedValueOnce(true);
+  const pending = host.request("one");
+  await host.request("duplicate");
+  expect(invoke.mock.calls.map(([, args]) => args.command)).toEqual(["save_markdown_file"]);
+  expect(invoke.mock.calls[0][1].payload.content).toBe("now");
+  finish(snapshot("native", "now"));
+  await pending;
+  expect(invoke.mock.lastCall).toEqual(["ack_window_release", { requestId: "one", saved: true }]);
+  await host.cancel("expired");
+  expect(wb.editorView!.state.readOnly).toBe(true);
+  await host.cancel("one");
+  expect(wb.editorView!.state.readOnly).toBe(false);
+});
+
+test.each(["conflict", "missing"])("a %s save response vetoes native release and allows a retry", async failure => {
+  const host = await mockReleaseEvents();
+  open(snapshot("native", "disk"));
+  edit("mine");
+  invoke.mockResolvedValueOnce(failure === "conflict" ? { snapshot: snapshot("native", "disk"), error: "conflict" } : null)
+    .mockResolvedValueOnce(true);
+  await host.request("first");
+  expect(invoke.mock.lastCall).toEqual(["ack_window_release", { requestId: "first", saved: false }]);
+  expect(body()).toBe("mine");
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  invoke.mockResolvedValueOnce(snapshot("native", "mine")).mockResolvedValueOnce(true);
+  await host.request("retry");
+  expect(invoke.mock.calls[2][1].payload).toMatchObject({ expected_content: "disk", content: "mine" });
+  expect(invoke.mock.lastCall).toEqual(["ack_window_release", { requestId: "retry", saved: true }]);
+  await host.cancel("retry");
+});
+
+test("a timeout during a save releases input and invalidates the eventual acknowledgement", async () => {
+  const host = await mockReleaseEvents();
+  open(snapshot("native", "disk"));
+  edit("pending");
+  let finish!: (snapshot: RuntimeSnapshot) => void;
+  invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; }));
+  const pending = host.request("old");
+  await host.cancel("old");
+  edit("newer");
+  finish(snapshot("native", "pending"));
+  await pending;
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(body()).toBe("newer");
+  expect(wb.saveDebounceTimer).not.toBeNull();
+});
+
+test("a vetoed lightweight request leaves tray state and the editor in the workbench", async () => {
+  const initial = wb.systemTrayUiState;
+  open(snapshot("retained", "disk"));
+  edit("my change");
+  invoke.mockResolvedValueOnce({ snapshot_omitted: true, error: "unsaved" });
+  expect(await enterLightweightMode()).toBe(false);
+  expect(wb.systemTrayUiState).toBe(initial);
+  expect(body()).toBe("my change");
 });
 
 test("an external refresh is not a user edit and changing file, branch or root resets history", () => {

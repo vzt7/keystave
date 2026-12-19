@@ -202,6 +202,22 @@ export function syncSystemTrayAndLightweightUi() {
   syncMcpConnectionSnippetsDom(wb.SNAP);
 }
 
+export async function enterLightweightMode(): Promise<boolean> {
+  try {
+    const { error } = await callIpcResult("enter_lightweight_mcp_mode", {});
+    if (error) throw new Error(error);
+    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
+      type: "enter_lightweight_mcp",
+    });
+    syncSystemTrayAndLightweightUi();
+    showToast(t("tray.enteredLightweightToast"), "HEADLESS MCP");
+    return true;
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err), "ERROR");
+    return false;
+  }
+}
+
 export async function wakeWorkbenchFromLightweightHud(): Promise<void> {
   wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
     type: "wake_workbench",
@@ -288,11 +304,8 @@ export function initSystemTrayAndLightweightInteractions() {
       await callIpc("wake_workbench_from_tray", {});
       showToast(t("tray.wokeWorkbenchToast"), "WORKBENCH");
     } else {
-      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-        type: "enter_lightweight_mcp",
-      });
-      await callIpc("enter_lightweight_mcp_mode", {});
-      showToast(t("tray.enteredLightweightToast"), "HEADLESS MCP");
+      await enterLightweightMode();
+      return;
     }
     syncSystemTrayAndLightweightUi();
   };

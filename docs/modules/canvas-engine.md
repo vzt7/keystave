@@ -78,7 +78,7 @@ When the active project ID or directory changes, including a return to the empty
 
 ## 6. Performance Architecture (`stress-10k` at 60fps)
 
-Benchmarked with [`scripts/gen-stress-project.py`](../../scripts/gen-stress-project.py) (`stress-1k`, `stress-3k`, `stress-10k`), `perf/frameProfiler.ts` (`Cmd+Shift+P` / `window.__ksPerf`; targets `stress-10k` p95 ≤ `16.6ms`, `stress-3k` p95 ≤ `8.3ms`), and guarded structurally in CI by [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts):
+Benchmarked with [`scripts/gen-stress-project.py`](../../scripts/gen-stress-project.py) (`stress-1k`, `stress-3k`, `stress-3k-dense`, `stress-10k`, `stress-30k`), `perf/frameProfiler.ts` (`Cmd+Shift+P` / `window.__ksPerf`; targets `stress-10k` p95 ≤ `16.6ms`, `stress-3k` p95 ≤ `8.3ms`), and guarded structurally in CI by [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts). [`test:projects:scale`](../../tests/datasets/README.md#replaying-the-desktop-import) also opens all five scales through the real Rust host, while the browser walkthrough measures 1K and dense 3K import, scope search, restart and frame timings:
 
 1. **`SceneStatic` memoization (`sceneStatic.ts`, [PIT-41](../lessons/pitfalls.md))**: Rebuilds whole-graph indices, branch overlays, and node weights only when revision/branch/scrubber/filter/layout signatures advance; frame loops touch only visible items.
 2. **Culling & 3-tier LOD (`viewCulling.ts`, `lod.ts`)**: Viewport/horizon culling (never culling active nodes) plus smooth `Full` / `Reduced` / `Minimal` transitions across cards, captions, edges, territories, and sculpture raymarch step limits.

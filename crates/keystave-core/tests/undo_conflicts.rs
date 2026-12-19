@@ -266,6 +266,54 @@ fn create_branch(vault: &mut Vault) -> BranchWhatIfRequest {
 }
 
 #[test]
+fn missing_discard_targets_follow_the_case_rules_of_their_directory() {
+    let (tmp, mut vault) = fresh();
+    let mut branch = create_branch(&mut vault);
+    let dir = tmp.path().join(".keystave/what-if");
+    branch.branch_id = "what-if/Mix".into();
+    branch.nodes[0].id = "d-mix".into();
+    vault.branch_what_if(&branch).unwrap();
+    let insensitive = dir.join("mix.md").exists();
+    vault.discard_what_if_branch(&branch.branch_id).unwrap();
+    let first = vault
+        .overview()
+        .unwrap()
+        .recent_mutations
+        .remove(0)
+        .mutation_id;
+
+    branch.title = "Later".into();
+    branch.branch_id = "what-if/mix".into();
+    vault.branch_what_if(&branch).unwrap();
+    vault.discard_what_if_branch(&branch.branch_id).unwrap();
+    let second = vault
+        .overview()
+        .unwrap()
+        .recent_mutations
+        .remove(0)
+        .mutation_id;
+    drop(vault);
+    let mut vault = Vault::open(tmp.path()).unwrap();
+    let revision = vault.db().project_revision().unwrap();
+    let result = vault.undo_mutation(Some(&first));
+    if insensitive {
+        assert!(result.unwrap_err().to_string().contains("Undo conflict"));
+        assert!(!dir.join("Mix.md").exists());
+        assert_eq!(vault.db().project_revision().unwrap(), revision);
+    } else {
+        result.unwrap();
+        assert!(fs::read_to_string(dir.join("Mix.md"))
+            .unwrap()
+            .contains("First"));
+        assert!(!dir.join("mix.md").exists());
+    }
+    vault.undo_mutation(Some(&second)).unwrap();
+    assert!(fs::read_to_string(dir.join("mix.md"))
+        .unwrap()
+        .contains("Later"));
+}
+
+#[test]
 fn later_discard_of_the_same_branch_blocks_restoration_but_not_its_parent_case() {
     let (tmp, mut vault) = fresh();
     let mut branch = create_branch(&mut vault);

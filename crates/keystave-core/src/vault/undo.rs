@@ -1,7 +1,7 @@
 //! Undo validates the complete write set against disk before restoring any file.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::batch::read_optional;
 use super::{UndoResponse, Vault};
@@ -168,17 +168,13 @@ impl Vault {
             rel_path: String,
         }
 
-        let path_key = |rel: &str| -> Result<PathBuf> {
-            let path = self.mutation_path(rel)?;
-            // Resolve aliases on case-insensitive volumes. Removed files still
-            // have a logical path, e.g. when a branch was discarded twice.
-            Ok(path.canonicalize().unwrap_or(path))
-        };
+        let path_key = |rel: &str| UndoPath::resolve(&self.mutation_path(rel)?);
         let targets = targets.map(path_key).collect::<Result<HashSet<_>>>()?;
         let mut checked = HashSet::new();
         let mut check = |rel: String| -> Result<()> {
             if !checked.contains(&rel) {
-                if targets.contains(&path_key(&rel)?) {
+                let path = path_key(&rel)?;
+                if path.overlaps(&targets, case_insensitive)? {
                     return Err(KeystaveError::InvalidInput(format!(
                         "Undo conflict: a later edit to {rel} is still pending. No files restored."
                     )));
@@ -214,6 +210,75 @@ impl Vault {
         }
         Ok(())
     }
+}
+
+/// A removed file no longer has a canonical path, but its nearest existing
+/// ancestor identifies the directory whose lookup rules govern the missing tail.
+#[derive(Hash, Eq, PartialEq)]
+struct UndoPath {
+    anchor: PathBuf,
+    missing: PathBuf,
+}
+
+impl UndoPath {
+    fn resolve(path: &Path) -> Result<Self> {
+        for ancestor in path.ancestors() {
+            match ancestor.canonicalize() {
+                Ok(anchor) => {
+                    return Ok(Self {
+                        anchor,
+                        missing: path.strip_prefix(ancestor).unwrap().to_owned(),
+                    })
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Err(undo_conflict(&path.to_string_lossy()))
+    }
+
+    fn overlaps(
+        &self,
+        targets: &HashSet<Self>,
+        insensitive: impl FnOnce(&Path) -> Result<bool>,
+    ) -> Result<bool> {
+        if targets.contains(self) {
+            return Ok(true);
+        }
+        if !self.missing.as_os_str().is_empty() {
+            let folded = self.missing.to_string_lossy().to_lowercase();
+            if targets.iter().any(|other| {
+                other.anchor == self.anchor
+                    && other.missing.to_string_lossy().to_lowercase() == folded
+            }) {
+                return insensitive(&self.anchor);
+            }
+        }
+        Ok(false)
+    }
+}
+
+// Probe only case-ambiguous absent paths. A private, non-document temporary
+// file tests this directory without creating or changing either history target.
+fn case_insensitive(parent: &Path) -> Result<bool> {
+    let probe = tempfile::Builder::new()
+        .prefix(".ks-undo-")
+        .suffix(".Aa")
+        .tempfile_in(parent)?;
+    Ok(probe.path().with_extension("aa").try_exists()?)
+}
+
+#[test]
+fn missing_names_match_only_under_the_same_case_insensitive_parent() {
+    let key = |parent: &str, missing: &str| UndoPath {
+        anchor: parent.into(),
+        missing: missing.into(),
+    };
+    let targets = HashSet::from([key("A", "Mix.md")]);
+    let later = key("A", "mix.md");
+    assert!(later.overlaps(&targets, |_| Ok(true)).unwrap());
+    assert!(!later.overlaps(&targets, |_| Ok(false)).unwrap());
+    assert!(!key("a", "mix.md").overlaps(&targets, |_| Ok(true)).unwrap());
 }
 
 fn is_discard(channel: &str) -> bool {

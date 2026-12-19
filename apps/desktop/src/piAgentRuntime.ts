@@ -198,7 +198,7 @@ export interface KeystavePiHostAdapter {
   /** The HUD's own navigation (open a document, focus a node, time slice, entity, branch, view). */
   navigate?: (action: NavigateAction, value: string) => Promise<void>;
   /** A workbench IPC command, as the HUD sends it; rejects with the host's error. */
-  runCommand?: (command: string, payload: Record<string, unknown>, origin: ProjectScope) => Promise<void>;
+  runCommand?: (command: string, payload: Record<string, unknown>, origin: ProjectScope) => Promise<unknown>;
 }
 
 /** A tool call waiting for the user's approval (see `piAgentPermissions.ts`). */
@@ -1835,7 +1835,12 @@ export class KeystavePiAgentRuntime {
             runCommand: async (command, payload) => {
               const origin = this.hostScope(sessionKey, command);
               if (command === "create_source_file" || command === "create_markdown_file") {
-                return runCommand(command, { ...payload, ...origin }, origin);
+                const receipt = await runCommand(command, { ...payload, ...origin }, origin);
+                if (!receipt || typeof receipt !== "object" || !("project_id" in receipt) ||
+                    receipt.project_id !== origin.project_id) {
+                  throw new Error("Missing or mismatched document creation receipt.");
+                }
+                return receipt;
               }
               if (command === "extract_from_source_to_case") {
                 const { project_id, branch_id } = origin;

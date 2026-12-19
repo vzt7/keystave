@@ -17,7 +17,8 @@ use super::helpers::{
 };
 use super::source_passage::{EXTRACTION_HINT, NOTE_PROMPT};
 use super::types::{
-    CmdKDumpResult, LiveGrowthTelemetry, UndoRefreshResult, WorkbenchHudSnapshot, INBOX_CASE_ID,
+    CmdKDumpResult, CreatedDocument, LiveGrowthTelemetry, UndoRefreshResult, WorkbenchHudSnapshot,
+    INBOX_CASE_ID,
 };
 use super::WorkbenchController;
 
@@ -431,12 +432,35 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
+    fn created_document(
+        &mut self,
+        file_path: String,
+        mutation_id: String,
+    ) -> Result<(WorkbenchHudSnapshot, CreatedDocument)> {
+        let receipt = CreatedDocument {
+            project_id: self.active_project_id.clone(),
+            branch_id: self.active_branch_id.clone(),
+            file_path: file_path.clone(),
+            mutation_id,
+        };
+        Ok((self.refresh_written_document(file_path)?, receipt))
+    }
+
     /// IPC 10: Creates a new Case `.md` file in `.keystave/cases/<case_id>.md` (`cases/<case_id>.md`).
     pub fn create_markdown_file(
         &mut self,
         case_id: &str,
         title: &str,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.create_markdown_file_with_receipt(case_id, title)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    pub fn create_markdown_file_with_receipt(
+        &mut self,
+        case_id: &str,
+        title: &str,
+    ) -> Result<(WorkbenchHudSnapshot, CreatedDocument)> {
         self.require_document_creation()?;
         let clean_slug: String = case_id
             .chars()
@@ -475,12 +499,12 @@ impl WorkbenchController {
             _ => ("Core-Track", "痛点", "初始关键痛点与经历记录"),
         };
         let today = local_today();
-        self.require_vault_mut()?.write_case_template(&rel_path, |id| {
+        let mutation_id = self.require_vault_mut()?.write_case_template(&rel_path, |id| {
             format!(
                 "---\ncase_id: {slug}\ntitle: \"{title}\"\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #{id} @{today} {first_text}\n"
             )
         })?;
-        self.refresh_written_document(rel_path)
+        self.created_document(rel_path, mutation_id)
     }
 
     /// IPC 13: Distills a reusable Principle entry (`[principle] #prin-xxx`) into `principles/core-principles.md`,
@@ -567,6 +591,24 @@ impl WorkbenchController {
         linked_case_id: Option<String>,
         parent_dir: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.create_source_file_in_dir_with_receipt(
+            source_id,
+            title,
+            content,
+            linked_case_id,
+            parent_dir,
+        )
+        .map(|(snapshot, _)| snapshot)
+    }
+
+    pub fn create_source_file_in_dir_with_receipt(
+        &mut self,
+        source_id: &str,
+        title: &str,
+        content: Option<String>,
+        linked_case_id: Option<String>,
+        parent_dir: Option<&str>,
+    ) -> Result<(WorkbenchHudSnapshot, CreatedDocument)> {
         self.require_document_creation()?;
         let root = self.require_vault()?.root().to_path_buf();
         let rel_path = build_safe_source_rel_path(&root, source_id, parent_dir)?;
@@ -595,9 +637,10 @@ impl WorkbenchController {
             )
         });
 
-        self.require_vault_mut()?
+        let mutation_id = self
+            .require_vault_mut()?
             .create_source_document(&rel_path, &body)?;
-        self.refresh_written_document(rel_path)
+        self.created_document(rel_path, mutation_id)
     }
 
     /// Creates a new subdirectory inside `<project_dir>` for the nested `sources` Explorer tree.

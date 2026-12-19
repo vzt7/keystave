@@ -1765,6 +1765,12 @@ mod tests {
                 json!({"source_id":"safe","content":"keep"}),
             ),
         );
+        assert_eq!(prior["result"]["file_path"], "sources/safe.md");
+        assert_eq!(
+            prior["result"]["mutation_id"],
+            prior["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"]
+        );
+        let prior = prior["snapshot"].clone();
         let unrelated = &prior["overview"]["recent_mutations"][0]["mutation_id"];
         assert!(unrelated.is_string());
         let failed = call(

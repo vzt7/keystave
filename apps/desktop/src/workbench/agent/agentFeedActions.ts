@@ -298,7 +298,7 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     });
     return;
   }
-  if (action.dataset.cardAction === "toggle-source" && card.draft) {
+  if (action.dataset.cardAction === "toggle-source" && card.draft && !card.done && !card.submitting) {
     const sid = action.dataset.sourceId ?? "";
     const idx = card.draft.sources.indexOf(sid);
     if (idx >= 0) card.draft.sources.splice(idx, 1);
@@ -307,19 +307,24 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     renderAgentChatFeed(true);
     return;
   }
-  if (action.dataset.cardAction === "write-principle" && card.draft && !card.done) {
+  if (action.dataset.cardAction === "write-principle" && card.draft && !card.done && !card.submitting) {
     const d = card.draft;
     if (!d.content.trim()) {
       showToast(t("agent.draftEmpty"), "PRINCIPLE");
       return;
     }
+    card.submitting = true;
     try {
-      await executeDistillPrincipleWrite(d.title, d.content, d.sources);
-      card.done = true;
       bumpAgentFeed();
       renderAgentChatFeed(true);
+      await executeDistillPrincipleWrite(d.title, d.content, [...d.sources]);
+      card.done = true;
     } catch (error) {
       showToast(String(error), "ERROR");
+    } finally {
+      card.submitting = false;
+      bumpAgentFeed();
+      renderAgentChatFeed(true);
     }
     return;
   }
@@ -346,7 +351,7 @@ export function onAgentFeedInput(ev: Event) {
   const draftField = el.dataset?.draftField;
   if (draftField) {
     const msg = findAgentMessage(el.dataset.msgId);
-    if (!msg?.card?.draft) return;
+    if (!msg?.card?.draft || msg.card.done || msg.card.submitting) return;
     if (draftField === "title") msg.card.draft.title = el.value;
     if (draftField === "content") msg.card.draft.content = el.value;
     return;

@@ -449,7 +449,7 @@ export class HeadlessWorkbenchHost {
         return raw?.result ?? raw;
       },
       runCommand: async (command, payload, origin) => {
-        await this.ipc(command, payload, origin);
+        return (await this.ipc(command, payload, origin))?.result;
       },
       upsertWhatIfNode: async (step, origin) => {
         const raw = await this.ipc("upsert_what_if_node", { ...step }, origin);

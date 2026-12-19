@@ -89,8 +89,9 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   navigate: getTauriInvoke() ? (action, value) => hooks.runAgentNavigation(action, value) : undefined,
   runCommand: getTauriInvoke()
     ? async (command, payload, origin) => {
-        const { error } = await callDynamicIpcResult(command, payload, origin);
+        const { error, result } = await callDynamicIpcResult(command, payload, origin);
         if (error) throw new Error(error);
+        return result;
       }
     : undefined,
   upsertWhatIfNode: getTauriInvoke()

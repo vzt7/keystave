@@ -69,6 +69,10 @@ function gatedRuntime(adapter: Partial<KeystavePiHostAdapter> = {}) {
     executeUpsert: async () => ({ node_id: "n", kind: "note", file_path: "cases/w.md", markdown_line: "" }),
     runCommand: async (command, payload) => {
       commands.push({ command, payload });
+      if (command.startsWith("create_")) {
+        return { project_id: "p", branch_id: "main", mutation_id: "m",
+          file_path: command === "create_source_file" ? "sources/memo.md" : "cases/memo.md" };
+      }
     },
     navigate: async () => {},
     ...adapter,
@@ -189,7 +193,10 @@ test("user action tools send the workbench's own commands", async () => {
   const shown: Array<[string, string]> = [];
   const tools = buildUserActionTools({
     navigate: async (action, value) => void shown.push([action, value]),
-    runCommand: async (command, payload) => void sent.push([command, payload]),
+    runCommand: async (command, payload) => {
+      sent.push([command, payload]);
+      return { branch_id: "main", file_path: "cases/c-1.md", mutation_id: "m" };
+    },
     activeBranch: () => "main",
   });
   const byName = (n: string) => tools.find((t) => t.name === n)!;

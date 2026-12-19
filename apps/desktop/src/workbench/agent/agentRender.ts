@@ -589,23 +589,24 @@ function renderAgentResultCard(msg: AgentChatMessage): string {
   if (card.kind === "principle_draft" && card.draft) {
     if (card.done) return "";
     const d = card.draft;
+    const disabled = card.submitting ? " disabled" : "";
     const sources = d.candidates
       .map((c) => {
         const on = d.sources.includes(c.id);
         const summary = formatNodeHumanSummary(c.id, 14);
         const tip = formatNodeIdHoverTooltip(c.id, { includeContent: true, includePurpose: true }) || c.label;
-        return `<button type="button" class="ap-source-chip st-${escapeHtml(c.status)} ${on ? "on" : ""}" data-card-action="toggle-source" data-msg-id="${mid}" data-source-id="${escapeHtml(c.id)}" title="${escapeHtml(tip)}" data-ks-tooltip="${escapeHtml(tip)}" data-ks-tooltip-mode="always">${on ? Icons.check : Icons.hash}<span>${escapeHtml(summary)}</span></button>`;
+        return `<button type="button" class="ap-source-chip st-${escapeHtml(c.status)} ${on ? "on" : ""}" data-card-action="toggle-source"${disabled} data-msg-id="${mid}" data-source-id="${escapeHtml(c.id)}" title="${escapeHtml(tip)}" data-ks-tooltip="${escapeHtml(tip)}" data-ks-tooltip-mode="always">${on ? Icons.check : Icons.hash}<span>${escapeHtml(summary)}</span></button>`;
       })
       .join("");
     return `<div class="ap-card tone-${card.tone}">
       ${head(Icons.scale)}
       <label class="ap-field">
         <span>${escapeHtml(t("agent.draftTitle"))}</span>
-        <input type="text" data-draft-field="title" data-msg-id="${mid}" value="${escapeHtml(d.title)}" />
+        <input type="text" data-draft-field="title"${disabled} data-msg-id="${mid}" value="${escapeHtml(d.title)}" />
       </label>
       <label class="ap-field">
         <span>${escapeHtml(t("agent.draftContent"))}</span>
-        <textarea data-draft-field="content" data-msg-id="${mid}" rows="4">${escapeHtml(d.content)}</textarea>
+        <textarea data-draft-field="content"${disabled} data-msg-id="${mid}" rows="4">${escapeHtml(d.content)}</textarea>
       </label>
       <div class="ap-field">
         <span>${escapeHtml(t("agent.draftSources"))}</span>
@@ -613,7 +614,7 @@ function renderAgentResultCard(msg: AgentChatMessage): string {
       </div>
       <div class="ap-card-foot">
         <span class="ap-card-note">principles/core-principles.md</span>
-        <span class="ap-card-actions"><button type="button" class="ap-card-btn primary" data-card-action="write-principle" data-msg-id="${mid}">${Icons.scale}<span>${escapeHtml(t("agent.draftWrite"))}</span></button></span>
+        <span class="ap-card-actions"><button type="button" class="ap-card-btn primary" data-card-action="write-principle"${disabled} data-msg-id="${mid}">${Icons.scale}<span>${escapeHtml(t("agent.draftWrite"))}</span></button></span>
       </div>
     </div>`;
   }

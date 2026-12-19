@@ -1073,8 +1073,8 @@ impl TauriHostBridge {
                 wb.require_project_scope(&p.project_id, &p.project_root, &p.branch_id)?;
                 let case_id = p.case_id.as_str();
                 let title = p.title.as_deref().unwrap_or(case_id);
-                let snap = wb.create_markdown_file(case_id, title)?;
-                Ok(serde_json::to_value(snap)?)
+                let (snapshot, result) = wb.create_markdown_file_with_receipt(case_id, title)?;
+                Ok(json!({"snapshot": snapshot, "result": result}))
             }
             "switch_project" => {
                 let p: ipc_payloads::SwitchProjectPayload =
@@ -1315,14 +1315,14 @@ impl TauriHostBridge {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
-                let snap = wb.create_source_file_in_dir(
+                let (snapshot, result) = wb.create_source_file_in_dir_with_receipt(
                     source_id,
                     title,
                     p.content,
                     p.linked_case_id,
                     parent_dir,
                 )?;
-                Ok(serde_json::to_value(snap)?)
+                Ok(json!({"snapshot": snapshot, "result": result}))
             }
             "create_source_directory" => {
                 let p: ipc_payloads::CreateSourceDirectoryPayload =
@@ -2671,7 +2671,10 @@ mod tests {
                 ),
             )
             .expect("ipc 8 create_markdown_file");
-        assert_eq!(r8["active_file_path"], "cases/2026-obsidian-split.md");
+        assert_eq!(
+            r8["snapshot"]["active_file_path"],
+            "cases/2026-obsidian-split.md"
+        );
 
         let r9 = bridge
             .dispatch_ipc_command(
@@ -2893,6 +2896,7 @@ mod tests {
                 })),
             )
             .expect("ipc 16 create_source_file");
+        let r16 = &r16["snapshot"];
         assert_eq!(r16["active_file_path"], "sources/2026-07-01-board-notes.md");
         // `content` is the file as written (the create dialog sends its first note here).
         assert_eq!(
@@ -3981,6 +3985,7 @@ kinds:
                 ),
             )
             .expect("create_source_file");
+        let created = &created["snapshot"];
         let rev2: keystave_renderer::WorkbenchRevisions =
             serde_json::from_value(created["revisions"].clone()).expect("rev2");
 

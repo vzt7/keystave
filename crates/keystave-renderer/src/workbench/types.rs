@@ -9,6 +9,14 @@ use serde_json::Value;
 use crate::scene_view::FrameTelemetry;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedDocument {
+    pub project_id: String,
+    pub branch_id: String,
+    pub file_path: String,
+    pub mutation_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemeSwitchTelemetry {
     pub theme_id: String,
     pub theme_name: String,

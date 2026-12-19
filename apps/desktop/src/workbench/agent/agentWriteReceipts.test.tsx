@@ -9,7 +9,8 @@ import type { RuntimeSnapshot } from "../core/types.ts";
 import { wireToolbarControls } from "../toolbar/toolbarControls.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { triggerAgentConversationDelete } from "./agentConversations.ts";
-import { onAgentFeedClick } from "./agentFeedActions.ts";
+import { pushAgentMessage, renderAgentChatFeed } from "./agentRender.ts";
+import { onAgentFeedClick, onAgentFeedInput } from "./agentFeedActions.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
   confirmAgentQuickConfirmPopover, executeDistillPrincipleWrite, requestAgentTurnWithPopover,
@@ -74,6 +75,25 @@ test("native transcript saves and deletes include the root and a two-click delet
   installHeadlessSnapshot(snapshot(3));
   await piAgentRuntime.deleteConversation("A", "main", "other");
   expect(invoke).toHaveBeenCalledWith("agent_session_delete", { ...project, conversationId: "other" });
+});
+
+test.each([
+  ["case", "中文标题", "cases/new-case.md"],
+  ["source", "会议记录.md", "sources/会议记录.md"],
+  ["source", "docs/file.txt", "sources/docs/file.txt"],
+])("document cards use the host path for %s %s and only the matching receipt", async (kind, id, file_path) => {
+  const create = () => piAgentRuntime.invokeEvalTool("keystave_create_document", { kind, id, title: "Title" });
+  const result = { project_id: "A", branch_id: "main", file_path, mutation_id: "mut-create" };
+  invoke.mockResolvedValueOnce({ snapshot: snapshot(2), result });
+  const card = await create();
+  expect(card.details).toMatchObject({
+    kind: "write_diff", filePath: file_path, traceDetail: file_path,
+    mutationId: "mut-create", diffCode: `+ ${file_path} — Title`,
+  });
+  for (const invalid of [null, { ...result, project_id: "B" }, { ...result, mutation_id: "" }]) {
+    invoke.mockResolvedValueOnce({ snapshot: snapshot(3), result: invalid });
+    await expect(create()).rejects.toThrow(/creation receipt/);
+  }
 });
 
 test("a rejected capture cannot claim the last successful mutation or offer to undo it", async () => {
@@ -166,6 +186,46 @@ test("missing, empty and cross-project receipts fail closed even with a usable s
   invoke.mockResolvedValueOnce({ snapshot: snapshot(4, "B"), result: receipt });
   await expect(capture()).rejects.toThrow();
   expect(wb.SNAP?.active_project_id).toBe("B");
+});
+
+test("a principle draft only submits once, freezes the inputs and unlocks on failure for retry", async () => {
+  document.body.innerHTML = '<div id="agent-chat-feed"></div>';
+  renderAgentChatFeed(true);
+  const draft = {
+    title: "Rule", content: "Keep this", sources: ["one"],
+    candidates: [{ id: "one", label: "One", status: "active" }],
+  };
+  pushAgentMessage({
+    role: "agent", id: "draft", htmlBody: "",
+    card: { kind: "principle_draft", title: "Draft", tone: "gold", draft },
+  });
+  const button = () => document.querySelector<HTMLButtonElement>('[data-card-action="write-principle"]')!;
+  const staleButton = button();
+  invoke.mockClear();
+  const click = (target: Element) => onAgentFeedClick({ target } as unknown as MouseEvent);
+  let release!: (value: unknown) => void;
+  invoke.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  const pending = click(staleButton);
+  await click(staleButton);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(document.querySelectorAll("[data-msg-id=draft]:disabled")).toHaveLength(4);
+  await click(document.querySelector('[data-card-action="toggle-source"]')!);
+  const field = document.querySelector("textarea")!;
+  field.value = "late input";
+  onAgentFeedInput({ target: field } as unknown as Event);
+  release({ snapshot: snapshot(2), error: "conflict" });
+  await pending;
+  expect(button().disabled).toBe(false);
+  expect(document.querySelector("textarea")!.value).toBe("Keep this");
+  expect(draft.sources).toEqual(["one"]);
+  invoke.mockResolvedValueOnce({ snapshot: snapshot(3), result: {
+    project_id: "A", branch_id: "main", file_path: "principles/core-principles.md",
+    principle_id: "assigned", mutation_id: "mut-principle",
+  } });
+  await click(button());
+  await click(staleButton);
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(button()).toBeNull();
 });
 
 test("principle and branch errors cannot be converted into an unrelated success", async () => {

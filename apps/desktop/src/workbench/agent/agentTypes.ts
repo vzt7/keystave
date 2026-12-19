@@ -54,6 +54,7 @@ export interface AgentResultCard {
   mutationId?: string;
   undone?: boolean;
   done?: boolean;
+  submitting?: boolean;
   draft?: AgentPrincipleDraft;
   branch?: {
     slug: string;

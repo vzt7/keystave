@@ -83,7 +83,7 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
         }
         "frame" => check::<FrameTelemetry>(command, reply),
         "theme" => check::<ThemeSwitchTelemetry>(command, reply),
-        "capture" | "principle" | "branch" => {
+        "capture" | "principle" | "branch" | "created" => {
             let receipt = if kind == "capture" {
                 &reply["upsert"]
             } else {
@@ -103,6 +103,9 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
                     .is_some_and(|id| !id.is_empty()));
                 if kind == "capture" {
                     check::<CmdKDumpResult>(command, reply);
+                } else if kind == "created" {
+                    check::<keystave_renderer::CreatedDocument>(command, receipt);
+                    assert_eq!(receipt["file_path"], reply["snapshot"]["active_file_path"]);
                 } else {
                     check::<keystave_core::DistillPrincipleResponse>(command, receipt);
                 }
@@ -437,7 +440,8 @@ fn delayed_editor_save_rejects_wrong_scope_and_external_replacements() {
                 json!({"source_id":"notes","content":"abc"}),
             ),
         )
-        .unwrap()
+        .unwrap()["snapshot"]
+            .take()
     };
     let original = create();
     let edit = json!({
@@ -519,6 +523,7 @@ fn source_extraction_requires_the_original_mainline_session() {
         ),
     )
     .unwrap();
+    let base = &base["snapshot"];
     let id = &base["active_project_id"];
     let case = tmp.path().join(".keystave/cases/base.md");
     let branch = tmp.path().join(".keystave/what-if/probe.md");
@@ -607,7 +612,8 @@ fn stale_confirmations_and_creates_cannot_follow_an_mcp_project_switch() {
             "create_source_file",
             scoped(&snapshot(), json!({"source_id":"memo","content":text})),
         )
-        .unwrap()
+        .unwrap()["snapshot"]
+            .take()
     };
     let first = create("original A");
     send("open_or_init_project_directory", json!({"path":b})).unwrap();
@@ -668,6 +674,53 @@ fn stale_confirmations_and_creates_cannot_follow_an_mcp_project_switch() {
         assert_eq!(fs::read_to_string(dir.join("memo.md")).unwrap(), original);
         assert!(!dir.join("other.md").exists());
         assert!(!dir.join(".keystave/cases/other.md").exists());
+    }
+}
+
+#[test]
+fn document_receipts_report_the_normalized_file_and_its_own_undo_id() {
+    let tmp = TempDir::new().unwrap();
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    for (command, input, written, disk) in [
+        (
+            "create_markdown_file",
+            json!({"case_id":"中文标题"}),
+            "cases/new-case.md",
+            ".keystave/cases/new-case.md",
+        ),
+        (
+            "create_source_file",
+            json!({"source_id":"采访.md"}),
+            "sources/采访.md",
+            "采访.md",
+        ),
+        (
+            "create_source_file",
+            json!({"source_id":"memo.txt"}),
+            "sources/memo.txt",
+            "memo.txt",
+        ),
+    ] {
+        let snap = bridge
+            .dispatch_current("snapshot_state", json!({}))
+            .unwrap();
+        let response = bridge
+            .dispatch_current(command, scoped(&snap, input))
+            .unwrap();
+        let receipt = &response["result"];
+        assert_eq!(receipt["file_path"], written);
+        assert_eq!(
+            receipt["mutation_id"],
+            response["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"]
+        );
+        assert!(tmp.path().join(disk).is_file());
+        bridge
+            .dispatch_current(
+                "undo_last_mutation",
+                json!({"mutation_id":receipt["mutation_id"]}),
+            )
+            .unwrap();
+        assert!(!tmp.path().join(disk).exists());
     }
 }
 

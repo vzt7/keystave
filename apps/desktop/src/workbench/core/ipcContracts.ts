@@ -92,6 +92,7 @@ interface Results {
   snapshot: null;
   frame: null;
   theme: null;
+  created: MainWriteReceipt;
   capture: MainWriteReceipt & { case_id: string; upserted_node_ids: string[] };
   principle: MainWriteReceipt & { principle_id: string };
   branch: { project_id: string; branch_id: string; pivot_node_id: string; inserted_node_ids: string[] };
@@ -178,7 +179,7 @@ export const IPC_CONTRACT = {
     label_en: "?string",
   }, "snapshot", mode),
 
-  create_markdown_file: command("Project", { ...projectScope, case_id: "string", title: "?string" }, "snapshot", graph),
+  create_markdown_file: command("Project", { ...projectScope, case_id: "string", title: "?string" }, "created", graph),
   switch_project: command("Global", { project_id: "string" }, "snapshot", project),
   inspect_project_directory: command("Read", { path: "string" }, "inspection", []),
   open_or_init_project_directory: command("Global", { path: "string", name: "?string", mode: "?string", description: "?string" }, "snapshot", project),
@@ -225,7 +226,7 @@ export const IPC_CONTRACT = {
     ...projectScope,
     source_id: "?string", title: "?string", content: "?string", linked_case_id: "?string",
     parent_dir: "?string",
-  }, "snapshot", ["files", "mutations"]),
+  }, "created", ["files", "mutations"]),
   create_source_directory: command("Project", { rel_dir: "string" }, "snapshot", ["files"]),
   move_source_entry: command("Project", {
     "from_rel|from_rel_path": "?string", to_rel: "?string", to_dir: "?string", new_name: "?string",

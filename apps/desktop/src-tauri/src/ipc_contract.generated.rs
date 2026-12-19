@@ -105,7 +105,7 @@ ipc_contract! {
         branch_id: String,
         case_id: String,
         title: Option<String>,
-    } => snapshot [scene, files, mutations];
+    } => created [scene, files, mutations];
     Global switch_project SwitchProjectPayload {
         project_id: String,
     } => snapshot [scene, files, mutations, config, tray];
@@ -216,7 +216,7 @@ ipc_contract! {
         content: Option<String>,
         linked_case_id: Option<String>,
         parent_dir: Option<String>,
-    } => snapshot [files, mutations];
+    } => created [files, mutations];
     Project create_source_directory CreateSourceDirectoryPayload {
         rel_dir: String,
     } => snapshot [files];

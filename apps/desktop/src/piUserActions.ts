@@ -18,7 +18,7 @@ export type NavigateAction =
 
 export interface UserActionDeps {
   navigate: (action: NavigateAction, value: string) => Promise<void>;
-  runCommand: (command: string, payload: Record<string, unknown>) => Promise<void>;
+  runCommand: (command: string, payload: Record<string, unknown>) => Promise<unknown>;
   activeBranch: () => string;
 }
 
@@ -101,16 +101,21 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
         throw new Error("Creating a document writes to main. Switch to main before creating a document.");
       }
       const id = params.id.trim();
-      if (params.kind === "case") {
-        await deps.runCommand("create_markdown_file", { case_id: id, title: params.title });
-      } else {
-        await deps.runCommand("create_source_file", { source_id: id, title: params.title });
+      const isCase = params.kind === "case";
+      const receipt = (isCase
+        ? await deps.runCommand("create_markdown_file", { case_id: id, title: params.title })
+        : await deps.runCommand("create_source_file", { source_id: id, title: params.title })
+      ) as { file_path?: unknown; mutation_id?: unknown; branch_id?: unknown } | null;
+      const path = receipt?.file_path;
+      if (typeof path !== "string" || !path.startsWith(isCase ? "cases/" : "sources/") ||
+          receipt?.branch_id !== "main" || typeof receipt.mutation_id !== "string" || !receipt.mutation_id.trim()) {
+        throw new Error("Missing or invalid document creation receipt.");
       }
-      const path = `${params.kind === "case" ? "cases" : "sources"}/${id}.md`;
       return done(`Created ${path}.`, {
         kind: "write_diff",
         traceDetail: path,
         traceResult: "created",
+        mutationId: receipt.mutation_id,
         filePath: path,
         diffCode: `+ ${path} — ${params.title}`,
       });

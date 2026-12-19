@@ -12,8 +12,8 @@ pub use scene_view::{date_to_day_index, FrameTelemetry, SceneView};
 pub use theme::VisualTheme;
 pub use workbench::{
     write_project_meta_json, AppRuntimeMode, BuiltinMcpDispatchResult, ByokConfigSnapshot,
-    ByokRouterView, CmdKDumpResult, LiveGrowthTelemetry, ProjectDirectoryInspection,
-    ProjectSummary, SystemTrayStatusSnapshot, ThemeSwitchTelemetry, UndoRefreshResult,
-    VaultFileEntry, WhatIfStepExtras, WorkbenchController, WorkbenchHudSnapshot,
+    ByokRouterView, CmdKDumpResult, CreatedDocument, LiveGrowthTelemetry,
+    ProjectDirectoryInspection, ProjectSummary, SystemTrayStatusSnapshot, ThemeSwitchTelemetry,
+    UndoRefreshResult, VaultFileEntry, WhatIfStepExtras, WorkbenchController, WorkbenchHudSnapshot,
     WorkbenchRevisions,
 };

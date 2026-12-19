@@ -66,7 +66,7 @@ impl Vault {
         self.with_write_batch(|vault| vault.upsert_inner(req, source_channel, false))
     }
 
-    fn upsert_inner(
+    pub(super) fn upsert_inner(
         &mut self,
         req: &UpsertCaseRequest,
         source_channel: &str,
@@ -138,7 +138,7 @@ impl Vault {
                     .any(|n| previous_recorded.contains_key(&n.id))
             {
                 return Err(KeystaveError::InvalidInput(format!(
-                    "Write conflict: {rel_path} changed during capture. Retry the capture."
+                    "Write conflict: {rel_path} changed during ID allocation. Retry the write."
                 )));
             }
 

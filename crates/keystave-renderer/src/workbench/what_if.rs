@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use anyhow::{bail, Result};
 use keystave_core::{
-    local_today, sanitize_project_slug as sanitize_slug, BranchWhatIfRequest, UpsertNodeInput,
+    local_today, sanitize_project_slug as sanitize_slug, BranchWhatIfRequest, BranchWhatIfResponse,
+    UpsertNodeInput,
 };
 
 use super::{WorkbenchController, WorkbenchHudSnapshot};
@@ -96,6 +97,29 @@ impl WorkbenchController {
         decision_content: Option<&str>,
         initial_relation: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.create_what_if_branch_with_result(
+            branch_slug,
+            case_id,
+            pivot_node_id,
+            title,
+            hypothesis,
+            decision_content,
+            initial_relation,
+        )
+        .map(|(snap, _)| snap)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_what_if_branch_with_result(
+        &mut self,
+        branch_slug: &str,
+        case_id: Option<String>,
+        pivot_node_id: Option<String>,
+        title: &str,
+        hypothesis: &str,
+        decision_content: Option<&str>,
+        initial_relation: Option<&str>,
+    ) -> Result<(WorkbenchHudSnapshot, BranchWhatIfResponse)> {
         let raw_slug = branch_slug.trim().trim_start_matches("what-if/");
         let ascii_candidate = sanitize_slug(raw_slug, "");
         let title_candidate = sanitize_slug(title, "");
@@ -162,15 +186,26 @@ impl WorkbenchController {
             .map(|p| format!("#{p}"));
         let today = local_today();
 
-        let suffix = self
+        // Keep ordinary scenarios distinct in the preview. Core also checks
+        // the live destination at promotion, including clones and older files.
+        let mut used: HashSet<_> = self
             .current_scene
             .nodes
             .iter()
-            .filter(|n| n.branch_id == branch_id)
-            .count()
-            + 1;
-        let note_id = format!("w-hyp-{:02}", suffix);
-        let dec_id = format!("w-dec-{:02}", suffix);
+            .map(|n| n.node_id.trim_start_matches('#'))
+            .collect();
+        if let Some(id) = pivot.as_deref() {
+            used.insert(id.trim_start_matches('#'));
+        }
+        let mut suffix = 1;
+        let (note_id, dec_id) = loop {
+            let note = format!("w-hyp-{suffix:02}");
+            let decision = format!("w-dec-{suffix:02}");
+            if !used.contains(note.as_str()) && !used.contains(decision.as_str()) {
+                break (note, decision);
+            }
+            suffix += 1;
+        };
 
         let pivot_targets: Vec<String> = pivot.clone().into_iter().collect();
         let (hyp_causes, hyp_falsifies, hyp_supersedes) = match initial_relation
@@ -225,7 +260,7 @@ impl WorkbenchController {
         }
 
         let vault = self.require_vault_mut()?;
-        let _ = vault.branch_what_if(&BranchWhatIfRequest {
+        let result = vault.branch_what_if(&BranchWhatIfRequest {
             branch_id: branch_id.clone(),
             parent_branch_id: "main".to_string(),
             pivot_node_id: pivot.clone().unwrap_or_default(),
@@ -242,7 +277,7 @@ impl WorkbenchController {
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
-        self.snapshot_state()
+        Ok((self.snapshot_state()?, result))
     }
 
     /// IPC 14B: Promotes a `what-if/<slug>` sandbox branch into the mainline `.md` file and returns to `main`.
@@ -342,39 +377,13 @@ impl WorkbenchController {
             }
         }
 
-        let resolved_id = node_id
-            .map(|s| s.trim().trim_start_matches('#').to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                let existing_ids: HashSet<String> = self
-                    .current_scene
-                    .nodes
-                    .iter()
-                    .filter(|n| n.branch_id == normalized_branch || n.branch_id == "main")
-                    .map(|n| n.node_id.trim_start_matches('#').to_string())
-                    .collect();
-                let prefix = match kind.trim() {
-                    "decision" => "w-dec",
-                    "outcome" => "w-out",
-                    "fact" => "w-evt",
-                    _ => "w-hyp",
-                };
-                let mut seq = 1usize;
-                loop {
-                    let candidate = format!("{prefix}-{seq:02}");
-                    if !existing_ids.contains(&candidate) {
-                        break candidate;
-                    }
-                    seq += 1;
-                }
-            });
-
         let ts = event_time
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(local_today);
 
         let input = UpsertNodeInput {
-            id: resolved_id,
+            // Keep new steps anonymous until Core holds the branch write lock.
+            id: node_id.unwrap_or_default(),
             kind: if kind.trim().is_empty() {
                 "note".to_string()
             } else {

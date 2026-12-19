@@ -476,6 +476,48 @@ impl GraphDb {
         Ok(())
     }
 
+    /// A generated ID must be free on main, in the projection and in the file.
+    /// Only an explicitly requested step ID can edit a previous step.
+    pub(crate) fn available_step_id(
+        &self,
+        branch: &str,
+        input: &UpsertNodeInput,
+        reserved: impl Fn(&str) -> bool,
+    ) -> Result<String> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id IN ('main', ?1) AND id = ?2)",
+        )?;
+        let mut occupied = |scope: &str, id: &str| -> Result<bool> {
+            Ok(reserved(id) || stmt.query_row(params![scope, id], |row| row.get(0))?)
+        };
+        let mut id = normalize_node_id(&input.id);
+        if !id.is_empty() {
+            if !occupied(MAIN_BRANCH, &id)? {
+                return Ok(id);
+            }
+            loop {
+                id = format!("w-{id}");
+                if !occupied(branch, &id)? {
+                    return Ok(id);
+                }
+            }
+        }
+        let prefix = match input.kind.trim() {
+            "decision" => "w-dec",
+            "outcome" => "w-out",
+            "fact" => "w-evt",
+            _ => "w-hyp",
+        };
+        let mut seq = 1;
+        loop {
+            let candidate = format!("{prefix}-{seq:02}");
+            if !occupied(branch, &candidate)? {
+                return Ok(candidate);
+            }
+            seq += 1;
+        }
+    }
+
     pub fn upsert_what_if_node(
         &mut self,
         branch_id_raw: &str,
@@ -495,27 +537,7 @@ impl GraphDb {
             format!("what-if/{}", trimmed.trim_start_matches('/'))
         };
 
-        let mut clean_id = normalize_node_id(&input.id);
-        if clean_id.is_empty() {
-            let next_seq: usize = self
-                .conn
-                .query_row(
-                    "SELECT COUNT(*) FROM nodes WHERE branch_id = ?1",
-                    params![branch_id],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0)
-                + 1;
-            clean_id = format!("w-step-{next_seq:02}");
-        }
-        let collides_with_main: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
-            params![clean_id],
-            |r| r.get(0),
-        )?;
-        if collides_with_main {
-            clean_id = format!("w-{clean_id}");
-        }
+        let clean_id = self.available_step_id(&branch_id, &input, |_| false)?;
         input.id = clean_id.clone();
 
         let existing_recorded: Option<Option<String>> = self

@@ -63,7 +63,7 @@ impl Vault {
         Ok(())
     }
 
-    fn main_id_exists(&self, id: &str) -> Result<bool> {
+    pub(super) fn main_id_exists(&self, id: &str) -> Result<bool> {
         Ok(self
             .db
             .connection()

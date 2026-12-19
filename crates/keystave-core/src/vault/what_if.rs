@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -16,6 +16,21 @@ use crate::mode::NodeClass;
 
 use super::batch::read_optional;
 use super::{UpsertCaseRequest, UpsertCaseResponse, Vault};
+
+// A step is local to the branch. A duplicate or a step shadowing the pivot
+// would make the destination of incoming edges ambiguous.
+fn step_ids(nodes: &[AstNode], pivot: &str) -> Result<BTreeSet<String>> {
+    let mut ids = BTreeSet::new();
+    for node in nodes {
+        let id = normalize_node_id(&node.id);
+        if !is_valid_node_id(&id) || id == pivot || !ids.insert(id.clone()) {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Invalid or ambiguous what-if step #{id}. Choose a unique ID distinct from the pivot."
+            )));
+        }
+    }
+    Ok(ids)
+}
 
 fn attach_falsifies_edge(node: &mut AstNode, target_clean: &str) {
     if let Some(group) = node
@@ -71,6 +86,7 @@ impl Vault {
         frontmatter: &WhatIfFrontmatter,
         nodes: &[AstNode],
     ) -> Result<()> {
+        step_ids(nodes, &frontmatter.pivot)?;
         let rendered = render_what_if_markdown(frontmatter, nodes);
         let parsed = parse_what_if_markdown(&rendered)?;
         let mode_schema = self.active_mode_schema()?;
@@ -143,16 +159,19 @@ impl Vault {
         let mode_schema = self.active_mode_schema()?;
         let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
         let mut unclassified_set = BTreeSet::new();
+        let mut assigned = BTreeSet::new();
         for node in &req.nodes {
             let res = mode_schema.resolve_kind(&node.kind);
             if res.class == NodeClass::Unclassified {
                 unclassified_set.insert(res.kind);
             }
-            upserted_node_ids.push(self.upsert_what_if_node(
-                branch,
-                Some(&req.case_id),
-                node.clone(),
-            )?);
+            let id = self.upsert_what_if_node(branch, Some(&req.case_id), node.clone())?;
+            if !assigned.insert(id.clone()) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Duplicate what-if step #{id} in upsert"
+                )));
+            }
+            upserted_node_ids.push(id);
         }
         Ok(UpsertCaseResponse {
             case_id: req.case_id.clone(),
@@ -239,29 +258,16 @@ impl Vault {
             doc.case_id = resolved_case_id;
         }
 
-        let mut clean_id = normalize_node_id(&input.id);
-        if clean_id.is_empty() {
-            let mut seq = nodes.len() + 1;
-            loop {
-                let candidate = format!("w-step-{seq:02}");
-                if !nodes.iter().any(|n| normalize_node_id(&n.id) == candidate) {
-                    clean_id = candidate;
-                    break;
-                }
-                seq += 1;
-            }
-        }
-        let already_in_branch_doc = nodes.iter().any(|n| normalize_node_id(&n.id) == clean_id);
-        if !already_in_branch_doc {
-            let collides_with_main: bool = self.db.connection().query_row(
-                "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
-                rusqlite::params![clean_id],
-                |r| r.get(0),
-            )?;
-            if collides_with_main {
-                clean_id = format!("w-{clean_id}");
-            }
-        }
+        let existing_ids = step_ids(&nodes, &doc.pivot)?;
+        let requested = normalize_node_id(&input.id);
+        let clean_id = if existing_ids.contains(&requested) {
+            requested
+        } else {
+            self.db
+                .available_step_id(&normalized_branch, &input, |id| {
+                    id == doc.pivot || existing_ids.contains(id)
+                })?
+        };
         input.id = clean_id.clone();
 
         let prev_recorded = nodes
@@ -343,6 +349,42 @@ impl Vault {
         })
     }
 
+    fn promotion_nodes(
+        &self,
+        mut nodes: Vec<AstNode>,
+        pivot: &str,
+    ) -> Result<Vec<UpsertNodeInput>> {
+        let mut reserved = step_ids(&nodes, pivot)?;
+        // Reserve even unresolved references, so a new ID cannot accidentally
+        // turn an external reference into a branch-internal one.
+        for group in nodes.iter().flat_map(|node| &node.edge_groups) {
+            reserved.extend(group.target_ids.iter().map(|id| normalize_node_id(id)));
+        }
+        let mut remapped = BTreeMap::new();
+        let mut seq = 1;
+        for node in &mut nodes {
+            if self.main_id_exists(&node.id)? {
+                loop {
+                    let fresh = self.next_free_id("w-promoted", &mut seq, 2)?;
+                    if reserved.insert(fresh.clone()) {
+                        remapped.insert(node.id.clone(), fresh.clone());
+                        node.id = fresh;
+                        break;
+                    }
+                }
+            }
+        }
+        // Resolve all six relations only once the map includes forward references.
+        for group in nodes.iter_mut().flat_map(|node| &mut node.edge_groups) {
+            for target in &mut group.target_ids {
+                if let Some(fresh) = remapped.get(&normalize_node_id(target)) {
+                    target.clone_from(fresh);
+                }
+            }
+        }
+        Ok(nodes.iter().map(AstNode::to_upsert_node_input).collect())
+    }
+
     fn promote_what_if_branch_inner(
         &mut self,
         branch_id: &str,
@@ -353,18 +395,14 @@ impl Vault {
             self.normalize_what_if_branch_and_path(branch_id)?;
         let prev_wi_markdown = fs::read_to_string(&wi_abs_path)?;
         let parsed_wi = parse_what_if_markdown(&prev_wi_markdown)?;
+        // Reconcile external edits in the same writer transaction as allocation
+        // and promotion, including changes to other cases and principles.
+        self.sync_all()?;
         let piv = normalize_node_id(&parsed_wi.frontmatter.pivot);
-        if !piv.is_empty() {
-            let pivot_on_main: bool = self.db.connection().query_row(
-                "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
-                rusqlite::params![piv],
-                |r| r.get(0),
-            )?;
-            if !pivot_on_main {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Cannot promote {normalized_branch}: pivot node #{piv} no longer exists on main (baseline_changed)"
-                )));
-            }
+        if !piv.is_empty() && !self.main_id_exists(&piv)? {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Cannot promote {normalized_branch}: pivot node #{piv} no longer exists on main (baseline_changed)"
+            )));
         }
 
         let target_case_id = if case_id.trim().is_empty() {
@@ -378,17 +416,13 @@ impl Vault {
                 "{normalized_branch} has no steps to promote"
             )));
         }
-        let nodes_to_promote = parsed_wi
-            .nodes
-            .iter()
-            .map(AstNode::to_upsert_node_input)
-            .collect();
+        let nodes_to_promote = self.promotion_nodes(parsed_wi.nodes, &piv)?;
 
         // Remove this branch from replay while updating main. Both changes share
         // the same file journal and SQLite transaction, including the undo entry.
         self.replace_file(&wi_rel_path, Some(&prev_wi_markdown), None)?;
         self.db.forget_what_if_branch(&normalized_branch)?;
-        let upsert_res = self.upsert(
+        let upsert_res = self.upsert_inner(
             &UpsertCaseRequest {
                 case_id: target_case_id.clone(),
                 case_meta: None,
@@ -398,9 +432,10 @@ impl Vault {
                 principles_file: None,
                 principles: Vec::new(),
                 promote_node_ids: Vec::new(),
-                allow_replace_edges: true,
+                allow_replace_edges: false,
             },
             source_channel,
+            true,
         )?;
 
         // Use exactly the before-image that upsert checked and replaced.

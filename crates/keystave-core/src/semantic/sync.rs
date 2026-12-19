@@ -1,0 +1,124 @@
+//! Plan dirty batches, heal model dimension changes and prune after a successful sync.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{KeystaveError, Result};
+
+use super::client::EmbeddingClient;
+use super::config::SemanticConfigOverride;
+use super::documents::{project_read_only, GraphIndexSnapshot};
+use super::index::{dominant_dimensions, VectorIndex};
+
+const EMBED_BATCH_SIZE: usize = 32;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SemanticSyncStats {
+    pub total_nodes: usize,
+    pub indexed_nodes: usize,
+    pub embedded_now: usize,
+    pub deleted_stale: usize,
+    pub dims: usize,
+    pub cancelled: bool,
+}
+
+/// Incrementally (or fully, when `force_rebuild = true`) embeds dirty nodes for `project_root`
+/// into `<project_root>/.keystave/vectors.sqlite`.
+/// - Refuses to run when persisted `ext.semantic-recall` is disabled (`saved.enabled == false`).
+/// - Enforces anti-exfiltration: persisted secrets / `api_key_env` are never attached to an unsaved
+///   endpoint override.
+/// - Non-destructive `force_rebuild`: overwrites rows in place per batch via `INSERT OR REPLACE`
+///   and only prunes obsolete keys after successful non-cancelled completion, so a network error
+///   never wipes an existing index.
+pub fn sync_project_vectors(
+    project_root: &Path,
+    ks_home: &Path,
+    override_cfg: Option<&SemanticConfigOverride>,
+    force_rebuild: bool,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<SemanticSyncStats> {
+    let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
+        return Err(KeystaveError::InvalidInput(
+            "Semantic recall plugin (ext.semantic-recall) is disabled".to_string(),
+        ));
+    };
+    if project_read_only(project_root)? {
+        return Err(KeystaveError::InvalidInput(
+            "Project was written by a newer version of Keystave and is read-only".to_string(),
+        ));
+    }
+
+    let cancelled = || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed));
+    let snap = GraphIndexSnapshot::read(project_root, None)?;
+    let total_nodes = snap.desired_docs.len();
+    if cancelled() {
+        return Ok(SemanticSyncStats {
+            total_nodes,
+            cancelled: true,
+            ..Default::default()
+        });
+    }
+    let mut index = VectorIndex::open(project_root)?;
+    let model_key = client.config().model_key();
+    let existing = index.metadata()?;
+    let desired_keys: HashSet<_> = snap
+        .desired_docs
+        .iter()
+        .map(|d| (d.node_id.clone(), d.branch_id.clone()))
+        .collect();
+
+    let mut dims = if force_rebuild {
+        0
+    } else {
+        dominant_dimensions(&snap.desired_docs, &existing, &model_key).map_or(0, |(dims, _)| dims)
+    };
+    let (mut skipped, mut dirty): (Vec<_>, Vec<_>) =
+        snap.desired_docs.into_iter().partition(|doc| {
+            dims > 0
+                && existing
+                    .get(&(doc.node_id.clone(), doc.branch_id.clone()))
+                    .is_some_and(|meta| {
+                        meta.model_key == model_key
+                            && meta.text_hash == doc.text_hash
+                            && meta.dims == dims
+                    })
+        });
+
+    let mut embedded_now = 0;
+    while embedded_now < dirty.len() && !cancelled() {
+        let end = (embedded_now + EMBED_BATCH_SIZE).min(dirty.len());
+        let chunk = &dirty[embedded_now..end];
+        let texts = chunk.iter().map(|d| d.text.clone()).collect::<Vec<_>>();
+        let vectors = client.embed_for_sync(&texts)?;
+        // The worker can be cancelled while blocked on the provider.
+        if cancelled() {
+            break;
+        }
+        index.write_batch(&model_key, chunk, &vectors)?;
+        let batch_dims = vectors[0].len();
+        // A model tag can keep its name and change dimensions. Re-embed the
+        // previously valid rows if the first response exposes such a change.
+        if embedded_now == 0 && dims != batch_dims {
+            dirty.append(&mut skipped);
+        }
+        dims = batch_dims;
+        embedded_now = end;
+    }
+    let cancelled = cancelled();
+    let deleted_stale = if cancelled {
+        0
+    } else {
+        index.prune(&existing, &desired_keys)?
+    };
+    Ok(SemanticSyncStats {
+        total_nodes,
+        indexed_nodes: skipped.len() + embedded_now,
+        embedded_now,
+        deleted_stale,
+        dims,
+        cancelled,
+    })
+}

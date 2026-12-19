@@ -10,10 +10,11 @@ use std::time::Duration;
 use keystave_core::{
     dispatch_tool_call, dispatch_tool_call_with_semantic_home, inspect_semantic_status,
     is_untrusted_project_ks_home, load_semantic_config, parse_http_url_origin,
-    search_semantic_seeds, search_semantic_seeds_detailed, sync_project_vectors,
-    test_semantic_connection, vectors_db_path, BranchWhatIfRequest, CaseMetaPatch, RecallRequest,
-    SemanticConfigOverride, SemanticProviderKind, SemanticSeedProvider, UpsertCaseRequest,
-    UpsertNodeInput, Vault, MAIN_BRANCH, SEMANTIC_RECALL_PLUGIN_ID,
+    prefetch_mcp_recall_seeds, register_project_in_home, search_semantic_seeds,
+    search_semantic_seeds_detailed, sync_project_vectors, test_semantic_connection,
+    vectors_db_path, BranchWhatIfRequest, CaseMetaPatch, RecallRequest, SemanticConfigOverride,
+    SemanticProviderKind, SemanticSeedProvider, UpsertCaseRequest, UpsertNodeInput, Vault,
+    MAIN_BRANCH, SEMANTIC_RECALL_PLUGIN_ID,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -21,6 +22,7 @@ use tempfile::TempDir;
 struct MockEmbedServer {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
+    request_started: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
     embed_requests: Arc<AtomicUsize>,
     embedded_texts: Arc<AtomicUsize>,
@@ -36,6 +38,8 @@ impl MockEmbedServer {
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
+        let request_started = Arc::new(AtomicBool::new(false));
+        let request_started_bg = Arc::clone(&request_started);
         let embed_requests = Arc::new(AtomicUsize::new(0));
         let req_bg = Arc::clone(&embed_requests);
         let embedded_texts = Arc::new(AtomicUsize::new(0));
@@ -47,6 +51,7 @@ impl MockEmbedServer {
             while !stop_bg.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        request_started_bg.store(true, Ordering::Relaxed);
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         handle_mock_http_connection(
@@ -69,6 +74,7 @@ impl MockEmbedServer {
         Self {
             addr,
             stop,
+            request_started,
             handle: Some(handle),
             embed_requests,
             embedded_texts,
@@ -316,6 +322,143 @@ fn write_plugins_json(ks_home: &Path, enabled: bool, settings: Value) {
         serde_json::to_string_pretty(&payload).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn inline_and_bulk_sync_roll_back_a_failed_batch_but_inline_results_stay_usable() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    sync_project_vectors(&root, &home, None, false, None).unwrap();
+    let conn = rusqlite::Connection::open(vectors_db_path(&root)).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fail_second BEFORE INSERT ON node_vectors WHEN NEW.node_id='item-b'
+         BEGIN SELECT RAISE(ABORT, 'batch failed'); END;",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".keystave/cases/test.md"),
+        "---\ncase_id: test\ntitle: Test\n---\n- [fact] #item-a pricing\n- [fact] #item-b billing\n",
+    ).unwrap();
+    vault.sync_all().unwrap();
+    let count = || {
+        conn.query_row("SELECT count(*) FROM node_vectors", [], |row| {
+            row.get::<_, usize>(0)
+        })
+        .unwrap()
+    };
+    let err = sync_project_vectors(&root, &home, None, false, None).unwrap_err();
+    assert!(err.to_string().contains("batch failed"));
+    assert_eq!(count(), 0);
+    let req: RecallRequest = serde_json::from_value(json!({"query":"定价"})).unwrap();
+    let (seeds, _) = search_semantic_seeds(&root, &home, &req, MAIN_BRANCH, None, None).unwrap();
+    assert_eq!(seeds.len(), 2);
+    assert_eq!(count(), 0);
+    conn.execute_batch("DROP TRIGGER fail_second").unwrap();
+    assert_eq!(
+        sync_project_vectors(&root, &home, None, false, None)
+            .unwrap()
+            .embedded_now,
+        2
+    );
+}
+
+#[test]
+fn mcp_prefetch_shares_query_embeddings_but_keeps_project_results_separate() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    for id in ["alpha", "beta"] {
+        let root = tmp.path().join(id);
+        let mut vault = Vault::init_bare(&root).unwrap();
+        register_project_in_home(&home, &root).unwrap();
+        fs::write(
+            root.join(".keystave/cases/test.md"),
+            format!("---\ncase_id: test\ntitle: Test\n---\n- [fact] #{id} pricing\n"),
+        )
+        .unwrap();
+        vault.sync_all().unwrap();
+    }
+    let rpc = json!({"method":"tools/call","params":{"name":"keystave_recall",
+        "arguments":{"cross_project":true, "query":"定价"}}});
+    let (seeds, background) = prefetch_mcp_recall_seeds(&home, None, &rpc);
+    let seeds = seeds.unwrap();
+    assert!(background.is_empty());
+    for id in ["alpha", "beta"] {
+        let hits = seeds.seeds_for_root(&tmp.path().join(id)).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].node_id, id);
+    }
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), 2);
+    assert_eq!(server.embedded_texts.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn cancellation_while_waiting_for_a_batch_discards_the_response() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    Vault::init(&root).unwrap();
+    write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    // The mock flags cancellation as soon as it accepts the request, before replying.
+    let result =
+        sync_project_vectors(&root, &home, None, false, Some(&server.request_started)).unwrap();
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), 1);
+    assert!(result.cancelled);
+    assert_eq!(result.embedded_now, 0);
+    assert_eq!(
+        inspect_semantic_status(Some(&root), &home, None, false, None).indexed_nodes,
+        0
+    );
+}
+
+#[test]
+fn cancellation_prevents_pruning_even_when_no_documents_need_embedding() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init(&root).unwrap();
+    write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    let before = sync_project_vectors(&root, &home, None, false, None).unwrap();
+    assert!(before.indexed_nodes > 0);
+    fs::remove_file(root.join(".keystave/cases/getting-started.md")).unwrap();
+    vault.sync_all().unwrap();
+    let cancel = AtomicBool::new(true);
+    let result = sync_project_vectors(&root, &home, None, false, Some(&cancel)).unwrap();
+    assert!(result.cancelled);
+    assert_eq!(result.deleted_stale, 0);
+    let retry = sync_project_vectors(&root, &home, None, false, None).unwrap();
+    assert_eq!(retry.deleted_stale, before.indexed_nodes);
+}
+
+#[test]
+fn newer_mode_schema_blocks_bulk_and_inline_vector_writes() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let vault = Vault::init(&root).unwrap();
+    write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    fs::write(
+        root.join(".keystave/modes/decision_os.yml"),
+        "schema: 999\nid: decision_os\n",
+    )
+    .unwrap();
+    assert!(vault.is_read_only_newer_format());
+    let req: RecallRequest = serde_json::from_value(json!({"query":"test"})).unwrap();
+    let (seeds, needs_sync, force) =
+        search_semantic_seeds_detailed(&root, &home, &req, MAIN_BRANCH, None, None, None).unwrap();
+    assert!(seeds.is_empty() && !needs_sync && !force);
+    let err = sync_project_vectors(&root, &home, None, true, None).unwrap_err();
+    assert!(err.to_string().contains("read-only"));
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), 0);
+    assert!(!vectors_db_path(&root).exists());
 }
 
 #[test]

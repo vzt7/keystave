@@ -22,7 +22,7 @@ import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
-import { hudStore } from "../core/hudStore.ts";
+import { previewSnapshot } from "../core/ipcSnapshots.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
@@ -47,10 +47,7 @@ import {
 } from "./toolbarUi.ts";
 
 export function applyVisualTheme(themeId: string, announce = true) {
-  if (wb.SNAP) {
-    wb.SNAP.active_theme_id = themeId;
-    hudStore.getState().patchSnapshot({ active_theme_id: themeId });
-  }
+  previewSnapshot({ active_theme_id: themeId });
   wakeCanvasFrameLoop();
   saveCanvasViewportStateToStorage();
   if (typeof document !== "undefined") {

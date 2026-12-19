@@ -17,7 +17,7 @@ This document covers the desktop shell surrounding the canvas—boot & snapshot 
 4. **Controls & input**: binds panel listeners, hover tooltips, and `wireGlobalShortcuts()` last.
 5. **Runtime loop**: applies initial language, starts the canvas loop, fetches `snapshot_state`, subscribes to host `ks://revisions-changed` push events, and enables fallback polling (paused during pending saves or timeline playback). [Snapshot reconciliation](../standards/ipc-and-mcp-contracts.md#1-tauri-commands) coalesces duplicate notifications and checks the active project before merging a delta. External file additions preserve the open document when it still exists.
 
-Every incoming snapshot flows through `applySnapshotToWorkspace` (`workspaceSync.ts`): updates `wb.SNAP` and `hudStore`, restores/fits viewport on project switch, installs `canvas_theme_catalog`, reconciles legacy controls without disturbing scroll/focus on unchanged polls ([PIT-21](../lessons/pitfalls.md)), reloads the open editor under `wb.isApplyingRemoteDoc` on external disk changes, and emits plugin graph events.
+After [snapshot publication](../standards/frontend-and-canvas.md), `applySnapshotToWorkspace` (`workspaceSync.ts`) restores the project viewport, installs `canvas_theme_catalog`, reconciles controls without disturbing scroll or focus on unchanged polls ([PIT-21](../lessons/pitfalls.md)), reloads externally changed documents under `wb.isApplyingRemoteDoc` and emits plugin events with the restored view.
 
 ---
 

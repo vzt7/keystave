@@ -58,17 +58,8 @@ export function restoreOrFitProjectCanvasViewport(
   wb.cameraPitch = 0.72;
   wb.targetCameraPitch = 0.72;
   wb.viewDimTransitionState = evaluateViewDimensionTransitionMetrics("3d", "3d", 1.0);
-  const prevSnapProjId = wb.SNAP?.active_project_id;
-  if (wb.SNAP) {
-    wb.SNAP.active_project_id = projectId;
-  }
-  try {
-    resetCameraViewAndFit(true, overrideViewportW, overrideViewportH);
-  } finally {
-    if (wb.SNAP && prevSnapProjId !== undefined) {
-      wb.SNAP.active_project_id = prevSnapProjId;
-    }
-  }
+  // Save the centered view once, under the explicit destination project.
+  fitScene(true, { overrideViewportW, overrideViewportH, persist: false });
   // Snap immediately on first project visit so saved state reflects the centered fit
   wb.panX = wb.targetPanX;
   wb.panY = wb.targetPanY;
@@ -77,23 +68,25 @@ export function restoreOrFitProjectCanvasViewport(
   return saveCanvasViewportStateToStorage(projectId);
 }
 
+interface CameraFocusOptions {
+  fitZoom?: boolean;
+  fixedZoom?: number;
+  minZoom?: number;
+  maxZoom?: number;
+  padX?: number;
+  padY?: number;
+  overrideViewportW?: number;
+  overrideViewportH?: number;
+  bottomDockOpen?: boolean;
+  overrideStageWidth?: number;
+  leftSidebarOpen?: boolean;
+  persist?: boolean;
+  paceFactor?: number;
+}
+
 function applyCameraBoundsFocus(
   bounds: WorldBoundsBox,
-  options?: {
-    fitZoom?: boolean;
-    fixedZoom?: number;
-    minZoom?: number;
-    maxZoom?: number;
-    padX?: number;
-    padY?: number;
-    overrideViewportW?: number;
-    overrideViewportH?: number;
-    bottomDockOpen?: boolean;
-    overrideStageWidth?: number;
-    leftSidebarOpen?: boolean;
-    persist?: boolean;
-    paceFactor?: number;
-  },
+  options?: CameraFocusOptions,
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
   // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during programmatic framing
   wb.zoomPivotAroundCursor = false;
@@ -202,6 +195,13 @@ export function resetCameraViewAndFit(
   overrideStageWidth?: number,
   leftSidebarOpenOverride?: boolean,
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
+  return fitScene(resetOrbit, {
+    overrideViewportW, overrideViewportH, bottomDockOpen: bottomDockOpenOverride,
+    overrideStageWidth, leftSidebarOpen: leftSidebarOpenOverride,
+  });
+}
+
+function fitScene(resetOrbit: boolean, options: CameraFocusOptions) {
   if (resetOrbit && wb.activeViewMode === "3d") {
     wb.activeViewPreset = "3d_iso";
     wb.targetCameraYaw = -0.14;
@@ -212,11 +212,8 @@ export function resetCameraViewAndFit(
   }
 
   const vp = resolveSettledCanvasViewportMetrics(
-    overrideViewportW,
-    overrideViewportH,
-    bottomDockOpenOverride,
-    overrideStageWidth,
-    leftSidebarOpenOverride,
+    options.overrideViewportW, options.overrideViewportH, options.bottomDockOpen,
+    options.overrideStageWidth, options.leftSidebarOpen,
   );
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
@@ -233,11 +230,7 @@ export function resetCameraViewAndFit(
     maxZoom: 0.92,
     padX: 36,
     padY: 36,
-    overrideViewportW,
-    overrideViewportH,
-    bottomDockOpen: bottomDockOpenOverride,
-    overrideStageWidth,
-    leftSidebarOpen: leftSidebarOpenOverride,
+    ...options,
   });
 }
 

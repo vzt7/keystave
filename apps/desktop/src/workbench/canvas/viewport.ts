@@ -1,5 +1,6 @@
 // Per-project canvas viewport persistence (localStorage) and restore.
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { previewSnapshot } from "../core/ipcSnapshots.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
@@ -138,7 +139,7 @@ export function applyPersistedCanvasViewportState(
   if (typeof state.themeId === "string" && state.themeId.trim().length > 0) {
     const nextThemeId = state.themeId.trim();
     if (wb.SNAP && wb.SNAP.active_theme_id !== nextThemeId) {
-      wb.SNAP.active_theme_id = nextThemeId;
+      previewSnapshot({ active_theme_id: nextThemeId });
     }
     if (typeof document !== "undefined") {
       const graphPane = document.getElementById("ks-graph-pane");

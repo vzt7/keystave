@@ -216,6 +216,21 @@ test("legacy CSS has no unlayered rule that would override utilities inside isla
   assert.ok(resetLayered, "tokens.css keeps the universal reset inside @layer base");
 });
 
+test("only ipcSnapshots publishes workbench snapshots, revision acknowledgements and HUD snapshots", () => {
+  const snapshotWrite = /\bwb\.(?:SNAP|lastSyncedRevisions)(?:!?\.\w+)*\s*(?:\?\?|\|\||&&)?=(?!=)/;
+  const hudWrite = /\bhudStore\.(?:getState\(\)\.setSnapshot\b|setState\s*\(\s*\{[^}]*\bsnapshot\b)/;
+  const offenders: string[] = [];
+  for (const file of [...listFiles(SRC_DIR, ".ts"), ...listFiles(SRC_DIR, ".tsx")]) {
+    const rel = relToApp(file);
+    if (rel === "src/workbench/core/ipcSnapshots.ts" || /\.test\.tsx?$/.test(rel)) continue;
+    const source = readFileSync(file, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*/g, "");
+    if (snapshotWrite.test(source) || hudWrite.test(source)) offenders.push(rel);
+  }
+  assert.deepEqual(offenders, [], "route snapshot changes through workbench/core/ipcSnapshots.ts");
+});
+
 test("TypeScript module graph stays acyclic across src/ (AGENTS.md §1.4)", () => {
   const sourceFiles = [...listFiles(SRC_DIR, ".ts"), ...listFiles(SRC_DIR, ".tsx")].sort();
   const resolveRelativeImport = (fromFile: string, spec: string): string | null => {

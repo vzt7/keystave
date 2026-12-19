@@ -1,5 +1,6 @@
 // Test helper that installs a snapshot without a DOM.
 import { SIDEBAR_DEFAULT_WIDTH } from "../core/hudModels.ts";
+import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import { wb } from "../core/state.ts";
 import type { CanvasDocScopeMode, RuntimeSnapshot } from "../core/types.ts";
 
@@ -29,7 +30,7 @@ export function setHeadlessTestSnapshot(
   drawerState: "closed" | "expanded";
   bottomDockOpen: boolean;
 } {
-  wb.SNAP = snap;
+  installHeadlessSnapshot(snap);
   wb.pluginSpotlightSet = null;
   wb.hoveredTerritoryHeaderId = null;
   wb.hoveredEntityName = null;
@@ -39,11 +40,6 @@ export function setHeadlessTestSnapshot(
   wb.selectedNodeIds.clear();
   wb.pinnedDetailNodeIds.clear();
   wb.focusedNodeId = null;
-  if (snap?.revisions) {
-    wb.lastSyncedRevisions = { ...snap.revisions };
-  } else if (snap === null) {
-    wb.lastSyncedRevisions = null;
-  }
   if (options?.clearPersistedProjectId) {
     wb.persistedProjectViewportMap.delete(options.clearPersistedProjectId);
     if (wb.lastRestoredViewportProjectId === options.clearPersistedProjectId) {

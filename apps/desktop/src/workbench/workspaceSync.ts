@@ -318,7 +318,7 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   if (command === "set_scrubber_timestamp") {
     wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
   }
-  wb.pluginHost?.emitGraphChange(data);
+  wb.pluginHost?.emitGraphChange(wb.SNAP ?? data);
   hooks.syncCanvasViewState();
   scheduleInactiveViewDimensionPrewarm();
   wakeCanvasFrameLoop();

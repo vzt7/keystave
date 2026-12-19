@@ -1,4 +1,5 @@
 // Timeline dock: keyframes, zoomable multi-LOD ruler, scrubber, hover popover, more menu, and adaptive playback.
+import { previewScrubberTimestamp } from "../core/ipcSnapshots.ts";
 import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
@@ -395,10 +396,7 @@ export function triggerSmoothTemporalSliceTransition(
 }
 
 function scheduleScrubberTimestampIpc(targetDate: string | null): void {
-  wb.pendingScrubberTimestamp = targetDate;
-  if (wb.SNAP) {
-    wb.SNAP.scrubber_timestamp = targetDate;
-  }
+  previewScrubberTimestamp(targetDate);
   wakeCanvasFrameLoop();
   if (scrubberIpcInFlight) {
     queuedScrubberDate = targetDate;

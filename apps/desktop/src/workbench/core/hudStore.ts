@@ -8,8 +8,6 @@ export interface HudState {
   snapshot: RuntimeSnapshot | null;
   lang: LangCode;
   setSnapshot(snapshot: RuntimeSnapshot): void;
-  /** Mirrors a legacy in-place write to `wb.SNAP` (theme switch, plugin edits) as a replaced copy. */
-  patchSnapshot(patch: Partial<RuntimeSnapshot>): void;
   setLang(lang: LangCode): void;
 }
 
@@ -18,7 +16,5 @@ export const hudStore = createStore<HudState>()((set) => ({
   lang: "zh",
   // A copy, because legacy code writes fields of `wb.SNAP` in place (`latest_frame` on every gated poll).
   setSnapshot: (snapshot) => set({ snapshot: { ...snapshot } }),
-  patchSnapshot: (patch) =>
-    set((state) => (state.snapshot ? { snapshot: { ...state.snapshot, ...patch } } : state)),
   setLang: (lang) => set({ lang }),
 }));

@@ -2,6 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { useHudStore } from "../ui/useHudStore.ts";
 import { hudStore } from "./hudStore.ts";
+import { previewSnapshot } from "./ipcSnapshots.ts";
 import { callIpc } from "./ipc.ts";
 import { wb } from "./state.ts";
 import type { RuntimeSnapshot } from "./types.ts";
@@ -57,10 +58,12 @@ test("a snapshot poll that changes only latest_frame renders nothing", async () 
   expect(renders).toBe(3);
 });
 
-test("patchSnapshot replaces the stored snapshot instead of mutating it", () => {
-  hudStore.getState().setSnapshot(snapshotWith(["m1"], 1));
+test("previewSnapshot replaces the stored snapshot instead of mutating it", () => {
+  wb.SNAP = snapshotWith(["m1"], 1);
+  hudStore.getState().setSnapshot(wb.SNAP);
   const before = hudStore.getState().snapshot;
-  hudStore.getState().patchSnapshot({ active_theme_id: "sky" });
+  previewSnapshot({ active_theme_id: "sky" });
+  expect(wb.SNAP.active_theme_id).toBe("sky");
   const after = hudStore.getState().snapshot;
   expect(after).not.toBe(before);
   expect(after?.active_theme_id).toBe("sky");

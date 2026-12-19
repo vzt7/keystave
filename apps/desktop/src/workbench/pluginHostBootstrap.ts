@@ -28,7 +28,7 @@ import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { evaluateCurrentCanvasDocScope } from "./core/canvasScope.ts";
 import { cleanNodeIdOf, showToast } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
-import { hudStore } from "./core/hudStore.ts";
+import { previewSnapshot } from "./core/ipcSnapshots.ts";
 import { t } from "./core/i18n.ts";
 import {
   callIpc,
@@ -105,11 +105,8 @@ export function syncPluginAgentToolsToPiRuntime() {
   piAgentRuntime.setDynamicPluginTools(specs);
 }
 
-/** Plugin edits write `wb.SNAP` in place; the store gets a replaced copy (frontend-and-canvas.md D3). */
 function setActiveFileContent(content: string): void {
-  if (!wb.SNAP) return;
-  wb.SNAP.active_file_content = content;
-  hudStore.getState().patchSnapshot({ active_file_content: content });
+  previewSnapshot({ active_file_content: content });
 }
 
 function createTauriPluginPersistenceBackend(): PluginPersistenceBackend | undefined {

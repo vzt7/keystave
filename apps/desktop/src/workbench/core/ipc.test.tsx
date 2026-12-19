@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
 import { callIpc, callIpcResult, pollSnapshotIfChanged, syncSnapshotOnHostRevisions } from "./ipc.ts";
+import { installHeadlessSnapshot, previewScrubberTimestamp, previewSnapshot } from "./ipcSnapshots.ts";
 import { wb } from "./state.ts";
 import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
 
@@ -45,10 +46,99 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   invoke.mockReset();
-  wb.SNAP = null;
-  wb.lastSyncedRevisions = null;
+  installHeadlessSnapshot(null);
   wb.pendingScrubberTimestamp = undefined;
   hudStore.setState({ snapshot: null });
+});
+
+test("a local file preview publishes to the HUD without hiding a same-length host correction", async () => {
+  const original = snapshot();
+  invoke.mockResolvedValueOnce(original).mockResolvedValueOnce(snapshot());
+  await callIpc("snapshot_state");
+  vi.mocked(hooks.onSnapshotApplied).mockClear();
+  const previousHud = hudStore.getState().snapshot;
+
+  previewSnapshot({ active_file_content: "B1" });
+  expect(wb.SNAP?.active_file_content).toBe("B1");
+  expect(hudStore.getState().snapshot?.active_file_content).toBe("B1");
+  expect(hudStore.getState().snapshot?.scene).toBe(original.scene);
+  expect(original.active_file_content).toBe("A1");
+  expect(previousHud?.active_file_content).toBe("A1");
+  expect(wb.lastSyncedRevisions).toEqual(initial);
+  expect(hooks.onSnapshotApplied).not.toHaveBeenCalled();
+
+  expect((await callIpc("snapshot_state")).active_file_content).toBe("A1");
+  expect(hudStore.getState().snapshot?.active_file_content).toBe("A1");
+  expect(hooks.onSnapshotApplied).toHaveBeenCalledTimes(1);
+});
+
+test("an intervening view patch cannot turn a local file preview into confirmed host content", async () => {
+  const host = snapshot({ scene: 2 });
+  host.active_dimension = "3d";
+  invoke.mockResolvedValueOnce({
+    snapshot_omitted: true, revisions: host.revisions, active_dimension: host.active_dimension,
+  }).mockResolvedValueOnce(host);
+  previewSnapshot({ active_file_content: "B1" });
+  await callIpc("set_viewport_dimension", { dimension: "3d" });
+  expect(wb.SNAP?.active_file_content).toBe("B1");
+  expect((await callIpc("snapshot_state")).active_file_content).toBe("A1");
+  expect(hudStore.getState().snapshot?.active_file_content).toBe("A1");
+});
+
+test("a dimension reply installs echoed highlights without cancelling local theme and drag previews", async () => {
+  previewSnapshot({ active_theme_id: "oasis" });
+  previewScrubberTimestamp("2026-08-10");
+  invoke.mockResolvedValueOnce({
+    snapshot_omitted: true, revisions: { ...initial, scene: 2 },
+    active_dimension: "3d", active_theme_id: "studio",
+    scrubber_timestamp: null, highlighted_entity: "Atlas",
+  });
+  await callIpc("set_viewport_dimension", { dimension: "3d" });
+  expect(wb.SNAP?.active_dimension).toBe("3d");
+  expect(hudStore.getState().snapshot?.active_theme_id).toBe("oasis");
+  expect(wb.SNAP?.scrubber_timestamp).toBe("2026-08-10");
+  expect(wb.SNAP?.highlighted_entity).toBe("Atlas");
+});
+
+test("a theme preview cannot acknowledge an unconfirmed snapshot", async () => {
+  wb.lastSyncedRevisions = null;
+  previewSnapshot({ active_theme_id: "dark" });
+  expect(hudStore.getState().snapshot?.active_theme_id).toBe("dark");
+  expect(wb.lastSyncedRevisions).toBeNull();
+  invoke.mockResolvedValueOnce(snapshot());
+  await callIpc("snapshot_state");
+  expect(invoke).toHaveBeenCalledWith("dispatch_ipc", { command: "snapshot_state", payload: {} });
+});
+
+test("drag previews stay off the HUD until the scrubber reply", async () => {
+  const hud = hudStore.getState().snapshot;
+  previewScrubberTimestamp("2026-02-02");
+  expect(wb.pendingScrubberTimestamp).toBe("2026-02-02");
+  expect(wb.SNAP?.scrubber_timestamp).toBe("2026-02-02");
+  expect(hudStore.getState().snapshot).toBe(hud);
+  expect(hud?.scrubber_timestamp).toBeNull();
+  expect(hooks.onSnapshotApplied).not.toHaveBeenCalled();
+  expect(wb.lastSyncedRevisions).toEqual(initial);
+  invoke.mockResolvedValueOnce({
+    snapshot_omitted: true, revisions: { ...initial, scene: 2 }, scrubber_timestamp: "2026-02-02",
+  });
+  await callIpc("set_scrubber_timestamp", { timestamp: "2026-02-02" });
+  expect(hudStore.getState().snapshot?.scrubber_timestamp).toBe("2026-02-02");
+  expect(hooks.onSnapshotApplied).toHaveBeenCalledTimes(1);
+});
+
+test("headless snapshots isolate their baseline without publishing to the HUD", () => {
+  const hud = hudStore.getState().snapshot;
+  const synthetic = snapshot({ files: 2 }, "B");
+  installHeadlessSnapshot(synthetic);
+  expect(wb.SNAP).toBe(synthetic);
+  expect(wb.lastSyncedRevisions).toEqual(synthetic.revisions);
+  expect(wb.lastSyncedRevisions).not.toBe(synthetic.revisions);
+  installHeadlessSnapshot(null);
+  expect(wb.SNAP).toBeNull();
+  expect(wb.lastSyncedRevisions).toBeNull();
+  expect(hudStore.getState().snapshot).toBe(hud);
+  expect(hooks.onSnapshotApplied).not.toHaveBeenCalled();
 });
 
 test("a full viewport reply installs the externally changed graph before the next poll", async () => {

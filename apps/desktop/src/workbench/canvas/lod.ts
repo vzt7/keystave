@@ -2,6 +2,16 @@
 
 export type CanvasLodTier = "full" | "reduced" | "minimal";
 
+/**
+ * Dense graphs are intentionally represented by bounded wire and card samples.
+ * Keeping every primitive in the CPU fallback makes routing and card submission
+ * scale with the whole graph and breaks the interaction frame budget.
+ */
+export const DENSE_EDGE_ROUTE_BUDGET_2D = 128;
+export const DENSE_NODE_RENDER_BUDGET_2D = 128;
+export const DENSE_EDGE_GRAPH_THRESHOLD_2D = 12_000;
+export const DENSE_NODE_GRAPH_THRESHOLD_2D = 1_000;
+
 export interface LodDetailAlphas {
   tier: CanvasLodTier;
   /** Alpha in `[0, 1]` for reduced-tier details (header text, pill placeholder bar). `0` in minimal. */
@@ -71,6 +81,30 @@ export function resolveEdgeLodTier(zoom: number, isHighlighted = false): CanvasL
   if (zoom >= 0.68) return "full";
   if (zoom >= 0.35) return "reduced";
   return "minimal";
+}
+
+/** Returns a deterministic edge sampling stride for dense graph views. */
+export function resolveDenseEdgeRouteStride2D(edgeCount: number, zoom: number): number {
+  void zoom;
+  if (
+    edgeCount < DENSE_EDGE_GRAPH_THRESHOLD_2D ||
+    edgeCount <= DENSE_EDGE_ROUTE_BUDGET_2D
+  ) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(edgeCount / DENSE_EDGE_ROUTE_BUDGET_2D));
+}
+
+/** Returns a deterministic node sampling stride for dense graph views. */
+export function resolveDenseNodeRenderStride2D(nodeCount: number, zoom: number): number {
+  void zoom;
+  if (
+    nodeCount < DENSE_NODE_GRAPH_THRESHOLD_2D ||
+    nodeCount <= DENSE_NODE_RENDER_BUDGET_2D
+  ) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(nodeCount / DENSE_NODE_RENDER_BUDGET_2D));
 }
 
 /**

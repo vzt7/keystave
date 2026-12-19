@@ -65,6 +65,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 | PIT-59 | editor | Losing a draft during navigation or release |
 | PIT-60 | branches | Reusing the wrong step or branch |
 | PIT-61 | writes | Confirmed and persisted values differ |
+| PIT-62 | perf | Dense 3K edge routing exceeds the interaction frame budget |
 
 ## Build and HUD shell
 
@@ -359,3 +360,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-61] Confirmed and persisted values differ
 - Resolve and freeze the destination before approval. Check source selections under the writer lock and parse candidate Markdown before commit. Guarded by `piAgentPermissions.test.ts`, `document_history.rs` and `what_if_identity.rs`.
+
+### [PIT-62] Dense frame budget
+- **Rule**: Bound layout work and sample dense graph edges/cards at every zoom, retaining focused items.
+- **Guard**: `layoutPerf`, `canvasPerf`, `scenarios`.

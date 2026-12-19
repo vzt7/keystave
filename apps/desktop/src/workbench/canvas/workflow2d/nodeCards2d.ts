@@ -29,7 +29,12 @@ import { sharedCanvasAvatarPass } from "../gl/avatarPass.ts";
 import { enqueueRestNodeCardGl2D, sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
-import { type LodDetailAlphas, resolve2DCardLodTier, stepLodDetailAlphas } from "../lod.ts";
+import {
+  type LodDetailAlphas,
+  resolve2DCardLodTier,
+  resolveDenseNodeRenderStride2D,
+  stepLodDetailAlphas,
+} from "../lod.ts";
 import { orderNodeEntitiesForDisplay } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import { lerpHexColor } from "../theme/themeColor.ts";
@@ -60,6 +65,8 @@ export function drawWorkflowNodeCards2D(
     isNodeSelected,
     primaryWorkflowEntries,
     selectedCleanId,
+    spotlightSet,
+    territorySpotlightId,
     whatIfByPivotMap,
   } = scene;
   const {
@@ -75,6 +82,7 @@ export function drawWorkflowNodeCards2D(
   const headerFill =
     card.headerBand <= 0.001 ? "rgba(0, 0, 0, 0)" : cardFill(lerpHexColor(cardHex, cardRaisedHex, card.headerBand));
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
+  const denseNodeRenderStride2d = resolveDenseNodeRenderStride2D(primaryWorkflowEntries.length, wb.zoom);
   const baseCardLodAlphas = stepLodDetailAlphas(
     "card-2d::base",
     resolve2DCardLodTier(wb.zoom, CARD_W, false),
@@ -100,8 +108,16 @@ export function drawWorkflowNodeCards2D(
       expandMix: item.expandMix,
       isActivelyDragged: activelyDraggedNodeId === cleanId,
     });
+    const keepSpotlight = Boolean(
+      item.isHighlightedEntity ||
+        (item.inSpotlight && (spotlightSet !== null || territorySpotlightId !== null)),
+    );
+    if (!forceKeep && !keepSpotlight && denseNodeRenderStride2d > 1 && i % denseNodeRenderStride2d !== 0) {
+      continue;
+    }
     if (
       forceKeep ||
+      keepSpotlight ||
       isRectOverlapping(item.wx, item.wy, item.wx + CARD_W, item.wy + CARD_H, viewRect2d)
     ) {
       visibleWorkflowEntries.push(pair);

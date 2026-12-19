@@ -19,6 +19,7 @@ pnpm install --frozen-lockfile
 pnpm exec playwright install --only-shell chromium   # once, add --with-deps on Linux
 pnpm test:projects                                   # 16 templates + archive + 1K canvas
 pnpm test:projects --stress                          # also 1K and dense 3K in the browser
+KS_PERF_HARD_BUDGET=1 pnpm test:projects --stress    # enforce dense 3K interaction P95 <= 16.6ms
 pnpm test:projects:scale                             # Rust host smoke for all five large scales
 pnpm test:projects:scale --keep                      # retain the five large projects for manual use
 pnpm test:projects --keep                            # fresh data and report, both retained

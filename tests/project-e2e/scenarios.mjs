@@ -196,6 +196,12 @@ export async function inspectTemplate(app, dir, { id, mode, expected, sample, st
   if (stress) {
     assert.equal(perf.totalNodes, stress.nodes + expected.total_principles);
     assert.equal(perf.totalEdges, expected.total_edges);
+    if (process.env.KS_PERF_HARD_BUDGET === "1" && id === "proj-stress-3k-dense") {
+      assert.ok(
+        perf.total.p95 <= 16.6,
+        `dense 3K interaction P95 ${perf.total.p95.toFixed(1)}ms exceeds 16.6ms`,
+      );
+    }
     // Exercise the document beyond the first 40 entries, including search and file scope.
     const doc = "cases/stress-case-" + String(expected.total_cases).padStart(3, "0") + ".md";
     const beforeSearch = performance.now();

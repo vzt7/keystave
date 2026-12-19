@@ -135,8 +135,14 @@ import {
 } from "./edgeSplines.ts";
 import { setHeadlessTestSnapshot } from "./headlessSnapshot.ts";
 import {
+  DENSE_EDGE_ROUTE_BUDGET_2D,
+  DENSE_EDGE_GRAPH_THRESHOLD_2D,
+  DENSE_NODE_RENDER_BUDGET_2D,
+  DENSE_NODE_GRAPH_THRESHOLD_2D,
   resetLodAlphaState,
   resolve2DCardLodTier,
+  resolveDenseEdgeRouteStride2D,
+  resolveDenseNodeRenderStride2D,
   resolve3DCaptionLodTier,
   resolveEdgeLodTier,
   resolveTerritoryCaptionLodTier,
@@ -354,7 +360,8 @@ describe("Dense intra-territory layout regression budget", () => {
     const nodesPerTerritory = nodeCount / territoryCount;
     const edgesPerTerritory = edgeCount / territoryCount;
     const candidateWork = nodesPerTerritory * nodesPerTerritory * edgesPerTerritory;
-    assert.ok(candidateWork > MAX_INTRA_REFINEMENT_WORK);
+    const geometryWork = nodesPerTerritory * edgesPerTerritory + edgesPerTerritory * edgesPerTerritory;
+    assert.ok(candidateWork * geometryWork > MAX_INTRA_REFINEMENT_WORK);
     assert.equal(
       shouldRefineIntraTerritoryLayout(nodesPerTerritory, edgesPerTerritory),
       false,
@@ -363,8 +370,14 @@ describe("Dense intra-territory layout regression budget", () => {
 
     // Keep the quality path enabled for a small graph where the exact cost is
     // bounded and remains useful for crossing/occlusion cleanup.
-    assert.equal(shouldRefineIntraTerritoryLayout(24, 96), true);
+    assert.equal(shouldRefineIntraTerritoryLayout(16, 32), true);
     assert.equal(shouldRefineIntraTerritoryLayout(2, 1), false);
+    assert.equal(resolveDenseEdgeRouteStride2D(24_000, 0.2), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_2D));
+    assert.equal(resolveDenseEdgeRouteStride2D(24_000, 0.92), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_2D));
+    assert.equal(resolveDenseEdgeRouteStride2D(DENSE_EDGE_GRAPH_THRESHOLD_2D - 1, 0.2), 1);
+    assert.equal(resolveDenseNodeRenderStride2D(3_000, 0.2), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_2D));
+    assert.equal(resolveDenseNodeRenderStride2D(3_000, 0.92), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_2D));
+    assert.equal(resolveDenseNodeRenderStride2D(DENSE_NODE_GRAPH_THRESHOLD_2D - 1, 0.2), 1);
   });
 });
 

@@ -84,7 +84,11 @@ export function drawScreenBackdrop(
     // The `backdrop2d` module: a world-locked dot matrix, hairline grid or nothing (zero zoom/pan drift)
     const { pattern, spacing, size } = frame.backdrop2d;
     if (pattern === "none") return;
-    const worldStep = spacing * (wb.zoom < 0.35 ? 4 : wb.zoom < 0.7 ? 2 : 1);
+    // At dense-scene overview zoom the regular dot matrix would submit tens of
+    // thousands of tiny fillRect calls each frame. A wider grid preserves the
+    // visual cue while keeping the CPU fallback within the frame budget.
+    const denseOverview = (wb.SNAP?.scene?.nodes.length ?? 0) > 1_000 && wb.zoom < 0.35;
+    const worldStep = spacing * (denseOverview ? 8 : wb.zoom < 0.35 ? 4 : wb.zoom < 0.7 ? 2 : 1);
     const step = Math.max(4, worldStep * wb.zoom);
     const ox = ((wb.panX % step) + step) % step;
     const oy = ((wb.panY % step) + step) % step;

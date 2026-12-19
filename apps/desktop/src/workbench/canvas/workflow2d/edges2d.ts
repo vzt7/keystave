@@ -69,7 +69,7 @@ import {
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
-import { resolveEdgeLodTier } from "../lod.ts";
+import { resolveDenseEdgeRouteStride2D, resolveEdgeLodTier } from "../lod.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
@@ -102,6 +102,7 @@ let reusableOutFanOffsetByEdgeIdx = new Float32Array(0);
 let reusableInFanOffsetByEdgeIdx = new Float32Array(0);
 let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
 let lastGeometryDigest2d = 0;
+let lastDenseEdgeRouteStride2d = 1;
 const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
 const reusableRelLabelCandidates2d: EdgeRelationLabelInput[] = [];
 const reusableBundleTrunks2D: EdgeBundleTrunk[] = [];
@@ -130,6 +131,71 @@ export function routeWorkflowEdges2D(
   const { edgeSourceNodeIdx, edgeTargetNodeIdx, mappedNodes } = sceneStatic.activeModeStatic;
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
+  const denseEdgeRouteStride2d = resolveDenseEdgeRouteStride2D(edgeCount, wb.zoom);
+  const keepDenseEdge = (
+    orderIdx: number,
+    sClean: string,
+    tClean: string,
+    edgeKey?: string,
+    bundleIdx = -1,
+  ) => {
+    if (denseEdgeRouteStride2d === 1) return true;
+    if (orderIdx % denseEdgeRouteStride2d === 0) return true;
+    if (
+      wb.selectedNodeIds.has(sClean) ||
+      wb.selectedNodeIds.has(tClean) ||
+      selectedCleanId === sClean ||
+      selectedCleanId === tClean ||
+      wb.hoveredNodeId === sClean ||
+      wb.hoveredNodeId === tClean ||
+      spotlightSet?.has(sClean) ||
+      spotlightSet?.has(tClean)
+    ) {
+      return true;
+    }
+    if (edgeKey && (wb.edgeHighlightMixMap.get(edgeKey) ?? 0) > 0.3) return true;
+    if (wb.hoveredEdgeBundleKey !== null && bundleIdx >= 0) {
+      const bundle = sceneStatic.edgeBundles[bundleIdx];
+      if (bundle && edgeBundleKey(bundle) === wb.hoveredEdgeBundleKey) return true;
+    }
+    return false;
+  };
+  // Keep the hot candidate loop bounded as well as the final draw list. The
+  // sampled order is stable, while selected/hovered/highlighted edges are added
+  // only when an interaction actually asks for them.
+  let denseRouteOrderIndices: number[] | null = null;
+  if (denseEdgeRouteStride2d > 1) {
+    denseRouteOrderIndices = [];
+    for (let orderIdx = 0; orderIdx < edgeCount; orderIdx += denseEdgeRouteStride2d) {
+      denseRouteOrderIndices.push(orderIdx);
+    }
+    const hasForcedEdges =
+      wb.selectedNodeIds.size > 0 ||
+      selectedCleanId !== null ||
+      wb.hoveredNodeId !== null ||
+      wb.hoveredEdgeBundleKey !== null ||
+      Boolean(spotlightSet && spotlightSet.size > 0);
+    if (hasForcedEdges) {
+      const seen = new Set(denseRouteOrderIndices);
+      for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+        const staticEdge = staticEdges[orderIdx];
+        if (
+          staticEdge &&
+          !seen.has(orderIdx) &&
+          keepDenseEdge(
+            orderIdx,
+            staticEdge.sClean,
+            staticEdge.tClean,
+            staticEdge.edgeKey2d,
+            staticEdge.bundleIdx,
+          )
+        ) {
+          denseRouteOrderIndices.push(orderIdx);
+          seen.add(orderIdx);
+        }
+      }
+    }
+  }
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   const viewCenterWx = (viewRect2d.minX + viewRect2d.maxX) * 0.5;
   const viewCenterWy = (viewRect2d.minY + viewRect2d.maxY) * 0.5;
@@ -158,10 +224,14 @@ export function routeWorkflowEdges2D(
   const cardObstacleByMappedIdx = reusableCardObstacleByMappedIdx;
   const resolvedPortPairByEdgeIdx = reusableResolvedPortPairByEdgeIdx;
 
-  const geometryChanged2d = lastSceneStatic2d !== sceneStatic || lastGeometryDigest2d !== geometryDigest2d;
+  const geometryChanged2d =
+    lastSceneStatic2d !== sceneStatic ||
+    lastGeometryDigest2d !== geometryDigest2d ||
+    lastDenseEdgeRouteStride2d !== denseEdgeRouteStride2d;
   if (geometryChanged2d) {
     lastSceneStatic2d = sceneStatic;
     lastGeometryDigest2d = geometryDigest2d;
+    lastDenseEdgeRouteStride2d = denseEdgeRouteStride2d;
 
     sceneCardObstacles2D.length = 0;
     cardObstacleByCleanId.clear();
@@ -192,6 +262,9 @@ export function routeWorkflowEdges2D(
 
     // Precompute edge port pairs (side ports forward, top / bottom backward) and per-port fan-out offsets
     resolvedPortPairByEdgeIdx.length = edgeCount;
+    if (denseRouteOrderIndices) {
+      resolvedPortPairByEdgeIdx.fill(undefined, 0, edgeCount);
+    }
     if (reusableOutFanOffsetByEdgeIdx.length < edgeCount) {
       reusableOutFanOffsetByEdgeIdx = new Float32Array(edgeCount);
       reusableInFanOffsetByEdgeIdx = new Float32Array(edgeCount);
@@ -204,9 +277,25 @@ export function routeWorkflowEdges2D(
     const incomingEdgesByNodePort = reusableIncomingEdgesByNodePort;
     incomingEdgesByNodePort.clear();
 
-    for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+    const routeOrderCount = denseRouteOrderIndices?.length ?? edgeCount;
+    for (let routeOrderIdx = 0; routeOrderIdx < routeOrderCount; routeOrderIdx++) {
+      const orderIdx = denseRouteOrderIndices?.[routeOrderIdx] ?? routeOrderIdx;
       const sIdx = edgeSourceNodeIdx[orderIdx];
       const tIdx = edgeTargetNodeIdx[orderIdx];
+      const staticEdge = staticEdges[orderIdx];
+      if (
+        !staticEdge ||
+        !keepDenseEdge(
+          orderIdx,
+          staticEdge.sClean,
+          staticEdge.tClean,
+          staticEdge.edgeKey2d,
+          staticEdge.bundleIdx,
+        )
+      ) {
+        resolvedPortPairByEdgeIdx[orderIdx] = undefined;
+        continue;
+      }
       if (sIdx < 0 || tIdx < 0) {
         resolvedPortPairByEdgeIdx[orderIdx] = undefined;
         continue;
@@ -361,7 +450,9 @@ export function routeWorkflowEdges2D(
   };
   const candidates2d: PreparedEdge2D[] = [];
 
-  for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+  const routeOrderCount = denseRouteOrderIndices?.length ?? edgeCount;
+  for (let routeOrderIdx = 0; routeOrderIdx < routeOrderCount; routeOrderIdx++) {
+    const orderIdx = denseRouteOrderIndices?.[routeOrderIdx] ?? routeOrderIdx;
     const sIdx = edgeSourceNodeIdx[orderIdx];
     const tIdx = edgeTargetNodeIdx[orderIdx];
     if (sIdx < 0 || tIdx < 0) continue;
@@ -370,6 +461,18 @@ export function routeWorkflowEdges2D(
     if (!s || !tNode) continue;
 
     const edgeMeta = staticEdges[orderIdx];
+    if (
+      !edgeMeta ||
+      !keepDenseEdge(
+        orderIdx,
+        edgeMeta.sClean,
+        edgeMeta.tClean,
+        edgeMeta.edgeKey2d,
+        edgeMeta.bundleIdx,
+      )
+    ) {
+      continue;
+    }
     const {
       edge: e,
       sClean,

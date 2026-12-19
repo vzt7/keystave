@@ -2,6 +2,103 @@
 import type { LayoutAlgorithmId, NodeSpatialLayout } from "../core/types.ts";
 import { segmentIntersectsCardBox2D, segmentsProperlyIntersect2D } from "./layoutGeometry.ts";
 
+/**
+ * Local transpose refinement is quadratic in candidate slots and each candidate
+ * re-evaluates every edge. Keep it for small territories where it improves the
+ * visual order, and use the deterministic base layout for dense territories.
+ */
+export const MAX_INTRA_REFINEMENT_NODES = 96;
+export const MAX_INTRA_REFINEMENT_EDGES = 384;
+/** Upper bound for the full local-refinement pass, including candidate swaps and geometry scoring. */
+export const MAX_INTRA_REFINEMENT_WORK = 1_500_000;
+/** Conservative single-evaluation work estimate used by regression guards. */
+export const MAX_INTRA_EVALUATION_WORK = 250_000;
+const INTRA_GEOMETRY_GRID_CELL = 256;
+
+type LayoutSegment = {
+  s: string;
+  t: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+};
+
+type CardBox = { id: string; x: number; y: number; w: number; h: number };
+
+type SpatialGrid = Map<string, number[]>;
+
+function spatialCellKey(x: number, y: number): string {
+  return `${x},${y}`;
+}
+
+function spatialCellRange(min: number, max: number): [number, number] {
+  return [
+    Math.floor(min / INTRA_GEOMETRY_GRID_CELL),
+    Math.floor(max / INTRA_GEOMETRY_GRID_CELL),
+  ];
+}
+
+function addToSpatialGrid(
+  grid: SpatialGrid,
+  index: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+): void {
+  const [x0, x1] = spatialCellRange(minX, maxX);
+  const [y0, y1] = spatialCellRange(minY, maxY);
+  for (let x = x0; x <= x1; x += 1) {
+    for (let y = y0; y <= y1; y += 1) {
+      const key = spatialCellKey(x, y);
+      const bucket = grid.get(key);
+      if (bucket) bucket.push(index);
+      else grid.set(key, [index]);
+    }
+  }
+}
+
+function querySpatialGrid(
+  grid: SpatialGrid,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+): Set<number> {
+  const [x0, x1] = spatialCellRange(minX, maxX);
+  const [y0, y1] = spatialCellRange(minY, maxY);
+  const result = new Set<number>();
+  for (let x = x0; x <= x1; x += 1) {
+    for (let y = y0; y <= y1; y += 1) {
+      const bucket = grid.get(spatialCellKey(x, y));
+      if (!bucket) continue;
+      for (const index of bucket) result.add(index);
+    }
+  }
+  return result;
+}
+
+export function shouldRefineIntraTerritoryLayout(nodeCount: number, edgeCount: number): boolean {
+  if (nodeCount < 3 || edgeCount === 0) return false;
+  const candidateWork = nodeCount * nodeCount;
+  const geometryWork = nodeCount * edgeCount + edgeCount * edgeCount;
+  return (
+    nodeCount <= MAX_INTRA_REFINEMENT_NODES &&
+    edgeCount <= MAX_INTRA_REFINEMENT_EDGES &&
+    candidateWork * geometryWork <= MAX_INTRA_REFINEMENT_WORK
+  );
+}
+
+export function shouldEvaluateIntraTerritoryGeometry(nodeCount: number, edgeCount: number): boolean {
+  return nodeCount > 0 && edgeCount > 0 &&
+    nodeCount * edgeCount + edgeCount * edgeCount <= MAX_INTRA_EVALUATION_WORK;
+}
+
 export function resolveSemanticCausalTier(n: NodeSpatialLayout): number {
   const cls = n.class;
   if (cls === "evidence") return 0;
@@ -31,23 +128,19 @@ export function evaluateIntraTerritoryLayoutCost(
   const boxOffsetX = is3d ? -cardW * 0.5 - padX : -padX;
   const boxOffsetY = is3d ? -cardH * 0.5 - padY : -padY;
 
-  const segments: Array<{
-    s: string;
-    t: string;
-    x1: number;
-    y1: number;
-    x2: number;
-    y2: number;
-    minX: number;
-    maxX: number;
-    minY: number;
-    maxY: number;
-  }> = [];
+  const segments: LayoutSegment[] = [];
 
   let occlusions = 0;
   let spanCost = 0;
   const backwardWeight = algo === "dag_layered" || algo === "chronological" ? 420 : 280;
   const sameColWeight = algo === "dag_layered" ? 110 : 45;
+  const cardBoxes: CardBox[] = [];
+  const cardGrid: SpatialGrid = new Map();
+  for (const [id, point] of coordByCleanId.entries()) {
+    const box = { id, x: point.dx + boxOffsetX, y: point.dy + boxOffsetY, w: rw, h: rh };
+    const index = cardBoxes.push(box) - 1;
+    addToSpatialGrid(cardGrid, index, box.x, box.x + box.w, box.y, box.y + box.h);
+  }
 
   for (const e of intraEdges) {
     const pS = coordByCleanId.get(e.s);
@@ -81,22 +174,25 @@ export function evaluateIntraTerritoryLayoutCost(
       pS.dx > pT.dx + 12 ? backwardWeight : pS.dx >= pT.dx - 12 ? sameColWeight : 0;
     spanCost += dy * 0.9 + dx * 0.22 + backwardPenalty;
 
-    for (const [otherId, pO] of coordByCleanId.entries()) {
-      if (otherId === e.s || otherId === e.t) continue;
-      const rx = pO.dx + boxOffsetX;
-      if (rx > maxX || rx + rw < minX) continue;
-      const ry = pO.dy + boxOffsetY;
-      if (ry > maxY || ry + rh < minY) continue;
-      if (segmentIntersectsCardBox2D(x1, y1, x2, y2, rx, ry, rw, rh)) {
+    for (const index of querySpatialGrid(cardGrid, minX, maxX, minY, maxY)) {
+      const box = cardBoxes[index];
+      if (box.id === e.s || box.id === e.t) continue;
+      if (segmentIntersectsCardBox2D(x1, y1, x2, y2, box.x, box.y, box.w, box.h)) {
         occlusions++;
       }
     }
   }
 
   let crossings = 0;
+  const segmentGrid: SpatialGrid = new Map();
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    addToSpatialGrid(segmentGrid, i, segment.minX, segment.maxX, segment.minY, segment.maxY);
+  }
   for (let i = 0; i < segments.length; i++) {
     const a = segments[i];
-    for (let j = i + 1; j < segments.length; j++) {
+    for (const j of querySpatialGrid(segmentGrid, a.minX, a.maxX, a.minY, a.maxY)) {
+      if (j <= i) continue;
       const b = segments[j];
       if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY) continue;
       if (a.s === b.s || a.s === b.t || a.t === b.s || a.t === b.t) continue;

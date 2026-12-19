@@ -13,6 +13,7 @@ import {
   enforceMinNodeSeparation,
   evaluateIntraTerritoryLayoutCost,
   resolveSemanticCausalTier,
+  shouldRefineIntraTerritoryLayout,
 } from "./layoutCost.ts";
 import {
   CARD_HEIGHT_2D,
@@ -1269,7 +1270,9 @@ export function computeTerritoryNodeOffsets(
   const isVolumetricAlgo = isVolumetric3DLayoutAlgo(algo);
 
   // 4. Local Transpose & Slot-Swap Crossing/Occlusion Minimization Pass (for planar DAG columns, Time columns, Radial arcs, and Matrix rows)
-  if (!isVolumetricAlgo && intraEdges.length > 0 && placedCoords.length >= 3) {
+  const allowLocalRefinement =
+    !isVolumetricAlgo && shouldRefineIntraTerritoryLayout(placedCoords.length, intraEdges.length);
+  if (allowLocalRefinement) {
     const coordByCleanId = new Map<string, { dx: number; dy: number }>();
     for (const c of placedCoords) {
       coordByCleanId.set(c.cleanId, { dx: c.dx, dy: c.dy });

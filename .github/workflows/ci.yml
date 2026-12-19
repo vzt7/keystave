@@ -129,3 +129,18 @@ jobs:
         run: |
           cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
           pnpm --filter @keystave/desktop run test:agentic
+
+      - name: Import all project templates in Chromium
+        if: matrix.label == 'linux-x64'
+        timeout-minutes: 12
+        run: |
+          pnpm exec playwright install --with-deps --only-shell chromium
+          node tests/project-e2e/run.mjs
+
+      - name: Save project screenshots and report
+        if: always() && matrix.label == 'linux-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-import-report
+          path: target/project-e2e/
+          retention-days: 7

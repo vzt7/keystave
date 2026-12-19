@@ -1,0 +1,90 @@
+// Production bundle, real Rust workbench and a private browser context. Intercept
+// the asset origin in Playwright so there is no local web / WebSocket server.
+import assert from "node:assert/strict";
+import path from "node:path";
+import { DESKTOP_DIR, HeadlessWorkbenchHost } from "../agentic-e2e/harness.ts";
+
+const origin = "https://keystave.test";
+const assets = new Set(["/index.html", "/workbench-bundle.js", "/workbench-bundle.css",
+  "/canvas-compute-worker.js", "/icon.png", "/favicon.ico", "/apple-touch-icon.png"]);
+
+export async function boot(browser, root, output) {
+  const host = await HeadlessWorkbenchHost.start(null, root);
+  try {
+    return await bindWorkbench(browser, host, output);
+  } catch (error) {
+    await host.close();
+    throw error;
+  }
+}
+
+async function bindWorkbench(browser, host, output) {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai",
+    deviceScaleFactor: 1, serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(20_000);
+  const errors = [];
+  const calls = [];
+  let picker;
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.fulfill({ status: 204 }); // offline fonts
+    if (!assets.has(url.pathname)) {
+      errors.push("Missing local asset " + url.pathname);
+      return route.fulfill({ status: 404 });
+    }
+    return route.fulfill({ path: path.join(DESKTOP_DIR, "dist", url.pathname.slice(1)) });
+  });
+  await page.exposeFunction("invokeDesktop", async (cmd, args = {}) => {
+    try {
+      switch (cmd) {
+        case "dispatch_ipc": {
+          const { command, payload, knownRevisions } = args;
+          const raw = await host.dispatch(command, payload, knownRevisions);
+          if (raw?.error) throw new Error(raw.error);
+          calls.push(command);
+          if (command === "project_mode_schema") return { snapshot_omitted: true, result: raw };
+          return raw;
+        }
+        case "snapshot_revisions": return host.dispatch(cmd, {});
+        case "pick_project_directory": {
+          assert.ok(picker, "unexpected folder picker");
+          const selection = picker;
+          picker = null;
+          return selection;
+        }
+        case "set_app_zoom": return args.factor;
+        case "list_open_targets":
+        case "agent_session_list":
+        case "agent_session_load": return [];
+        case "probe_agent_environment":
+        case "app_update_check":
+        case "plugin_state_load": return null;
+        default: throw new Error("Unhandled native command " + cmd);
+      }
+    } catch (error) {
+      errors.push((args.command || cmd) + ": " + error.message);
+      throw error;
+    }
+  });
+  await page.addInitScript(() => {
+    window.__TAURI__ = { core: { invoke: (...args) => window.invokeDesktop(...args) } };
+  });
+  return {
+    host, page, errors, calls,
+    pick: (dir) => { picker = dir; },
+    async capture(name) {
+      await page.mouse.move(8, 8);
+      // Wait for drawer resize, tab fade and menu dismissal, ignoring infinite glows.
+      await page.waitForFunction(() => document.getAnimations().every(animation =>
+        animation.playState !== "running" || animation.effect?.getComputedTiming().iterations === Infinity));
+      await page.screenshot({ path: path.join(output, name + ".png"), animations: "disabled" });
+    },
+    load: () => page.goto(origin + "/index.html"),
+    async close() {
+      await page.close().finally(() => host.close());
+    },
+  };
+}

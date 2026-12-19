@@ -8,6 +8,32 @@ python3 scripts/seed-mock-data.py --verify-manifest
 python3 scripts/seed-mock-data.py --no-register --vault ./demo-projects --only ds-adr-incident,ds-venture-bitemporal
 ```
 
+Use a **parent folder outside any project**. A project scans its entire source tree. The standalone seeder can register projects in the current home, including replacing paths with matching IDs. Use `--no-register` for fixtures. Reserve `--force` and `--as-primary` for disposable paths since they can replace existing files.
+
+## Replaying the desktop import
+
+Run these commands from the repository root with Rust, Python 3, Node.js 24+ and pnpm installed.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm exec playwright install --only-shell chromium   # once, add --with-deps on Linux
+pnpm test:projects                                   # fresh temporary data, saved report
+pnpm test:projects --keep                            # fresh data and report, both retained
+pnpm projects:open                                   # latest successful retained batch, Atlas
+pnpm projects:open proj-supply-chain                 # or choose another folder from the table
+pnpm projects:open bookshop                          # notes imported without a graph
+```
+
+The [runner](../project-e2e/run.mjs) creates new directories and sets a private `KEYSTAVE_HOME` with an empty registry. [Playwright](../project-e2e/workbench.mjs) serves the built desktop assets in memory and forwards the UI's IPC payloads and known revisions over pipes to the [Rust bridge](../../apps/desktop/src-tauri/examples/agent_ipc_stdio.rs). The OS directory picker returns the selected fixture path. Model setup, app updates, external applications, plugin persistence and chat history use offline stand-ins. No API keys or listening ports are needed.
+
+The [scenarios](../project-e2e/scenarios.mjs) start at first launch and import [three bookshop notes](../project-e2e/notes) in a nested tree. They choose Knowledge Inquiry, check that no starter case appears, edit a note through CodeMirror, and check the bytes including frontmatter. For every manifest entry they mount the existing folder via the project dialog, check the mode and statistics, compare explorer and scope counts, verify rendered nodes, edges and foreground pixels, and follow the sample citation from the chronicle to the highlighted excerpt and back. Project fixtures also exercise entity filtering. A new browser context and Rust process verify registry persistence, search, switching and the saved edit.
+
+Each run prints an offline HTML gallery and JSON results path. Failures record the scenario, recent commands and a screenshot when the page is available. Ordinary runs leave reports under `target/project-e2e/` and remove their temporary projects. Linux CI archives the report for seven days. Chromium uses the 2D fallback at 1440 × 900 for deterministic checks. Use the desktop for WebGL2, native picker, tray and platform-specific T2 smoke.
+
+With `--keep`, each batch under `demo-projects/ks-projects-*/` contains sibling `projects/`, `ks-home/` and `report/` directories. The [desktop launcher](../project-e2e/open.mjs) pins this home and uses the normal project switcher. Project edits persist. [WebView preferences](../../docs/arch/system-and-host.md#2-host-layout--run-modes) reset when the window is destroyed. Reruns leave prior batches in place. Each report includes the specific `--run` argument for reopening its own batch.
+
+To repeat the initial import manually, make a fresh copy of the bookshop notes outside an existing project, then choose that copy in the new project dialog. Keep the repository originals pristine.
+
 ## Scenario Matrix
 
 [The manifest](manifest.json) defines the expected counts and unclassified tags. Each `sample.node_id` must have a first citation whose range contains `sample.excerpt`. [Corpus checks](../../crates/keystave-core/tests/datasets_corpus.rs) cover these excerpts, all source ranges, graph endpoints and dated transitions. The four multi-case showcases each have all eight semantic classes, live cross-case dependencies and one unextracted follow-up note for manual practice.

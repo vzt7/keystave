@@ -1221,6 +1221,8 @@ fn mount_main_window<R: Runtime>(app: &AppHandle<R>, action: WakeAction) -> taur
         64,
     );
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App(page.into()))
+        // A fixture home isolates files but the default WebView would still share localStorage.
+        .incognito(std::env::var("KEYSTAVE_FIXTURE_WEBVIEW").as_deref() == Ok("1"))
         .title(WINDOW_TITLE)
         .inner_size(1440.0, 900.0)
         .min_inner_size(960.0, 600.0)

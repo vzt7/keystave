@@ -19,6 +19,11 @@
     "typecheck": "pnpm --filter @keystave/desktop typecheck",
     "test": "pnpm --filter @keystave/desktop test",
     "test:agentic": "pnpm --filter @keystave/desktop run test:agentic",
+    "test:projects": "pnpm build && cargo build -p keystave-desktop-tauri --example agent_ipc_stdio && node tests/project-e2e/run.mjs",
+    "projects:open": "pnpm build && node tests/project-e2e/open.mjs",
     "eval:agent": "node ./tests/agentic-e2e/t3Runner.ts"
+  },
+  "devDependencies": {
+    "playwright": "1.59.1"
   }
 }

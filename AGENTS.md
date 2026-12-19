@@ -132,8 +132,12 @@ When asked to run **T3**, the active coding agent runs it directly without askin
 Fixture projects are never compiled into the app or seeded on startup (what `Vault::init` writes: [storage-and-bitemporal.md §1](docs/arch/storage-and-bitemporal.md)). To try the workbench on realistic data:
 
 ```bash
+pnpm exec playwright install --only-shell chromium  # once
+pnpm test:projects --keep                           # imports, screenshots and isolated copies
+pnpm projects:open                                  # launch Atlas and switch between projects
+
+# Optional standalone stress vault, separate from the imported projects
 cargo run -p ks -- init ./demo-vault                # once, if the vault is still empty
-python3 scripts/seed-mock-data.py --vault ./demo-vault
 python3 scripts/gen-stress-project.py --vault ./demo-vault --preset stress-3k
 ```
 

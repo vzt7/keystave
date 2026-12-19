@@ -111,6 +111,8 @@ pnpm tauri:build            # Build native installer bundles
 cargo build --release -p ks # Build standalone keystave CLI
 ```
 
+To try the [project templates and import walkthrough](tests/datasets/README.md#replaying-the-desktop-import), install the Chromium headless shell, run `pnpm test:projects --keep`, then `pnpm projects:open`. Each run keeps a separate local project registry and screenshot gallery.
+
 </details>
 
 ---

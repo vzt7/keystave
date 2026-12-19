@@ -25,6 +25,7 @@ apps/desktop/dist/
 
 # Local debug vaults
 /demo-vault/
+/demo-projects/
 /my-vault/
 
 # Local working plans & scratch drafts (never committed)

@@ -208,6 +208,70 @@
         "total_edges": 30,
         "unclassified_kinds": []
       }
+    },
+    {
+      "id": "proj-courtyard",
+      "sample": { "node_id": "cy-302", "excerpt": "雨后四十分钟仍有两处积水" },
+      "mode": "universal_core",
+      "scenario": "三户共用院落，跨年度跟踪测绘、样板验收、分期交付、返修和居民复议。",
+      "expected": {
+        "total_cases": 4,
+        "source_files": 5,
+        "total_principles": 2,
+        "active_nodes": 19,
+        "falsified_nodes": 3,
+        "stale_nodes": 1,
+        "total_edges": 24,
+        "unclassified_kinds": []
+      }
+    },
+    {
+      "id": "proj-night-shift",
+      "sample": { "node_id": "ns-104", "excerpt": "十次中断有八次来自临时交班" },
+      "mode": "decision_os",
+      "scenario": "连续六个月记录排班、学习中断、作品集试投和家庭协商，核对计划与实际执行的差距。",
+      "expected": {
+        "total_cases": 3,
+        "source_files": 4,
+        "total_principles": 2,
+        "active_nodes": 17,
+        "falsified_nodes": 2,
+        "stale_nodes": 1,
+        "total_edges": 21,
+        "unclassified_kinds": []
+      }
+    },
+    {
+      "id": "proj-study-circle",
+      "sample": { "node_id": "sc-202", "excerpt": "即时答对 17 人，一周后只剩 9 人" },
+      "mode": "knowledge_inquiry",
+      "scenario": "中英文读书卡、两班课堂记录与匿名问卷互证，区分自我感觉、延迟回忆和迁移。",
+      "expected": {
+        "total_cases": 3,
+        "source_files": 4,
+        "total_principles": 2,
+        "active_nodes": 14,
+        "falsified_nodes": 1,
+        "stale_nodes": 1,
+        "total_edges": 18,
+        "unclassified_kinds": []
+      }
+    },
+    {
+      "id": "proj-ferry-archive",
+      "sample": { "node_id": "wf-204", "excerpt": "西渡口临时移至粮仓东侧" },
+      "mode": "research_inquiry",
+      "scenario": "用船票、航拍底片和访谈区分停航、迁址与拆除，保留相互冲突的口述和迟到的证据。",
+      "expected": {
+        "total_cases": 3,
+        "source_files": 4,
+        "total_principles": 2,
+        "active_nodes": 14,
+        "falsified_nodes": 1,
+        "stale_nodes": 1,
+        "total_edges": 18,
+        "unclassified_kinds": []
+      }
     }
   ]
 }

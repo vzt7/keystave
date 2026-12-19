@@ -99,6 +99,11 @@ mod config_write_tests {
         fs::write(existing.path().join(".gitignore"), "ignored_dir/\n").expect("write gitignore");
         fs::create_dir_all(existing.path().join("ignored_dir")).expect("mkdir ignored");
         fs::write(existing.path().join("ignored_dir/skip.md"), "# Skip\n").expect("write ignored");
+        for dir in ["node_modules/pkg", "target", "docs/dist", "docs/.obsidian"] {
+            let generated = existing.path().join(dir);
+            fs::create_dir_all(&generated).expect("mkdir excluded");
+            fs::write(generated.join("README.md"), "# Generated\n").unwrap();
+        }
 
         let v_existing = Vault::init(existing.path()).expect("init existing");
         assert!(!existing
@@ -110,6 +115,13 @@ mod config_write_tests {
         let scan = scan_source_tree(existing.path()).expect("scan");
         assert_eq!(scan.files, vec!["sources/docs/arch/rfc.md"]);
         assert_eq!(scan.dirs, vec!["docs", "docs/arch", "empty-drafts"]);
+        assert_eq!(
+            v_existing
+                .source_inventory_summary(10)
+                .unwrap()
+                .total_sources,
+            1
+        );
     }
 
     #[test]

@@ -227,7 +227,7 @@ fn all_datasets_match_manifest_and_rebuild_deterministically() {
     assert_eq!(manifest.schema_version, 1);
     let ids: BTreeSet<_> = manifest.datasets.iter().map(|d| d.id.as_str()).collect();
     assert_eq!(ids.len(), manifest.datasets.len(), "duplicate dataset ID");
-    assert!(ids.len() >= 12, "expected at least 12 distinct datasets");
+    assert!(ids.len() >= 16, "expected at least 16 distinct datasets");
 
     for entry in &manifest.datasets {
         let (tmp, mut vault) = open_seeded_dataset(&entry.id);
@@ -323,6 +323,10 @@ fn showcase_projects_keep_all_classes_and_working_cross_case_dependencies_after_
         ("proj-mobile-platform", "d-402", "d-401"),
         ("proj-orion-lore", "po-801", "fo-701"),
         ("proj-supply-chain", "o-512", "d-401"),
+        ("proj-night-shift", "ns-206", "ns-107"),
+        ("proj-ferry-archive", "wf-304", "wf-205"),
+        ("proj-study-circle", "sc-303", "sc-205"),
+        ("proj-courtyard", "cy-404", "cy-305"),
     ] {
         let (tmp, vault) = open_seeded_dataset(id);
         drop(vault);

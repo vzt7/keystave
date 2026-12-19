@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Generate deterministic large-scale stress projects as standalone Keystave directories.
 
-The generated projects (`proj-stress-1k`, `proj-stress-3k`, `proj-stress-10k`, or custom sizes)
+The generated projects (standard, dense or custom sizes)
 are written into `<vault>/<project_id>/` using the colocated `.keystave/` layout and the canonical
 Markdown AST of `keystave-core`. Nothing generated here is committed to git.
 
 Usage:
-    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-1k --force
-    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-3k --force
-    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-10k --force
-    python3 scripts/gen-stress-project.py --vault ./demo-projects --nodes 200 --edges 400 --cases 6 --seed 42 --force
+    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-3k-dense --no-register
+    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-30k --no-register --unfolded
     python3 scripts/gen-stress-project.py --self-check
 """
 
@@ -21,6 +19,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +52,20 @@ PRESETS: dict[str, dict[str, int | str]] = {
         "nodes": 10000,
         "edges": 20000,
         "cases": 120,
+    },
+    "stress-3k-dense": {
+        "project_id": "proj-stress-3k-dense",
+        "name": "密集依赖 3K（3,000 节点 / 24,000 边 / 40 案卷）",
+        "nodes": 3000,
+        "edges": 24000,
+        "cases": 40,
+    },
+    "stress-30k": {
+        "project_id": "proj-stress-30k",
+        "name": "跨厂协作 30K（30,000 节点 / 60,000 边 / 360 案卷）",
+        "nodes": 30000,
+        "edges": 60000,
+        "cases": 360,
     },
 }
 
@@ -162,6 +175,7 @@ def generate_graph(
     num_edges: int,
     num_cases: int,
     seed: int,
+    unfolded: bool = False,
 ) -> tuple[list[list[GenNode]], dict[str, int]]:
     if num_cases < 1:
         die("cases must be >= 1")
@@ -237,13 +251,9 @@ def generate_graph(
         for l_idx in range(spine_count):
             nid = f"s-{c_idx:03d}-{l_idx + 1:04d}"
             ntype = node_types_cycle[(global_idx + l_idx) % len(node_types_cycle)]
-            if ntype == "idea":
-                # Keep spine ideas active and folded
-                is_folded = True
-            else:
-                is_folded = False
-
-            day_offset = int(((c_idx * 7 + l_idx * 3) % 340))
+            is_folded = ntype == "idea" and not unfolded
+            # Monotone within each spine. Leave room for late records and side branches.
+            day_offset = (c_idx * 7) % 40 + (l_idx * 285 // spine_count)
             ev_date = date_in_2026(day_offset)
 
             # ~10% carry (recorded @...)
@@ -258,8 +268,7 @@ def generate_graph(
             sources: list[str] = []
             if (global_idx % 20) == 0:
                 s_file, s_label = SOURCE_FILES[(global_idx // 20) % len(SOURCE_FILES)]
-                lines_start = 1 + (global_idx % 6)
-                sources.append(f'sources/{s_file}#L{lines_start}-L{lines_start + 5} "{s_label}"')
+                sources.append(f'sources/{s_file}#L5-L6 "{s_label}"')
 
             batch_code = f"B{chr(65 + (c_idx % 26))}{1000 + l_idx}"
             machine_no = 1 + ((c_idx + l_idx) % 8)
@@ -301,7 +310,7 @@ def generate_graph(
         for b_idx, hops in enumerate(branch_specs):
             anchor_idx = min(spine_count - 1, max(0, (b_idx * 5 + 1) % spine_count))
             anchor_node = c_nodes[anchor_idx]
-            day_offset = int(((c_idx * 7 + next_local * 3) % 330))
+            day_offset = (c_idx * 7) % 40 + (anchor_idx * 285 // spine_count) + 1
             ev_date = date_in_2026(day_offset)
             inv_date = date_in_2026(min(364, day_offset + 14))
             rec_date = date_in_2026(min(364, day_offset + 7)) if ((global_idx % 10) == 3) else None
@@ -315,7 +324,7 @@ def generate_graph(
                 node_type="idea",
                 event_time=ev_date,
                 entities=ents,
-                is_folded=True,
+                is_folded=not unfolded,
                 recorded_at=rec_date,
                 invalidated_at=inv_date,
                 status="falsified",
@@ -401,8 +410,8 @@ def generate_graph(
         dst_spine = active_spine_by_case[dst_c]
         src_node = src_spine[rng.randrange(len(src_spine))]
         dst_node = dst_spine[rng.randrange(len(dst_spine))]
-        # Avoid cycles by only linking from lower (case, local) to higher (case, local)
-        if (src_c, src_node.local_idx) >= (dst_c, dst_node.local_idx):
+        # Tie break by case and local index so same-day edges also form a DAG.
+        if (src_node.event_time, src_c, src_node.local_idx) > (dst_node.event_time, dst_c, dst_node.local_idx):
             src_node, dst_node = dst_node, src_node
         rel = "SUPPORTS" if (cross_attempts % 3 != 0) else "CAUSES"
         add_edge(src_node.node_id, dst_node.node_id, rel, dst_node)
@@ -414,6 +423,8 @@ def generate_graph(
     adj: dict[str, list[str]] = {}
     for src_id, dst_id, rel in edge_set:
         if rel in ("CAUSES", "SUPPORTS"):
+            if all_nodes_by_id[src_id].event_time > all_nodes_by_id[dst_id].event_time:
+                die(f"edge runs backwards in time: {src_id} -> {dst_id}")
             adj.setdefault(src_id, []).append(dst_id)
         elif rel == "DEPENDS_ON":
             adj.setdefault(dst_id, []).append(src_id)
@@ -527,7 +538,10 @@ def write_project_files(
     cases_nodes: list[list[GenNode]],
     stats: dict[str, int],
     force: bool,
+    register: bool = True,
 ) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", project_id):
+        die("project-id must be a single project slug")
     # Never nest a generated project inside an initialized project's source root.
     if (workspace_root / ".keystave" / "project.json").is_file():
         workspace_root = workspace_root.parent
@@ -589,8 +603,13 @@ def write_project_files(
             "> 类型：压测源笔记 / 自动生成",
             "",
         ]
-        for ln in range(1, 16):
-            src_lines.append(f"- 原始记录行 {ln:02d}：机台遥测采样与批次复核数据摘要。")
+        for nodes in cases_nodes:
+            for node in nodes:
+                if not node.sources or not node.sources[0].startswith(f"sources/{fname}#"):
+                    continue
+                first = len(src_lines) + 1
+                node.sources[0] = f'sources/{fname}#L{first}-L{first + 1} "{title}"'
+                src_lines.extend([f"批次流水 {node.node_id} · {node.event_time}", node.content])
         (target / fname).write_text("\n".join(src_lines) + "\n", encoding="utf-8")
 
     # Write .keystave/cases/*.md
@@ -619,7 +638,8 @@ def write_project_files(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
 
-    register_stress_project(target, project_meta)
+    if register:
+        register_stress_project(target, project_meta)
     return target
 
 
@@ -654,6 +674,7 @@ def run_self_check() -> int:
             cases_1,
             stats_1,
             force=True,
+            register=False,
         )
         digest_1 = directory_digest(proj_dir)
 
@@ -665,6 +686,7 @@ def run_self_check() -> int:
             cases_2,
             stats_2,
             force=True,
+            register=False,
         )
         digest_2 = directory_digest(proj_dir_2)
         if digest_1 != digest_2 or stats_1 != stats_2:
@@ -727,13 +749,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--preset",
         choices=tuple(PRESETS.keys()),
-        help="named scale preset (stress-1k, stress-3k, stress-10k)",
+        help="standard or dense scale preset",
     )
     parser.add_argument("--nodes", type=int, help="custom node count")
     parser.add_argument("--edges", type=int, help="custom edge count")
     parser.add_argument("--cases", type=int, help="custom case count")
     parser.add_argument("--seed", type=int, default=42, help="RNG seed (default: 42)")
     parser.add_argument("--project-id", help="override target project_id")
+    parser.add_argument("--no-register", action="store_true", help="leave all project registries untouched")
+    parser.add_argument("--unfolded", action="store_true", help="include all ideas in the initial canvas")
+    parser.add_argument("--json", action="store_true", help="write the generated project's expectations as JSON")
     parser.add_argument(
         "--force",
         action="store_true",
@@ -761,7 +786,7 @@ def main() -> int:
         project_name = str(preset["name"])
     else:
         if not (args.nodes and args.edges and args.cases):
-            die("specify either --preset <stress-1k|stress-3k|stress-10k> or --nodes N --edges E --cases C")
+            die("specify either --preset or --nodes N --edges E --cases C")
         num_nodes = args.nodes
         num_edges = args.edges
         num_cases = args.cases
@@ -769,7 +794,7 @@ def main() -> int:
         project_name = f"压测图谱（{num_nodes} 节点 / {num_edges} 边 / {num_cases} 案卷）"
 
     vault_root = Path(args.vault).expanduser().resolve()
-    cases_nodes, stats = generate_graph(num_nodes, num_edges, num_cases, args.seed)
+    cases_nodes, stats = generate_graph(num_nodes, num_edges, num_cases, args.seed, args.unfolded)
     target = write_project_files(
         vault_root,
         project_id,
@@ -777,7 +802,11 @@ def main() -> int:
         cases_nodes,
         stats,
         force=args.force,
+        register=not args.no_register,
     )
+    if args.json:
+        print(json.dumps({"id": project_id, "seed": args.seed, "source_files": len(SOURCE_FILES), **stats}))
+        return 0
     print(
         f"Generated {project_id} at {target}\n"
         f"  cases={stats['cases']} nodes={stats['nodes']} "

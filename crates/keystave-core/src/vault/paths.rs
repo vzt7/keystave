@@ -20,7 +20,13 @@ pub fn scan_source_tree(root: &Path) -> Result<SourceTreeScan> {
         .require_git(false)
         .follow_links(false)
         .filter_entry(|entry| {
-            entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
+            if entry.depth() == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy();
+            !name.starts_with('.')
+                && !(entry.file_type().is_some_and(|t| t.is_dir())
+                    && matches!(name.as_ref(), "node_modules" | "target" | "dist"))
         });
 
     let mut files = Vec::new();

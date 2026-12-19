@@ -1717,9 +1717,3 @@
     max-width: none;
     padding: 12px 28px 16px 28px;
   }
-  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-suggest-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 8px;
-  }
-

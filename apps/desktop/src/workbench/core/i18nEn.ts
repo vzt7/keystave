@@ -1,5 +1,7 @@
 // English HUD strings.
 export const I18N_EN: Record<string, string> = {
+  "top.editing": "Editing",
+  "top.syncing": "Syncing",
   "top.newProject": "+ Project",
   "top.switchProjectTip": "Switch Active Project",
   "top.newProjectTip": "New Project",

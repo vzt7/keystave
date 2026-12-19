@@ -1,5 +1,7 @@
 // Simplified Chinese HUD strings (the default language).
 export const I18N_ZH: Record<string, string> = {
+  "top.editing": "编辑中",
+  "top.syncing": "同步中",
   "top.newProject": "+ 新建项目",
   "top.switchProjectTip": "切换当前项目",
   "top.newProjectTip": "新建项目",

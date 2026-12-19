@@ -80,7 +80,10 @@ impl CaseFrontmatter {
 }
 
 fn escape_yaml_str(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -344,6 +347,55 @@ pub fn extract_date_from_section_heading(section_heading: &str) -> Option<String
 }
 
 impl AstNode {
+    /// Check the parsed Markdown, not just a generated id. Positions and
+    /// enclosing headings are assigned by the destination. A recording date
+    /// equal to the event date is intentionally implicit in the grammar.
+    pub(crate) fn check_written_node(&self, parsed: &Self) -> Result<()> {
+        if self == parsed {
+            return Ok(());
+        }
+        let mut expected = self.clone();
+        expected.line_number = parsed.line_number;
+        expected.section_heading.clone_from(&parsed.section_heading);
+        if &expected == parsed {
+            return Ok(());
+        }
+        expected.content = self.content.trim().to_owned();
+        for date in [
+            &mut expected.event_time,
+            &mut expected.recorded_at,
+            &mut expected.invalidated_at,
+            &mut expected.revalidated_at,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *date = date.trim().trim_start_matches('@').to_owned();
+        }
+        for entity in &mut expected.entities {
+            *entity = entity
+                .trim()
+                .trim_start_matches('@')
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim()
+                .to_owned();
+        }
+        for source in &mut expected.sources {
+            *source = source.trim().to_owned();
+        }
+        if expected.recorded_at == expected.event_time && parsed.recorded_at.is_none() {
+            expected.recorded_at = None;
+        }
+        if &expected != parsed {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Cannot preserve #{} in Markdown. Use a single line of text and separate metadata fields.",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+
     fn apply_edge_edit(&mut self, old: &AstNode, edit: &NodeEdit) -> Result<()> {
         let incoming = std::mem::replace(&mut self.edge_groups, old.edge_groups.clone());
         for (relation, target) in &edit.remove_edges {
@@ -491,7 +543,9 @@ impl AstNode {
                 .trim_end_matches(']')
                 .trim();
             if !trimmed.is_empty() {
-                if trimmed.chars().any(char::is_whitespace) {
+                if trimmed.chars().any(char::is_whitespace)
+                    || trimmed.starts_with(|c: char| c.is_ascii_digit())
+                {
                     parts.push(format!("@[{trimmed}]"));
                 } else {
                     parts.push(format!("@{trimmed}"));
@@ -585,34 +639,40 @@ pub struct PrincipleItem {
 }
 
 impl PrincipleItem {
+    pub(crate) fn canonical(&self) -> Self {
+        Self {
+            id: normalize_node_id(&self.id),
+            kind: if self.kind.trim().is_empty() {
+                "principle".to_string()
+            } else {
+                normalize_kind(&self.kind)
+            },
+            title: self.title.trim().to_owned(),
+            tags: self.tags.clone(),
+            derived_from: self
+                .derived_from
+                .iter()
+                .map(|d| format!("#{}", normalize_node_id(d)))
+                .collect(),
+            content: self.content.trim().to_owned(),
+            line_number: 0,
+        }
+    }
+
     pub fn to_markdown_lines(&self) -> Vec<String> {
-        let tags_rendered = self
-            .tags
-            .iter()
-            .map(|t| format!("\"{}\"", escape_yaml_str(t)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let df_rendered = self
-            .derived_from
-            .iter()
-            .map(|d| format!("\"#{}\"", escape_yaml_str(&normalize_node_id(d))))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let kind_str = if self.kind.trim().is_empty() {
-            "principle".to_string()
-        } else {
-            normalize_kind(&self.kind)
+        let item = self.canonical();
+        let list = |values: Vec<String>| {
+            values
+                .into_iter()
+                .map(|s| serde_json::Value::String(s).to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         vec![
-            format!(
-                "## [{}] #{} {}",
-                kind_str,
-                normalize_node_id(&self.id),
-                self.title.trim()
-            ),
-            format!("- tags: [{tags_rendered}]"),
-            format!("- derived_from: [{df_rendered}]"),
-            format!("- content: \"{}\"", escape_yaml_str(self.content.trim())),
+            format!("## [{}] #{} {}", item.kind, item.id, item.title),
+            format!("- tags: [{}]", list(item.tags)),
+            format!("- derived_from: [{}]", list(item.derived_from)),
+            format!("- content: {}", serde_json::Value::String(item.content)),
         ]
     }
 }
@@ -850,19 +910,12 @@ pub fn parse_what_if_markdown(raw: &str) -> Result<ParsedWhatIfDoc> {
     Ok(ParsedWhatIfDoc { frontmatter, nodes })
 }
 
+mod branch_metadata;
+
 /// Serializes an incremental `.keystave/what-if/<slug>.md` scenario file deterministically.
 pub fn render_what_if_markdown(frontmatter: &WhatIfFrontmatter, nodes: &[AstNode]) -> String {
     let mut lines = vec![frontmatter.to_deterministic_yaml_block(), String::new()];
-    let heading_title = if frontmatter.title.trim().is_empty() {
-        &frontmatter.branch
-    } else {
-        frontmatter.title.trim()
-    };
-    lines.push(format!("# {heading_title}"));
-    if !frontmatter.hypothesis.trim().is_empty() {
-        lines.push(String::new());
-        lines.push(format!("> {}", frontmatter.hypothesis.trim()));
-    }
+    lines.push(branch_metadata::banner(frontmatter, "\n"));
     if !nodes.is_empty() {
         lines.push(String::new());
         for node in nodes {
@@ -880,12 +933,9 @@ pub(crate) fn weave_what_if_steps(
     nodes: &[AstNode],
 ) -> Result<String> {
     let previous = parse_what_if_markdown(raw)?;
-    if previous.frontmatter != *frontmatter {
-        return Ok(render_what_if_markdown(frontmatter, nodes));
-    }
     let mut pending: BTreeMap<_, _> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
     let mut lines = raw.split_inclusive('\n').enumerate().peekable();
-    let newline = if raw.starts_with("---\r\n") {
+    let newline = if raw.trim_start_matches('\u{feff}').starts_with("---\r\n") {
         "\r\n"
     } else {
         "\n"
@@ -930,7 +980,7 @@ pub(crate) fn weave_what_if_steps(
         out.push_str(&node.to_markdown_lines().join(newline));
         out.push_str(newline);
     }
-    Ok(out)
+    branch_metadata::patch(out, &previous.frontmatter, frontmatter, newline)
 }
 
 fn parse_node_declaration_line(
@@ -1171,6 +1221,15 @@ fn parse_inline_source_line(trimmed: &str) -> Option<String> {
 
 /// Parses a `principles/*.md` file into `ParsedPrinciplesDoc`.
 pub fn parse_principles_markdown(raw: &str) -> Result<ParsedPrinciplesDoc> {
+    parse_principles_with_fields(raw, |_, _| {})
+}
+
+// Identify field lines during the same scan that collects the values. A
+// fenced example or malformed list belongs to the author, not the record.
+fn parse_principles_with_fields(
+    raw: &str,
+    mut field: impl FnMut(&str, usize),
+) -> Result<ParsedPrinciplesDoc> {
     let (yaml_str, body_start_line, body) = split_frontmatter(raw)?;
     let frontmatter: PrinciplesFrontmatter = serde_yaml::from_str(yaml_str)?;
 
@@ -1218,13 +1277,18 @@ pub fn parse_principles_markdown(raw: &str) -> Result<ParsedPrinciplesDoc> {
             if let Some(tags_raw) = trimmed.strip_prefix("- tags:") {
                 if let Ok(parsed) = serde_yaml::from_str::<Vec<String>>(tags_raw.trim()) {
                     item.tags = parsed;
+                    field(&item.id, line_no);
                 }
             } else if let Some(df_raw) = trimmed.strip_prefix("- derived_from:") {
                 if let Ok(parsed) = serde_yaml::from_str::<Vec<String>>(df_raw.trim()) {
                     item.derived_from = parsed;
+                    field(&item.id, line_no);
                 }
             } else if let Some(content_raw) = trimmed.strip_prefix("- content:") {
-                item.content = content_raw.trim().trim_matches('"').to_string();
+                field(&item.id, line_no);
+                let value = content_raw.trim();
+                item.content = serde_json::from_str::<String>(value)
+                    .unwrap_or_else(|_| value.trim_matches('"').to_string());
             }
         }
     }
@@ -1245,83 +1309,68 @@ pub fn weave_upsert_into_principles_markdown(
     principles_set: &str,
     items: &[PrincipleItem],
 ) -> Result<String> {
-    if let Some(raw) = existing_raw {
-        let (orig_yaml, _, body) = split_frontmatter(raw)?;
-        let mut body_lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
-
-        for item in items {
-            let target_id = normalize_node_id(&item.id);
-            if let Some((start_idx, end_idx)) = find_principle_span(&body_lines, &target_id) {
-                body_lines.splice(start_idx..end_idx, item.to_markdown_lines());
-            } else {
-                if !body_lines
-                    .last()
-                    .map(|l| l.trim().is_empty())
-                    .unwrap_or(true)
-                {
-                    body_lines.push(String::new());
-                }
-                body_lines.extend(item.to_markdown_lines());
-            }
+    let mut pending = BTreeMap::new();
+    for item in items {
+        let id = normalize_node_id(&item.id);
+        if !is_valid_node_id(&id)
+            || item.title.contains(['\n', '\r'])
+            || item.kind.contains(['\n', '\r', ']'])
+            || pending.insert(id.clone(), item).is_some()
+        {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Invalid or duplicate principle #{id}. Use a unique ID and a single-line title and kind."
+            )));
         }
-
-        let mut out = format!("---\n{orig_yaml}\n---\n{}", body_lines.join("\n"));
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
-        Ok(out)
+    }
+    let newline = if existing_raw
+        .is_some_and(|raw| raw.trim_start_matches('\u{feff}').starts_with("---\r\n"))
+    {
+        "\r\n"
     } else {
-        let mut lines = vec![
-            "---".to_string(),
-            format!("principles_set: \"{}\"", escape_yaml_str(principles_set)),
-            "---".to_string(),
-            String::new(),
-            "# 核心经验与决策原则库".to_string(),
-        ];
-        for item in items {
-            lines.push(String::new());
-            lines.extend(item.to_markdown_lines());
-        }
-        let mut out = lines.join("\n");
-        out.push('\n');
-        Ok(out)
-    }
-}
-
-fn find_principle_span(lines: &[String], target_id: &str) -> Option<(usize, usize)> {
-    let mut scanner = FenceScanner::default();
-    let mut match_start: Option<usize> = None;
-
-    for (idx, line) in lines.iter().enumerate() {
-        if scanner.should_skip_line(line) {
-            continue;
-        }
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("## [") {
-            if let Some(start) = match_start {
-                let mut end = idx;
-                while end > start && lines[end - 1].trim().is_empty() {
-                    end -= 1;
-                }
-                return Some((start, end));
+        "\n"
+    };
+    let mut out = String::new();
+    if let Some(raw) = existing_raw {
+        let mut fields = std::collections::BTreeSet::new();
+        let original = parse_principles_with_fields(raw, |id, line| {
+            if pending.contains_key(id) {
+                fields.insert(line);
             }
-            if let Some(close_bracket) = rest.find(']') {
-                let after_type = rest[close_bracket + 1..].trim_start();
-                if let Some(after_hash) = after_type.strip_prefix('#') {
-                    let id_end = after_hash
-                        .find(char::is_whitespace)
-                        .unwrap_or(after_hash.len());
-                    if normalize_node_id(&after_hash[..id_end]) == target_id {
-                        match_start = Some(idx);
-                    }
-                }
+        })?;
+        let mut headings = BTreeMap::new();
+        for old in original.principles {
+            if let Some(item) = pending.remove(&old.id) {
+                headings.insert(old.line_number, item);
             }
-        } else if trimmed.starts_with("# ") && match_start.is_some() {
-            return match_start.map(|s| (s, idx));
         }
+        for (idx, line) in raw.split_inclusive('\n').enumerate() {
+            if let Some(item) = headings.get(&(idx + 1)) {
+                out.push_str(&item.to_markdown_lines().join(newline));
+                out.push_str(newline);
+            } else if !fields.contains(&(idx + 1)) {
+                out.push_str(line);
+            }
+        }
+    } else {
+        out = format!(
+            "---\nprinciples_set: \"{}\"\n---\n\n# 核心经验与决策原则库\n",
+            escape_yaml_str(principles_set)
+        );
     }
-
-    match_start.map(|s| (s, lines.len()))
+    for item in items
+        .iter()
+        .filter(|item| pending.contains_key(&normalize_node_id(&item.id)))
+    {
+        if !out.ends_with('\n') {
+            out.push_str(newline);
+        }
+        if !out.ends_with(&format!("{newline}{newline}")) {
+            out.push_str(newline);
+        }
+        out.push_str(&item.to_markdown_lines().join(newline));
+        out.push_str(newline);
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1374,6 +1423,9 @@ pub struct UpsertNodeInput {
 pub struct NodeEdit {
     pub require_existing: bool,
     pub expected_branch_generation: Option<String>,
+    /// Opening values for fields the inspector always sends, even on a metadata-only edit.
+    pub expected_content: Option<String>,
+    pub expected_kind: Option<String>,
     pub clear_event_time: bool,
     pub replace_entities: bool,
     pub replace_sources: bool,
@@ -1403,6 +1455,20 @@ impl UpsertNodeInput {
             }
             return Ok(self.into_ast_node(default_maturity, section_heading));
         };
+        if edit.is_some_and(|patch| {
+            patch
+                .expected_content
+                .as_ref()
+                .is_some_and(|text| text != &old.content)
+                || patch
+                    .expected_kind
+                    .as_ref()
+                    .is_some_and(|kind| kind != &old.kind)
+        }) {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Write conflict: #{} changed since the editor opened. Reopen the node and review the changes.", self.id
+            )));
+        }
         if edit.is_some_and(|patch| patch.clear_event_time) {
             self.event_time = None;
         } else if self.event_time.is_none() {
@@ -1596,12 +1662,21 @@ pub(crate) fn weave_case_nodes(
             }
         }
 
-        let (orig_yaml, _, body) = split_frontmatter(raw)?;
-        let header_block = if fm_dirty {
-            fm.to_deterministic_yaml_block()
+        let (_, _, body) = split_frontmatter(raw)?;
+        let newline = if raw.trim_start_matches('\u{feff}').starts_with("---\r\n") {
+            "\r\n"
         } else {
-            format!("---\n{orig_yaml}\n---")
+            "\n"
         };
+        let mut out = if fm_dirty {
+            fm.to_deterministic_yaml_block().replace('\n', newline)
+        } else {
+            // Preserve the original frontmatter including a BOM and comments.
+            raw[..raw.len() - body.len()].to_owned()
+        };
+        if !out.ends_with('\n') {
+            out.push_str(newline);
+        }
 
         let mut body_lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
         let mut remaining_new_nodes: Vec<&AstNode> = Vec::new();
@@ -1655,9 +1730,9 @@ pub(crate) fn weave_case_nodes(
             }
         }
 
-        let mut out = format!("{header_block}\n{}", body_lines.join("\n"));
+        out.push_str(&body_lines.join(newline));
         if !out.ends_with('\n') {
-            out.push('\n');
+            out.push_str(newline);
         }
         Ok(out)
     } else {

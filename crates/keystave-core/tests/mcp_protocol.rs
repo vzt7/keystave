@@ -149,6 +149,7 @@ fn discovery_tells_agents_when_to_use_each_tool() {
 #[test]
 fn upsert_writes_the_advertised_sources_as_citations() {
     let (tmp, mut vault) = fresh_vault();
+    fs::write(tmp.path().join("interview.md"), "first\nsecond").unwrap();
     let reply = rpc(
         &mut vault,
         "tools/call",
@@ -727,4 +728,32 @@ fn stdio_handles_jsonrpc_batches_and_no_vault_gracefully() {
     );
     assert_eq!(lines[1]["result"]["isError"], true);
     assert!(text(&lines[1]).contains("No project directory"));
+}
+
+#[test]
+fn invalid_tool_citations_leave_files_and_history_untouched() {
+    let (tmp, mut vault) = fresh_vault();
+    fs::write(tmp.path().join("interview.md"), "one\ntwo").unwrap();
+    let path = tmp.path().join(CASE);
+    let before = fs::read(&path).unwrap();
+    let count = vault.overview().unwrap().recent_mutations.len();
+    for source in [
+        "sources/missing.md#L1",
+        "sources/interview.md#L2-L3",
+        "sources/interview.md#L2-L1",
+        "sources/interview.md#L0",
+        "sources/interview.md#L1-new",
+    ] {
+        let reply = rpc(
+            &mut vault,
+            "tools/call",
+            json!({
+                "name":"keystave_upsert","arguments":{"case_id":"2025-w-partnership",
+                "nodes":[{"id":"n-951","kind":"note","content":"unverified","sources":[source]}]}
+            }),
+        );
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(vault.overview().unwrap().recent_mutations.len(), count);
+    }
 }

@@ -97,7 +97,7 @@ impl GraphDb {
 
     fn projection_matches(&self, branch_id: &str, hash: &blake3::Hash) -> Result<bool> {
         Ok(self.conn.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM branches WHERE branch_id = ?1 AND projection_hash = ?2)",
+            "SELECT EXISTS(SELECT 1 FROM branches WHERE branch_id = ?1 AND projection_hash = ?2 AND (branch_id='main' OR generation_id != ''))",
         )?.query_row(params![branch_id, hash.as_bytes()], |row| row.get(0))?)
     }
 
@@ -148,8 +148,8 @@ impl GraphDb {
                 Entry::Vacant(entry) => entry.insert(self.case_projection_hash(case_id)?),
             };
             let projection = blake3::Hasher::new()
-                // Rebuild older cached projections once to recover step ownership.
-                .update(b"branch-step-ownership-v1")
+                // Rebuild older projections once to detach shadowed main edges.
+                .update(b"branch-step-ownership-v2")
                 .update(mode.as_bytes())
                 .update(baseline.as_bytes())
                 .update(content_hash.as_bytes())
@@ -297,16 +297,36 @@ impl GraphDb {
         let (case_title, case_summary, case_tags) =
             lookup_case_fts_meta(&tx, &doc.frontmatter.case_id);
 
+        // A local step may share a main id, especially after a sibling
+        // promotion. Keep the inherited node in a separate namespace until
+        // cascades have crossed it. '~' is not a valid authored id character.
+        // Move both endpoints before inserting any local forward references.
+        let mut shadowed = false;
+        for node in &doc.nodes {
+            let id = normalize_node_id(&node.id);
+            if !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id='main' AND id=?1)",
+                [&id],
+                |row| row.get::<_, bool>(0),
+            )? {
+                continue;
+            }
+            shadowed = true;
+            tx.execute(
+                "UPDATE nodes SET id='~'||id WHERE branch_id=?1 AND id=?2",
+                params![branch_id, id],
+            )?;
+            tx.execute(
+                "UPDATE edges SET source_id='~'||source_id WHERE branch_id=?1 AND source_id=?2",
+                params![branch_id, id],
+            )?;
+            tx.execute(
+                "UPDATE edges SET target_id='~'||target_id WHERE branch_id=?1 AND target_id=?2",
+                params![branch_id, id],
+            )?;
+        }
         for (idx, ast_node) in doc.nodes.iter().enumerate() {
             let clean_id = normalize_node_id(&ast_node.id);
-            tx.execute(
-                "DELETE FROM edges WHERE branch_id = ?1 AND target_id = ?2 AND relation IN ('CAUSES', 'SUPPORTS')",
-                params![branch_id, clean_id],
-            )?;
-            tx.execute(
-                "DELETE FROM edges WHERE branch_id = ?1 AND source_id = ?2 AND relation IN ('DEPENDS_ON', 'LINKS', 'FALSIFIES', 'SUPERSEDES')",
-                params![branch_id, clean_id],
-            )?;
             tx.execute(
                 "DELETE FROM node_entities WHERE branch_id = ?1 AND node_id = ?2",
                 params![branch_id, clean_id],
@@ -332,10 +352,19 @@ impl GraphDb {
             )?;
         }
 
+        // The temporary ids and their edges never leave the savepoint.
+        Self::recompute_cascades(&tx, &branch_id)?;
+        if shadowed {
+            tx.execute(
+                "DELETE FROM edges WHERE branch_id=?1 AND (source_id GLOB '~*' OR target_id GLOB '~*')",
+                [&branch_id],
+            )?;
+            tx.execute(
+                "DELETE FROM nodes WHERE branch_id=?1 AND id GLOB '~*'",
+                [&branch_id],
+            )?;
+        }
         tx.commit()?;
-        // This full replay already installed a fresh baseline and every step's
-        // authored status, including undated falsifications and stale markers.
-        self.recompute_falsification_cascades(&branch_id)?;
         Ok(())
     }
 

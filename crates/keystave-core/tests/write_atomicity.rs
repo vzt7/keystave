@@ -1,7 +1,9 @@
 //! A failure after the first rename must not split Markdown, the graph and undo history.
 use std::fs;
 
-use keystave_core::{UpsertCaseRequest, UpsertNodeInput, Vault};
+use keystave_core::{
+    parse_principles_markdown, UpsertCaseRequest, UpsertNodeInput, UpsertPrincipleInput, Vault,
+};
 use tempfile::TempDir;
 
 fn promotion() -> (TempDir, Vault, UpsertCaseRequest) {
@@ -41,6 +43,104 @@ fn history(vault: &Vault) -> i64 {
             |row| row.get(0),
         )
         .unwrap()
+}
+
+#[test]
+fn missing_or_mixed_promotion_targets_do_not_partially_commit() {
+    let (tmp, mut vault, request) = promotion();
+    let ks = tmp.path().join(".keystave");
+    let case = ks.join("cases/demo.md");
+    let original = fs::read(&case).unwrap();
+    let graph = vault.snapshot_hash().unwrap();
+    let mut partly_missing = request.clone();
+    partly_missing.promote_node_ids.push("unknown".into());
+    let mut missing_case = request;
+    missing_case.case_id = "missing".into();
+    let mut mixed = UpsertCaseRequest {
+        principles: vec![UpsertPrincipleInput {
+            id: "another-rule".into(),
+            content: "another rule".into(),
+            ..Default::default()
+        }],
+        nodes: vec![UpsertNodeInput {
+            id: "new".into(),
+            kind: "fact".into(),
+            content: "another fact".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let unnamed = mixed.clone();
+    mixed.case_id = "demo".into();
+    mixed.branch_id = "what-if/test".into();
+    for invalid in [partly_missing, missing_case, unnamed, mixed] {
+        vault.upsert(&invalid, "test").unwrap_err();
+        assert_eq!(history(&vault), 1);
+        assert_eq!(vault.snapshot_hash().unwrap(), graph);
+        assert_eq!(fs::read(&case).unwrap(), original);
+        assert!(!ks.join("cases/missing.md").exists());
+        assert!(!ks.join("what-if/test.md").exists());
+    }
+}
+
+#[test]
+fn hidden_principle_cannot_consume_the_original_case_node() {
+    let (tmp, mut vault, request) = promotion();
+    let ks = tmp.path().join(".keystave");
+    let case = ks.join("cases/demo.md");
+    let dest = ks.join("principles/unavailable.md");
+    let original = fs::read(&case).unwrap();
+    for opener in ["```markdown", "<!--"] {
+        let raw = format!("---\nprinciples_set: unavailable\n---\n{opener}\n");
+        fs::write(&dest, &raw).unwrap();
+        vault.sync_all().unwrap();
+        let graph = vault.snapshot_hash().unwrap();
+        vault.upsert(&request, "test").unwrap_err();
+        assert_eq!(fs::read(&case).unwrap(), original);
+        assert_eq!(fs::read_to_string(&dest).unwrap(), raw);
+        assert_eq!(vault.snapshot_hash().unwrap(), graph);
+        assert_eq!(history(&vault), 1);
+    }
+}
+
+#[test]
+fn principle_rewrite_only_replaces_authored_fields_and_checks_the_result() {
+    let (tmp, mut vault, _) = promotion();
+    let path = tmp.path().join(".keystave/principles/core-principles.md");
+    let header = "\u{feff}---\r\nprinciples_set: core-principles # custom\r\n---\r\n";
+    let manual="Manual paragraph.  \r\n```md\r\n- content: example\r\n```\r\n<!-- hidden\r\n- tags: [hidden]\r\n-->\r\n- custom: keep\r\n";
+    let other = "## [principle] #other Elsewhere\r\n- content: another record\r\n";
+    let raw=format!("{header}## [principle] #rule Rule\r\n- tags: [old]\r\n{manual}- content: old prose\r\n{other}");
+    fs::write(&path, &raw).unwrap();
+    vault.sync_all().unwrap();
+    let mut request = UpsertCaseRequest {
+        principles: vec![UpsertPrincipleInput {
+            id: "rule".into(),
+            title: "Updated".into(),
+            tags: vec!["new".into()],
+            content: "new\ttext\n## [principle] #extra \"words\"".into(),
+            derived_from: vec!["candidate".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    vault.upsert(&request, "test").unwrap();
+    let changed = fs::read_to_string(&path).unwrap();
+    assert!(changed.starts_with(header));
+    assert!(changed.contains(manual));
+    assert!(changed.ends_with(other));
+    assert!(!changed.contains("old prose"));
+    let parsed = parse_principles_markdown(&changed).unwrap();
+    assert_eq!(parsed.principles.len(), 2);
+    assert_eq!(parsed.principles[0].content, request.principles[0].content);
+    assert_eq!(parsed.principles[0].tags, ["new"]);
+    assert_eq!(parsed.principles[0].derived_from, ["#candidate"]);
+    vault.rebuild().unwrap();
+    vault.undo().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+    request.principles[0].title = "Title\n## [principle] #extra".into();
+    vault.upsert(&request, "test").unwrap_err();
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw);
 }
 
 #[test]

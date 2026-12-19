@@ -1348,6 +1348,11 @@ fn execute_single_vault_tool(
             Ok(serde_json::to_value(res)?)
         }
         "keystave_upsert" => {
+            let selected = args
+                .get("selected_source")
+                .cloned()
+                .map(serde_json::from_value::<crate::vault::SourceSelection>)
+                .transpose()?;
             let req: UpsertCaseRequest = serde_json::from_value(args)?;
             // The assistant may ask Core to allocate a mainline id. External
             // MCP upserts still require stable ids so retries remain idempotent.
@@ -1357,7 +1362,7 @@ fn execute_single_vault_tool(
             {
                 anyhow::bail!("keystave_upsert requires a non-empty node id");
             }
-            let res = vault.upsert(&req, effective_channel)?;
+            let res = vault.upsert_tool(&req, effective_channel, selected.as_ref())?;
             Ok(serde_json::to_value(res)?)
         }
         "keystave_invalidate" => {

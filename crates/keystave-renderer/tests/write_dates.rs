@@ -21,6 +21,19 @@ fn workbench() -> (TempDir, WorkbenchController) {
     (tmp, wb)
 }
 
+fn with_pivot() -> (TempDir, WorkbenchController) {
+    let (tmp, mut wb) = workbench();
+    wb.agent_tool_call(
+        "keystave_upsert",
+        serde_json::json!({
+            "case_id": SAMPLE_CASE,
+            "nodes": [{"id":"d-401","kind":"decision","content":"Sign now"}]
+        }),
+    )
+    .expect("create the decision used as the branch pivot");
+    (tmp, wb)
+}
+
 fn read_case(tmp: &TempDir, case_id: &str) -> String {
     fs::read_to_string(tmp.path().join(format!(".keystave/cases/{case_id}.md"))).expect("read case")
 }
@@ -78,7 +91,7 @@ fn an_undated_source_extraction_is_dated_today() {
 
 #[test]
 fn an_undated_what_if_step_is_dated_today() {
-    let (tmp, mut wb) = workbench();
+    let (tmp, mut wb) = with_pivot();
     wb.create_what_if_branch(
         "date-check",
         Some(SAMPLE_CASE.to_string()),
@@ -117,7 +130,7 @@ fn an_undated_what_if_step_is_dated_today() {
 
 #[test]
 fn a_new_what_if_branch_seeds_steps_dated_today() {
-    let (tmp, mut wb) = workbench();
+    let (tmp, mut wb) = with_pivot();
     wb.create_what_if_branch(
         "seed-dates",
         Some(SAMPLE_CASE.to_string()),

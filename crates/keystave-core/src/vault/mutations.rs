@@ -61,6 +61,19 @@ impl Vault {
         append_only: bool,
         edit: Option<&NodeEdit>,
     ) -> Result<UpsertCaseResponse> {
+        self.upsert_inner_with_promotion(req, source_channel, append_only, edit, None)
+    }
+
+    // Only branch promotion can carry an already-authored lifecycle. Ordinary
+    // inputs still go through the merge rules and cannot forge review state.
+    pub(super) fn upsert_inner_with_promotion(
+        &mut self,
+        req: &UpsertCaseRequest,
+        source_channel: &str,
+        append_only: bool,
+        edit: Option<&NodeEdit>,
+        promoted: Option<Vec<AstNode>>,
+    ) -> Result<UpsertCaseResponse> {
         self.check_writable()?;
         let start = Instant::now();
         let branch = req.branch_id.trim();
@@ -74,9 +87,14 @@ impl Vault {
             return self.upsert_into_what_if(req, branch, start, source_channel, mode);
         }
 
-        if req.case_id.trim().is_empty() && req.principles.is_empty() {
+        if req.case_id.trim().is_empty()
+            && (req.principles.is_empty()
+                || !req.nodes.is_empty()
+                || req.case_meta.is_some()
+                || !req.promote_node_ids.is_empty())
+        {
             return Err(KeystaveError::InvalidInput(
-                "UpsertCaseRequest requires `case_id` (or `principles`)".to_string(),
+                "Only a principles-only upsert may omit case_id on main".to_string(),
             ));
         }
 
@@ -140,30 +158,33 @@ impl Vault {
                 }
             }
 
-            let ast_nodes: Vec<AstNode> = req
-                .nodes
-                .iter()
-                .cloned()
-                .map(|mut input| {
-                    let existing = previous_nodes
-                        .get(normalize_node_id(&input.id).as_str())
-                        .copied();
-                    if input.kind.trim().is_empty() {
-                        input.kind = existing.map_or("claim", |node| &node.kind).to_string();
-                    }
-                    let resolved = mode_schema.resolve_kind(&input.kind);
-                    if resolved.class == NodeClass::Unclassified {
-                        unclassified_set.insert(resolved.kind.clone());
-                    }
-                    input.into_merged_ast_node(
-                        resolved.maturity_default,
-                        req.section_heading.clone(),
-                        existing,
-                        edit,
-                        req.allow_replace_edges,
-                    )
-                })
-                .collect::<Result<_>>()?;
+            let ast_nodes: Vec<AstNode> = if let Some(nodes) = promoted {
+                nodes
+            } else {
+                req.nodes
+                    .iter()
+                    .cloned()
+                    .map(|mut input| {
+                        let existing = previous_nodes
+                            .get(normalize_node_id(&input.id).as_str())
+                            .copied();
+                        if input.kind.trim().is_empty() {
+                            input.kind = existing.map_or("claim", |node| &node.kind).to_string();
+                        }
+                        let resolved = mode_schema.resolve_kind(&input.kind);
+                        if resolved.class == NodeClass::Unclassified {
+                            unclassified_set.insert(resolved.kind.clone());
+                        }
+                        input.into_merged_ast_node(
+                            resolved.maturity_default,
+                            req.section_heading.clone(),
+                            existing,
+                            edit,
+                            req.allow_replace_edges,
+                        )
+                    })
+                    .collect::<Result<_>>()?
+            };
 
             upserted_node_ids = ast_nodes.iter().map(|n| n.id.clone()).collect();
 
@@ -176,14 +197,35 @@ impl Vault {
                 false,
             )?;
 
+            // Fences, task markers and multiline fields can hide nodes from
+            // the parser even when all their bytes were emitted. Check the
+            // complete node set before replacing anything or issuing receipts.
+            let mut parsed_doc = parse_case_markdown(&updated_markdown)?;
+            let mut expected = previous_nodes;
+            for node in &ast_nodes {
+                expected.insert(&node.id, node);
+            }
+            for node in &parsed_doc.nodes {
+                let original = expected.remove(node.id.as_str()).ok_or_else(|| {
+                    KeystaveError::InvalidInput(format!(
+                        "Unexpected node #{} in {rel_path}",
+                        node.id
+                    ))
+                })?;
+                original.check_written_node(node)?;
+            }
+            if let Some(id) = expected.keys().next() {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Missing node #{id} in {rel_path}. Check for unclosed code fences or comments."
+                )));
+            }
+
             // Handle inline promotion of candidate nodes from this case into `principles/core-principles.md`
             let mut promoted_items: Vec<PrincipleItem> = Vec::new();
             if !req.promote_node_ids.is_empty() {
-                let parsed_for_promote = parse_case_markdown(&updated_markdown)?;
                 for raw_pid in &req.promote_node_ids {
                     let clean_pid = normalize_node_id(raw_pid);
-                    if let Some(cand) = parsed_for_promote.nodes.iter().find(|n| n.id == clean_pid)
-                    {
+                    if let Some(cand) = parsed_doc.nodes.iter().find(|n| n.id == clean_pid) {
                         let new_prin_id = if clean_pid.starts_with("prin-") {
                             clean_pid.clone()
                         } else {
@@ -205,7 +247,7 @@ impl Vault {
                             id: new_prin_id.clone(),
                             kind: cand.kind.clone(),
                             title,
-                            tags: parsed_for_promote.frontmatter.tags.clone(),
+                            tags: parsed_doc.frontmatter.tags.clone(),
                             derived_from: derived,
                             content: cand.content.clone(),
                             line_number: 0,
@@ -215,8 +257,13 @@ impl Vault {
                             &clean_pid,
                             Some(&new_prin_id),
                         )?;
+                    } else {
+                        return Err(KeystaveError::InvalidInput(format!(
+                            "Cannot promote missing node #{clean_pid} in {rel_path}"
+                        )));
                     }
                 }
+                parsed_doc = parse_case_markdown(&updated_markdown)?;
             }
 
             snapshots.push(MutationFileSnapshot {
@@ -232,7 +279,6 @@ impl Vault {
             let after_hash = blake3::hash(updated_markdown.as_bytes())
                 .to_hex()
                 .to_string();
-            let parsed_doc = parse_case_markdown(&updated_markdown)?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
             self.sync_what_if_branches()?;
@@ -365,9 +411,29 @@ impl Vault {
         }
         let updated =
             weave_upsert_into_principles_markdown(prev.as_deref(), principles_set, items)?;
+        // A heading in an open fence or comment is ordinary prose. Never
+        // consume the candidate node until its destination record survives.
+        let parsed = parse_principles_markdown(&updated)?;
+        let written: std::collections::HashMap<_, _> = parsed
+            .principles
+            .iter()
+            .map(|p| (p.id.as_str(), p))
+            .collect();
+        for item in items {
+            let mut expected = item.canonical();
+            let row = written.get(expected.id.as_str());
+            if !row.is_some_and(|row| {
+                expected.line_number = row.line_number;
+                **row == expected
+            }) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Could not preserve principle #{} in {rel_path}. Check for unclosed code fences or comments.",
+                    expected.id
+                )));
+            }
+        }
         self.replace_file(&rel_path, prev.as_deref(), Some(&updated))?;
         let hash = blake3::hash(updated.as_bytes()).to_hex().to_string();
-        let parsed = parse_principles_markdown(&updated)?;
         self.db.sync_principles_doc(&rel_path, &hash, &parsed)?;
         Ok(items.iter().map(|i| normalize_node_id(&i.id)).collect())
     }
@@ -396,9 +462,23 @@ impl Vault {
         generation_id: Option<&str>,
     ) -> Result<InvalidateResponse> {
         self.check_writable()?;
+        let branch = self.prepare_status_target(
+            &req.branch_id,
+            &req.case_id,
+            &req.target_node_id,
+            generation_id,
+        )?;
         let res = self.db.invalidate_node(req)?;
 
-        if req.branch_id == MAIN_BRANCH || req.branch_id.is_empty() {
+        if let Some(target) = branch {
+            self.persist_what_if_invalidation(
+                target,
+                &res.target_node_id,
+                req.falsified_by_node_id.as_deref(),
+                &res.invalidated_at,
+                source_channel,
+            )?;
+        } else {
             let rel_path = format!("cases/{}.md", req.case_id);
             let case_file = self.mutation_path(&rel_path)?;
             if !case_file.exists() {
@@ -440,15 +520,6 @@ impl Vault {
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
             self.sync_what_if_branches()?;
-        } else {
-            self.persist_what_if_invalidation(
-                &req.branch_id,
-                &res.target_node_id,
-                req.falsified_by_node_id.as_deref(),
-                &res.invalidated_at,
-                source_channel,
-                generation_id,
-            )?;
         }
 
         Ok(res)
@@ -478,9 +549,17 @@ impl Vault {
         generation_id: Option<&str>,
     ) -> Result<RevalidateResponse> {
         self.check_writable()?;
+        let branch = self.prepare_status_target(
+            &req.branch_id,
+            &req.case_id,
+            &req.target_node_id,
+            generation_id,
+        )?;
         let res = self.db.revalidate_node(req)?;
 
-        if req.branch_id == MAIN_BRANCH || req.branch_id.trim().is_empty() {
+        if let Some(target) = branch {
+            self.persist_what_if_revalidation(&res, source_channel, target)?;
+        } else {
             let rel_path = format!("cases/{}.md", req.case_id);
             let case_file = self.mutation_path(&rel_path)?;
             if !case_file.exists() {
@@ -519,8 +598,6 @@ impl Vault {
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
             self.sync_what_if_branches()?;
-        } else {
-            self.persist_what_if_revalidation(&res, source_channel, generation_id)?;
         }
 
         Ok(res)
@@ -608,7 +685,7 @@ impl Vault {
     }
 
     pub fn undo_mutation(&mut self, mutation_id: Option<&str>) -> Result<UndoResponse> {
-        self.with_write_batch(|vault| vault.undo_mutation_inner(mutation_id))
+        self.with_write_batch(|vault| vault.undo_mutation_inner(mutation_id, None))
     }
 
     pub fn clear_mutation_log(&mut self) -> Result<usize> {
@@ -691,6 +768,30 @@ impl Vault {
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
+        self.append_checked_capture(
+            router,
+            branch_id,
+            ctx,
+            citation,
+            default_date,
+            source_channel,
+            None,
+        )
+    }
+
+    /// Pin the exact source bytes that the host selected before resolving the model.
+    /// No project lock is held over the network request.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_checked_capture(
+        &mut self,
+        router: &StructurerRouter,
+        branch_id: &str,
+        ctx: StructuringContext,
+        citation: Option<&str>,
+        default_date: &str,
+        source_channel: &str,
+        source: Option<(&str, &str)>,
+    ) -> Result<UpsertCaseResponse> {
         if branch_id != MAIN_BRANCH {
             return Err(KeystaveError::InvalidInput(
                 "Structured capture can only append to main".into(),
@@ -723,11 +824,23 @@ impl Vault {
             ..Default::default()
         };
         self.with_write_batch(|vault| {
+            if let Some((rel, expected)) = source {
+                let path = vault.mutation_path(rel)?;
+                if !rel.starts_with("sources/")
+                    || read_optional(&path)?.as_deref() != Some(expected)
+                {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Source changed during extraction: {rel}"
+                    )));
+                }
+            }
             // Include edits made directly in the destination since its last sync.
             let path = vault.mutation_path(&format!("cases/{}.md", request.case_id))?;
             if path.try_exists()? {
                 vault.sync_file(&path)?;
             }
+            // Check provider-suggested local citations as well as the selected passage.
+            vault.validate_tool_sources(&request)?;
             vault.assign_capture_ids(&mut request, &mode_schema, citation.map(str::trim))?;
             vault.upsert_inner(&request, source_channel, true, None)
         })

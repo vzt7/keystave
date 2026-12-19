@@ -5,6 +5,32 @@ use keystave_renderer::WorkbenchController;
 use tempfile::TempDir;
 
 #[test]
+fn only_an_omitted_pivot_can_default_to_the_open_case_first_node() {
+    let tmp = TempDir::new().unwrap();
+    let vault = Vault::init_bare(tmp.path()).unwrap();
+    let mut wb = WorkbenchController::new(vault, 800, 600).unwrap();
+    wb.create_markdown_file("base", "Base").unwrap();
+    for (target, pivot) in [(None, "#"), (None, "#unknown"), (Some("other"), "#f-001")] {
+        assert!(wb
+            .create_what_if_branch(
+                "first",
+                target.map(str::to_owned),
+                Some(pivot.into()),
+                "first",
+                "premise",
+                None,
+                Some("falsifies"),
+            )
+            .is_err());
+        assert!(!tmp.path().join(".keystave/what-if/first.md").exists());
+    }
+    let (_, receipt) = wb
+        .create_what_if_branch_with_result("first", None, None, "first", "premise", None, None)
+        .unwrap();
+    assert_eq!(receipt.pivot_node_id, "f-001");
+}
+
+#[test]
 fn adding_a_step_from_a_stale_scene_preserves_a_concurrent_writers_step() {
     let tmp = TempDir::new().unwrap();
     let vault = Vault::init_bare(tmp.path()).unwrap();

@@ -89,6 +89,7 @@ function makeSnapshot(opts: {
       what_if_details: [
         {
           branch_id: "what-if/escrow",
+          generation_id: "initial",
           case_id: "case-1",
           pivot_node_id: "#d-1",
           title: "分阶段托管",
@@ -208,9 +209,9 @@ test("WhatIfDockIsland renders branch cards, opens confirm popover, and promotes
   expect(document.getElementById("whatif-confirm-popover")).toBeNull();
 });
 
-test("a confirmation from main cannot discard a replacement sandbox under the same name", async () => {
+test.each(["escrow-original", ""])("a replacement or missing branch identity cannot authorize discard (%s)", async initial => {
   const snap = makeSnapshot({ activeBranchId: "main" });
-  snap.overview.what_if_details![0].generation_id = "escrow-original";
+  snap.overview.what_if_details![0].generation_id = initial;
   applySnap(snap);
   render(<WhatIfDockIsland />);
   fireEvent.click(document.querySelector<HTMLButtonElement>('[data-whatif-discard="what-if/escrow"]')!);
@@ -402,7 +403,7 @@ test.each(["/vault", "/other"])("add-step opens only after navigating within the
     expect(step.open).toBe(root === "/vault");
     if (step.open) {
       expect(step.scope).toEqual({
-        project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/escrow",
+        project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/escrow", targetGeneration: "initial",
       });
     }
   } finally {

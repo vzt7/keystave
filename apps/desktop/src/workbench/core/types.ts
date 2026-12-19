@@ -194,6 +194,7 @@ export interface RuntimeSnapshot {
     what_if_details?: WhatIfBranchDetail[];
     source_inventory?: SourceInventorySummary;
     recent_mutations: Array<{
+      source_move?: { from: string; to: string };
       mutation_id: string;
       case_id: string;
       file_path: string;

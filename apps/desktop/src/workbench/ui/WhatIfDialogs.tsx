@@ -546,6 +546,8 @@ export function WhatIfStepDialog() {
   const contentRef = useRef<HTMLTextAreaElement>(null);
   // Compare with the draft at open time, even if a newer scene arrives during editing.
   const initial = useRef<{
+    content?: string;
+    kind?: string;
     date: string;
     entities: string;
     edge: ReturnType<typeof resolveCounterfactualStepRelation> | null;
@@ -566,7 +568,7 @@ export function WhatIfStepDialog() {
       ? (editingNode.entities ?? collectNodeCardEntities(snap?.scene?.entity_ribbons, cleanEditId))
         .map((name) => /[\s,，、]/.test(name) ? `@[${name}]` : name).join(", ")
       : "";
-    initial.current = { date, entities, edge: existingRel };
+    initial.current = { date, entities, edge: existingRel, content: editingNode?.content, kind: editingNode?.kind };
     setEventDate(date);
     setEntitiesText(entities);
     setSubmitting(false);
@@ -609,6 +611,14 @@ export function WhatIfStepDialog() {
       return;
     }
 
+    if (isEditing && (initial.current?.content === undefined || !contextData.editingNode || !content.trim())) {
+      showToast(lang === "zh" ? "请重新打开已有步骤并填写正文。" : "Reopen an existing step and enter its text.", "ERROR");
+      return;
+    }
+    if (/[\r\n]/.test(content.trim())) {
+      showToast(t("inspector.singleLine"), "ERROR");
+      return;
+    }
     const resolvedTarget = targetNodeId.trim() || (isEditing ? "" : contextData.detail?.pivot_node_id ?? "");
     const previous = initial.current;
     const oldEdge = previous?.edge;
@@ -633,7 +643,10 @@ export function WhatIfStepDialog() {
       const { error, result } = await callIpcResult("upsert_what_if_node", {
         branch_id: resolvedBranch,
         case_id: contextData.detail?.case_id || undefined,
-        ...(isEditing ? { node_id: cleanEditId, require_existing: true } : {}),
+        ...(isEditing ? {
+          node_id: cleanEditId, require_existing: true,
+          expected_content: previous?.content, expected_kind: previous?.kind,
+        } : {}),
         kind: nodeKind || "outcome",
         content: resolvedContent,
         ...(edgeChanged && resolvedTarget ? { target_node_id: resolvedTarget, relation } : {}),

@@ -344,6 +344,7 @@ test("WhatIfStepDialog text edits omit untouched fields and never attach a fallb
     case_id: "c1",
     node_id: "wi-1",
     require_existing: true,
+    expected_content: "Keep legacy tier with usage add-on", expected_kind: "outcome",
     kind: "outcome",
     content: "Only wording changed",
   });

@@ -205,8 +205,11 @@ pub(super) fn move_path_to_trash(abs_target: &Path) -> Result<()> {
 }
 
 fn copy_dir_or_file_raw(src: &Path, dst: &Path) -> Result<()> {
+    if dst.try_exists()? || dst.is_symlink() {
+        anyhow::bail!("Duplicate import target: {}", dst.display());
+    }
     if src.is_dir() {
-        fs::create_dir_all(dst)?;
+        fs::create_dir(dst)?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             copy_dir_or_file_raw(&entry.path(), &dst.join(entry.file_name()))?;
@@ -227,9 +230,12 @@ pub(super) fn copy_external_entry_filtered(
     first_imported_source: &mut Option<String>,
 ) -> Result<usize> {
     let mut copied = 0;
+    if src.is_symlink() {
+        anyhow::bail!("Cannot import a symbolic link: {}", src.display());
+    }
     if src.is_dir() {
         fs::create_dir_all(dst)?;
-        let mut entries: Vec<_> = fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
+        let mut entries: Vec<_> = fs::read_dir(src)?.collect::<std::io::Result<_>>()?;
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let name = entry.file_name();

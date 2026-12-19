@@ -13,7 +13,11 @@ use super::{GraphDb, DETERMINISTIC_EPOCH, MAIN_BRANCH};
 
 impl GraphDb {
     pub fn recompute_falsification_cascades(&self, branch_id: &str) -> Result<()> {
-        let mut stmt = self.conn.prepare(
+        Self::recompute_cascades(&self.conn, branch_id)
+    }
+
+    pub(super) fn recompute_cascades(conn: &rusqlite::Connection, branch_id: &str) -> Result<()> {
+        let mut stmt = conn.prepare(
             r#"
             SELECT DISTINCT n.id
             FROM nodes n
@@ -29,14 +33,14 @@ impl GraphDb {
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         for fid in falsified_ids {
-            let downstream = self.find_unrevalidated_downstream_nodes(branch_id, &fid)?;
-            self.conn.execute(
+            let downstream = Self::find_unrevalidated_downstream_nodes(conn, branch_id, &fid)?;
+            conn.execute(
                 "UPDATE nodes SET status = 'falsified', revalidated_at = NULL WHERE branch_id = ?1 AND id = ?2",
                 params![branch_id, fid],
             )?;
             for dep_id in downstream {
                 if dep_id != fid {
-                    self.conn.execute(
+                    conn.execute(
                         "UPDATE nodes SET status = 'stale' WHERE branch_id = ?1 AND id = ?2 AND status = 'active' AND revalidated_at IS NULL",
                         params![branch_id, dep_id],
                     )?;
@@ -46,13 +50,13 @@ impl GraphDb {
         Ok(())
     }
 
-    pub(super) fn find_unrevalidated_downstream_nodes(
-        &self,
+    fn find_unrevalidated_downstream_nodes(
+        conn: &rusqlite::Connection,
         branch_id: &str,
         target_id: &str,
     ) -> Result<Vec<String>> {
         let norm_target = normalize_node_id(target_id);
-        let mut stmt = self.conn.prepare(
+        let mut stmt = conn.prepare(
             r#"
             WITH RECURSIVE downstream_chain(node_id) AS (
                 SELECT ?1

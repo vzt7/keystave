@@ -35,6 +35,12 @@ impl<'a, S: AsRef<str> + ?Sized> From<&'a S> for WhatIfTarget<'a> {
     }
 }
 
+pub(super) struct StatusTarget {
+    rel_path: String,
+    raw: String,
+    parsed: crate::ast::ParsedWhatIfDoc,
+}
+
 pub(super) enum StepWrite<'a> {
     // Generic MCP upsert may initialize a new sandbox from a case.
     Upsert,
@@ -119,26 +125,28 @@ impl Vault {
     ) -> Result<()> {
         step_ids(nodes, &frontmatter.pivot)?;
         self.what_if_documents()?;
-        let rendered = match previous {
-            Some(raw) => crate::ast::weave_what_if_steps(raw, frontmatter, nodes)?,
-            None => {
-                let mut created = frontmatter.clone();
-                created.extra.insert(
-                    "generation_id".into(),
-                    serde_yaml::Value::String(Uuid::new_v4().simple().to_string()),
-                );
-                render_what_if_markdown(&created, nodes)
-            }
+        let mut created;
+        let (rendered, frontmatter) = if let Some(raw) = previous {
+            (
+                crate::ast::weave_what_if_steps(raw, frontmatter, nodes)?,
+                frontmatter,
+            )
+        } else {
+            created = frontmatter.clone();
+            created.extra.insert(
+                "generation_id".into(),
+                serde_yaml::Value::String(Uuid::new_v4().simple().to_string()),
+            );
+            (render_what_if_markdown(&created, nodes), &created)
         };
         let parsed = parse_branch(Path::new(rel_path), &rendered)?;
-        if !nodes
-            .iter()
-            .map(|n| &n.id)
-            .eq(parsed.nodes.iter().map(|n| &n.id))
-        {
+        if parsed.frontmatter != *frontmatter || parsed.nodes.len() != nodes.len() {
             return Err(KeystaveError::InvalidInput(
-                "Could not preserve the expected what-if steps in Markdown".into(),
+                "Could not preserve the expected what-if steps and metadata in Markdown".into(),
             ));
+        }
+        for (expected, written) in nodes.iter().zip(&parsed.nodes) {
+            expected.check_written_node(written)?;
         }
         let mode_schema = self.active_mode_schema()?;
         self.replace_file(rel_path, previous, Some(&rendered))?;
@@ -165,6 +173,23 @@ impl Vault {
         }
         let (branch_id, rel_path, _) = self.normalize_what_if_branch_and_path(&req.branch_id)?;
         let pivot_id = normalize_node_id(&req.pivot_node_id);
+        let case_id = req.case_id.trim();
+        if !req.pivot_node_id.trim().is_empty() {
+            // The caller may have selected a pivot before the case changed.
+            // Check the current mainline owner under the branch writer lock.
+            self.sync_all()?;
+            let belongs_to_case: bool = self.db.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM nodes
+                 WHERE branch_id = ?1 AND id = ?2 AND tier = 'case' AND case_id = ?3)",
+                [MAIN_BRANCH, &pivot_id, case_id],
+                |row| row.get(0),
+            )?;
+            if !belongs_to_case {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Cannot create {branch_id}: pivot #{pivot_id} is not in mainline case '{case_id}'"
+                )));
+            }
+        }
         let mode_schema = self.active_mode_schema()?;
 
         let mut inserted_ids = Vec::with_capacity(req.nodes.len());
@@ -180,7 +205,7 @@ impl Vault {
         let frontmatter = WhatIfFrontmatter {
             branch: branch_id.clone(),
             parent: MAIN_BRANCH.to_string(),
-            case_id: req.case_id.trim().to_string(),
+            case_id: case_id.to_string(),
             pivot: pivot_id.clone(),
             title: if req.title.trim().is_empty() {
                 branch_id.trim_start_matches("what-if/").to_string()
@@ -265,6 +290,7 @@ impl Vault {
     ) -> Result<UpsertCaseResponse> {
         self.with_write_batch(|vault| {
             vault.check_writable()?;
+            vault.validate_tool_sources(req)?;
             vault.upsert_into_what_if(
                 req,
                 &req.branch_id,
@@ -283,6 +309,11 @@ impl Vault {
         source_channel: &str,
         mode: StepWrite<'_>,
     ) -> Result<UpsertCaseResponse> {
+        if !req.principles.is_empty() || !req.promote_node_ids.is_empty() {
+            return Err(KeystaveError::InvalidInput(
+                "Writing or promoting principles requires the main branch".into(),
+            ));
+        }
         if req.nodes.is_empty() {
             return Err(KeystaveError::InvalidInput(
                 "A what-if upsert requires steps".into(),
@@ -309,6 +340,16 @@ impl Vault {
         };
         if let (Some(doc), Some(raw)) = (&existing_doc, &previous) {
             Self::check_branch_generation(doc, raw, expected)?;
+            let declared = doc.frontmatter.case_id.trim();
+            if !declared.is_empty()
+                && !req.case_id.trim().is_empty()
+                && declared != req.case_id.trim()
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "{normalized_branch} belongs to case {declared}, not {}",
+                    req.case_id
+                )));
+            }
         } else if !matches!(mode, StepWrite::Upsert) {
             return Err(KeystaveError::InvalidInput(format!(
                 "What-if branch {normalized_branch} no longer exists"
@@ -364,19 +405,19 @@ impl Vault {
         let mode_schema = self.active_mode_schema()?;
         let existing_ids = step_ids(&nodes, &doc.pivot)?;
         let mut reserved = existing_ids.clone();
-        let mut requested_ids = BTreeSet::new();
-        let mut remapped_node_ids = BTreeMap::new();
-        let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
+        let mut explicit_ids = BTreeSet::new();
         for input in &req.nodes {
             let requested = normalize_node_id(&input.id);
-            if !requested.is_empty()
-                && (!requested_ids.insert(requested.clone())
-                    || (reserved.contains(&requested) && !existing_ids.contains(&requested)))
-            {
+            if !requested.is_empty() && !explicit_ids.insert(requested.clone()) {
                 return Err(KeystaveError::InvalidInput(format!(
                     "Duplicate what-if step #{requested} in upsert"
                 )));
             }
+        }
+        let mut remapped_node_ids = BTreeMap::new();
+        let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
+        for input in &req.nodes {
+            let requested = normalize_node_id(&input.id);
             let existing = existing_ids.contains(&requested);
             if existing && append_only {
                 return Err(KeystaveError::InvalidInput(format!(
@@ -387,7 +428,9 @@ impl Vault {
                 requested.clone()
             } else {
                 self.db.available_step_id(&normalized_branch, input, |id| {
-                    id == doc.pivot || reserved.contains(id)
+                    id == doc.pivot
+                        || reserved.contains(id)
+                        || (id != requested && explicit_ids.contains(id))
                 })?
             };
             if !requested.is_empty() && requested != clean_id {
@@ -581,11 +624,7 @@ impl Vault {
         })
     }
 
-    fn promotion_nodes(
-        &self,
-        mut nodes: Vec<AstNode>,
-        pivot: &str,
-    ) -> Result<Vec<UpsertNodeInput>> {
+    fn promotion_nodes(&self, mut nodes: Vec<AstNode>, pivot: &str) -> Result<Vec<AstNode>> {
         step_ids(&nodes, pivot)?;
         let remapped = self.db.promotion_id_map(
             nodes.iter().map(|n| n.id.as_str()),
@@ -596,6 +635,9 @@ impl Vault {
                 .map(String::as_str),
         )?;
         for node in &mut nodes {
+            // Promotion puts the steps under a new heading. Carry any date
+            // inherited from an authored section on the node itself.
+            node.event_time = node.effective_event_time();
             if let Some(fresh) = remapped.get(&node.id) {
                 node.id.clone_from(fresh);
             }
@@ -608,7 +650,7 @@ impl Vault {
                 }
             }
         }
-        Ok(nodes.iter().map(AstNode::to_upsert_node_input).collect())
+        Ok(nodes)
     }
 
     fn promote_what_if_branch_inner(
@@ -622,6 +664,7 @@ impl Vault {
         let prev_wi_markdown = fs::read_to_string(&wi_abs_path)?;
         let parsed_wi = parse_branch(&wi_abs_path, &prev_wi_markdown)?;
         Self::check_branch_generation(&parsed_wi, &prev_wi_markdown, target.generation_id)?;
+        parsed_wi.check_promotion_body(&prev_wi_markdown)?;
         // Reconcile external edits in the same writer transaction as allocation
         // and promotion, including changes to other cases and principles.
         self.sync_all()?;
@@ -649,13 +692,16 @@ impl Vault {
         // the same file journal and SQLite transaction, including the undo entry.
         self.replace_file(&wi_rel_path, Some(&prev_wi_markdown), None)?;
         self.db.forget_what_if_branch(&normalized_branch)?;
-        let upsert_res = self.upsert_inner(
+        let upsert_res = self.upsert_inner_with_promotion(
             &UpsertCaseRequest {
                 case_id: target_case_id.clone(),
                 case_meta: None,
                 branch_id: MAIN_BRANCH.to_string(),
                 section_heading: Some(format!("Promoted from {normalized_branch}")),
-                nodes: nodes_to_promote,
+                nodes: nodes_to_promote
+                    .iter()
+                    .map(AstNode::to_upsert_node_input)
+                    .collect(),
                 principles_file: None,
                 principles: Vec::new(),
                 promote_node_ids: Vec::new(),
@@ -664,6 +710,7 @@ impl Vault {
             source_channel,
             true,
             None,
+            Some(nodes_to_promote),
         )?;
 
         // Use exactly the before-image that upsert checked and replaced.
@@ -737,41 +784,66 @@ impl Vault {
         Ok(())
     }
 
-    // Validate the exact before-image that will be written. A mismatch rolls
-    // back the SQLite status cascade in the same write batch.
-    fn read_status_target(
-        &self,
-        branch_id: &str,
+    // Even a UUID-backed branch may have changed on disk without a
+    // watcher notification. Do not let a vanished step become a baseline
+    // invalidation, especially if main has since acquired the same id.
+    pub(super) fn prepare_status_target(
+        &mut self,
+        branch: &str,
+        case: &str,
+        target: &str,
         generation_id: Option<&str>,
-    ) -> Result<Option<(String, String, crate::ast::ParsedWhatIfDoc)>> {
-        let (_, rel_path, abs_path) = self.normalize_what_if_branch_and_path(branch_id)?;
-        let Some(raw) = read_optional(&abs_path)? else {
-            if generation_id.is_some() {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "What-if branch {branch_id} no longer exists"
-                )));
-            }
+    ) -> Result<Option<StatusTarget>> {
+        if branch.trim().is_empty() || branch == MAIN_BRANCH {
             return Ok(None);
-        };
+        }
+        let id = normalize_node_id(target);
+        let (_, rel_path, abs_path) = self.normalize_what_if_branch_and_path(branch)?;
+        let raw = read_optional(&abs_path)?.ok_or_else(|| {
+            KeystaveError::InvalidInput(format!("What-if branch {branch} no longer exists"))
+        })?;
         let parsed = parse_branch(&abs_path, &raw)?;
         Self::check_branch_generation(&parsed, &raw, generation_id)?;
-        Ok(Some((rel_path, raw, parsed)))
+        let owner = |vault: &Self| {
+            use rusqlite::OptionalExtension;
+            let sql =
+                "SELECT is_branch_step FROM nodes WHERE branch_id=?1 AND id=?2 AND case_id=?3";
+            vault
+                .db
+                .connection()
+                .query_row(sql, [branch, id.as_str(), case], |row| {
+                    row.get::<_, bool>(0)
+                })
+                .optional()
+        };
+        let before = owner(self)?;
+        self.sync_all()?;
+        let current = owner(self)?;
+        let authored = parsed.nodes.iter().any(|node| node.id == id);
+        if current != Some(authored) || (before.is_some() && before != current) {
+            return Err(KeystaveError::NodeNotFound(id));
+        }
+        Ok(Some(StatusTarget {
+            rel_path,
+            raw,
+            parsed,
+        }))
     }
 
     pub(super) fn persist_what_if_invalidation(
         &mut self,
-        branch_id: &str,
+        status_target: StatusTarget,
         target_node_id: &str,
         falsified_by_node_id: Option<&str>,
         invalidated_at: &str,
         source_channel: &str,
-        generation_id: Option<&str>,
     ) -> Result<()> {
-        let Some((rel_path, raw, mut parsed)) =
-            self.read_status_target(branch_id, generation_id)?
-        else {
-            return Ok(());
-        };
+        let StatusTarget {
+            rel_path,
+            raw,
+            mut parsed,
+        } = status_target;
+        let branch_id = &parsed.frontmatter.branch;
         let target_clean = normalize_node_id(target_node_id);
         if target_clean.is_empty() {
             return Ok(());
@@ -854,13 +926,13 @@ impl Vault {
         &mut self,
         response: &crate::RevalidateResponse,
         source_channel: &str,
-        generation_id: Option<&str>,
+        status_target: StatusTarget,
     ) -> Result<()> {
-        let Some((rel_path, raw, mut parsed)) =
-            self.read_status_target(&response.branch_id, generation_id)?
-        else {
-            return Ok(());
-        };
+        let StatusTarget {
+            rel_path,
+            raw,
+            mut parsed,
+        } = status_target;
         // The delta file only owns steps. Never rewrite the inherited mainline.
         let Some(target) = parsed
             .nodes
@@ -920,13 +992,30 @@ impl Vault {
         let raw = fs::read_to_string(&abs_path)?;
         let mut parsed = parse_branch(&abs_path, &raw)?;
         Self::check_branch_generation(&parsed, &raw, target.generation_id)?;
-        if let Some(new_title) = title.map(str::trim).filter(|s| !s.is_empty()) {
-            parsed.frontmatter.title = new_title.to_string();
+        let title = title
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != parsed.frontmatter.title);
+        let hypothesis = hypothesis
+            .map(str::trim)
+            .filter(|s| *s != parsed.frontmatter.hypothesis);
+        if title.is_none() && hypothesis.is_none() {
+            return Ok(());
         }
-        if let Some(new_hyp) = hypothesis {
-            parsed.frontmatter.hypothesis = new_hyp.trim().to_string();
+        if let Some(value) = title {
+            parsed.frontmatter.title = value.to_owned();
         }
-        self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)
+        if let Some(value) = hypothesis {
+            parsed.frontmatter.hypothesis = value.to_owned();
+        }
+        self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)?;
+        self.record_step_mutation(
+            &rel_path,
+            Some(raw),
+            &parsed.frontmatter.case_id,
+            "what-if:metadata",
+            &format!("Updated {normalized_branch} metadata"),
+        )?;
+        Ok(())
     }
 
     pub fn clone_what_if_branch<'a>(

@@ -153,3 +153,31 @@ fn disabled_captures_stay_offline_even_with_an_endpoint_and_credentials() {
     assert!(saved.contains("keep private") && saved.contains("decide offline"));
     assert!(saved.contains("@source: sources/note.md#L1"));
 }
+
+#[test]
+fn changed_source_after_selection_blocks_the_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(temp.path()).unwrap();
+    let router = StructurerRouter::new(RouterSection::default());
+    for current in [None, Some("new")] {
+        if let Some(text) = current {
+            fs::write(temp.path().join("sample.md"), text).unwrap();
+        }
+        let result = vault.append_checked_capture(
+            &router,
+            "main",
+            keystave_core::StructuringContext {
+                case_id: "example".into(),
+                section_heading: None,
+                raw_text: "old".into(),
+            },
+            Some("sources/sample.md#L1"),
+            "2026-01-01",
+            "test",
+            Some(("sources/sample.md", "old")),
+        );
+        assert!(result.unwrap_err().to_string().contains("Source changed"));
+        assert!(!temp.path().join(".keystave/cases/example.md").exists());
+        assert!(vault.overview().unwrap().recent_mutations.is_empty());
+    }
+}

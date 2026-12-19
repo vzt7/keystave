@@ -4,36 +4,6 @@ use anyhow::{ensure, Context, Result};
 pub(super) const NOTE_PROMPT: &str = "在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。";
 pub(super) const EXTRACTION_HINT: &str = "核心事实与结论可在左侧文档列表悬停或右键触发「提炼为节点」，萃取为结构化卷宗节点并自动挂载 `@source` 溯源锚点。";
 
-fn line_number(value: &str) -> Result<usize> {
-    ensure!(
-        !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()),
-        "Invalid source line number"
-    );
-    value.parse().context("Invalid source line number")
-}
-
-fn line_bounds(range: &str, count: usize) -> Result<(usize, usize)> {
-    let range = range.strip_prefix('#').unwrap_or(range);
-    let rest = range
-        .strip_prefix('L')
-        .context("Expected a source range such as L2-L4")?;
-    let (start, end) = match rest.split_once('-') {
-        Some((a, b)) => (
-            line_number(a)?,
-            line_number(b.strip_prefix('L').unwrap_or(b))?,
-        ),
-        None => {
-            let line = line_number(rest)?;
-            (line, line)
-        }
-    };
-    ensure!(
-        start > 0 && start <= end && end <= count,
-        "Source range {range} is outside the note ({count} lines)"
-    );
-    Ok((start, end))
-}
-
 fn prose(line: &str) -> Option<&str> {
     let line = line.trim();
     if line.starts_with("# ")
@@ -71,7 +41,9 @@ pub(super) fn resolve(
     let lines: Vec<_> = raw.lines().collect();
     let range = range.map(str::trim).filter(|s| !s.is_empty());
     let (start, end) = range
-        .map(|r| line_bounds(r, lines.len()))
+        .map(|r| {
+            keystave_core::vault::source_line_bounds(r.strip_prefix('#').unwrap_or(r), lines.len())
+        })
         .transpose()?
         .unwrap_or((1, lines.len()));
     let body_start = if lines.first().is_some_and(|l| l.trim() == "---") {

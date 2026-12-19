@@ -173,6 +173,14 @@ impl Vault {
         let _ = ensure_managed_keystave_gitignore(&vault.root.join(".keystave").join(".gitignore"));
         if vault.db.needs_index_rebuild()? {
             vault.with_index_transaction(Self::reset_and_sync_index)?;
+        } else if vault.db.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM branches WHERE branch_id != 'main' AND generation_id = '')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            // Empty identity is also a durable marker if a previous process
+            // stopped between schema migration and branch replay.
+            vault.sync_all()?;
         }
         Ok(vault)
     }

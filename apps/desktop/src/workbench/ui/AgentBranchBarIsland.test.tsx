@@ -33,6 +33,7 @@ function buildSnap(opts: {
     const branchId = `what-if/scenario-${n}`;
     return {
       branch_id: branchId,
+      generation_id: `generation-${branchId}`,
       case_id: "c1",
       pivot_node_id: "#d-1",
       title: `推演方案 ${n}`,
@@ -246,7 +247,8 @@ test("AgentBranchBarIsland supports clone action and disables mutations when vau
     expect(
       calls.some(
         (c) =>
-          c.command === "clone_what_if_branch" && c.payload.source_branch_id === "what-if/scenario-1",
+          c.command === "clone_what_if_branch" && c.payload.source_branch_id === "what-if/scenario-1" &&
+          c.payload.generation_id === "generation-what-if/scenario-1",
       ),
     ).toBe(true);
   });

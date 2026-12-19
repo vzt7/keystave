@@ -952,6 +952,8 @@ impl TauriHostBridge {
                 let p: ipc_payloads::UpsertStructuredNodePayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 edit.require_existing = p.create_only == Some(false);
+                edit.expected_content = p.expected_content;
+                edit.expected_kind = p.expected_kind;
                 for edge in p.remove_edges.unwrap_or_default() {
                     let (relation, target) =
                         edge.split_once(':').context("Invalid edge to remove")?;
@@ -1266,6 +1268,8 @@ impl TauriHostBridge {
                 let extras = WhatIfStepExtras {
                     generation_id: p.generation_id,
                     require_existing: p.require_existing.unwrap_or_default(),
+                    expected_content: p.expected_content,
+                    expected_kind: p.expected_kind,
                     maturity: p
                         .maturity
                         .as_deref()

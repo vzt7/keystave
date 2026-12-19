@@ -413,9 +413,9 @@ export async function callDynamicIpcResult(
 
   // A dialog may have opened on main to change a different sandbox. Keep the
   // captured target separate from the project/active-branch origin.
-  if (origin?.targetGeneration) {
+  if (origin?.targetGeneration !== undefined) {
     const branch = String(payload.source_branch_id ?? payload.branch_id);
-    if (branchGeneration(wb.SNAP, branch) !== origin.targetGeneration) return stale();
+    if (!origin.targetGeneration || branchGeneration(wb.SNAP, branch) !== origin.targetGeneration) return stale();
     payload = { ...payload, generation_id: origin.targetGeneration };
   }
   const navigation = hooks.prepareEditorNavigation(command, payload);

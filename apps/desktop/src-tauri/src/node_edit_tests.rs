@@ -258,3 +258,40 @@ fn default_empty_relation_arrays_never_authorize_removing_existing_edges() {
         assert_eq!(edges(&current), edges(&previous));
     }
 }
+
+#[test]
+fn stale_inspector_and_step_dialog_cannot_restore_old_content_or_kind() {
+    for sandbox in [false, true] {
+        for field in ["initial", "[fact]"] {
+            let (tmp, bridge) = project(sandbox);
+            let file = tmp.path().join(if sandbox { DELTA } else { MAIN });
+            let current = fs::read_to_string(&file).unwrap().replace(
+                field,
+                if field == "initial" {
+                    "outside"
+                } else {
+                    "[decision]"
+                },
+            );
+            fs::write(&file, &current).unwrap();
+            let branch = if sandbox { BRANCH } else { "main" };
+            let args = json!({
+                "case_id":"edit","branch_id":branch,"create_only":false,
+                "expected_content":"initial","expected_kind":"fact",
+                "node":{"id":"root","kind":"fact","content":"initial","maturity":"draft"}
+            });
+            let stale = bridge
+                .dispatch_current("upsert_structured_node", args)
+                .unwrap_err();
+            assert!(stale.to_string().contains("Write conflict"), "{stale}");
+            if sandbox {
+                let stale=bridge.dispatch_current("upsert_what_if_node",json!({
+                    "case_id":"edit","branch_id":branch,"node_id":"root","require_existing":true,
+                    "expected_content":"initial","expected_kind":"fact","kind":"fact","content":"revised"
+                })).unwrap_err();
+                assert!(stale.to_string().contains("Write conflict"), "{stale}");
+            }
+            assert_eq!(fs::read_to_string(file).unwrap(), current);
+        }
+    }
+}

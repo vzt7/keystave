@@ -1,5 +1,6 @@
 // English HUD strings.
 export const I18N_EN: Record<string, string> = {
+  "inspector.singleLine": "Keep each node on one line. Split longer notes into separate nodes.",
   "top.editing": "Editing",
   "top.syncing": "Syncing",
   "top.newProject": "+ Project",

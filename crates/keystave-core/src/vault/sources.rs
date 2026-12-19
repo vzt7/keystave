@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use uuid::Uuid;
 
@@ -10,7 +10,106 @@ use crate::graph::{MutationFileSnapshot, SourceFileSummary, SourceInventorySumma
 use super::batch::read_optional;
 use super::{scan_source_tree, DistillPrincipleResponse, UpsertPrincipleInput, Vault};
 
+#[derive(serde::Deserialize)]
+pub(crate) struct SourceSelection {
+    source_path: String,
+    line_range: String,
+    excerpt: String,
+}
+
+impl SourceSelection {
+    fn verify(&self, vault: &Vault, req: &super::UpsertCaseRequest) -> Result<()> {
+        let invalid = || {
+            KeystaveError::InvalidInput(
+            "The selected source has changed or its citation does not match. Select the passage again.".into()
+        )
+        };
+        let anchor = format!("{}#{}", self.source_path, self.line_range);
+        if !self.source_path.starts_with("sources/")
+            || req.nodes.is_empty()
+            || req.nodes.iter().any(|node| {
+                !node
+                    .sources
+                    .iter()
+                    .any(|s| s.split_once(" \"").map_or(s.as_str(), |(path, _)| path) == anchor)
+            })
+        {
+            return Err(invalid());
+        }
+        let raw = fs::read_to_string(vault.mutation_path(&self.source_path)?)?;
+        let lines: Vec<_> = raw.trim_start_matches('\u{feff}').lines().collect();
+        let (start, end) = source_line_bounds(&self.line_range, lines.len())?;
+        let text = self.excerpt.trim().replace("\r\n", "\n");
+        if text.is_empty() || !lines[start - 1..end].join("\n").contains(&text) {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct CitationUpdate {
+    pub rel_path: String,
+    case_id: String,
+    previous: String,
+    updated: String,
+}
+
 impl Vault {
+    pub(crate) fn upsert_tool(
+        &mut self,
+        req: &super::UpsertCaseRequest,
+        channel: &str,
+        selected: Option<&SourceSelection>,
+    ) -> Result<super::UpsertCaseResponse> {
+        self.with_write_batch(|vault| {
+            vault.validate_tool_sources(req)?;
+            if let Some(selection) = selected {
+                selection.verify(vault, req)?;
+            }
+            vault.upsert_inner(req, channel, false, None)
+        })
+    }
+
+    pub(super) fn validate_tool_sources(&self, req: &super::UpsertCaseRequest) -> Result<()> {
+        let mut counts = std::collections::HashMap::new();
+        for source in req.nodes.iter().flat_map(|n| &n.sources) {
+            let clean = source
+                .trim()
+                .trim_start_matches('-')
+                .trim()
+                .trim_start_matches("@source:")
+                .trim()
+                .replace('\\', "/");
+            if !clean.starts_with("sources/") {
+                continue;
+            }
+            let spec = clean
+                .split_once(" \"")
+                .map_or(clean.as_str(), |(spec, _)| spec)
+                .trim();
+            let (rel, anchor) = spec
+                .split_once('#')
+                .map_or((spec, None), |(path, a)| (path, Some(a)));
+            let count = if let Some(count) = counts.get(rel) {
+                *count
+            } else {
+                let path = self.mutation_path(rel)?;
+                if !path.is_file() {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Missing source: {rel}"
+                    )));
+                }
+                let n = fs::read_to_string(path)?.lines().count();
+                counts.insert(rel.to_string(), n);
+                n
+            };
+            if let Some(range) = anchor {
+                source_line_bounds(range, count)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Check absence inside the same write batch as the new file and undo record.
     pub fn create_source_document(&mut self, rel_path: &str, content: &str) -> Result<String> {
         if !rel_path.starts_with("sources/") {
@@ -122,6 +221,22 @@ impl Vault {
             }
             let header =
                 "---\nprinciples_set: \"core-principles\"\n---\n\n# 核心经验与决策原则库\n";
+            if input.title.contains(['\r', '\n']) || !crate::ast::is_valid_node_id(&input.id) {
+                return Err(KeystaveError::InvalidInput(
+                    "Use a valid principle ID and a single-line title".into(),
+                ));
+            }
+            // Keep plain prose readable. Quote values that could introduce
+            // Markdown records or be mistaken for quoted strings by the parser.
+            let content = input.content.trim();
+            let encoded = if content.contains(['\r', '\n'])
+                || content.starts_with('"')
+                || content.ends_with('"')
+            {
+                serde_json::to_string(content)?
+            } else {
+                content.to_owned()
+            };
             let quoted_list = |items: &[String]| {
                 items
                     .iter()
@@ -131,13 +246,25 @@ impl Vault {
             };
             let updated = format!(
                 "{}\n## [principle] #{} {}\n- tags: [{}]\n- derived_from: [{}]\n- content: {}\n",
-                previous.as_deref().unwrap_or(header).trim_end(),
+                previous.as_deref().unwrap_or(header),
                 input.id,
                 input.title,
                 quoted_list(&input.tags),
                 quoted_list(&input.derived_from),
-                input.content
+                encoded
             );
+            let parsed = crate::ast::parse_principles_markdown(&updated)?;
+            if !parsed.principles.last().is_some_and(|item| {
+                item.id == input.id
+                    && item.title == input.title.trim()
+                    && item.content == input.content.trim()
+                    && item.derived_from == input.derived_from
+                    && item.tags == input.tags
+            }) {
+                return Err(KeystaveError::InvalidInput(
+                    "Could not preserve the principle in Markdown".into(),
+                ));
+            }
             vault.replace_file(rel, previous.as_deref(), Some(&updated))?;
             vault.sync_file(&path)?;
             let snapshot = MutationFileSnapshot {
@@ -298,16 +425,18 @@ impl Vault {
                 new_source_rel,
                 is_dir,
                 source_channel,
+                None,
             )
         })
     }
 
-    fn rewrite_source_citations_on_move_inner(
+    pub(super) fn rewrite_source_citations_on_move_inner(
         &mut self,
         old_source_rel: &str,
         new_source_rel: &str,
         is_dir: bool,
         source_channel: &str,
+        movement: Option<crate::graph::SourceMove>,
     ) -> Result<usize> {
         self.check_writable()?;
         let old_norm = old_source_rel.trim().trim_end_matches('/');
@@ -315,78 +444,130 @@ impl Vault {
         if old_norm.is_empty() || new_norm.is_empty() || old_norm == new_norm {
             return Ok(0);
         }
-        let cases_dir = self.root.join(".keystave").join("cases");
-        if !cases_dir.is_dir() {
-            return Ok(0);
-        }
-        let mut entries: Vec<PathBuf> = fs::read_dir(&cases_dir)?
-            .collect::<std::io::Result<Vec<_>>>()?
-            .into_iter()
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
-            .collect();
-        entries.sort();
-
         let mut snapshots = Vec::new();
         let mut last_case_id = String::new();
         let mut last_rel_path = String::new();
-
-        let mut first_prev = String::new();
-
-        for case_path in entries {
-            let previous_markdown = fs::read_to_string(&case_path)?;
-            let Some(updated_markdown) =
-                rewrite_case_source_citations(&previous_markdown, old_norm, new_norm, is_dir)
-            else {
-                continue;
-            };
-            let case_id = parse_case_markdown(&updated_markdown)
-                .map(|doc| doc.frontmatter.case_id)
-                .unwrap_or_else(|_| {
-                    case_path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("case")
-                        .to_string()
-                });
-            let rel_path = Self::rel_path_from_abs(&self.root, &case_path)
-                .ok_or_else(|| KeystaveError::InvalidInput("Invalid citation file path".into()))?;
-            self.replace_file(&rel_path, Some(&previous_markdown), Some(&updated_markdown))?;
-            if first_prev.is_empty() {
-                first_prev = previous_markdown.clone();
-            }
+        for update in self.citation_updates(old_norm, new_norm, is_dir)? {
+            let CitationUpdate {
+                rel_path,
+                case_id,
+                previous,
+                updated,
+            } = update;
+            self.replace_file(&rel_path, Some(&previous), Some(&updated))?;
+            self.sync_file_inner(&self.mutation_path(&rel_path)?, false)?;
             snapshots.push(MutationFileSnapshot {
                 rel_path: rel_path.clone(),
-                previous_markdown: Some(previous_markdown),
+                previous_markdown: Some(previous),
             });
-
             last_case_id = case_id;
             last_rel_path = rel_path;
-            self.sync_file(&case_path)?;
         }
 
         if !snapshots.is_empty() {
+            self.sync_what_if_branches()?;
+        }
+        if movement.is_some() || !snapshots.is_empty() {
             let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
             let summary = format!("Updated @source citations: {old_norm} -> {new_norm}");
-            self.db.record_mutation_with_snapshots(
+            if last_rel_path.is_empty() {
+                last_rel_path = new_norm.to_string();
+            }
+            let previous = snapshots
+                .last()
+                .and_then(|s| s.previous_markdown.as_deref())
+                .unwrap_or_default();
+            let mut hash = self.snapshot_hash_after(&snapshots)?;
+            let docs = snapshots.iter().collect::<Vec<_>>();
+            let files = if let Some(source_move) = movement {
+                hash = source_move.after_hash(&hash, &snapshots)?;
+                crate::graph::MutationFiles::Move {
+                    source_move,
+                    files: docs,
+                }
+            } else {
+                crate::graph::MutationFiles::Documents(docs)
+            };
+            self.db.record_mutation_files(
                 &mutation_id,
                 &last_case_id,
                 &last_rel_path,
                 source_channel,
                 &summary,
-                &first_prev,
-                &snapshots,
-                &self.snapshot_hash_after(&snapshots)?,
+                previous,
+                &files,
+                &hash,
                 "",
             )?;
         }
-
         Ok(snapshots.len())
+    }
+
+    pub(super) fn citation_updates(
+        &self,
+        old_norm: &str,
+        new_norm: &str,
+        is_dir: bool,
+    ) -> Result<Vec<CitationUpdate>> {
+        let mut entries = Vec::new();
+        for dir in ["cases", "what-if"] {
+            let path = self.root.join(".keystave").join(dir);
+            if !path.try_exists()? {
+                continue;
+            }
+            for entry in fs::read_dir(path)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                if !name.to_string_lossy().starts_with('.')
+                    && entry.path().extension().is_some_and(|s| s == "md")
+                {
+                    entries.push((dir, entry.path()));
+                }
+            }
+        }
+        entries.sort();
+
+        let mut updates = Vec::new();
+        for (dir, case_path) in entries {
+            let name = case_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| KeystaveError::InvalidInput("Invalid citation file path".into()))?;
+            let rel_path = format!("{dir}/{name}");
+            let previous_markdown = fs::read_to_string(self.mutation_path(&rel_path)?)?;
+            if !previous_markdown.contains(old_norm) {
+                continue;
+            }
+            let (case_id, nodes) = if dir == "what-if" {
+                let doc = super::sync::parse_branch(&case_path, &previous_markdown)?;
+                (doc.frontmatter.case_id, doc.nodes)
+            } else {
+                let doc = parse_case_markdown(&previous_markdown)?;
+                (doc.frontmatter.case_id, doc.nodes)
+            };
+            let Some(updated_markdown) = rewrite_case_source_citations(
+                &previous_markdown,
+                &nodes,
+                old_norm,
+                new_norm,
+                is_dir,
+            ) else {
+                continue;
+            };
+            updates.push(CitationUpdate {
+                case_id,
+                rel_path,
+                previous: previous_markdown,
+                updated: updated_markdown,
+            });
+        }
+        Ok(updates)
     }
 }
 
 fn rewrite_case_source_citations(
     raw: &str,
+    nodes: &[crate::ast::AstNode],
     old_norm: &str,
     new_norm: &str,
     is_dir: bool,
@@ -396,7 +577,22 @@ fn rewrite_case_source_citations(
     let mut changed = false;
     let mut out = String::with_capacity(raw.len() + 64);
 
-    for chunk in raw.split_inclusive('\n') {
+    // Rewrite only citation rows owned by parsed node blocks, never fenced
+    // examples, quoted templates or unrelated prose.
+    let mut blocks = nodes.iter().peekable();
+    let mut remaining = 0;
+    for (idx, chunk) in raw.split_inclusive('\n').enumerate() {
+        if blocks.peek().is_some_and(|n| n.line_number == idx + 1) {
+            let node = blocks.next().unwrap();
+            remaining = node.edge_groups.len() + node.sources.len();
+            out.push_str(chunk);
+            continue;
+        }
+        if remaining == 0 || chunk.trim().is_empty() {
+            out.push_str(chunk);
+            continue;
+        }
+        remaining -= 1;
         let (line, ending) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
             (stripped, "\r\n")
         } else if let Some(stripped) = chunk.strip_suffix('\n') {
@@ -474,4 +670,24 @@ fn rewrite_single_source_line(
         }
     }
     None
+}
+
+/// One-based inclusive ranges shared by tool citations and selected passages.
+pub fn source_line_bounds(range: &str, count: usize) -> Result<(usize, usize)> {
+    let invalid =
+        || KeystaveError::InvalidInput(format!("Invalid source range {range} ({count} lines)"));
+    let line = |v: &str| {
+        v.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| v.parse::<usize>().ok())
+            .flatten()
+            .ok_or_else(invalid)
+    };
+    let rest = range.strip_prefix('L').ok_or_else(invalid)?;
+    let (start, end) = rest.split_once('-').unwrap_or((rest, rest));
+    let (a, b) = (line(start)?, line(end.strip_prefix('L').unwrap_or(end))?);
+    if a == 0 || b < a || b > count {
+        return Err(invalid());
+    }
+    Ok((a, b))
 }

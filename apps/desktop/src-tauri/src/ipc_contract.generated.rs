@@ -62,6 +62,8 @@ ipc_contract! {
         generation_id: Option<String>,
         section_heading: Option<String>,
         create_only: Option<bool>,
+        expected_content: Option<String>,
+        expected_kind: Option<String>,
         remove_edges: Option<Vec<String>>,
         node: UpsertNodeInput,
     } => nodeWrite [scene, files, mutations];
@@ -188,6 +190,8 @@ ipc_contract! {
         content: Option<String>,
         target_node_id: Option<String>,
         relation: Option<String>,
+        expected_content: Option<String>,
+        expected_kind: Option<String>,
         previous_target_node_id: Option<String>,
         previous_relation: Option<String>,
         require_existing: Option<bool>,

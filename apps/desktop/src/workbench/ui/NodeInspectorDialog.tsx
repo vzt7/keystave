@@ -45,6 +45,7 @@ import {
   entityAvatarStore,
   resolveEntityAvatarProjectKey,
 } from "../sidebar/entityAvatarStore.ts";
+import { inspectorNode } from "../editor/nodeInspectorModal.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 type InspectorEdgeRelation = AuthoredEdgeRelation;
@@ -123,11 +124,7 @@ export function NodeInspectorDialog() {
 
   const existingNode = useMemo(() => {
     if (!dialog.open || !snap || dialog.mode !== "edit" || !targetCleanId) return undefined;
-    return snap.scene.nodes.find(
-      (n) =>
-        cleanId(n.node_id) === targetCleanId &&
-        ((n.branch_id || "main") === branchId || n.branch_id === "main"),
-    );
+    return inspectorNode(snap, branchId, targetCleanId);
   }, [dialog.open, dialog.mode, targetCleanId, branchId, snap]);
 
   const origNodeId = existingNode ? cleanId(existingNode.node_id) : "";
@@ -159,23 +156,33 @@ export function NodeInspectorDialog() {
     return opts;
   }, [snap, lang, existingNode]);
 
+  const peers = useMemo(() => {
+    const nodes = snap?.scene.nodes ?? [];
+    const byId = new Map(nodes.filter(n => n.branch_id === "main").map(n => [cleanId(n.node_id), n]));
+    if (branchId !== "main") {
+      // A folded local step also shadows the main ID, even without a scene row.
+      for (const step of snap?.scene.what_if_steps?.[branchId] ?? []) byId.delete(cleanId(step.node_id));
+      for (const n of nodes) if (n.branch_id === branchId && n.is_branch_step !== false) {
+        byId.set(cleanId(n.node_id), n);
+      }
+    }
+    return byId;
+  }, [snap, branchId]);
+
   const candidateTargets = useMemo(() => {
-    if (!snap) return [] as Array<{ value: string; label: string }>;
-    const seen = new Set<string>();
     const opts: Array<{ value: string; label: string }> = [];
-    for (const n of snap.scene.nodes ?? []) {
-      if (n.branch_id !== "main" && n.branch_id !== branchId) continue;
-      const nid = cleanId(n.node_id);
-      if (!nid || nid === origNodeId || seen.has(nid)) continue;
-      seen.add(nid);
+    for (const [nid, n] of peers) {
+      if (!nid || nid === origNodeId) continue;
       const snippet = n.content.length > 36 ? `${n.content.slice(0, 36)}…` : n.content;
       opts.push({ value: nid, label: `${snippet} (#${nid})` });
     }
     return opts;
-  }, [snap, branchId, origNodeId]);
+  }, [peers, origNodeId]);
 
   const [nodeIdInput, setNodeIdInput] = useState("");
   const original = useRef<{
+    content: string;
+    kind: string;
     maturity: string;
     eventDate: string;
     entitiesText: string;
@@ -201,11 +208,7 @@ export function NodeInspectorDialog() {
     const activeSnap = storeSnap ?? wb.SNAP;
     const matchedNode =
       dialog.mode === "edit" && targetCleanId
-        ? activeSnap?.scene.nodes.find(
-            (n) =>
-              cleanId(n.node_id) === targetCleanId &&
-              ((n.branch_id || "main") === branchId || n.branch_id === "main"),
-          )
+        ? activeSnap && inspectorNode(activeSnap, branchId, targetCleanId)
         : undefined;
     const matchedOrigId = matchedNode ? cleanId(matchedNode.node_id) : "";
     const completionKinds = listModeCompletionKinds(activeSnap?.active_mode_schema);
@@ -213,6 +216,8 @@ export function NodeInspectorDialog() {
     const initialKind = matchedNode?.kind || preferredKind || completionKinds[0]?.tag || "fact";
 
     const initial = {
+      content: matchedNode?.content ?? "",
+      kind: initialKind,
       maturity: matchedNode?.maturity ?? dialog.defaultMaturity ?? "working",
       eventDate: matchedNode ? (matchedNode.event_time ?? "").slice(0, 10) : localDateString(),
       entitiesText: matchedNode && activeSnap
@@ -234,16 +239,7 @@ export function NodeInspectorDialog() {
     setDraftEdges(initial.edges);
     setEdgeRel("causes");
 
-    let firstCandidate = "";
-    for (const n of activeSnap?.scene.nodes ?? []) {
-      if (n.branch_id !== "main" && n.branch_id !== branchId) continue;
-      const nid = cleanId(n.node_id);
-      if (nid && nid !== matchedOrigId) {
-        firstCandidate = nid;
-        break;
-      }
-    }
-    setEdgeTargetId(firstCandidate);
+    setEdgeTargetId(candidateTargets[0]?.value ?? "");
     setSourcesText(initial.sourcesText);
     setIsFolded(initial.isFolded);
     setSubmitting(false);
@@ -383,10 +379,14 @@ export function NodeInspectorDialog() {
 
     const trimmedContent = content.trim();
     if (!trimmedContent) return;
+    if (/[\r\n]/.test(trimmedContent)) {
+      showToast(t("inspector.singleLine"), "ERROR");
+      return;
+    }
 
     const resolvedKind = (kind || "fact").trim();
     const previous = original.current;
-    if (isEditing && !previous) {
+    if (isEditing && (!previous || !existingNode)) {
       showToast(lang === "zh" ? "找不到原节点，请重新打开检查器。" : "Node unavailable. Reopen the inspector.", "ERROR");
       return;
     }
@@ -418,6 +418,7 @@ export function NodeInspectorDialog() {
         case_id: caseId,
         branch_id: branchId,
         create_only: !isEditing,
+        ...(previous ? { expected_content: previous.content, expected_kind: previous.kind } : {}),
         ...(removeEdges.length ? { remove_edges: removeEdges } : {}),
         node: {
           id: isEditing ? targetCleanId : cleanId(nodeIdInput),
@@ -663,9 +664,7 @@ export function NodeInspectorDialog() {
                 </span>
               ) : (
                 draftEdges.map((edge, idx) => {
-                  const peer = (snap?.scene.nodes ?? []).find(
-                    (n) => cleanId(n.node_id) === edge.targetId,
-                  );
+                  const peer = peers.get(edge.targetId);
                   const preview = peer ? ` (${peer.content.slice(0, 18)})` : "";
                   const isNegative =
                     edge.relation === "falsifies" || edge.relation === "supersedes";

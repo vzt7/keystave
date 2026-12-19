@@ -125,6 +125,7 @@ export interface CaseDrawerItem {
 }
 
 export interface RecentMutationItem {
+  source_move?: { from: string; to: string };
   mutation_id: string;
   case_id: string;
   file_path?: string;
@@ -348,6 +349,7 @@ export type WhatIfFocusTarget =
   | { kind: "main"; pivotNodeId?: string; fromCompareAll?: boolean };
 
 export interface MutationRecord {
+  source_move?: { from: string; to: string };
   mutation_id: string;
   case_id: string;
   file_path: string;

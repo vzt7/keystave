@@ -18,6 +18,8 @@ pub(super) struct FileBatch {
     base: String,
     token: String,
     files: BTreeMap<String, Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_move: Option<crate::graph::SourceMove>,
 }
 
 impl FileBatch {
@@ -26,7 +28,7 @@ impl FileBatch {
     }
 
     pub(super) fn affects_files(&self) -> bool {
-        !self.files.is_empty()
+        self.source_move.is_some() || !self.files.is_empty()
     }
 }
 
@@ -139,6 +141,9 @@ impl Vault {
                 }
                 restores.push((rel, target, actual, change.before.as_deref()));
             }
+            if let Some(movement) = &journal.source_move {
+                self.recover_source_move(movement)?;
+            }
             for (rel, target, observed, previous) in restores {
                 install(rel, &target, observed.as_deref(), previous)?;
             }
@@ -172,6 +177,7 @@ impl Vault {
             base: self.commit_token()?,
             token: Uuid::new_v4().to_string(),
             files: BTreeMap::new(),
+            source_move: None,
         });
         let result = self.with_index_transaction(|vault| {
             let result = apply(vault)?;
@@ -182,7 +188,10 @@ impl Vault {
                     return Err(conflict(rel));
                 }
             }
-            if !batch.files.is_empty()
+            if let Some(movement) = &batch.source_move {
+                vault.check_source_move(movement)?;
+            }
+            if batch.affects_files()
                 && vault.db.connection().execute(
                     "UPDATE file_commit SET token=?1 WHERE id=1 AND token=?2",
                     [&batch.token, &batch.base],
@@ -197,7 +206,7 @@ impl Vault {
         let wrote_files = self
             .pending_files
             .take()
-            .is_some_and(|batch| !batch.files.is_empty());
+            .is_some_and(|batch| batch.affects_files());
         if let Err(ref original) = result {
             self.invalidate_mode_cache();
             if let Err(recovery) = self.recover_locked() {
@@ -211,6 +220,22 @@ impl Vault {
             let _ = fs::remove_file(self.journal_path());
         }
         result
+    }
+
+    pub(super) fn journal_source_move(
+        &mut self,
+        movement: &crate::graph::SourceMove,
+    ) -> Result<()> {
+        let path = self.journal_path();
+        let batch = self
+            .pending_files
+            .as_mut()
+            .expect("move outside a file batch");
+        if batch.source_move.is_some() {
+            return Err(conflict(&movement.from));
+        }
+        batch.source_move = Some(movement.clone());
+        write_private_file_atomic(&path, &serde_json::to_vec(batch)?)
     }
 
     pub(super) fn replace_file(
@@ -279,6 +304,7 @@ mod tests {
             base,
             token: token.clone(),
             files: BTreeMap::new(),
+            source_move: None,
         });
         vault
             .replace_file("sources/old.md", Some("old"), Some("interim"))
@@ -289,6 +315,15 @@ mod tests {
         vault
             .replace_file("sources/created.md", None, Some(""))
             .unwrap();
+        fs::write(tmp.path().join("original.md"), "paper").unwrap();
+        let movement = crate::graph::SourceMove::plan(
+            tmp.path(),
+            "sources/original.md",
+            "sources/renamed.md",
+            false,
+        )
+        .unwrap();
+        vault.rename_source(&movement).unwrap();
         if committed {
             vault
                 .db
@@ -309,6 +344,8 @@ mod tests {
                 if committed { "new" } else { "old" }
             );
             assert_eq!(tmp.path().join("created.md").exists(), committed);
+            assert_eq!(tmp.path().join("renamed.md").exists(), committed);
+            assert_eq!(tmp.path().join("original.md").exists(), !committed);
             assert!(!vault.journal_path().exists());
             drop(vault);
             Vault::open(tmp.path()).unwrap();
@@ -331,6 +368,20 @@ mod tests {
         fs::write(&old, "old").unwrap();
         Vault::open(tmp.path()).unwrap();
         assert!(!tmp.path().join("created.md").exists());
+    }
+
+    #[test]
+    fn recovery_does_not_overwrite_a_recreated_move_origin() {
+        let tmp = interrupted(false);
+        let recreated = tmp.path().join("original.md");
+        fs::write(&recreated, "external").unwrap();
+        assert!(Vault::open(tmp.path()).is_err());
+        assert_eq!(fs::read_to_string(recreated).unwrap(), "external");
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("renamed.md")).unwrap(),
+            "paper"
+        );
+        assert!(tmp.path().join("created.md").exists());
     }
 
     #[test]

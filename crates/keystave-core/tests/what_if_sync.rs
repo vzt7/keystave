@@ -348,14 +348,20 @@ fn upgrading_an_old_branch_projection_recovers_authored_steps_even_when_main_mat
         .connection()
         .execute_batch(
             "ALTER TABLE nodes DROP COLUMN is_branch_step;
-         UPDATE branches SET projection_hash = zeroblob(32) WHERE branch_id != 'main';",
+             ALTER TABLE branches DROP COLUMN generation_id;",
         )
         .unwrap();
     drop(vault);
     let mut reopened = Vault::open(tmp.path()).unwrap();
-    assert_eq!(reopened.sync_what_if_branches().unwrap(), 2);
-    assert_no_replay(&mut reopened);
+    // No watcher event, manual sync or safety poll before this first layout.
     let scene = reopened.compute_layout(true, false).unwrap();
+    assert!(reopened
+        .overview()
+        .unwrap()
+        .what_if_details
+        .iter()
+        .all(|d| !d.generation_id.is_empty()));
+    assert_no_replay(&mut reopened);
     let step = &scene.what_if_steps["what-if/one"][0];
     assert_eq!(step.node_id, "shared");
     assert_eq!(step.promoted_id, "w-promoted-01");
@@ -439,4 +445,31 @@ fn thousand_node_sync_adds_no_writes_for_zero_one_or_three_branches() {
             }
         }
     }
+}
+
+#[test]
+fn interrupted_identity_backfill_replays_even_if_the_hash_matches() {
+    let (tmp, vault) = project();
+    let expected = vault.overview().unwrap().what_if_details;
+    vault
+        .db()
+        .connection()
+        .execute(
+            "UPDATE branches SET generation_id='' WHERE branch_id='what-if/one'",
+            [],
+        )
+        .unwrap();
+    drop(vault);
+    let mut vault = Vault::open(tmp.path()).unwrap();
+    let actual = vault.overview().unwrap().what_if_details;
+    assert_eq!(actual.len(), expected.len());
+    for detail in actual {
+        let original = expected
+            .iter()
+            .find(|d| d.branch_id == detail.branch_id)
+            .unwrap();
+        assert!(!detail.generation_id.is_empty());
+        assert_eq!(detail.generation_id, original.generation_id);
+    }
+    assert_no_replay(&mut vault);
 }

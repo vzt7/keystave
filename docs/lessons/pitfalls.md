@@ -64,6 +64,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 | PIT-58 | host | A delayed IPC write changes another vault |
 | PIT-59 | editor | Losing a draft during navigation or release |
 | PIT-60 | branches | Reusing the wrong step or branch |
+| PIT-61 | writes | Confirmed and persisted values differ |
 
 ## Build and HUD shell
 
@@ -136,7 +137,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `timelineTransport.test.tsx` PIT-47 test.
 
 ### [PIT-49] Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons
-- **Cause**: `tokens.css` kept legacy warm-brown shadcn tokens (`--popover: #1c1b19`, `--border: #262522`, `--muted: #141413`, `--ring: #363430`) even after dialogs and menus standardized on cool Editorial Obsidian (`#0d0d12` / `#1f1f27` / `#23232c`), and dead `.ai-convert-confirm-popover` CSS was repeatedly copied into newer popovers (`.source-extract-confirm-popover`, `#agent-quick-confirm-popover`, `.whatif-confirm-popover`, `.timeline-hover-popover`, `.ks-system-tray-popover`); meanwhile extraction actions used generic `sparkles` stars and warm-brown row boxes.
+- Legacy warm shadcn tokens and copied `.ai-convert-confirm-popover` styles diverged from cool Editorial Obsidian. Extraction rows also used generic stars and warm boxes.
 - **Rule**: Style every floating popover and confirm card exclusively with `tokens.css` cool tokens (`--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--surface-control`, `--shadow-popover`) or Base UI `PopoverContent`; use the standard `extractNodes` (`mgc_workflow_line`) icon at `10.5px` inside compact sidebar buttons, omit duplicate counts on `#sidebar-batch-extract-btn` so it never collides with `.tree-group-count`, and keep both `.tree-batch-extract-btn` and `.tree-extract-action-btn` borderless with restrained indigo hover tints ([DESIGN.md](../../DESIGN.md)).
 - **Guard**: `workbench.test.ts` "Unified cool Editorial Obsidian floating popovers and neutral sidebar triggers (PIT-49)".
 
@@ -355,3 +356,6 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-60] Reusing the wrong step or branch
 - Distinguish [branch generations and step ownership](../modules/timeline-and-what-if.md#4-what-if-dock--scenario-canvas-encoding). Guarded by `what_if_promotion.rs` and `ipc_contract_tests.rs`.
+
+### [PIT-61] Confirmed and persisted values differ
+- Resolve and freeze the destination before approval. Check source selections under the writer lock and parse candidate Markdown before commit. Guarded by `piAgentPermissions.test.ts`, `document_history.rs` and `what_if_identity.rs`.

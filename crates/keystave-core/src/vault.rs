@@ -14,7 +14,10 @@ mod modes;
 mod mutations;
 mod paths;
 mod secrets;
+mod source_move;
 mod sources;
+pub use sources::source_line_bounds;
+pub(crate) use sources::SourceSelection;
 mod sync;
 mod types;
 mod undo;
@@ -33,6 +36,7 @@ pub use secrets::{
     validate_api_key_env_name, SecretMigrationOutcome, SecretStorageBackend, SecretStorageStatus,
     ENCRYPTED_SECRETS_FILE, FALLBACK_SECRETS_FILE,
 };
+pub use source_move::{rename_new, source_tree_hash};
 pub use types::{
     DistillPrincipleResponse, ModeChangePreview, RebuildStats, SourceTreeScan, UndoResponse,
     UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput,

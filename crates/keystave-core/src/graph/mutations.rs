@@ -13,6 +13,7 @@ pub(crate) struct UndoableMutation {
     pub source_channel: String,
     pub what_if_snapshot_json: String,
     pub snapshots: Vec<MutationFileSnapshot>,
+    pub source_move: Option<super::SourceMove>,
     pub after_hash: String,
 }
 
@@ -107,11 +108,33 @@ impl GraphDb {
         after_hash: &str,
         what_if_snapshot_json: &str,
     ) -> Result<()> {
-        let files_json = if files_snapshots.is_empty() {
-            "[]".to_string()
-        } else {
-            serde_json::to_string(files_snapshots)?
-        };
+        self.record_mutation_files(
+            mutation_id,
+            case_id,
+            rel_file_path,
+            source_channel,
+            summary,
+            previous_markdown,
+            files_snapshots,
+            after_hash,
+            what_if_snapshot_json,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_mutation_files(
+        &self,
+        mutation_id: &str,
+        case_id: &str,
+        rel_file_path: &str,
+        source_channel: &str,
+        summary: &str,
+        previous_markdown: &str,
+        files: &(impl serde::Serialize + ?Sized),
+        after_hash: &str,
+        what_if_snapshot_json: &str,
+    ) -> Result<()> {
+        let files_json = serde_json::to_string(files)?;
         let inserted = self.conn.execute(
             r#"
             INSERT INTO mutation_log (
@@ -200,6 +223,10 @@ impl GraphDb {
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
+        let (source_move, snapshots) = serde_json::from_str::<
+            super::MutationFiles<MutationFileSnapshot>,
+        >(&row.get::<_, String>(6)?)?
+        .split();
         Ok(Some(UndoableMutation {
             mutation_id: row.get(0)?,
             case_id: row.get(1)?,
@@ -208,7 +235,8 @@ impl GraphDb {
             source_channel: row.get(4)?,
             what_if_snapshot_json: row.get(5)?,
             // A damaged multi-file snapshot must never degrade into a single-file undo.
-            snapshots: serde_json::from_str(&row.get::<_, String>(6)?)?,
+            snapshots,
+            source_move,
             after_hash: row.get(7)?,
         }))
     }

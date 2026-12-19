@@ -15,6 +15,8 @@ use crate::scene_view::FrameTelemetry;
 pub struct WhatIfStepExtras {
     pub generation_id: Option<String>,
     pub require_existing: bool,
+    pub expected_content: Option<String>,
+    pub expected_kind: Option<String>,
     pub maturity: Option<NodeMaturity>,
     pub previous_target_node_id: Option<String>,
     pub previous_relation: Option<String>,
@@ -166,8 +168,11 @@ impl WorkbenchController {
         let branch_id = format!("what-if/{slug}");
 
         let requested_pivot = pivot_node_id
-            .map(|p| p.trim().trim_start_matches('#').to_string())
-            .filter(|p| !p.is_empty());
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| p.trim().trim_start_matches('#').to_string());
+        if requested_pivot.as_deref() == Some("") {
+            bail!("Invalid what-if pivot node id");
+        }
 
         let target_case = case_id
             .map(|s| s.trim().to_string())
@@ -451,6 +456,8 @@ impl WorkbenchController {
         };
         let edit = NodeEdit {
             require_existing: extras.require_existing,
+            expected_content: extras.expected_content,
+            expected_kind: extras.expected_kind,
             expected_branch_generation: extras.generation_id,
             clear_event_time: event_time.as_ref().is_some_and(|s| s.trim().is_empty()),
             replace_entities: extras.entities.is_some(),

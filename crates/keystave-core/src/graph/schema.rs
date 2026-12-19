@@ -375,6 +375,7 @@ fn upgrade_history_columns(conn: &Connection) -> Result<()> {
 
 /// Recheck under the writer lock in case another opener has already updated the schema.
 pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
+    let missing_ownership = table_missing_column(conn, "nodes", "is_branch_step")?;
     ensure_additive_column_in_tx(
         conn,
         "nodes",
@@ -389,6 +390,12 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         "generation_id",
         "TEXT NOT NULL DEFAULT ''",
     )?;
+    if missing_ownership && table_columns(conn, "branches")?.contains("branch_id") {
+        conn.execute(
+            "UPDATE branches SET generation_id='' WHERE branch_id!='main'",
+            [],
+        )?;
+    }
     ensure_project_revision(conn)?;
     upgrade_history_columns(conn)?;
     if fts_tables_need_upgrade(conn)? && tables_match(conn, false)? {

@@ -48,7 +48,7 @@
 
 Node colors, 3D silhouettes, and edge line styles carry identical meaning across every canvas theme and across WebGL2 and Canvas 2D; themes change only ground, materials, pedestals, and wire texture.
 
-Scene nodes carry `is_folded` even when a status makes a folded node visible. Sandbox nodes supply their own `entities` because the entity ribbons describe main. The inspector sends only changed metadata and explicit edge changes ([IPC](ipc-and-mcp-contracts.md)). Hidden nodes and filtered edges make the rendered scene insufficient for assigning IDs or replacing all relations.
+Scene nodes carry `is_folded` even when a status makes a folded node visible. Sandbox nodes supply their own `entities` because the entity ribbons describe main. The inspector resolves edits by branch and ID, requiring a local step for sandbox edits. Branch-local edge candidates take precedence over same-ID mainline nodes in either scene order. The inspector sends only changed metadata and explicit edge changes ([IPC](ipc-and-mcp-contracts.md)). Hidden nodes and filtered edges make the rendered scene insufficient for assigning IDs or replacing all relations.
 
 ### 3.1 Semantic Class Colors & 2D Badges
 

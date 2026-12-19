@@ -165,7 +165,7 @@ export const IPC_CONTRACT = {
   }, "snapshot", ["files", "mutations"]),
   upsert_structured_node: command("Project", {
     case_id: "?string", branch_id: "?string", generation_id: "?string", section_heading: "?string", create_only: "?boolean",
-    remove_edges: "?strings", node: "node",
+    expected_content: "?string", expected_kind: "?string", remove_edges: "?strings", node: "node",
   }, "nodeWrite", graph),
   delete_structured_node: command("Project", { case_id: "string", node_id: "string", branch_id: "?string", generation_id: "?string" }, "snapshot", graph),
   promote_node_to_principle: command("Project", { case_id: "string", node_id: "string", principles_file: "?string" }, "snapshot", graph),
@@ -212,6 +212,7 @@ export const IPC_CONTRACT = {
   upsert_what_if_node: command("Project", {
     branch_id: "?string", branch_slug: "?string", generation_id: "?string", case_id: "?string", node_id: "?string",
     "kind|node_type": "?string", content: "?string", target_node_id: "?string", relation: "?string",
+    expected_content: "?string", expected_kind: "?string",
     previous_target_node_id: "?string", previous_relation: "?string", require_existing: "?boolean", maturity: "?string",
     event_time: "?string", entities: "?strings", sources: "?strings", causes: "?strings",
     supports: "?strings", depends_on: "?strings", links: "?strings", falsifies: "?strings",

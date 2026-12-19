@@ -282,8 +282,39 @@ pub struct MutationFileSnapshot {
     pub previous_markdown: Option<String>,
 }
 
+/// The tree itself is renamed, never serialized into history. Its digest
+/// prevents an undo from relocating files edited or added since the move.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourceMove {
+    pub from: String,
+    pub to: String,
+    pub directory: bool,
+    pub digest: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum MutationFiles<T> {
+    Documents(Vec<T>),
+    Move {
+        source_move: SourceMove,
+        files: Vec<T>,
+    },
+}
+
+impl<T> MutationFiles<T> {
+    pub fn split(self) -> (Option<SourceMove>, Vec<T>) {
+        match self {
+            Self::Documents(files) => (None, files),
+            Self::Move { source_move, files } => (Some(source_move), files),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MutationRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_move: Option<SourceMove>,
     pub mutation_id: String,
     pub case_id: String,
     pub file_path: String,

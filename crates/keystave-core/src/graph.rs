@@ -22,13 +22,14 @@ pub use history::StatusChange;
 pub(crate) use history::{is_visible_at_time, status_at};
 pub use promotion::{WhatIfStepPreview, WhatIfStepReference};
 pub use recall::RecallSeedProvider;
+pub(crate) use types::MutationFiles;
 pub use types::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint,
     ExternalRecallSeed, InvalidateRequest, InvalidateResponse, MatchedPrinciple,
     MutationFileSnapshot, MutationRecord, OverviewResponse, ProjectSummary, RecallRequest,
     RecallResponse, RecallVaultHints, RecalledEdge, RecalledNode, RelatedCaseSummary,
     RevalidateRequest, RevalidateResponse, SchemaFinding, SourceFileSummary,
-    SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail,
+    SourceInventorySummary, SourceMove, UnclassifiedKindUse, WhatIfBranchDetail,
 };
 
 pub const MAIN_BRANCH: &str = "main";

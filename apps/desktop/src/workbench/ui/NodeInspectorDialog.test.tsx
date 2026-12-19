@@ -286,6 +286,7 @@ test("editing sends only changed fields and explicit edge removals, never the vi
     case_id: "case-alpha",
     branch_id: "main",
     create_only: false,
+    expected_content: "Active decision", expected_kind: "decision",
     remove_edges: ["causes:fa-101"],
     node: { id: "de-201", kind: "decision", content: "Revised" },
   }));
@@ -516,4 +517,30 @@ test.each(["full", "slim"])("%s rejection keeps the node draft through save, del
     expect(draft().value).toBe("Private draft");
   }
   expect(calls.map(c => c.command)).toEqual(["upsert_structured_node", "delete_structured_node", "promote_node_to_principle"]);
+});
+
+test.each([true, false])("the clone owns its draft regardless of main row order (%s)", async mainFirst => {
+  const snap = makeSnapshot();
+  const branchId = "what-if/clone";
+  const clone = { ...snap.scene.nodes[1], branch_id: branchId, content: "Clone only", is_branch_step: true };
+  if (mainFirst) snap.scene.nodes.push(clone);
+  else snap.scene.nodes.unshift(clone);
+  snap.overview.what_if_details = [{
+    branch_id: branchId, generation_id: "live", case_id: "case-alpha",
+    title: "Clone", pivot_node_id: "fa-101", node_count: 1, parent_branch_id: "main", hypothesis: "",
+  }];
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openNodeInspectorModal({ mode: "edit", nodeId: "#de-201", branchId }));
+  const draft = document.getElementById("node-inspector-content") as HTMLTextAreaElement;
+  expect(draft.value).toBe("Clone only");
+  fireEvent.change(draft, { target: { value: "Clone only\nMore" } });
+  fireEvent.submit(document.getElementById("node-inspector-form")!);
+  expect(calls).toHaveLength(0);
+  fireEvent.change(draft, { target: { value: "Clone only" } });
+  await act(async () => { fireEvent.submit(document.getElementById("node-inspector-form")!); });
+  expect(calls[0].payload).toMatchObject({
+    expected_content: "Clone only", expected_kind: "decision",
+    branch_id: branchId, generation_id: "live", node: { id: "de-201", content: "Clone only" },
+  });
 });

@@ -21,7 +21,8 @@ export type ProjectScope = ReturnType<typeof projectScope> & { targetGeneration?
 export function branchScope(snapshot: RuntimeSnapshot | null, branchId: string): ProjectScope {
   const scope = projectScope(snapshot);
   const generation = branchGeneration(snapshot, branchId);
-  return generation ? { ...scope, targetGeneration: generation } : scope;
+  // A snapshot still being upgraded must never silently downgrade to an unpinned write.
+  return branchId.startsWith("what-if/") ? { ...scope, targetGeneration: generation ?? "" } : scope;
 }
 
 export function matchesScope(scope: ProjectScope, snapshot: ScopeSnapshot | null): boolean {

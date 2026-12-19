@@ -18,6 +18,8 @@ External MCP mainline upserts require a stable non-empty ID. For anonymous inspe
 
 [Core allocation](../../crates/keystave-core/src/vault/identity.rs) runs under the project write lock. A new case starts with the first free `f-NNN`, capture uses `<prefix>-auto-NN`, and source extraction uses `<prefix>-src-NN`. Internal references follow the newly allocated IDs. Standalone offline drafts include a deterministic suffix. [Workbench tests](../../crates/keystave-renderer/tests/case_identity.rs) cover creation order and replay.
 
+Case and branch node text occupies one line. Core reparses the candidate Markdown before committing an upsert. It verifies the expected IDs, content, dates, lifecycle, metadata, relations and sources. A multiline step, a text prefix parsed as metadata or a node hidden inside an unclosed fence rejects the entire write. [Round-trip tests](../../crates/keystave-core/tests/what_if_identity.rs) also check promotion rollback.
+
 Ordinary node edits preserve status and the original recording, falsification and review dates. Only lifecycle actions change invalidation and revalidation. A patch preserves omitted metadata and can explicitly clear event time, entities or sources. The [write contract](../arch/storage-and-bitemporal.md#3-sync-watcher--byte-exact-undo-protocol) covers edge replacement.
 
 ```markdown
@@ -46,7 +48,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
    - `[<kind>]`: NFKC + ASCII-lowercased scenario vocabulary tag (`fact`, `note`, `idea`, `question`, `option`, `decision`, `outcome`, `goal`, `principle`, Chinese mode tags, or custom `[自定义词]`), mapped via `ModeSchema::resolve_kind` to one of the 8 fixed semantic classes (`NodeClass` in §2) or `unclassified`.
    - `#<node_id>`: Node ID (`#f-101` or `#case_id/node_id`). Auto-generated IDs derive their ASCII prefix deterministically from the resolved `NodeClass` (`NodeClass::id_prefix` in `mode.rs`, mirrored by `DEFAULT_CLASS_ID_PREFIXES` / `resolveNodeIdPrefix` in `modeCatalog.ts`: `evidence -> f`, `claim -> c`, `question -> q`, `option -> o`, `decision -> d`, `outcome -> r`, `goal -> g`, `principle -> p`, `unclassified -> n`) across offline structuring, source extraction, built-in assistant upserts, and the node inspector dialog.
    - `@<event_time>`: Token starting with a digit (ISO-8601 date/timestamp). When omitted inline, `AstNode::effective_event_time()` inherits a normalized ISO date (`YYYY-MM-DD` or `YYYY-MM` parsed by `extract_date_from_section_heading` from `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYY-MM`, or `YYYY年M月(D日)?`) from the enclosing `## <heading>` during SQLite indexing—without injecting `@date` into the Markdown line (preserving byte-exact round-trip). Priority: `explicit inline @date` > `enclosing ## heading date` > `None (Undated)`.
-   - `@<entity_name>` / `@[<Entity Name>]`: Bare token starting with a non-digit, or bracketed `@[...]` for entities containing spaces.
+   - `@<entity_name>` / `@[<Entity Name>]`: Bare token starting with a non-digit, or bracketed `@[...]` for entities containing spaces or starting with a digit.
    - `(<modifier>, ...)`: Optional modifiers `folded`, `draft` / `working` / `settled` (`Maturity`, omitted when equal to the `kind` default), `recorded @YYYY-MM-DD`, `falsified @YYYY-MM-DD`, `revalidated @YYYY-MM-DD`, `stale`:
      - `recorded @…` (`nodes.recorded_at`, transaction time): resolved by `keystave_core::resolve_recorded_at`—explicit caller `recorded_at` wins; otherwise a **new** node gets `keystave_core::local_today()` and a **rewritten** node keeps its first recorded date. Emitted into Markdown only when it differs from `@<event_time>`. Hand-written nodes without the modifier index as effective event time, else `1970-01-01T00:00:00Z` (`sync_case_doc`), and keep that fallback on rewrite.
      - `falsified @…` (`nodes.invalidated_at`): defaults to `keystave_core::local_today()` when omitted ([PIT-35](../lessons/pitfalls.md)).
@@ -59,7 +61,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 
 ### 1.2 `principles/*.md` Syntax
 
-Heading `## [principle] #<prin_id> <title>` followed by bullet keys `- tags: [...]`, `- derived_from: [...]`, `- content: <text>`.
+Heading `## [principle] #<prin_id> <title>` followed by bullet keys `- tags: [...]`, `- derived_from: [...]`, `- content: <text>`. Distillation keeps an empty `derived_from` empty and checks the parsed record before saving. The title occupies one line. Multiline or quote-delimited prose uses a JSON string so a heading inside the content cannot start a second record. Updates replace only parsed heading and field lines. Promotion verifies a complete readable record in the destination before commit. An unclosed fence or comment rolls the entire change back, including source removal.
 
 ### 1.3 What-if branches
 

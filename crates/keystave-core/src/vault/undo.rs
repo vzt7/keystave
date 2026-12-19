@@ -32,14 +32,47 @@ impl Vault {
         Ok(path)
     }
 
+    /// Sandbox history cannot affect main, sources or another sandbox.
+    pub fn undo_in_branch(
+        &mut self,
+        mutation_id: Option<&str>,
+        branch: &str,
+    ) -> Result<UndoResponse> {
+        if branch == "main" {
+            return self.undo_mutation(mutation_id);
+        }
+        self.with_write_batch(|vault| {
+            let (_, rel, _) = vault.normalize_what_if_branch_and_path(branch)?;
+            vault.undo_mutation_inner(mutation_id, Some(&rel))
+        })
+    }
+
     pub(super) fn undo_mutation_inner(
         &mut self,
         mutation_id: Option<&str>,
+        branch_path: Option<&str>,
     ) -> Result<UndoResponse> {
         let mut entry = self
             .db
             .undoable_mutation(mutation_id)?
             .ok_or(KeystaveError::NothingToUndo)?;
+        if branch_path.is_some_and(|rel| {
+            entry.source_move.is_some()
+                || !entry.what_if_snapshot_json.is_empty()
+                || entry.file_path != rel
+                || entry.snapshots.is_empty()
+                || entry.snapshots.iter().any(|s| s.rel_path != rel)
+        }) {
+            return Err(KeystaveError::InvalidInput(
+                "Switch to main to undo changes outside this sandbox".into(),
+            ));
+        }
+        if entry.source_channel == "explorer-move" && entry.source_move.is_none() {
+            return Err(KeystaveError::InvalidInput(
+                "This legacy move has no original source snapshot. Move the source back manually."
+                    .into(),
+            ));
+        }
         let discard = is_discard(&entry.source_channel);
         // Early what-if entries predate file-backed branches. Recreate them only if
         // their path is still vacant. Discards stored a preview in previous_markdown.
@@ -54,7 +87,7 @@ impl Vault {
             Some((req, rel))
         };
 
-        if entry.snapshots.is_empty() && !discard {
+        if entry.snapshots.is_empty() && !discard && entry.source_move.is_none() {
             // Old single-file writes do not distinguish an empty file from a missing one.
             // Only a snapshot with an explicit null may authorize deletion.
             entry.snapshots.push(MutationFileSnapshot {
@@ -63,6 +96,7 @@ impl Vault {
             });
         }
         if legacy_branch.is_none()
+            && entry.source_move.is_none()
             && !entry
                 .snapshots
                 .iter()
@@ -76,7 +110,14 @@ impl Vault {
             let targets = entry.snapshots.iter().map(|snap| snap.rel_path.as_str());
             self.check_later_writes(
                 &entry.mutation_id,
-                targets.chain(legacy_branch.iter().map(|(_, rel)| rel.as_str())),
+                targets
+                    .chain(legacy_branch.iter().map(|(_, rel)| rel.as_str()))
+                    .chain(
+                        entry
+                            .source_move
+                            .iter()
+                            .flat_map(|m| [m.from.as_str(), m.to.as_str()]),
+                    ),
             )?;
         }
 
@@ -97,7 +138,22 @@ impl Vault {
                 .zip(&current)
                 .map(|(snap, text)| (snap.rel_path.as_str(), text.as_deref())),
         );
-        if !entry.snapshots.is_empty()
+        if let Some(movement) = &entry.source_move {
+            if movement.after_hash(&digest, &entry.snapshots)? != entry.after_hash {
+                return Err(undo_conflict(&entry.file_path));
+            }
+            // A later extraction can have introduced a reference in a completely
+            // different document without changing the moved source itself.
+            for change in self.citation_updates(&movement.to, &movement.from, movement.directory)? {
+                if !entry
+                    .snapshots
+                    .iter()
+                    .any(|s| s.rel_path == change.rel_path)
+                {
+                    return Err(undo_conflict(&change.rel_path));
+                }
+            }
+        } else if !entry.snapshots.is_empty()
             && digest != entry.after_hash
             && !legacy_branch_digest_matches(&entry.snapshots, &current, &entry.after_hash, discard)
         {
@@ -109,6 +165,9 @@ impl Vault {
             return Err(undo_conflict(&files.join(", ")));
         }
 
+        if let Some(movement) = &entry.source_move {
+            self.rename_source(&movement.inverse())?;
+        }
         for (snap, content) in entry.snapshots.iter().zip(&current) {
             self.replace_file(
                 &snap.rel_path,
@@ -168,7 +227,14 @@ impl Vault {
             rel_path: String,
         }
 
-        let path_key = |rel: &str| UndoPath::resolve(&self.mutation_path(rel)?);
+        let path_key = |rel: &str| {
+            let path = if rel.starts_with("sources/") {
+                Self::resolve_source_dir_in_root(self.root(), rel)?.1
+            } else {
+                self.mutation_path(rel)?
+            };
+            UndoPath::resolve(&path)
+        };
         let targets = targets.map(path_key).collect::<Result<HashSet<_>>>()?;
         let mut checked = HashSet::new();
         let mut check = |rel: String| -> Result<()> {
@@ -203,7 +269,14 @@ impl Vault {
                 }
             }
             check(row.get(0)?)?;
-            let files: Vec<SnapshotTarget> = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            let (movement, files) = serde_json::from_str::<
+                crate::graph::MutationFiles<SnapshotTarget>,
+            >(&row.get::<_, String>(1)?)?
+            .split();
+            if let Some(m) = movement {
+                check(m.from)?;
+                check(m.to)?;
+            }
             for file in files {
                 check(file.rel_path)?;
             }
@@ -242,7 +315,13 @@ impl UndoPath {
         targets: &HashSet<Self>,
         insensitive: impl FnOnce(&Path) -> Result<bool>,
     ) -> Result<bool> {
-        if targets.contains(self) {
+        let path = self.anchor.join(&self.missing);
+        if targets.contains(self)
+            || targets.iter().any(|t| {
+                let other = t.anchor.join(&t.missing);
+                path.starts_with(&other) || other.starts_with(&path)
+            })
+        {
             return Ok(true);
         }
         if !self.missing.as_os_str().is_empty() {

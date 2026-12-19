@@ -73,7 +73,7 @@ impl WorkbenchController {
         case_id: String,
         heading: &str,
         raw_text: &str,
-        citation: Option<&str>,
+        passage: Option<(&str, &str, &str)>,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         // Check before resolving credentials. Sandbox steps use the dedicated branch writer.
@@ -85,7 +85,7 @@ impl WorkbenchController {
         let router = StructurerRouter::new(config);
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        let upsert = vault.append_capture_with_router(
+        let upsert = vault.append_checked_capture(
             &router,
             &branch,
             StructuringContext {
@@ -93,9 +93,10 @@ impl WorkbenchController {
                 section_heading: Some(heading.to_string()),
                 raw_text: raw_text.to_string(),
             },
-            citation,
+            passage.map(|(citation, _, _)| citation),
             &local_today(),
             source_channel,
+            passage.map(|(_, path, raw)| (path, raw)),
         )?;
         let next_scene = vault.compute_layout(show_overlay, true)?;
 
@@ -122,9 +123,21 @@ impl WorkbenchController {
     /// IPC 7: `undo_last_mutation({ mutation_id?: string })`
     pub fn undo_last_mutation(&mut self, mutation_id: Option<String>) -> Result<UndoRefreshResult> {
         let start = Instant::now();
+        let branch = self.active_branch_id.clone();
         let vault = self.require_vault_mut()?;
-        let undo = vault.undo_mutation(mutation_id.as_deref())?;
+        let undo = vault.undo_in_branch(mutation_id.as_deref(), &branch)?;
+        let removed_branch =
+            branch != "main" && !vault.db().what_if_branch_ids()?.contains(&branch);
         let next_scene = vault.compute_layout(true, true)?;
+        if removed_branch {
+            self.active_branch_id = "main".into();
+        }
+        let vault = self.require_vault()?;
+        if Vault::resolve_rel_path_in_root(vault.root(), &self.active_file_path)
+            .map_or(true, |p| !p.exists())
+        {
+            self.active_file_path = default_active_file(vault);
+        }
         self.show_what_if_overlay = true;
         self.current_scene = next_scene;
         self.revisions.scene += 1;
@@ -517,9 +530,11 @@ impl WorkbenchController {
             _ => ("Core-Track", "痛点", "初始关键痛点与经历记录"),
         };
         let today = local_today();
+        let yaml_title = serde_json::to_string(title)?;
+        let title = title.replace(['\r', '\n'], " ");
         let mutation_id = self.require_vault_mut()?.write_case_template(&rel_path, |id| {
             format!(
-                "---\ncase_id: {slug}\ntitle: \"{title}\"\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #{id} @{today} {first_text}\n"
+                "---\ncase_id: {slug}\ntitle: {yaml_title}\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #{id} @{today} {first_text}\n"
             )
         })?;
         self.created_document(rel_path, mutation_id)
@@ -553,7 +568,6 @@ impl WorkbenchController {
         if self.active_branch_id != "main" {
             bail!("Distilling a principle requires the main branch.");
         }
-        let first_case = self.first_case_id();
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
         let result = vault.distill_principle(keystave_core::UpsertPrincipleInput {
@@ -566,11 +580,7 @@ impl WorkbenchController {
             } else {
                 tags
             },
-            derived_from: if derived_from.is_empty() {
-                first_case.into_iter().collect()
-            } else {
-                derived_from
-            },
+            derived_from,
         })?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
@@ -681,7 +691,7 @@ impl WorkbenchController {
     }
 
     /// Moves or renames a source file or source directory inside `<project_dir>`, atomically
-    /// rewriting matching `@source: sources/<old>...` citations across `.keystave/cases/*.md`
+    /// rewriting matching `@source: sources/<old>...` citations in cases and sandboxes
     /// (with `mutation_log` Undo snapshots) and keeping `active_file_path` in sync.
     pub fn move_source_entry(
         &mut self,
@@ -692,36 +702,8 @@ impl WorkbenchController {
         Ok(snap)
     }
 
-    fn move_and_rewrite_citations(
-        &mut self,
-        from: &Path,
-        to: &Path,
-        from_rel: &str,
-        to_rel: &str,
-        is_dir: bool,
-    ) -> Result<usize> {
-        self.ensure_project_writable()?;
-        let vault = self.require_vault_mut()?;
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::rename(from, to)?;
-        match vault.rewrite_source_citations_on_move(from_rel, to_rel, is_dir, "explorer-move") {
-            Ok(count) => Ok(count),
-            Err(error) => {
-                if from.try_exists()? || from.is_symlink() {
-                    bail!("{error}. Cannot restore {from_rel} because it was recreated. Source remains at {to_rel}");
-                }
-                fs::rename(to, from).with_context(|| {
-                    format!("{error}. Could not move {to_rel} back to {from_rel}")
-                })?;
-                Err(error.into())
-            }
-        }
-    }
-
     /// Moves or renames a source file or folder like [`Self::move_source_entry`], returning both
-    /// the refreshed snapshot and the number of rewritten `@source:` citations across cases.
+    /// the refreshed snapshot and the number of documents with updated citations.
     pub fn move_source_entry_with_count(
         &mut self,
         from_rel: &str,
@@ -737,7 +719,7 @@ impl WorkbenchController {
             .flatten()
             .filter(|p| p.is_file());
 
-        let rewritten_cases = if let Some(abs_from) = as_file {
+        let rewritten_cases = if as_file.is_some() {
             if !clean_to_input.starts_with("sources/") {
                 bail!("Target source file path must start with `sources/`: {to_rel}");
             }
@@ -748,13 +730,9 @@ impl WorkbenchController {
             if abs_to.exists() {
                 bail!("Destination `{clean_to_input}` already exists");
             }
-            let count = self.move_and_rewrite_citations(
-                &abs_from,
-                &abs_to,
-                &clean_from_input,
-                &clean_to_input,
-                false,
-            )?;
+            let count =
+                self.require_vault_mut()?
+                    .move_source(&clean_from_input, &clean_to_input, false)?;
             if self.active_file_path == clean_from_input {
                 self.active_file_path = clean_to_input;
             }
@@ -784,13 +762,9 @@ impl WorkbenchController {
             }
             let old_source_rel = format!("sources/{from_sub}");
             let new_source_rel = format!("sources/{to_sub}");
-            let count = self.move_and_rewrite_citations(
-                &abs_from,
-                &abs_to,
-                &old_source_rel,
-                &new_source_rel,
-                true,
-            )?;
+            let count =
+                self.require_vault_mut()?
+                    .move_source(&old_source_rel, &new_source_rel, true)?;
             let old_prefix = format!("{old_source_rel}/");
             if self.active_file_path.starts_with(&old_prefix) {
                 let tail = &self.active_file_path[old_source_rel.len()..];
@@ -805,62 +779,31 @@ impl WorkbenchController {
                 .require_vault_mut()?
                 .compute_layout(show_overlay, true)?;
             self.revisions.scene += 1;
-            self.revisions.mutations += 1;
         }
         self.revisions.files += 1;
+        self.revisions.mutations += 1;
         Ok((self.snapshot_state()?, rewritten_cases))
     }
 
-    /// Moves a source file/folder, case `.md`, or principles `.md` to the OS Trash (or
-    /// `$KEYSTAVE_TRASH_DIR` when overridden in automated tests) instead of `unlink`ing permanently.
+    /// Structured tiers require their own transactional operations and undo records.
     pub fn trash_vault_entry(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
         self.ensure_project_writable()?;
         let root = self.require_vault()?.root().to_path_buf();
-        let clean_rel = normalize_rel_path_slashes(rel_path);
-        if clean_rel.is_empty() || clean_rel == "sources" {
-            bail!("Cannot move the project root directory to Trash");
+        let rel = normalize_rel_path_slashes(rel_path);
+        if !rel.starts_with("sources/") {
+            bail!("Only source entries can be moved to Trash");
         }
-
-        let (abs_target, canonical_rel, is_indexed_doc) =
-            if let Ok(resolved_file) = Vault::resolve_rel_path_in_root(&root, &clean_rel) {
-                if resolved_file.is_file() {
-                    let is_indexed =
-                        clean_rel.starts_with("cases/") || clean_rel.starts_with("principles/");
-                    (resolved_file, clean_rel.clone(), is_indexed)
-                } else if clean_rel.starts_with("sources/") {
-                    let (sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, &clean_rel)?;
-                    if sub.is_empty() || !abs_dir.is_dir() {
-                        bail!("Entry `{clean_rel}` does not exist");
-                    }
-                    (abs_dir, format!("sources/{sub}"), false)
-                } else {
-                    bail!("Document `{clean_rel}` does not exist");
-                }
-            } else {
-                let (sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, &clean_rel)?;
-                if sub.is_empty() {
-                    bail!("Cannot move the project root directory to Trash");
-                }
-                if !abs_dir.is_dir() {
-                    bail!("Entry `{clean_rel}` does not exist");
-                }
-                (abs_dir, format!("sources/{sub}"), false)
-            };
-
-        move_path_to_trash(&abs_target)?;
-
-        if is_indexed_doc {
-            let show_overlay = self.show_what_if_overlay;
-            let vault = self.require_vault_mut()?;
-            vault.sync_all()?;
-            self.current_scene = vault.compute_layout(show_overlay, true)?;
-            self.revisions.scene += 1;
-            self.revisions.mutations += 1;
-        }
-
-        let dir_prefix = format!("{canonical_rel}/");
-        if self.active_file_path == canonical_rel || self.active_file_path.starts_with(&dir_prefix)
+        let (sub, target) = Vault::resolve_source_dir_in_root(&root, &rel)?;
+        if sub.is_empty()
+            || target.is_symlink()
+            || !(target.is_dir()
+                || target.is_file() && Vault::is_supported_source_extension(&target))
         {
+            bail!("Invalid source entry: {rel}");
+        }
+        move_path_to_trash(&target)?;
+        let rel = format!("sources/{sub}");
+        if self.active_file_path == rel || self.active_file_path.starts_with(&format!("{rel}/")) {
             self.active_file_path = default_active_file(self.require_vault()?);
         }
         self.revisions.files += 1;
@@ -891,41 +834,107 @@ impl WorkbenchController {
         }
         let root = self.require_vault()?.root().to_path_buf();
         let (_clean_sub, dest_dir) = Vault::resolve_source_dir_in_root(&root, target_dir)?;
-        fs::create_dir_all(&dest_dir)?;
-
-        let canon_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-        let mut first_imported_source: Option<String> = None;
-
-        let mut copied = 0;
+        // Validate all destinations before publishing any file. Staging in the
+        // destination filesystem also detects case/normalization aliases.
+        let nearest = dest_dir
+            .ancestors()
+            .find(|p| p.exists())
+            .context("No destination directory")?;
+        let canonical_parent = fs::canonicalize(nearest)?;
+        let mut names = HashSet::new();
+        let mut plan = Vec::new();
         for src in external_paths {
-            if !src.exists() {
-                bail!("Source path does not exist: {}", src.display());
-            }
-            let Some(file_name) = src.file_name() else {
-                continue;
+            let Some(name) = src.file_name() else {
+                bail!("Cannot import a filesystem root");
             };
-            let name_str = file_name.to_string_lossy();
-            if name_str.starts_with('.') {
+            if name.to_string_lossy().starts_with('.') {
                 continue;
             }
-            let canon_src = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
-            if canon_root.starts_with(&canon_src) {
-                bail!(
-                    "Cannot import `{}` into a directory inside itself",
-                    src.display()
-                );
+            if src.is_symlink() {
+                bail!("Cannot import a symbolic link: {}", src.display());
             }
-            let dst = dest_dir.join(file_name);
+            let canon_src = fs::canonicalize(src)?;
+            let dst = dest_dir.join(name);
             if same_path(&canon_src, &dst) {
                 continue;
             }
-            if dst.exists() {
-                bail!("`{name_str}` already exists in the target folder");
+            if canonical_parent.starts_with(&canon_src)
+                || root.canonicalize()?.starts_with(&canon_src)
+            {
+                bail!("Cannot import a directory into itself: {}", src.display());
             }
-            copied +=
-                copy_external_entry_filtered(&canon_src, &dst, &root, &mut first_imported_source)?;
+            if !names.insert(name) || dst.try_exists()? || dst.is_symlink() {
+                bail!(
+                    "{} already exists in the target folder",
+                    name.to_string_lossy()
+                );
+            }
+            plan.push((canon_src, name, dst));
         }
-
+        if plan.is_empty() {
+            return Ok((self.snapshot_state()?, 0));
+        }
+        let stage = tempfile::Builder::new()
+            .prefix(".ks-import-")
+            .tempdir_in(nearest)?;
+        let mut copied = 0;
+        let mut first_imported_source = None;
+        let mut staged_versions = Vec::with_capacity(plan.len());
+        for (source, name, _) in &plan {
+            let temp = stage.path().join(name);
+            if temp.try_exists()? {
+                bail!("Duplicate import target: {}", name.to_string_lossy());
+            }
+            copied += copy_external_entry_filtered(
+                source,
+                &temp,
+                stage.path(),
+                &mut first_imported_source,
+            )?;
+            staged_versions.push(keystave_core::vault::source_tree_hash(&temp)?);
+        }
+        fs::create_dir_all(&dest_dir)?;
+        for (index, (_, name, dst)) in plan.iter().enumerate() {
+            if let Err(err) = keystave_core::vault::rename_new(&stage.path().join(name), dst) {
+                for ((_, prior, installed), version) in
+                    plan[..index].iter().zip(&staged_versions).rev()
+                {
+                    let rollback = stage.path().join(prior);
+                    if let Err(reason) = keystave_core::vault::rename_new(installed, &rollback) {
+                        self.revisions.files += 1;
+                        bail!(
+                            "Import failed ({err}), partial import remains at {} ({reason})",
+                            installed.display()
+                        );
+                    }
+                    // TempDir removes staged data on drop. Preserve a published entry
+                    // if another writer changed it before we could roll it back.
+                    if keystave_core::vault::source_tree_hash(&rollback)
+                        .as_ref()
+                        .ok()
+                        != Some(version)
+                    {
+                        self.revisions.files += 1;
+                        if keystave_core::vault::rename_new(&rollback, installed).is_err() {
+                            let saved = stage.keep();
+                            bail!(
+                                "Import failed ({err}), changed files preserved in {}",
+                                saved.display()
+                            );
+                        }
+                        bail!(
+                            "Import failed ({err}), changed entry preserved at {}",
+                            installed.display()
+                        );
+                    }
+                }
+                return Err(err.into());
+            }
+        }
+        let first_imported_source = first_imported_source.and_then(|rel| {
+            let path = dest_dir.join(rel.strip_prefix("sources/")?);
+            Vault::rel_path_from_abs(&root, &path)
+        });
         if let Some(first_rel) = first_imported_source {
             self.active_file_path = first_rel;
         }
@@ -948,7 +957,8 @@ impl WorkbenchController {
         let root = self.require_vault()?.root().to_path_buf();
         // The named source, else the open one, else the vault's first; a vault without source
         // notes has nothing to cite, so the write is refused rather than citing a sample note.
-        let resolved_source_path = match source_path.filter(|s| !s.trim().is_empty()) {
+        let resolved_source_path = match source_path {
+            Some(path) if path.trim().is_empty() => bail!("Missing source path"),
             Some(path) => normalize_rel_path_slashes(&path),
             None if self.active_file_path.starts_with("sources/") => self.active_file_path.clone(),
             None => list_markdown_files_and_dirs_in_vault(self.require_vault()?)
@@ -1009,7 +1019,7 @@ impl WorkbenchController {
             target_case,
             "从来源手稿提炼 (Distilled from Sources)",
             &excerpt_text,
-            Some(&citation),
+            Some((&citation, &clean_source_path, &source_raw)),
             "source-distiller",
         )?;
         self.snapshot_state()

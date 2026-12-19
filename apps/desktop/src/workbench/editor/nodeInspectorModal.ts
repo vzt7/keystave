@@ -6,9 +6,16 @@ import { hooks, type OpenNodeInspectorOptions } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { closeAllKsModals } from "../core/modals.ts";
 import { branchScope } from "../core/projectScope.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
 import { wb } from "../core/state.ts";
 
 const cleanId = (raw: string | null | undefined) => (raw ?? "").trim().replace(/^#/, "");
+
+/** An inherited baseline is a reference candidate, never an editable branch step. */
+export function inspectorNode(snapshot: RuntimeSnapshot, branch: string, id: string) {
+  return snapshot.scene.nodes.find(n => cleanId(n.node_id) === id &&
+    (n.branch_id || "main") === branch && (branch === "main" || n.is_branch_step !== false));
+}
 
 export function openNodeInspectorModal(opts: OpenNodeInspectorOptions): void {
   if (!wb.SNAP) return;
@@ -21,11 +28,7 @@ export function openNodeInspectorModal(opts: OpenNodeInspectorOptions): void {
   const targetCleanId = cleanId(opts.nodeId);
   const existingNode =
     opts.mode === "edit" && targetCleanId
-      ? wb.SNAP.scene.nodes.find(
-          (n) =>
-            cleanId(n.node_id) === targetCleanId &&
-            ((n.branch_id || "main") === branchId || n.branch_id === "main"),
-        )
+      ? inspectorNode(wb.SNAP, branchId, targetCleanId)
       : undefined;
 
   const activeFileCaseId = wb.SNAP.active_file_path.startsWith("cases/")

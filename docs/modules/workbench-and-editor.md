@@ -75,5 +75,5 @@ Panel boundaries (rendered via `sidebarStore.ts` into `[data-react-island]` host
 ### 4.3 `@source` Citations, Extraction & Mutation Diff
 
 - **Citations (`sourceCitations.ts`, `citationModel.ts`)**: Following `@source` opens the source note, highlights `#L<a>-L<b>`, and stores a return breadcrumb in `#source-manuscript-bar`. Extraction triggers live exclusively in the left sidebar `sources/` list; structured docs show read-only status, inspector buttons, and provenance chips.
-- **Mutation Diff (`mutationDiff.ts`)**: Renders before/after Markdown line diffs inside the drawer, frames affected canvas targets, and gates revert through confirmation → `undo_last_mutation`.
+- **Mutation Diff (`mutationDiff.ts`)**: Renders before/after Markdown line diffs inside the drawer, frames affected canvas targets, and gates revert through confirmation → `undo_last_mutation`. The drawer, sidebar, agent cards and tray check the [host result](../../apps/desktop/src/workbench/core/undo.ts) before marking success. On conflict the drawer keeps the diff open and a toast reports the error. The confirmation pins the displayed mutation ID even if a newer entry arrives.
 - **Create-document dialog (`#create-doc-modal`, `createDocModal.ts`)**: Creates `sources/` notes dated via `localDateString()`; structured `cases/*.md` are created through extraction, Cmd+K, or MCP.

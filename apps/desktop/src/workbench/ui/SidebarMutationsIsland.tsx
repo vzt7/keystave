@@ -27,6 +27,7 @@ import {
   requestClearMutationLogWithConfirm,
   requestUndoMutationWithConfirm,
 } from "../core/modals.ts";
+import { undoConfirmedMutation } from "../core/undo.ts";
 import { wb } from "../core/state.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
@@ -299,11 +300,11 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                         const mutId = m.mutation_id;
                         requestUndoMutationWithConfirm({
                           mutationId: mutId,
-                          onConfirm: async () => {
+                          onConfirm: async (id) => {
+                            if (!(await undoConfirmedMutation(id))) return;
                             if (mutId && mutId === wb.activeDiffMutationId) {
                               closeMutationDiffInDrawer();
                             }
-                            await callIpc("undo_last_mutation", { mutation_id: mutId });
                             renderWhatIfBottomDock(true);
                             showToast(t("top.undo"), "UNDO");
                           },

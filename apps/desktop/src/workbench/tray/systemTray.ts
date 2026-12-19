@@ -5,6 +5,7 @@ import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
+import { undoConfirmedMutation } from "../core/undo.ts";
 import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import { bumpAgentLaunchpadRev } from "../agent/agentStore.ts";
@@ -244,8 +245,8 @@ export async function copyBuiltinMcpCommand(): Promise<void> {
 
 export function undoLastMcpMutation(): void {
   requestUndoMutationWithConfirm({
-    onConfirm: async () => {
-      await callIpc("undo_last_mutation", {});
+    onConfirm: async (id) => {
+      if (!(await undoConfirmedMutation(id))) return;
       showToast(t("top.undo"), "UNDO");
     },
   });

@@ -12,6 +12,7 @@ import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
+import { undoConfirmedMutation } from "../core/undo.ts";
 import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
@@ -285,8 +286,8 @@ export async function onAgentFeedClick(ev: MouseEvent) {
       mutationId: card.mutationId,
       summary: card.title,
       relPath: card.meta,
-      onConfirm: async () => {
-        await callIpc("undo_last_mutation", { mutation_id: card.mutationId });
+      onConfirm: async (id) => {
+        if (!(await undoConfirmedMutation(id))) return;
         card.undone = true;
         bumpAgentFeed();
         renderAgentChatFeed(true);

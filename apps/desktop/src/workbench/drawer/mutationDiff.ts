@@ -6,6 +6,7 @@ import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
+import { undoConfirmedMutation } from "../core/undo.ts";
 import { wb } from "../core/state.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { setActiveDiffMutationId } from "../sidebar/sidebarStore.ts";
@@ -26,11 +27,12 @@ export function closeMutationDiffInDrawer(): void {
 
 export function revertActiveMutationDiff(): void {
   const mutId = wb.activeDiffMutationId;
+  if (!mutId) return;
   requestUndoMutationWithConfirm({
     mutationId: mutId,
-    onConfirm: async () => {
+    onConfirm: async (id) => {
+      if (!(await undoConfirmedMutation(id))) return;
       closeMutationDiffInDrawer();
-      await callIpc("undo_last_mutation", mutId ? { mutation_id: mutId } : {});
       renderWhatIfBottomDock(true);
       showToast(t("diff.revertedToast"), "UNDO");
     },

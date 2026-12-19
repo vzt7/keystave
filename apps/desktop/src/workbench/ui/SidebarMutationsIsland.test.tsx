@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { notifyToastProviderMounted, toastManager } from "../../lib/toast.ts";
 import { HUD_PORTAL_ID } from "#lib/portal";
 import { hudStore } from "../core/hudStore.ts";
-import { closeAllKsModals } from "../core/modals.ts";
+import { closeAllKsModals, confirmActionConfirmModal } from "../core/modals.ts";
+import { undoLastMcpMutation } from "../tray/systemTray.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 
@@ -20,6 +22,7 @@ interface RecordedIpc {
 }
 
 let calls: RecordedIpc[] = [];
+let undoError: string | null = null;
 
 function makeSnapshot(mutations: MutationLogEntry[], byokEnabled = true): RuntimeSnapshot {
   return {
@@ -73,6 +76,7 @@ function makeSnapshot(mutations: MutationLogEntry[], byokEnabled = true): Runtim
 
 beforeEach(() => {
   calls = [];
+  undoError = null;
   wb.currentLang = "zh";
   wb.activeDiffMutationId = null;
   wb.agentUnreadActivity = 0;
@@ -116,7 +120,7 @@ beforeEach(() => {
             command: String(args.command ?? ""),
             payload: (args.payload ?? {}) as Record<string, unknown>,
           });
-          return { snapshot_omitted: true, result: null, error: null };
+          return { snapshot_omitted: true, result: null, error: args.command === "undo_last_mutation" ? undoError : null };
         }
         return wb.SNAP;
       },
@@ -389,4 +393,44 @@ test("SidebarMutationsIsland places channel icon + label before timestamp for bu
   expect(metaChildren.map((el) => el.className)).toEqual(["mut-channel", "mut-time"]);
   expect(agentCard?.querySelector(".mut-channel")?.textContent).toBe("agent");
   expect(agentCard?.querySelector('.mut-channel svg[data-mgc="mgc_bot_line"]')).not.toBeNull();
+});
+
+test("a rejected undo reports the conflict and leaves the selected diff open", async () => {
+  const mutation: MutationLogEntry = {
+    mutation_id: "conflict", case_id: "case-1", file_path: "cases/case-1.md",
+    source_channel: "mcp", summary: "Update #n-1", undone: false, created_at: "2026-11-13 09:00:00",
+  };
+  wb.SNAP = makeSnapshot([mutation]);
+  hudStore.getState().setSnapshot(wb.SNAP);
+  render(<><SidebarMutationsIsland /><ActionConfirmDialog /></>);
+  await act(async () => openMutationDiffInDrawer(mutation.mutation_id));
+  undoError = "Undo conflict: cases/case-1.md";
+  const unmountToasts = notifyToastProviderMounted();
+  const toast = vi.spyOn(toastManager, "add");
+  try {
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.mut-undo-btn[data-mut-id="conflict"]')!);
+    fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      type: "error", title: undoError,
+    })));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(wb.activeDiffMutationId).toBe(mutation.mutation_id);
+  } finally {
+    toast.mockRestore();
+    unmountToasts();
+  }
+});
+
+test("tray confirmation targets the pending entry shown before a new edit arrives", async () => {
+  const pending: MutationLogEntry = {
+    mutation_id: "shown", case_id: "case-1", file_path: "cases/case-1.md",
+    source_channel: "mcp", summary: "Update #n-1", undone: false, created_at: "2026-11-13 09:00:00",
+  };
+  wb.SNAP = makeSnapshot([{ ...pending, mutation_id: "spent", undone: true }, pending]);
+  undoLastMcpMutation();
+  wb.SNAP = makeSnapshot([{ ...pending, mutation_id: "new" }, pending]);
+  await confirmActionConfirmModal();
+  expect(calls.find((c) => c.command === "undo_last_mutation")?.payload).toMatchObject({
+    mutation_id: "shown",
+  });
 });

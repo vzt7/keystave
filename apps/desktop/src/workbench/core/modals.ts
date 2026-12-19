@@ -84,12 +84,13 @@ export function requestUndoMutationWithConfirm(opts: {
   mutationId?: string | null;
   summary?: string | null;
   relPath?: string | null;
-  onConfirm: () => void | Promise<void>;
+  onConfirm: (mutationId?: string) => void | Promise<void>;
 }): void {
   const recent = wb.SNAP?.overview?.recent_mutations ?? [];
-  const matched = opts.mutationId
+  const matched = opts.mutationId != null
     ? recent.find((m) => m.mutation_id === opts.mutationId)
-    : recent[0];
+    : recent.find((m) => !m.undone);
+  const mutationId = opts.mutationId ?? matched?.mutation_id;
   const targetBadge =
     opts.relPath?.trim() ||
     matched?.file_path?.trim() ||
@@ -97,14 +98,14 @@ export function requestUndoMutationWithConfirm(opts: {
   const rawSummary = opts.summary?.trim() || matched?.summary?.trim() || "";
   const targetDetail = rawSummary ? formatMutationHumanSummary(rawSummary) : "";
   openActionConfirmModal({
-    actionKey: `undo-mutation::${opts.mutationId || matched?.mutation_id || "latest"}`,
+    actionKey: `undo-mutation::${mutationId ?? "latest"}`,
     tone: "danger",
     title: t("confirm.undoMutationTitle"),
     description: t("confirm.undoMutationDesc"),
     targetBadge,
     targetDetail,
     confirmLabel: t("confirm.undoMutationConfirmBtn"),
-    onConfirm: opts.onConfirm,
+    onConfirm: () => opts.onConfirm(mutationId),
   });
 }
 

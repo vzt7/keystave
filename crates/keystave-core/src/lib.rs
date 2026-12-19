@@ -47,10 +47,11 @@ pub use format_versions::{
 pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint,
     ExternalRecallSeed, GraphDb, InvalidateRequest, InvalidateResponse, MatchedPrinciple,
-    MutationFileSnapshot, MutationRecord, OverviewResponse, ProjectSummary, RecallRequest,
-    RecallResponse, RecallSeedProvider, RecallVaultHints, RecalledEdge, RecalledNode,
-    RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SchemaFinding, SourceFileSummary,
-    SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail, MAIN_BRANCH,
+    MutationFileSnapshot, MutationRecord, OverviewResponse, ProjectRevision, ProjectSummary,
+    RecallRequest, RecallResponse, RecallSeedProvider, RecallVaultHints, RecalledEdge,
+    RecalledNode, RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SchemaFinding,
+    SourceFileSummary, SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail,
+    MAIN_BRANCH,
 };
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,

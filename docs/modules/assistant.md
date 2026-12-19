@@ -51,6 +51,8 @@ Registered in [`piAgentRuntime.ts`](../../apps/desktop/src/piAgentRuntime.ts), [
 | `keystave_manage_what_if` / `keystave_undo` | `danger` | `delete_step` / `promote` / `discard` on `what-if/*`; reverts the requested pending entry only if its [file versions match](../arch/storage-and-bitemporal.md#3-sync-watcher--byte-exact-undo-protocol). |
 | plugin `agent.tool` | `risk` (`write` default) | Dynamic plugin tool with optional JSON Schema; cannot shadow built-in tools or downgrade built-in risk. |
 
+For read tools the host checks the [snapshot baseline](../standards/ipc-and-mcp-contracts.md#1-tauri-commands). If a read imports an external edit during sync, its result includes the refreshed snapshot domains.
+
 **Permission matrix (`[agent] permission` via `set_agent_permission`, default `confirm_risky`)**:
 - `read_only`: allows `read`/`view`, blocks `write`/`danger`.
 - `confirm_writes`: confirms `write` and `danger`.

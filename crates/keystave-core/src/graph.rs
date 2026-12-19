@@ -32,6 +32,17 @@ pub use types::{
 pub const MAIN_BRANCH: &str = "main";
 pub(super) const DETERMINISTIC_EPOCH: &str = "1970-01-01T00:00:00Z";
 
+/// Project-local commit sequence. Each domain remembers the last generation that
+/// affected it. A history clear and a note save do not require a new graph layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProjectRevision {
+    pub generation: u64,
+    pub graph: u64,
+    pub files: u64,
+    /// Resolved mode used to classify the shared graph, including local overrides.
+    pub mode_hash: Option<[u8; 32]>,
+}
+
 pub struct GraphDb {
     pub(crate) conn: Connection,
     pub(crate) read_only_newer_version: bool,
@@ -138,6 +149,42 @@ PRAGMA busy_timeout = 5000;",
             conn,
             read_only_newer_version: false,
         })
+    }
+
+    pub fn project_revision(&self) -> Result<ProjectRevision> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT generation, graph, files,
+                    (SELECT projection_hash FROM branches WHERE branch_id = 'main')
+             FROM project_revision WHERE id = 1",
+            )?
+            .query_row([], |row| {
+                Ok(ProjectRevision {
+                    generation: row.get(0)?,
+                    graph: row.get(1)?,
+                    files: row.get(2)?,
+                    mode_hash: row.get(3)?,
+                })
+            })?)
+    }
+
+    pub(crate) fn advance_project_revision(&self, graph: bool, files: bool) -> Result<()> {
+        let updated = self
+            .conn
+            .prepare_cached(
+                "UPDATE project_revision SET generation = generation + 1,
+                graph = CASE WHEN ?1 THEN generation + 1 ELSE graph END,
+                files = CASE WHEN ?2 THEN generation + 1 ELSE files END
+             WHERE id = 1",
+            )?
+            .execute([graph, files])?;
+        if updated != 1 {
+            return Err(KeystaveError::InvalidInput(
+                "Missing project revision".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn connection(&self) -> &Connection {

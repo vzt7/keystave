@@ -335,9 +335,9 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `implicit_targets.rs`, `lib.rs`, and `workbench.test.ts` PIT-37 tests.
 
 ### [PIT-38] A file saved in another editor never reaches the canvas
-- **Cause**: Unstarted watcher, orphaned index rows on file delete, and hashless empty principle files.
-- **Rule**: Run `TauriHostBridge::watch_vault` → `WorkbenchController::sync_external_changes`, forget deleted files in `sync_all`, and hash every principles file in `principle_docs` ([storage-and-bitemporal.md](../arch/storage-and-bitemporal.md), [system-and-host.md](../arch/system-and-host.md)).
-- **Guard**: `external_edits.rs` (core & renderer) and `lib.rs`.
+- A second process can index a file before its watcher event arrives. A zero sync count says nothing about the displayed scene.
+- Start `TauriHostBridge::watch_vault`, forget deletions and hash empty principle files. Compare [committed generations](../arch/storage-and-bitemporal.md#3-sync-watcher--byte-exact-undo-protocol) on watcher events and polls. Check [IPC baselines](../standards/ipc-and-mcp-contracts.md#1-tauri-commands) before acknowledging updates.
+- Guards include `external_edits.rs`, `workbench_sync.rs`, `what_if_sync.rs` and `ipc.test.tsx`.
 
 ### [PIT-54] Silent overwrite or lost undo
 - **Cause**: Reused IDs, partial writes, unchecked undo and destructive rebuilds.

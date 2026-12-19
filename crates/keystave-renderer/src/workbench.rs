@@ -226,6 +226,50 @@ impl WorkbenchController {
         self.revisions.tray += 1;
     }
 
+    /// The other writer may already have synced Markdown to the shared database.
+    /// Compare the committed generation with the version actually used for this scene.
+    fn refresh_project_projection(&mut self) -> Result<bool> {
+        let Some(vault) = self.vault.as_mut() else {
+            return Ok(false);
+        };
+        let seen = self.current_scene.project_revision;
+        let current = vault.db().project_revision()?;
+        if current == seen {
+            return Ok(false);
+        }
+        let graph_changed = current.graph != seen.graph || current.mode_hash != seen.mode_hash;
+        if graph_changed {
+            let next = vault.compute_layout(self.show_what_if_overlay, true)?;
+            if self.active_branch_id != "main"
+                && !vault
+                    .db()
+                    .what_if_branch_ids()?
+                    .contains(&self.active_branch_id)
+            {
+                self.active_branch_id = "main".to_string();
+            }
+            self.current_scene = next;
+            self.revisions.scene += 1;
+        } else {
+            // A source edit or history clear leaves the scene valid.
+            self.current_scene.project_revision = current;
+        }
+        if self.current_scene.project_revision.mode_hash != seen.mode_hash {
+            self.revisions.config += 1;
+        }
+        if self.current_scene.project_revision.files != seen.files {
+            if Vault::resolve_rel_path_in_root(vault.root(), &self.active_file_path)
+                .map(|path| !path.exists())
+                .unwrap_or(true)
+            {
+                self.active_file_path = default_active_file(vault);
+            }
+            self.revisions.files += 1;
+        }
+        self.revisions.mutations += 1;
+        Ok(graph_changed)
+    }
+
     fn sync_external_project_and_safety(&mut self) -> Result<()> {
         self.refresh_canvas_themes();
         let (_, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&self.home_dir);
@@ -238,7 +282,7 @@ impl WorkbenchController {
                 ) {
                     if is_initialized_vault_dir(&ext_root) {
                         if let Ok(mut next_vault) = Vault::open(&ext_root) {
-                            let _ = next_vault.sync_all();
+                            next_vault.sync_all()?;
                             if let Ok(next_scene) =
                                 next_vault.compute_layout(self.show_what_if_overlay, true)
                             {
@@ -258,21 +302,15 @@ impl WorkbenchController {
                 }
             }
         }
-        // Low-frequency 30s safety sync (external edits arrive via VaultWatcher; poll path never runs sync_all every 2s).
+        // Polling normally reads one revision row. The infrequent filesystem scan
+        // catches edits by non-Keystave tools when notification delivery was lost.
         if self.last_safety_sync.elapsed() >= SAFETY_SYNC_INTERVAL {
             self.last_safety_sync = Instant::now();
-            if let Some(ref mut vault) = self.vault {
-                if let Ok((c_changed, p_changed)) = vault.sync_all() {
-                    if c_changed > 0 || p_changed > 0 {
-                        self.current_scene =
-                            vault.compute_layout(self.show_what_if_overlay, true)?;
-                        self.revisions.scene += 1;
-                        self.revisions.files += 1;
-                        self.revisions.mutations += 1;
-                    }
-                }
+            if let Some(vault) = self.vault.as_mut() {
+                vault.sync_all()?;
             }
         }
+        self.refresh_project_projection()?;
         Ok(())
     }
 

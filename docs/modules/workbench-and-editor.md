@@ -15,7 +15,7 @@ This document covers the desktop shell surrounding the canvas—boot & snapshot 
 2. **Persisted HUD state**: restores custom positions, viewport, and sidebar state.
 3. **Panel mount**: mounts `<HudRoot>` synchronously (`flushSync`) before legacy CodeMirror, drawer, sidebar, custom select, tray, and plugin host wiring.
 4. **Controls & input**: binds panel listeners, hover tooltips, and `wireGlobalShortcuts()` last.
-5. **Runtime loop**: applies initial language, starts the canvas loop, fetches `snapshot_state`, subscribes to host `ks://revisions-changed` push events, and enables fallback polling (paused during pending saves or timeline playback).
+5. **Runtime loop**: applies initial language, starts the canvas loop, fetches `snapshot_state`, subscribes to host `ks://revisions-changed` push events, and enables fallback polling (paused during pending saves or timeline playback). [Snapshot reconciliation](../standards/ipc-and-mcp-contracts.md#1-tauri-commands) coalesces duplicate notifications and checks the active project before merging a delta. External file additions preserve the open document when it still exists.
 
 Every incoming snapshot flows through `applySnapshotToWorkspace` (`workspaceSync.ts`): updates `wb.SNAP` and `hudStore`, restores/fits viewport on project switch, installs `canvas_theme_catalog`, reconciles legacy controls without disturbing scroll/focus on unchanged polls ([PIT-21](../lessons/pitfalls.md)), reloads the open editor under `wb.isApplyingRemoteDoc` on external disk changes, and emits plugin graph events.
 

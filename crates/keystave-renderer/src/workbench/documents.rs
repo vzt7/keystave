@@ -115,8 +115,7 @@ impl WorkbenchController {
     pub fn clear_mutation_log(&mut self) -> Result<WorkbenchHudSnapshot> {
         self.ensure_project_writable()?;
         let vault = self.require_vault_mut()?;
-        let _deleted = vault.clear_mutation_log()?;
-        self.revisions.mutations += 1;
+        vault.clear_mutation_log()?;
         self.snapshot_state()
     }
 
@@ -233,9 +232,16 @@ impl WorkbenchController {
         if let Some(scene) = next_scene {
             self.current_scene = scene;
             self.revisions.scene += 1;
+            self.revisions.files += 1;
+            self.revisions.mutations += 1;
+        } else {
+            let before = self.revisions.files;
+            self.refresh_project_projection()?;
+            if self.revisions.files == before {
+                // A no-op save can still make another file active.
+                self.revisions.files += 1;
+            }
         }
-        self.revisions.files += 1;
-        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -876,7 +882,7 @@ impl WorkbenchController {
 
     /// Brings edits made outside Keystave (another editor, `git pull`, a file manager) into the
     /// workbench. `paths` come from `keystave_core::VaultWatcher`; when one is an indexed case or
-    /// principles document of the active project, re-indexes (`Vault::sync_all`), recomputes the
+    /// principles or branch document, syncs the index and refreshes a lagging
     /// scene, and moves off an open document that was deleted. External changes to source notes or
     /// source subdirectories bump `revisions.files` so the HUD refreshes the nested file tree.
     pub fn sync_external_changes(&mut self, paths: &[PathBuf]) -> Result<bool> {
@@ -925,35 +931,25 @@ impl WorkbenchController {
             touches_active_sources = true;
         }
 
-        if touches_active_sources {
-            self.revisions.files += 1;
-            let open_gone = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
+        if !touches_active_sources && !touches_active_index {
+            return Ok(false);
+        }
+        if touches_active_index {
+            vault.sync_all()?;
+        }
+        let before = self.revisions.files;
+        let refreshed = self.refresh_project_projection()?;
+        if touches_active_sources && self.revisions.files == before {
+            let vault = self.require_vault()?;
+            let open_gone = Vault::resolve_rel_path_in_root(vault.root(), &self.active_file_path)
                 .map(|p| !p.exists())
                 .unwrap_or(true);
             if open_gone && self.active_file_path.starts_with("sources/") {
                 self.active_file_path = default_active_file(vault);
             }
+            self.revisions.files += 1;
         }
-        if !touches_active_index {
-            return Ok(false);
-        }
-
-        let (cases, principles) = vault.sync_all()?;
-        if cases + principles == 0 {
-            return Ok(false);
-        }
-        let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
-        let open_gone = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
-            .map(|p| !p.exists())
-            .unwrap_or(true);
-        if open_gone {
-            self.active_file_path = default_active_file(vault);
-        }
-        self.current_scene = next_scene;
-        self.revisions.scene += 1;
-        self.revisions.files += 1;
-        self.revisions.mutations += 1;
-        Ok(true)
+        Ok(refreshed)
     }
 
     /// Dual-End Live Growth Linkage (`<100ms`):

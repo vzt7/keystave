@@ -20,6 +20,16 @@ pub(super) struct FileBatch {
     files: BTreeMap<String, Change>,
 }
 
+impl FileBatch {
+    pub(super) fn affects_graph(&self) -> bool {
+        self.files.keys().any(|rel| !rel.starts_with("sources/"))
+    }
+
+    pub(super) fn affects_files(&self) -> bool {
+        !self.files.is_empty()
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Change {
     #[serde(deserialize_with = "Deserialize::deserialize")]

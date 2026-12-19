@@ -11,6 +11,11 @@ use crate::mode::{
 use super::batch::read_optional;
 use super::{ModeChangePreview, UndoResponse, Vault};
 
+enum ModeSource<'a> {
+    Apply(Option<&'a str>),
+    Switch,
+}
+
 impl Vault {
     pub fn overview(&self) -> Result<OverviewResponse> {
         self.overview_with_findings(false)
@@ -134,14 +139,31 @@ impl Vault {
         source_channel: &str,
     ) -> Result<UndoResponse> {
         self.with_write_batch(|vault| {
-            vault.apply_mode_schema_inner(mode_id, custom_yaml, home_dir, source_channel)
+            vault.apply_mode_schema_inner(
+                mode_id,
+                ModeSource::Apply(custom_yaml),
+                home_dir,
+                source_channel,
+            )
+        })
+    }
+
+    /// Switch modes without replacing an existing project-local snapshot from the library.
+    pub fn switch_mode_schema(
+        &mut self,
+        mode_id: &str,
+        home_dir: Option<&Path>,
+        source_channel: &str,
+    ) -> Result<UndoResponse> {
+        self.with_write_batch(|vault| {
+            vault.apply_mode_schema_inner(mode_id, ModeSource::Switch, home_dir, source_channel)
         })
     }
 
     fn apply_mode_schema_inner(
         &mut self,
         mode_id: &str,
-        custom_yaml: Option<&str>,
+        source: ModeSource<'_>,
         home_dir: Option<&Path>,
         source_channel: &str,
     ) -> Result<UndoResponse> {
@@ -170,7 +192,9 @@ impl Vault {
                 return Err(KeystaveError::InvalidInput(draft.errors.join("; ")));
             }
         }
-        let flattened_yaml = if let Some(raw) = custom_yaml {
+        let flattened_yaml = if let (ModeSource::Switch, Some(existing)) = (&source, &prev_mode) {
+            existing.clone()
+        } else if let ModeSource::Apply(Some(raw)) = source {
             let v = ModeSchema::validate_draft_in_home(raw, Some(&self.root), effective_home);
             if !v.valid {
                 return Err(KeystaveError::InvalidInput(v.errors.join("; ")));

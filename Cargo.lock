@@ -2405,6 +2405,7 @@ dependencies = [
  "anyhow",
  "clap",
  "keystave-core",
+ "keystave-renderer",
  "serde",
  "serde_json",
  "tempfile",

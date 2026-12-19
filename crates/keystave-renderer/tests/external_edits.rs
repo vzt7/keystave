@@ -70,3 +70,56 @@ fn edits_outside_the_active_project_or_to_sources_are_left_alone() {
         "another project syncs when it is opened"
     );
 }
+
+#[test]
+fn remote_notes_and_history_refresh_only_their_domains() {
+    let (root, _tmp, mut wb) = workbench();
+    let mut writer = Vault::open(&root).unwrap();
+    let initial = wb.snapshot_revisions().unwrap();
+    writer
+        .save_source_document("sources/shared.md", "one", None, "desktop")
+        .unwrap();
+    let after = wb.snapshot_revisions().unwrap();
+    assert_eq!(after.scene, initial.scene);
+    assert!(after.files > initial.files && after.mutations > initial.mutations);
+    wb.open_markdown_file("sources/shared.md").unwrap();
+    let opened = wb.revisions();
+    writer
+        .save_source_document("sources/shared.md", "two", Some("one"), "desktop")
+        .unwrap();
+    let snap = wb.snapshot_state_delta(Some(opened)).unwrap();
+    assert_eq!(snap["scene_omitted"], true);
+    assert_eq!(snap["active_file_content"], "two");
+    let saved = wb.revisions();
+    writer.clear_mutation_log().unwrap();
+    let cleared = wb.snapshot_revisions().unwrap();
+    assert_eq!(cleared.scene, saved.scene);
+    assert_eq!(cleared.files, saved.files);
+    assert!(cleared.mutations > saved.mutations);
+}
+
+#[test]
+fn switching_projects_uses_a_fresh_baseline_and_ignores_late_watcher_paths() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("first");
+    let first = Vault::init_bare(&root).unwrap();
+    let mut wb =
+        WorkbenchController::new_with_home(tmp.path().join("home"), Some(first), 640, 360).unwrap();
+    let first_id = wb.active_project_id.clone();
+    let mut other = Vault::open(&root).unwrap();
+    let second = tmp.path().join("second");
+    wb.open_or_init_project_directory(&second, Some("Second"), None, None)
+        .unwrap();
+    let before = wb.snapshot_revisions().unwrap();
+    let path = root.join(".keystave/cases/outside.md");
+    fs::write(&path, case_md("outside", "new-in-first")).unwrap();
+    other.sync_all().unwrap();
+    assert!(!wb.sync_external_changes(&[path]).unwrap());
+    assert_eq!(wb.snapshot_revisions().unwrap(), before);
+    assert!(!has_node(&wb, "new-in-first"));
+    wb.switch_project(&first_id).unwrap();
+    assert!(has_node(&wb, "new-in-first"));
+    let current = wb.revisions();
+    assert!(current.scene > before.scene && current.files > before.files);
+    assert_eq!(wb.snapshot_revisions().unwrap(), current);
+}

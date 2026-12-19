@@ -1,10 +1,9 @@
 use anyhow::Result;
 use keystave_core::{
-    read_project_summary, register_project_in_home, ModeChangePreview, ModeDraftValidation,
-    ModeLibraryEntry, ModeSchema, NodeClass, Vault,
+    register_project_in_home, ModeChangePreview, ModeDraftValidation, ModeLibraryEntry, ModeSchema,
+    NodeClass,
 };
 
-use super::helpers::write_project_meta_json;
 use super::{WorkbenchController, WorkbenchHudSnapshot};
 
 impl WorkbenchController {
@@ -26,28 +25,11 @@ impl WorkbenchController {
     /// all indexed nodes in SQLite without rewriting Markdown.
     pub fn set_active_project_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
         let valid_mode = mode.trim();
-        let show_overlay = self.show_what_if_overlay;
-        let root = self.require_vault()?.root().to_path_buf();
-        ModeSchema::require_known_with_home(&root, Some(&self.home_dir), valid_mode)?;
-        let _ = Vault::snapshot_mode_if_missing_with_home(&root, valid_mode, Some(&self.home_dir));
-        let meta = read_project_summary(&root, &self.active_project_id, &self.active_project_id);
-        let _ = write_project_meta_json(
-            &root,
-            &self.active_project_id,
-            &meta.name,
-            valid_mode,
-            &meta.description,
-        );
-        let _ = register_project_in_home(&self.home_dir, &root);
+        let home = self.home_dir.clone();
         let vault = self.require_vault_mut()?;
-        vault.invalidate_mode_cache();
-        let schema = vault.active_mode_schema()?;
-        vault.db_mut().reclassify_nodes_with_mode(&schema)?;
-        self.current_scene = vault.compute_layout(show_overlay, true)?;
-        self.revisions.scene += 1;
-        self.revisions.config += 1;
-        self.revisions.files += 1;
-        self.snapshot_state()
+        ModeSchema::require_known_with_home(vault.root(), Some(&home), valid_mode)?;
+        vault.switch_mode_schema(valid_mode, Some(&home), "hud")?;
+        self.finish_mode_change()
     }
 
     /// IPC: `list_mode_library({})` -> `{ modes, active_mode_id }` (read-only).
@@ -103,13 +85,15 @@ impl WorkbenchController {
         mode_id: &str,
         custom_yaml: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
+        let home = self.home_dir.clone();
+        self.require_vault_mut()?
+            .apply_mode_schema(mode_id, custom_yaml, Some(&home), "hud")?;
+        self.finish_mode_change()
+    }
+
+    fn finish_mode_change(&mut self) -> Result<WorkbenchHudSnapshot> {
         let show_overlay = self.show_what_if_overlay;
-        let home_dir = self.home_dir.clone();
-        let root = {
-            let vault = self.require_vault_mut()?;
-            vault.apply_mode_schema(mode_id, custom_yaml, Some(&home_dir), "hud")?;
-            vault.root().to_path_buf()
-        };
+        let root = self.require_vault()?.root().to_path_buf();
         let _ = register_project_in_home(&self.home_dir, &root);
         let vault = self.require_vault_mut()?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;

@@ -101,6 +101,13 @@ impl WorkbenchController {
                 "keystave_read_document" => self.agent_read_document(&args)?,
                 other => bail!("unknown assistant tool: {other}"),
             };
+            // Even a read can import a pending external edit during sync_all.
+            if Some(self.snapshot_revisions()?) != known_revisions {
+                return Ok(serde_json::to_value(AgentToolOutcome {
+                    result,
+                    snapshot: self.build_hud_snapshot(false, false)?,
+                })?);
+            }
             return Ok(json!({
                 "snapshot_omitted": true,
                 "revisions": self.revisions,

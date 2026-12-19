@@ -571,3 +571,41 @@ fn project_override_scrubs_any_legacy_project_api_key_without_creating_project_s
         "sk-clean-project-key"
     );
 }
+
+#[test]
+fn safety_scan_picks_up_a_branch_only_deletion_and_falls_back_to_main() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = Vault::init(tmp.path().join("vault")).unwrap();
+    let file = vault.root().join(".keystave/what-if/alt.md");
+    let mut wb =
+        WorkbenchController::new_with_home(tmp.path().join("home"), Some(vault), 640, 360).unwrap();
+    wb.create_what_if_branch(
+        "alt",
+        Some("getting-started".into()),
+        None,
+        "Alternative",
+        "H1",
+        Some("D1"),
+        None,
+    )
+    .unwrap();
+    let before = wb.snapshot_revisions().unwrap();
+    assert_eq!(wb.active_branch_id, "what-if/alt");
+    assert!(wb
+        .current_scene
+        .nodes
+        .iter()
+        .any(|n| n.branch_id == "what-if/alt"));
+    std::fs::remove_file(file).unwrap();
+    wb.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+    let after = wb.snapshot_revisions().unwrap();
+    assert!(after.scene > before.scene && after.files > before.files);
+    assert_eq!(wb.active_branch_id, "main");
+    assert!(!wb
+        .current_scene
+        .nodes
+        .iter()
+        .any(|n| n.branch_id == "what-if/alt"));
+    wb.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+    assert_eq!(wb.snapshot_revisions().unwrap(), after);
+}

@@ -160,6 +160,7 @@ mod tests {
     #[test]
     fn the_scrubber_counts_nodes_known_and_happened_by_its_day() {
         let scene = SceneLayout {
+            project_revision: Default::default(),
             nodes: vec![
                 node("known-and-happened", Some("2026-06-10"), "2026-06-12"),
                 node("recorded-later", Some("2026-06-10"), "2026-07-01"),

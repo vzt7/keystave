@@ -74,6 +74,7 @@ impl WorkbenchController {
         branch_id: String,
         show_what_if_overlay: bool,
     ) -> Result<FrameTelemetry> {
+        self.refresh_project_projection()?;
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = show_what_if_overlay;
         if let Some(ref mut vault) = self.vault {

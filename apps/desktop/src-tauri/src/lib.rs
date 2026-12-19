@@ -26,6 +26,7 @@ struct BridgeReadContext {
     active_project_root: Option<PathBuf>,
     active_mode_id: String,
     revisions: keystave_renderer::WorkbenchRevisions,
+    project_revision: keystave_core::ProjectRevision,
     read_only_newer_format: bool,
 }
 
@@ -45,6 +46,7 @@ impl BridgeReadContext {
             active_project_root: wb.active_project_root().map(Path::to_path_buf),
             active_mode_id,
             revisions: wb.revisions(),
+            project_revision: wb.current_scene.project_revision,
             read_only_newer_format,
         }
     }
@@ -738,7 +740,17 @@ impl TauriHostBridge {
         precomputed_semantic: Option<&PrecomputedSemanticRecall>,
     ) -> Result<Value> {
         let before_revisions = wb.revisions();
-        let can_omit = known_revisions.is_some_and(|known| known == before_revisions);
+        // A view patch can only describe the current graph. A different process
+        // may have committed a change since the last poll or watcher callback.
+        let can_omit = |wb: &WorkbenchController| -> Result<bool> {
+            Ok(known_revisions == Some(before_revisions)
+                && wb
+                    .vault
+                    .as_ref()
+                    .map(|v| v.db().project_revision())
+                    .transpose()?
+                    .is_none_or(|revision| revision == wb.current_scene.project_revision))
+        };
 
         match command {
             "set_viewport_dimension" => {
@@ -752,7 +764,7 @@ impl TauriHostBridge {
                     other => bail!("Unsupported viewport dimension: {other}"),
                 };
                 let frame = wb.set_viewport_dimension(dim)?;
-                if can_omit {
+                if can_omit(wb)? {
                     Ok(wb.slim_view_snapshot())
                 } else {
                     Ok(serde_json::to_value(frame)?)
@@ -764,7 +776,7 @@ impl TauriHostBridge {
                 let yaw = p.yaw.unwrap_or(-0.14);
                 let pitch = p.pitch.unwrap_or(0.72);
                 let frame = wb.set_camera_orbit(yaw, pitch)?;
-                if can_omit {
+                if can_omit(wb)? {
                     Ok(wb.slim_view_snapshot())
                 } else {
                     Ok(serde_json::to_value(frame)?)
@@ -774,7 +786,7 @@ impl TauriHostBridge {
                 let p: ipc_payloads::ScrubberTimestampPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let frame = wb.set_scrubber_timestamp(p.timestamp)?;
-                if can_omit {
+                if can_omit(wb)? {
                     Ok(wb.slim_view_snapshot())
                 } else {
                     Ok(serde_json::to_value(frame)?)
@@ -784,7 +796,7 @@ impl TauriHostBridge {
                 let p: ipc_payloads::HighlightEntityPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let frame = wb.highlight_entity_thread(p.entity_name)?;
-                if can_omit {
+                if can_omit(wb)? {
                     Ok(wb.slim_view_snapshot())
                 } else {
                     Ok(serde_json::to_value(frame)?)
@@ -795,7 +807,7 @@ impl TauriHostBridge {
                     ipc_payloads::parse_payload(command, payload)?;
                 let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
                 let res = wb.set_visual_theme(theme_id)?;
-                if can_omit {
+                if can_omit(wb)? {
                     Ok(wb.slim_view_snapshot())
                 } else {
                     Ok(serde_json::to_value(res)?)
@@ -1343,15 +1355,8 @@ impl TauriHostBridge {
                     ipc_payloads::parse_payload(command, payload)?;
                 let tool = ipc_payloads::require_str(&p.tool, "tool")?;
                 let arguments = p.arguments.unwrap_or_else(|| json!({}));
-                let res = wb.agent_tool_call_with_known_revisions(
-                    tool,
-                    arguments,
-                    if can_omit {
-                        Some(before_revisions)
-                    } else {
-                        None
-                    },
-                )?;
+                let known = can_omit(wb)?.then_some(before_revisions);
+                let res = wb.agent_tool_call_with_known_revisions(tool, arguments, known)?;
                 Ok(res)
             }
             "dispatch_builtin_mcp_rpc" => {
@@ -1716,6 +1721,14 @@ impl TauriHostBridge {
                 Err(err) => return Some(Err(err)),
             };
             let arguments = parsed.arguments.unwrap_or_else(|| json!({}));
+            if !matches!(tool, "keystave_read_document" | "keystave_recall") {
+                return None;
+            }
+            let db = GraphDb::open_read_only(&root.join(".keystave/graph.sqlite")).ok()?;
+            if db.project_revision().ok()? != ctx.project_revision {
+                // Let the normal path refresh the projection and include the missing domains.
+                return None;
+            }
             if tool == "keystave_read_document" {
                 let res = WorkbenchController::read_document_in_root(root, &arguments).map(|doc| {
                     json!({
@@ -1733,11 +1746,6 @@ impl TauriHostBridge {
                 if !is_single_project {
                     return None;
                 }
-                let db = match GraphDb::open_read_only(&root.join(".keystave").join("graph.sqlite"))
-                {
-                    Ok(db) => db,
-                    Err(_) => return None,
-                };
                 let res = (|| -> Result<Value> {
                     let req: RecallRequest = serde_json::from_value(arguments)?;
                     let recall = db.recall(&req)?;
@@ -3560,6 +3568,49 @@ kinds:
             notified,
             "VaultWatcher external edit must invoke revisions_listener with bumped revisions"
         );
+    }
+
+    #[test]
+    fn a_preindexed_external_edit_invalidates_view_and_assistant_shortcuts() {
+        let tmp = TempDir::new().unwrap();
+        let bridge = sample_bridge(tmp.path());
+        let old = bridge.with_controller(|wb| Ok(wb.revisions())).unwrap();
+        let mut other = Vault::open(tmp.path()).unwrap();
+        other.write_case_template("cases/external.md", |id| {
+            format!("---\ncase_id: external\ntitle: External\n---\n\n- [fact] #{id} Shared knowledge\n")
+        }).unwrap();
+
+        // The shell follows a telemetry response with snapshot_state. A slim
+        // response instead would tell the webview to reuse an obsolete graph.
+        let view = bridge
+            .dispatch_ipc_command_with_revisions(
+                "set_viewport_dimension",
+                json!({"dimension":"2d"}),
+                Some(old),
+            )
+            .unwrap();
+        assert_ne!(view["snapshot_omitted"], true);
+        let known = bridge.with_controller(|wb| Ok(wb.revisions())).unwrap();
+        let read = bridge
+            .dispatch_ipc_command_with_revisions(
+                "agent_tool_call",
+                json!({"tool":"keystave_recall", "arguments":{"query":"Shared"}}),
+                Some(known),
+            )
+            .unwrap();
+        let snapshot = &read["snapshot"];
+        assert!(snapshot["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["case_id"] == "external"));
+        assert!(snapshot["revisions"]["scene"].as_u64().unwrap() > known.scene);
+        let current = serde_json::from_value(snapshot["revisions"].clone()).unwrap();
+        let delta = bridge
+            .dispatch_ipc_command_with_revisions("snapshot_state", json!({}), Some(current))
+            .unwrap();
+        assert_eq!(delta["scene_omitted"], true);
+        assert_eq!(delta["files_omitted"], true);
     }
 
     #[test]

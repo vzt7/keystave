@@ -22,3 +22,4 @@ serde_json.workspace = true
 [dev-dependencies]
 keystave-core = { path = "../keystave-core", features = ["test-fixtures"] }
 tempfile.workspace = true
+keystave-renderer = { path = "../keystave-renderer" }

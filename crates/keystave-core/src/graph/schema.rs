@@ -18,6 +18,7 @@ pub(super) fn writable_version(conn: &Connection) -> Result<i32> {
 }
 
 const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
+    ("project_revision", &["id", "generation", "graph", "files"]),
     (
         "cases",
         &[
@@ -342,6 +343,19 @@ pub(super) fn rebuild_fts_tables_in_active_tx(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+// Rebuilds replace the derived tables in place. Keep this row monotonic across
+// rebuilds so an already-open workbench can distinguish the new projection.
+fn ensure_project_revision(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS project_revision (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            generation INTEGER NOT NULL, graph INTEGER NOT NULL, files INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO project_revision(id, generation, graph, files) VALUES(1, 0, 0, 0);",
+    )?;
+    Ok(())
+}
+
 fn upgrade_history_columns(conn: &Connection) -> Result<()> {
     ensure_additive_column_in_tx(
         conn,
@@ -361,6 +375,7 @@ fn upgrade_history_columns(conn: &Connection) -> Result<()> {
 pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
     ensure_additive_column_in_tx(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
     ensure_additive_column_in_tx(conn, "branches", "projection_hash", "BLOB")?;
+    ensure_project_revision(conn)?;
     upgrade_history_columns(conn)?;
     if fts_tables_need_upgrade(conn)? && tables_match(conn, false)? {
         rebuild_fts_tables_in_active_tx(conn)?;
@@ -566,6 +581,7 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
             );
             "#
         ))?;
+    ensure_project_revision(conn)?;
     upgrade_history_columns(conn)?;
     conn.execute(
         "INSERT INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)

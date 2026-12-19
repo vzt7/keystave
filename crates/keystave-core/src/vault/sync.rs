@@ -74,7 +74,18 @@ impl Vault {
         self.db.connection().execute_batch("BEGIN IMMEDIATE")?;
         let tx = IndexTransaction(self);
         tx.0.db.check_index_version()?;
+        let before = tx.0.db.connection().total_changes();
         let result = apply(tx.0)?;
+        // Compare within the outermost transaction only. A nested sync, including
+        // branch replay, participates in its caller's single atomic revision.
+        if tx.0.db.connection().total_changes() != before {
+            let (graph, files) =
+                tx.0.pending_files
+                    .as_ref()
+                    .map(|batch| (batch.affects_graph(), batch.affects_files()))
+                    .unwrap_or((true, true));
+            tx.0.db.advance_project_revision(graph, files)?;
+        }
         tx.0.db.connection().execute_batch("COMMIT")?;
         Ok(result)
     }

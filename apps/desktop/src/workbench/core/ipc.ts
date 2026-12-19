@@ -372,55 +372,52 @@ export async function fetchSnapshotRevisions(): Promise<WorkbenchRevisions | nul
   return null;
 }
 
-let inFlightRevisionSync: Promise<{
-  changed: boolean;
-  snapshot: RuntimeSnapshot | null;
-}> | null = null;
+const revisionDomains = ["scene", "files", "mutations", "config", "tray"] as const;
 
-/**
- * Reacts to a host `ks://revisions-changed` push event: returns at once when `lastSyncedRevisions`
- * already matches, and otherwise coalesces concurrent syncs into one `snapshot_state` fetch.
- */
+// Host counters are monotone across project switches. A single larger counter cannot
+// compensate for an older one in another domain.
+function covers(a: WorkbenchRevisions, b: WorkbenchRevisions): boolean {
+  return revisionDomains.every((key) => a[key] >= b[key]);
+}
+
+function appliedRevisions(): WorkbenchRevisions | null {
+  return areRevisionsEqual(wb.SNAP?.revisions, wb.lastSyncedRevisions)
+    ? wb.lastSyncedRevisions
+    : null;
+}
+
+type SnapshotSync = { changed: boolean; snapshot: RuntimeSnapshot | null };
+let inFlightRevisionSync: {
+  target: WorkbenchRevisions;
+  request: Promise<SnapshotSync>;
+} | null = null;
+
+/** Coalesce duplicate pushes, checking a newer notification again after the pending read. */
 export async function syncSnapshotOnHostRevisions(
   nextRevisions: WorkbenchRevisions,
-): Promise<{ changed: boolean; snapshot: RuntimeSnapshot | null }> {
-  if (
-    wb.SNAP &&
-    wb.lastSyncedRevisions &&
-    areRevisionsEqual(wb.lastSyncedRevisions, nextRevisions)
-  ) {
+): Promise<SnapshotSync> {
+  const applied = appliedRevisions();
+  if (applied && covers(applied, nextRevisions)) {
     return { changed: false, snapshot: wb.SNAP };
   }
   if (inFlightRevisionSync) {
-    return inFlightRevisionSync;
+    const { target, request } = inFlightRevisionSync;
+    if (covers(target, nextRevisions)) return request;
+    await request;
+    return syncSnapshotOnHostRevisions(nextRevisions);
   }
-  inFlightRevisionSync = (async () => {
-    const snap = await callIpc("snapshot_state", {});
-    return { changed: true, snapshot: snap };
-  })().finally(() => {
-    inFlightRevisionSync = null;
-  });
-  return inFlightRevisionSync;
+  const request = callIpc("snapshot_state", {})
+    .then((snapshot) => ({ changed: true, snapshot }))
+    .finally(() => { inFlightRevisionSync = null; });
+  inFlightRevisionSync = { target: nextRevisions, request };
+  return request;
 }
 
-/**
- * Polls the host's 5-field `WorkbenchRevisions` first and only fetches `snapshot_state` when any
- * domain revision counter changed.
- */
-export async function pollSnapshotIfChanged(): Promise<{
-  changed: boolean;
-  snapshot: RuntimeSnapshot | null;
-}> {
-  if (!wb.SNAP || !wb.lastSyncedRevisions) {
-    const snap = await callIpc("snapshot_state", {});
-    return { changed: true, snapshot: snap };
-  }
-  const nextRevisions = await fetchSnapshotRevisions();
-  if (nextRevisions && areRevisionsEqual(wb.lastSyncedRevisions, nextRevisions)) {
-    return { changed: false, snapshot: wb.SNAP };
-  }
-  const snap = await callIpc("snapshot_state", {});
-  return { changed: true, snapshot: snap };
+/** Poll and push share a single read when the same host write triggers both. */
+export async function pollSnapshotIfChanged(): Promise<SnapshotSync> {
+  const next = appliedRevisions() ? await fetchSnapshotRevisions() : null;
+  if (next) return syncSnapshotOnHostRevisions(next);
+  return { changed: true, snapshot: await callIpc("snapshot_state", {}) };
 }
 
 type OptionalPayloadCommands = {
@@ -472,6 +469,153 @@ export async function callIpcResult(
   return callDynamicIpcResult(command, payload);
 }
 
+type WireSnapshot = Partial<RuntimeSnapshot> & {
+  snapshot_omitted?: boolean;
+  scene_omitted?: boolean;
+  files_omitted?: boolean;
+};
+
+type SnapshotBase = Pick<RuntimeSnapshot,
+  "active_project_id" | "active_project_root" | "has_active_project" | "active_file_path"
+>;
+
+function sameProject(a: SnapshotBase, b: WireSnapshot): boolean {
+  return a.active_project_id === b.active_project_id &&
+    a.active_project_root === b.active_project_root &&
+    (a.has_active_project !== false) === (b.has_active_project !== false);
+}
+
+function hydrateDeltaSnapshot(
+  data: WireSnapshot,
+  base: SnapshotBase | null,
+  known: WorkbenchRevisions | undefined,
+): RuntimeSnapshot | null {
+  const current = wb.SNAP;
+  if (data.scene_omitted || data.files_omitted) {
+    const applied = appliedRevisions();
+    const next = data.revisions;
+    if (!base || !current || !known || !applied || !next ||
+        !sameProject(base, data) || !sameProject(current, data)) return null;
+
+    // An omitted domain must be the one advertised at dispatch AND still in memory.
+    data = { ...data };
+    if (data.scene_omitted) {
+      if (next.scene !== known.scene || known.scene !== applied.scene) return null;
+      data.scene = current.scene;
+      delete data.scene_omitted;
+    }
+    if (data.files_omitted) {
+      if (next.files !== known.files || known.files !== applied.files ||
+          base.active_file_path !== data.active_file_path ||
+          current.active_file_path !== data.active_file_path) return null;
+      data.vault_files = current.vault_files;
+      data.source_dirs = current.source_dirs;
+      data.active_file_content = current.active_file_content;
+      delete data.files_omitted;
+    }
+  }
+  if (data.revisions && (!Array.isArray(data.scene?.nodes) || !Array.isArray(data.scene?.edges) ||
+      !Array.isArray(data.vault_files) ||
+      typeof data.active_file_content !== "string")) return null;
+  return data as RuntimeSnapshot;
+}
+
+// The host's slim_view_snapshot omits the graph even when the view itself increments
+// scene. Only accept increments fully accounted for by this command's view patch.
+function isViewPatch(command: string, data: WireSnapshot, known: WorkbenchRevisions): boolean {
+  const next = data.revisions;
+  if (!next || next.files !== known.files || next.mutations !== known.mutations ||
+      next.tray !== known.tray) return false;
+  if (command === "set_visual_theme") {
+    return typeof data.active_theme_id === "string" &&
+      next.config === known.config + 1 && next.scene === known.scene + 1;
+  }
+  if (next.config !== known.config || next.scene > known.scene + 1) return false;
+  switch (command) {
+    case "set_camera_orbit": return next.scene === known.scene;
+    case "set_viewport_dimension": return typeof data.active_dimension === "string";
+    case "set_scrubber_timestamp": return "scrubber_timestamp" in data;
+    case "highlight_entity_thread": return "highlighted_entity" in data;
+    default: return false;
+  }
+}
+
+function patchView(current: RuntimeSnapshot, data: WireSnapshot): void {
+  if (data.latest_frame) current.latest_frame = data.latest_frame;
+  if (data.active_dimension) current.active_dimension = data.active_dimension;
+  if (data.active_theme_id) current.active_theme_id = data.active_theme_id;
+  if ("scrubber_timestamp" in data) current.scrubber_timestamp = data.scrubber_timestamp ?? null;
+  if ("highlighted_entity" in data) current.highlighted_entity = data.highlighted_entity ?? null;
+  current.revisions = data.revisions;
+}
+
+// Request order breaks ties only (e.g. two frames at the same revision). A newer
+// host revision wins even if its request was dispatched first.
+let requestSequence = 0;
+let lastAppliedSequence = 0;
+
+/** Return false for an unsafe delta. Never advance the ACK before installing the data. */
+function applyReply(
+  raw: unknown,
+  command: string,
+  sequence: number,
+  base: SnapshotBase | null,
+  known?: WorkbenchRevisions,
+): boolean {
+  const envelope = raw as (WireSnapshot & { snapshot?: WireSnapshot | null }) | null;
+  const data = envelope?.snapshot ?? envelope;
+  if (!data || typeof data !== "object") return false;
+  const current = wb.SNAP;
+  const next = data.revisions;
+  if (next && !revisionDomains.every((key) => Number.isSafeInteger(next[key]) && next[key] >= 0)) return false;
+  if (current?.revisions && next && !covers(next, current.revisions)) {
+    // Ignore genuinely old responses. Conflicting domains require a full read.
+    return covers(current.revisions, next);
+  }
+  if (sequence < lastAppliedSequence && (!next || areRevisionsEqual(current?.revisions, next))) return true;
+
+  let snapshot: RuntimeSnapshot;
+  if (data.snapshot_omitted) {
+    // Result-only commands (including read errors) carry no state to apply.
+    if (!next) return !("active_dimension" in data || "active_theme_id" in data ||
+        "scrubber_timestamp" in data || "highlighted_entity" in data);
+    const applied = appliedRevisions();
+    if (!known || !isViewPatch(command, data, known)) return areRevisionsEqual(next, applied);
+    if (!base || !current || !sameProject(base, current) || !areRevisionsEqual(known, applied)) return false;
+    if (command === "set_camera_orbit") {
+      // Telemetry changes on every drag. Avoid both a UI digest and a HUD render.
+      if (data.latest_frame) current.latest_frame = data.latest_frame;
+      lastAppliedSequence = sequence;
+      return true;
+    }
+    patchView(current, data);
+    snapshot = current;
+  } else {
+    if (current?.revisions && !next) return false;
+    const hydrated = hydrateDeltaSnapshot(data, base, known);
+    if (!hydrated) return false;
+    snapshot = hydrated;
+  }
+  if (command === "set_scrubber_timestamp" && wb.pendingScrubberTimestamp !== undefined &&
+      base && sameProject(base, snapshot)) {
+    snapshot.scrubber_timestamp = wb.pendingScrubberTimestamp;
+  }
+
+  lastAppliedSequence = sequence;
+  const digest = computeSnapshotUiDigest(snapshot);
+  if (command === "snapshot_state" && current && digest === lastSyncedSnapshotDigest &&
+      (!next || (known && areRevisionsEqual(appliedRevisions(), next)))) {
+    if (snapshot.latest_frame) current.latest_frame = snapshot.latest_frame;
+    return true;
+  }
+  wb.SNAP = snapshot;
+  wb.lastSyncedRevisions = next ? { ...next } : null;
+  lastSyncedSnapshotDigest = digest;
+  hudStore.getState().setSnapshot(snapshot);
+  hooks.onSnapshotApplied(snapshot, command);
+  return true;
+}
+
 /**
  * Dynamic variant of `callIpcResult` for bridges (`agentRuntime.ts`) that forward validated
  * command strings chosen at runtime.
@@ -480,204 +624,34 @@ export async function callDynamicIpcResult(
   command: string,
   payload: Record<string, unknown> = {},
 ): Promise<IpcCallResult> {
-  if (typeof window === "undefined") {
-    if (wb.SNAP?.revisions) {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) {
+    if (typeof window === "undefined" && wb.SNAP?.revisions) {
       wb.lastSyncedRevisions = { ...wb.SNAP.revisions };
     }
-    return { snapshot: wb.SNAP as unknown as RuntimeSnapshot, error: null, result: null };
-  }
-  const isLightweightViewportOrThemeCmd =
-    command === "set_visual_theme" ||
-    command === "set_viewport_dimension" ||
-    command === "set_camera_orbit";
-
-  const knownRevisions =
-    wb.SNAP && wb.lastSyncedRevisions
-      ? { ...wb.lastSyncedRevisions }
-      : undefined;
-
-  const hydrateDeltaSnapshot = (rawSnap: RuntimeSnapshot): RuntimeSnapshot => {
-    if (!rawSnap || typeof rawSnap !== "object") {
-      return rawSnap;
-    }
-    const snapRecord = rawSnap as unknown as Record<string, unknown>;
-    const sceneOmitted = snapRecord.scene_omitted === true;
-    const filesOmitted = snapRecord.files_omitted === true;
-    if (!sceneOmitted && !filesOmitted) {
-      return rawSnap;
-    }
-    const hydrated: Record<string, unknown> = { ...snapRecord };
-    if (sceneOmitted) {
-      delete hydrated.scene_omitted;
-      if (wb.SNAP?.scene) {
-        hydrated.scene = wb.SNAP.scene;
-      }
-    }
-    if (filesOmitted) {
-      delete hydrated.files_omitted;
-      if (wb.SNAP) {
-        hydrated.vault_files = wb.SNAP.vault_files;
-        if (wb.SNAP.source_dirs !== undefined) {
-          hydrated.source_dirs = wb.SNAP.source_dirs;
-        }
-        hydrated.active_file_content = wb.SNAP.active_file_content;
-      }
-    }
-    return hydrated as unknown as RuntimeSnapshot;
-  };
-
-  const isSlimSnapshotResponse = (raw: unknown): raw is Record<string, unknown> =>
-    Boolean(
-      raw &&
-        typeof raw === "object" &&
-        (raw as { snapshot_omitted?: unknown }).snapshot_omitted === true,
-    );
-
-  const applySlimSnapshot = (slim: Record<string, unknown>): RuntimeSnapshot => {
-    if (!wb.SNAP) {
-      return wb.SNAP as unknown as RuntimeSnapshot;
-    }
-    if (slim.latest_frame && typeof slim.latest_frame === "object") {
-      wb.SNAP.latest_frame = slim.latest_frame as RuntimeSnapshot["latest_frame"];
-    }
-    if (slim.revisions && typeof slim.revisions === "object") {
-      const rev = slim.revisions as WorkbenchRevisions;
-      wb.SNAP.revisions = { ...rev };
-      wb.lastSyncedRevisions = { ...rev };
-    }
-    if (typeof slim.active_dimension === "string") {
-      wb.SNAP.active_dimension = slim.active_dimension as RuntimeSnapshot["active_dimension"];
-    }
-    if (typeof slim.active_theme_id === "string") {
-      wb.SNAP.active_theme_id = slim.active_theme_id;
-    }
-    let uiFieldChanged = false;
-    if ("scrubber_timestamp" in slim) {
-      const nextTs =
-        typeof slim.scrubber_timestamp === "string" ? slim.scrubber_timestamp : null;
-      const effectiveTs =
-        command === "set_scrubber_timestamp" && wb.pendingScrubberTimestamp !== undefined
-          ? wb.pendingScrubberTimestamp
-          : nextTs;
-      if ((wb.SNAP.scrubber_timestamp ?? null) !== effectiveTs) {
-        uiFieldChanged = true;
-      }
-      wb.SNAP.scrubber_timestamp = effectiveTs;
-    }
-    if ("highlighted_entity" in slim) {
-      const nextEntity =
-        typeof slim.highlighted_entity === "string" ? slim.highlighted_entity : null;
-      if ((wb.SNAP.highlighted_entity ?? null) !== nextEntity) {
-        uiFieldChanged = true;
-      }
-      wb.SNAP.highlighted_entity = nextEntity;
-    }
-    if (
-      uiFieldChanged ||
-      command === "set_scrubber_timestamp" ||
-      command === "highlight_entity_thread"
-    ) {
-      lastSyncedSnapshotDigest = computeSnapshotUiDigest(wb.SNAP);
-      hudStore.getState().setSnapshot(wb.SNAP);
-      hooks.onSnapshotApplied(wb.SNAP, command);
-    }
-    return wb.SNAP;
-  };
-
-  const unwrapSnapshot = (raw: unknown): RuntimeSnapshot => {
-    if (
-      raw &&
-      typeof raw === "object" &&
-      "snapshot" in raw &&
-      (raw as { snapshot?: unknown }).snapshot
-    ) {
-      return (raw as { snapshot: RuntimeSnapshot }).snapshot;
-    }
-    return raw as RuntimeSnapshot;
-  };
-
-  const applyReceivedSnapshot = (data: RuntimeSnapshot): RuntimeSnapshot => {
-    if (isLightweightViewportOrThemeCmd && wb.SNAP) {
-      if (data?.latest_frame) {
-        wb.SNAP.latest_frame = data.latest_frame;
-      }
-      if (data?.revisions) {
-        wb.SNAP.revisions = { ...data.revisions };
-        wb.lastSyncedRevisions = { ...data.revisions };
-      }
-      return wb.SNAP;
-    }
-    const nextDigest = computeSnapshotUiDigest(data);
-    if (
-      command === "snapshot_state" &&
-      wb.SNAP &&
-      lastSyncedSnapshotDigest !== "" &&
-      nextDigest === lastSyncedSnapshotDigest
-    ) {
-      if (data?.latest_frame) {
-        wb.SNAP.latest_frame = data.latest_frame;
-      }
-      if (data?.revisions) {
-        wb.SNAP.revisions = { ...data.revisions };
-        wb.lastSyncedRevisions = { ...data.revisions };
-      }
-      return wb.SNAP;
-    }
-    wb.SNAP = data;
-    if (data?.revisions) {
-      wb.lastSyncedRevisions = { ...data.revisions };
-    }
-    lastSyncedSnapshotDigest = nextDigest;
-    // Behind the digest gate, so polls that change only `latest_frame` never re-render React panels.
-    hudStore.getState().setSnapshot(data);
-    hooks.onSnapshotApplied(data, command);
-    return data;
-  };
-
-  const tauriInvoke = getTauriInvoke();
-  if (tauriInvoke) {
-    const invokeArgs = knownRevisions
-      ? { command, payload, knownRevisions }
-      : { command, payload };
-    const rawData = await tauriInvoke("dispatch_ipc", invokeArgs);
-    if (isSlimSnapshotResponse(rawData)) {
-      return {
-        snapshot: applySlimSnapshot(rawData),
-        error: ipcErrorOf(rawData),
-        result: ipcValueOf(rawData),
-      };
-    }
-    const rawSnap = unwrapSnapshot(rawData);
-    if (isSlimSnapshotResponse(rawSnap)) {
-      return {
-        snapshot: applySlimSnapshot(rawSnap),
-        error: ipcErrorOf(rawData),
-        result: ipcValueOf(rawData),
-      };
-    }
-    const rawSnapRecord =
-      rawSnap && typeof rawSnap === "object"
-        ? (rawSnap as unknown as Record<string, unknown>)
-        : null;
-    if (
-      !wb.SNAP &&
-      rawSnapRecord &&
-      (rawSnapRecord.scene_omitted === true || rawSnapRecord.files_omitted === true)
-    ) {
-      const resyncRaw = await tauriInvoke("dispatch_ipc", {
-        command: "snapshot_state",
-        payload: {},
-      });
-      const resyncSnap = unwrapSnapshot(resyncRaw);
-      return {
-        snapshot: applyReceivedSnapshot(resyncSnap),
-        error: ipcErrorOf(rawData),
-        result: ipcValueOf(rawData),
-      };
-    }
-    const data = hydrateDeltaSnapshot(rawSnap);
-    return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData), result: ipcValueOf(rawData) };
+    return { snapshot: wb.SNAP as RuntimeSnapshot, error: null, result: null };
   }
 
-  return { snapshot: wb.SNAP as unknown as RuntimeSnapshot, error: null, result: null };
+  const sequence = ++requestSequence;
+  const base = wb.SNAP && {
+    active_project_id: wb.SNAP.active_project_id,
+    active_project_root: wb.SNAP.active_project_root,
+    has_active_project: wb.SNAP.has_active_project,
+    active_file_path: wb.SNAP.active_file_path,
+  };
+  const applied = appliedRevisions();
+  const knownRevisions = applied ? { ...applied } : undefined;
+  const raw = await tauriInvoke("dispatch_ipc", knownRevisions
+    ? { command, payload, knownRevisions }
+    : { command, payload });
+  // A bridge call with no reply carries no snapshot or revisions to install.
+  if (raw != null && !applyReply(raw, command, sequence, base, knownRevisions)) {
+    // Retry only the read, never the command (which may have written to disk).
+    const retrySequence = ++requestSequence;
+    const full = await tauriInvoke("dispatch_ipc", { command: "snapshot_state", payload: {} });
+    if (!applyReply(full, command, retrySequence, base)) {
+      throw new Error("Host did not provide a complete workbench snapshot");
+    }
+  }
+  return { snapshot: wb.SNAP as RuntimeSnapshot, error: ipcErrorOf(raw), result: ipcValueOf(raw) };
 }

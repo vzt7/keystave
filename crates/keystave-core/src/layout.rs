@@ -128,6 +128,9 @@ pub struct EntityThreadRibbon {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneLayout {
+    /// Host-only baseline. Workbench IPC revisions remain monotonic across projects.
+    #[serde(skip)]
+    pub project_revision: crate::graph::ProjectRevision,
     pub nodes: Vec<NodeSpatialLayout>,
     pub edges: Vec<EdgeCurveLayout>,
     pub entity_ribbons: BTreeMap<String, EntityThreadRibbon>,
@@ -171,6 +174,15 @@ impl GraphDb {
         persist_to_sqlite: bool,
     ) -> Result<SceneLayout> {
         let start = Instant::now();
+        // Read the sequence and every scene table from the same SQLite snapshot.
+        // Coordinate writes are presentation data and never advance the project.
+        let behavior = if persist_to_sqlite {
+            rusqlite::TransactionBehavior::Immediate
+        } else {
+            rusqlite::TransactionBehavior::Deferred
+        };
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, behavior)?;
+        let project_revision = self.project_revision()?;
 
         let mut case_tracks: HashMap<String, String> = HashMap::new();
         {
@@ -413,22 +425,18 @@ impl GraphDb {
         }
 
         if persist_to_sqlite && !node_layouts.is_empty() {
-            let tx = self.conn.transaction()?;
-            {
-                let mut update_stmt = tx.prepare_cached(
+            let mut update_stmt = tx.prepare_cached(
                     "UPDATE nodes SET layout_x = ?1, layout_y = ?2, layout_z = ?3 WHERE id = ?4 AND branch_id = ?5",
                 )?;
-                for nl in &node_layouts {
-                    update_stmt.execute(params![
-                        nl.pos_3d.x,
-                        nl.pos_3d.y,
-                        nl.pos_3d.z,
-                        nl.node_id,
-                        nl.branch_id,
-                    ])?;
-                }
+            for nl in &node_layouts {
+                update_stmt.execute(params![
+                    nl.pos_3d.x,
+                    nl.pos_3d.y,
+                    nl.pos_3d.z,
+                    nl.node_id,
+                    nl.branch_id,
+                ])?;
             }
-            tx.commit()?;
         }
 
         let mut edge_layouts = Vec::new();
@@ -543,7 +551,9 @@ impl GraphDb {
             }
         }
 
+        tx.commit()?;
         Ok(SceneLayout {
+            project_revision,
             nodes: node_layouts,
             edges: edge_layouts,
             entity_ribbons,

@@ -138,7 +138,10 @@ export const IPC_CONTRACT = {
   undo_last_mutation: command({ mutation_id: "?string" }, "undo", graph),
   clear_mutation_log: command({}, "snapshot", ["mutations"]),
   open_markdown_file: command({ rel_path: "string" }, "snapshot", ["files"]),
-  save_markdown_file: command({ rel_path: "string", content: "string" }, "snapshot", ["files", "mutations"]),
+  save_markdown_file: command({
+    project_id: "string", project_root: "string", branch_id: "string",
+    rel_path: "string", expected_content: "string", content: "string",
+  }, "snapshot", ["files", "mutations"]),
   upsert_structured_node: command({ case_id: "?string", branch_id: "?string", section_heading: "?string", node: "node" }, "snapshot", graph),
   delete_structured_node: command({ case_id: "string", node_id: "string", branch_id: "?string" }, "snapshot", graph),
   promote_node_to_principle: command({ case_id: "string", node_id: "string", principles_file: "?string" }, "snapshot", graph),

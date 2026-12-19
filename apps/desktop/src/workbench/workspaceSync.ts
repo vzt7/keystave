@@ -40,7 +40,9 @@ import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
 import { bumpDocHeaderRev } from "./drawer/drawerStore.ts";
 import { closeMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
-import { syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
+import { Transaction } from "@codemirror/state";
+import { bindEditorDocument } from "./editor/documentSession.ts";
+import { resetEditorBuffer, syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { closeOpenTargetMenu, refreshAvailableOpenTargets } from "./project/projectExport.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
@@ -56,8 +58,6 @@ import { bumpSidebarDocsRev, setOptimisticActiveFilePath } from "./sidebar/sideb
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import { syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
-
-let lastLoadedFilePath = "";
 
 let lastRenderedProjSelectHtml = "";
 let lastTreeProjectId: string | null = null;
@@ -88,6 +88,37 @@ export function computeHorizontalWheelTranslation(
     shouldTranslate: clamped !== scrollLeft,
     nextScrollLeft: clamped,
   };
+}
+
+export function syncEditorDocument(snapshot: RuntimeSnapshot) {
+  const change = bindEditorDocument(snapshot);
+  if (snapshot.active_file_path && typeof snapshot.active_file_content === "string") {
+    wb.fileContentByRelPathCache.set(snapshot.active_file_path, snapshot.active_file_content);
+  }
+  if (!wb.editorView || !change) return;
+
+  wb.isApplyingRemoteDoc = true;
+  try {
+    const body = renderObsidianPropertiesPanel(change.markdown);
+    // Mapping prior undo steps through a whole-document external replacement
+    // can insert stale text. Acknowledged local saves never reach this path.
+    if (change.switched || snapshot.active_file_path.startsWith("sources/")) {
+      resetEditorBuffer(body);
+      return;
+    }
+    const previous = new Set(wb.editorView.state.doc.toString().split("\n"));
+    const added: number[] = [];
+    body.split("\n").forEach((line, idx) => {
+      if (!previous.has(line) && line.trim().startsWith("- [")) added.push(idx + 1);
+    });
+    wb.editorView.dispatch({
+      changes: { from: 0, to: wb.editorView.state.doc.length, insert: body },
+      annotations: Transaction.addToHistory.of(false),
+      effects: added.length ? [setNewlyWovenLinesEffect.of(added)] : [],
+    });
+  } finally {
+    wb.isApplyingRemoteDoc = false;
+  }
 }
 
 export function syncWorkspaceUi() {
@@ -203,44 +234,7 @@ export function syncWorkspaceUi() {
   bumpSidebarDocsRev();
   bumpDocHeaderRev();
 
-  if (wb.SNAP.active_file_path && typeof wb.SNAP.active_file_content === "string") {
-    wb.fileContentByRelPathCache.set(wb.SNAP.active_file_path, wb.SNAP.active_file_content);
-  }
-
-  if (
-    wb.editorView &&
-    (wb.SNAP.active_file_path !== lastLoadedFilePath ||
-      wb.SNAP.active_file_content !== wb.lastLoadedFullContent)
-  ) {
-    const prevFilePath = lastLoadedFilePath;
-    const prevBodyLines = wb.editorView.state.doc.toString().split("\n");
-    lastLoadedFilePath = wb.SNAP.active_file_path;
-    wb.lastLoadedFullContent = wb.SNAP.active_file_content;
-
-    const cleanBody = renderObsidianPropertiesPanel(wb.SNAP.active_file_content);
-    const nextBodyLines = cleanBody.split("\n");
-
-    const addedLineNums: number[] = [];
-    if (prevFilePath === wb.SNAP.active_file_path) {
-      nextBodyLines.forEach((lineText, idx) => {
-        if (!prevBodyLines.includes(lineText) && lineText.trim().startsWith("- [")) {
-          addedLineNums.push(idx + 1);
-        }
-      });
-    }
-
-    wb.isApplyingRemoteDoc = true;
-    wb.editorView.dispatch({
-      changes: {
-        from: 0,
-        to: wb.editorView.state.doc.length,
-        insert: cleanBody,
-      },
-      effects:
-        addedLineNums.length > 0 ? [setNewlyWovenLinesEffect.of(addedLineNums)] : [],
-    });
-    wb.isApplyingRemoteDoc = false;
-  }
+  syncEditorDocument(wb.SNAP);
   syncEditorReadOnlyState();
 
   const graphPaneEl = document.getElementById("ks-graph-pane");

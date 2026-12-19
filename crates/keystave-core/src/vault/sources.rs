@@ -11,8 +11,8 @@ use super::batch::read_optional;
 use super::{scan_source_tree, UpsertPrincipleInput, Vault};
 
 impl Vault {
-    /// Persist a note and its exact before-image in one batch. An assistant editing a
-    /// previously read note must supply its baseline so stale replacements fail.
+    /// Persist a note and its exact before-image in one batch. Both editors and
+    /// assistants supply their baseline so stale replacements fail.
     pub fn save_source_document(
         &mut self,
         rel_path: &str,
@@ -58,7 +58,7 @@ impl Vault {
             self.sync_file(&path)?;
         }
         let case_id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("doc");
-        let (prefix, action) = if expected.is_some() {
+        let (prefix, action) = if source_channel == "agent" {
             ("agent", "Assistant edited")
         } else {
             ("edit", "Edited")

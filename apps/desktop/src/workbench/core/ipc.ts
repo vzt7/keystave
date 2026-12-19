@@ -14,6 +14,7 @@ import {
   type WorkbenchIpcPayloadMap,
 } from "./ipcContracts.ts";
 import { wb } from "./state.ts";
+import { hooks } from "./hooks.ts";
 import type {
   AgentEnvironmentProbe,
   OpenProjectTargetOutcome,
@@ -374,6 +375,15 @@ export async function callDynamicIpcResult(
       installHeadlessSnapshot(wb.SNAP);
     }
     return { snapshot: wb.SNAP as RuntimeSnapshot, error: null, result: null };
+  }
+
+  const navigation = hooks.prepareEditorNavigation(command, payload);
+  if (navigation) {
+    const decision = await navigation;
+    if ("error" in decision) {
+      return { snapshot: wb.SNAP as RuntimeSnapshot, error: decision.error, result: null };
+    }
+    payload = decision.payload;
   }
 
   const request = beginSnapshotRequest();

@@ -208,7 +208,36 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 9: Saves direct CodeMirror 6 edits to free-form `sources/...` notes.
+    /// IPC 9. The caller must echo the document binding and bytes it actually edited.
+    /// A delayed save to the previous file must not refocus it.
+    pub fn save_editor_document(
+        &mut self,
+        project_id: &str,
+        project_root: &str,
+        branch_id: &str,
+        rel_path: &str,
+        expected_content: &str,
+        content: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let root = self.require_vault()?.root();
+        if self.active_project_id != project_id
+            || self.active_branch_id != branch_id
+            || fs::canonicalize(root)?.to_string_lossy() != project_root
+        {
+            bail!("The project or branch changed before saving {rel_path}");
+        }
+        self.require_vault_mut()?.save_source_document(
+            rel_path,
+            content,
+            Some(expected_content),
+            "editor-cm6",
+        )?;
+        self.refresh_project_projection()?;
+        self.snapshot_state()
+    }
+
+    /// Synchronous headless create-or-update. The desktop editor uses `save_editor_document`.
     /// Structured documents (`cases/*`, `principles/*`, `what-if/*`) are read-only in the editor.
     pub fn save_markdown_file(
         &mut self,

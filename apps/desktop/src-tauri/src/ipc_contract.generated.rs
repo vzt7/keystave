@@ -43,7 +43,11 @@ ipc_contract! {
         rel_path: String,
     } => snapshot [files];
     save_markdown_file SaveMarkdownFilePayload {
+        project_id: String,
+        project_root: String,
+        branch_id: String,
         rel_path: String,
+        expected_content: String,
         content: String,
     } => snapshot [files, mutations];
     upsert_structured_node UpsertStructuredNodePayload {

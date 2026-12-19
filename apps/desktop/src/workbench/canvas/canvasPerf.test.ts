@@ -3622,6 +3622,7 @@ describe("Slimmer host snapshots (T2.8)", () => {
 
       const fileSnap = (
         await callIpcResult("save_markdown_file", {
+          project_id: "proj-1", project_root: "/test", branch_id: "main", expected_content: "# Initial Content",
           rel_path: "sources/note.md",
           content: "# Saved source\nBody",
         })

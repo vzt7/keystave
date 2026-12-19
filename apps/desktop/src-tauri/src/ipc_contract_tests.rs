@@ -151,6 +151,9 @@ fn dispatch(bridge: &TauriHostBridge, command: &str, payload: Value) -> Value {
 fn bridge_effects_match_the_contract_across_all_five_domains() {
     let tmp = TempDir::new().unwrap();
     let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let scope = bridge
+        .dispatch_ipc_command("snapshot_state", json!({}))
+        .unwrap();
     for (command, args) in [
         ("snapshot_state", json!({})),
         ("snapshot_revisions", json!({})),
@@ -184,13 +187,97 @@ fn bridge_effects_match_the_contract_across_all_five_domains() {
         ),
         (
             "save_markdown_file",
-            json!({"rel_path":"sources/test.md","content":"revision"}),
+            json!({
+                "project_id": scope["active_project_id"], "project_root": scope["active_project_root"],
+                "branch_id": "main", "rel_path":"sources/test.md","expected_content":"draft","content":"revision"
+            }),
         ),
         ("clear_mutation_log", json!({})),
         ("create_markdown_file", json!({"case_id":"sample"})),
     ] {
         dispatch(&bridge, command, args);
     }
+}
+
+#[test]
+fn delayed_editor_save_rejects_wrong_scope_and_external_replacements() {
+    let tmp = TempDir::new().unwrap();
+    let a = tmp.path().join("project-a");
+    let b = tmp.path().join("project-b");
+    let bridge = TauriHostBridge::open_or_init(&a, 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let create = || {
+        send(
+            "create_source_file",
+            json!({"source_id":"notes","content":"abc"}),
+        )
+        .unwrap()
+    };
+    let original = create();
+    let edit = json!({
+        "project_id": original["active_project_id"], "project_root": original["active_project_root"],
+        "branch_id": "main", "rel_path": "sources/notes.md", "expected_content": "abc", "content": "private-A"
+    });
+    send("open_or_init_project_directory", json!({"path":b})).unwrap();
+    let other = create();
+    let save = |payload| send("save_markdown_file", payload);
+    // Even identical paths and initial bytes do not authorize a save in another project.
+    assert!(save(edit.clone()).is_err());
+    let mut stale_root = edit.clone();
+    stale_root["project_id"] = other["active_project_id"].clone();
+    assert!(save(stale_root).is_err());
+    let mut stale_id = edit.clone();
+    stale_id["project_root"] = other["active_project_root"].clone();
+    assert!(save(stale_id).is_err());
+    assert_eq!(fs::read(b.join("notes.md")).unwrap(), b"abc");
+    send(
+        "switch_project",
+        json!({"project_id": original["active_project_id"]}),
+    )
+    .unwrap();
+    let before = send("snapshot_state", json!({})).unwrap();
+    let mut wrong_branch = edit.clone();
+    wrong_branch["branch_id"] = json!("what-if/old");
+    assert!(save(wrong_branch).is_err());
+    for field in [
+        "project_id",
+        "project_root",
+        "branch_id",
+        "expected_content",
+    ] {
+        let mut missing = edit.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(save(missing).is_err());
+    }
+    let note = a.join("notes.md");
+    assert_eq!(fs::read(&note).unwrap(), b"abc");
+    fs::write(&note, "xyz").unwrap();
+    assert!(save(edit.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("conflict"));
+    assert_eq!(fs::read(&note).unwrap(), b"xyz");
+    assert_eq!(
+        send("snapshot_state", json!({})).unwrap()["overview"]["recent_mutations"],
+        before["overview"]["recent_mutations"]
+    );
+    fs::write(&note, "abc").unwrap();
+    send(
+        "create_source_file",
+        json!({"source_id":"another","content":"keep"}),
+    )
+    .unwrap();
+    let saved = save(edit).unwrap();
+    assert_eq!(saved["active_file_path"], "sources/another.md");
+    let mutation = &saved["overview"]["recent_mutations"][0];
+    assert_eq!(mutation["source_channel"], "editor-cm6");
+    assert_eq!(mutation["summary"], "Edited sources/notes.md");
+    assert!(mutation["mutation_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("mut-edit-"));
+    assert_eq!(fs::read(note).unwrap(), b"private-A");
+    assert_eq!(fs::read(b.join("notes.md")).unwrap(), b"abc");
 }
 
 #[test]

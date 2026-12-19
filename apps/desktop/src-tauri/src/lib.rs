@@ -876,9 +876,14 @@ impl TauriHostBridge {
             "save_markdown_file" => {
                 let p: ipc_payloads::SaveMarkdownFilePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let rel_path = p.rel_path.as_str();
-                let content = p.content.as_str();
-                let snap = wb.save_markdown_file(rel_path, content)?;
+                let snap = wb.save_editor_document(
+                    &p.project_id,
+                    &p.project_root,
+                    &p.branch_id,
+                    &p.rel_path,
+                    &p.expected_content,
+                    &p.content,
+                )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "upsert_structured_node" => {
@@ -2506,6 +2511,10 @@ mod tests {
                 .dispatch_ipc_command(
                     "save_markdown_file",
                     json!({
+                        "project_id": r9["active_project_id"],
+                        "project_root": r9["active_project_root"],
+                        "branch_id": r9["active_branch_id"],
+                        "expected_content": "",
                         "rel_path": "cases/2026-obsidian-split.md",
                         "content": "---\ncase_id: 2026-obsidian-split\ntitle: \"Obsidian Split Case\"\n---\n"
                     }),
@@ -3761,6 +3770,10 @@ kinds:
             .dispatch_ipc_command_with_revisions(
                 "save_markdown_file",
                 json!({
+                    "project_id": created["active_project_id"],
+                    "project_root": created["active_project_root"],
+                    "branch_id": created["active_branch_id"],
+                    "expected_content": created["active_file_content"],
                     "rel_path": "sources/delta-source.md",
                     "content": "# Delta Source\nUpdated content.\n"
                 }),

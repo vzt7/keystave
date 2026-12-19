@@ -8,6 +8,7 @@ import { wb } from "./state.ts";
 import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
 
 const initial = { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 };
+const editorBase = { project_id: "A", project_root: "/A", branch_id: "main", expected_content: "A1" };
 const invoke = vi.fn<(name: string, args: Record<string, unknown>) => Promise<unknown>>();
 
 function snapshot(overrides: Partial<WorkbenchRevisions> = {}, project = "A"): RuntimeSnapshot {
@@ -161,7 +162,7 @@ test("late full, partial and view replies cannot roll back a newer snapshot", as
   invoke.mockReturnValueOnce(full.answer).mockReturnValueOnce(partial.answer)
     .mockReturnValueOnce(slim.answer).mockResolvedValueOnce(latest);
   const read = callIpcResult("snapshot_state");
-  const edit = callIpcResult("save_markdown_file", { rel_path: "sources/a.md", content: "A2" });
+  const edit = callIpcResult("save_markdown_file", { ...editorBase, rel_path: "sources/a.md", content: "A2" });
   const scrub = callIpc("set_scrubber_timestamp", { timestamp: "2026-01-01" });
   await callIpc("snapshot_state");
   full.resolve({ snapshot: snapshot({ scene: 2 }), result: "original" });
@@ -201,7 +202,7 @@ test.each([
   const fresh = snapshot({ scene: 3, files: 3 });
   invoke.mockResolvedValueOnce({ snapshot: { ...snapshot(), ...patch }, result: "saved" })
     .mockResolvedValueOnce(fresh);
-  const reply = await callIpcResult("save_markdown_file", { rel_path: "sources/a.md", content: "A3" });
+  const reply = await callIpcResult("save_markdown_file", { ...editorBase, rel_path: "sources/a.md", content: "A3" });
   expect(invoke).toHaveBeenNthCalledWith(2, "dispatch_ipc", { command: "snapshot_state", payload: {} });
   expect(reply.result).toBe("saved");
   expect(reply.snapshot).toBe(fresh);

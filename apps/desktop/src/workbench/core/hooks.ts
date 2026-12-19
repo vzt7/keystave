@@ -14,6 +14,10 @@ export interface OpenNodeInspectorOptions {
 export interface WorkbenchHooks {
   /** `callIpc` hands every changed snapshot here right after it became the current snapshot. */
   onSnapshotApplied(data: RuntimeSnapshot, command: string): void;
+  /** Finish an edit under its original project and branch before navigating away. */
+  prepareEditorNavigation(
+    command: string, payload: Record<string, unknown>,
+  ): Promise<{ error: string } | { payload: Record<string, unknown> }> | undefined;
   /** Re-renders HUD panels (`#vault-file-list`, `#project-select`, etc.) from `wb.SNAP` + `wb` state. */
   syncWorkspaceUi(): void;
   /** `setRightPanelView("agent")` re-renders the agent panel through this. */
@@ -52,6 +56,7 @@ export interface WorkbenchHooks {
 
 export const hooks: WorkbenchHooks = {
   onSnapshotApplied: () => {},
+  prepareEditorNavigation: () => undefined,
   syncWorkspaceUi: () => {},
   renderAgentPanel: () => {},
   renderAgentContextBar: () => {},

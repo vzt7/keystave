@@ -2,7 +2,6 @@
 import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 
 export const setNewlyWovenLinesEffect = StateEffect.define<number[]>();
@@ -34,14 +33,7 @@ export const newlyWovenLinesField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-export async function saveMarkdownNow(relPath: string, fullMarkdownContent: string) {
-  setSaveStatus(t("top.syncing"), "syncing");
-  const t0 = performance.now();
-  wb.lastLoadedFullContent = fullMarkdownContent;
-  await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
-  const elapsed = (performance.now() - t0).toFixed(1);
-  setSaveStatus(`${t("top.synced")} (${elapsed}ms)`, "synced");
-}
+export { saveMarkdownNow } from "./documentSession.ts";
 
 let saveSpinStopTimer: ReturnType<typeof setTimeout> | null = null;
 

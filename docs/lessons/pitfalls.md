@@ -58,6 +58,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 | PIT-52 | drawer | Right drawer flashes or restarts from `0px` on top stage tab switch |
 | PIT-53 | canvas | Hover highlight stays stuck on Causal Board items on leave |
 | PIT-54 | storage | Silent overwrite or lost undo |
+| PIT-55 | editor | Cross-project undo |
 
 ## Build and HUD shell
 
@@ -147,6 +148,9 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `workbench.test.ts` PIT-51 CSS guards and `reactHouseRules.test.ts`.
 
 ## Drawer and editor
+
+### [PIT-55] Cross-project undo
+- Reset history on [document switches](../modules/workbench-and-editor.md). Guarded by `documentSession.test.tsx` and `ipc_contract_tests.rs`.
 
 ### [PIT-06] Drawer text re-wraps on every frame while the right drawer opens or closes
 - **Cause**: `#ks-editor-pane` animates `width` between `0px` and `var(--drawer-w)`; content that follows the animated width re-wraps each frame.

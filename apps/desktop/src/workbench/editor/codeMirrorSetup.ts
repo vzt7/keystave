@@ -17,15 +17,23 @@ import { pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
+import { installWorkbenchHooks } from "../core/hooks.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { entityAvatarStore, getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
 import { setOptimisticHighlightedEntity, sidebarStore } from "../sidebar/sidebarStore.ts";
 import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./editorCore.ts";
+import { prepareEditorNavigation, scheduleEditorSave } from "./documentSession.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
 const readOnlyCompartment = new Compartment();
+let createDocumentState: (body: string) => EditorState;
 let unsubscribeEditorEntityAvatars: (() => void) | null = null;
+
+/** Never move the undo stack, selection or composition state to a different document. */
+export function resetEditorBuffer(body: string) {
+  wb.editorView?.setState(createDocumentState(body));
+}
 
 export function isCurrentEditorDocReadOnly(): boolean {
   if (!wb.SNAP) return false;
@@ -177,8 +185,9 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
     acPillHandle?.sync(activeBtn, { visible: Boolean(activeBtn), instant: wasClosed });
   }
 
-  const startState = EditorState.create({
-    doc: initialBodyDoc,
+  installWorkbenchHooks({ prepareEditorNavigation });
+  const makeState = (doc: string) => EditorState.create({
+    doc,
     extensions: [
       readOnlyCompartment.of(EditorState.readOnly.of(isCurrentEditorDocReadOnly())),
       lineNumbers({
@@ -251,12 +260,16 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
               return true;
             }
             if (wb.SNAP) {
+              const filePath = wb.SNAP.active_file_path;
               const fullMd = reassembleMarkdownFrontmatterAndBody(
                 wb.currentRawFrontmatterBlock,
                 view.state.doc.toString(),
               );
-              void saveMarkdownNow(wb.SNAP.active_file_path, fullMd);
-              showToast(`Saved ${wb.SNAP.active_file_path}`, "SYNC");
+              void saveMarkdownNow(filePath, fullMd).then((ok) => {
+                if (ok) {
+                  showToast(`Saved ${filePath}`, "SYNC");
+                }
+              });
             }
             return true;
           },
@@ -307,20 +320,18 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
             update.state.doc.toString(),
           );
           setSaveStatus(t("top.editing"), "editing");
-          if (wb.saveDebounceTimer) {
-            clearTimeout(wb.saveDebounceTimer);
-          }
-          wb.saveDebounceTimer = setTimeout(() => {
-            wb.saveDebounceTimer = null;
-            void saveMarkdownNow(fileToSave, fullMd);
-          }, 380);
+          scheduleEditorSave(fileToSave, fullMd);
         }
       }),
     ],
   });
 
+  createDocumentState = (body) => {
+    closeAutocompleteMenu();
+    return makeState(body);
+  };
   wb.editorView = new EditorView({
-    state: startState,
+    state: createDocumentState(initialBodyDoc),
     parent: mountEl,
   });
 

@@ -294,7 +294,6 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         ? parsedNew.bodyMarkdown
         : newBodyOrFullMarkdown;
       const fullMd = reassembleMarkdownFrontmatterAndBody(rawFm, bodyToApply);
-      setActiveFileContent(fullMd);
       if (wb.editorView) {
         wb.editorView.dispatch({
           changes: { from: 0, to: wb.editorView.state.doc.length, insert: bodyToApply },
@@ -302,6 +301,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       } else {
         void saveMarkdownNow(wb.SNAP.active_file_path, fullMd);
       }
+      setActiveFileContent(fullMd);
       return true;
     },
     insertTextAtCursor: (text) => {
@@ -322,8 +322,8 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       const existing = wb.SNAP.active_file_content ?? "";
       const sep = existing && !existing.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
       const nextFull = `${existing}${sep}${text}`;
-      setActiveFileContent(nextFull);
       void saveMarkdownNow(wb.SNAP.active_file_path, nextFull);
+      setActiveFileContent(nextFull);
       return true;
     },
     openAgentWithPrompt: (prompt) => {

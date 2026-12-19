@@ -28,7 +28,7 @@ pub use config::{
     AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
 };
 pub use paths::scan_source_tree;
-pub(crate) use paths::{ensure_private_dir, write_private_file_atomic};
+pub(crate) use paths::{atomic_write_string, ensure_private_dir, write_private_file_atomic};
 pub use secrets::{
     validate_api_key_env_name, SecretMigrationOutcome, SecretStorageBackend, SecretStorageStatus,
     ENCRYPTED_SECRETS_FILE, FALLBACK_SECRETS_FILE,
@@ -50,14 +50,11 @@ impl Vault {
     /// Reads the single project-level domain mode ID from `.keystave/project.json` (falling back to
     /// `config.vault.default_mode`).
     pub fn active_mode_id(&self) -> String {
-        Self::project_mode(&Self::project_metadata(&self.root), &self.config).to_string()
-    }
-
-    fn project_metadata(root: &Path) -> serde_json::Value {
-        fs::read_to_string(root.join(".keystave/project.json"))
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+        Self::project_mode(
+            &crate::projects::read_project_metadata(&self.root),
+            &self.config,
+        )
+        .to_string()
     }
 
     fn project_mode<'a>(meta: &'a serde_json::Value, config: &'a VaultConfigFile) -> &'a str {
@@ -75,8 +72,8 @@ impl Vault {
             || Self::project_uses_newer_format(&self.root, &self.config)
     }
 
-    fn project_uses_newer_format(root: &Path, config: &VaultConfigFile) -> bool {
-        let meta = Self::project_metadata(root);
+    pub(crate) fn project_uses_newer_format(root: &Path, config: &VaultConfigFile) -> bool {
+        let meta = crate::projects::read_project_metadata(root);
         config.schema > PROJECT_CONFIG_SCHEMA
             || meta["keystave"]["format"]
                 .as_u64()

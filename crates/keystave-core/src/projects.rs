@@ -1,0 +1,544 @@
+//! Project registration, relocation and selection shared by the workbench,
+//! headless CLI and MCP. The host owns the registry and its active selection.
+//! Project files remain in their registered local folders.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{ProjectSummary, Vault};
+
+mod home;
+mod metadata;
+mod tray;
+
+pub use home::{effective_ks_home_for_vault, is_ephemeral_temp_path, resolve_keystave_home_dir};
+pub(crate) use home::{
+    has_project_vault_markers, resolve_keystave_home_dir_from_env, valid_abs_env_path,
+};
+pub use metadata::{
+    generate_unique_project_id, resolve_vault_project_id_from_root, sanitize_project_slug,
+    write_project_meta_preserving_extra,
+};
+pub(crate) use metadata::{
+    read_project_metadata, render_project_meta_preserving_extra, render_project_mode,
+};
+pub use tray::{
+    read_mcp_tray_config_in_home, read_workspace_mcp_tray_config, update_active_project_id_in_home,
+    update_workspace_active_project_id, write_mcp_tray_config_in_home,
+    write_workspace_mcp_tray_config,
+};
+
+/// A global mode library in the host's home is not a project marker.
+pub fn is_initialized_vault_dir(dir: &Path) -> bool {
+    has_project_vault_markers(&dir.join(".keystave"))
+}
+
+fn require_initialized_project(root: &Path) -> Result<()> {
+    if !root.is_dir() {
+        anyhow::bail!("Target directory does not exist: {}", root.display());
+    }
+    if !is_initialized_vault_dir(root) {
+        anyhow::bail!(
+            "Selected folder has no Keystave project metadata: {}",
+            root.display()
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisteredProjectEntry {
+    pub project_id: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+pub fn read_registered_projects_in_home(ks_home: &Path) -> Vec<RegisteredProjectEntry> {
+    let reg_path = ks_home.join("projects.json");
+    let Ok(raw) = fs::read_to_string(&reg_path) else {
+        return Vec::new();
+    };
+    if let Ok(entries) = serde_json::from_str::<Vec<RegisteredProjectEntry>>(&raw) {
+        return entries;
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+        if let Some(arr) = val.get("projects").and_then(Value::as_array) {
+            return arr
+                .iter()
+                .filter_map(|v| serde_json::from_value::<RegisteredProjectEntry>(v.clone()).ok())
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+pub fn write_registered_projects_in_home(
+    ks_home: &Path,
+    entries: &[RegisteredProjectEntry],
+) -> Result<()> {
+    crate::vault::ensure_private_dir(ks_home)?;
+    let target = ks_home.join("projects.json");
+    let serialized = serde_json::to_string_pretty(entries)?;
+    crate::vault::write_private_file_atomic(&target, format!("{serialized}\n").as_bytes())?;
+    Ok(())
+}
+
+fn canonical_path_string(path: &Path) -> String {
+    fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn paths_match(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+/// Registers (or refreshes) `project_root` inside `<ks_home>/projects.json` and returns its
+/// [`ProjectSummary`]. Disambiguates `project_id` if another directory already claims the same id.
+pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<ProjectSummary> {
+    require_initialized_project(project_root)?;
+    let canon_str = canonical_path_string(project_root);
+    let canon_path = PathBuf::from(&canon_str);
+    let folder_name = canon_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("project");
+    let default_id = generate_unique_project_id(folder_name);
+    let mut summary = read_project_summary(&canon_path, &default_id, folder_name);
+
+    let meta_path = canon_path.join(".keystave").join("project.json");
+    let has_explicit_meta_id = meta_path.is_file() && summary.project_id != default_id;
+
+    let mut entries = read_registered_projects_in_home(ks_home);
+    if let Some(idx) = entries
+        .iter()
+        .position(|e| paths_match(&e.path, &canon_str))
+    {
+        let desired_id = if has_explicit_meta_id {
+            let candidate = sanitize_project_slug(&summary.project_id, &entries[idx].project_id);
+            let taken_elsewhere = entries
+                .iter()
+                .enumerate()
+                .any(|(i, e)| i != idx && e.project_id == candidate);
+            if taken_elsewhere {
+                entries[idx].project_id.clone()
+            } else {
+                candidate
+            }
+        } else {
+            entries[idx].project_id.clone()
+        };
+        entries[idx].project_id = desired_id.clone();
+        entries[idx].path = canon_str.clone();
+        entries[idx].name = summary.name.clone();
+        entries[idx].mode = summary.mode.clone();
+        entries[idx].description = summary.description.clone();
+        summary.project_id = desired_id;
+        summary.root_path = canon_str;
+        write_registered_projects_in_home(ks_home, &entries)?;
+        return Ok(summary);
+    }
+
+    let base_id = sanitize_project_slug(&summary.project_id, &default_id);
+    let mut unique_id = base_id.clone();
+    let mut suffix = 2usize;
+    while entries.iter().any(|e| e.project_id == unique_id) {
+        unique_id = format!("{base_id}-{suffix}");
+        suffix += 1;
+    }
+    if (unique_id != summary.project_id || !meta_path.is_file())
+        && canon_path.join(".keystave").is_dir()
+    {
+        let _ = write_project_meta_preserving_extra(
+            &canon_path,
+            &unique_id,
+            &summary.name,
+            &summary.mode,
+            &summary.description,
+        );
+    }
+    summary.project_id = unique_id.clone();
+    summary.root_path = canon_str.clone();
+
+    entries.push(RegisteredProjectEntry {
+        project_id: unique_id,
+        path: canon_str,
+        name: summary.name.clone(),
+        mode: summary.mode.clone(),
+        description: summary.description.clone(),
+    });
+    write_registered_projects_in_home(ks_home, &entries)?;
+    Ok(summary)
+}
+
+/// Updates a registered project's path after its directory was moved on disk.
+pub fn relocate_project_in_home(
+    ks_home: &Path,
+    project_id: &str,
+    new_root: &Path,
+) -> Result<ProjectSummary> {
+    require_initialized_project(new_root)?;
+    let canon_str = canonical_path_string(new_root);
+    let canon_path = PathBuf::from(&canon_str);
+    let mut entries = read_registered_projects_in_home(ks_home);
+    let Some(idx) = entries.iter().position(|e| e.project_id == project_id) else {
+        anyhow::bail!("Unknown project_id `{project_id}`");
+    };
+    if entries
+        .iter()
+        .enumerate()
+        .any(|(i, e)| i != idx && paths_match(&e.path, &canon_str))
+    {
+        anyhow::bail!(
+            "Directory {} is already registered under another project",
+            canon_path.display()
+        );
+    }
+    let fallback_name = if entries[idx].name.is_empty() {
+        project_id.to_string()
+    } else {
+        entries[idx].name.clone()
+    };
+    let mut summary = read_project_summary(&canon_path, project_id, &fallback_name);
+    summary.project_id = project_id.to_string();
+    summary.root_path = canon_str.clone();
+    summary.path_missing = false;
+
+    let _ = write_project_meta_preserving_extra(
+        &canon_path,
+        &summary.project_id,
+        &summary.name,
+        &summary.mode,
+        &summary.description,
+    );
+
+    entries[idx].path = canon_str;
+    entries[idx].name = summary.name.clone();
+    entries[idx].mode = summary.mode.clone();
+    entries[idx].description = summary.description.clone();
+    write_registered_projects_in_home(ks_home, &entries)?;
+    Ok(summary)
+}
+
+/// Removes `project_id` from `<ks_home>/projects.json` without deleting any files on disk.
+pub fn remove_project_from_home(ks_home: &Path, project_id: &str) -> Result<bool> {
+    let mut entries = read_registered_projects_in_home(ks_home);
+    let before = entries.len();
+    entries.retain(|e| e.project_id != project_id);
+    let removed = entries.len() != before;
+    if removed {
+        write_registered_projects_in_home(ks_home, &entries)?;
+        let (scope, active_pid, icon_mode, menu_status) = read_mcp_tray_config_in_home(ks_home);
+        if active_pid.as_deref() == Some(project_id) {
+            let next_active = entries
+                .iter()
+                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+                .map(|e| e.project_id.as_str())
+                .unwrap_or("");
+            let next_scope = if scope == project_id { "all" } else { &scope };
+            let _ = write_mcp_tray_config_in_home(
+                ks_home,
+                next_scope,
+                Some(next_active),
+                &icon_mode,
+                menu_status,
+            );
+        }
+    }
+    Ok(removed)
+}
+
+/// Records `vault_root` in `~/.keystave/projects.json` (and sets it as `active_project_id` in
+/// `~/.keystave/tray-config.json`) so `keystave mcp` and the desktop workbench reconnect to it.
+/// Ephemeral temp directories are ignored unless `$KEYSTAVE_HOME` is explicitly set.
+pub fn record_default_workspace_vault_path(vault_root: &Path) {
+    if std::env::var_os("KEYSTAVE_HOME").is_none() && is_ephemeral_temp_path(vault_root) {
+        return;
+    }
+    let Some(ks_home) = resolve_keystave_home_dir() else {
+        return;
+    };
+    if let Ok(summary) = register_project_in_home(&ks_home, vault_root) {
+        let _ = update_active_project_id_in_home(&ks_home, &summary.project_id);
+    }
+}
+
+/// Resolves the default project vault directory when `--vault` is omitted, returning `None` when
+/// no project has been initialized or registered yet (so the desktop workbench opens its empty
+/// onboarding screen and the CLI reports an explicit hint instead of silently initializing `.`).
+pub fn try_resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Option<PathBuf> {
+    if let Some(v) = explicit_vault.filter(|p| !p.as_os_str().is_empty()) {
+        return Some(v.to_path_buf());
+    }
+    if let Some(env_vault) = std::env::var_os("KEYSTAVE_VAULT") {
+        let p = PathBuf::from(env_vault);
+        if !p.as_os_str().is_empty() {
+            return Some(p);
+        }
+    }
+    if is_initialized_vault_dir(Path::new(".")) {
+        return Some(PathBuf::from("."));
+    }
+    if let Some(ks_home) = resolve_keystave_home_dir() {
+        let (_, active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
+        let entries = read_registered_projects_in_home(&ks_home);
+        if let Some(pid) = active_pid {
+            if let Some(found) = entries.iter().find(|e| e.project_id == pid) {
+                let candidate = PathBuf::from(&found.path);
+                if is_initialized_vault_dir(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        if let Some(first_valid) = entries
+            .into_iter()
+            .map(|e| PathBuf::from(e.path))
+            .find(|p| is_initialized_vault_dir(p))
+        {
+            return Some(first_valid);
+        }
+    }
+    if is_initialized_vault_dir(Path::new("./demo-vault")) {
+        return Some(PathBuf::from("./demo-vault"));
+    }
+    None
+}
+
+/// Convenience wrapper around [`try_resolve_default_workspace_vault_path`].
+pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Option<PathBuf> {
+    try_resolve_default_workspace_vault_path(explicit_vault)
+}
+
+pub fn read_project_summary(
+    project_root: &Path,
+    default_id: &str,
+    default_name: &str,
+) -> ProjectSummary {
+    let root_path = canonical_path_string(project_root);
+    let path_missing = !is_initialized_vault_dir(project_root);
+    let metadata = read_project_metadata(project_root);
+    let field = |key: &str, fallback: &str| {
+        metadata
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(fallback)
+            .to_owned()
+    };
+    let overview = if path_missing {
+        None
+    } else {
+        Vault::open(project_root).and_then(|v| v.overview()).ok()
+    };
+    ProjectSummary {
+        project_id: field("project_id", default_id),
+        name: field("name", default_name),
+        mode: field("mode", "decision_os"),
+        description: metadata
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        case_count: overview.as_ref().map_or(0, |v| v.total_cases),
+        node_count: overview
+            .as_ref()
+            .map_or(0, |v| v.active_nodes + v.falsified_nodes + v.stale_nodes),
+        edge_count: overview.as_ref().map_or(0, |v| v.total_edges),
+        root_path,
+        path_missing,
+    }
+}
+
+/// Lists all projects registered in `<ks_home>/projects.json` (plus `current_vault_root` when not
+/// yet registered, e.g. in single-vault unit tests). Missing directories stay in the list with
+/// `path_missing = true`.
+pub fn list_projects_in_home(
+    ks_home: &Path,
+    current_vault_root: Option<&Path>,
+) -> Vec<ProjectSummary> {
+    let entries = read_registered_projects_in_home(ks_home);
+    let mut list: Vec<ProjectSummary> = entries
+        .into_iter()
+        .map(|entry| {
+            let p = PathBuf::from(&entry.path);
+            if is_initialized_vault_dir(&p) {
+                let fallback_name = if entry.name.is_empty() {
+                    &entry.project_id
+                } else {
+                    &entry.name
+                };
+                let mut summary = read_project_summary(&p, &entry.project_id, fallback_name);
+                summary.project_id = entry.project_id;
+                summary.root_path = entry.path;
+                summary.path_missing = false;
+                summary
+            } else {
+                ProjectSummary {
+                    project_id: entry.project_id.clone(),
+                    name: if entry.name.is_empty() {
+                        entry.project_id
+                    } else {
+                        entry.name
+                    },
+                    mode: if entry.mode.is_empty() {
+                        "decision_os".to_string()
+                    } else {
+                        entry.mode
+                    },
+                    description: entry.description,
+                    case_count: 0,
+                    node_count: 0,
+                    edge_count: 0,
+                    root_path: entry.path,
+                    path_missing: true,
+                }
+            }
+        })
+        .collect();
+
+    if let Some(vr) = current_vault_root {
+        let canon_vr = canonical_path_string(vr);
+        let already = list.iter().any(|p| paths_match(&p.root_path, &canon_vr));
+        if !already && is_initialized_vault_dir(vr) {
+            let folder_name = vr.file_name().and_then(|s| s.to_str()).unwrap_or("project");
+            let pid = resolve_vault_project_id_from_root(vr);
+            list.push(read_project_summary(vr, &pid, folder_name));
+        }
+    }
+    list
+}
+
+pub fn list_workspace_projects(vault_or_home: &Path) -> Vec<ProjectSummary> {
+    if is_initialized_vault_dir(vault_or_home) {
+        let ks_home = effective_ks_home_for_vault(vault_or_home);
+        list_projects_in_home(&ks_home, Some(vault_or_home))
+    } else {
+        list_projects_in_home(vault_or_home, None)
+    }
+}
+
+pub fn resolve_project_root_in_home(
+    ks_home: &Path,
+    project_id: &str,
+    current_vault_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let clean_id = sanitize_project_slug(project_id, "");
+    if clean_id.is_empty() {
+        return None;
+    }
+    let entries = read_registered_projects_in_home(ks_home);
+    if let Some(found) = entries
+        .into_iter()
+        .find(|e| e.project_id == project_id || e.project_id == clean_id)
+    {
+        return Some(PathBuf::from(found.path));
+    }
+    if let Some(vr) = current_vault_root {
+        let vr_pid = resolve_vault_project_id_from_root(vr);
+        if vr_pid == project_id || vr_pid == clean_id || clean_id == "default" {
+            return Some(vr.to_path_buf());
+        }
+    }
+    None
+}
+
+pub fn resolve_project_vault_root(vault_or_home: &Path, project_id: &str) -> Option<PathBuf> {
+    if is_initialized_vault_dir(vault_or_home) {
+        let ks_home = effective_ks_home_for_vault(vault_or_home);
+        resolve_project_root_in_home(&ks_home, project_id, Some(vault_or_home))
+    } else {
+        resolve_project_root_in_home(vault_or_home, project_id, None)
+    }
+}
+
+#[cfg(test)]
+mod workspace_resolution_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn bare_home_keystave_dir_is_not_mistaken_for_a_vault() {
+        let tmp = TempDir::new().expect("tempdir");
+        let home_ks = tmp.path().join(".keystave");
+        fs::create_dir_all(home_ks.join("themes")).expect("mkdir .keystave/themes");
+        fs::write(
+            home_ks.join("config.toml"),
+            "[vault]\ndefault_theme = \"studio\"\n",
+        )
+        .expect("config");
+        fs::write(home_ks.join("projects.json"), "[]\n").expect("projects.json");
+        fs::write(home_ks.join("tray-config.json"), "{}\n").expect("tray-config");
+        assert!(
+            !is_initialized_vault_dir(tmp.path()),
+            "a home directory holding only global ~/.keystave/{{config.toml,projects.json,tray-config.json,themes/}} is not a project vault"
+        );
+
+        let proj_dir = tmp.path().join("my-notes");
+        Vault::init(&proj_dir).expect("init project");
+        assert!(is_initialized_vault_dir(&proj_dir));
+        assert!(
+            !is_initialized_vault_dir(tmp.path()),
+            "initializing ~/my-notes still leaves ~ itself not a vault"
+        );
+    }
+
+    #[test]
+    fn projects_registry_tracks_relocation_and_missing_paths_without_deleting_files() {
+        let tmp = TempDir::new().expect("tempdir");
+        let ks_home = tmp.path().join("ks-home");
+        let proj_a = tmp.path().join("notes-a");
+        Vault::init(&proj_a).expect("init proj_a");
+
+        let summary = register_project_in_home(&ks_home, &proj_a).expect("register");
+        let pid = summary.project_id.clone();
+        assert!(
+            pid.starts_with("notes-a-") && pid.len() == "notes-a-".len() + 6,
+            "expected notes-a-<6hex>, got {pid}"
+        );
+        assert!(!summary.path_missing);
+
+        let moved_a = tmp.path().join("notes-a-moved");
+        fs::rename(&proj_a, &moved_a).expect("move dir");
+
+        let listed_missing = list_projects_in_home(&ks_home, None);
+        assert_eq!(listed_missing.len(), 1);
+        assert!(listed_missing[0].path_missing);
+        assert_eq!(listed_missing[0].name, "notes-a");
+
+        let relocated = relocate_project_in_home(&ks_home, &pid, &moved_a).expect("relocate");
+        assert!(!relocated.path_missing);
+
+        assert!(remove_project_from_home(&ks_home, &pid).expect("remove from list"));
+        assert!(list_projects_in_home(&ks_home, None).is_empty());
+        assert!(
+            moved_a.join(".keystave/project.json").is_file(),
+            "removing from registry never deletes project files on disk"
+        );
+
+        let cjk_dir = tmp.path().join("读书笔记");
+        Vault::init(&cjk_dir).expect("init cjk_dir");
+        let cjk_summary = register_project_in_home(&ks_home, &cjk_dir).expect("register cjk");
+        assert!(
+            cjk_summary.project_id.starts_with("proj-")
+                && cjk_summary.project_id.len() == "proj-".len() + 6,
+            "pure CJK directory name should generate proj-<6hex>, got {}",
+            cjk_summary.project_id
+        );
+    }
+}

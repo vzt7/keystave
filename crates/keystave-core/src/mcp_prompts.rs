@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use crate::mcp::{
+use crate::mode::NodeClass;
+use crate::projects::{
     effective_ks_home_for_vault, is_initialized_vault_dir, read_mcp_tray_config_in_home,
     resolve_project_root_in_home, resolve_vault_project_id_from_root,
 };
-use crate::mode::NodeClass;
 use crate::Vault;
 
 pub const MCP_PROMPT_NAMES: [&str; 6] = [

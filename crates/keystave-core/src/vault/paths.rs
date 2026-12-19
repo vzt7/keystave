@@ -390,7 +390,7 @@ pub(crate) fn write_private_file_atomic(target: &Path, bytes: &[u8]) -> Result<(
     Ok(())
 }
 
-pub(super) fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
+pub(crate) fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
     atomic_write_checked(path, content, |_| Ok(()))
 }
 

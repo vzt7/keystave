@@ -2,7 +2,6 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::{KeystaveError, Result};
-use crate::format_versions::PROJECT_FORMAT;
 use crate::graph::GraphDb;
 use crate::mode::{ModeSchema, BUILTIN_MODE_IDS};
 use crate::templates;
@@ -59,22 +58,15 @@ impl Vault {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("project");
-        let default_pid = crate::mcp::generate_unique_project_id(folder_name);
-        let default_project_meta = serde_json::to_string_pretty(&serde_json::json!({
-            "project_id": default_pid,
-            "name": folder_name,
-            "mode": "decision_os",
-            "description": "",
-            "keystave": {
-                "format": PROJECT_FORMAT,
-                "written_by": env!("CARGO_PKG_VERSION"),
-            }
-        }))
-        .unwrap_or_default();
-        write_if_missing(
-            &ks_dir.join("project.json"),
-            &format!("{default_project_meta}\n"),
+        let default_pid = crate::projects::generate_unique_project_id(folder_name);
+        let default_project_meta = crate::projects::render_project_meta_preserving_extra(
+            None,
+            &default_pid,
+            folder_name,
+            "decision_os",
+            "",
         )?;
+        write_if_missing(&ks_dir.join("project.json"), &default_project_meta)?;
 
         for id in BUILTIN_MODE_IDS {
             Self::snapshot_mode_if_missing(&root, id)?;
@@ -93,7 +85,7 @@ impl Vault {
     /// Writes a flattened mode snapshot into `<root>/.keystave/modes/<mode_id>.yml` if missing
     /// (from built-in catalog or `~/.keystave/modes/<mode_id>.yml` library).
     pub fn snapshot_mode_if_missing(root: &Path, mode_id: &str) -> Result<()> {
-        let home = crate::mcp::resolve_keystave_home_dir();
+        let home = crate::projects::resolve_keystave_home_dir();
         Self::snapshot_mode_if_missing_with_home(root, mode_id, home.as_deref())
     }
 

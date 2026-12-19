@@ -49,7 +49,7 @@ impl Vault {
         let effective_home = match home_dir {
             Some(h) => Some(h),
             None => {
-                home_fallback = crate::mcp::resolve_keystave_home_dir();
+                home_fallback = crate::projects::resolve_keystave_home_dir();
                 home_fallback.as_deref()
             }
         };
@@ -171,7 +171,7 @@ impl Vault {
         let effective_home = match home_dir {
             Some(h) => Some(h),
             None => {
-                home_fallback = crate::mcp::resolve_keystave_home_dir();
+                home_fallback = crate::projects::resolve_keystave_home_dir();
                 home_fallback.as_deref()
             }
         };
@@ -226,15 +226,7 @@ impl Vault {
             resolved.to_flattened_snapshot_yaml(resolved.origin.clone())?
         };
 
-        let summary_meta = crate::mcp::read_project_summary(&self.root, "project", "project");
-        let after_pj = crate::mcp::render_project_meta_preserving_extra(
-            prev_pj.as_deref(),
-            &summary_meta.project_id,
-            &summary_meta.name,
-            clean_id,
-            &summary_meta.description,
-        )
-        .map_err(|e| KeystaveError::InvalidInput(e.to_string()))?;
+        let after_pj = crate::projects::render_project_mode(prev_pj.as_deref(), clean_id)?;
 
         self.replace_file(&mode_rel, prev_mode.as_deref(), Some(&flattened_yaml))?;
         self.replace_file(&pj_rel, prev_pj.as_deref(), Some(&after_pj))?;
@@ -334,7 +326,7 @@ impl Vault {
         let effective_home = match home_dir {
             Some(h) => Some(h),
             None => {
-                home_fallback = crate::mcp::resolve_keystave_home_dir();
+                home_fallback = crate::projects::resolve_keystave_home_dir();
                 home_fallback.as_deref()
             }
         };

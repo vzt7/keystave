@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod mcp_confirm;
 pub mod mcp_prompts;
 pub mod mode;
+pub mod projects;
 pub mod router;
 pub mod semantic;
 pub mod templates;
@@ -59,24 +60,14 @@ pub use layout::{
 };
 pub use mcp::{
     dispatch_tool_call, dispatch_tool_call_with_channel, dispatch_tool_call_with_semantic_home,
-    effective_ks_home_for_vault, generate_unique_project_id, handle_rpc_message_in_session,
-    handle_rpc_request, handle_rpc_request_with_channel, handle_rpc_request_with_options,
-    handle_rpc_value, handle_rpc_value_with_options, is_ephemeral_temp_path,
-    is_initialized_vault_dir, is_jsonrpc_notification_or_response, is_supported_protocol_version,
-    list_projects_in_home, list_workspace_projects, mcp_permission_of, mcp_tool_definitions,
-    read_mcp_tray_config_in_home, read_project_summary, read_registered_projects_in_home,
-    read_workspace_mcp_tray_config, record_default_workspace_vault_path, register_project_in_home,
-    relocate_project_in_home, remove_project_from_home, resolve_default_workspace_vault_path,
-    resolve_keystave_home_dir, resolve_project_root_in_home, resolve_project_vault_root,
-    resolve_vault_project_id_from_root, run_mcp_stdio, run_mcp_stdio_optional,
-    sanitize_project_slug, serve_mcp_stdio, serve_mcp_stdio_optional,
-    try_resolve_default_workspace_vault_path, update_active_project_id_in_home,
-    update_workspace_active_project_id, write_mcp_tray_config_in_home,
-    write_project_meta_preserving_extra, write_registered_projects_in_home,
-    write_workspace_mcp_tray_config, JsonRpcError, JsonRpcRequest, JsonRpcResponse,
+    handle_rpc_message_in_session, handle_rpc_request, handle_rpc_request_with_channel,
+    handle_rpc_request_with_options, handle_rpc_value, handle_rpc_value_with_options,
+    is_jsonrpc_notification_or_response, is_supported_protocol_version, mcp_permission_of,
+    mcp_tool_definitions, run_mcp_stdio, run_mcp_stdio_optional, serve_mcp_stdio,
+    serve_mcp_stdio_optional, JsonRpcError, JsonRpcRequest, JsonRpcResponse,
     LegacyElicitationDecision, McpCallOptions, McpProtocolEra, McpRpcOutcome, McpSessionState,
-    RegisteredProjectEntry, MCP_DEFAULT_LEGACY_VERSION, MCP_PROTOCOL_VERSION,
-    MCP_SUPPORTED_LEGACY_VERSIONS, MCP_SUPPORTED_PROTOCOL_VERSIONS,
+    MCP_DEFAULT_LEGACY_VERSION, MCP_PROTOCOL_VERSION, MCP_SUPPORTED_LEGACY_VERSIONS,
+    MCP_SUPPORTED_PROTOCOL_VERSIONS,
 };
 pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVELS};
 pub use mcp_prompts::{mcp_prompt_definitions, render_mcp_prompt, MCP_PROMPT_NAMES};
@@ -84,6 +75,19 @@ pub use mode::{
     is_valid_mode_id, normalize_kind_key, ClassVisualOverride, KindSpec, LocalizedText,
     ModeDraftValidation, ModeLibraryEntry, ModeSchema, NodeClass, NodeMaturity, ResolvedKind,
     BUILTIN_MODE_IDS,
+};
+pub use projects::{
+    effective_ks_home_for_vault, generate_unique_project_id, is_ephemeral_temp_path,
+    is_initialized_vault_dir, list_projects_in_home, list_workspace_projects,
+    read_mcp_tray_config_in_home, read_project_summary, read_registered_projects_in_home,
+    read_workspace_mcp_tray_config, record_default_workspace_vault_path, register_project_in_home,
+    relocate_project_in_home, remove_project_from_home, resolve_default_workspace_vault_path,
+    resolve_keystave_home_dir, resolve_project_root_in_home, resolve_project_vault_root,
+    resolve_vault_project_id_from_root, sanitize_project_slug,
+    try_resolve_default_workspace_vault_path, update_active_project_id_in_home,
+    update_workspace_active_project_id, write_mcp_tray_config_in_home,
+    write_project_meta_preserving_extra, write_registered_projects_in_home,
+    write_workspace_mcp_tray_config, RegisteredProjectEntry,
 };
 pub use router::{StructurerRouter, StructuringContext};
 pub use semantic::{

@@ -1227,7 +1227,7 @@ fn should_skip_global_keyring_for_temp_dir(ks_dir: &Path, policy: SecretStorePol
     }
     #[cfg(not(target_os = "windows"))]
     {
-        crate::mcp::is_ephemeral_temp_path(ks_dir)
+        crate::projects::is_ephemeral_temp_path(ks_dir)
     }
 }
 

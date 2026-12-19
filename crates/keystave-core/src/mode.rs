@@ -564,7 +564,7 @@ impl ModeSchema {
 
     /// Validates and resolves an arbitrary YAML draft string against optional `vault_root` parents.
     pub fn parse_and_resolve_yaml(raw: &str, vault_root: Option<&Path>) -> Result<Self> {
-        let home = crate::mcp::resolve_keystave_home_dir();
+        let home = crate::projects::resolve_keystave_home_dir();
         Self::parse_and_resolve_yaml_with_home(raw, vault_root, home.as_deref())
     }
 
@@ -587,7 +587,7 @@ impl ModeSchema {
     /// Whether `mode_id` is known in `vault_root` (built-in, project `.keystave/modes/<id>.yml`, or
     /// user mode library `~/.keystave/modes/<id>.yml`).
     pub fn is_known(vault_root: &Path, mode_id: &str) -> bool {
-        let home = crate::mcp::resolve_keystave_home_dir();
+        let home = crate::projects::resolve_keystave_home_dir();
         Self::is_known_with_home(vault_root, home.as_deref(), mode_id)
     }
 
@@ -615,7 +615,7 @@ impl ModeSchema {
     }
 
     pub fn require_known(vault_root: &Path, mode_id: &str) -> Result<()> {
-        let home = crate::mcp::resolve_keystave_home_dir();
+        let home = crate::projects::resolve_keystave_home_dir();
         Self::require_known_with_home(vault_root, home.as_deref(), mode_id)
     }
 
@@ -631,7 +631,7 @@ impl ModeSchema {
     }
 
     pub fn require_builtin(mode_id: &str) -> Result<()> {
-        let home = crate::mcp::resolve_keystave_home_dir();
+        let home = crate::projects::resolve_keystave_home_dir();
         Self::require_builtin_or_home(mode_id, home.as_deref())
     }
 
@@ -653,7 +653,7 @@ impl ModeSchema {
     /// `<home_dir>/modes/<mode_id>.yml`, else built-in. Broken custom YAML files emit a diagnostic
     /// and fall back cleanly without failing vault load.
     pub fn load_from_vault(vault_root: &Path, mode_id: &str) -> Result<Self> {
-        let home = crate::mcp::resolve_keystave_home_dir();
+        let home = crate::projects::resolve_keystave_home_dir();
         Self::load_from_vault_with_home(vault_root, mode_id, home.as_deref())
     }
 
@@ -713,7 +713,7 @@ impl ModeSchema {
 
     /// Validates an arbitrary mode YAML draft without touching disk.
     pub fn validate_draft(raw_yaml: &str, vault_root: Option<&Path>) -> ModeDraftValidation {
-        let home = crate::mcp::resolve_keystave_home_dir();
+        let home = crate::projects::resolve_keystave_home_dir();
         Self::validate_draft_in_home(raw_yaml, vault_root, home.as_deref())
     }
 
@@ -936,7 +936,7 @@ impl ModeSchema {
     }
 
     pub fn list_user_library_modes() -> Result<Vec<ModeLibraryEntry>> {
-        let Some(home) = crate::mcp::resolve_keystave_home_dir() else {
+        let Some(home) = crate::projects::resolve_keystave_home_dir() else {
             return Ok(Vec::new());
         };
         Self::list_user_library_modes_in_home(&home)
@@ -980,7 +980,7 @@ impl ModeSchema {
     }
 
     pub fn save_user_library_mode(raw_yaml: &str) -> Result<ModeLibraryEntry> {
-        let home = crate::mcp::resolve_keystave_home_dir().ok_or_else(|| {
+        let home = crate::projects::resolve_keystave_home_dir().ok_or_else(|| {
             KeystaveError::InvalidInput("unable to resolve ~/.keystave home directory".to_string())
         })?;
         Self::save_user_library_mode_in_home(&home, raw_yaml)
@@ -1035,7 +1035,7 @@ impl ModeSchema {
     }
 
     pub fn delete_user_library_mode(mode_id: &str) -> Result<()> {
-        let home = crate::mcp::resolve_keystave_home_dir().ok_or_else(|| {
+        let home = crate::projects::resolve_keystave_home_dir().ok_or_else(|| {
             KeystaveError::InvalidInput("unable to resolve ~/.keystave home directory".to_string())
         })?;
         Self::delete_user_library_mode_in_home(&home, mode_id)

@@ -673,7 +673,7 @@ impl Vault {
         ks_dir: &Path,
         cfg: &VaultConfigFile,
     ) -> Result<()> {
-        if crate::mcp::resolve_keystave_home_dir().is_some_and(|home| home == ks_dir) {
+        if crate::projects::resolve_keystave_home_dir().is_some_and(|home| home == ks_dir) {
             ensure_private_dir(ks_dir)?;
         } else {
             fs::create_dir_all(ks_dir)?;

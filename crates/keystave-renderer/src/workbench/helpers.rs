@@ -17,7 +17,7 @@ pub fn write_project_meta_json(
     mode: &str,
     description: &str,
 ) -> Result<()> {
-    keystave_core::mcp::write_project_meta_preserving_extra(
+    keystave_core::write_project_meta_preserving_extra(
         project_root,
         project_id,
         name,

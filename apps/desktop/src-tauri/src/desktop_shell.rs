@@ -473,6 +473,14 @@ impl Drop for RelayWorkerGuard {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct RelayScope {
+    project_id: String,
+    project_root: String,
+    config_revision: u64,
+    base_url: String,
+}
+
 /// Starts a host-side BYOK LLM relay so the stored API key never enters the webview, returning
 /// immediately while the background worker streams SSE events and the final outcome over `on_event`.
 /// Returning right away keeps the `ipc://` request well below WebView `fetch` timeouts (e.g. macOS
@@ -483,6 +491,7 @@ fn byok_proxy_stream(
     state: State<'_, ShellState>,
     api: String,
     body: Value,
+    scope: RelayScope,
     request_id: String,
     on_event: Channel<RelayEvent>,
 ) -> Result<(), String> {
@@ -498,7 +507,31 @@ fn byok_proxy_stream(
             finished: false,
         };
         let result = bridge
-            .with_controller(|wb| wb.try_effective_router_config())
+            .with_controller(|wb| {
+                // A project switch can race the worker even after the webview checked its snapshot.
+                // Resolve credentials only after validating the turn under the same controller lock.
+                if wb.active_project_root().is_some()
+                    || !scope.project_id.is_empty()
+                    || !scope.project_root.is_empty()
+                {
+                    wb.require_project_scope(
+                        &scope.project_id,
+                        &scope.project_root,
+                        &wb.active_branch_id,
+                    )?;
+                }
+                if wb.revisions().config != scope.config_revision {
+                    anyhow::bail!("The model configuration changed before the request");
+                }
+                let config = wb.try_effective_router_config()?;
+                // A global config file edited outside this process may not advance revisions.
+                if config.base_url != scope.base_url
+                    || LlmApi::for_provider(&config.provider) != api
+                {
+                    anyhow::bail!("The model endpoint changed before the request");
+                }
+                Ok(config)
+            })
             .and_then(|config| {
                 byok_proxy::relay_stream(&config, api, &body, &cancelled, |data| {
                     guard.send_data(data)
@@ -1445,6 +1478,15 @@ mod tests {
         payload
     }
 
+    fn relay_scope(snapshot: &Value) -> Value {
+        json!({
+            "project_id": snapshot["active_project_id"],
+            "project_root": snapshot["active_project_root"],
+            "config_revision": snapshot["revisions"]["config"],
+            "base_url": snapshot["byok"]["effective_config"]["base_url"],
+        })
+    }
+
     /// A command that answers next to its snapshot (`agent_tool_call`, `dispatch_builtin_mcp_rpc`)
     /// must reach the webview with that answer as `result`; plain commands answer the snapshot alone.
     #[test]
@@ -1469,7 +1511,10 @@ mod tests {
 
         let tool = call(
             "agent_tool_call",
-            json!({ "tool": "keystave_overview", "arguments": {} }),
+            scoped(
+                &call("snapshot_state", json!({})),
+                json!({ "tool": "keystave_overview", "arguments": {} }),
+            ),
         );
         assert!(tool["snapshot"].get("system_tray").is_some(), "{tool}");
         assert!(tool["result"].is_object(), "tool result lost: {tool}");
@@ -1525,7 +1570,10 @@ mod tests {
 
         let slim_tool = call_with_rev(
             "agent_tool_call",
-            json!({ "tool": "keystave_overview", "arguments": {} }),
+            scoped(
+                &plain,
+                json!({ "tool": "keystave_overview", "arguments": {} }),
+            ),
             slim_view["revisions"].clone(),
         );
         assert_eq!(slim_tool["snapshot_omitted"], true, "{slim_tool}");
@@ -1660,6 +1708,7 @@ mod tests {
                 "byok_proxy_stream",
                 json!({
                     "api": "https://evil.example",
+                    "scope": relay_scope(&snapshot),
                     "body": {},
                     "requestId": "req-1",
                     "onEvent": "__CHANNEL__:1"
@@ -2091,20 +2140,14 @@ mod tests {
         );
     }
 
-    /// Guard for PIT-48: `byok_proxy_stream` must return immediately after spawning the background
-    /// worker (never holding the `ipc://` fetch open across slow LLM responses) and deliver all
-    /// SSE chunks plus the terminal `done` / `error` event through `onEvent`.
-    #[test]
-    fn byok_proxy_stream_returns_immediately_and_delivers_events_via_channel() {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
+    fn mock_relay_app(
+        tmp: &std::path::Path,
+    ) -> (tauri::App<MockRuntime>, std::sync::mpsc::Receiver<Value>) {
         use std::sync::mpsc;
-        use std::time::Duration;
         use tauri::ipc::InvokeResponseBody;
 
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let home_dir = tmp.path().join("home");
-        let vault_dir = tmp.path().join("vault");
+        let home_dir = tmp.join("home");
+        let vault_dir = tmp.join("vault");
         std::fs::create_dir_all(&home_dir).expect("home");
         std::fs::create_dir_all(&vault_dir).expect("vault");
 
@@ -2143,6 +2186,94 @@ mod tests {
             ])
             .build(tauri::generate_context!(test = true))
             .expect("mock app");
+        (app, chan_rx)
+    }
+
+    #[test]
+    fn byok_proxy_stream_refuses_stale_turns_before_contacting_either_project_endpoint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, events) = mock_relay_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let dispatch = |command: &str, payload: Value| {
+            let reply = get_ipc_response(
+                &main,
+                invoke(
+                    "dispatch_ipc",
+                    json!({ "command":command, "payload":payload }),
+                ),
+            )
+            .unwrap()
+            .deserialize::<Value>()
+            .unwrap();
+            assert!(reply.get("error").is_none(), "{reply}");
+            reply
+        };
+        let endpoint = || {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let snapshot = dispatch(
+                "configure_byok_provider",
+                json!({
+                    "scope":"project", "override_global":true, "enabled":true, "provider":"openai-compatible",
+                    "model":"gpt-test", "base_url":url, "api_key":"sk-test"
+                }),
+            );
+            let scope = relay_scope(&snapshot);
+            assert_eq!(scope["base_url"], url);
+            (listener, scope)
+        };
+        let (a, scope_a) = endpoint();
+        let b_dir = tmp.path().join("vault-b");
+        std::fs::create_dir_all(&b_dir).unwrap();
+        dispatch(
+            "open_or_init_project_directory",
+            json!({"path":b_dir, "name":"project B"}),
+        );
+        let (b, scope_b) = endpoint();
+
+        let reject = |scope: &Value| {
+            get_ipc_response(&main, invoke("byok_proxy_stream", json!({
+                "api":"openai_chat", "scope":scope, "requestId":"old-turn", "onEvent":"__CHANNEL__:77",
+                "body":{"model":"gpt-test", "messages":[{"role":"user","content":"private A"}]},
+            }))).expect("accepted before worker validates scope");
+            let event = events
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            assert_eq!(event["kind"], "error", "{event}");
+            assert!(
+                event["message"].as_str().unwrap().contains("changed"),
+                "{event}"
+            );
+        };
+        reject(&scope_a);
+        for key in ["project_id", "project_root", "config_revision", "base_url"] {
+            assert_ne!(scope_a[key], scope_b[key]);
+            let mut stale = scope_b.clone();
+            stale[key] = scope_a[key].clone();
+            reject(&stale);
+        }
+        for listener in [a, b] {
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+
+    /// Guard for PIT-48: `byok_proxy_stream` must return immediately after spawning the background
+    /// worker (never holding the `ipc://` fetch open across slow LLM responses) and deliver all
+    /// SSE chunks plus the terminal `done` / `error` event through `onEvent`.
+    #[test]
+    fn byok_proxy_stream_returns_immediately_and_delivers_events_via_channel() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, chan_rx) = mock_relay_app(tmp.path());
         let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
             .build()
             .expect("main window");
@@ -2189,7 +2320,7 @@ mod tests {
             .expect("write");
         });
 
-        get_ipc_response(
+        let configured = get_ipc_response(
             &main,
             invoke(
                 "dispatch_ipc",
@@ -2206,7 +2337,9 @@ mod tests {
                 }),
             ),
         )
-        .expect("configure BYOK");
+        .expect("configure BYOK")
+        .deserialize::<Value>()
+        .unwrap();
 
         // Must return immediately while the upstream server is still blocked on `release_rx`.
         get_ipc_response(
@@ -2217,6 +2350,7 @@ mod tests {
                     "api": "openai_chat",
                     "body": { "model": "gpt-test", "stream": true },
                     "requestId": "llm-immediate-1",
+                    "scope": relay_scope(&configured),
                     "onEvent": "__CHANNEL__:77"
                 }),
             ),
@@ -2236,6 +2370,7 @@ mod tests {
                     "api": "openai_chat",
                     "body": { "model": "gpt-test", "stream": true },
                     "requestId": "llm-immediate-1",
+                    "scope": relay_scope(&configured),
                     "onEvent": "__CHANNEL__:77"
                 }),
             ),
@@ -2281,7 +2416,7 @@ mod tests {
         );
 
         // Worker-side config/transport errors arrive over `onEvent` as `kind: "error"` and clean up.
-        get_ipc_response(
+        let disabled = get_ipc_response(
             &main,
             invoke(
                 "dispatch_ipc",
@@ -2297,7 +2432,9 @@ mod tests {
                 }),
             ),
         )
-        .expect("disable BYOK");
+        .expect("disable BYOK")
+        .deserialize::<Value>()
+        .unwrap();
 
         get_ipc_response(
             &main,
@@ -2307,6 +2444,7 @@ mod tests {
                     "api": "openai_chat",
                     "body": { "model": "gpt-test", "stream": true },
                     "requestId": "llm-disabled-1",
+                    "scope": relay_scope(&disabled),
                     "onEvent": "__CHANNEL__:77"
                 }),
             ),

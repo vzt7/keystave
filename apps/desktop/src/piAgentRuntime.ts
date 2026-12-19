@@ -88,6 +88,7 @@ export interface PiRuntimeEdgeSummary {
 export interface PiRuntimeVaultContext {
   project_id: string;
   project_root?: string;
+  config_revision?: number;
   project_name: string;
   project_mode: string;
   active_mode_schema?: ModeSchemaManifest | null;
@@ -133,6 +134,14 @@ export interface PiDistillExecutionResult {
   derived_from: string[];
 }
 
+/** Captured before the turn starts. This is IPC metadata, never part of the provider body. */
+export interface PiRelayScope {
+  readonly project_id: string;
+  readonly project_root: string;
+  readonly config_revision: number;
+  readonly base_url: string;
+}
+
 export interface KeystavePiHostAdapter {
   getVaultContext: () => PiRuntimeVaultContext;
   executeUpsert: (rawText: string, caseId?: string) => Promise<PiUpsertExecutionResult>;
@@ -159,7 +168,8 @@ export interface KeystavePiHostAdapter {
     api: PiLlmApi,
     body: unknown,
     onData: (data: string) => void,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    scope: PiRelayScope,
   ) => Promise<PiLlmStreamOutcome>;
   sessionStore?: PiSessionStore;
   /**
@@ -167,7 +177,11 @@ export interface KeystavePiHostAdapter {
    * read and edit, against the active project. Without it the assistant answers from the HUD
    * snapshot and offers no document tools.
    */
-  callTool?: (tool: string, args: Record<string, unknown>) => Promise<unknown>;
+  callTool?: (
+    tool: string,
+    args: Record<string, unknown>,
+    scope: Pick<PiRelayScope, "project_id" | "project_root">,
+  ) => Promise<unknown>;
   /** A What-If step inside the active what-if branch (`upsert_what_if_node`, persisted in `.keystave/what-if/<slug>.md`). */
   upsertWhatIfNode?: (step: WhatIfStep) => Promise<void>;
   /** Optional Route-3 plugin seed provider bridge (`KeystavePluginHost.collectRecallSeeds`). */
@@ -234,6 +248,8 @@ interface RunningTurnState {
   ref: SessionRef;
   initialUserText: string;
   modelId: string;
+  api: PiLlmApi | null;
+  relayScope: PiRelayScope;
   streamingStarted: boolean;
   aborted?: boolean;
 }
@@ -617,13 +633,15 @@ export class KeystavePiAgentRuntime {
 
   private assertHostProjectMatch(sessionKey: string, operation: string) {
     const ref = this.sessionRefs.get(sessionKey);
-    if (!ref || ref.projectId === "default") return;
-    const liveProjectId = this.adapter.getVaultContext().project_id;
-    if (liveProjectId && liveProjectId !== ref.projectId) {
+    const scope = this.runningTurns.get(sessionKey)?.relayScope;
+    const { project_id, project_root = "" } = this.adapter.getVaultContext();
+    const expected = scope?.project_id ?? (ref?.projectId === "default" ? project_id : ref?.projectId);
+    if (project_id !== expected || (scope && scope.project_root !== project_root)) {
       throw new Error(
-        `Active project switched from '${ref.projectId}' to '${liveProjectId}'; cannot run ${operation} for project '${ref.projectId}'.`,
+        `Active project switched or moved; cannot run ${operation} for project '${expected}'.`,
       );
     }
+    return { project_id, project_root };
   }
 
   private assertHostBranchMatch(sessionKey: string, operation: string) {
@@ -1188,7 +1206,7 @@ export class KeystavePiAgentRuntime {
     transcript: string,
     signal?: AbortSignal,
   ): Promise<string | null> {
-    const api = this.resolveProviderApi();
+    const api = this.runningTurns.get(sessionKey)?.api;
     if (!api || !transcript) return null;
     const stream = new AssistantMessageEventStream();
     const content = previous ? `Earlier summary:\n${previous}\n\nConversation since then:\n${transcript}` : transcript;
@@ -1329,7 +1347,11 @@ export class KeystavePiAgentRuntime {
 
     let turnKey: string;
     let turnRef: SessionRef;
+    const ctx = this.adapter.getVaultContext();
     if (opts?.session) {
+      if (opts.session.projectId !== ctx.project_id) {
+        throw new Error("Active project changed. Switch back before continuing this conversation.");
+      }
       const resolved = this.sessionFor(
         opts.session.projectId,
         opts.session.branchId || "main",
@@ -1338,7 +1360,6 @@ export class KeystavePiAgentRuntime {
       turnKey = resolved.key;
       turnRef = resolved.ref;
     } else {
-      const ctx = this.adapter.getVaultContext();
       this.syncSessionBranch(ctx.project_id, ctx.active_branch_id);
       const resolved = this.sessionFor(ctx.project_id, ctx.active_branch_id);
       turnKey = resolved.key;
@@ -1358,6 +1379,13 @@ export class KeystavePiAgentRuntime {
       ref: turnRef,
       initialUserText: userText.replace(/\s+/g, " ").trim(),
       modelId: turnModelId,
+      api: this.resolveProviderApi(),
+      relayScope: {
+        project_id: turnRef.projectId,
+        project_root: ctx.project_root ?? "",
+        config_revision: ctx.config_revision ?? 0,
+        base_url: this.endpointConfig.baseUrl,
+      },
       streamingStarted: false,
     };
     this.runningTurns.set(turnKey, turnState);
@@ -1790,11 +1818,11 @@ export class KeystavePiAgentRuntime {
   private hostDeps(sessionKey: string): HostToolDeps {
     return {
       callTool: async (tool, args) => {
-        this.assertHostProjectMatch(sessionKey, tool);
+        const scope = this.assertHostProjectMatch(sessionKey, tool);
         if (tool === "keystave_edit_document") {
           this.assertHostBranchMatch(sessionKey, tool);
         }
-        return this.adapter.callTool!(tool, args);
+        return this.adapter.callTool!(tool, args, scope);
       },
       upsertWhatIfNode: this.adapter.upsertWhatIfNode
         ? async (step) => {
@@ -1816,7 +1844,7 @@ export class KeystavePiAgentRuntime {
 
   private streamResponse(sessionKey: string, model: any, transcript: any, options: any): AssistantMessageEventStream {
     const stream = new AssistantMessageEventStream();
-    const api = this.resolveProviderApi();
+    const api = this.runningTurns.get(sessionKey)?.api;
     const context = toProviderContext(transcript);
 
     void (async () => {
@@ -1893,7 +1921,8 @@ export class KeystavePiAgentRuntime {
     signal: AbortSignal | undefined,
     stream: AssistantMessageEventStream,
   ): Promise<void> {
-    const modelId = this.runningTurns.get(sessionKey)?.modelId || this.endpointConfig.modelId;
+    const turn = this.runningTurns.get(sessionKey);
+    const modelId = turn?.modelId || this.endpointConfig.modelId;
     const builder = new AssistantStreamBuilder(stream, {
       api: model?.api ?? "keystave-pi",
       provider: this.endpointConfig.provider,
@@ -1908,7 +1937,7 @@ export class KeystavePiAgentRuntime {
         ? this.buildAnthropicRequest(context, modelId)
         : this.buildOpenAiChatRequest(context, modelId);
     for (; ; attempt++) {
-      await this.sendProviderRequest(api, body, builder, signal);
+      await this.sendProviderRequest(api, body, builder, signal, turn?.relayScope);
       if (builder.takeHeldFailure() === null) return;
       if (!(await waitUnlessAborted(this.retryDelaysMs[attempt - 1] ?? 0, signal))) {
         builder.fail("Aborted", true);
@@ -1923,15 +1952,29 @@ export class KeystavePiAgentRuntime {
     body: Record<string, unknown>,
     builder: AssistantStreamBuilder,
     signal: AbortSignal | undefined,
+    scope: PiRelayScope | undefined,
   ): Promise<void> {
     const decoder =
       api === "anthropic_messages" ? createAnthropicDecoder(builder) : createOpenAiChatDecoder(builder);
     try {
+      // Recheck every attempt, including compaction and retries after an asynchronous wait.
+      const live = this.adapter.getVaultContext();
+      if (
+        !scope ||
+        live.project_id !== scope.project_id ||
+        (live.project_root ?? "") !== scope.project_root ||
+        (live.config_revision ?? 0) !== scope.config_revision ||
+        this.endpointConfig.baseUrl !== scope.base_url ||
+        this.resolveProviderApi() !== api
+      ) {
+        builder.fail("The active project or model configuration changed. Start a new turn to continue.");
+        return;
+      }
       const onData = (data: string) => decoder.onData(data);
       const outcome = this.adapter.relayLlmStream
-        ? await this.adapter.relayLlmStream(api, body, onData, signal)
+        ? await this.adapter.relayLlmStream(api, body, onData, signal, scope)
         : await fetchLlmStream(
-            `${this.endpointConfig.baseUrl.replace(/\/$/, "")}/chat/completions`,
+            `${scope.base_url.replace(/\/$/, "")}/chat/completions`,
             body,
             onData,
             signal,

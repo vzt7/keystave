@@ -438,8 +438,8 @@ export class HeadlessWorkbenchHost {
     return {
       relayLlmStream: createHostRelay(() => this.creds),
       sessionStore: this.sessionStore,
-      callTool: async (tool, args) => {
-        const raw = await this.ipc("agent_tool_call", { tool, arguments: args });
+      callTool: async (tool, args, scope) => {
+        const raw = await this.ipc("agent_tool_call", { tool, arguments: args, ...scope });
         return raw?.result ?? raw;
       },
       runCommand: async (command, payload) => {
@@ -486,6 +486,7 @@ export class HeadlessWorkbenchHost {
         return {
           project_id: snap.active_project_id ?? "default",
           project_root: snap.active_project_root,
+          config_revision: snap.revisions?.config,
           project_name: activeProj?.name ?? "Keystave Vault",
           project_mode: activeProj?.mode ?? "decision_os",
           active_file_path: snap.active_file_path ?? "cases/index.md",

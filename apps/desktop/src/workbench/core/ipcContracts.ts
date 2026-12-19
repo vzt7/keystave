@@ -245,7 +245,7 @@ export const IPC_CONTRACT = {
   }, "snapshot", ["config", "tray"]),
   set_mcp_permission: command({ level: "string" }, "snapshot", ["config", "tray"]),
   set_agent_permission: command({ level: "string" }, "snapshot", ["config"]),
-  agent_tool_call: command({ tool: "string", arguments: "?object" }, "tool", graph),
+  agent_tool_call: command({ tool: "string", arguments: "?object", project_id: "string", project_root: "string" }, "tool", graph),
   dispatch_builtin_mcp_rpc: command({ agent_name: "?string", rpc: "?object" }, "rpc", project),
 
   semantic_recall_status: command({ settings_override: "?settings" }, "status", []),

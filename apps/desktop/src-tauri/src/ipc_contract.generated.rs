@@ -279,6 +279,8 @@ ipc_contract! {
     agent_tool_call AgentToolCallPayload {
         tool: String,
         arguments: Option<Value>,
+        project_id: String,
+        project_root: String,
     } => tool [scene, files, mutations];
     dispatch_builtin_mcp_rpc DispatchBuiltinMcpRpcPayload {
         agent_name: Option<String>,

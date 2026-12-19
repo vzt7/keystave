@@ -25,6 +25,7 @@ type RevisionsListener = Arc<dyn Fn(keystave_renderer::WorkbenchRevisions) + Sen
 #[derive(Debug, Clone)]
 struct BridgeReadContext {
     home_dir: PathBuf,
+    active_project_id: String,
     active_project_root: Option<PathBuf>,
     active_mode_id: String,
     revisions: keystave_renderer::WorkbenchRevisions,
@@ -45,6 +46,7 @@ impl BridgeReadContext {
             .is_some_and(Vault::is_read_only_newer_format);
         Self {
             home_dir: wb.home_dir.clone(),
+            active_project_id: wb.active_project_id.clone(),
             active_project_root: wb.active_project_root().map(Path::to_path_buf),
             active_mode_id,
             revisions: wb.revisions(),
@@ -1393,6 +1395,7 @@ impl TauriHostBridge {
             "agent_tool_call" => {
                 let p: ipc_payloads::AgentToolCallPayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                wb.require_project_scope(&p.project_id, &p.project_root, &wb.active_branch_id)?;
                 let tool = p.tool.as_str();
                 let arguments = p.arguments.unwrap_or_else(|| json!({}));
                 let known = can_omit(wb)?.then_some(before_revisions);
@@ -1756,6 +1759,14 @@ impl TauriHostBridge {
                     Ok(p) => p,
                     Err(err) => return Some(Err(err)),
                 };
+            // Check against the same immutable context whose database and documents we read.
+            if parsed.project_id != ctx.active_project_id
+                || !root
+                    .canonicalize()
+                    .is_ok_and(|path| path.to_string_lossy() == parsed.project_root)
+            {
+                return Some(Err(anyhow::anyhow!("The active assistant project changed")));
+            }
             let tool = parsed.tool.as_str();
             let arguments = parsed.arguments.unwrap_or_else(|| json!({}));
             if !matches!(tool, "keystave_read_document" | "keystave_recall") {
@@ -2072,8 +2083,61 @@ mod tests {
     fn agent_tool(bridge: &TauriHostBridge, tool: &str, arguments: Value) -> Result<Value> {
         bridge.dispatch_ipc_command(
             "agent_tool_call",
-            json!({ "tool": tool, "arguments": arguments }),
+            scoped(
+                &bridge.dispatch_ipc_command("snapshot_state", json!({}))?,
+                json!({ "tool": tool, "arguments": arguments }),
+            ),
         )
+    }
+
+    #[test]
+    fn agent_tool_call_refuses_a_stale_project_on_both_read_paths_and_writes() {
+        let tmp = TempDir::new().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        for root in [&a, &b] {
+            std::fs::create_dir_all(root).unwrap();
+            std::fs::write(root.join("note.md"), "private").unwrap();
+        }
+        let bridge =
+            TauriHostBridge::open_workspace(tmp.path().join("home"), Some(&a), 320, 240).unwrap();
+        let before = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .unwrap();
+        let after = bridge
+            .dispatch_ipc_command(
+                "open_or_init_project_directory",
+                json!({ "path": b, "name": "project B" }),
+            )
+            .unwrap();
+        let rev = serde_json::from_value(after["revisions"].clone()).unwrap();
+        for known in [None, Some(rev)] {
+            for (tool, arguments) in [
+                ("keystave_read_document", json!({"path":"sources/note.md"})),
+                ("keystave_recall", json!({"query":"private"})),
+                (
+                    "keystave_edit_document",
+                    json!({"path":"sources/note.md", "old_text":"private", "new_text":"changed"}),
+                ),
+            ] {
+                let args = json!({"tool":tool, "arguments": arguments});
+                assert!(bridge
+                    .dispatch_ipc_command_with_revisions("agent_tool_call", args.clone(), known)
+                    .is_err());
+                for key in ["project_id", "project_root"] {
+                    let mut stale = scoped(&after, args.clone());
+                    stale[key] = before[format!("active_{key}")].clone();
+                    let error = bridge
+                        .dispatch_ipc_command_with_revisions("agent_tool_call", stale, known)
+                        .unwrap_err();
+                    assert!(error.to_string().contains("project"), "{error}");
+                }
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(b.join("note.md")).unwrap(),
+            "private"
+        );
     }
 
     #[test]
@@ -3654,6 +3718,9 @@ kinds:
     fn a_preindexed_external_edit_invalidates_view_and_assistant_shortcuts() {
         let tmp = TempDir::new().unwrap();
         let bridge = sample_bridge(tmp.path());
+        let scope = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .unwrap();
         let old = bridge.with_controller(|wb| Ok(wb.revisions())).unwrap();
         let mut other = Vault::open(tmp.path()).unwrap();
         other.write_case_template("cases/external.md", |id| {
@@ -3674,7 +3741,10 @@ kinds:
         let read = bridge
             .dispatch_ipc_command_with_revisions(
                 "agent_tool_call",
-                json!({"tool":"keystave_recall", "arguments":{"query":"Shared"}}),
+                scoped(
+                    &scope,
+                    json!({"tool":"keystave_recall", "arguments":{"query":"Shared"}}),
+                ),
                 Some(known),
             )
             .unwrap();
@@ -3697,6 +3767,9 @@ kinds:
     fn lock_free_reads_bypass_controller_mutex() {
         let tmp = TempDir::new().expect("tempdir");
         let bridge = Arc::new(sample_bridge(tmp.path()));
+        let scope = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .unwrap();
         let rev = bridge
             .with_controller(|wb| Ok(wb.revisions()))
             .expect("initial revisions");
@@ -3741,10 +3814,13 @@ kinds:
         let read_doc = bridge
             .dispatch_ipc_command_with_revisions(
                 "agent_tool_call",
-                json!({
-                    "tool": "keystave_read_document",
-                    "arguments": { "path": "cases/2025-w-partnership.md" }
-                }),
+                scoped(
+                    &scope,
+                    json!({
+                        "tool": "keystave_read_document",
+                        "arguments": { "path": "cases/2025-w-partnership.md" }
+                    }),
+                ),
                 Some(rev),
             )
             .expect("lock-free keystave_read_document");
@@ -3760,10 +3836,13 @@ kinds:
         let recall = bridge
             .dispatch_ipc_command_with_revisions(
                 "agent_tool_call",
-                json!({
-                    "tool": "keystave_recall",
-                    "arguments": { "query": "W" }
-                }),
+                scoped(
+                    &scope,
+                    json!({
+                        "tool": "keystave_recall",
+                        "arguments": { "query": "W" }
+                    }),
+                ),
                 Some(rev),
             )
             .expect("lock-free keystave_recall");

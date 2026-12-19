@@ -3502,6 +3502,8 @@ describe("Slimmer host snapshots (T2.8)", () => {
       const toolOut = await callIpcResult("agent_tool_call", {
         tool: "keystave_recall",
         arguments: { query: "Atlas" },
+        project_id: "proj-1",
+        project_root: "/test",
       });
       assert.equal(invokeCalls.length, 1);
       assert.deepEqual(invokeCalls[0].args?.knownRevisions, rev1);

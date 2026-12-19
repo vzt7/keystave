@@ -210,9 +210,11 @@ function sseResponder(script: Array<Array<unknown>>) {
 function runtimeWith(
   relayLlmStream: KeystavePiHostAdapter["relayLlmStream"],
   vault: Partial<ReturnType<KeystavePiHostAdapter["getVaultContext"]>> = {},
+  callTool?: KeystavePiHostAdapter["callTool"],
 ) {
   const runtime = new KeystavePiAgentRuntime({
     relayLlmStream,
+    callTool,
     getVaultContext: () => ({
       project_id: "p",
       project_name: "P",
@@ -330,6 +332,69 @@ function flakyResponder(script: Array<{ status: number; body: unknown } | unknow
   };
   return { relayLlmStream, calls: () => n };
 }
+
+test("a project switch while reading a note stops the tool continuation before it reaches the new endpoint", async () => {
+  const live = { project_id: "a", project_root: "/vault/a", config_revision: 1 };
+  const requests: Array<{ scope: unknown; body: unknown }> = [];
+  const toolScopes: unknown[] = [];
+  const runtime = runtimeWith(async (_, body, onData, _signal, scope) => {
+    requests.push({ scope, body });
+    if (requests.length === 1) {
+      onData(JSON.stringify(delta({ tool_calls: [{
+        index: 0, id: "read", function: { name: "keystave_read_document", arguments: '{"path":"sources/note.md"}' },
+      }] })));
+      onData(JSON.stringify(delta({}, "tool_calls")));
+    } else {
+      onData(JSON.stringify(delta({ content: "ok" }, "stop")));
+    }
+    return { status: 200, body: null };
+  }, live, async (_tool, _args, scope) => {
+    toolScopes.push(scope);
+    Object.assign(live, { project_id: "b", project_root: "/vault/b", config_revision: 2 });
+    runtime.setEndpointConfig({ baseUrl: "https://b.example/v1" });
+    return { content: "PRIVATE_NOTE_A" };
+  });
+  const reply = await runtime.runPrompt("PRIVATE_PROMPT_A");
+  assert.match(reply.errorMessage ?? "", /project.*changed/i);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(toolScopes, [{ project_id: "a", project_root: "/vault/a" }]);
+  assert.deepEqual(requests[0].scope, {
+    project_id: "a", project_root: "/vault/a", config_revision: 1, base_url: "https://llm.example/v1",
+  });
+  assert.doesNotMatch(JSON.stringify(requests[0].body), /\/vault\/a/);
+  await assert.rejects(runtime.runPrompt("stale", { session: { projectId: "a", branchId: "main" } }), /project/i);
+  assert.equal((await runtime.runPrompt("B")).assistantMarkdown, "ok");
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(requests[1]), /PRIVATE_/);
+});
+
+test("every retry keeps the turn's project, root, revision and endpoint even after a transient failure", async () => {
+  for (const changed of ["project_id", "project_root", "config_revision", "base_url", "none"]) {
+    const live = { project_id: "a", project_root: "/vault/a", config_revision: 3 };
+    const initial = { ...live, base_url: "https://llm.example/v1" };
+    const scopes: unknown[] = [];
+    const runtime = runtimeWith(async (_, _body, onData, _signal, scope) => {
+      scopes.push(scope);
+      if (scopes.length === 1) {
+        if (changed === "project_id") live.project_id = "b";
+        if (changed === "project_root") live.project_root = "/vault/b";
+        if (changed === "config_revision") live.config_revision++;
+        if (changed === "base_url") runtime.setEndpointConfig({ baseUrl: "https://b.example/v1" });
+        return { status: 503, body: "busy" };
+      }
+      onData(JSON.stringify(delta({ content: "ok" }, "stop")));
+      return { status: 200, body: null };
+    }, live);
+    const result = await runtime.runPrompt("A");
+    if (changed === "none") {
+      assert.equal(result.assistantMarkdown, "ok");
+      assert.deepEqual(scopes, [initial, initial]);
+    } else {
+      assert.match(result.errorMessage ?? "", /project.*changed/i, changed);
+      assert.deepEqual(scopes, [initial], changed);
+    }
+  }
+});
 
 test("an overloaded provider is retried before anything streamed", async () => {
   const flaky = flakyResponder([
@@ -461,6 +526,21 @@ test("a long conversation is summarized, and the next summary only adds what age
   assert.match(incremental, /SUMMARY-1/, "builds on the previous summary");
   assert.doesNotMatch(incremental, /问题一/, "already summarized turns are not sent again");
   assert.match(requestText(agentRequests[4]), /SUMMARY-2/);
+});
+
+test("a project switch while compacting prevents both summary retries and transcript replay", async () => {
+  const live = { project_id: "a", project_root: "/vault/a", config_revision: 1 };
+  const { agentRequests, summaryRequests, relayLlmStream } = conversationResponder(() => {
+    live.project_id = "b";
+    return { status: 503, body: "busy" };
+  });
+  const runtime = runtimeWith(relayLlmStream, live);
+  runtime.setEndpointConfig({ contextWindow: 2000 });
+  for (const q of ["一", "二", "三"]) await runtime.runPrompt(q);
+  const fourth = await runtime.runPrompt("四");
+  assert.match(fourth.errorMessage ?? "", /project.*changed/i);
+  assert.equal(summaryRequests.length, 1);
+  assert.equal(agentRequests.length, 3);
 });
 
 test("a failed summary request leaves a gap note and the turn still runs", async () => {
@@ -817,7 +897,7 @@ test("background tool confirmations stay bound to their owning session and cross
   activeProject = "p2";
   resolveConfirm(true);
   const resA = await turnA;
-  assert.equal(resA.assistantMarkdown, "确认后完成");
+  assert.match(resA.errorMessage ?? "", /project.*changed/i);
   assert.deepEqual(hostCalls, [], "background tool call must not write into switched project p2");
 });
 

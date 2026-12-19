@@ -3,7 +3,7 @@
 // `byok_proxy_stream` returns immediately after validating the request and spawning the host
 // worker, so the underlying `ipc://` fetch never lingers past WebView timeouts (PIT-48). All SSE
 // chunks and the terminal `done` / `error` outcome arrive in order over `Channel<RelayEvent>`.
-import type { PiLlmApi, PiLlmStreamOutcome } from "../../piAgentRuntime.ts";
+import type { PiLlmApi, PiLlmStreamOutcome, PiRelayScope } from "../../piAgentRuntime.ts";
 import type { TauriChannel } from "../core/ipc.ts";
 
 export type RelayEvent =
@@ -28,7 +28,8 @@ export function createTauriRelayLlmStream(
     api: PiLlmApi,
     body: unknown,
     onData: (data: string) => void,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    scope: PiRelayScope,
   ): Promise<PiLlmStreamOutcome> {
     const requestId = generateId();
     return new Promise((resolve, reject) => {
@@ -64,7 +65,7 @@ export function createTauriRelayLlmStream(
         }
       };
 
-      invoke("byok_proxy_stream", { api, body, requestId, onEvent: channel }).catch((err) => {
+      invoke("byok_proxy_stream", { api, body, scope, requestId, onEvent: channel }).catch((err) => {
         if (settled) return;
         cancelHostStream();
         settle(() => reject(err instanceof Error ? err : new Error(String(err))));

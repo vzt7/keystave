@@ -7,6 +7,8 @@ class MockChannel<T> implements TauriChannel<T> {
   onmessage: (message: T) => void = () => {};
 }
 
+const scope = { project_id: "a", project_root: "/vault/a", config_revision: 7, base_url: "http://localhost/v1" };
+
 test("relayLlmStream resolves from channel done after byok_proxy_stream returns immediately (PIT-48)", async () => {
   const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
   const channelRef: { current: MockChannel<RelayEvent> | null } = { current: null };
@@ -24,13 +26,14 @@ test("relayLlmStream resolves from channel done after byok_proxy_stream returns 
   );
 
   const chunks: string[] = [];
-  const pending = relay("openai_chat", { model: "gpt-test", stream: true }, (d) => chunks.push(d));
+  const pending = relay("openai_chat", { model: "gpt-test", stream: true }, (d) => chunks.push(d), undefined, scope);
 
   // Wait one microtask so `byok_proxy_stream` has already resolved `undefined` while stream is live.
   await Promise.resolve();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].cmd, "byok_proxy_stream");
   assert.equal(calls[0].args?.requestId, "llm-test-1");
+  assert.deepEqual(calls[0].args?.scope, scope);
   assert.ok(channelRef.current);
 
   channelRef.current.onmessage({ kind: "data", data: "{\"a\":1}" });
@@ -59,7 +62,7 @@ test("relayLlmStream settles cleanly even when done arrives before invoke resolv
     () => "llm-fast-1",
   );
 
-  const pending = relay("anthropic_messages", { model: "claude" }, () => {});
+  const pending = relay("anthropic_messages", { model: "claude" }, () => {}, undefined, scope);
   assert.ok(channelRef.current);
   channelRef.current.onmessage({ kind: "done", outcome: { status: 401, body: { error: "bad key" } } });
 
@@ -79,7 +82,7 @@ test("relayLlmStream rejects on worker error event without leaking", async () =>
     () => "llm-err-1",
   );
 
-  const pending = relay("openai_chat", {}, () => {});
+  const pending = relay("openai_chat", {}, () => {}, undefined, scope);
   await Promise.resolve();
   assert.ok(channelRef.current);
   channelRef.current.onmessage({ kind: "error", message: "BYOK provider is disabled" });
@@ -99,7 +102,7 @@ test("relayLlmStream cancels host stream if byok_proxy_stream rejects", async ()
     () => "llm-reject-1",
   );
 
-  await assert.rejects(relay("openai_chat", {}, () => {}), /unsupported LLM api/);
+  await assert.rejects(relay("openai_chat", {}, () => {}, undefined, scope), /unsupported LLM api/);
   assert.deepEqual(cancelled, ["llm-reject-1"]);
 });
 
@@ -119,14 +122,14 @@ test("relayLlmStream aborts cleanly before start and mid-stream, ignoring late e
   const preAborted = new AbortController();
   preAborted.abort();
   await assert.rejects(
-    relay("openai_chat", {}, () => {}, preAborted.signal),
+    relay("openai_chat", {}, () => {}, preAborted.signal, scope),
     (err: any) => err?.name === "AbortError",
   );
   assert.equal(calls.length, 0);
 
   const controller = new AbortController();
   const chunks: string[] = [];
-  const pending = relay("openai_chat", {}, (d) => chunks.push(d), controller.signal);
+  const pending = relay("openai_chat", {}, (d) => chunks.push(d), controller.signal, scope);
   await Promise.resolve();
   assert.ok(channelRef.current);
   channelRef.current.onmessage({ kind: "data", data: "first" });

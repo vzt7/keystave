@@ -59,6 +59,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 | PIT-53 | canvas | Hover highlight stays stuck on Causal Board items on leave |
 | PIT-54 | storage | Silent overwrite or lost undo |
 | PIT-55 | editor | Cross-project undo |
+| PIT-56 | host | Delayed actions follow a project switch |
 
 ## Build and HUD shell
 
@@ -72,10 +73,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Rule**: Keep `lto = "off"` on `[profile.dev]` and `[profile.test]` in `Cargo.toml` whenever `opt-level >= 1` ([system-and-host.md](../arch/system-and-host.md)).
 - **Guard**: `workbench.test.ts` "Cargo dev and test profiles disable intra-crate ThinLTO (PIT-45)".
 
-### [PIT-02] HUD tests pass against markup the app does not serve
-- **Cause**: A copy of the HUD markup used as a test fixture drifts from the page the window loads, so green tests prove nothing.
-- **Rule**: Each piece of markup has one source, `index.html` or a migrated panel's React component, and tests assert that source. Snapshot-derived attributes come from pure functions the runtime and tests both call (`byokModel.ts`, `trayModel.ts`) ([frontend-and-canvas.md](../standards/frontend-and-canvas.md)).
-- **Guard**: `workbench.test.ts` asserts `INDEX_HTML` and calls the pure functions ("MCP-first Hijack View dims Built-in Agent …", "Built-in Headless MCP Server, …").
+### [PIT-02] HUD tests use stale markup
+- Assert the actual shell or migrated component. Share snapshot models with the [runtime](../standards/frontend-and-canvas.md). Guarded by `workbench.test.ts`.
 
 ### [PIT-03] Dropdown menus clipped inside the top bar
 - **Cause**: `.ks-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping absolutely positioned child menus.
@@ -347,3 +346,6 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Cause**: Reused IDs, partial writes, unchecked undo and destructive rebuilds.
 - **Rule**: Enforce [ID ownership](../standards/schemas-and-modes.md) and [recoverable writes](../arch/storage-and-bitemporal.md).
 - **Guard**: `node_identity.rs`, `write_atomicity.rs`, `undo_conflicts.rs`, `rebuild_history.rs`, `document_history.rs`.
+
+### [PIT-56] Delayed actions follow a project switch
+- Pin the [origin](../standards/ipc-and-mcp-contracts.md) before yielding. Guards include `ipc_contract_tests.rs` and `piLlmStream.test.ts`.

@@ -78,8 +78,8 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   sessionStore: getTauriInvoke() ? sessionStore : undefined,
   // Host tools apply their snapshot like any IPC call, so the canvas and docs follow the edit.
   callTool: getTauriInvoke()
-    ? async (tool, args) => {
-        const { error, result } = await callIpcResult("agent_tool_call", { tool, arguments: args });
+    ? async (tool, args, scope) => {
+        const { error, result } = await callIpcResult("agent_tool_call", { tool, arguments: args, ...scope });
         if (error) throw new Error(error);
         return result;
       }
@@ -129,6 +129,7 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     return {
       project_id: wb.SNAP?.active_project_id ?? "default",
       project_root: wb.SNAP?.active_project_root,
+      config_revision: wb.SNAP?.revisions?.config,
       project_name: activeProj?.name ?? "Keystave Vault",
       project_mode: activeProj?.mode ?? "decision_os",
       active_mode_schema: wb.SNAP?.active_mode_schema ?? null,

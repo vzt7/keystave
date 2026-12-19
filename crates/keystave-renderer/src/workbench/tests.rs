@@ -156,6 +156,87 @@ fn draft_config_only_reuses_the_stored_key_for_its_endpoint() {
 }
 
 #[test]
+fn offline_capture_needs_no_secret_store_access_but_enabled_requests_still_report_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let vault = Vault::init_bare(tmp.path().join("project")).unwrap();
+    let mut wb = WorkbenchController::new_with_home(home.clone(), Some(vault), 320, 240).unwrap();
+    fs::write(home.join("secrets.toml"), "[").unwrap();
+    assert!(Vault::try_read_router_config_from_ks_dir(&home).is_err());
+    for (project_override, enabled) in [(false, false), (true, false), (true, true)] {
+        wb.vault
+            .as_mut()
+            .unwrap()
+            .set_project_router_override(RouterSection {
+                override_global: project_override,
+                enabled,
+                ..Default::default()
+            })
+            .unwrap();
+        if enabled {
+            assert!(wb.try_effective_router_config().is_err());
+        } else {
+            assert!(!wb.try_effective_router_config().unwrap().enabled);
+            wb.submit_cmd_k_dump(Some("offline".into()), "Offline fact")
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn unsupported_capture_endpoints_skip_keyring_without_affecting_chat_or_manual_probes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let vault = Vault::init_bare(tmp.path().join("project")).unwrap();
+    fs::write(vault.root().join("note.md"), "local note").unwrap();
+    let mut wb = WorkbenchController::new_with_home(home.clone(), Some(vault), 320, 240).unwrap();
+    fs::write(home.join("secrets.toml"), "[").unwrap();
+    // An enabled global provider is inherited until the project opts out.
+    fs::write(
+        home.join("config.toml"),
+        "[router]\nenabled = true\nprovider = 'openai'\nbase_url = 'https://api.example.test/v1'\n",
+    )
+    .unwrap();
+    assert!(wb.try_effective_router_config().is_err());
+    assert!(wb
+        .draft_router_config(
+            "global",
+            "openai",
+            "https://api.example.test/v1",
+            None,
+            None
+        )
+        .is_err());
+    wb.submit_cmd_k_dump(Some("offline".into()), "Offline fact")
+        .unwrap();
+
+    for (provider, url) in [
+        ("openai-compatible", "http://192.0.2.1:11434/v1"),
+        ("anthropic", "http://127.0.0.1:11434/v1"),
+        ("ollama", "http://localhost/v1"),
+    ] {
+        wb.vault
+            .as_mut()
+            .unwrap()
+            .set_project_router_override(RouterSection {
+                override_global: true,
+                ..router(provider, url, "")
+            })
+            .unwrap();
+        assert!(wb.try_effective_router_config().is_err());
+        let snapshot = wb
+            .extract_from_source_to_case(
+                Some("sources/note.md".into()),
+                Some("offline".into()),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(snapshot.active_file_content.contains("local note"));
+    }
+}
+
+#[test]
 fn snapshot_never_serializes_the_secret() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let vault = Vault::init(tmp.path()).expect("vault");

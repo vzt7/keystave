@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    local_today, read_project_summary, InvalidateRequest, RevalidateRequest, UpsertCaseRequest,
-    UpsertNodeInput, Vault,
+    local_today, read_project_summary, InvalidateRequest, RevalidateRequest, StructurerRouter,
+    StructuringContext, UpsertCaseRequest, UpsertCaseResponse, UpsertNodeInput, Vault,
 };
 
 use super::helpers::{
@@ -55,15 +55,38 @@ impl WorkbenchController {
     ) -> Result<CmdKDumpResult> {
         let start = Instant::now();
         let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
-        let show_overlay = self.show_what_if_overlay;
+        let upsert =
+            self.append_capture(target_case, "Cmd+K Captures", raw_text, None, "gui-cmd-k")?;
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
+        Ok(CmdKDumpResult {
+            upsert,
+            total_elapsed_micros: start.elapsed().as_micros(),
+            frame,
+        })
+    }
 
+    fn append_capture(
+        &mut self,
+        case_id: String,
+        heading: &str,
+        raw_text: &str,
+        citation: Option<&str>,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        let config = self.try_request_router_config(StructurerRouter::supports_endpoint)?;
+        let router = StructurerRouter::new(config);
+        let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        let upsert = vault.submit_natural_language_dump(
-            &target_case,
-            Some("Cmd+K Captures".to_string()),
-            raw_text,
+        let upsert = vault.append_capture_with_router(
+            &router,
+            StructuringContext {
+                case_id,
+                section_heading: Some(heading.to_string()),
+                raw_text: raw_text.to_string(),
+            },
+            citation,
             &local_today(),
-            "gui-cmd-k",
+            source_channel,
         )?;
         let next_scene = vault.compute_layout(show_overlay, true)?;
 
@@ -84,12 +107,7 @@ impl WorkbenchController {
             }
         }
 
-        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
-        Ok(CmdKDumpResult {
-            upsert,
-            total_elapsed_micros: start.elapsed().as_micros(),
-            frame,
-        })
+        Ok(upsert)
     }
 
     /// IPC 7: `undo_last_mutation({ mutation_id?: string })`
@@ -848,35 +866,13 @@ impl WorkbenchController {
             .unwrap_or_else(|| "#L1-L15".to_string());
 
         let citation = format!("{clean_source_path}{range_suffix} \"{source_title}\"");
-        let show_overlay = self.show_what_if_overlay;
-
-        let vault = self.require_vault_mut()?;
-        let upsert = vault.extract_source_into_case(
-            &target_case,
-            Some("从来源手稿提炼 (Distilled from Sources)".to_string()),
+        self.append_capture(
+            target_case,
+            "从来源手稿提炼 (Distilled from Sources)",
             &excerpt_text,
-            &citation,
-            &local_today(),
+            Some(&citation),
             "source-distiller",
         )?;
-        let next_scene = vault.compute_layout(show_overlay, true)?;
-
-        self.active_file_path = upsert.file_path;
-        self.current_scene = next_scene;
-        self.revisions.scene += 1;
-        self.revisions.files += 1;
-        self.revisions.mutations += 1;
-        if let Some(last_id) = upsert.upserted_node_ids.last() {
-            if let Some(node) = self
-                .current_scene
-                .nodes
-                .iter()
-                .find(|n| &n.node_id == last_id)
-            {
-                let pos = self.view.camera.interpolate_node(node);
-                self.view.camera.fly_to_position(pos);
-            }
-        }
         self.snapshot_state()
     }
 

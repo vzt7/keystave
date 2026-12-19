@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
-use keystave_core::{RouterSection, StructurerRouter};
+use keystave_core::RouterSection;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -112,14 +112,11 @@ pub fn relay_stream(
     cancelled: &AtomicBool,
     mut on_data: impl FnMut(String) -> bool,
 ) -> Result<StreamOutcome> {
-    if !config.enabled {
-        bail!("BYOK provider is disabled");
-    }
+    let api_key = config.api_key_for_request().map_err(anyhow::Error::msg)?;
     if cancelled.load(Ordering::Relaxed) {
         bail!("Aborted");
     }
     let url = checked_url(api.endpoint_url(&config.base_url))?;
-    let api_key = StructurerRouter::new(config.clone()).resolve_api_key();
     let request = authorized(stream_agent().post(&url), api, api_key.as_deref())?
         .header("Content-Type", "application/json")
         .header("Accept", "text/event-stream");
@@ -219,9 +216,9 @@ impl RelayStreams {
 
 /// Lists the model ids the configured endpoint serves, sorted and de-duplicated.
 pub fn list_models(config: &RouterSection) -> Result<Vec<String>> {
+    let api_key = config.api_key_for_request().map_err(anyhow::Error::msg)?;
     let api = LlmApi::for_provider(&config.provider);
     let url = checked_url(api.models_url(&config.base_url))?;
-    let api_key = StructurerRouter::new(config.clone()).resolve_api_key();
     let mut response =
         authorized(agent(PROBE_TIMEOUT).get(&url), api, api_key.as_deref())?.call()?;
     let status = response.status().as_u16();
@@ -239,13 +236,13 @@ pub fn list_models(config: &RouterSection) -> Result<Vec<String>> {
 
 /// Sends a one-line chat turn to `model` and reports whether the provider answered.
 pub fn test_connection(config: &RouterSection, model: &str) -> Result<ConnectionTest> {
+    let api_key = config.api_key_for_request().map_err(anyhow::Error::msg)?;
     let model = model.trim();
     if model.is_empty() {
         bail!("pick a model to test");
     }
     let api = LlmApi::for_provider(&config.provider);
     let url = checked_url(api.endpoint_url(&config.base_url))?;
-    let api_key = StructurerRouter::new(config.clone()).resolve_api_key();
     let body = probe_body(api, &config.provider, model);
     let request = authorized(agent(PROBE_TIMEOUT).post(&url), api, api_key.as_deref())?
         .header("Content-Type", "application/json");
@@ -1204,8 +1201,10 @@ pub fn probe_agent_environment() -> AgentEnvironmentProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keystave_core::Vault;
+    use keystave_renderer::WorkbenchController;
     use serde_json::json;
-    use std::io::{Read, Write};
+    use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
 
     #[test]
@@ -1495,15 +1494,134 @@ mod tests {
 
     #[test]
     fn relay_refuses_disabled_provider() {
-        let cfg = RouterSection::default();
-        let refused = relay_stream(
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let cfg = RouterSection {
+            enabled: false,
+            ..draft("openai", listener.local_addr().unwrap().port(), "sk-dummy")
+        };
+        let err = relay_stream(
             &cfg,
             LlmApi::OpenAiChat,
             &json!({}),
             &AtomicBool::new(false),
-            |_| true,
-        );
-        assert!(refused.is_err());
+            |_| panic!("disabled streams cannot emit data"),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "BYOK provider is disabled");
+        assert!(list_models(&cfg).is_err());
+        assert!(test_connection(&cfg, "test-model").is_err());
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn disabled_effective_provider_blocks_both_capture_paths_even_if_other_scope_is_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("vault");
+        let vault = Vault::init_bare(&root).unwrap();
+        std::fs::write(root.join("note.md"), "# Note\nPrivate fact").unwrap();
+        let mut wb =
+            WorkbenchController::new_with_home(tmp.path().join("home"), Some(vault), 640, 360)
+                .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        for project_override in [false, true] {
+            for (scope, enabled) in [("global", project_override), ("project", !project_override)] {
+                wb.configure_byok_provider(
+                    scope,
+                    project_override,
+                    enabled,
+                    "openai-compatible",
+                    "test-model",
+                    vec![],
+                    &url,
+                    None,
+                    Some("PATH"),
+                )
+                .unwrap();
+            }
+            assert!(!wb.try_effective_router_config().unwrap().enabled);
+            let case = if project_override {
+                "override"
+            } else {
+                "inherit"
+            };
+            wb.submit_cmd_k_dump(Some(case.into()), "Offline capture")
+                .unwrap();
+            let snap = wb
+                .extract_from_source_to_case(
+                    Some("sources/note.md".into()),
+                    Some(case.into()),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(snap.active_file_content.contains("Offline capture"));
+            assert!(snap.active_file_content.contains("Private fact"));
+            assert!(snap
+                .active_file_content
+                .contains("@source: sources/note.md"));
+            assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+        }
+    }
+
+    #[test]
+    fn enabled_captures_use_the_matching_host_key_without_persisting_it_in_the_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("vault");
+        let vault = Vault::init_bare(&root).unwrap();
+        std::fs::write(root.join("note.md"), "Private fact").unwrap();
+        let mut wb =
+            WorkbenchController::new_with_home(tmp.path().join("home"), Some(vault), 640, 360)
+                .unwrap();
+        for (scope, key) in [("global", "sk-global-fake"), ("project", "sk-project-fake")] {
+            let (port, server) = serve_once(
+                "200 OK",
+                r#"{"choices":[{"message":{"content":"{\"nodes\":[{\"id\":\"f\",\"kind\":\"fact\",\"content\":\"Mock structured fact\"}]}"}}]}"#,
+            );
+            wb.configure_byok_provider(
+                scope,
+                scope == "project",
+                true,
+                "openai-compatible",
+                "test-model",
+                vec![],
+                &format!("http://127.0.0.1:{port}/v1"),
+                Some(key),
+                None,
+            )
+            .unwrap();
+            if scope == "global" {
+                wb.submit_cmd_k_dump(Some(scope.into()), "Private capture")
+                    .unwrap();
+            } else {
+                wb.extract_from_source_to_case(
+                    Some("sources/note.md".into()),
+                    Some(scope.into()),
+                    None,
+                    None,
+                )
+                .unwrap();
+            }
+            let snap = wb.snapshot_state().unwrap();
+            assert!(snap.active_file_content.contains("Mock structured fact"));
+            let request = server.join().unwrap();
+            assert!(request.contains(&format!("Authorization: Bearer {key}\r\n")));
+            assert!(request.contains(r#""model":"test-model""#));
+            assert!(wb
+                .vault
+                .as_ref()
+                .unwrap()
+                .config()
+                .router
+                .api_key
+                .is_empty());
+            assert!(!serde_json::to_string(&snap).unwrap().contains(key));
+            assert!(!std::fs::read_to_string(root.join(".keystave/config.toml"))
+                .unwrap()
+                .contains(key));
+        }
     }
 
     #[test]

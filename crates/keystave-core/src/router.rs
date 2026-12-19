@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 use regex::Regex;
@@ -23,6 +23,69 @@ pub struct StructurerRouter {
     config: RouterSection,
 }
 
+/// The capture client speaks plain HTTP and only the OpenAI chat protocol.
+/// Parse the socket address here so no hostname can trigger external DNS or
+/// resolve to a different address between the keyring check and the request.
+struct LocalEndpoint<'a> {
+    authority: &'a str,
+    base_path: &'a str,
+    addr: SocketAddr,
+    localhost: bool,
+}
+
+impl<'a> LocalEndpoint<'a> {
+    fn parse(config: &'a RouterSection) -> Option<Self> {
+        if !matches!(
+            config.provider.trim().to_ascii_lowercase().as_str(),
+            "openai"
+                | "openai-compatible"
+                | "ollama"
+                | "lmstudio"
+                | "magpie"
+                | "deepseek"
+                | "openrouter"
+        ) {
+            return None;
+        }
+        let url = config
+            .base_url
+            .trim()
+            .trim_end_matches('/')
+            .strip_prefix("http://")?;
+        if url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'))
+        {
+            return None;
+        }
+        let (authority, base_path) = url.split_at(url.find('/').unwrap_or(url.len()));
+        let (host, port) = authority.rsplit_once(':')?;
+        let localhost = host.eq_ignore_ascii_case("localhost");
+        let addr = if localhost && port.bytes().all(|b| b.is_ascii_digit()) {
+            SocketAddr::from((Ipv4Addr::LOCALHOST, port.parse().ok()?))
+        } else {
+            authority.parse::<SocketAddr>().ok()?
+        };
+        (addr.ip().is_loopback() && addr.port() != 0).then_some(Self {
+            authority,
+            base_path,
+            addr,
+            localhost,
+        })
+    }
+
+    fn connect(&self) -> std::io::Result<TcpStream> {
+        let timeout = Duration::from_millis(400);
+        match TcpStream::connect_timeout(&self.addr, timeout) {
+            Err(_) if self.localhost => TcpStream::connect_timeout(
+                &SocketAddr::from((Ipv6Addr::LOCALHOST, self.addr.port())),
+                timeout,
+            ),
+            result => result,
+        }
+    }
+}
+
 impl StructurerRouter {
     pub fn new(config: RouterSection) -> Self {
         Self { config }
@@ -33,15 +96,12 @@ impl StructurerRouter {
     }
 
     pub fn resolve_api_key(&self) -> Option<String> {
-        if !self.config.api_key.trim().is_empty() {
-            return Some(self.config.api_key.trim().to_string());
-        }
-        if self.config.api_key_env.trim().is_empty() {
-            return None;
-        }
-        std::env::var(self.config.api_key_env.trim())
-            .ok()
-            .filter(|v| !v.trim().is_empty())
+        self.config.resolve_api_key()
+    }
+
+    /// Hosts can skip unlocking the secret store for offline-only captures.
+    pub fn supports_endpoint(config: &RouterSection) -> bool {
+        LocalEndpoint::parse(config).is_some()
     }
 
     pub fn build_system_prompt(
@@ -80,9 +140,7 @@ impl StructurerRouter {
         recall: Option<&RecallResponse>,
         default_date: &str,
     ) -> Result<UpsertCaseRequest> {
-        let sys_prompt = self.build_system_prompt(mode_schema, recall);
-
-        if let Ok(req) = self.try_http_completion(&sys_prompt, ctx) {
+        if let Ok(req) = self.try_http_completion(ctx, mode_schema, recall) {
             return Ok(req);
         }
 
@@ -91,18 +149,20 @@ impl StructurerRouter {
 
     fn try_http_completion(
         &self,
-        system_prompt: &str,
         ctx: &StructuringContext,
+        mode_schema: &ModeSchema,
+        recall: Option<&RecallResponse>,
     ) -> std::result::Result<UpsertCaseRequest, String> {
-        let url = self.config.base_url.trim().trim_end_matches('/');
-        let stripped = url
-            .strip_prefix("http://")
-            .ok_or_else(|| "Only http:// local endpoint or offline fallback supported without external TLS client".to_string())?;
-
-        let (host_port, base_path) = match stripped.find('/') {
-            Some(idx) => (&stripped[..idx], &stripped[idx..]),
-            None => (stripped, ""),
-        };
+        let endpoint = LocalEndpoint::parse(&self.config).ok_or("Unsupported capture endpoint")?;
+        let api_key = self.config.api_key_for_request()?;
+        if api_key
+            .as_deref()
+            .is_some_and(|key| key.chars().any(char::is_control))
+        {
+            return Err("Invalid capture API key".into());
+        }
+        let host_port = endpoint.authority;
+        let base_path = endpoint.base_path;
 
         let endpoint_path = if base_path.ends_with("/chat/completions") {
             base_path.to_string()
@@ -110,14 +170,7 @@ impl StructurerRouter {
             format!("{base_path}/chat/completions")
         };
 
-        let addr: SocketAddr = host_port
-            .to_socket_addrs()
-            .map_err(|e| e.to_string())?
-            .next()
-            .ok_or_else(|| "Could not resolve host".to_string())?;
-
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(400))
-            .map_err(|e| e.to_string())?;
+        let mut stream = endpoint.connect().map_err(|e| e.to_string())?;
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .map_err(|e| e.to_string())?;
@@ -130,14 +183,14 @@ impl StructurerRouter {
             "temperature": 0.0,
             "response_format": { "type": "json_object" },
             "messages": [
-                { "role": "system", "content": system_prompt },
+                { "role": "system", "content": self.build_system_prompt(mode_schema, recall) },
                 { "role": "user", "content": format!("case_id: {}\ninput: {}", ctx.case_id, ctx.raw_text) }
             ]
         });
         let body_bytes = serde_json::to_vec(&body_json).map_err(|e| e.to_string())?;
 
         let mut auth_header = String::new();
-        if let Some(key) = self.resolve_api_key() {
+        if let Some(key) = api_key {
             auth_header = format!("Authorization: Bearer {key}\r\n");
         }
 

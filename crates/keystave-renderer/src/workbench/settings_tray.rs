@@ -38,22 +38,33 @@ impl WorkbenchController {
         self.resolve_router_sections().3
     }
 
-    /// Fallible variant of [`Self::effective_router_config`] for explicit host-side LLM requests:
-    /// retries the OS keyring interactively and surfaces secret-store unlock/decryption errors
-    /// directly instead of sending an unauthenticated request.
+    /// Resolve one host-side model request. Only enabled providers need keyring
+    /// access. An unlock or decryption failure must stop the request.
     pub fn try_effective_router_config(&self) -> Result<RouterSection> {
+        self.try_request_router_config(|_| true)
+    }
+
+    pub(super) fn try_request_router_config(
+        &self,
+        supports_endpoint: fn(&RouterSection) -> bool,
+    ) -> Result<RouterSection> {
+        let needs_key = |cfg: &RouterSection| cfg.enabled && supports_endpoint(cfg);
         let distinct_project = self
             .vault
             .as_ref()
             .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
         if let Some(vault) = distinct_project {
             if vault.config().router.override_global {
-                let mut proj = self.try_hydrated_project_router(vault)?;
+                let mut proj = if needs_key(&vault.config().router) {
+                    self.try_hydrated_project_router(vault)?
+                } else {
+                    vault.config().router.clone()
+                };
                 proj.models = proj.normalized_models();
                 return Ok(proj);
             }
         }
-        let mut global = Vault::try_read_router_config_from_ks_dir(&self.home_dir)?;
+        let mut global = Vault::try_read_router_config_with_key_if(&self.home_dir, needs_key)?;
         global.override_global = false;
         global.models = global.normalized_models();
         Ok(global)
@@ -163,19 +174,14 @@ impl WorkbenchController {
             self.resolve_router_sections();
 
         let byok_configured = effective_config.is_configured();
-        let api_key_env_present = byok_configured
-            || !effective_config.api_key.trim().is_empty()
-            || (!effective_config.api_key_env.trim().is_empty()
-                && std::env::var(effective_config.api_key_env.trim())
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-                    .is_some());
+        let effective_config = ByokRouterView::from(&effective_config);
+        let api_key_env_present = byok_configured || effective_config.api_key_available;
 
         ByokConfigSnapshot {
             global_config: ByokRouterView::from(&global_config),
             project_override_enabled,
             project_config: ByokRouterView::from(&project_config),
-            effective_config: ByokRouterView::from(&effective_config),
+            effective_config,
             byok_configured,
             api_key_env_present,
             secret_storage: Vault::secret_storage_status_in_ks_dir(&self.home_dir),

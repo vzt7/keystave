@@ -167,24 +167,40 @@ impl RouterSection {
         out
     }
 
-    pub fn is_configured(&self) -> bool {
+    /// Both chat and structured capture must pass this gate before connecting.
+    /// An enabled local provider can accept requests without a key.
+    pub fn api_key_for_request(&self) -> std::result::Result<Option<String>, &'static str> {
         if !self.enabled {
-            return false;
+            return Err("BYOK provider is disabled");
         }
+        Ok(self.resolve_api_key())
+    }
+
+    /// Settings can report key availability even while the provider is disabled.
+    pub(crate) fn resolve_api_key(&self) -> Option<String> {
+        if !self.api_key.trim().is_empty() {
+            return Some(self.api_key.trim().to_string());
+        }
+        if self.api_key_env.trim().is_empty() {
+            return None;
+        }
+        std::env::var(self.api_key_env.trim())
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+    }
+
+    pub fn is_configured(&self) -> bool {
+        let Ok(api_key) = self.api_key_for_request() else {
+            return false;
+        };
         let prov = self.provider.trim().to_ascii_lowercase();
         let is_local_or_gateway = matches!(
             prov.as_str(),
             "ollama" | "magpie" | "embedded-pi" | "lmstudio"
         ) || self.base_url.contains("127.0.0.1")
             || self.base_url.contains("localhost");
-        let has_key = !self.api_key.trim().is_empty()
-            || (!self.api_key_env.trim().is_empty()
-                && std::env::var(self.api_key_env.trim())
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-                    .is_some());
         (!self.model.trim().is_empty() || !self.models.is_empty())
-            && (is_local_or_gateway || has_key)
+            && (is_local_or_gateway || api_key.is_some())
     }
 }
 
@@ -298,12 +314,25 @@ impl Vault {
     /// Fallible variant of [`Self::read_router_config_from_ks_dir`] that propagates secret-store
     /// unlock or decryption failures instead of silently returning an empty `api_key`.
     pub fn try_read_router_config_from_ks_dir(ks_dir: &Path) -> Result<RouterSection> {
+        // Settings must retain the saved key even when editing a disabled provider.
+        Self::try_read_router_config_with_key_if(ks_dir, |_| true)
+    }
+
+    /// Check eligibility against the same configuration used for the request,
+    /// before accessing the secret store. Offline work needs no keyring unlock.
+    pub fn try_read_router_config_with_key_if(
+        ks_dir: &Path,
+        needs_key: impl FnOnce(&RouterSection) -> bool,
+    ) -> Result<RouterSection> {
         let config_path = ks_dir.join("config.toml");
         let mut router = fs::read_to_string(&config_path)
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
             .map(|parsed| parsed.router)
             .unwrap_or_default();
+        if !needs_key(&router) {
+            return Ok(router);
+        }
         if let Some(bundle) = secrets::read_secret_bundle_in_ks_dir(ks_dir)? {
             if let Some(ref key) = bundle.global_api_key {
                 router.api_key = key.clone();

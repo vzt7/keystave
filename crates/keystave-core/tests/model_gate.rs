@@ -1,0 +1,124 @@
+use std::fs;
+use std::io::ErrorKind;
+use std::net::TcpListener;
+
+use keystave_core::{RouterSection, StructurerRouter, Vault};
+
+#[test]
+fn structured_capture_requires_explicit_loopback_http_and_a_compatible_provider() {
+    let supports = |provider: &str, url: &str| {
+        StructurerRouter::supports_endpoint(&RouterSection {
+            enabled: true,
+            provider: provider.into(),
+            base_url: url.into(),
+            ..Default::default()
+        })
+    };
+    for (provider, url) in [
+        ("ollama", "http://127.0.0.1:11434/v1"),
+        ("openai", "http://localhost:8080/v1/chat/completions"),
+        ("openai-compatible", "http://[::1]:1234/v1/"),
+        ("lmstudio", "http://127.0.0.2:1234"),
+    ] {
+        assert!(supports(provider, url), "{url}");
+    }
+    for url in [
+        "https://127.0.0.1:11434/v1",
+        "http://192.0.2.1:11434/v1",
+        "http://[2001:db8::1]:11434/v1",
+        "http://localhost.example:11434/v1",
+        "http://127.0.0.1.example:11434/v1",
+        "http://localhost@127.0.0.1:11434/v1",
+        "http://localhost/v1",
+        "http://[::1]/v1",
+        "http://127.0.0.1:0/v1",
+        "http://localhost:65536/v1",
+        "http://127.0.0.1:11434/v1?query",
+        "http://localhost:11434/v1#fragment",
+        "http://localhost:11434/v1\\test",
+        "http://127.0.0.1:11434/v1\r\nheader",
+    ] {
+        assert!(!supports("ollama", url), "{url}");
+    }
+}
+
+#[test]
+fn incompatible_local_providers_never_receive_capture_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    for provider in ["Anthropic", "embedded-pi", "unknown"] {
+        vault
+            .set_project_router_override(RouterSection {
+                enabled: true,
+                provider: provider.into(),
+                base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+                ..Default::default()
+            })
+            .unwrap();
+        vault
+            .submit_natural_language_dump("capture", None, "local only", "2026-01-03", "test")
+            .unwrap();
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    }
+}
+
+#[test]
+fn credentials_do_not_enable_a_provider_and_local_models_can_run_keyless() {
+    let mut cfg = RouterSection {
+        api_key_env: "PATH".into(),
+        ..Default::default()
+    };
+    assert!(!cfg.is_configured());
+    assert!(cfg.api_key_for_request().is_err());
+    cfg.enabled = true;
+    assert!(cfg.api_key_for_request().unwrap().is_some());
+    cfg.api_key = "stored-key".into();
+    assert_eq!(
+        cfg.api_key_for_request().unwrap().as_deref(),
+        Some("stored-key")
+    );
+    cfg.api_key.clear();
+    cfg.api_key_env.clear();
+    assert!(cfg.is_configured());
+    assert!(cfg.api_key_for_request().unwrap().is_none());
+}
+
+#[test]
+fn disabled_captures_stay_offline_even_with_an_endpoint_and_credentials() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    vault
+        .set_project_router_override(RouterSection {
+            override_global: true,
+            enabled: false,
+            base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+            api_key_env: "PATH".into(),
+            ..Default::default()
+        })
+        .unwrap();
+
+    vault
+        .submit_natural_language_dump("capture", None, "keep private", "2026-01-03", "test")
+        .unwrap();
+    // The HTTP client is synchronous. A fallback after a failed HTTP exchange
+    // would still leave a connection queued even if the files looked right.
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    vault
+        .extract_source_into_case(
+            "capture",
+            None,
+            "decide offline",
+            "sources/note.md#L1",
+            "2026-01-04",
+            "test",
+        )
+        .unwrap();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    let saved = fs::read_to_string(tmp.path().join(".keystave/cases/capture.md")).unwrap();
+    assert!(saved.contains("keep private") && saved.contains("decide offline"));
+    assert!(saved.contains("@source: sources/note.md#L1"));
+}

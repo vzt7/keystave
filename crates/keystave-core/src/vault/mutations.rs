@@ -17,6 +17,7 @@ use crate::graph::{
     RevalidateRequest, RevalidateResponse, MAIN_BRANCH,
 };
 use crate::mode::NodeClass;
+use crate::router::{StructurerRouter, StructuringContext};
 
 use super::batch::read_optional;
 use super::{UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault};
@@ -610,10 +611,13 @@ impl Vault {
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
-        self.append_capture(
-            case_id,
-            section_heading,
-            raw_text,
+        self.append_capture_with_router(
+            &StructurerRouter::new(self.config.router.clone()),
+            StructuringContext {
+                case_id: case_id.to_owned(),
+                section_heading,
+                raw_text: raw_text.to_owned(),
+            },
             None,
             default_date,
             source_channel,
@@ -629,27 +633,31 @@ impl Vault {
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
-        self.append_capture(
-            case_id,
-            section_heading,
-            raw_text,
-            Some(source_citation.trim()),
+        self.append_capture_with_router(
+            &StructurerRouter::new(self.config.router.clone()),
+            StructuringContext {
+                case_id: case_id.to_owned(),
+                section_heading,
+                raw_text: raw_text.to_owned(),
+            },
+            Some(source_citation),
             default_date,
             source_channel,
         )
     }
 
-    fn append_capture(
+    /// A host can supply its effective router for this capture only. Never copy a
+    /// hydrated host credential or an inherited setting into project configuration.
+    pub fn append_capture_with_router(
         &mut self,
-        case_id: &str,
-        section_heading: Option<String>,
-        raw_text: &str,
+        router: &StructurerRouter,
+        ctx: StructuringContext,
         citation: Option<&str>,
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         let mode_schema = self.active_mode_schema()?;
-        let recall_query: String = raw_text.trim().chars().take(240).collect();
+        let recall_query: String = ctx.raw_text.trim().chars().take(240).collect();
         let recall_ctx = self
             .recall(&RecallRequest {
                 query: (!recall_query.is_empty()).then_some(recall_query),
@@ -658,12 +666,6 @@ impl Vault {
             })
             .ok();
 
-        let router = crate::router::StructurerRouter::new(self.config.router.clone());
-        let ctx = crate::router::StructuringContext {
-            case_id: case_id.to_string(),
-            section_heading,
-            raw_text: raw_text.to_string(),
-        };
         let draft = router.structure_natural_language(
             &ctx,
             &mode_schema,
@@ -685,7 +687,7 @@ impl Vault {
             if path.try_exists()? {
                 vault.sync_file(&path)?;
             }
-            vault.assign_capture_ids(&mut request, &mode_schema, citation)?;
+            vault.assign_capture_ids(&mut request, &mode_schema, citation.map(str::trim))?;
             vault.upsert_inner(&request, source_channel, true)
         })
     }

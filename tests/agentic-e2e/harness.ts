@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import manifest from "../datasets/manifest.json" with { type: "json" };
 
 import {
   type KeystavePiHostAdapter,
@@ -70,8 +71,8 @@ export function resolveAgentIpcBin(): string {
   }
   const envBin = process.env.KEYSTAVE_AGENT_IPC_BIN?.trim();
   if (envBin && fs.existsSync(envBin)) {
-    cachedBridgeBin = envBin;
-    return envBin;
+    cachedBridgeBin = path.resolve(envBin);
+    return cachedBridgeBin;
   }
 
   const exeName = process.platform === "win32" ? "agent_ipc_stdio.exe" : "agent_ipc_stdio";
@@ -121,8 +122,6 @@ export function resolveAgentIpcBin(): string {
 
 export interface SeedOptions {
   datasetId: string;
-  vaultName?: string;
-  mode?: string;
 }
 
 export function copyDirRecursive(src: string, dst: string): void {
@@ -149,28 +148,26 @@ export function resolvePhysicalVaultPath(vaultDir: string, relPath: string): str
   return path.join(vaultDir, ...normalized.split("/"));
 }
 
-export function createSeededTempVault(opts: SeedOptions): {
-  tempRoot: string;
-  vaultDir: string;
-  mode: string;
-  customModesDir: string | null;
-  cleanup: () => void;
-} {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(DATASETS_DIR, "manifest.json"), "utf8"),
-  ) as {
-    datasets: Array<{ id: string; name: string; primary_mode: string }>;
-  };
-  const meta = manifest.datasets.find((d) => d.id === opts.datasetId);
-  assert.ok(meta, `unknown dataset '${opts.datasetId}' in manifest.json`);
+// T1 and both T3 surfaces must see the same metadata and mode on the first sync.
+// Switching modes after opening a vault can mask a broken fixture and affect undo history.
+export function seedDatasetVault(datasetId: string, tempRoot: string) {
+  const meta = manifest.datasets.find((d) => d.id === datasetId);
+  assert.ok(meta, `unknown dataset '${datasetId}' in manifest.json`);
+  const dsRoot = path.join(DATASETS_DIR, datasetId);
+  const metadata = fs.readFileSync(path.join(dsRoot, "project.json"));
+  const project = JSON.parse(metadata.toString("utf8"));
+  assert.equal(project.project_id, datasetId, `${datasetId}: mismatched project_id`);
+  assert.ok(meta.mode, `${datasetId}: missing manifest mode`);
+  assert.equal(project.mode, meta.mode, `${datasetId}: project and manifest modes differ`);
 
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), `ks-agentic-e2e-${opts.datasetId}-`));
   const vaultDir = path.join(tempRoot, "vault");
   const ksDir = path.join(vaultDir, ".keystave");
-  fs.mkdirSync(ksDir, { recursive: true });
-
-  const dsRoot = path.join(DATASETS_DIR, opts.datasetId);
-  for (const sub of ["cases", "principles"]) {
+  const ksHome = path.join(tempRoot, "ks-home");
+  fs.mkdirSync(ksHome, { recursive: true });
+  fs.mkdirSync(vaultDir);
+  fs.mkdirSync(ksDir);
+  fs.writeFileSync(path.join(ksDir, "project.json"), metadata);
+  for (const sub of ["cases", "principles", "modes"]) {
     const srcSub = path.join(dsRoot, sub);
     if (fs.existsSync(srcSub)) {
       copyDirRecursive(srcSub, path.join(ksDir, sub));
@@ -182,17 +179,19 @@ export function createSeededTempVault(opts: SeedOptions): {
   if (fs.existsSync(srcSources)) {
     copyDirRecursive(srcSources, vaultDir);
   }
-  const dsModes = path.join(dsRoot, "modes");
+  return { vaultDir, ksHome, mode: meta.mode };
+}
 
-  return {
-    tempRoot,
-    vaultDir,
-    mode: opts.mode ?? meta.primary_mode,
-    customModesDir: fs.existsSync(dsModes) ? dsModes : null,
-    cleanup: () => {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-    },
-  };
+export function createSeededTempVault(opts: SeedOptions) {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ks-agentic-e2e-"));
+  const cleanup = () => fs.rmSync(tempRoot, { recursive: true, force: true });
+  try {
+    const seed = seedDatasetVault(opts.datasetId, tempRoot);
+    return { tempRoot, ...seed, cleanup };
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
 }
 
 // ── File-Backed Session Store (mirrors `agent_sessions.rs`) ──
@@ -377,55 +376,65 @@ export class HeadlessWorkbenchHost {
       stderrBuf += chunk.toString("utf8");
     });
 
-    child.on("exit", (code) => {
-      for (const [, waiter] of this.pending) {
-        const detail = stderrBuf.trim() ? `: ${stderrBuf.trim()}` : "";
-        waiter.reject(new Error(`agent_ipc_stdio exited unexpectedly with code ${code}${detail}`));
-      }
+    const failPending = (error: Error) => {
+      for (const waiter of this.pending.values()) waiter.reject(error);
       this.pending.clear();
+    };
+    child.on("error", failPending);
+    child.stdin.on("error", failPending);
+    child.on("exit", (code) => {
+      const detail = stderrBuf.trim() ? `: ${stderrBuf.trim()}` : "";
+      failPending(new Error(`agent_ipc_stdio exited unexpectedly with code ${code}${detail}`));
     });
   }
 
   public static async start(
-    vaultDir: string,
+    vaultDir: string | null,
     tempRoot: string,
-    initOpts?: { mode?: string; customModesDir?: string | null },
   ): Promise<HeadlessWorkbenchHost> {
     const bin = resolveAgentIpcBin();
-    const child = spawn(bin, ["--vault", vaultDir], {
-      cwd: REPO_ROOT,
+    tempRoot = path.resolve(tempRoot);
+    const home = path.join(tempRoot, "ks-home");
+    const child = spawn(bin, vaultDir === null ? ["--home", home] : ["--vault", path.resolve(vaultDir)], {
+      // Empty workspaces must never discover a developer's ./demo-vault or KEYSTAVE_VAULT.
+      cwd: tempRoot,
       env: {
         ...process.env,
-        KEYSTAVE_HOME: path.join(tempRoot, "ks-home"),
+        KEYSTAVE_VAULT: "",
+        KEYSTAVE_HOME: home,
         KEYSTAVE_WORKSPACE_POINTER_FILE: path.join(tempRoot, "workspace_path"),
       },
       stdio: ["pipe", "pipe", "pipe"],
     });
     const host = new HeadlessWorkbenchHost(child, path.join(tempRoot, "agent-sessions"));
-    await host.ipc("snapshot_state", {});
-    if (initOpts?.customModesDir) {
-      copyDirRecursive(initOpts.customModesDir, path.join(vaultDir, ".keystave", "modes"));
-      await host.ipc("rebuild_active_vault_index", {});
+    try {
+      await host.ipc("snapshot_state", {});
+      return host;
+    } catch (error) {
+      await host.close();
+      throw error;
     }
-    if (initOpts?.mode) {
-      await host.ipc("set_active_project_mode", { mode: initOpts.mode });
-    }
-    return host;
   }
 
   public setRelayCredentials(baseUrl: string, apiKey: string): void {
     this.creds = { baseUrl, apiKey };
   }
 
+  // Forward the desktop's actual payload and revisions. In particular a browser test
+  // must fail if a write omitted or mis-bound its own _origin.
+  public async dispatch(command: string, payload: Record<string, unknown>, knownRevisions?: unknown): Promise<any> {
+    assert.ok(this.child.stdin.writable, "agent_ipc_stdio is no longer running");
+    const id = this.nextId++;
+    return new Promise<any>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.child.stdin.write(`${JSON.stringify({ id, command, payload, knownRevisions })}\n`);
+    });
+  }
+
   public async ipc(
     command: string, payload: Record<string, unknown> = {}, origin: ProjectScope = projectScope(this.snap),
   ): Promise<any> {
-    const id = this.nextId++;
-    const scoped = { ...payload, _origin: origin };
-    const raw = await new Promise<any>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.child.stdin.write(`${JSON.stringify({ id, command, payload: scoped })}\n`);
-    });
+    const raw = await this.dispatch(command, { ...payload, _origin: origin });
     if (raw && typeof raw === "object" && "snapshot" in raw && raw.snapshot) {
       this.snap = raw.snapshot;
     } else if (raw && typeof raw === "object" && "active_project_id" in raw) {
@@ -558,7 +567,7 @@ export class HeadlessWorkbenchHost {
   }
 
   public async close(): Promise<void> {
-    if (this.child.exitCode !== null) return;
+    if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode !== null) return;
     await new Promise<void>((resolve) => {
       this.child.once("exit", () => resolve());
       this.child.stdin.end();

@@ -22,12 +22,11 @@ import readline from "node:readline";
 
 import { KeystavePiAgentRuntime } from "../../apps/desktop/src/piAgentRuntime.ts";
 import {
-  copyDirRecursive,
-  DATASETS_DIR,
   HeadlessWorkbenchHost,
   REPO_ROOT,
   resolveKeystaveCliBin,
   resolvePhysicalVaultPath,
+  seedDatasetVault,
 } from "./harness.ts";
 
 type Surface = "builtin" | "mcp";
@@ -155,55 +154,6 @@ function requireFlag(flags: Map<string, string | boolean>, name: string): string
     throw new Error(`Missing required flag --${name}`);
   }
   return val.trim();
-}
-
-function seedScenarioVault(datasetId: string, scenarioDir: string): {
-  vaultDir: string;
-  ksHome: string;
-  mode: string;
-  customModesDir: string | null;
-} {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(DATASETS_DIR, "manifest.json"), "utf8"),
-  ) as {
-    datasets: Array<{ id: string; primary_mode: string }>;
-  };
-  const meta = manifest.datasets.find((d) => d.id === datasetId);
-  if (!meta) throw new Error(`Unknown dataset '${datasetId}'`);
-
-  const vaultDir = path.join(scenarioDir, "vault");
-  const ksDir = path.join(vaultDir, ".keystave");
-  const ksHome = path.join(scenarioDir, "ks-home");
-  fs.mkdirSync(ksDir, { recursive: true });
-  fs.mkdirSync(ksHome, { recursive: true });
-
-  const dsRoot = path.join(DATASETS_DIR, datasetId);
-  for (const sub of ["cases", "principles"]) {
-    const srcSub = path.join(dsRoot, sub);
-    if (fs.existsSync(srcSub)) {
-      copyDirRecursive(srcSub, path.join(ksDir, sub));
-    } else {
-      fs.mkdirSync(path.join(ksDir, sub), { recursive: true });
-    }
-  }
-  const srcSources = path.join(dsRoot, "sources");
-  if (fs.existsSync(srcSources)) {
-    copyDirRecursive(srcSources, vaultDir);
-  }
-  const srcProjectJson = path.join(dsRoot, "project.json");
-  if (fs.existsSync(srcProjectJson)) {
-    fs.copyFileSync(srcProjectJson, path.join(ksDir, "project.json"));
-  }
-  const dsModes = path.join(dsRoot, "modes");
-  if (fs.existsSync(dsModes)) {
-    copyDirRecursive(dsModes, path.join(ksDir, "modes"));
-  }
-  return {
-    vaultDir,
-    ksHome,
-    mode: meta.primary_mode,
-    customModesDir: fs.existsSync(dsModes) ? dsModes : null,
-  };
 }
 
 async function runMcpRpcBatch(
@@ -334,10 +284,7 @@ async function cmdPrepare(flags: Map<string, string | boolean>): Promise<void> {
   for (const spec of selected) {
     const scenarioDir = path.join(runDir, spec.id);
     fs.mkdirSync(scenarioDir, { recursive: true });
-    const { vaultDir, ksHome, mode, customModesDir } = seedScenarioVault(
-      spec.datasetId,
-      scenarioDir,
-    );
+    const { vaultDir, ksHome } = seedDatasetVault(spec.datasetId, scenarioDir);
 
     const primaryAbs = resolvePhysicalVaultPath(vaultDir, spec.primaryCaseRel);
     const baselineSha256 = sha256File(primaryAbs);
@@ -346,10 +293,7 @@ async function cmdPrepare(flags: Map<string, string | boolean>): Promise<void> {
     let tools: Array<{ name: string; description: string; parameters: unknown }> = [];
 
     if (surface === "builtin") {
-      const host = await HeadlessWorkbenchHost.start(vaultDir, scenarioDir, {
-        mode,
-        customModesDir,
-      });
+      const host = await HeadlessWorkbenchHost.start(vaultDir, scenarioDir);
       try {
         await host.ipc("open_markdown_file", { rel_path: spec.openFile });
         if (spec.scrubberTimestamp) {

@@ -6,7 +6,8 @@
 // `keystave_undo` against local mock OpenAI & Anthropic SSE servers.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import test from "node:test";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
 
 import {
   KeystavePiAgentRuntime,
@@ -20,20 +21,30 @@ import {
 import {
   anthropicSseChunks,
   createSeededTempVault,
+  DATASETS_DIR,
   HeadlessWorkbenchHost,
   openAiSseChunks,
   resolvePhysicalVaultPath,
   startMockSseServer,
 } from "./harness.ts";
 
-test("T1.1: OpenAI SSE multi-step source extraction, causal invalidation & confirmed byte-exact undo", async () => {
-  const { tempRoot, vaultDir, mode: dsMode, customModesDir, cleanup } = createSeededTempVault({
-    datasetId: "ds-adr-incident",
+async function openFixture(t: TestContext, datasetId: string) {
+  const { tempRoot, vaultDir, mode, cleanup } = createSeededTempVault({ datasetId });
+  // Closing the bridge also matters when an assertion or a mock server fails during setup.
+  let host: HeadlessWorkbenchHost | undefined;
+  t.after(async () => {
+    try {
+      await host?.close();
+    } finally {
+      cleanup();
+    }
   });
-  const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot, {
-    mode: dsMode,
-    customModesDir,
-  });
+  host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
+  return { host, vaultDir, mode };
+}
+
+test("T1.1: OpenAI SSE multi-step source extraction, causal invalidation & confirmed byte-exact undo", async (t) => {
+  const { vaultDir, host } = await openFixture(t, "ds-adr-incident");
   const caseRelPath = "cases/adr-201-wal-checkpoint-storm.md";
   const caseAbsPath = resolvePhysicalVaultPath(vaultDir, caseRelPath);
   const originalBytes = fs.readFileSync(caseAbsPath);
@@ -50,6 +61,7 @@ test("T1.1: OpenAI SSE multi-step source extraction, causal invalidation & confi
       if (idx === 0) {
         const sysPrompt = String(req.body.messages?.[0]?.content ?? "");
         assert.match(sysPrompt, /<keystave_context>/);
+        assert.match(sysPrompt, /ds-adr-incident, mode adr_architect/);
         assert.match(sysPrompt, /adr-201-wal-checkpoint-storm\.md/);
         assert.match(sysPrompt, /#h-202/);
         const declaredTools = (req.body.tools ?? []).map((t: any) => t.function.name);
@@ -166,7 +178,7 @@ test("T1.1: OpenAI SSE multi-step source extraction, causal invalidation & confi
 
     const streamedDeltas: string[] = [];
     const turn1 = await runtime.runPrompt(
-      "Read sources/2026-09-11-oncall-transcript.md, add #f-108, and falsify #d-402.",
+      "Read sources/2026-09-11-oncall-transcript.md, add #f-108, and falsify #h-202.",
       {
         lang: "en",
         onStreamingDelta: (md) => {
@@ -237,16 +249,11 @@ test("T1.1: OpenAI SSE multi-step source extraction, causal invalidation & confi
     );
   } finally {
     await mockSse.close();
-    await host.close();
-    cleanup();
   }
 });
 
-test("T1.2: Permission gate refuses declined writes under confirm_writes and blocks writes under read_only", async () => {
-  const { tempRoot, vaultDir, cleanup } = createSeededTempVault({
-    datasetId: "ds-adr-incident",
-  });
-  const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
+test("T1.2: Permission gate refuses declined writes under confirm_writes and blocks writes under read_only", async (t) => {
+  const { vaultDir, host } = await openFixture(t, "ds-adr-incident");
   const sourceRelPath = "sources/2026-09-11-oncall-transcript.md";
   const sourceAbsPath = resolvePhysicalVaultPath(vaultDir, sourceRelPath);
   const originalSourceBytes = fs.readFileSync(sourceAbsPath);
@@ -342,16 +349,11 @@ test("T1.2: Permission gate refuses declined writes under confirm_writes and blo
     assert.deepEqual(fs.readFileSync(caseAbsPath), originalBytes);
   } finally {
     await mockSse.close();
-    await host.close();
-    cleanup();
   }
 });
 
-test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation + session persistence", async () => {
-  const { tempRoot, vaultDir, cleanup } = createSeededTempVault({
-    datasetId: "ds-venture-bitemporal",
-  });
-  const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
+test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation + session persistence", async (t) => {
+  const { vaultDir, host } = await openFixture(t, "ds-venture-bitemporal");
   const caseRelPath = "cases/2026-cobalt-supplier-hedge.md";
   const caseAbsPath = resolvePhysicalVaultPath(vaultDir, caseRelPath);
   const mainlineBefore = fs.readFileSync(caseAbsPath);
@@ -364,6 +366,7 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
     assert.equal(req.headers["anthropic-version"], "2023-06-01");
 
     if (idx === 0) {
+      assert.match(JSON.stringify(req.body.system), /ds-venture-bitemporal, mode venture_decision/);
       return anthropicSseChunks({
         thinking:
           "Check March 2026 bi-temporal visibility first, then fork a what-if branch from #v-401.",
@@ -550,14 +553,11 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
     );
   } finally {
     await mockAnthropic.close();
-    await host.close();
-    cleanup();
   }
 });
 
-test("T1.4: an import scan cannot mutate Markdown or history before confirmed extraction", async () => {
-  const { tempRoot, vaultDir, cleanup } = createSeededTempVault({ datasetId: "ds-adr-incident" });
-  const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
+test("T1.4: an import scan cannot mutate Markdown or history before confirmed extraction", async (t) => {
+  const { vaultDir, host } = await openFixture(t, "ds-adr-incident");
   const source = "sources/2026-09-11-oncall-transcript.md";
   const note = resolvePhysicalVaultPath(vaultDir, source);
   const caseId = "adr-201-wal-checkpoint-storm";
@@ -612,7 +612,30 @@ test("T1.4: an import scan cannot mutate Markdown or history before confirmed ex
     assert.deepEqual(fs.readFileSync(note), noteBefore);
   } finally {
     await server.close();
-    await host.close();
-    cleanup();
   }
+});
+
+test("T1.5: the first host snapshot uses the fixture identity and bundled mode without mode changes", async (t) => {
+  const datasetId = "ds-mode-compat-edges";
+  const { vaultDir, mode, host } = await openFixture(t, datasetId);
+  assert.equal(mode, "clinical_trial");
+  // A malformed browser request should reject just that call, leaving the bridge usable.
+  await assert.rejects(host.dispatch("snapshot_state", {}, "bad"), /invalid knownRevisions/);
+  assert.equal((await host.dispatch("snapshot_state", {})).active_project_id, datasetId);
+  const fixture = path.join(DATASETS_DIR, datasetId);
+  for (const file of ["project.json", "modes/clinical_trial.yml"]) {
+    assert.deepEqual(
+      fs.readFileSync(path.join(vaultDir, ".keystave", file)),
+      fs.readFileSync(path.join(fixture, file)),
+    );
+  }
+  const project = JSON.parse(fs.readFileSync(path.join(fixture, "project.json"), "utf8"));
+  const context = host.createAdapter().getVaultContext();
+  assert.equal(context.project_id, datasetId);
+  assert.equal(context.project_name, project.name);
+  assert.equal(context.project_mode, mode);
+  assert.equal(host.snap.projects[0].description, project.description);
+  assert.equal(host.snap.active_mode_schema.id, mode);
+  assert.equal(context.nodes.find((node) => node.node_id === "ct-401")?.class, "decision");
+  assert.deepEqual(host.snap.overview.recent_mutations, []);
 });

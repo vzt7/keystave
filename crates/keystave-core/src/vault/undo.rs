@@ -1,5 +1,6 @@
 //! Undo validates the complete write set against disk before restoring any file.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::batch::read_optional;
@@ -39,10 +40,7 @@ impl Vault {
             .db
             .undoable_mutation(mutation_id)?
             .ok_or(KeystaveError::NothingToUndo)?;
-        let discard = matches!(
-            entry.source_channel.as_str(),
-            "what-if:discard" | "what-if-discard"
-        );
+        let discard = is_discard(&entry.source_channel);
         // Early what-if entries predate file-backed branches. Recreate them only if
         // their path is still vacant. Discards stored a preview in previous_markdown.
         let legacy_branch = if entry.what_if_snapshot_json.trim().is_empty() {
@@ -53,7 +51,7 @@ impl Vault {
             if self.mutation_path(&rel)?.try_exists()? {
                 return Err(undo_conflict(&rel));
             }
-            Some(req)
+            Some((req, rel))
         };
 
         if entry.snapshots.is_empty() && !discard {
@@ -71,6 +69,15 @@ impl Vault {
                 .any(|snap| snap.rel_path == entry.file_path)
         {
             return Err(undo_conflict(&entry.file_path));
+        }
+
+        // Only an explicit selection can reach past a newer pending write.
+        if mutation_id.is_some() {
+            let targets = entry.snapshots.iter().map(|snap| snap.rel_path.as_str());
+            self.check_later_writes(
+                &entry.mutation_id,
+                targets.chain(legacy_branch.iter().map(|(_, rel)| rel.as_str())),
+            )?;
         }
 
         let current = entry
@@ -136,7 +143,7 @@ impl Vault {
         if cases_changed || mode_files_restored {
             self.sync_what_if_branches()?;
         }
-        if let Some(req) = legacy_branch {
+        if let Some((req, _)) = legacy_branch {
             self.branch_what_if(&req)?;
         }
         self.db.mark_mutation_undone(&entry.mutation_id)?;
@@ -146,6 +153,71 @@ impl Vault {
             file_path: entry.file_path,
         })
     }
+
+    /// Matching bytes alone cannot distinguish A → B → A. Check the complete write
+    /// sets under the same writer lock and transaction as restoration. The log's
+    /// rowid defines insertion order even if timestamps tie or clocks move backwards.
+    fn check_later_writes<'a>(
+        &self,
+        mutation_id: &str,
+        targets: impl Iterator<Item = &'a str>,
+    ) -> Result<()> {
+        // Skip decoding potentially large Markdown before-images in unrelated rows.
+        #[derive(serde::Deserialize)]
+        struct SnapshotTarget {
+            rel_path: String,
+        }
+
+        let path_key = |rel: &str| -> Result<PathBuf> {
+            let path = self.mutation_path(rel)?;
+            // Resolve aliases on case-insensitive volumes. Removed files still
+            // have a logical path, e.g. when a branch was discarded twice.
+            Ok(path.canonicalize().unwrap_or(path))
+        };
+        let targets = targets.map(path_key).collect::<Result<HashSet<_>>>()?;
+        let mut checked = HashSet::new();
+        let mut check = |rel: String| -> Result<()> {
+            if !checked.contains(&rel) {
+                if targets.contains(&path_key(&rel)?) {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Undo conflict: a later edit to {rel} is still pending. No files restored."
+                    )));
+                }
+                checked.insert(rel);
+            }
+            Ok(())
+        };
+
+        let mut stmt = self.db.connection().prepare_cached(
+            "SELECT file_path, files_snapshot_json, what_if_snapshot_json, source_channel
+             FROM mutation_log WHERE undone = 0 AND rowid > (
+                 SELECT rowid FROM mutation_log WHERE mutation_id = ?1
+             )",
+        )?;
+        let mut rows = stmt.query([mutation_id])?;
+        while let Some(row) = rows.next()? {
+            let legacy: String = row.get(2)?;
+            if !legacy.trim().is_empty() {
+                let req: BranchWhatIfRequest = serde_json::from_str(&legacy)?;
+                check(self.normalize_what_if_branch_and_path(&req.branch_id)?.1)?;
+                // Before file-backed branches, a discard named the parent case
+                // solely for display. It only affected the branch.
+                if is_discard(&row.get::<_, String>(3)?) {
+                    continue;
+                }
+            }
+            check(row.get(0)?)?;
+            let files: Vec<SnapshotTarget> = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            for file in files {
+                check(file.rel_path)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_discard(channel: &str) -> bool {
+    matches!(channel, "what-if:discard" | "what-if-discard")
 }
 
 fn undo_conflict(files: &str) -> KeystaveError {

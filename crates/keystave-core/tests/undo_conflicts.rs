@@ -67,6 +67,105 @@ fn undo_creation_after_another_write_preserves_the_file_and_both_history_entries
 }
 
 #[test]
+fn equal_bytes_after_later_edits_do_not_authorize_undo_of_creation() {
+    let (tmp, mut vault) = fresh();
+    let note = "sources/note.md";
+    let path = tmp.path().join("note.md");
+    let first = vault
+        .save_source_document(note, "A", None, "editor")
+        .unwrap();
+    let mut other = Vault::open(tmp.path()).unwrap();
+    let second = other
+        .save_source_document(note, "B", None, "agent")
+        .unwrap();
+    let third = other
+        .save_source_document(note, "A", None, "agent")
+        .unwrap();
+    let independent = write_node(&mut other, "other", "unrelated");
+    // Tie timestamps to ensure only commit order decides which writes are later.
+    other
+        .db()
+        .connection()
+        .execute(
+            "UPDATE mutation_log SET created_at = '2026-01-01 00:00:00'",
+            [],
+        )
+        .unwrap();
+    other.rebuild().unwrap();
+    let revision = vault.db().project_revision().unwrap();
+    let error = vault.undo_mutation(Some(&first)).unwrap_err().to_string();
+    assert!(
+        error.contains("Undo conflict") && error.contains(note),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "A");
+    assert_eq!(vault.db().project_revision().unwrap(), revision);
+
+    // The failed undo didn't spend the record. Later undone edits and an unrelated
+    // pending case write must not block undo once the note's history is unwound.
+    vault.undo_mutation(Some(&third)).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "B");
+    vault.undo_mutation(Some(&second)).unwrap();
+    vault.undo_mutation(Some(&first)).unwrap();
+    assert!(!path.exists());
+    assert_eq!(vault.undo().unwrap().mutation_id, independent);
+}
+
+#[test]
+fn shared_secondary_target_blocks_undo_even_when_its_bytes_match() {
+    let (tmp, mut vault) = fresh();
+    let cases = tmp.path().join(".keystave/cases");
+    // Each move records the alphabetically last case as its primary file.
+    // Only the secondary case "a" is touched by both sets of moves.
+    let paths = [
+        ("a", &["old", "other"][..]),
+        ("b", &["old"]),
+        ("c", &["other"]),
+    ]
+    .map(|(name, sources)| {
+        let path = cases.join(format!("{name}.md"));
+        let mut text =
+            format!("---\ncase_id: {name}\ntitle: {name}\n---\n- [fact] #f-{name} cited\n");
+        for source in sources {
+            text.push_str(&format!("  - @source: sources/{source}.md#L1\n"));
+        }
+        fs::write(&path, text).unwrap();
+        path
+    });
+    let read = || paths.each_ref().map(|path| fs::read(path).unwrap());
+    let original = read();
+    let move_source = |vault: &mut Vault, from: &str, to: &str| {
+        assert_eq!(
+            vault
+                .rewrite_source_citations_on_move(from, to, false, "test")
+                .unwrap(),
+            2
+        );
+    };
+    move_source(&mut vault, "sources/old.md", "sources/new.md");
+    let first = vault.overview().unwrap().recent_mutations.remove(0);
+    assert_eq!(first.file_path, "cases/b.md");
+    let after_first = read();
+    move_source(&mut vault, "sources/other.md", "sources/temp.md");
+    move_source(&mut vault, "sources/temp.md", "sources/other.md");
+    assert_eq!(
+        vault.overview().unwrap().recent_mutations[0].file_path,
+        "cases/c.md"
+    );
+    assert_eq!(read(), after_first);
+    let error = vault
+        .undo_mutation(Some(&first.mutation_id))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cases/a.md"), "{error}");
+    assert_eq!(read(), after_first);
+    vault.undo().unwrap();
+    vault.undo().unwrap();
+    vault.undo_mutation(Some(&first.mutation_id)).unwrap();
+    assert_eq!(read(), original);
+}
+
+#[test]
 fn external_changes_of_equal_length_and_deletions_survive_sync_and_undo() {
     let (tmp, mut vault) = fresh();
     write_node(&mut vault, "one", "first");
@@ -164,6 +263,46 @@ fn create_branch(vault: &mut Vault) -> BranchWhatIfRequest {
     };
     vault.branch_what_if(&branch).unwrap();
     branch
+}
+
+#[test]
+fn later_discard_of_the_same_branch_blocks_restoration_but_not_its_parent_case() {
+    let (tmp, mut vault) = fresh();
+    let mut branch = create_branch(&mut vault);
+    let case = vault.overview().unwrap().recent_mutations.remove(0);
+    vault.discard_what_if_branch(&branch.branch_id).unwrap();
+    let first = vault.overview().unwrap().recent_mutations.remove(0);
+    branch.title = "Replacement".into();
+    vault.branch_what_if(&branch).unwrap();
+    vault.discard_what_if_branch(&branch.branch_id).unwrap();
+    let second = vault.overview().unwrap().recent_mutations.remove(0);
+    let path = tmp.path().join(".keystave/what-if/test.md");
+
+    // Even when both outcomes are absence, only the last discard may be undone.
+    assert!(vault.undo_mutation(Some(&first.mutation_id)).is_err());
+    // Legacy discards named the parent for display and stored the actual target
+    // in what_if_snapshot_json instead of a file snapshot.
+    vault
+        .db()
+        .connection()
+        .execute(
+            "UPDATE mutation_log SET file_path = ?1, files_snapshot_json = '[]',
+         what_if_snapshot_json = ?2 WHERE mutation_id = ?3",
+            [
+                &case.file_path,
+                &serde_json::to_string(&branch).unwrap(),
+                &second.mutation_id,
+            ],
+        )
+        .unwrap();
+    let error = vault
+        .undo_mutation(Some(&first.mutation_id))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("what-if/test.md"), "{error}");
+    assert!(!path.exists());
+    vault.undo_mutation(Some(&case.mutation_id)).unwrap();
+    assert!(!tmp.path().join(".keystave/cases/one.md").exists());
 }
 
 #[test]

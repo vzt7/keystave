@@ -1263,6 +1263,9 @@ impl TauriHostBridge {
             "extract_from_source_to_case" => {
                 let p: ipc_payloads::ExtractFromSourceToCasePayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                if p.project_id != wb.active_project_id || p.branch_id != wb.active_branch_id {
+                    bail!("The active project or branch changed before source extraction");
+                }
                 let snap = wb.extract_from_source_to_case(
                     p.source_path,
                     p.case_id,
@@ -2729,6 +2732,8 @@ mod tests {
             .dispatch_ipc_command(
                 "extract_from_source_to_case",
                 json!({
+                    "project_id": r16["active_project_id"],
+                    "branch_id": r16["active_branch_id"],
                     "source_path": "sources/2026-07-01-board-notes.md",
                     "case_id": "2025-w-partnership",
                     "raw_excerpt": "2026-07-01 @老张 在投委会上决定：所有新合资主体必须先完成穿透尽调与共管开户",

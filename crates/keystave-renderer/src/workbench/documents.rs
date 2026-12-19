@@ -73,12 +73,18 @@ impl WorkbenchController {
         citation: Option<&str>,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
+        // Check before resolving credentials. Sandbox steps use the dedicated branch writer.
+        let branch = self.active_branch_id.clone();
+        if branch != "main" {
+            bail!("Structured capture requires main. Switch to main or add a what-if step.");
+        }
         let config = self.try_request_router_config(StructurerRouter::supports_endpoint)?;
         let router = StructurerRouter::new(config);
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
         let upsert = vault.append_capture_with_router(
             &router,
+            &branch,
             StructuringContext {
                 case_id,
                 section_heading: Some(heading.to_string()),
@@ -822,6 +828,9 @@ impl WorkbenchController {
         raw_excerpt: Option<String>,
         line_range: Option<String>,
     ) -> Result<WorkbenchHudSnapshot> {
+        if self.active_branch_id != "main" {
+            bail!("Switch to main before extracting a source into a case.");
+        }
         let root = self.require_vault()?.root().to_path_buf();
         // The named source, else the open one, else the vault's first; a vault without source
         // notes has nothing to cite, so the write is refused rather than citing a sample note.

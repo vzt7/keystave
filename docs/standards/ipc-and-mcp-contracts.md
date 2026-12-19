@@ -35,6 +35,7 @@ Required fields must be supplied, including `api_key` for `semantic_recall_set_a
 **Universal contracts**:
 - Every document path uses a logical prefix relative to the active project (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`, `what-if/<slug>.md`).
 - Editor saves require `project_id`, `project_root`, `branch_id`, `rel_path`, `expected_content` and `content`. The controller checks the active project, canonical root and branch. Core compares the original bytes under the write lock, including the distinction between an empty note and a missing note. Saving a previous file never reopens it.
+- `extract_from_source_to_case` requires the initiating `project_id` and `branch_id`. Both must still match the controller. Source extraction and raw capture only append to main. Use branch-step commands to record sandbox content.
 - Raw `save_markdown_file` applies strictly to writable `sources/*` notes (refusing `cases/*`, `principles/*`, `what-if/*`, and `read_only_newer_format` vaults); structured mutations route through Core AST APIs with undoable `mutation_log` snapshots (`files_snapshot_json`).
 - What-if mutations require explicit `branch_id` / `branch_slug` and never fall back to starter sample IDs ([PIT-37](../lessons/pitfalls.md)).
 

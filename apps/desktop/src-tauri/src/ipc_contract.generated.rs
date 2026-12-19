@@ -212,6 +212,8 @@ ipc_contract! {
         target_dir: Option<String>,
     } => imported [files];
     extract_from_source_to_case ExtractFromSourceToCasePayload {
+        project_id: String,
+        branch_id: String,
         source_path: Option<String>,
         case_id: Option<String>,
         raw_excerpt: Option<String>,

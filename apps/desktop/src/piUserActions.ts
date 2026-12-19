@@ -121,6 +121,9 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
       "Turns a source note (or one passage of it) into a structured node in a case, citing the source with @source.",
     parameters: ExtractSourceParamsSchema,
     execute: async (_id, params) => {
+      if (deps.activeBranch() !== "main") {
+        throw new Error("Source extraction writes a mainline case. Switch to main before extracting a source.");
+      }
       await deps.runCommand("extract_from_source_to_case", {
         source_path: params.source_path,
         case_id: params.target_case_id,

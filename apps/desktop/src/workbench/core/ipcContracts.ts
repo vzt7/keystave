@@ -208,6 +208,7 @@ export const IPC_CONTRACT = {
   trash_vault_entry: command({ rel_path: "string" }, "snapshot", graph),
   import_external_paths_to_source_dir: command({ external_paths: "paths", target_dir: "?string" }, "imported", ["files"]),
   extract_from_source_to_case: command({
+    project_id: "string", branch_id: "string",
     source_path: "?string", case_id: "?string", raw_excerpt: "?string", line_range: "?string",
   }, "snapshot", graph),
 

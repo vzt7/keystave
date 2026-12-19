@@ -1739,6 +1739,11 @@ export class KeystavePiAgentRuntime {
             },
             runCommand: async (command, payload) => {
               this.assertHostProjectMatch(sessionKey, command);
+              if (command === "extract_from_source_to_case") {
+                this.assertHostBranchMatch(sessionKey, command);
+                const { project_id, active_branch_id } = this.sessionVaultContext(sessionKey);
+                return runCommand(command, { ...payload, project_id, branch_id: active_branch_id });
+              }
               await runCommand(command, payload);
             },
             activeBranch: () => this.sessionVaultContext(sessionKey).active_branch_id || "main",

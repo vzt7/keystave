@@ -5,6 +5,37 @@ use std::net::TcpListener;
 use keystave_core::{RouterSection, StructurerRouter, Vault};
 
 #[test]
+fn capture_rejects_sandbox_before_contacting_a_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let router = StructurerRouter::new(RouterSection {
+        enabled: true,
+        provider: "openai".into(),
+        base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+        ..Default::default()
+    });
+    let error = vault
+        .append_capture_with_router(
+            &router,
+            "what-if/test",
+            keystave_core::StructuringContext {
+                case_id: "example".into(),
+                section_heading: None,
+                raw_text: "Hypothetical".into(),
+            },
+            Some("sources/sample.md"),
+            "2026-01-01",
+            "test",
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("main"));
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    assert!(!tmp.path().join(".keystave/cases/example.md").exists());
+}
+
+#[test]
 fn structured_capture_requires_explicit_loopback_http_and_a_compatible_provider() {
     let supports = |provider: &str, url: &str| {
         StructurerRouter::supports_endpoint(&RouterSection {

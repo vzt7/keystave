@@ -51,20 +51,21 @@ test("unknown levels fall back to asking before risky operations", () => {
 
 function gatedRuntime(adapter: Partial<KeystavePiHostAdapter> = {}) {
   const commands: Array<{ command: string; payload: any }> = [];
+  const live = {
+    project_id: "p",
+    project_name: "P",
+    project_mode: "general",
+    active_file_path: "cases/w.md",
+    active_branch_id: "what-if/a",
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    focused_node_id: null,
+    pinned_node_ids: [],
+    nodes: [],
+    edges: [],
+  };
   const runtime = new KeystavePiAgentRuntime({
-    getVaultContext: () => ({
-      project_id: "p",
-      project_name: "P",
-      project_mode: "general",
-      active_file_path: "cases/w.md",
-      active_branch_id: "what-if/a",
-      scrubber_timestamp: null,
-      highlighted_entity: null,
-      focused_node_id: null,
-      pinned_node_ids: [],
-      nodes: [],
-      edges: [],
-    }),
+    getVaultContext: () => live,
     executeUpsert: async () => ({ node_id: "n", kind: "note", file_path: "cases/w.md", markdown_line: "" }),
     runCommand: async (command, payload) => {
       commands.push({ command, payload });
@@ -72,7 +73,7 @@ function gatedRuntime(adapter: Partial<KeystavePiHostAdapter> = {}) {
     navigate: async () => {},
     ...adapter,
   });
-  return { runtime, commands };
+  return { runtime, commands, live };
 }
 
 /** Runs one gated call the way pi-agent-core does: the gate first, then the tool if allowed. */
@@ -148,6 +149,31 @@ test("user action tools send the workbench's own commands", async () => {
     ["undo_last_mutation", { mutation_id: "mut-9" }],
   ]);
   await assert.rejects(byName("keystave_manage_what_if").execute("6", { action: "discard" }), /what-if/);
+});
+
+test("source extraction pins the main session and refuses background or switched branches", async () => {
+  const { runtime, commands, live } = gatedRuntime();
+  const extract = () => runtime.agent.state.tools.find((t) => t.name === "keystave_extract_source")!;
+  const args = { source_path: "sources/a.md", target_case_id: "c" };
+  runtime.syncSessionBranch("p", "what-if/a");
+  const branch = extract();
+  await assert.rejects(branch.execute("1", args), /main/);
+  live.active_branch_id = "main";
+  runtime.syncSessionBranch("p", "main");
+  const main = extract();
+  await assert.rejects(branch.execute("2", args), /main/);
+  live.active_branch_id = "what-if/a";
+  await assert.rejects(main.execute("3", args), /branch switched/);
+  live.active_branch_id = "main";
+  live.project_id = "q";
+  await assert.rejects(main.execute("4", args), /project switched/);
+  assert.equal(commands.length, 0);
+  live.project_id = "p";
+  await main.execute("5", args);
+  assert.deepEqual(commands, [{
+    command: "extract_from_source_to_case",
+    payload: { project_id: "p", branch_id: "main", source_path: "sources/a.md", case_id: "c", raw_excerpt: undefined },
+  }]);
 });
 
 test("a declined call reaches the model as a refusal, and the turn goes on", async () => {

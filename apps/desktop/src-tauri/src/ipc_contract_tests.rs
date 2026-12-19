@@ -281,6 +281,55 @@ fn delayed_editor_save_rejects_wrong_scope_and_external_replacements() {
 }
 
 #[test]
+fn source_extraction_requires_the_original_mainline_session() {
+    let tmp = TempDir::new().unwrap();
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let base = send("create_markdown_file", json!({"case_id":"base"})).unwrap();
+    let id = &base["active_project_id"];
+    let case = tmp.path().join(".keystave/cases/base.md");
+    let branch = tmp.path().join(".keystave/what-if/probe.md");
+    let before = fs::read(&case).unwrap();
+    fs::write(tmp.path().join("sample.md"), "Original local note.").unwrap();
+    send(
+        "create_what_if_branch",
+        json!({"branch_slug":"probe","case_id":"base","hypothesis":"sandbox"}),
+    )
+    .unwrap();
+    let sandbox = fs::read(&branch).unwrap();
+    let extract = |project: &Value, scope: &str| {
+        send(
+            "extract_from_source_to_case",
+            json!({"project_id": project, "branch_id": scope, "source_path":"sources/sample.md","case_id":"base"}),
+        )
+    };
+    let snapshot = || send("snapshot_state", json!({})).unwrap();
+    let start = snapshot();
+    assert_eq!(start["active_branch_id"], "what-if/probe");
+    assert!(extract(id, "what-if/probe")
+        .unwrap_err()
+        .to_string()
+        .contains("main"));
+    assert!(extract(id, "main").is_err());
+    assert!(send(
+        "submit_cmd_k_dump",
+        json!({"case_id":"base","raw_text":"blocked"})
+    )
+    .is_err());
+    assert_eq!(snapshot()["revisions"], start["revisions"]);
+    send("set_active_branch", json!({"branch_id":"main"})).unwrap();
+    assert!(extract(id, "what-if/probe").is_err());
+    assert!(extract(&json!("different"), "main").is_err());
+    assert_eq!(fs::read(&case).unwrap(), before);
+    assert_eq!(fs::read(&branch).unwrap(), sandbox);
+    extract(id, "main").unwrap();
+    assert!(fs::read_to_string(case)
+        .unwrap()
+        .contains("Original local note."));
+    assert_eq!(fs::read(branch).unwrap(), sandbox);
+}
+
+#[test]
 fn importing_a_directory_reports_copied_files_and_returns_the_files_delta() {
     let tmp = TempDir::new().unwrap();
     let folder = tmp.path().join("notes");

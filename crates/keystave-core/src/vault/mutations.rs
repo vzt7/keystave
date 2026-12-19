@@ -613,6 +613,7 @@ impl Vault {
     ) -> Result<UpsertCaseResponse> {
         self.append_capture_with_router(
             &StructurerRouter::new(self.config.router.clone()),
+            MAIN_BRANCH,
             StructuringContext {
                 case_id: case_id.to_owned(),
                 section_heading,
@@ -635,6 +636,7 @@ impl Vault {
     ) -> Result<UpsertCaseResponse> {
         self.append_capture_with_router(
             &StructurerRouter::new(self.config.router.clone()),
+            MAIN_BRANCH,
             StructuringContext {
                 case_id: case_id.to_owned(),
                 section_heading,
@@ -651,11 +653,17 @@ impl Vault {
     pub fn append_capture_with_router(
         &mut self,
         router: &StructurerRouter,
+        branch_id: &str,
         ctx: StructuringContext,
         citation: Option<&str>,
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
+        if branch_id != MAIN_BRANCH {
+            return Err(KeystaveError::InvalidInput(
+                "Structured capture can only append to main".into(),
+            ));
+        }
         let mode_schema = self.active_mode_schema()?;
         let recall_query: String = ctx.raw_text.trim().chars().take(240).collect();
         let recall_ctx = self
@@ -676,6 +684,7 @@ impl Vault {
         // and metadata belong to this capture, scoped to the caller's case.
         let mut request = UpsertCaseRequest {
             case_id: ctx.case_id,
+            branch_id: branch_id.to_owned(),
             section_heading: draft.section_heading,
             case_meta: draft.case_meta,
             nodes: draft.nodes,

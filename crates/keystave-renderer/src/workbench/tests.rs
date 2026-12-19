@@ -295,6 +295,45 @@ fn snapshot_never_serializes_the_secret() {
 }
 
 #[test]
+fn imported_principles_keep_their_set_id_and_original_path_even_when_empty() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("notes");
+    let dir = project.join(".keystave/principles");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(project.join(".keystave/project.json"), "{}").unwrap();
+    fs::write(
+        dir.join("reading.md"),
+        "---\nprinciples_set: epistemology\n---\n\n## [principle] #p-1 Test claims\n- content: Check the evidence.\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("open.md"),
+        "---\nprinciples_set: open-questions\n---\n\n# Pending questions\n",
+    )
+    .unwrap();
+
+    let mut wb =
+        WorkbenchController::new_with_home(tmp.path().join("home"), None, 640, 360).unwrap();
+    let snap = wb
+        .open_or_init_project_directory(&project, None, None, None)
+        .unwrap();
+    let files: Vec<_> = snap
+        .vault_files
+        .iter()
+        .map(|f| (f.rel_path.as_str(), f.id.as_str()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("principles/open.md", "open-questions"),
+            ("principles/reading.md", "epistemology"),
+        ]
+    );
+    assert_eq!(snap.scene.nodes.len(), 1);
+    assert_eq!(snap.scene.nodes[0].case_id, "epistemology");
+}
+
+#[test]
 fn empty_workspace_and_three_state_mount_and_explorer_ops() {
     let ws = tempfile::tempdir().expect("tempdir");
     let ks_home = ws.path().join("ks-home");

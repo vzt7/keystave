@@ -13,6 +13,7 @@ import {
   showToast,
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
+import { buildCanvasDocCounts } from "../core/hudModels.ts";
 import { t, tf } from "../core/i18n.ts";
 import {
   callIpc,
@@ -720,6 +721,7 @@ export function buildSidebarExplorerRows(
   const activeProjLabel = activeProjectDisplayLabel(snap);
   const activeFilter = wb.activeSidebarFolderFilter;
   const inlineEdit = wb.treeInlineEdit;
+  const docCounts = buildCanvasDocCounts(snap.scene.nodes);
 
   const buildFlatEntryRow = (f: VaultFileEntry, depth = 1): SidebarExplorerRow => {
     if (inlineEdit?.mode === "rename" && inlineEdit.targetRelPath === f.rel_path) {
@@ -738,13 +740,7 @@ export function buildSidebarExplorerRows(
     const basename = extractVaultFileBasename(f.rel_path);
     const fileNameLabel = basename || f.title || f.rel_path;
     const iconName: SidebarIconName = f.kind === "principle" ? "scale" : "fileText";
-    const docNodes = isSource
-      ? []
-      : snap.scene.nodes.filter(
-          (n) =>
-            n.branch_id === "main" &&
-            (n.case_id === f.id || (f.kind === "principle" && n.tier === "principle")),
-        );
+    const { total, active: activeCount, stale: staleCount, falsified: falsifiedCount } = docCounts(f);
     const sourceExtraction = isSource
       ? evaluateSourceExtractionStatus(
           f.rel_path,
@@ -753,14 +749,11 @@ export function buildSidebarExplorerRows(
           snap.overview.recent_mutations,
         )
       : null;
-    const activeCount = docNodes.filter((n) => n.status === "active").length;
-    const staleCount = docNodes.filter((n) => n.status === "stale").length;
-    const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
     const countBadge = sourceExtraction
       ? lang === "zh"
         ? sourceExtraction.badgeText.zh
         : sourceExtraction.badgeText.en
-      : `${docNodes.length}`;
+      : `${total}`;
     const tipChips = sourceExtraction
       ? [countBadge]
       : lang === "zh"

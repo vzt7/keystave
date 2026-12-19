@@ -367,6 +367,7 @@ pub(super) fn list_markdown_files_and_dirs_in_vault(
     // 3. `.keystave/principles/*.md`
     let principles_dir = root.join(".keystave").join("principles");
     if let Ok(read_dir) = fs::read_dir(&principles_dir) {
+        let mut sets = vault.db().indexed_principle_sets().unwrap_or_default();
         let mut paths: Vec<_> = read_dir
             .filter_map(|e| e.ok().map(|d| d.path()))
             .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
@@ -382,8 +383,8 @@ pub(super) fn list_markdown_files_and_dirs_in_vault(
             let raw = fs::read_to_string(&p).unwrap_or_default();
             let title = extract_title_from_md(&raw).unwrap_or_else(|| stem.clone());
             entries.push(VaultFileEntry {
+                id: sets.remove(&rel_path).unwrap_or(stem),
                 rel_path,
-                id: stem,
                 title,
                 kind: "principle".to_string(),
             });

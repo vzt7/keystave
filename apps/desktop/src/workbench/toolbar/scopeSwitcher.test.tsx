@@ -17,6 +17,8 @@ import { hudStore } from "../core/hudStore.ts";
 import { initKeystavePluginSystem } from "../pluginHostBootstrap.ts";
 import { hitTestEdgeBundleBadge } from "../canvas/interaction/canvasHitTests.ts";
 import { popJumpReturnPoint, pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
+import { getActiveCausalWaveOriginId } from "../canvas/causalWave.ts";
+import { computeActiveSpotlightSet } from "../canvas/nodeRenderModel.ts";
 import { pruneOutOfScopeCanvasSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { centerCameraOnTerritory, focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
 import { loadCanvasViewportStateFromStorage } from "../canvas/viewport.ts";
@@ -30,6 +32,8 @@ import {
 import { applyCanvasDocScope, focusCanvasScopeDocument, wireCanvasDocScopeToggle } from "./toolbarControls.ts";
 import { TimelineOverlaysIsland } from "../ui/TimelineOverlaysIsland.tsx";
 import { nodeDetailStore, resetNodeDetailStore } from "../canvas/detailCard/nodeDetailStore.ts";
+import { setOptimisticHighlightedEntity, sidebarStore } from "../sidebar/sidebarStore.ts";
+import { applySnapshotToWorkspace } from "../workspaceSync.ts";
 
 function makeNode(
   id: string,
@@ -147,6 +151,12 @@ function makeSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot
   } as unknown as RuntimeSnapshot;
 }
 
+function applyWorkspaceSnapshot(snap: RuntimeSnapshot, command: string) {
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  applySnapshotToWorkspace(snap, command);
+}
+
 function mountScopeToolbarDom() {
   document.body.innerHTML = `
     <div id="ks-graph-pane" data-canvas-scope="project">
@@ -184,6 +194,8 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
   const prevJumpStack = wb.jumpReturnStack;
   const prevViewId = wb.activeCanvasViewId;
   const prevLang = wb.currentLang;
+  const prevMutation = wb.lastKnownMutationId;
+  const prevUnread = wb.agentUnreadActivity;
 
   beforeEach(() => {
     localStorage.clear();
@@ -200,6 +212,9 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     wb.pinnedDetailNodeIds.clear();
     wb.focusedNodeId = null;
     wb.hoveredNodeId = null;
+    wb.hoveredEntityName = null;
+    wb.hoveredWhatIfBranchId = null;
+    wb.pluginSpotlightSet = null;
     wb.hoveredTerritoryId = null;
     wb.hoveredTerritoryHeaderId = null;
     wb.hoveredEdgeBundleKey = null;
@@ -220,9 +235,29 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     wb.jumpReturnStack = prevJumpStack;
     wb.activeCanvasViewId = prevViewId;
     wb.currentLang = prevLang;
+    wb.lastKnownMutationId = prevMutation;
+    wb.agentUnreadActivity = prevUnread;
     hudStore.getState().setLang(prevLang);
     resetScopeDocSearchQuery();
     document.body.innerHTML = "";
+  });
+
+  it("counts nodes by tier and set even for an empty principle file and a same-ID case", () => {
+    const snap = makeSnapshot();
+    snap.vault_files.push(
+      { id: "case-a", rel_path: "principles/extra.md", title: "Extra", kind: "principle" },
+      { id: "open", rel_path: "principles/open.md", title: "Pending", kind: "principle" },
+    );
+    snap.scene.nodes.push(makeNode("p-2", "case-a", { tier: "principle" }));
+    wb.SNAP = snap;
+    syncUnifiedToolbarDropdownUi();
+
+    const count = (path: string) =>
+      document.querySelector(`[data-scope-doc-path="${path}"] .ks-scope-doc-count`)?.textContent;
+    expect(count("principles/open.md")).toBe("0N");
+    expect(count("principles/core.md")).toBe("1N");
+    expect(count("principles/extra.md")).toBe("1N");
+    expect(count("cases/case-a.md")).toBe("2N");
   });
 
   it("counts only canvas docs (excludes sources/), localizes tags, and shows focused doc title in file scope", () => {
@@ -387,6 +422,69 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
       "cases/case-b.md",
     );
     expect(stemMatch.activeRelPath).toBe("cases/case-b.md");
+  });
+
+  it.each([
+    ["switch_project", { active_project_id: "other", active_project_root: "/tmp/other" }],
+    ["open_or_init_project_directory", { active_project_root: "/tmp/another-copy" }],
+    ["snapshot_state", { has_active_project: false, active_project_id: "" }],
+  ] as const)("drops canvas selection and transient spotlights across project boundaries via %s", (command, next) => {
+    applyWorkspaceSnapshot(makeSnapshot(), "snapshot_state");
+    syncCanvasSelectionState({
+      selectedNodeIds: ["f-a1", "f-b1"],
+      pinnedDetailNodeIds: ["f-a1", "f-b1"],
+      focusedNodeId: "f-b1",
+    });
+    applyWorkspaceSnapshot(makeSnapshot({ active_file_path: "sources/raw-1.md" }), "open_markdown_file");
+    expect(computeActiveSpotlightSet()).toEqual(new Set(["f-a1", "f-b1"]));
+    expect(nodeDetailStore.getState().focusedNodeId).toBe("f-b1");
+
+    wb.hoveredNodeId = "f-a1";
+    wb.hoveredTerritoryHeaderId = "case-a";
+    wb.hoveredEntityName = "Alice";
+    wb.hoveredWhatIfBranchId = "what-if/test";
+    wb.pluginSpotlightSet = new Set(["p-1"]);
+    wb.nodeSpotlightMixMap.set("f-a1", 1);
+    wb.sourceReturnBreadcrumb = { caseRelPath: "cases/case-b.md", caseId: "case-b", nodeId: "f-b1", lineNumber: 5 };
+    setOptimisticHighlightedEntity("Alice");
+    // An imported project can reuse every node ID. A switched project may share none.
+    const incoming = makeSnapshot(next);
+    if (command === "switch_project") incoming.scene.nodes = [makeNode("other-fact", "case-a")];
+    if (!incoming.has_active_project) incoming.scene.nodes = [];
+    applyWorkspaceSnapshot(incoming, command);
+    expect(computeActiveSpotlightSet()).toBeNull();
+    expect(sidebarStore.getState().optimisticHighlightedEntity).toBeUndefined();
+    expect(wb.sourceReturnBreadcrumb).toBeNull();
+    expect(wb.selectedNodeIds.size).toBe(0);
+    expect(wb.pinnedDetailNodeIds.size).toBe(0);
+    expect(wb.focusedNodeId).toBeNull();
+    expect(wb.focusedChainMode).toBe(false);
+    expect(wb.hoveredNodeId).toBeNull();
+    expect(wb.hoveredTerritoryHeaderId).toBeNull();
+    expect(wb.hoveredEntityName).toBeNull();
+    expect(wb.hoveredWhatIfBranchId).toBeNull();
+    expect(wb.pluginSpotlightSet).toBeNull();
+    expect(wb.nodeSpotlightMixMap.size).toBe(0);
+    expect(getActiveCausalWaveOriginId()).toBeNull();
+    expect(nodeDetailStore.getState().selectedNodeIds).toEqual([]);
+  });
+
+  it.each([true, false])("only auto-focuses live MCP edits after an import with history=%s", (hasHistory) => {
+    const edit = {
+      mutation_id: "imported-edit", case_id: "case-a", file_path: "cases/case-a.md",
+      source_channel: "mcp", summary: "Updated #f-a1", undone: false, created_at: "2026-06-05",
+    };
+    applyWorkspaceSnapshot(makeSnapshot(), "snapshot_state");
+    wb.lastKnownMutationId = "previous-project";
+    const copy = { active_project_root: "/tmp/copied-project" };
+    const incoming = makeSnapshot(copy);
+    if (hasHistory) incoming.overview.recent_mutations.push(edit);
+    applyWorkspaceSnapshot(incoming, "open_or_init_project_directory");
+    expect(wb.focusedNodeId).toBeNull();
+    const updated = makeSnapshot(copy);
+    updated.overview.recent_mutations.push({ ...edit, mutation_id: "new-edit" });
+    applyWorkspaceSnapshot(updated, "snapshot_state");
+    expect(wb.focusedNodeId).toBe("f-a1");
   });
 
   it("prunes cross-doc selection & Floating Inspector and persists canvasScope even when Kanban is active", async () => {

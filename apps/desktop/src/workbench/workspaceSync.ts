@@ -18,11 +18,11 @@ import {
   clearJumpReturnStack,
   renderJumpReturnBar,
 } from "./canvas/canvasNavigation.ts";
-import { resetNodeDetailStore } from "./canvas/detailCard/nodeDetailStore.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
+import { clearRenderedCanvasHitBoxes } from "./canvas/frameLoop.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
-import { pruneOutOfScopeCanvasSelection } from "./canvas/selection.ts";
+import { pruneOutOfScopeCanvasSelection, resetProjectCanvasInteractions } from "./canvas/selection.ts";
 import {
   applyCanvasThemeCatalog,
   getCanvasThemeDiagnostics,
@@ -54,7 +54,11 @@ import {
   syncSidebarTreeStateForProject,
 } from "./sidebar/leftSidebar.ts";
 import { autoExpandActiveSourceAncestors } from "./sidebar/sidebarExplorer.ts";
-import { bumpSidebarDocsRev, setOptimisticActiveFilePath } from "./sidebar/sidebarStore.ts";
+import {
+  bumpSidebarDocsRev,
+  setOptimisticActiveFilePath,
+  setOptimisticHighlightedEntity,
+} from "./sidebar/sidebarStore.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import { syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
@@ -62,8 +66,8 @@ import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 let lastRenderedProjSelectHtml = "";
 let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
-let lastPluginPersistenceProjectId: string | null | undefined = undefined;
-let lastPluginPersistenceProjectRoot: string | undefined;
+let lastWorkspaceProjectId: string | null | undefined;
+let lastWorkspaceProjectRoot: string | undefined;
 let lastPrewarmedAvatarSig = "";
 
 export function computeHorizontalWheelTranslation(
@@ -210,8 +214,6 @@ export function syncWorkspaceUi() {
   if (activeProjId !== lastTreeProjectId) {
     lastTreeProjectId = activeProjId;
     lastTreeAutoExpandedFilePath = activeFilePath;
-    wb.lastActiveCanvasDocRelPath = null;
-    resetNodeDetailStore();
     syncSidebarTreeStateForProject(activeProjId);
   } else if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
     lastTreeAutoExpandedFilePath = activeFilePath;
@@ -297,17 +299,23 @@ function reportCanvasThemeLoadErrors() {
 
 export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
   setOptimisticActiveFilePath(undefined);
-  const nextPersistenceProjectId =
-    data.has_active_project === false ? null : (data.active_project_id || null);
-  const nextPersistenceRoot = nextPersistenceProjectId ? data.active_project_root : undefined;
-  if (nextPersistenceProjectId !== lastPluginPersistenceProjectId ||
-      nextPersistenceRoot !== lastPluginPersistenceProjectRoot) {
-    lastPluginPersistenceProjectId = nextPersistenceProjectId;
-    lastPluginPersistenceProjectRoot = nextPersistenceRoot;
-    void wb.pluginHost?.switchPersistenceProject(nextPersistenceProjectId, nextPersistenceRoot);
+  const projectId = data.has_active_project === false ? null : (data.active_project_id || null);
+  const projectRoot = projectId ? data.active_project_root : undefined;
+  if (projectId !== lastWorkspaceProjectId || projectRoot !== lastWorkspaceProjectRoot) {
+    lastWorkspaceProjectId = projectId;
+    lastWorkspaceProjectRoot = projectRoot;
+    wb.lastActiveCanvasDocRelPath = null;
+    wb.sourceReturnBreadcrumb = null;
+    // Existing MCP history is the baseline. An empty history still permits the first live edit
+    // to trigger auto-follow (null means we haven't sampled the project yet).
+    wb.lastKnownMutationId = projectId ? (data.overview.recent_mutations?.[0]?.mutation_id ?? "") : null;
+    setOptimisticHighlightedEntity(undefined);
+    clearJumpReturnStack();
+    clearRenderedCanvasHitBoxes();
+    resetProjectCanvasInteractions();
+    void wb.pluginHost?.switchPersistenceProject(projectId, projectRoot);
   }
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
-    clearJumpReturnStack();
     restoreCanvasViewportForProject(data.active_project_id);
   }
   if (data.active_project_id && wb.lastRestoredCanvasViewProjectId !== data.active_project_id) {

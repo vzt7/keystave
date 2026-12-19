@@ -156,6 +156,30 @@ afterEach(() => {
   resetSidebarStoreForTest();
 });
 
+test("principle badges count only their own set, including an empty set and a namesake case", () => {
+  const snap = makeSampleSnap("cases/01-kickoff.md");
+  snap.vault_files.push(
+    { id: "reading", rel_path: "principles/core.md", title: "Reading", kind: "principle" },
+    { id: "01-kickoff", rel_path: "principles/first.md", title: "First", kind: "principle" },
+    { id: "open", rel_path: "principles/open.md", title: "Pending", kind: "principle" },
+  );
+  const principle = { ...snap.scene.nodes[0]!, tier: "principle", case_id: "reading" };
+  snap.scene.nodes.push(
+    { ...principle, node_id: "p-1" },
+    { ...principle, node_id: "p-2" },
+    { ...principle, node_id: "p-3", case_id: "01-kickoff" },
+    { ...principle, node_id: "p-4", branch_id: "what-if/alternate" },
+  );
+  applySnap(snap);
+  render(<SidebarDocsIsland />);
+  const count = (path: string) =>
+    document.querySelector(`.tree-item[data-rel-path="${path}"] .tree-node-count`)?.textContent;
+  expect(count("cases/01-kickoff.md")).toBe("1");
+  expect(count("principles/core.md")).toBe("2");
+  expect(count("principles/first.md")).toBe("1");
+  expect(count("principles/open.md")).toBe("0");
+});
+
 test("SidebarDocsIsland preserves keyed row DOM nodes across optimistic active click, snapshot update, and folder toggle", async () => {
   applySnap(makeSampleSnap("sources/alpha.md"));
   render(<SidebarDocsIsland />);

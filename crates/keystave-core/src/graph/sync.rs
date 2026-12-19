@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -368,6 +368,18 @@ impl GraphDb {
         ])?;
 
         Ok(())
+    }
+
+    /// The scene uses each set's declared identity, even when the file has been renamed.
+    /// Include empty documents, which have no rows in `principles`.
+    pub fn indexed_principle_sets(&self) -> Result<HashMap<String, String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT file_path, principles_set FROM principle_docs")?;
+        let sets = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(sets)
     }
 
     pub fn indexed_document_paths(&self) -> Result<Vec<String>> {

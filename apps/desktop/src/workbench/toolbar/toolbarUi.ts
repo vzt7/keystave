@@ -7,7 +7,7 @@ import {
 } from "../canvas/theme/themeRegistry.ts";
 import type { CanvasThemeManifest } from "../canvas/theme/themeTypes.ts";
 import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
-import { filterScopeSwitcherDocs } from "../core/hudModels.ts";
+import { buildCanvasDocCounts, filterScopeSwitcherDocs } from "../core/hudModels.ts";
 import { t, tf } from "../core/i18n.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
@@ -320,36 +320,24 @@ function syncScopeDocSwitcherRows(
     lang,
     normalizedQuery,
     String(sceneRev),
-    slice.visibleDocs.map((d) => `${d.rel_path}:${d.title}:${d.kind}`).join("|"),
+    slice.visibleDocs.map((d) => `${d.rel_path}:${d.id}:${d.title}:${d.kind}`).join("|"),
     String(slice.hiddenCount),
   ].join("||");
 
   const outsideDoc = slice.activeDocOutsideWindow;
   const outsideSig = outsideDoc
-    ? [projectId, lang, String(sceneRev), outsideDoc.rel_path, outsideDoc.title, outsideDoc.kind].join("||")
+    ? [projectId, lang, String(sceneRev), outsideDoc.rel_path, outsideDoc.id, outsideDoc.title, outsideDoc.kind].join("||")
     : "";
 
   const needListRebuild = rowsSig !== parts.renderedRowsKey;
   const needOutsideRebuild = outsideSig !== parts.renderedOutsideKey;
 
-  let nodeCountByCaseId: Map<string, number> | null = null;
-  let principleNodeCount = 0;
+  let docCounts: ReturnType<typeof buildCanvasDocCounts> | undefined;
   const getDocNodeCount = (
     doc: ReturnType<typeof resolveCurrentActiveCanvasDoc>["canvasDocs"][number],
   ): number => {
-    if (!nodeCountByCaseId) {
-      nodeCountByCaseId = new Map<string, number>();
-      for (let i = 0; i < sceneNodes.length; i++) {
-        const n = sceneNodes[i]!;
-        if (n.branch_id && n.branch_id !== "main") continue;
-        nodeCountByCaseId.set(n.case_id, (nodeCountByCaseId.get(n.case_id) ?? 0) + 1);
-        if (n.tier === "principle") {
-          principleNodeCount += 1;
-        }
-      }
-    }
-    const isPrinciple = doc.kind === "principle" || doc.rel_path.startsWith("principles/");
-    return nodeCountByCaseId.get(doc.id) ?? (isPrinciple ? principleNodeCount : 0);
+    docCounts ??= buildCanvasDocCounts(sceneNodes);
+    return docCounts(doc).total;
   };
 
   if (needListRebuild) {

@@ -1,6 +1,6 @@
 // Pure open/close state machine for the bottom dock, sidebar sizing constants,
 // and canvas document-scope matching.
-import type { CanvasDocScopeMode } from "./types.ts";
+import type { CanvasDocScopeMode, NodeSpatialLayout, VaultFileEntry } from "./types.ts";
 
 export const SIDEBAR_STORAGE_KEY = "keystave_left_sidebar_state_v1";
 export const SIDEBAR_MIN_WIDTH = 180;
@@ -106,6 +106,31 @@ export function isCanvasDocVaultFile(file: { rel_path?: string; kind?: string } 
   const rel = (file.rel_path ?? "").trim();
   if (rel.startsWith("sources/")) return false;
   return true;
+}
+
+/** A case and a principle set may have the same ID. Count mainline scene nodes once per tier. */
+export function buildCanvasDocCounts(nodes: readonly NodeSpatialLayout[]) {
+  const zero = { total: 0, active: 0, stale: 0, falsified: 0 };
+  const cases = new Map<string, typeof zero>();
+  const principles = new Map<string, typeof zero>();
+  for (const node of nodes) {
+    if (node.branch_id && node.branch_id !== "main") continue;
+    const counts = node.tier === "principle" ? principles : cases;
+    let stats = counts.get(node.case_id);
+    if (!stats) {
+      stats = { ...zero };
+      counts.set(node.case_id, stats);
+    }
+    stats.total++;
+    if (node.status === "active") stats.active++;
+    if (node.status === "stale") stats.stale++;
+    if (node.status === "falsified") stats.falsified++;
+  }
+  return (file: VaultFileEntry): Readonly<typeof zero> => {
+    if (!isCanvasDocVaultFile(file)) return zero;
+    const counts = file.kind === "principle" || file.rel_path.startsWith("principles/") ? principles : cases;
+    return counts.get(file.id) ?? zero;
+  };
 }
 
 export function listCanvasDocVaultFiles<T extends { id: string; rel_path: string; kind?: string }>(

@@ -1,10 +1,11 @@
 // Canvas node selection state machine and its sync into `wb`.
 import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { hooks } from "../core/hooks.ts";
-import { wb } from "../core/state.ts";
+import { resetCanvasFrameHoverState, wb } from "../core/state.ts";
 import { triggerCausalSelectionWave } from "./causalWave.ts";
 import {
   notifyCanvasNodePointerLeave,
+  resetNodeDetailStore,
   syncNodeDetailSelection,
 } from "./detailCard/nodeDetailStore.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
@@ -102,6 +103,37 @@ export function getCurrentCanvasSelectionState(): CanvasNodeSelectionState {
     pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
     focusedNodeId: wb.focusedNodeId,
   };
+}
+
+/** Reset before restoring the incoming view. Its normal snapshot sync will refresh the panels. */
+export function resetProjectCanvasInteractions() {
+  const hadSelection = wb.focusedNodeId !== null || wb.selectedNodeIds.size > 0;
+  const hadHover = wb.hoveredNodeId !== null;
+  wb.selectedNodeIds.clear();
+  wb.pinnedDetailNodeIds.clear();
+  wb.focusedNodeId = null;
+  wb.focusedChainMode = false;
+  resetCanvasFrameHoverState(wb);
+  wb.hoveredWhatIfBranchId = null;
+  wb.pluginSpotlightSet = null;
+  triggerCausalSelectionWave(null, []);
+  resetNodeDetailStore();
+
+  // Animation keys are local to the graph. A copied project can reuse every node and edge ID.
+  wb.nodeHoverLiftMap.clear();
+  wb.nodeSpotlightMixMap.clear();
+  wb.nodeEmphasisMixMap.clear();
+  wb.nodeInfoExpandMap.clear();
+  wb.nodeInspectMixMap.clear();
+  wb.nodeTemporalStateMap.clear();
+  wb.edgeHighlightMixMap.clear();
+  wb.edgeParticleMixMap.clear();
+  wb.territoryFocusAlphaMap.clear();
+  wb.territoryHeaderHoverMixMap.clear();
+  wb.volumetricCaptionVisibilityMap.clear();
+  wb.volumetricCaptionLiftMap.clear();
+  if (hadHover) wb.pluginHost?.emitNodeHover(null);
+  if (hadSelection) wb.pluginHost?.emitNodeSelect([], null);
 }
 
 export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {

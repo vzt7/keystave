@@ -60,6 +60,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 | PIT-54 | storage | Silent overwrite or lost undo |
 | PIT-55 | editor | Cross-project undo |
 | PIT-56 | host | Delayed actions follow a project switch |
+| PIT-57 | storage | A partial edit erases hidden fields |
 
 ## Build and HUD shell
 
@@ -317,10 +318,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ## Vault writes, dates and MCP
 
-### [PIT-34] An external agent's what-if step lands in mainline Markdown, or a node loses its edges
-- **Cause**: `Vault::upsert` previously ignored `branch_id` or overwrote existing nodes without preserving edges.
-- **Rule**: Route branches through `upsert_into_what_if`. Keep `refuse_dropping_edges` in `Vault::upsert` ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
-- **Guard**: `upsert_guards.rs`.
+### [PIT-34] Sandbox writes reach main or lose edges
+- Keep branch routing and [edge checks](../arch/storage-and-bitemporal.md) inside Core. Guarded by `upsert_guards.rs`.
 
 ### [PIT-35] A falsification, capture or new case dated a day unrelated to it
 - **Cause**: Hardcoded fallback dates backdated undated writes and corrupted `as_of_time` history.
@@ -349,3 +348,6 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-56] Delayed actions follow a project switch
 - Pin the [origin](../standards/ipc-and-mcp-contracts.md) before yielding. Guards include `ipc_contract_tests.rs` and `piLlmStream.test.ts`.
+
+### [PIT-57] A partial edit erases hidden fields
+- Allocate IDs and merge edits against Markdown under the write lock. Guarded by `node_identity.rs`, `node_edit_tests.rs` and `NodeInspectorDialog.test.tsx`.

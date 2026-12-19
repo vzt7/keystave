@@ -95,6 +95,7 @@ interface Results {
   capture: MainWriteReceipt & { case_id: string; upserted_node_ids: string[] };
   principle: MainWriteReceipt & { principle_id: string };
   branch: { project_id: string; branch_id: string; pivot_node_id: string; inserted_node_ids: string[] };
+  nodeWrite: { node_id: string };
   undo: null;
   schema: ModeSchemaManifest;
   revisions: WorkbenchRevisions;
@@ -154,7 +155,10 @@ export const IPC_CONTRACT = {
     ...projectScope,
     rel_path: "string", expected_content: "string", content: "string",
   }, "snapshot", ["files", "mutations"]),
-  upsert_structured_node: command({ case_id: "?string", branch_id: "?string", section_heading: "?string", node: "node" }, "snapshot", graph),
+  upsert_structured_node: command({
+    case_id: "?string", branch_id: "?string", section_heading: "?string", create_only: "?boolean",
+    remove_edges: "?strings", node: "node",
+  }, "nodeWrite", graph),
   delete_structured_node: command({ case_id: "string", node_id: "string", branch_id: "?string" }, "snapshot", graph),
   promote_node_to_principle: command({ case_id: "string", node_id: "string", principles_file: "?string" }, "snapshot", graph),
 
@@ -197,10 +201,11 @@ export const IPC_CONTRACT = {
   upsert_what_if_node: command({
     branch_id: "?string", branch_slug: "?string", case_id: "?string", node_id: "?string",
     "kind|node_type": "?string", content: "?string", target_node_id: "?string", relation: "?string",
+    previous_target_node_id: "?string", previous_relation: "?string", require_existing: "?boolean", maturity: "?string",
     event_time: "?string", entities: "?strings", sources: "?strings", causes: "?strings",
     supports: "?strings", depends_on: "?strings", links: "?strings", falsifies: "?strings",
     supersedes: "?strings",
-  }, "snapshot", graph),
+  }, "nodeWrite", graph),
   delete_what_if_node: command({ branch_id: "?string", branch_slug: "?string", node_id: "string" }, "snapshot", graph),
   revalidate_stale_node: command({
     case_id: "string", "node_id|target_node_id": "string", branch_id: "?string",

@@ -306,6 +306,8 @@ export interface NodeSpatialLayout {
   content: string;
   line_number: number;
   sources?: string[];
+  entities?: string[];
+  is_folded?: boolean;
   pos_2d: { x: number; y: number; z: number };
   pos_2_5d: { x: number; y: number; z: number };
   pos_3d: { x: number; y: number; z: number };

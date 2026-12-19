@@ -93,8 +93,9 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     : undefined,
   upsertWhatIfNode: getTauriInvoke()
     ? async (step) => {
-        const { error } = await callIpcResult("upsert_what_if_node", { ...step });
+        const { error, result } = await callIpcResult("upsert_what_if_node", { ...step });
         if (error) throw new Error(error);
+        return result?.node_id ?? "";
       }
     : undefined,
   collectRecallSeeds: (ctx) =>

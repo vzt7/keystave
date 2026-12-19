@@ -228,3 +228,49 @@ fn ambiguous_step_ids_leave_both_documents_and_history_untouched() {
         assert!(vault.overview().unwrap().recent_mutations.is_empty());
     }
 }
+
+#[test]
+fn concurrent_anonymous_steps_have_distinct_receipts_and_independent_undo() {
+    let (tmp, mut left) = project();
+    let mut folded = step("w-001", "original");
+    folded.is_folded = Some(true);
+    left.branch_what_if(&branch(vec![folded])).unwrap();
+    let main = tmp.path().join(".keystave/cases/one.md");
+    let file = tmp.path().join(".keystave/what-if/first.md");
+    let main_before = fs::read(&main).unwrap();
+    let before = fs::read(&file).unwrap();
+    let right = Vault::open(tmp.path()).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let receipts = std::thread::scope(|scope| {
+        let workers = [(left, "left"), (right, "right")].map(|(mut vault, content)| {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                let id = vault
+                    .upsert_what_if_node("what-if/first", Some("one"), step("", content))
+                    .unwrap();
+                (id, content)
+            })
+        });
+        workers.map(|worker| worker.join().unwrap())
+    });
+    assert_ne!(receipts[0].0, receipts[1].0);
+    let read = || {
+        parse_what_if_markdown(&fs::read_to_string(&file).unwrap())
+            .unwrap()
+            .nodes
+    };
+    let nodes = read();
+    assert_eq!(nodes.len(), 3);
+    assert!(nodes[0].is_folded);
+    assert_eq!(nodes[0].content, "original");
+    for (id, content) in receipts {
+        assert!(nodes.iter().any(|n| n.id == id && n.content == content));
+    }
+    let mut vault = Vault::open(tmp.path()).unwrap();
+    vault.undo().unwrap();
+    assert_eq!(read().len(), 2);
+    vault.undo().unwrap();
+    assert_eq!(fs::read(file).unwrap(), before);
+    assert_eq!(fs::read(main).unwrap(), main_before);
+}

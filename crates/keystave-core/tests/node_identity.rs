@@ -29,6 +29,108 @@ fn fact(case: &str, id: &str) -> UpsertCaseRequest {
 }
 
 #[test]
+fn anonymous_ids_reserve_folded_external_and_later_explicit_ids_by_mode_class() {
+    let (tmp, mut vault) = project();
+    vault
+        .switch_mode_schema("adr_architect", None, "test")
+        .unwrap();
+    let mut hidden = fact("alpha", "f-101");
+    hidden.nodes[0].kind = "现象".into();
+    hidden.nodes[0].is_folded = Some(true);
+    vault.upsert(&hidden, "test").unwrap();
+    let path = tmp.path().join(".keystave/cases/alpha.md");
+    let original = fs::read(&path).unwrap();
+    let other = tmp.path().join(".keystave/cases/beta.md");
+    fs::write(
+        &other,
+        "---\ncase_id: beta\ntitle: Beta\n---\n- [现象] #f-102 External\n",
+    )
+    .unwrap();
+    let mut request = fact("alpha", "");
+    request.nodes = [
+        ("现象", ""),
+        ("现象", "#f-103"),
+        ("现象", ""),
+        ("根因", ""),
+        ("决议", ""),
+        ("自定义词", ""),
+    ]
+    .map(|(kind, id)| UpsertNodeInput {
+        id: id.into(),
+        kind: kind.into(),
+        content: kind.into(),
+        ..Default::default()
+    })
+    .to_vec();
+    let saved = vault.upsert(&request, "agent").unwrap();
+    assert_eq!(
+        saved.upserted_node_ids,
+        ["f-104", "f-103", "f-105", "c-101", "d-101", "n-101"]
+    );
+    let doc = parse_case_markdown(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(doc.nodes.len(), 7);
+    assert!(doc.nodes[0].is_folded);
+    assert_eq!(doc.nodes[0].content, "First version");
+    vault.undo().unwrap();
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn simultaneous_anonymous_creations_keep_both_nodes_and_return_their_committed_ids() {
+    let (tmp, first) = project();
+    let second = Vault::open(tmp.path()).unwrap();
+    let start = std::sync::Barrier::new(2);
+    let receipts = std::thread::scope(|scope| {
+        let workers = [(first, "alpha"), (second, "beta")].map(|(mut vault, content)| {
+            let start = &start;
+            scope.spawn(move || {
+                let mut request = fact("shared", "");
+                request.nodes[0].content = content.into();
+                start.wait();
+                let result = vault.upsert(&request, "agent").unwrap();
+                (result.upserted_node_ids[0].clone(), content)
+            })
+        });
+        workers.map(|worker| worker.join().unwrap())
+    });
+    let path = tmp.path().join(".keystave/cases/shared.md");
+    let raw = fs::read_to_string(&path).unwrap();
+    let doc = parse_case_markdown(&raw).unwrap();
+    assert_eq!(doc.nodes.len(), 2);
+    assert_ne!(receipts[0].0, receipts[1].0);
+    for (id, content) in receipts {
+        assert!(doc.nodes.iter().any(|n| n.id == id && n.content == content));
+    }
+    let mut vault = Vault::open(tmp.path()).unwrap();
+    assert!(vault
+        .append_nodes(&fact("shared", "#f-101"), "hud-inspector")
+        .is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+    vault.undo().unwrap();
+    assert_eq!(
+        parse_case_markdown(&fs::read_to_string(path).unwrap())
+            .unwrap()
+            .nodes
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn external_mcp_mainline_upserts_still_require_a_stable_id() {
+    let (tmp, mut vault) = project();
+    let response = handle_rpc_value(
+        &mut vault,
+        &json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
+            "name":"keystave_upsert", "arguments":fact("alpha", ""),
+        }}),
+        "mcp:test",
+    );
+    assert_eq!(response.result.unwrap()["isError"], true);
+    assert!(!tmp.path().join(".keystave/cases/alpha.md").exists());
+}
+
+#[test]
 fn cross_case_mcp_rewrite_is_refused_before_writing_but_same_case_rewrite_works() {
     let (tmp, mut vault) = project();
     vault.upsert(&fact("alpha", "shared"), "test").unwrap();

@@ -5,8 +5,9 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    local_today, read_project_summary, InvalidateRequest, RevalidateRequest, StructurerRouter,
-    StructuringContext, UpsertCaseRequest, UpsertCaseResponse, UpsertNodeInput, Vault,
+    local_today, read_project_summary, InvalidateRequest, NodeEdit, RevalidateRequest,
+    StructurerRouter, StructuringContext, UpsertCaseRequest, UpsertCaseResponse, UpsertNodeInput,
+    Vault,
 };
 
 use super::helpers::{
@@ -309,15 +310,15 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 9B: Creates or updates a structured node via `Vault::upsert` (`allow_replace_edges: true`)
-    /// or `Vault::upsert_what_if_node` from the HUD Structured Node Inspector.
+    /// IPC 9B: The inspector uses `None` for create-only, even with a user-supplied id.
     pub fn upsert_structured_node(
         &mut self,
         case_id: &str,
         branch_id: Option<String>,
         node: UpsertNodeInput,
         section_heading: Option<String>,
-    ) -> Result<WorkbenchHudSnapshot> {
+        edit: Option<NodeEdit>,
+    ) -> Result<(WorkbenchHudSnapshot, String)> {
         self.ensure_project_writable()?;
         let resolved_branch = branch_id
             .filter(|b| !b.trim().is_empty())
@@ -327,37 +328,35 @@ impl WorkbenchController {
         } else {
             case_id.trim().to_string()
         };
-        let show_overlay = self.show_what_if_overlay;
+        let show_overlay = self.show_what_if_overlay || resolved_branch != "main";
+        let vault = self.require_vault_mut()?;
+        let request = UpsertCaseRequest {
+            case_id: target_case,
+            branch_id: resolved_branch.clone(),
+            section_heading,
+            nodes: vec![node],
+            ..Default::default()
+        };
+        let result = match edit {
+            Some(edit) => vault.edit_node(&request, "hud-inspector", edit)?,
+            None => vault.append_nodes(&request, "hud-inspector")?,
+        };
+        let id = result
+            .upserted_node_ids
+            .into_iter()
+            .next()
+            .context("Missing node id")?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
         if resolved_branch != "main" {
-            let vault = self.require_vault_mut()?;
-            let _ = vault.upsert_what_if_node(&resolved_branch, Some(&target_case), node)?;
-            self.current_scene = vault.compute_layout(true, true)?;
             self.active_branch_id = resolved_branch;
             self.show_what_if_overlay = true;
         } else {
-            let vault = self.require_vault_mut()?;
-            let res = vault.upsert(
-                &UpsertCaseRequest {
-                    case_id: target_case,
-                    case_meta: None,
-                    branch_id: "main".to_string(),
-                    section_heading,
-                    nodes: vec![node],
-                    principles_file: None,
-                    principles: Vec::new(),
-                    promote_node_ids: Vec::new(),
-                    allow_replace_edges: true,
-                },
-                "hud-inspector",
-            )?;
-            let next_scene = vault.compute_layout(show_overlay, true)?;
-            self.active_file_path = res.file_path;
-            self.current_scene = next_scene;
+            self.active_file_path = result.file_path;
         }
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
-        self.snapshot_state()
+        Ok((self.snapshot_state()?, id))
     }
 
     /// IPC 9C: Deletes a structured node from `cases/<case_id>.md` (or from a `what-if/*` branch)

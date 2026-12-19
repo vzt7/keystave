@@ -138,6 +138,8 @@ mod tests {
             content: String::new(),
             line_number: 0,
             sources: vec![],
+            entities: None,
+            is_folded: false,
             pos_2d: Vec3::new(0.0, 0.0, 0.0),
             pos_2_5d: Vec3::new(0.0, 0.0, 0.0),
             pos_3d: Vec3::new(0.0, 0.0, 0.0),

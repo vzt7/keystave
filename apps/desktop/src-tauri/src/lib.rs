@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 #[cfg(test)]
 mod ipc_contract_tests;
 mod ipc_payloads;
+#[cfg(test)]
+mod node_edit_tests;
 
 pub const HOST_REVISIONS_CHANGED_EVENT: &str = "ks://revisions-changed";
 
@@ -898,13 +900,34 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "upsert_structured_node" => {
+                // Inspect presence before Serde fills in empty lists. Omitting
+                // metadata on a content-only edit must keep the authored values.
+                let node = &payload["node"];
+                let mut edit = keystave_core::NodeEdit {
+                    clear_event_time: node.get("event_time").is_some_and(Value::is_null),
+                    replace_entities: node.get("entities").is_some(),
+                    replace_sources: node.get("sources").is_some(),
+                    ..Default::default()
+                };
                 let p: ipc_payloads::UpsertStructuredNodePayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                edit.require_existing = p.create_only == Some(false);
+                for edge in p.remove_edges.unwrap_or_default() {
+                    let (relation, target) =
+                        edge.split_once(':').context("Invalid edge to remove")?;
+                    let relation = keystave_core::EdgeRelation::from_label(relation)
+                        .context("Invalid relation to remove")?;
+                    edit.remove_edges.push((relation, target.to_string()));
+                }
                 let case_id = p.case_id.as_deref().unwrap_or("");
-                let node = p.node;
-                let snap =
-                    wb.upsert_structured_node(case_id, p.branch_id, node, p.section_heading)?;
-                Ok(serde_json::to_value(snap)?)
+                let (snapshot, node_id) = wb.upsert_structured_node(
+                    case_id,
+                    p.branch_id,
+                    p.node,
+                    p.section_heading,
+                    (!p.create_only.unwrap_or(false)).then_some(edit),
+                )?;
+                Ok(json!({ "snapshot": snapshot, "result": { "node_id": node_id } }))
             }
             "delete_structured_node" => {
                 let p: ipc_payloads::DeleteStructuredNodePayload =
@@ -1168,13 +1191,23 @@ impl TauriHostBridge {
                     p.branch_id.as_deref(),
                     p.branch_slug.as_deref(),
                 )?;
-                let kind = p.kind.as_deref().unwrap_or("note");
+                let kind = p.kind.as_deref().unwrap_or_default();
                 let content = p.content.as_deref().unwrap_or("补充推演步骤");
                 let target_node_id = p.target_node_id.as_deref().unwrap_or("");
                 let relation = p.relation.as_deref().unwrap_or("causes");
                 let extras = WhatIfStepExtras {
-                    entities: p.entities.unwrap_or_default(),
-                    sources: p.sources.unwrap_or_default(),
+                    require_existing: p.require_existing.unwrap_or_default(),
+                    maturity: p
+                        .maturity
+                        .as_deref()
+                        .map(|raw| {
+                            NodeMaturity::parse_opt(raw).context("Invalid what-if step maturity")
+                        })
+                        .transpose()?,
+                    previous_target_node_id: p.previous_target_node_id,
+                    previous_relation: p.previous_relation,
+                    entities: p.entities,
+                    sources: p.sources,
                     causes: p.causes.unwrap_or_default(),
                     supports: p.supports.unwrap_or_default(),
                     depends_on: p.depends_on.unwrap_or_default(),
@@ -1182,7 +1215,7 @@ impl TauriHostBridge {
                     falsifies: p.falsifies.unwrap_or_default(),
                     supersedes: p.supersedes.unwrap_or_default(),
                 };
-                let snap = wb.upsert_what_if_step(
+                let (snapshot, node_id) = wb.upsert_what_if_step(
                     branch_id,
                     p.case_id,
                     p.node_id,
@@ -1193,7 +1226,7 @@ impl TauriHostBridge {
                     p.event_time,
                     extras,
                 )?;
-                Ok(serde_json::to_value(snap)?)
+                Ok(json!({ "snapshot": snapshot, "result": { "node_id": node_id } }))
             }
             "delete_what_if_node" => {
                 let p: ipc_payloads::DeleteWhatIfNodePayload =
@@ -2656,7 +2689,8 @@ mod tests {
                 }),
             )
             .expect("ipc 10 upsert_structured_node");
-        assert!(r10["scene"]["nodes"]
+        assert_eq!(r10["result"]["node_id"], "f-777");
+        assert!(r10["snapshot"]["scene"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -3121,7 +3155,7 @@ mod tests {
                 }),
             )
             .expect("seed #o-503");
-        let md_before = saved["active_file_content"]
+        let md_before = saved["snapshot"]["active_file_content"]
             .as_str()
             .expect("active_file_content")
             .to_string();
@@ -3162,6 +3196,7 @@ mod tests {
                 }),
             )
             .expect("upsert_what_if_node falsifies");
+        let after_falsify = &after_falsify["snapshot"];
 
         // Mainline `.md` content must remain 100% untouched during sandbox deduction
         assert_eq!(
@@ -3221,7 +3256,7 @@ mod tests {
                 }),
             )
             .expect("upsert temp step");
-        let temp_id = after_temp["scene"]["nodes"]
+        let temp_id = after_temp["snapshot"]["scene"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -3235,6 +3270,7 @@ mod tests {
             .and_then(|n| n["node_id"].as_str())
             .expect("temp_id")
             .to_string();
+        assert_eq!(after_temp["result"]["node_id"], temp_id);
 
         let after_edit = bridge
             .dispatch_ipc_command(
@@ -3250,7 +3286,8 @@ mod tests {
                 }),
             )
             .expect("edit temp step");
-        assert!(after_edit["scene"]["nodes"]
+        assert_eq!(after_edit["result"]["node_id"], temp_id);
+        assert!(after_edit["snapshot"]["scene"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -4168,7 +4205,7 @@ kinds:
             )
             .expect("upsert rich sandbox step");
         assert!(
-            step_snap["scene"]["edges"]
+            step_snap["snapshot"]["scene"]["edges"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -4180,7 +4217,7 @@ kinds:
             "expected multi-edge SUPPORTS preserved in scene"
         );
         assert!(
-            step_snap["scene"]["edges"]
+            step_snap["snapshot"]["scene"]["edges"]
                 .as_array()
                 .unwrap()
                 .iter()

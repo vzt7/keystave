@@ -107,6 +107,9 @@ beforeAll(() => {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
         calls.push({ command: args.command, payload: args.payload });
+        if (args.command === "upsert_what_if_node") {
+          return { snapshot_omitted: true, result: { node_id: args.payload.node_id ?? "wi-2" } };
+        }
         if (args.command === "create_what_if_branch") {
           return { snapshot_omitted: true, result: {
             project_id: wb.SNAP?.active_project_id,
@@ -237,9 +240,55 @@ test("WhatIfStepDialog supports appending and editing counterfactual steps via u
     node_id: "wi-1",
     kind: "outcome",
     content: "Falsifies enterprise floor price increase",
+    previous_target_node_id: "n-1",
+    previous_relation: "causes",
     relation: "falsifies",
   });
   expect(isModalOpen()).toBe(false);
+});
+
+test("WhatIfStepDialog text edits omit untouched fields and never attach a fallback target", async () => {
+  const snap = makeSnapshot(true);
+  snap.scene.edges[0] = {
+    ...snap.scene.edges[0],
+    source_id: "#wi-1",
+    target_id: "#n-1",
+    relation: "LINKS",
+  };
+  const step = snap.scene.nodes[1];
+  step.event_time = "2026-09-03T11:25:00Z";
+  step.entities = ["Alice", "Team Blue"];
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  const open = () => act(() => {
+    openWhatIfStepModal({ branchId: "what-if/alt-pricing", editNodeId: "#wi-1" });
+  });
+  const submit = () => fireEvent.submit(document.getElementById("whatif-step-form")!);
+  open();
+  expect((document.getElementById("whatif-step-entities-input") as HTMLInputElement).value)
+    .toBe("Alice, @[Team Blue]");
+  fireEvent.change(document.getElementById("whatif-step-content-input")!, {
+    target: { value: "Only wording changed" },
+  });
+  submit();
+  await waitFor(() => expect(isModalOpen()).toBe(false));
+  const writes = () => calls.filter((c) => c.command === "upsert_what_if_node");
+  expect(writes()[0].payload).toEqual({
+    branch_id: "what-if/alt-pricing",
+    case_id: "c1",
+    node_id: "wi-1",
+    require_existing: true,
+    kind: "outcome",
+    content: "Only wording changed",
+  });
+
+  open();
+  for (const id of ["whatif-step-date-input", "whatif-step-entities-input"]) {
+    fireEvent.change(document.getElementById(id)!, { target: { value: "" } });
+  }
+  submit();
+  await waitFor(() => expect(writes()).toHaveLength(2));
+  expect(writes()[1].payload).toMatchObject({ event_time: "", entities: [] });
 });
 
 test("CreateWhatIfDialog derives unique ASCII scenario slug from Chinese title, omits blank decision, and sets falsifies relation + pivot case_id", async () => {

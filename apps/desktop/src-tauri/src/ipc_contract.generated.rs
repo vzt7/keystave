@@ -60,8 +60,10 @@ ipc_contract! {
         case_id: Option<String>,
         branch_id: Option<String>,
         section_heading: Option<String>,
+        create_only: Option<bool>,
+        remove_edges: Option<Vec<String>>,
         node: UpsertNodeInput,
-    } => snapshot [scene, files, mutations];
+    } => nodeWrite [scene, files, mutations];
     delete_structured_node DeleteStructuredNodePayload {
         case_id: String,
         node_id: String,
@@ -173,6 +175,10 @@ ipc_contract! {
         content: Option<String>,
         target_node_id: Option<String>,
         relation: Option<String>,
+        previous_target_node_id: Option<String>,
+        previous_relation: Option<String>,
+        require_existing: Option<bool>,
+        maturity: Option<String>,
         event_time: Option<String>,
         entities: Option<Vec<String>>,
         sources: Option<Vec<String>>,
@@ -182,7 +188,7 @@ ipc_contract! {
         links: Option<Vec<String>>,
         falsifies: Option<Vec<String>>,
         supersedes: Option<Vec<String>>,
-    } => snapshot [scene, files, mutations];
+    } => nodeWrite [scene, files, mutations];
     delete_what_if_node DeleteWhatIfNodePayload {
         branch_id: Option<String>,
         branch_slug: Option<String>,

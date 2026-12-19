@@ -331,7 +331,8 @@ impl GraphDb {
         }
 
         tx.commit()?;
-        self.reset_what_if_branch_statuses_to_baseline(&branch_id)?;
+        // This full replay already installed a fresh baseline and every step's
+        // authored status, including undated falsifications and stale markers.
         self.recompute_falsification_cascades(&branch_id)?;
         Ok(())
     }

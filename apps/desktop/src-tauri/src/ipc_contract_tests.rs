@@ -76,6 +76,10 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
                 }
             }
         }
+        "nodeWrite" => {
+            check_snapshot(command, &reply["snapshot"]);
+            assert!(result["node_id"].as_str().is_some_and(|id| !id.is_empty()));
+        }
         "undo" => check::<UndoRefreshResult>(command, reply),
         "schema" => check::<ModeSchema>(command, reply),
         "revisions" => check::<WorkbenchRevisions>(command, reply),
@@ -156,6 +160,127 @@ fn assistant_writes_check_the_origin_before_committing() {
     .unwrap();
     assert_eq!(branch["result"]["branch_id"], "what-if/probe");
     assert!(send("distill_principle", json!({"content":"private"})).is_err());
+}
+
+#[test]
+fn inspector_and_assistant_allocate_ids_outside_the_visible_scene() {
+    let tmp = TempDir::new().unwrap();
+    drop(keystave_core::Vault::init_bare(tmp.path()).unwrap());
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let create = |id: &str, content: &str, folded: bool| {
+        send(
+            "upsert_structured_node",
+            json!({
+                "case_id":"alpha", "create_only":true,
+                "node":{"id":id,"kind":"fact","content":content,"is_folded":folded},
+            }),
+        )
+    };
+    let hidden = create("", "Keep folded", true).unwrap();
+    assert_eq!(hidden["result"]["node_id"], "f-101");
+    assert!(hidden["snapshot"]["scene"]["nodes"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let case = tmp.path().join(".keystave/cases/alpha.md");
+    let before = fs::read(&case).unwrap();
+    assert!(create("#f-101", "collision", false).is_err());
+    assert!(send(
+        "upsert_structured_node",
+        json!({
+            "case_id":"alpha","create_only":false,
+            "node":{"id":"f-deleted","kind":"fact","content":"stale edit"},
+        })
+    )
+    .is_err());
+    assert_eq!(fs::read(&case).unwrap(), before);
+
+    let write = send(
+        "agent_tool_call",
+        scoped(
+            &hidden["snapshot"],
+            json!({
+                "tool":"keystave_upsert","arguments":{"case_id":"alpha","nodes":[
+                    {"id":"","kind":"fact","content":"Assistant entry"},
+                ]},
+            }),
+        ),
+    )
+    .unwrap();
+    assert_eq!(write["result"]["upserted_node_ids"], json!(["f-102"]));
+    let saved = create("", "Inspector entry", false).unwrap();
+    assert_eq!(saved["result"]["node_id"], "f-103");
+    let doc = keystave_core::parse_case_markdown(&fs::read_to_string(&case).unwrap()).unwrap();
+    assert_eq!(doc.nodes.len(), 3);
+    assert_eq!(doc.nodes[0].content, "Keep folded");
+    assert!(doc.nodes[0].is_folded);
+    assert_eq!(doc.nodes[1].content, "Assistant entry");
+    assert_eq!(doc.nodes[2].content, "Inspector entry");
+}
+
+#[test]
+fn what_if_receipts_report_generated_and_remapped_step_ids_without_overwriting_hidden_steps() {
+    let tmp = TempDir::new().unwrap();
+    drop(keystave_core::Vault::init_bare(tmp.path()).unwrap());
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    send(
+        "upsert_structured_node",
+        json!({
+            "case_id":"one","node":{"id":"base","kind":"fact","content":"Baseline"},
+        }),
+    )
+    .unwrap();
+    let main = tmp.path().join(".keystave/cases/one.md");
+    let baseline = fs::read(&main).unwrap();
+    send(
+        "create_what_if_branch",
+        json!({
+            "branch_slug":"probe","case_id":"one","pivot_node_id":"base",
+        }),
+    )
+    .unwrap();
+    let branch = "what-if/probe";
+    let inspector = |id: &str| {
+        send(
+            "upsert_structured_node",
+            json!({
+                "case_id":"one","branch_id":branch,"create_only":true,
+                "node":{"id":id,"kind":"fact","content":"Folded step","is_folded":true},
+            }),
+        )
+    };
+    let hidden = inspector("").unwrap();
+    let id = hidden["result"]["node_id"].as_str().unwrap();
+    assert!(inspector(id).is_err());
+    let step = |id: &str, content: &str| {
+        send(
+            "upsert_what_if_node",
+            json!({
+                "branch_id":branch,"case_id":"one","node_id":id,
+                "kind":"fact","maturity":"settled","content":content,
+            }),
+        )
+        .unwrap()
+    };
+    let next = step("", "Another step");
+    let remapped = step("base", "Remapped");
+    assert_ne!(next["result"]["node_id"], id);
+    assert_ne!(remapped["result"]["node_id"], "base");
+    let path = tmp.path().join(".keystave/what-if/probe.md");
+    let doc = keystave_core::parse_what_if_markdown(&fs::read_to_string(path).unwrap()).unwrap();
+    assert!(doc
+        .nodes
+        .iter()
+        .any(|n| n.id == id && n.is_folded && n.content == "Folded step"));
+    for (reply, content) in [(next, "Another step"), (remapped, "Remapped")] {
+        let id = reply["result"]["node_id"].as_str().unwrap();
+        let node = doc.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node.content, content);
+        assert_eq!(node.maturity, Some(keystave_core::NodeMaturity::Settled));
+    }
+    assert_eq!(fs::read(main).unwrap(), baseline);
 }
 
 #[test]

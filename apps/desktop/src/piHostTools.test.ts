@@ -40,6 +40,7 @@ function fakeHost(over: Partial<HostVaultView> = {}, results: Record<string, unk
     },
     upsertWhatIfNode: async (step) => {
       steps.push(step);
+      return step.node_id || `w-hyp-0${steps.length}`;
     },
     getVaultContext: () => view(over),
   };
@@ -64,35 +65,78 @@ test("recall asks the host for the active branch and the user's time slice", asy
 });
 
 test("upsert on main writes structured nodes into the open case", async () => {
-  const { calls, deps } = fakeHost({}, { keystave_upsert: { file_path: "cases/w.md", mutation_id: "mut-1" } });
+  const { calls, deps } = fakeHost({}, {
+    keystave_upsert: { file_path: "cases/w.md", mutation_id: "mut-1", upserted_node_ids: ["c-105"] },
+  });
   const result = await hostUpsert(deps, {
     nodes: [{ kind: "note", content: "补充复盘", supports: ["#d-401"] }],
   });
   const sent = calls[0].args;
   assert.equal(calls[0].tool, "keystave_upsert");
   assert.equal(sent.case_id, "w");
-  assert.equal(sent.nodes[0].id, "c-101");
+  assert.equal(sent.nodes[0].id, "");
+  assert.equal(result.details.nodeId, "c-105");
+  assert.match(text(result), /Wrote #c-105/);
+  assert.match(result.details.diffCode, /#c-105/);
   assert.deepEqual(sent.nodes[0].supports, ["d-401"]);
   assert.equal(result.details.kind, "write_diff");
   assert.equal(result.details.mutationId, "mut-1");
 });
 
-test("upsert assigns semantic sequential IDs for Chinese mode kinds instead of falling back to #n-xxx", async () => {
+test("main upsert distinguishes explicit rewrites from anonymous rows, including mixed-mode kinds", async () => {
   const { calls, deps } = fakeHost(
     { project_mode: "adr_architect" },
-    { keystave_upsert: { file_path: "cases/w.md", mutation_id: "mut-zh-1" } },
+    { keystave_upsert: { upserted_node_ids: ["f-102", "c-105", "d-101", "n-102"] } },
   );
-  await hostUpsert(deps, {
+  const result = await hostUpsert(deps, {
     nodes: [
-      { kind: "现象", content: "数据库连接池打满" },
+      { id: "#f-102", kind: "现象", content: "数据库连接池打满" },
       { kind: "根因", content: "重试风暴放大连接占用" },
       { kind: "决议", content: "引入指数退避与熔断" },
       { kind: "自定义词", content: "未归类自定义记录" },
     ],
   });
   const ids = calls[0].args.nodes.map((n: { id: string }) => n.id);
-  // `f-102` is already taken in `view()`, so evidence starts at `f-101`
-  assert.deepEqual(ids, ["f-101", "c-101", "d-101", "n-101"]);
+  assert.deepEqual(ids, ["f-102", "", "", ""]);
+  assert.deepEqual(result.details.nodeIds, ["f-102", "c-105", "d-101", "n-102"]);
+});
+
+test("concurrent anonymous upserts with one stale scene use the ids returned by each write", async () => {
+  const { deps } = fakeHost({ nodes: [] });
+  let seq = 101;
+  deps.callTool = async (_tool, args) => {
+    assert.equal((args.nodes as Array<{ id: string }>)[0].id, "");
+    return { upserted_node_ids: [`c-${++seq}`] };
+  };
+  const [a, b] = await Promise.all(["alpha", "beta"].map((content) =>
+    hostUpsert(deps, { nodes: [{ kind: "claim", content }] }),
+  ));
+  assert.equal(a.details.nodeId, "c-102");
+  assert.equal(b.details.nodeId, "c-103");
+});
+
+test("upsert fails closed on incomplete or empty node receipts", async () => {
+  for (const ids of [undefined, [], ["#"], ["c-1", "c-2"]]) {
+    const { deps } = fakeHost({}, { keystave_upsert: { upserted_node_ids: ids } });
+    await assert.rejects(hostUpsert(deps, { nodes: [{ content: "new" }] }), /receipt/);
+  }
+  const { deps } = fakeHost({ active_branch_id: "what-if/a" });
+  deps.upsertWhatIfNode = async () => "";
+  await assert.rejects(hostUpsert(deps, { nodes: [{ content: "new" }] }), /receipt/);
+});
+
+test("branch receipts contain the host's allocated ids even for remapped baseline ids", async () => {
+  const { deps } = fakeHost({ active_branch_id: "what-if/a" });
+  const requested: string[] = [];
+  deps.upsertWhatIfNode = async (step) => {
+    requested.push(step.node_id);
+    return step.node_id ? "w-d-401" : "w-hyp-03";
+  };
+  const result = await hostUpsert(deps, { nodes: [{ content: "new" }, { id: "#d-401", content: "other" }] });
+  assert.deepEqual(requested, ["", "d-401"]);
+  assert.deepEqual(result.details.nodeIds, ["w-hyp-03", "w-d-401"]);
+  assert.match(text(result), /Wrote #w-hyp-03, #w-d-401/);
+  assert.match(result.details.diffCode, /#w-d-401 other/);
 });
 
 test("on a what-if branch upsert writes multi-edge sandbox steps with entities, dates, and sources without touching mainline", async () => {
@@ -102,6 +146,7 @@ test("on a what-if branch upsert writes multi-edge sandbox steps with entities, 
       {
         id: "w-1",
         kind: "decision",
+        maturity: "settled",
         content: "接受占股",
         event_time: "2027-03-01",
         entities: ["张三"],
@@ -117,6 +162,7 @@ test("on a what-if branch upsert writes multi-edge sandbox steps with entities, 
     case_id: "w",
     node_id: "w-1",
     kind: "decision",
+    maturity: "settled",
     content: "接受占股",
     target_node_id: "d-401",
     relation: "causes",
@@ -229,7 +275,7 @@ test("hasLlmProvider tells a configured model from the embedded planner", () => 
 test("upsert preserves @source citations, normalizes case_id, and generates distinct ids for multiple nodes", async () => {
   const { calls, deps } = fakeHost(
     { active_file_path: "sources/2026-06-17-w-meeting.md" },
-    { keystave_upsert: { file_path: "cases/w-supply.md", mutation_id: "mut-9" } },
+    { keystave_upsert: { file_path: "cases/w-supply.md", mutation_id: "mut-9", upserted_node_ids: ["f-103", "d-101"] } },
   );
   const result = await hostUpsert(deps, {
     case_id: "cases/w-supply.md",
@@ -248,9 +294,9 @@ test("upsert preserves @source citations, normalizes case_id, and generates dist
   });
   const sent = calls[0].args;
   assert.equal(sent.case_id, "w-supply");
-  assert.notEqual(sent.nodes[0].id, sent.nodes[1].id);
+  assert.deepEqual(sent.nodes.map((n: { id: string }) => n.id), ["", ""]);
   assert.deepEqual(sent.nodes[0].sources, ['sources/2026-06-17-w-meeting.md#L4-L6 "会议记录"']);
-  assert.deepEqual(result.details.nodeIds, [sent.nodes[0].id, sent.nodes[1].id]);
+  assert.deepEqual(result.details.nodeIds, ["f-103", "d-101"]);
   assert.match(result.details.diffCode, /\+ {3}- @source: sources\/2026-06-17-w-meeting\.md#L4-L6/);
 });
 

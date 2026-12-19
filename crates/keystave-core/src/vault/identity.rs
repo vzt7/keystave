@@ -19,6 +19,40 @@ impl UpsertCaseRequest {
 }
 
 impl Vault {
+    /// Reserve explicit ids before allocating any anonymous rows, including
+    /// when a later row requests the same id the allocator would try first.
+    pub(super) fn assign_anonymous_ids(
+        &self,
+        req: &mut UpsertCaseRequest,
+        mode: &ModeSchema,
+    ) -> Result<()> {
+        let mut reserved: HashSet<_> = req
+            .nodes
+            .iter()
+            .map(|n| normalize_node_id(&n.id))
+            .chain(req.principles.iter().map(|p| normalize_node_id(&p.id)))
+            .collect();
+        let mut counters = HashMap::new();
+        let mut occupied = self
+            .db
+            .connection()
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1)")?;
+        for node in req.nodes.iter_mut().filter(|n| n.id.is_empty()) {
+            let prefix = mode.resolve_kind(&node.kind).class.id_prefix();
+            let seq = counters.entry(prefix).or_insert(101);
+            loop {
+                let id = format!("{prefix}-{seq}");
+                *seq += 1;
+                if !reserved.contains(&id) && !occupied.query_row([&id], |r| r.get::<_, bool>(0))? {
+                    reserved.insert(id.clone());
+                    node.id = id;
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_upsert_ids(&self, req: &UpsertCaseRequest) -> Result<()> {
         if !req.nodes.is_empty() {
             GraphDb::validate_main_ids(

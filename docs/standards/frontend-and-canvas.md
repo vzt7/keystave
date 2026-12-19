@@ -47,6 +47,8 @@
 
 Node colors, 3D silhouettes, and edge line styles carry identical meaning across every canvas theme and across WebGL2 and Canvas 2D; themes change only ground, materials, pedestals, and wire texture.
 
+Scene nodes carry `is_folded` even when a status makes a folded node visible. Sandbox nodes supply their own `entities` because the entity ribbons describe main. The inspector sends only changed metadata and explicit edge changes ([IPC](ipc-and-mcp-contracts.md)). Hidden nodes and filtered edges make the rendered scene insufficient for assigning IDs or replacing all relations.
+
 ### 3.1 Semantic Class Colors & 2D Badges
 
 Color resolution ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) never branches on theme ID: `falsified` (`#F43F5E`), `stale` (`#F59E0B`), and what-if branch swatches always take precedence. Active mainline nodes use restrained Morandi architectural hues (`NODE_CLASS_COLORS`) across 5 semantic hue families so resting graphs stay calm while alerts and focused chains pop:

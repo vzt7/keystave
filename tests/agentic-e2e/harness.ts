@@ -446,7 +446,8 @@ export class HeadlessWorkbenchHost {
         await this.ipc(command, payload);
       },
       upsertWhatIfNode: async (step) => {
-        await this.ipc("upsert_what_if_node", { ...step });
+        const raw = await this.ipc("upsert_what_if_node", { ...step });
+        return raw?.result?.node_id ?? "";
       },
       navigate: async (action: NavigateAction, value: string) => {
         switch (action) {

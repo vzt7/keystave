@@ -7,7 +7,6 @@
 // go to `upsert_what_if_node` (persisted in `.keystave/what-if/<slug>.md`); the host refuses mainline writes there as well.
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type, type Static } from "typebox";
-import { resolveNodeIdPrefix } from "./modeCatalog.ts";
 import type { ModeSchemaManifest } from "./types.ts";
 
 /** Model-visible tool output is clipped here; the request budget trims further if needed. */
@@ -71,6 +70,7 @@ export interface WhatIfStep {
   case_id?: string;
   node_id: string;
   kind: string;
+  maturity?: string;
   content: string;
   target_node_id?: string;
   relation?: (typeof EDGE_FIELDS)[number];
@@ -87,7 +87,7 @@ export interface WhatIfStep {
 
 export interface HostToolDeps {
   callTool: (tool: string, args: Record<string, unknown>) => Promise<unknown>;
-  upsertWhatIfNode?: (step: WhatIfStep) => Promise<void>;
+  upsertWhatIfNode?: (step: WhatIfStep) => Promise<string>;
   collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   getVaultContext: () => HostVaultView;
 }
@@ -281,7 +281,7 @@ export const UpsertParamsSchema = Type.Object({
   nodes: Type.Optional(
     Type.Array(UpsertNodeSchema, {
       description:
-        "Structured nodes to add, or to rewrite whole (an existing id keeps only the edges listed here).",
+        "Omit id to add a node. To rewrite an existing id on main, repeat all its edges or the write is rejected. What-if steps merge listed edges with existing edges.",
     }),
   ),
   case_id: Type.Optional(Type.String({ description: "Target case id (cases/<case_id>.md); defaults to the open case" })),
@@ -291,26 +291,10 @@ export const UpsertParamsSchema = Type.Object({
   ),
 });
 
-function newNodeId(
-  kind: string,
-  taken: Set<string>,
-  schemaOrModeId?: ModeSchemaManifest | string | null,
-): string {
-  const prefix = resolveNodeIdPrefix(kind, schemaOrModeId);
-  for (let seq = 1; seq < 9999; seq++) {
-    const id = `${prefix}-${100 + seq}`;
-    if (!taken.has(id)) {
-      taken.add(id);
-      return id;
-    }
-  }
-  for (let attempt = 0; ; attempt++) {
-    const id = `${prefix}-${(Date.now() + attempt).toString(36).slice(-5)}`;
-    if (!taken.has(id)) {
-      taken.add(id);
-      return id;
-    }
-  }
+function writtenNodeId(raw: unknown): string {
+  const id = typeof raw === "string" ? cleanId(raw) : "";
+  if (!id) throw new Error("Missing node id in write receipt. Check the project before retrying.");
+  return id;
 }
 
 const cleanCaseId = (raw: string) => raw.trim().replace(/^cases\//, "").replace(/\.md$/, "");
@@ -321,12 +305,10 @@ export async function hostUpsert(
 ): Promise<AgentToolResult<any>> {
   const view = deps.getVaultContext();
   const branch = view.active_branch_id || "main";
-  const taken = new Set(view.nodes.map((n) => cleanId(n.node_id)));
-  const schemaOrMode = view.active_mode_schema ?? view.project_mode;
   const nodes = (params.nodes ?? []).map((n) => {
-    const resolvedKind = (n.kind ?? n.node_type ?? "claim").trim() || "claim";
-    const id = n.id ? cleanId(n.id) : newNodeId(resolvedKind, taken, schemaOrMode);
-    taken.add(id);
+    // The scene can be stale or hide folded nodes. Only Core may allocate ids.
+    const id = cleanId(n.id ?? "");
+    const resolvedKind = (n.kind ?? n.node_type ?? "").trim() || (id ? "" : "claim");
     const cleanedSources = n.sources
       ?.map((s) => s.trim().replace(/^-?\s*@source:\s*/i, ""))
       .filter(Boolean);
@@ -343,21 +325,24 @@ export async function hostUpsert(
 
   if (isWhatIf(branch)) {
     if (!deps.upsertWhatIfNode) throw new Error("What-if steps cannot be written here.");
+    const nodeIds: string[] = [];
     for (const node of nodes) {
+      if (node.id && nodeIds.includes(node.id)) throw new Error(`Duplicate sandbox step #${node.id}.`);
       const edges = EDGE_FIELDS.flatMap((f) => (node[f] ?? []).map((target) => ({ relation: f, target })));
-      await deps.upsertWhatIfNode({
+      const id = await deps.upsertWhatIfNode({
         branch_id: branch,
         case_id:
           (params.case_id ? cleanCaseId(params.case_id) : undefined) ??
           view.nodes.find((n) => cleanId(n.node_id) === edges[0]?.target)?.case_id,
         node_id: node.id,
         kind: node.kind,
+        ...(node.maturity ? { maturity: node.maturity } : {}),
         content: node.content,
         target_node_id: edges[0]?.target,
         relation: edges[0]?.relation,
         event_time: node.event_time,
-        entities: node.entities,
-        ...(node.sources ? { sources: node.sources } : {}),
+        ...(node.entities?.length ? { entities: node.entities } : {}),
+        ...(node.sources?.length ? { sources: node.sources } : {}),
         ...(node.causes ? { causes: node.causes } : {}),
         ...(node.supports ? { supports: node.supports } : {}),
         ...(node.depends_on ? { depends_on: node.depends_on } : {}),
@@ -365,18 +350,19 @@ export async function hostUpsert(
         ...(node.falsifies ? { falsifies: node.falsifies } : {}),
         ...(node.supersedes ? { supersedes: node.supersedes } : {}),
       });
+      nodeIds.push(writtenNodeId(id));
     }
-    const ids = nodes.map((n) => `#${n.id}`).join(", ");
+    const ids = nodeIds.map((id) => `#${id}`).join(", ");
     return textResult(
       `Wrote ${ids} into the ${branch} sandbox (persisted in .keystave/what-if/*.md; mainline documents unchanged).`,
       {
         kind: "write_diff",
         traceDetail: `${branch} (${ids})`,
         traceResult: `${nodes.length} sandbox step(s)`,
-        nodeId: nodes[0].id,
-        nodeIds: nodes.map((n) => n.id),
+        nodeId: nodeIds[0],
+        nodeIds,
         filePath: branch,
-        diffCode: nodes.map((n) => `+ - [${n.kind}] #${n.id} ${clipLine(n.content)}`).join("\n"),
+        diffCode: nodes.map((n, i) => `+ - [${n.kind || "node"}] #${nodeIds[i]} ${clipLine(n.content)}`).join("\n"),
       },
     );
   }
@@ -390,19 +376,23 @@ export async function hostUpsert(
     nodes,
   });
   const filePath = String(result?.file_path ?? `cases/${caseId}.md`);
-  const ids = nodes.map((n) => `#${n.id}`).join(", ");
+  if (!Array.isArray(result?.upserted_node_ids) || result.upserted_node_ids.length !== nodes.length) {
+    throw new Error("Incomplete node write receipt. Check the project before retrying.");
+  }
+  const nodeIds: string[] = result.upserted_node_ids.map(writtenNodeId);
+  const ids = nodeIds.map((id) => `#${id}`).join(", ");
   return textResult(`Wrote ${ids} into ${filePath}.`, {
     kind: "write_diff",
     traceDetail: `${filePath} (${ids})`,
     traceResult: `${nodes.length} node(s) woven (undoable)`,
-    nodeId: nodes[0].id,
-    nodeIds: nodes.map((n) => n.id),
-    nodeKind: nodes[0].kind,
+    nodeId: nodeIds[0],
+    nodeIds,
+    nodeKind: nodes[0].kind || undefined,
     filePath,
     mutationId: result?.mutation_id,
     diffCode: nodes
-      .flatMap((n) => [
-        `+ - [${n.kind}] #${n.id} ${clipLine(n.content)}`,
+      .flatMap((n, i) => [
+        `+ - [${n.kind || "node"}] #${nodeIds[i]} ${clipLine(n.content)}`,
         ...(n.sources ?? []).map((s) => `+   - @source: ${clipLine(s)}`),
       ])
       .join("\n"),

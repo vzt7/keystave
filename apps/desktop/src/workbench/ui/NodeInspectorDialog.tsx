@@ -28,7 +28,7 @@ import {
   resolveEntityAvatarChoice,
 } from "../../entityAvatar.ts";
 import { localDateString } from "../../lib/localDate.ts";
-import { listModeCompletionKinds, resolveNodeIdPrefix } from "../../modeCatalog.ts";
+import { listModeCompletionKinds } from "../../modeCatalog.ts";
 import {
   type AuthoredEdgeRelation,
   type AuthoredNodeEdge,
@@ -38,10 +38,9 @@ import {
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
-import type { RuntimeSnapshot } from "../core/types.ts";
 import {
   entityAvatarStore,
   resolveEntityAvatarProjectKey,
@@ -79,18 +78,6 @@ function parseInspectorEntitiesText(raw: string): string[] {
         .filter(Boolean),
     ),
   );
-}
-
-function suggestNodeId(kind: string, snap: RuntimeSnapshot | null): string {
-  const activeMode =
-    snap?.projects?.find((p) => p.project_id === snap?.active_project_id)?.mode ?? "decision_os";
-  const prefix = resolveNodeIdPrefix(kind, snap?.active_mode_schema ?? activeMode);
-  const taken = new Set((snap?.scene.nodes ?? []).map((n) => cleanId(n.node_id)));
-  for (let i = 1; i < 9999; i++) {
-    const candidate = `${prefix}-${String(100 + i)}`;
-    if (!taken.has(candidate)) return candidate;
-  }
-  return `${prefix}-${Date.now().toString(36).slice(-4)}`;
 }
 
 function isLineFoldedInActiveFile(
@@ -144,7 +131,7 @@ export function NodeInspectorDialog() {
   }, [dialog.open, dialog.mode, targetCleanId, branchId, snap]);
 
   const origNodeId = existingNode ? cleanId(existingNode.node_id) : "";
-  const isEditing = Boolean(existingNode);
+  const isEditing = dialog.mode === "edit";
   const canPromote = Boolean(
     existingNode && branchId === "main" && existingNode.tier !== "principle",
   );
@@ -188,7 +175,14 @@ export function NodeInspectorDialog() {
   }, [snap, branchId, origNodeId]);
 
   const [nodeIdInput, setNodeIdInput] = useState("");
-  const [nodeIdTouched, setNodeIdTouched] = useState(false);
+  const original = useRef<{
+    maturity: string;
+    eventDate: string;
+    entitiesText: string;
+    sourcesText: string;
+    isFolded: boolean;
+    edges: DraftEdge[];
+  } | null>(null);
   const [kind, setKind] = useState("fact");
   const [maturity, setMaturity] = useState("working");
   const [eventDate, setEventDate] = useState("");
@@ -218,22 +212,26 @@ export function NodeInspectorDialog() {
     const preferredKind = dialog.defaultKind?.trim();
     const initialKind = matchedNode?.kind || preferredKind || completionKinds[0]?.tag || "fact";
 
-    setNodeIdInput(matchedNode ? matchedOrigId : suggestNodeId(initialKind, activeSnap));
-    setNodeIdTouched(false);
-    setKind(initialKind);
-    setMaturity(matchedNode?.maturity ?? dialog.defaultMaturity ?? "working");
-    setEventDate(
-      matchedNode ? (matchedNode.event_time ?? "").slice(0, 10) : localDateString(),
-    );
-    setEntitiesText(
-      matchedNode && activeSnap
-        ? collectNodeCardEntities(activeSnap.scene.entity_ribbons, matchedOrigId).join(", ")
+    const initial = {
+      maturity: matchedNode?.maturity ?? dialog.defaultMaturity ?? "working",
+      eventDate: matchedNode ? (matchedNode.event_time ?? "").slice(0, 10) : localDateString(),
+      entitiesText: matchedNode && activeSnap
+        ? (matchedNode.entities ?? collectNodeCardEntities(activeSnap.scene.entity_ribbons, matchedOrigId)).join(", ")
         : "",
-    );
+      sourcesText: (matchedNode?.sources ?? []).join("\n"),
+      isFolded: matchedNode?.is_folded ?? Boolean(matchedNode && isLineFoldedInActiveFile(
+        activeSnap?.active_file_content, matchedOrigId, matchedNode.line_number,
+      )),
+      edges: matchedNode ? reconstructNodeAuthoredEdges(activeSnap?.scene.edges, matchedOrigId, branchId) : [],
+    };
+    original.current = matchedNode ? initial : null;
+    setNodeIdInput(dialog.mode === "edit" ? targetCleanId : "");
+    setKind(initialKind);
+    setMaturity(initial.maturity);
+    setEventDate(initial.eventDate);
+    setEntitiesText(initial.entitiesText);
     setContent(matchedNode?.content ?? "");
-    setDraftEdges(
-      matchedNode ? reconstructNodeAuthoredEdges(activeSnap?.scene.edges, matchedOrigId, branchId) : [],
-    );
+    setDraftEdges(initial.edges);
     setEdgeRel("causes");
 
     let firstCandidate = "";
@@ -246,16 +244,8 @@ export function NodeInspectorDialog() {
       }
     }
     setEdgeTargetId(firstCandidate);
-    setSourcesText(matchedNode ? (matchedNode.sources ?? []).join("\n") : "");
-    setIsFolded(
-      matchedNode
-        ? isLineFoldedInActiveFile(
-            activeSnap?.active_file_content,
-            matchedOrigId,
-            matchedNode.line_number,
-          )
-        : false,
-    );
+    setSourcesText(initial.sourcesText);
+    setIsFolded(initial.isFolded);
     setSubmitting(false);
 
     const raf = requestAnimationFrame(() => {
@@ -383,7 +373,11 @@ export function NodeInspectorDialog() {
     if (!trimmedContent) return;
 
     const resolvedKind = (kind || "fact").trim();
-    const resolvedNodeId = cleanId(nodeIdInput) || suggestNodeId(resolvedKind, activeSnap);
+    const previous = original.current;
+    if (isEditing && !previous) {
+      showToast(lang === "zh" ? "找不到原节点，请重新打开检查器。" : "Node unavailable. Reopen the inspector.", "ERROR");
+      return;
+    }
     const resolvedMaturity = (maturity || "working").trim();
     const resolvedEventTime = eventDate.trim() || null;
 
@@ -397,33 +391,49 @@ export function NodeInspectorDialog() {
       ),
     );
 
+    // The scene may omit folded peers. Send just the edges changed in this dialog.
+    const edgeKey = (edge: DraftEdge) => `${edge.relation}:${edge.targetId}`;
+    const oldEdges = new Set(previous?.edges.map(edgeKey));
+    const currentEdges = new Set(draftEdges.map(edgeKey));
+    const removeEdges = [...oldEdges].filter((key) => !currentEdges.has(key));
+    const addedEdges = draftEdges.filter((edge) => !oldEdges.has(edgeKey(edge)));
     const bucket = (rel: InspectorEdgeRelation) =>
-      draftEdges.filter((e) => e.relation === rel).map((e) => `#${e.targetId}`);
+      addedEdges.filter((e) => e.relation === rel).map((e) => `#${e.targetId}`);
 
     setSubmitting(true);
     try {
-      await callIpc("upsert_structured_node", {
+      const { error, result } = await callIpcResult("upsert_structured_node", {
         case_id: caseId,
         branch_id: branchId,
+        create_only: !isEditing,
+        ...(removeEdges.length ? { remove_edges: removeEdges } : {}),
         node: {
-          id: resolvedNodeId,
+          id: isEditing ? targetCleanId : cleanId(nodeIdInput),
           kind: resolvedKind,
-          maturity: resolvedMaturity,
-          event_time: resolvedEventTime,
-          is_folded: isFolded,
-          entities,
-          sources,
+          ...(previous?.maturity !== maturity ? { maturity: resolvedMaturity } : {}),
+          ...(previous?.eventDate !== eventDate ? { event_time: resolvedEventTime } : {}),
+          ...(previous?.isFolded !== isFolded ? { is_folded: isFolded } : {}),
+          ...(previous?.entitiesText !== entitiesText ? { entities } : {}),
+          ...(previous?.sourcesText !== sourcesText ? { sources } : {}),
           content: trimmedContent,
-          causes: bucket("causes"),
-          supports: bucket("supports"),
-          depends_on: bucket("depends_on"),
-          links: bucket("links"),
-          falsifies: bucket("falsifies"),
-          supersedes: bucket("supersedes"),
+          ...(!previous || addedEdges.length ? {
+            causes: bucket("causes"),
+            supports: bucket("supports"),
+            depends_on: bucket("depends_on"),
+            links: bucket("links"),
+            falsifies: bucket("falsifies"),
+            supersedes: bucket("supersedes"),
+          } : {}),
         },
       });
+      if (error || !result?.node_id) {
+        showToast(error || (lang === "zh" ? "未收到节点 ID，请检查保存结果。" : "Missing node ID. Check the saved document."), "ERROR");
+        return;
+      }
       dialogStore.getState().closeNodeInspector();
-      showToast(t("inspector.savedToast").replace("{id}", `#${resolvedNodeId}`), "SAVED");
+      showToast(t("inspector.savedToast").replace("{id}", `#${result.node_id}`), "SAVED");
+    } catch (error) {
+      showToast(String(error), "ERROR");
     } finally {
       setSubmitting(false);
     }
@@ -465,14 +475,10 @@ export function NodeInspectorDialog() {
               <Input
                 id="node-inspector-id"
                 type="text"
-                placeholder="c-101"
+                placeholder={lang === "zh" ? "留空自动分配" : "Auto-assign if blank"}
                 value={nodeIdInput}
                 readOnly={isEditing}
-                onChange={(ev) => {
-                  setNodeIdInput(ev.target.value);
-                  setNodeIdTouched(true);
-                }}
-                required
+                onChange={(ev) => setNodeIdInput(ev.target.value)}
                 className={cn(isEditing && "opacity-70")}
               />
             </label>
@@ -481,13 +487,7 @@ export function NodeInspectorDialog() {
               <span>{t("inspector.kindLabel")}</span>
               <Select
                 value={kind}
-                onValueChange={(next) => {
-                  const nextKind = typeof next === "string" ? next : "fact";
-                  setKind(nextKind);
-                  if (!isEditing && !nodeIdTouched) {
-                    setNodeIdInput(suggestNodeId(nextKind, storeSnap ?? wb.SNAP));
-                  }
-                }}
+                onValueChange={(next) => setKind(typeof next === "string" ? next : "fact")}
               >
                 <SelectTrigger id="node-inspector-kind" aria-label={t("inspector.kindLabel")}>
                   <SelectValue>{() => selectedKindLabel}</SelectValue>

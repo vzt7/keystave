@@ -28,9 +28,9 @@ pub use ast::{
     remove_or_redirect_node_in_case_markdown, render_what_if_markdown,
     weave_invalidation_into_case_markdown, weave_revalidation_into_case_markdown,
     weave_upsert_into_case_markdown, weave_upsert_into_principles_markdown, AstNode,
-    CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
-    ParsedCaseDoc, ParsedPrinciplesDoc, ParsedWhatIfDoc, PrincipleItem, PrinciplesFrontmatter,
-    ResolvedGraphEdge, UpsertNodeInput, WhatIfFrontmatter,
+    CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeEdit,
+    NodeStatus, ParsedCaseDoc, ParsedPrinciplesDoc, ParsedWhatIfDoc, PrincipleItem,
+    PrinciplesFrontmatter, ResolvedGraphEdge, UpsertNodeInput, WhatIfFrontmatter,
 };
 pub use canvas_theme::{
     delete_theme_in_ks_dir, delete_vault_theme, rename_theme_in_ks_dir, rename_vault_theme,

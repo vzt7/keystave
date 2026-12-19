@@ -32,7 +32,7 @@ import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
@@ -485,14 +485,10 @@ export function WhatIfStepDialog() {
       ? resolveCounterfactualStepRelation(cleanEditId, branchId, snap.scene.edges)
       : null;
     const latestBranchStep = branchSteps[branchSteps.length - 1];
+    const newTarget = wb.focusedNodeId || latestBranchStep?.node_id ||
+      detail?.pivot_node_id || mainCandidates[0]?.node_id || "";
     const preferredTarget = (
-      dialog.defaultTargetNodeId ||
-      existingRel?.targetNodeId ||
-      (wb.focusedNodeId && wb.focusedNodeId !== cleanEditId ? wb.focusedNodeId : "") ||
-      latestBranchStep?.node_id ||
-      detail?.pivot_node_id ||
-      mainCandidates[0]?.node_id ||
-      ""
+      dialog.defaultTargetNodeId || (cleanEditId ? existingRel?.targetNodeId ?? "" : newTarget)
     ).replace(/^#/, "");
 
     const stepPrefix = lang === "zh" ? "[沙盒]" : "[What-If]";
@@ -544,6 +540,12 @@ export function WhatIfStepDialog() {
   const [entitiesText, setEntitiesText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const contentRef = useRef<HTMLTextAreaElement>(null);
+  // Compare with the draft at open time, even if a newer scene arrives during editing.
+  const initial = useRef<{
+    date: string;
+    entities: string;
+    edge: ReturnType<typeof resolveCounterfactualStepRelation> | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!dialog.open) return;
@@ -555,12 +557,14 @@ export function WhatIfStepDialog() {
       : stepTypeOptions[0]?.value ?? "outcome";
     setNodeKind(editingNode?.kind ?? defaultKind);
     setContent(editingNode ? editingNode.content : "");
-    setEventDate(editingNode?.event_time ? String(editingNode.event_time).slice(0, 10) : "");
-    setEntitiesText(
-      editingNode
-        ? collectNodeCardEntities(snap?.scene?.entity_ribbons, cleanEditId).join(", ")
-        : "",
-    );
+    const date = editingNode?.event_time?.slice(0, 10) ?? "";
+    const entities = editingNode
+      ? (editingNode.entities ?? collectNodeCardEntities(snap?.scene?.entity_ribbons, cleanEditId))
+        .map((name) => /[\s,，、]/.test(name) ? `@[${name}]` : name).join(", ")
+      : "";
+    initial.current = { date, entities, edge: existingRel };
+    setEventDate(date);
+    setEntitiesText(entities);
     setSubmitting(false);
 
     const raf = requestAnimationFrame(() => {
@@ -572,7 +576,7 @@ export function WhatIfStepDialog() {
     return () => cancelAnimationFrame(raf);
   }, [dialog.open, dialog.seq]);
 
-  const isEditing = Boolean(contextData.editingNode);
+  const isEditing = Boolean(cleanEditId);
   const selectedTargetLabel =
     contextData.targetOptions.find((o) => o.value === targetNodeId)?.label ?? targetNodeId;
   const selectedRelationLabel = t(
@@ -601,7 +605,11 @@ export function WhatIfStepDialog() {
       return;
     }
 
-    const resolvedTarget = targetNodeId.trim() || contextData.detail?.pivot_node_id || "";
+    const resolvedTarget = targetNodeId.trim() || (isEditing ? "" : contextData.detail?.pivot_node_id ?? "");
+    const previous = initial.current;
+    const oldEdge = previous?.edge;
+    const edgeChanged = resolvedTarget.replace(/^#/, "") !== oldEdge?.targetNodeId ||
+      relation !== oldEdge?.relation;
     const resolvedContent =
       content.trim() ||
       (resolvedTarget
@@ -611,29 +619,32 @@ export function WhatIfStepDialog() {
         : t("whatif.stepFallback"));
 
     const trimmedDate = eventDate.trim();
-    const parsedEntities = Array.from(
-      new Set(
-        entitiesText
-          .split(/[\s,，、]+/)
-          .map((s) => s.replace(/^@+/, "").trim())
-          .filter(Boolean),
-      ),
-    );
+    const entityTokens = entitiesText.matchAll(/@?\[([^\]]+)\]|[^\s,，、]+/gu);
+    const parsedEntities = Array.from(new Set(
+      Array.from(entityTokens, (m) => (m[1] ?? m[0].replace(/^@+/, "")).trim()).filter(Boolean),
+    ));
 
     setSubmitting(true);
     try {
-      dialogStore.getState().closeWhatIfStep();
-      await callIpc("upsert_what_if_node", {
+      const { error, result } = await callIpcResult("upsert_what_if_node", {
         branch_id: resolvedBranch,
         case_id: contextData.detail?.case_id || undefined,
-        node_id: isEditing ? cleanEditId : undefined,
+        ...(isEditing ? { node_id: cleanEditId, require_existing: true } : {}),
         kind: nodeKind || "outcome",
         content: resolvedContent,
-        target_node_id: resolvedTarget,
-        relation,
-        ...(trimmedDate ? { event_time: trimmedDate } : {}),
-        ...(parsedEntities.length > 0 ? { entities: parsedEntities } : {}),
+        ...(edgeChanged && resolvedTarget ? { target_node_id: resolvedTarget, relation } : {}),
+        ...(edgeChanged && oldEdge?.targetNodeId ? {
+          previous_target_node_id: oldEdge.targetNodeId,
+          previous_relation: oldEdge.relation,
+        } : {}),
+        ...(trimmedDate !== previous?.date ? { event_time: trimmedDate } : {}),
+        ...(entitiesText !== previous?.entities ? { entities: parsedEntities } : {}),
       });
+      if (error || !result?.node_id) {
+        showToast(error || t("agent.writeUnconfirmed"), "ERROR");
+        return;
+      }
+      dialogStore.getState().closeWhatIfStep();
       renderWhatIfBottomDock(true);
       revealOnCanvas({
         kind: "whatIf",
@@ -647,6 +658,8 @@ export function WhatIfStepDialog() {
         isEditing ? t("whatif.stepUpdatedToast") : t("whatif.stepAddedToast"),
         "WHAT-IF",
       );
+    } catch (err) {
+      showToast(String(err), "ERROR");
     } finally {
       setSubmitting(false);
     }

@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::ast::{
     is_valid_node_id, normalize_node_id, parse_what_if_markdown, render_what_if_markdown, AstNode,
-    EdgeRelation, InlineEdgeGroup, NodeStatus, UpsertNodeInput, WhatIfFrontmatter,
+    EdgeRelation, InlineEdgeGroup, NodeEdit, NodeStatus, UpsertNodeInput, WhatIfFrontmatter,
 };
 use crate::clock::{local_today, resolve_recorded_at};
 use crate::error::{KeystaveError, Result};
@@ -87,8 +87,20 @@ impl Vault {
         nodes: &[AstNode],
     ) -> Result<()> {
         step_ids(nodes, &frontmatter.pivot)?;
-        let rendered = render_what_if_markdown(frontmatter, nodes);
+        let rendered = match previous {
+            Some(raw) => crate::ast::weave_what_if_steps(raw, frontmatter, nodes)?,
+            None => render_what_if_markdown(frontmatter, nodes),
+        };
         let parsed = parse_what_if_markdown(&rendered)?;
+        if !nodes
+            .iter()
+            .map(|n| &n.id)
+            .eq(parsed.nodes.iter().map(|n| &n.id))
+        {
+            return Err(KeystaveError::InvalidInput(
+                "Could not preserve the expected what-if steps in Markdown".into(),
+            ));
+        }
         let mode_schema = self.active_mode_schema()?;
         self.replace_file(rel_path, previous, Some(&rendered))?;
         let content_hash = blake3::hash(rendered.as_bytes());
@@ -150,57 +162,40 @@ impl Vault {
         })
     }
 
-    pub(super) fn upsert_into_what_if(
-        &mut self,
-        req: &UpsertCaseRequest,
-        branch: &str,
-        start: Instant,
-    ) -> Result<UpsertCaseResponse> {
-        let mode_schema = self.active_mode_schema()?;
-        let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
-        let mut unclassified_set = BTreeSet::new();
-        let mut assigned = BTreeSet::new();
-        for node in &req.nodes {
-            let res = mode_schema.resolve_kind(&node.kind);
-            if res.class == NodeClass::Unclassified {
-                unclassified_set.insert(res.kind);
-            }
-            let id = self.upsert_what_if_node(branch, Some(&req.case_id), node.clone())?;
-            if !assigned.insert(id.clone()) {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Duplicate what-if step #{id} in upsert"
-                )));
-            }
-            upserted_node_ids.push(id);
-        }
-        Ok(UpsertCaseResponse {
-            case_id: req.case_id.clone(),
-            file_path: branch.to_string(),
-            upserted_node_ids,
-            upserted_principle_ids: Vec::new(),
-            unclassified_kinds: unclassified_set.into_iter().collect(),
-            mutation_id: String::new(),
-            sync_elapsed_micros: start.elapsed().as_micros(),
-        })
-    }
-
     pub fn upsert_what_if_node(
         &mut self,
         branch_id: &str,
         case_id_filter: Option<&str>,
         input: UpsertNodeInput,
     ) -> Result<String> {
-        self.with_write_batch(|vault| {
-            vault.upsert_what_if_node_inner(branch_id, case_id_filter, input)
-        })
+        let (branch_id, _, _) = self.normalize_what_if_branch_and_path(branch_id)?;
+        let result = self.edit_node(
+            &UpsertCaseRequest {
+                branch_id,
+                case_id: case_id_filter.unwrap_or_default().to_string(),
+                nodes: vec![input],
+                ..Default::default()
+            },
+            "what-if:step",
+            NodeEdit::default(),
+        )?;
+        Ok(result.upserted_node_ids[0].clone())
     }
 
-    fn upsert_what_if_node_inner(
+    pub(super) fn upsert_into_what_if(
         &mut self,
+        req: &UpsertCaseRequest,
         branch_id: &str,
-        case_id_filter: Option<&str>,
-        mut input: UpsertNodeInput,
-    ) -> Result<String> {
+        start: Instant,
+        source_channel: &str,
+        append_only: bool,
+        edit: Option<&NodeEdit>,
+    ) -> Result<UpsertCaseResponse> {
+        if req.nodes.is_empty() {
+            return Err(KeystaveError::InvalidInput(
+                "A what-if upsert requires steps".into(),
+            ));
+        }
         let (normalized_branch, rel_path, abs_path) =
             self.normalize_what_if_branch_and_path(branch_id)?;
         let previous = read_optional(&abs_path)?;
@@ -213,12 +208,7 @@ impl Vault {
             .as_ref()
             .map(|d| d.frontmatter.case_id.clone())
             .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                case_id_filter
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            })
+            .or_else(|| (!req.case_id.trim().is_empty()).then(|| req.case_id.trim().to_string()))
             .or_else(|| {
                 self.db
                     .connection()
@@ -258,39 +248,111 @@ impl Vault {
             doc.case_id = resolved_case_id;
         }
 
-        let existing_ids = step_ids(&nodes, &doc.pivot)?;
-        let requested = normalize_node_id(&input.id);
-        let clean_id = if existing_ids.contains(&requested) {
-            requested
-        } else {
-            self.db
-                .available_step_id(&normalized_branch, &input, |id| {
-                    id == doc.pivot || existing_ids.contains(id)
-                })?
-        };
-        input.id = clean_id.clone();
-
-        let prev_recorded = nodes
-            .iter()
-            .find(|n| normalize_node_id(&n.id) == clean_id)
-            .map(|n| n.recorded_at.clone());
-        input.recorded_at = resolve_recorded_at(input.recorded_at.take(), prev_recorded);
-
+        // Resolve all IDs and edits against one checked before-image. A multi-step
+        // write commits once and undo restores the complete branch in one operation.
         let mode_schema = self.active_mode_schema()?;
-        let resolved = mode_schema.resolve_kind(&input.kind);
-        let ast_node = input.into_ast_node(resolved.maturity_default, None);
-
-        if let Some(pos) = nodes
-            .iter()
-            .position(|n| normalize_node_id(&n.id) == clean_id)
-        {
-            nodes[pos] = ast_node;
-        } else {
-            nodes.push(ast_node);
+        let mut existing_ids = step_ids(&nodes, &doc.pivot)?;
+        let mut assigned = BTreeSet::new();
+        let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
+        let mut unclassified_set = BTreeSet::new();
+        for mut input in req.nodes.iter().cloned() {
+            let requested = normalize_node_id(&input.id);
+            let position = nodes.iter().position(|n| n.id == requested);
+            if position.is_some() && append_only {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Node #{requested} already exists in {rel_path}. Choose a different id."
+                )));
+            }
+            let clean_id = if position.is_some() {
+                requested
+            } else {
+                self.db
+                    .available_step_id(&normalized_branch, &input, |id| {
+                        id == doc.pivot || existing_ids.contains(id)
+                    })?
+            };
+            if !assigned.insert(clean_id.clone()) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Duplicate what-if step #{clean_id} in upsert"
+                )));
+            }
+            existing_ids.insert(clean_id.clone());
+            input.id = clean_id.clone();
+            let existing = position.map(|pos| &nodes[pos]);
+            if existing.is_none() && edit.is_some() {
+                input.event_time.get_or_insert_with(local_today);
+            }
+            if input.kind.trim().is_empty() {
+                input.kind = existing.map_or("note", |node| &node.kind).to_string();
+            }
+            let resolved = mode_schema.resolve_kind(&input.kind);
+            if resolved.class == NodeClass::Unclassified {
+                unclassified_set.insert(resolved.kind);
+            }
+            let node = input.into_merged_ast_node(
+                resolved.maturity_default,
+                None,
+                existing,
+                edit,
+                req.allow_replace_edges,
+            )?;
+            if let Some(pos) = position {
+                nodes[pos] = node;
+            } else {
+                nodes.push(node);
+            }
+            upserted_node_ids.push(clean_id);
         }
-
         self.write_what_if_doc(&rel_path, previous.as_deref(), &doc, &nodes)?;
-        Ok(clean_id)
+        let mutation_id = self.record_step_mutation(
+            &rel_path,
+            previous,
+            &doc.case_id,
+            source_channel,
+            &format!(
+                "Upserted {} step(s) into {normalized_branch}",
+                upserted_node_ids.len()
+            ),
+        )?;
+        Ok(UpsertCaseResponse {
+            case_id: doc.case_id,
+            file_path: branch_id.to_string(),
+            upserted_node_ids,
+            upserted_principle_ids: Vec::new(),
+            unclassified_kinds: unclassified_set.into_iter().collect(),
+            mutation_id,
+            sync_elapsed_micros: start.elapsed().as_micros(),
+        })
+    }
+
+    fn record_step_mutation(
+        &self,
+        rel_path: &str,
+        previous_markdown: Option<String>,
+        case_id: &str,
+        source_channel: &str,
+        summary: &str,
+    ) -> Result<String> {
+        let snapshots = [MutationFileSnapshot {
+            rel_path: rel_path.to_string(),
+            previous_markdown,
+        }];
+        let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+        self.db.record_mutation_with_snapshots(
+            &mutation_id,
+            case_id,
+            rel_path,
+            source_channel,
+            summary,
+            snapshots[0]
+                .previous_markdown
+                .as_deref()
+                .unwrap_or_default(),
+            &snapshots,
+            &self.snapshot_hash_after(&snapshots)?,
+            "",
+        )?;
+        Ok(mutation_id)
     }
 
     pub fn delete_what_if_node(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
@@ -332,6 +394,13 @@ impl Vault {
                 peer.edge_groups.retain(|eg| !eg.target_ids.is_empty());
             }
             self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)?;
+            self.record_step_mutation(
+                &rel_path,
+                Some(raw),
+                &parsed.frontmatter.case_id,
+                "what-if:delete",
+                &format!("Deleted #{clean_id} from {normalized_branch}"),
+            )?;
             return Ok(true);
         }
 
@@ -436,6 +505,7 @@ impl Vault {
             },
             source_channel,
             true,
+            None,
         )?;
 
         // Use exactly the before-image that upsert checked and replaced.
@@ -506,6 +576,7 @@ impl Vault {
         target_node_id: &str,
         falsified_by_node_id: Option<&str>,
         invalidated_at: &str,
+        source_channel: &str,
     ) -> Result<()> {
         let (_, rel_path, abs_path) = self.normalize_what_if_branch_and_path(branch_id)?;
         let Some(raw) = read_optional(&abs_path)? else {
@@ -527,6 +598,7 @@ impl Vault {
         {
             parsed.nodes[target_idx].status = NodeStatus::Falsified;
             parsed.nodes[target_idx].invalidated_at = Some(invalidated_at.to_string());
+            parsed.nodes[target_idx].revalidated_at = None;
             if let Some(ref fid) = falsifier_clean {
                 if let Some(f_idx) = parsed
                     .nodes
@@ -578,7 +650,58 @@ impl Vault {
             }
         }
 
-        self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)
+        self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)?;
+        self.record_step_mutation(
+            &rel_path,
+            Some(raw),
+            &parsed.frontmatter.case_id,
+            source_channel,
+            &format!("Invalidated #{target_clean} in {branch_id}"),
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn persist_what_if_revalidation(
+        &mut self,
+        response: &crate::RevalidateResponse,
+        source_channel: &str,
+    ) -> Result<()> {
+        let (_, rel_path, abs_path) =
+            self.normalize_what_if_branch_and_path(&response.branch_id)?;
+        let Some(raw) = read_optional(&abs_path)? else {
+            return Ok(());
+        };
+        let mut parsed = parse_what_if_markdown(&raw)?;
+        // The delta file only owns steps. Never rewrite the inherited mainline.
+        let Some(target) = parsed
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == response.target_node_id)
+        else {
+            return Ok(());
+        };
+        target.status = NodeStatus::Active;
+        target.invalidated_at = None;
+        target.revalidated_at = Some(response.revalidated_at.clone());
+        for node in &mut parsed.nodes {
+            if node.status == NodeStatus::Stale
+                && response.cleared_downstream_nodes.contains(&node.id)
+            {
+                node.status = NodeStatus::Active;
+            }
+        }
+        self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)?;
+        self.record_step_mutation(
+            &rel_path,
+            Some(raw),
+            &parsed.frontmatter.case_id,
+            source_channel,
+            &format!(
+                "Revalidated #{} in {}",
+                response.target_node_id, response.branch_id
+            ),
+        )?;
+        Ok(())
     }
 
     pub fn update_what_if_branch_meta(

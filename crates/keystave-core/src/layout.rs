@@ -81,6 +81,12 @@ pub struct NodeSpatialLayout {
     pub line_number: usize,
     #[serde(default)]
     pub sources: Vec<String>,
+    #[serde(default)]
+    pub is_folded: bool,
+    /// Mainline entities are available in ribbons. A sandbox can have its own
+    /// tags for the same ID, so expose them only on sandbox projections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entities: Option<Vec<String>>,
     pub pos_2d: Vec3,
     pub pos_2_5d: Vec3,
     pub pos_3d: Vec3,
@@ -155,6 +161,7 @@ struct RawNodeRow {
     content: String,
     line_number: i64,
     sources: Vec<String>,
+    is_folded: bool,
 }
 
 fn row_str<'a>(r: &'a rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<&'a str> {
@@ -200,14 +207,14 @@ impl GraphDb {
         let sql = if include_what_if_branches {
             r#"
             SELECT id, branch_id, case_id, tier, kind, class, maturity, rank, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]')
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]'), is_folded
             FROM nodes
             WHERE is_folded = 0 OR status = 'falsified'
             "#
         } else {
             r#"
             SELECT id, branch_id, case_id, tier, kind, class, maturity, rank, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]')
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]'), is_folded
             FROM nodes
             WHERE branch_id = 'main' AND (is_folded = 0 OR status = 'falsified')
             "#
@@ -246,6 +253,7 @@ impl GraphDb {
                     line_number: r.get(12)?,
                     content: r.get(13)?,
                     sources,
+                    is_folded: r.get(15)?,
                 })
             })?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
@@ -396,6 +404,8 @@ impl GraphDb {
             node_layouts.push(NodeSpatialLayout {
                 status_changes,
                 node_id: r.id,
+                entities: (r.branch_id != MAIN_BRANCH).then(Vec::new),
+                is_folded: r.is_folded,
                 branch_id: r.branch_id,
                 case_id: r.case_id,
                 tier: r.tier,
@@ -487,16 +497,24 @@ impl GraphDb {
 
         let mut entity_ribbons = BTreeMap::new();
         {
-            let mut ent_stmt = self.conn.prepare_cached(
-                "SELECT entity_name, node_id FROM node_entities WHERE branch_id = 'main'",
-            )?;
+            let mut ent_stmt = self.conn.prepare_cached(if include_what_if_branches {
+                "SELECT entity_name, node_id, branch_id FROM node_entities"
+            } else {
+                "SELECT entity_name, node_id, branch_id FROM node_entities WHERE branch_id = 'main'"
+            })?;
+            let mut branch_entities = Vec::new();
             let mut rows = ent_stmt.query([])?;
 
             let mut grouped: BTreeMap<String, Vec<usize>> = BTreeMap::new();
             while let Some(r) = rows.next()? {
                 let nid = row_str(r, 1)?;
-                if let Some(&idx) = node_lookup.get(&(nid, MAIN_BRANCH)) {
+                let branch = row_str(r, 2)?;
+                if let Some(&idx) = node_lookup.get(&(nid, branch)) {
                     let ename = row_str(r, 0)?;
+                    if branch != MAIN_BRANCH {
+                        branch_entities.push((idx, ename.to_string()));
+                        continue;
+                    }
                     if let Some(vec) = grouped.get_mut(ename) {
                         vec.push(idx);
                     } else {
@@ -505,6 +523,12 @@ impl GraphDb {
                 }
             }
 
+            for (idx, name) in branch_entities {
+                node_layouts[idx]
+                    .entities
+                    .get_or_insert_with(Vec::new)
+                    .push(name);
+            }
             for (entity_name, mut indices) in grouped {
                 indices.sort_unstable();
                 let seg_cap = indices.len().saturating_sub(1);

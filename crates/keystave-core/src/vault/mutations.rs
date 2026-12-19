@@ -6,11 +6,10 @@ use uuid::Uuid;
 
 use crate::ast::{
     normalize_kind, normalize_node_id, parse_case_markdown, parse_principles_markdown,
-    remove_or_redirect_node_in_case_markdown, weave_invalidation_into_case_markdown,
-    weave_revalidation_into_case_markdown, weave_upsert_into_case_markdown,
-    weave_upsert_into_principles_markdown, AstNode, PrincipleItem, UpsertNodeInput,
+    remove_or_redirect_node_in_case_markdown, weave_case_nodes,
+    weave_invalidation_into_case_markdown, weave_revalidation_into_case_markdown,
+    weave_upsert_into_principles_markdown, AstNode, NodeEdit, PrincipleItem,
 };
-use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
 use crate::graph::{
     InvalidateRequest, InvalidateResponse, MutationFileSnapshot, RecallRequest, RecallResponse,
@@ -22,48 +21,37 @@ use crate::router::{StructurerRouter, StructuringContext};
 use super::batch::read_optional;
 use super::{UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault};
 
-fn refuse_dropping_edges(existing_markdown: &str, nodes: &[UpsertNodeInput]) -> Result<()> {
-    let Ok(doc) = parse_case_markdown(existing_markdown) else {
-        return Ok(());
-    };
-    for node in nodes {
-        let lists_edges = [
-            &node.causes,
-            &node.supports,
-            &node.depends_on,
-            &node.links,
-            &node.falsifies,
-            &node.supersedes,
-        ]
-        .iter()
-        .any(|ids| !ids.is_empty());
-        if lists_edges {
-            continue;
-        }
-        let id = normalize_node_id(&node.id);
-        let existing_edges: usize = doc
-            .nodes
-            .iter()
-            .filter(|n| normalize_node_id(&n.id) == id)
-            .flat_map(|n| n.edge_groups.iter())
-            .map(|g| g.target_ids.len())
-            .sum();
-        if existing_edges > 0 {
-            return Err(KeystaveError::InvalidInput(format!(
-                "#{id} already exists with {existing_edges} edge(s); rewriting it without listing them would drop them. Repeat its edges, or edit its text in place."
-            )));
-        }
-    }
-    Ok(())
-}
-
 impl Vault {
+    /// Apply the fields the editor changed to a single node in the current file.
+    pub fn edit_node(
+        &mut self,
+        req: &UpsertCaseRequest,
+        source_channel: &str,
+        edit: NodeEdit,
+    ) -> Result<UpsertCaseResponse> {
+        if req.nodes.len() != 1 {
+            return Err(KeystaveError::InvalidInput(
+                "A node edit requires one node".into(),
+            ));
+        }
+        self.with_write_batch(|vault| vault.upsert_inner(req, source_channel, false, Some(&edit)))
+    }
+
     pub fn upsert(
         &mut self,
         req: &UpsertCaseRequest,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
-        self.with_write_batch(|vault| vault.upsert_inner(req, source_channel, false))
+        self.with_write_batch(|vault| vault.upsert_inner(req, source_channel, false, None))
+    }
+
+    /// An explicit id in a creation form must never select an existing node for editing.
+    pub fn append_nodes(
+        &mut self,
+        req: &UpsertCaseRequest,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        self.with_write_batch(|vault| vault.upsert_inner(req, source_channel, true, None))
     }
 
     pub(super) fn upsert_inner(
@@ -71,12 +59,13 @@ impl Vault {
         req: &UpsertCaseRequest,
         source_channel: &str,
         append_only: bool,
+        edit: Option<&NodeEdit>,
     ) -> Result<UpsertCaseResponse> {
         self.check_writable()?;
         let start = Instant::now();
         let branch = req.branch_id.trim();
         if !branch.is_empty() && branch != MAIN_BRANCH {
-            return self.upsert_into_what_if(req, branch, start);
+            return self.upsert_into_what_if(req, branch, start, source_channel, append_only, edit);
         }
 
         if req.case_id.trim().is_empty() && req.principles.is_empty() {
@@ -85,7 +74,6 @@ impl Vault {
             ));
         }
 
-        self.validate_upsert_ids(req)?;
         let mode_schema = self.active_mode_schema()?;
         if mode_schema.read_only_newer_schema {
             return Err(KeystaveError::InvalidInput(format!(
@@ -94,6 +82,19 @@ impl Vault {
             )));
         }
 
+        let original_nodes = &req.nodes;
+        let mut assigned;
+        let req = if original_nodes.iter().any(|n| n.id.is_empty()) {
+            // Include folded nodes and direct Markdown edits, even when the
+            // caller's scene was captured before another writer committed.
+            self.sync_all()?;
+            assigned = req.clone();
+            self.assign_anonymous_ids(&mut assigned, &mode_schema)?;
+            &assigned
+        } else {
+            req
+        };
+        self.validate_upsert_ids(req)?;
         let mut snapshots: Vec<MutationFileSnapshot> = Vec::new();
         let mut upserted_node_ids = Vec::new();
         let mut upserted_principle_ids = Vec::new();
@@ -111,35 +112,26 @@ impl Vault {
             primary_rel_path = rel_path.clone();
 
             let previous_markdown = read_optional(&case_file)?;
-            if !req.allow_replace_edges {
-                if let Some(raw) = previous_markdown.as_deref() {
-                    refuse_dropping_edges(raw, &req.nodes)?;
-                }
-            }
             let previous_doc = previous_markdown
                 .as_deref()
-                .and_then(|raw| parse_case_markdown(raw).ok());
-
-            let previous_recorded: std::collections::HashMap<String, Option<String>> = previous_doc
-                .as_ref()
-                .map(|d| {
-                    d.nodes
-                        .iter()
-                        .map(|n| (normalize_node_id(&n.id), n.recorded_at.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
+                .map(parse_case_markdown)
+                .transpose()?;
+            let previous_nodes: std::collections::HashMap<_, _> = previous_doc
+                .iter()
+                .flat_map(|d| &d.nodes)
+                .map(|n| (n.id.as_str(), n))
+                .collect();
 
             // An external editor can race allocation despite the project writer lock.
-            if append_only
-                && req
-                    .nodes
-                    .iter()
-                    .any(|n| previous_recorded.contains_key(&n.id))
-            {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Write conflict: {rel_path} changed during ID allocation. Retry the write."
-                )));
+            for (original, node) in original_nodes.iter().zip(&req.nodes) {
+                if (append_only || original.id.is_empty())
+                    && previous_nodes.contains_key(normalize_node_id(&node.id).as_str())
+                {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Node #{} already exists in {rel_path}. Choose a different id.",
+                        node.id
+                    )));
+                }
             }
 
             let ast_nodes: Vec<AstNode> = req
@@ -147,26 +139,35 @@ impl Vault {
                 .iter()
                 .cloned()
                 .map(|mut input| {
-                    let existing = previous_recorded
-                        .get(&normalize_node_id(&input.id))
-                        .cloned();
-                    input.recorded_at = resolve_recorded_at(input.recorded_at.take(), existing);
+                    let existing = previous_nodes
+                        .get(normalize_node_id(&input.id).as_str())
+                        .copied();
+                    if input.kind.trim().is_empty() {
+                        input.kind = existing.map_or("claim", |node| &node.kind).to_string();
+                    }
                     let resolved = mode_schema.resolve_kind(&input.kind);
                     if resolved.class == NodeClass::Unclassified {
                         unclassified_set.insert(resolved.kind.clone());
                     }
-                    input.into_ast_node(resolved.maturity_default, req.section_heading.clone())
+                    input.into_merged_ast_node(
+                        resolved.maturity_default,
+                        req.section_heading.clone(),
+                        existing,
+                        edit,
+                        req.allow_replace_edges,
+                    )
                 })
-                .collect();
+                .collect::<Result<_>>()?;
 
             upserted_node_ids = ast_nodes.iter().map(|n| n.id.clone()).collect();
 
-            let mut updated_markdown = weave_upsert_into_case_markdown(
+            let mut updated_markdown = weave_case_nodes(
                 previous_markdown.as_deref(),
                 &req.case_id,
                 req.case_meta.as_ref(),
                 req.section_heading.as_deref(),
                 &ast_nodes,
+                false,
             )?;
 
             // Handle inline promotion of candidate nodes from this case into `principles/core-principles.md`
@@ -428,6 +429,7 @@ impl Vault {
                 &res.target_node_id,
                 req.falsified_by_node_id.as_deref(),
                 &res.invalidated_at,
+                source_channel,
             )?;
         }
 
@@ -489,6 +491,8 @@ impl Vault {
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
             self.sync_what_if_branches()?;
+        } else {
+            self.persist_what_if_revalidation(&res, source_channel)?;
         }
 
         Ok(res)
@@ -697,7 +701,7 @@ impl Vault {
                 vault.sync_file(&path)?;
             }
             vault.assign_capture_ids(&mut request, &mode_schema, citation.map(str::trim))?;
-            vault.upsert_inner(&request, source_channel, true)
+            vault.upsert_inner(&request, source_channel, true, None)
         })
     }
 }

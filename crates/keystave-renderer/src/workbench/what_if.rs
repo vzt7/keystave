@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use anyhow::{bail, Result};
 use keystave_core::{
     local_today, sanitize_project_slug as sanitize_slug, BranchWhatIfRequest, BranchWhatIfResponse,
-    UpsertNodeInput,
+    EdgeRelation, NodeEdit, NodeMaturity, UpsertCaseRequest, UpsertNodeInput,
 };
 
 use super::{WorkbenchController, WorkbenchHudSnapshot};
@@ -12,14 +12,22 @@ use crate::scene_view::FrameTelemetry;
 /// Optional multi-edge and semantic tag metadata attached when writing a What-If sandbox step.
 #[derive(Debug, Default, Clone)]
 pub struct WhatIfStepExtras {
-    pub entities: Vec<String>,
-    pub sources: Vec<String>,
+    pub require_existing: bool,
+    pub maturity: Option<NodeMaturity>,
+    pub previous_target_node_id: Option<String>,
+    pub previous_relation: Option<String>,
+    pub entities: Option<Vec<String>>,
+    pub sources: Option<Vec<String>>,
     pub causes: Vec<String>,
     pub supports: Vec<String>,
     pub depends_on: Vec<String>,
     pub links: Vec<String>,
     pub falsifies: Vec<String>,
     pub supersedes: Vec<String>,
+}
+
+fn step_relation(raw: &str) -> Result<EdgeRelation> {
+    EdgeRelation::from_label(raw).ok_or_else(|| anyhow::anyhow!("Unknown what-if relation {raw}"))
 }
 
 fn push_unique_ref(list: &mut Vec<String>, raw: &str) {
@@ -351,7 +359,7 @@ impl WorkbenchController {
         relation: &str,
         event_time: Option<String>,
         extras: WhatIfStepExtras,
-    ) -> Result<WorkbenchHudSnapshot> {
+    ) -> Result<(WorkbenchHudSnapshot, String)> {
         let normalized_branch = if branch_id.starts_with("what-if/") {
             branch_id.to_string()
         } else {
@@ -367,32 +375,37 @@ impl WorkbenchController {
         let mut supersedes = normalize_ref_list(extras.supersedes);
 
         if !target_clean.is_empty() {
-            match relation.trim().to_ascii_lowercase().as_str() {
-                "supports" => push_unique_ref(&mut supports, target_clean),
-                "depends_on" => push_unique_ref(&mut depends_on, target_clean),
-                "links" => push_unique_ref(&mut links, target_clean),
-                "falsifies" => push_unique_ref(&mut falsifies, target_clean),
-                "supersedes" => push_unique_ref(&mut supersedes, target_clean),
-                _ => push_unique_ref(&mut causes, target_clean),
+            match step_relation(relation)? {
+                EdgeRelation::Supports => push_unique_ref(&mut supports, target_clean),
+                EdgeRelation::DependsOn => push_unique_ref(&mut depends_on, target_clean),
+                EdgeRelation::Links => push_unique_ref(&mut links, target_clean),
+                EdgeRelation::Falsifies => push_unique_ref(&mut falsifies, target_clean),
+                EdgeRelation::Supersedes => push_unique_ref(&mut supersedes, target_clean),
+                EdgeRelation::Causes => push_unique_ref(&mut causes, target_clean),
             }
         }
 
-        let ts = event_time
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(local_today);
+        let remove_edges = match (extras.previous_relation, extras.previous_target_node_id) {
+            (Some(relation), Some(target)) => vec![(step_relation(&relation)?, target)],
+            (None, None) => vec![],
+            _ => bail!("A previous edge requires both a relation and a target"),
+        };
+        let edit = NodeEdit {
+            require_existing: extras.require_existing,
+            clear_event_time: event_time.as_ref().is_some_and(|s| s.trim().is_empty()),
+            replace_entities: extras.entities.is_some(),
+            replace_sources: extras.sources.is_some(),
+            remove_edges,
+        };
 
         let input = UpsertNodeInput {
             // Keep new steps anonymous until Core holds the branch write lock.
             id: node_id.unwrap_or_default(),
-            kind: if kind.trim().is_empty() {
-                "note".to_string()
-            } else {
-                kind.trim().to_string()
-            },
-            maturity: None,
-            event_time: Some(ts),
-            entities: normalize_entity_list(extras.entities),
-            is_folded: Some(false),
+            kind: kind.trim().to_string(),
+            maturity: extras.maturity,
+            event_time: event_time.filter(|s| !s.trim().is_empty()),
+            entities: normalize_entity_list(extras.entities.unwrap_or_default()),
+            is_folded: None,
             recorded_at: None,
             invalidated_at: None,
             content: content.trim().to_string(),
@@ -402,11 +415,21 @@ impl WorkbenchController {
             links,
             falsifies,
             supersedes,
-            sources: normalize_source_list(extras.sources),
+            sources: normalize_source_list(extras.sources.unwrap_or_default()),
         };
 
         let vault = self.require_vault_mut()?;
-        let _ = vault.upsert_what_if_node(&normalized_branch, case_id.as_deref(), input)?;
+        let result = vault.edit_node(
+            &UpsertCaseRequest {
+                branch_id: normalized_branch.clone(),
+                case_id: case_id.unwrap_or_default(),
+                nodes: vec![input],
+                ..Default::default()
+            },
+            "what-if:step",
+            edit,
+        )?;
+        let id = result.upserted_node_ids[0].clone();
         let next_scene = vault.compute_layout(true, true)?;
         self.active_branch_id = normalized_branch;
         self.show_what_if_overlay = true;
@@ -414,7 +437,7 @@ impl WorkbenchController {
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
-        self.snapshot_state()
+        Ok((self.snapshot_state()?, id))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -440,6 +463,7 @@ impl WorkbenchController {
             event_time,
             WhatIfStepExtras::default(),
         )
+        .map(|(snapshot, _)| snapshot)
     }
 
     /// IPC 14F: Updates display `title` and/or `hypothesis` metadata on a `what-if/<slug>` branch.

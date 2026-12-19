@@ -135,6 +135,18 @@ pub enum EdgeRelation {
 }
 
 impl EdgeRelation {
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "causes" => Some(Self::Causes),
+            "supports" => Some(Self::Supports),
+            "depends_on" => Some(Self::DependsOn),
+            "links" => Some(Self::Links),
+            "falsifies" => Some(Self::Falsifies),
+            "supersedes" => Some(Self::Supersedes),
+            _ => None,
+        }
+    }
+
     pub fn as_sql_str(&self) -> &'static str {
         match self {
             EdgeRelation::Causes => "CAUSES",
@@ -332,6 +344,52 @@ pub fn extract_date_from_section_heading(section_heading: &str) -> Option<String
 }
 
 impl AstNode {
+    fn apply_edge_edit(&mut self, old: &AstNode, edit: &NodeEdit) -> Result<()> {
+        let incoming = std::mem::replace(&mut self.edge_groups, old.edge_groups.clone());
+        for (relation, target) in &edit.remove_edges {
+            let target = normalize_node_id(target);
+            if !old.has_edge(*relation, &target) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Edge on #{} changed. Reload before editing it.",
+                    old.id
+                )));
+            }
+            for group in &mut self.edge_groups {
+                if group.relation == *relation {
+                    group.target_ids.retain(|id| *id != target);
+                }
+            }
+        }
+        self.edge_groups
+            .retain(|group| !group.target_ids.is_empty());
+        for group in incoming {
+            for target in group.target_ids {
+                if self.has_edge(group.relation, &target) {
+                    continue;
+                }
+                if let Some(dest) = self
+                    .edge_groups
+                    .iter_mut()
+                    .find(|g| g.relation == group.relation)
+                {
+                    dest.target_ids.push(target);
+                } else {
+                    self.edge_groups.push(InlineEdgeGroup {
+                        relation: group.relation,
+                        target_ids: vec![target],
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn has_edge(&self, relation: EdgeRelation, id: &str) -> bool {
+        self.edge_groups
+            .iter()
+            .any(|g| g.relation == relation && g.target_ids.iter().any(|target| target == id))
+    }
+
     pub fn effective_event_time(&self) -> Option<String> {
         if let Some(ref et) = self.event_time {
             let trimmed = et.trim().trim_start_matches('@').trim();
@@ -803,6 +861,67 @@ pub fn render_what_if_markdown(frontmatter: &WhatIfFrontmatter, nodes: &[AstNode
     format!("{}\n", lines.join("\n"))
 }
 
+/// Only rewrite authored step blocks. Their parsed line numbers and counts
+/// exclude nearby prose, including indented lists that aren't edges or sources.
+pub(crate) fn weave_what_if_steps(
+    raw: &str,
+    frontmatter: &WhatIfFrontmatter,
+    nodes: &[AstNode],
+) -> Result<String> {
+    let previous = parse_what_if_markdown(raw)?;
+    if previous.frontmatter != *frontmatter {
+        return Ok(render_what_if_markdown(frontmatter, nodes));
+    }
+    let mut pending: BTreeMap<_, _> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let mut lines = raw.split_inclusive('\n').enumerate().peekable();
+    let newline = if raw.starts_with("---\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut out = String::with_capacity(raw.len());
+    for old in previous.nodes {
+        let updated = pending.remove(old.id.as_str());
+        if updated == Some(&old) {
+            continue;
+        }
+        for (idx, line) in lines.by_ref() {
+            if idx + 1 == old.line_number {
+                break;
+            }
+            out.push_str(line);
+        }
+        if let Some(node) = updated {
+            let replacement = node.to_markdown_lines();
+            if old.edge_groups == node.edge_groups && old.sources == node.sources {
+                out.push_str(&replacement[0]);
+                out.push_str(newline);
+                continue;
+            }
+            out.push_str(&replacement.join(newline));
+            out.push_str(newline);
+        }
+        // The parser allows blank lines between structured rows.
+        for _ in 0..old.edge_groups.len() + old.sources.len() {
+            while let Some((_, line)) = lines.next_if(|(_, line)| line.trim().is_empty()) {
+                out.push_str(line);
+            }
+            lines.next();
+        }
+    }
+    for (_, line) in lines {
+        out.push_str(line);
+    }
+    for node in nodes.iter().filter(|n| pending.contains_key(n.id.as_str())) {
+        if !out.ends_with('\n') {
+            out.push_str(newline);
+        }
+        out.push_str(&node.to_markdown_lines().join(newline));
+        out.push_str(newline);
+    }
+    Ok(out)
+}
+
 fn parse_node_declaration_line(
     line: &str,
     section_heading: Option<String>,
@@ -1238,7 +1357,81 @@ pub struct UpsertNodeInput {
     pub sources: Vec<String>,
 }
 
+/// Presence information for an incremental edit. The wire format of a full
+/// upsert uses empty lists as defaults, so it cannot by itself express clears.
+#[derive(Debug, Clone, Default)]
+pub struct NodeEdit {
+    pub require_existing: bool,
+    pub clear_event_time: bool,
+    pub replace_entities: bool,
+    pub replace_sources: bool,
+    /// Only explicitly removed edges are deleted, including on filtered scenes.
+    pub remove_edges: Vec<(EdgeRelation, String)>,
+}
+
 impl UpsertNodeInput {
+    pub(crate) fn into_merged_ast_node(
+        mut self,
+        default_maturity: NodeMaturity,
+        section_heading: Option<String>,
+        existing: Option<&AstNode>,
+        edit: Option<&NodeEdit>,
+        allow_replace_edges: bool,
+    ) -> Result<AstNode> {
+        self.recorded_at = crate::resolve_recorded_at(
+            self.recorded_at.take(),
+            existing.map(|node| node.recorded_at.clone()),
+        );
+        let Some(old) = existing else {
+            if edit.is_some_and(|patch| patch.require_existing || !patch.remove_edges.is_empty()) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Cannot edit missing node #{}",
+                    self.id
+                )));
+            }
+            return Ok(self.into_ast_node(default_maturity, section_heading));
+        };
+        if edit.is_some_and(|patch| patch.clear_event_time) {
+            self.event_time = None;
+        } else if self.event_time.is_none() {
+            self.event_time.clone_from(&old.event_time);
+        }
+        if self.entities.is_empty() && !edit.is_some_and(|patch| patch.replace_entities) {
+            self.entities.clone_from(&old.entities);
+        }
+        if self.sources.is_empty() && !edit.is_some_and(|patch| patch.replace_sources) {
+            self.sources.clone_from(&old.sources);
+        }
+        self.is_folded.get_or_insert(old.is_folded);
+        let inherit_maturity = self.maturity.is_none();
+        let mut node = self.into_ast_node(default_maturity, section_heading);
+        if inherit_maturity {
+            node.maturity = old.maturity;
+        }
+        // Only invalidation and revalidation may change an existing node's lifecycle.
+        node.status = old.status;
+        node.invalidated_at.clone_from(&old.invalidated_at);
+        node.revalidated_at.clone_from(&old.revalidated_at);
+
+        if let Some(patch) = edit {
+            node.apply_edge_edit(old, patch)?;
+        } else if !allow_replace_edges
+            && old.edge_groups.iter().any(|group| {
+                group
+                    .target_ids
+                    .iter()
+                    .any(|id| !node.has_edge(group.relation, id))
+            })
+        {
+            let count: usize = old.edge_groups.iter().map(|g| g.target_ids.len()).sum();
+            return Err(KeystaveError::InvalidInput(format!(
+                "#{} already exists with {count} edge(s). Repeat all of its edges, or edit its text in place.",
+                old.id
+            )));
+        }
+        Ok(node)
+    }
+
     pub fn into_ast_node(
         self,
         default_maturity: NodeMaturity,
@@ -1342,6 +1535,26 @@ pub fn weave_upsert_into_case_markdown(
     section_heading: Option<&str>,
     nodes_to_upsert: &[AstNode],
 ) -> Result<String> {
+    // The public AST helper predates field-aware patches. Keep its defaults
+    // for callers that omit sources and maturity on a rewrite.
+    weave_case_nodes(
+        existing_raw,
+        case_id,
+        meta_patch,
+        section_heading,
+        nodes_to_upsert,
+        true,
+    )
+}
+
+pub(crate) fn weave_case_nodes(
+    existing_raw: Option<&str>,
+    case_id: &str,
+    meta_patch: Option<&CaseMetaPatch>,
+    section_heading: Option<&str>,
+    nodes_to_upsert: &[AstNode],
+    inherit_defaults: bool,
+) -> Result<String> {
     let normalized_section = section_heading.map(|s| s.trim().trim_start_matches('#').trim());
 
     if let Some(raw) = existing_raw {
@@ -1384,16 +1597,21 @@ pub fn weave_upsert_into_case_markdown(
         for node in nodes_to_upsert {
             let target_id = normalize_node_id(&node.id);
             if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &target_id) {
-                let mut merged_node = node.clone();
-                if let Some(existing_node) = parse_node_block(&body_lines[start_idx..end_idx]) {
-                    if merged_node.sources.is_empty() {
-                        merged_node.sources = existing_node.sources;
+                let replacement = if inherit_defaults {
+                    let mut merged = node.clone();
+                    if let Some(old) = parse_node_block(&body_lines[start_idx..end_idx]) {
+                        if merged.sources.is_empty() {
+                            merged.sources = old.sources;
+                        }
+                        merged.maturity = merged.maturity.or(old.maturity);
+                        merged.status = old.status;
+                        merged.invalidated_at = old.invalidated_at;
+                        merged.revalidated_at = old.revalidated_at;
                     }
-                    if merged_node.maturity.is_none() {
-                        merged_node.maturity = existing_node.maturity;
-                    }
-                }
-                let replacement = merged_node.to_markdown_lines();
+                    merged.to_markdown_lines()
+                } else {
+                    node.to_markdown_lines()
+                };
                 body_lines.splice(start_idx..end_idx, replacement);
             } else {
                 remaining_new_nodes.push(node);
@@ -1677,13 +1895,20 @@ fn find_node_line_span(lines: &[String], target_id: &str) -> Option<(usize, usiz
             if let Some(node) = parse_node_declaration_line(trimmed, None, idx + 1) {
                 if node.id == target_id {
                     let mut end_idx = idx + 1;
-                    while end_idx < lines.len() {
-                        let next_line = lines[end_idx].trim_end();
-                        if next_line.starts_with("  - ") || next_line.starts_with("\t- ") {
-                            end_idx += 1;
-                        } else {
+                    // Match the parser: blank lines may separate metadata, but
+                    // an ordinary indented list item is prose outside this block.
+                    for (i, next) in lines.iter().enumerate().skip(idx + 1) {
+                        let next = next.trim_end();
+                        if next.is_empty() {
+                            continue;
+                        }
+                        if !(next.starts_with("  - ") || next.starts_with("\t- "))
+                            || (parse_inline_edge_line(next.trim_start()).is_none()
+                                && parse_inline_source_line(next.trim_start()).is_none())
+                        {
                             break;
                         }
+                        end_idx = i + 1;
                     }
                     return Some((idx, end_idx));
                 }

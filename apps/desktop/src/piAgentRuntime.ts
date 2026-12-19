@@ -183,7 +183,7 @@ export interface KeystavePiHostAdapter {
     scope: Pick<PiRelayScope, "project_id" | "project_root">,
   ) => Promise<unknown>;
   /** A What-If step inside the active what-if branch (`upsert_what_if_node`, persisted in `.keystave/what-if/<slug>.md`). */
-  upsertWhatIfNode?: (step: WhatIfStep) => Promise<void>;
+  upsertWhatIfNode?: (step: WhatIfStep) => Promise<string>;
   /** Optional Route-3 plugin seed provider bridge (`KeystavePluginHost.collectRecallSeeds`). */
   collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   /** The HUD's own navigation (open a document, focus a node, time slice, entity, branch, view). */
@@ -1827,7 +1827,7 @@ export class KeystavePiAgentRuntime {
       upsertWhatIfNode: this.adapter.upsertWhatIfNode
         ? async (step) => {
             this.assertHostProjectMatch(sessionKey, "upsert_what_if_node");
-            await this.adapter.upsertWhatIfNode!(step);
+            return this.adapter.upsertWhatIfNode!(step);
           }
         : undefined,
       collectRecallSeeds: this.adapter.collectRecallSeeds

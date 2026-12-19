@@ -63,6 +63,8 @@ export interface NodeSpatialLayout {
   content: string;
   line_number: number;
   sources?: string[];
+  entities?: string[];
+  is_folded?: boolean;
   pos_2d: Vec3;
   pos_2_5d: Vec3;
   pos_3d: Vec3;

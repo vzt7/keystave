@@ -134,6 +134,11 @@ beforeAll(() => {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
         calls.push({ command: args.command, payload: args.payload });
+        if (args.command === "upsert_structured_node") {
+          const { id } = args.payload.node as { id: string };
+          if (id === "f-hidden") return { snapshot_omitted: true, error: "Node already exists" };
+          return { snapshot_omitted: true, result: { node_id: id || "f-207" } };
+        }
         return { snapshot_omitted: true };
       },
     },
@@ -189,8 +194,8 @@ test("NodeInspectorDialog creates structured nodes with local date, edges, entit
 
   const idInput = document.getElementById("node-inspector-id") as HTMLInputElement;
   expect(idInput.readOnly).toBe(false);
-  expect(idInput.value).toMatch(/^[a-z0-9]+-\d+$/);
-  expect(idInput.value).not.toBe("fa-101");
+  expect(idInput.value).toBe("");
+  expect(idInput.required).toBe(false);
 
   const dateInput = document.getElementById("node-inspector-date") as HTMLInputElement;
   expect(dateInput.value).toBe(localDateString());
@@ -224,6 +229,7 @@ test("NodeInspectorDialog creates structured nodes with local date, edges, entit
   expect(call?.payload).toEqual({
     case_id: "case-alpha",
     branch_id: "main",
+    create_only: true,
     node: {
       id: idInput.value,
       kind: expectedDefaultKind,
@@ -242,6 +248,39 @@ test("NodeInspectorDialog creates structured nodes with local date, edges, entit
     },
   });
   expect(isModalOpen()).toBe(false);
+});
+
+test("an explicit create id cannot turn a conflict with a hidden node into an edit", async () => {
+  const snap = makeSnapshot();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openNodeInspectorModal({ mode: "create", caseId: "case-alpha" }));
+  fireEvent.change(document.getElementById("node-inspector-id")!, { target: { value: "#f-hidden" } });
+  const content = document.getElementById("node-inspector-content") as HTMLTextAreaElement;
+  fireEvent.change(content, { target: { value: "Keep my draft" } });
+  fireEvent.submit(document.getElementById("node-inspector-form")!);
+  await waitFor(() => expect(calls[0]?.payload).toMatchObject({
+    create_only: true, node: { id: "f-hidden" },
+  }));
+  expect(isModalOpen()).toBe(true);
+  expect(content.value).toBe("Keep my draft");
+});
+
+test("editing sends only changed fields and explicit edge removals, never the visible subset", async () => {
+  const snap = makeSnapshot();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openNodeInspectorModal({ mode: "edit", nodeId: "#de-201", caseId: "case-alpha" }));
+  fireEvent.click(portal.querySelector('[data-remove-edge-idx="0"]')!);
+  fireEvent.change(document.getElementById("node-inspector-content")!, { target: { value: "Revised" } });
+  fireEvent.submit(document.getElementById("node-inspector-form")!);
+  await waitFor(() => expect(calls[0]?.payload).toEqual({
+    case_id: "case-alpha",
+    branch_id: "main",
+    create_only: false,
+    remove_edges: ["causes:fa-101"],
+    node: { id: "de-201", kind: "decision", content: "Revised" },
+  }));
 });
 
 test("NodeInspectorDialog edit mode reconstructs edges and layers delete/promote confirmations cleanly", async () => {

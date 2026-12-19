@@ -14,7 +14,11 @@
 
 Mainline case nodes and principles share one project-wide ID namespace. Each `case_id` and each `principles_set` identifies one document in its tier. An explicit upsert can edit its own document's node. Duplicate IDs in a request or file, and attempts to take IDs from another document, fail before graph replacement. An external collision reports the ID and competing paths. Resolve ambiguous references in the original documents before retrying sync or rebuild. Core never renumbers existing references automatically.
 
+External MCP mainline upserts require a stable non-empty ID. For anonymous inspector and built-in assistant writes Core reserves explicit IDs in the batch and searches from `<class-prefix>-101` after syncing Markdown, including folded nodes outside the scene. Explicit additions in the inspector fail on collision. The UI takes the final ID from the write result.
+
 [Core allocation](../../crates/keystave-core/src/vault/identity.rs) runs under the project write lock. A new case starts with the first free `f-NNN`, capture uses `<prefix>-auto-NN`, and source extraction uses `<prefix>-src-NN`. Internal references follow the newly allocated IDs. Standalone offline drafts include a deterministic suffix. [Workbench tests](../../crates/keystave-renderer/tests/case_identity.rs) cover creation order and replay.
+
+Ordinary node edits preserve status and the original recording, falsification and review dates. Only lifecycle actions change invalidation and revalidation. A patch preserves omitted metadata and can explicitly clear event time, entities or sources. The [write contract](../arch/storage-and-bitemporal.md#3-sync-watcher--byte-exact-undo-protocol) covers edge replacement.
 
 ```markdown
 ---

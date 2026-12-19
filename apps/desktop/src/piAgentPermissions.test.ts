@@ -214,6 +214,82 @@ test("a declined call reaches the model as a refusal, and the turn goes on", asy
   assert.equal(result.assistantMarkdown, "好的，不丢弃。");
 });
 
+test("a read-only scan refuses built-in and plugin mutations independently of parallel asks and phase two", async () => {
+  const edit = { path: "sources/a.md", old_text: "important", new_text: "changed" };
+  const writes: [string, object][] = [
+    ["keystave_create_document", { kind: "source", id: "new", title: "New" }],
+    ["keystave_edit_document", edit],
+    ["keystave_upsert", { case_id: "w", nodes: [{ kind: "fact", content: "changed" }] }],
+    ["keystave_undo", { mutation_id: "m" }],
+    ["plugin_write", {}],
+    ["undeclared_write", {}],
+  ];
+  const hostCalls: string[] = [];
+  const asks: string[] = [];
+  const scanReplies: string[] = [];
+  let scanStarted!: () => void;
+  let resumeScan!: () => void;
+  const started = new Promise<void>((resolve) => { scanStarted = resolve; });
+  const resumed = new Promise<void>((resolve) => { resumeScan = resolve; });
+  const { runtime, live, commands } = gatedRuntime({
+    callTool: async (name) => {
+      hostCalls.push(name);
+      return { content: "important" };
+    },
+    relayLlmStream: async (_api, body) => {
+      const messages = (body as any).messages;
+      const current = messages.at(-1);
+      if (current.role === "tool") {
+        if (messages[0].content.includes("permission level: read_only")) {
+          scanReplies.push(...messages.filter((m: any) => m.role === "tool").map((m: any) => m.content));
+        }
+        return { status: 200, body: { choices: [{ message: { content: "Done" }, finish_reason: "stop" }] } };
+      }
+      const scan = current.content === "scan";
+      if (scan) {
+        scanStarted();
+        await resumed;
+      }
+      const calls = scan ? [...writes, ["keystave_read_document", { path: edit.path }]] : [["keystave_edit_document", edit]];
+      const tool_calls = calls.map(([name, args], i) => ({
+        id: `c${i}`, type: "function", function: { name, arguments: JSON.stringify(args) },
+      }));
+      return { status: 200, body: { choices: [{ message: { tool_calls }, finish_reason: "tool_calls" }] } };
+    },
+  });
+  live.active_branch_id = "main";
+  runtime.setEndpointConfig({ provider: "openai", modelId: "mock" });
+  runtime.setDynamicPluginTools(["plugin_write", "undeclared_write"].map((name, i) => ({
+    name, description: name, risk: i === 0 ? "write" : undefined,
+    execute: () => {
+      hostCalls.push(name);
+      return "mutated";
+    },
+  })));
+  const confirmToolCall = async ({ tool }: PiToolConfirmation) => {
+    asks.push(tool);
+    return true;
+  };
+  const session = { projectId: "p", branchId: "main", conversationId: "scan" };
+  const scan = runtime.runPrompt("scan", { session, intentOverride: "ask", readOnly: true, confirmToolCall });
+  await started;
+  runtime.setPermissionLevel("autonomous");
+  await runtime.runPrompt("ordinary", { intentOverride: "ask" });
+  assert.deepEqual(hostCalls, ["keystave_edit_document"]);
+  resumeScan();
+  assert.equal((await scan).assistantMarkdown, "Done");
+  assert.deepEqual(hostCalls, ["keystave_edit_document", "keystave_read_document"]);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(asks, []);
+  assert.equal(scanReplies.filter((reply) => /Refused: .*read_only/.test(reply)).length, writes.length);
+  assert.equal(runtime.getPermissionLevel(), "autonomous");
+
+  runtime.setPermissionLevel("confirm_writes");
+  await runtime.runPrompt("confirmed", { session, intentOverride: "weave", confirmToolCall });
+  assert.deepEqual(asks, ["keystave_edit_document"]);
+  assert.deepEqual(hostCalls, ["keystave_edit_document", "keystave_read_document", "keystave_edit_document"]);
+});
+
 test("plugin tools honor declared risk and schemas without shadowing keystave_list_sources or downgrading built-ins", async () => {
   assert.equal(classifyToolCall("custom_audit", {}, "read"), "read");
   assert.equal(classifyToolCall("custom_inspect", {}, "view"), "view");

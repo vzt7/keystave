@@ -228,6 +228,7 @@ interface SessionRef {
 interface RunningTurnState {
   lang: "zh" | "en";
   intentOverride: "auto" | "ask" | "weave";
+  readonly readOnly: boolean;
   confirm?: PiConfirmHandler;
   ref: SessionRef;
   initialUserText: string;
@@ -560,7 +561,7 @@ export class KeystavePiAgentRuntime {
       toolExecution: "sequential",
       transformContext: (messages, signal) => this.fitContext(sessionKey, messages, signal),
       beforeToolCall: (ctx, signal) =>
-        this.gateToolCall(ctx, signal, this.runningTurns.get(sessionKey)?.confirm),
+        this.gateToolCall(ctx, signal, this.runningTurns.get(sessionKey)?.confirm, sessionKey),
       streamFn: (model, context, options) => this.streamResponse(sessionKey, model, context, options),
     });
     created.subscribe((event, signal) => {
@@ -657,6 +658,10 @@ export class KeystavePiAgentRuntime {
     return this.permission;
   }
 
+  private turnPermission(sessionKey: string): AgentPermissionLevel {
+    return this.runningTurns.get(sessionKey)?.readOnly ? "read_only" : this.permission;
+  }
+
   /**
    * `beforeToolCall`: lets a call run, refuses it, or asks the user first, by the call's risk and
    * the permission level. An abort while waiting counts as a decline.
@@ -664,7 +669,8 @@ export class KeystavePiAgentRuntime {
   private async gateToolCall(
     ctx: { toolCall: { id: string; name: string }; args: unknown },
     signal?: AbortSignal,
-    confirm: PiConfirmHandler | undefined = this.runningTurns.get(this.activeSessionKey)?.confirm,
+    confirm?: PiConfirmHandler,
+    sessionKey = this.activeSessionKey,
   ): Promise<{ block: true; reason: string } | undefined> {
     const args = (ctx.args && typeof ctx.args === "object" ? ctx.args : {}) as Record<string, unknown>;
     const risk = classifyToolCall(
@@ -672,12 +678,13 @@ export class KeystavePiAgentRuntime {
       args,
       this.pluginToolRisks.get(ctx.toolCall.name),
     );
-    const gate = gateFor(this.permission, risk);
+    const permission = this.turnPermission(sessionKey);
+    const gate = gateFor(permission, risk);
     if (gate === "allow") return undefined;
     if (gate === "block") {
       return {
         block: true,
-        reason: `Refused: the assistant permission level is ${this.permission}, which does not allow ${risk} operations. Describe the change so the user can make it, or tell them they can allow it in Settings.`,
+        reason: `Refused: the assistant permission level is ${permission} for this turn, which does not allow ${risk} operations. Describe the proposed change without applying it.`,
       };
     }
     if (!confirm) {
@@ -1302,6 +1309,8 @@ export class KeystavePiAgentRuntime {
       | {
           lang?: "zh" | "en";
           intentOverride?: "auto" | "ask" | "weave";
+          /** Restrict this turn to reads and navigation even if the user allows writes. */
+          readOnly?: boolean;
           onStreamingDelta?: PiStreamingDeltaListener;
           /** Asks the user about a gated tool call during this turn. */
           confirmToolCall?: PiConfirmHandler;
@@ -1343,6 +1352,7 @@ export class KeystavePiAgentRuntime {
     const turnState: RunningTurnState = {
       lang: turnLang,
       intentOverride: turnIntent,
+      readOnly: opts?.readOnly === true,
       confirm: opts?.confirmToolCall,
       ref: turnRef,
       initialUserText: userText.replace(/\s+/g, " ").trim(),
@@ -1807,7 +1817,7 @@ export class KeystavePiAgentRuntime {
       if (api) {
         const withCanvas = {
           ...context,
-          systemPrompt: `${context.systemPrompt}\n\n${describeCanvasContext(this.sessionVaultContext(sessionKey))}\n${describePermission(this.permission)}`,
+          systemPrompt: `${context.systemPrompt}\n\n${describeCanvasContext(this.sessionVaultContext(sessionKey))}\n${describePermission(this.turnPermission(sessionKey))}`,
         };
         await this.streamFromProvider(sessionKey, api, model, withCanvas, options?.signal, stream);
         return;

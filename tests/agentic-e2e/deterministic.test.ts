@@ -13,6 +13,10 @@ import {
   type PiToolConfirmation,
 } from "../../apps/desktop/src/piAgentRuntime.ts";
 import {
+  buildColdStartExecutePrompt,
+  buildColdStartScanPlanPrompt,
+} from "../../apps/desktop/src/workbench/agent/agentOnboardingModel.ts";
+import {
   anthropicSseChunks,
   createSeededTempVault,
   HeadlessWorkbenchHost,
@@ -519,6 +523,68 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
     );
   } finally {
     await mockAnthropic.close();
+    await host.close();
+    cleanup();
+  }
+});
+
+test("T1.4: an import scan cannot mutate Markdown or history before confirmed extraction", async () => {
+  const { tempRoot, vaultDir, cleanup } = createSeededTempVault({ datasetId: "ds-adr-incident" });
+  const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
+  const source = "sources/2026-09-11-oncall-transcript.md";
+  const note = resolvePhysicalVaultPath(vaultDir, source);
+  const caseId = "adr-201-wal-checkpoint-storm";
+  const target = resolvePhysicalVaultPath(vaultDir, `cases/${caseId}.md`);
+  const noteBefore = fs.readFileSync(note);
+  const targetBefore = fs.readFileSync(target);
+  const historyBefore = host.snap.overview.recent_mutations;
+  const upsert = {
+    name: "keystave_upsert",
+    args: { case_id: caseId, nodes: [{ id: "f-999", kind: "fact", content: "Imported after confirmation" }] },
+  };
+  const server = await startMockSseServer((req, index) => {
+    if (index === 0) {
+      return openAiSseChunks({ toolCalls: [
+        { id: "edit", name: "keystave_edit_document",
+          args: { path: source, old_text: "9月11日晚间压测复核记录", new_text: "changed" } },
+        { id: "early", ...upsert },
+      ] });
+    }
+    if (index === 1) {
+      const refused = req.body.messages.filter((m: any) => m.role === "tool" && /read_only/.test(m.content));
+      assert.equal(refused.length, 2);
+      return openAiSseChunks({ text: "Ready to extract" });
+    }
+    if (index === 2) return openAiSseChunks({ toolCalls: [{ id: "confirmed", ...upsert }] });
+    return openAiSseChunks({ text: "Extracted" });
+  });
+  try {
+    host.setRelayCredentials(server.baseUrl, "sk-test");
+    const runtime = new KeystavePiAgentRuntime(host.createAdapter());
+    runtime.setEndpointConfig({ provider: "openai-compatible", baseUrl: server.baseUrl, modelId: "mock" });
+    runtime.setRetryDelays([]);
+    const approvals: string[] = [];
+    const confirmToolCall = async (request: PiToolConfirmation) => {
+      approvals.push(request.tool);
+      return true;
+    };
+    const prompt = buildColdStartScanPlanPrompt({
+      projectName: "Incident", totalSources: 1, selectedSources: [source], lang: "zh",
+    });
+    const plan = await runtime.runPrompt(prompt, { intentOverride: "ask", readOnly: true, confirmToolCall });
+    assert.equal(plan.assistantMarkdown, "Ready to extract");
+    assert.deepEqual(approvals, []);
+    assert.deepEqual(fs.readFileSync(note), noteBefore);
+    assert.deepEqual(fs.readFileSync(target), targetBefore);
+    assert.deepEqual((await host.ipc("snapshot_state")).overview.recent_mutations, historyBefore);
+
+    runtime.setPermissionLevel("confirm_writes");
+    await runtime.runPrompt(buildColdStartExecutePrompt("zh"), { intentOverride: "weave", confirmToolCall });
+    assert.deepEqual(approvals, ["keystave_upsert"]);
+    assert.match(fs.readFileSync(target, "utf8"), /#f-999/);
+    assert.deepEqual(fs.readFileSync(note), noteBefore);
+  } finally {
+    await server.close();
     await host.close();
     cleanup();
   }

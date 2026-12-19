@@ -56,6 +56,7 @@ For read tools the host checks the [snapshot baseline](../standards/ipc-and-mcp-
 Desktop capture, principle distillation and scenario creation pin the initiating project and branch. The [desktop adapter](../../apps/desktop/src/workbench/core/writeReceipts.ts) checks the host's result before reporting success, independently of which snapshot is installed. A capture or principle card can undo only its own mutation. A combined card covering multiple writes leaves individual undo actions in History. Scenario cards show the allocated branch and step IDs. [Regression tests](../../apps/desktop/src/workbench/agent/agentWriteReceipts.test.tsx) exercise failed writes, missing receipts and out-of-order replies.
 
 **Permission matrix (`[agent] permission` via `set_agent_permission`, default `confirm_risky`)**:
+- Phase-one import and batch scans force `read_only` for that turn, including plugin calls. The gate rejects writes even when the configured policy would allow them. Parallel conversations retain their own policy. The confirmed extraction runs as a separate turn with normal permission checks.
 - `read_only`: allows `read`/`view`, blocks `write`/`danger`.
 - `confirm_writes`: confirms `write` and `danger`.
 - `confirm_risky` *(default)*: allows `write`, confirms `danger`.

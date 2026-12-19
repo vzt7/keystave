@@ -185,7 +185,7 @@ export function abortActiveAgentTurn(): boolean {
  */
 async function runStreamingAgentTurn(
   prompt: string,
-  options: { lang: "zh" | "en"; intentOverride: "ask" | "weave" },
+  options: { lang: "zh" | "en"; intentOverride: "ask" | "weave"; readOnly?: boolean },
 ): Promise<{ piResult: PiTurn; messageId: string; sessionKey: string } | null> {
   syncAgentProjectScope();
   const projectId = wb.SNAP?.active_project_id ?? "default";
@@ -791,6 +791,7 @@ export async function runOnboardingScanPlan(
   const turn = await runStreamingAgentTurn(prompt, {
     lang: wb.currentLang,
     intentOverride: "ask",
+    readOnly: true,
   });
   if (!turn) return true;
 

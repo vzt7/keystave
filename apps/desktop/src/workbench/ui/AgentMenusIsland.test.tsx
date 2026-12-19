@@ -285,7 +285,8 @@ test("runBatchSourceExtractionViaAgent echoes verbatim pending-batch prompt and 
   const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
   let sentPrompt = "";
   piAgentRuntime.hasLlmProvider = () => true;
-  piAgentRuntime.runPrompt = async (prompt: string) => {
+  piAgentRuntime.runPrompt = async (prompt: string, options) => {
+    expect(options).toMatchObject({ readOnly: true });
     sentPrompt = prompt;
     return {
       userText: prompt,
@@ -867,9 +868,11 @@ test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm
   const origHasProvider = piAgentRuntime.hasLlmProvider.bind(piAgentRuntime);
   const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
   const prompts: string[] = [];
+  const readOnlyTurns: boolean[] = [];
   piAgentRuntime.hasLlmProvider = () => true;
-  piAgentRuntime.runPrompt = async (prompt: string) => {
+  piAgentRuntime.runPrompt = async (prompt: string, options) => {
     prompts.push(prompt);
+    readOnlyTurns.push(typeof options === "object" && options.readOnly === true);
     return {
       userText: prompt,
       assistantMarkdown: "计划已生成。",
@@ -897,6 +900,7 @@ test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm
     fireEvent.click(scanPop!.querySelector('[data-quick-confirm-action="confirm"]')!);
     await waitFor(() => expect(prompts.length).toBe(1));
     expect(prompts[0]).toContain("阶段 1");
+    expect(readOnlyTurns).toEqual([true]);
 
     // 3. Clicking confirm_onboard_execute opens popover, confirms Phase 2, and marks chip done
     const execChip = feedEl.querySelector<HTMLButtonElement>('[data-chip-kind="confirm_onboard_execute"]')!;
@@ -909,6 +913,7 @@ test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm
 
     fireEvent.click(execPop!.querySelector('[data-quick-confirm-action="confirm"]')!);
     await waitFor(() => expect(prompts.length).toBe(2));
+    expect(readOnlyTurns).toEqual([true, false]);
     const doneChip = feedEl.querySelector<HTMLButtonElement>('[data-chip-kind="confirm_onboard_execute"]')!;
     expect(doneChip.disabled).toBe(true);
     expect(doneChip.getAttribute("data-chip-done")).toBe("true");

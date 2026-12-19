@@ -969,6 +969,12 @@ test("Inline-editable /whatif proposal card updates title, relation, hypothesis,
             command: String(args.command ?? ""),
             payload: (args.payload ?? {}) as Record<string, unknown>,
           });
+          if (args.command === "create_what_if_branch") {
+            return { snapshot_omitted: true, result: {
+              project_id: "proj-1", branch_id: "what-if/created", pivot_node_id: "d-2",
+              inserted_node_ids: ["w-hyp-07"],
+            } };
+          }
           return { snapshot_omitted: true, result: null, error: null };
         }
         return wb.SNAP;
@@ -1076,6 +1082,8 @@ test("Inline-editable /whatif proposal card updates title, relation, hypothesis,
     const call = recorded.find((c) => c.command === "create_what_if_branch")!;
     expect(call).toBeDefined();
     expect(call.payload).toEqual({
+      expected_project_id: "proj-1",
+      expected_branch_id: "main",
       branch_slug: "draft-a",
       case_id: "c2",
       pivot_node_id: "#d-2",
@@ -1085,6 +1093,8 @@ test("Inline-editable /whatif proposal card updates title, relation, hypothesis,
     });
     expect("decision_content" in call.payload).toBe(false);
     expect(msg.card?.done).toBe(true);
+    expect(msg.card?.branch?.slug).toBe("what-if/created");
+    expect(msg.card?.code).toContain("#w-hyp-07");
   } finally {
     delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
     wb.SNAP = prevSnap;

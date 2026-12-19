@@ -79,13 +79,22 @@ interface FieldTypes {
   settings: SemanticConfigOverridePayload;
 }
 
-// The shell forwards these command-specific results alongside the installed snapshot.
-// Frame, theme, capture and undo telemetry stay on the native side.
+interface MainWriteReceipt {
+  project_id: string;
+  branch_id: "main";
+  file_path: string;
+  mutation_id: string;
+}
+
+// The shell forwards command results separately from the installed snapshot.
+// Capture returns the upsert receipt. Frame and timing data stay on the native side.
 interface Results {
   snapshot: null;
   frame: null;
   theme: null;
-  capture: null;
+  capture: MainWriteReceipt & { case_id: string; upserted_node_ids: string[] };
+  principle: MainWriteReceipt & { principle_id: string };
+  branch: { project_id: string; branch_id: string; pivot_node_id: string; inserted_node_ids: string[] };
   undo: null;
   schema: ModeSchemaManifest;
   revisions: WorkbenchRevisions;
@@ -134,7 +143,9 @@ export const IPC_CONTRACT = {
   rename_canvas_theme: command({ theme_id: "string", new_id: "string", name: "?themeName" }, "theme", theme),
   set_active_branch: command({ branch_id: "?string", "show_what_if_overlay|compare_with_main": "?boolean" }, "frame", ["scene"]),
 
-  submit_cmd_k_dump: command({ case_id: "?string", raw_text: "string" }, "capture", graph),
+  submit_cmd_k_dump: command({
+    expected_project_id: "?string", expected_branch_id: "?string", case_id: "?string", raw_text: "string",
+  }, "capture", graph),
   undo_last_mutation: command({ mutation_id: "?string" }, "undo", graph),
   clear_mutation_log: command({}, "snapshot", ["mutations"]),
   open_markdown_file: command({ rel_path: "string" }, "snapshot", ["files"]),
@@ -164,14 +175,16 @@ export const IPC_CONTRACT = {
   relocate_project_directory: command({ project_id: "string", new_path: "string" }, "snapshot", project),
   remove_project_from_registry: command({ project_id: "string" }, "snapshot", project),
   distill_principle: command({
+    expected_project_id: "?string", expected_branch_id: "?string",
     principle_id: "?string", title: "?string", content: "string", tags: "?strings",
     "derived_from|linked_nodes": "?strings",
-  }, "snapshot", graph),
+  }, "principle", graph),
 
   create_what_if_branch: command({
+    expected_project_id: "?string", expected_branch_id: "?string",
     branch_slug: "?string", case_id: "?string", pivot_node_id: "?string", title: "?string",
     hypothesis: "?string", decision_content: "?string", initial_relation: "?relation",
-  }, "snapshot", graph),
+  }, "branch", graph),
   promote_what_if_branch: command({ branch_id: "?string", branch_slug: "?string", case_id: "?string" }, "snapshot", graph),
   discard_what_if_branch: command({ branch_id: "?string", branch_slug: "?string" }, "snapshot", graph),
   update_what_if_branch_meta: command({

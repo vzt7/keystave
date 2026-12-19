@@ -305,14 +305,20 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     renderAgentChatFeed(true);
     return;
   }
-  if (action.dataset.cardAction === "write-principle" && card.draft) {
+  if (action.dataset.cardAction === "write-principle" && card.draft && !card.done) {
     const d = card.draft;
     if (!d.content.trim()) {
       showToast(t("agent.draftEmpty"), "PRINCIPLE");
       return;
     }
-    card.done = true;
-    await executeDistillPrincipleWrite(d.title, d.content, d.sources);
+    try {
+      await executeDistillPrincipleWrite(d.title, d.content, d.sources);
+      card.done = true;
+      bumpAgentFeed();
+      renderAgentChatFeed(true);
+    } catch (error) {
+      showToast(String(error), "ERROR");
+    }
     return;
   }
   if (action.dataset.cardAction === "set-branch-relation" && card.branch && !card.done) {
@@ -325,7 +331,11 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     return;
   }
   if (action.dataset.cardAction === "create-branch" && card.branch && !card.done) {
-    await executeWhatIfBranch(msg);
+    try {
+      await executeWhatIfBranch(msg);
+    } catch (error) {
+      showToast(String(error), "ERROR");
+    }
   }
 }
 

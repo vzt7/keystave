@@ -8,7 +8,7 @@ use crate::error::{KeystaveError, Result};
 use crate::graph::{MutationFileSnapshot, SourceFileSummary, SourceInventorySummary};
 
 use super::batch::read_optional;
-use super::{scan_source_tree, UpsertPrincipleInput, Vault};
+use super::{scan_source_tree, DistillPrincipleResponse, UpsertPrincipleInput, Vault};
 
 impl Vault {
     /// Persist a note and its exact before-image in one batch. Both editors and
@@ -84,7 +84,10 @@ impl Vault {
 
     /// Desktop distillation is create-only. Keep its existing Markdown convention for
     /// derived_from (the values can be unprefixed case IDs as well as node references).
-    pub fn distill_principle(&mut self, mut input: UpsertPrincipleInput) -> Result<()> {
+    pub fn distill_principle(
+        &mut self,
+        mut input: UpsertPrincipleInput,
+    ) -> Result<DistillPrincipleResponse> {
         self.with_write_batch(|vault| {
             let rel = "principles/core-principles.md";
             let path = vault.mutation_path(rel)?;
@@ -129,8 +132,9 @@ impl Vault {
                 rel_path: rel.to_string(),
                 previous_markdown: previous,
             };
+            let mutation_id = format!("mut-prin-{}", Uuid::new_v4().simple());
             vault.db.record_mutation_with_snapshots(
-                &format!("mut-prin-{}", Uuid::new_v4().simple()),
+                &mutation_id,
                 "principles",
                 rel,
                 "agent-assistant",
@@ -140,7 +144,11 @@ impl Vault {
                 blake3::hash(updated.as_bytes()).to_hex().as_ref(),
                 "",
             )?;
-            Ok(())
+            Ok(DistillPrincipleResponse {
+                file_path: rel.to_string(),
+                principle_id: input.id,
+                mutation_id,
+            })
         })
     }
 

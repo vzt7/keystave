@@ -51,7 +51,31 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
         }
         "frame" => check::<FrameTelemetry>(command, reply),
         "theme" => check::<ThemeSwitchTelemetry>(command, reply),
-        "capture" => check::<CmdKDumpResult>(command, reply),
+        "capture" | "principle" | "branch" => {
+            let receipt = if kind == "capture" {
+                &reply["upsert"]
+            } else {
+                result
+            };
+            assert_eq!(
+                receipt["project_id"],
+                reply["snapshot"]["active_project_id"]
+            );
+            if kind == "branch" {
+                check::<keystave_core::BranchWhatIfResponse>(command, receipt);
+                assert_eq!(receipt["branch_id"], reply["snapshot"]["active_branch_id"]);
+            } else {
+                assert_eq!(receipt["branch_id"], "main");
+                assert!(receipt["mutation_id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty()));
+                if kind == "capture" {
+                    check::<CmdKDumpResult>(command, reply);
+                } else {
+                    check::<keystave_core::DistillPrincipleResponse>(command, receipt);
+                }
+            }
+        }
         "undo" => check::<UndoRefreshResult>(command, reply),
         "schema" => check::<ModeSchema>(command, reply),
         "revisions" => check::<WorkbenchRevisions>(command, reply),
@@ -93,6 +117,45 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
         "seeds" => check::<Vec<ExternalRecallSeed>>(command, &result["seeds"]),
         _ => panic!("missing IPC reply check for {kind}"),
     }
+}
+
+#[test]
+fn assistant_writes_check_the_origin_before_committing() {
+    let tmp = TempDir::new().unwrap();
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |command: &str, payload| bridge.dispatch_ipc_command(command, payload);
+    let before = send("snapshot_state", json!({})).unwrap();
+    for (command, mut args) in [
+        (
+            "submit_cmd_k_dump",
+            json!({"case_id": "new", "raw_text": "private"}),
+        ),
+        ("distill_principle", json!({"content": "private"})),
+        ("create_what_if_branch", json!({"branch_slug": "private"})),
+    ] {
+        args["expected_project_id"] = before["active_project_id"].clone();
+        assert!(send(command, args.clone()).is_err());
+        args["expected_branch_id"] = json!("what-if/stale");
+        assert!(send(command, args.clone()).is_err());
+        args["expected_project_id"] = json!("wrong");
+        args["expected_branch_id"] = json!("main");
+        assert!(send(command, args).is_err());
+    }
+    assert_eq!(
+        send("snapshot_state", json!({})).unwrap()["revisions"],
+        before["revisions"]
+    );
+    let branch = send(
+        "create_what_if_branch",
+        json!({
+            "branch_slug":"probe",
+            "expected_project_id":before["active_project_id"],
+            "expected_branch_id":"main",
+        }),
+    )
+    .unwrap();
+    assert_eq!(branch["result"]["branch_id"], "what-if/probe");
+    assert!(send("distill_principle", json!({"content":"private"})).is_err());
 }
 
 #[test]

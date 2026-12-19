@@ -103,10 +103,11 @@ pub use semantic::{
     MIN_SEMANTIC_MIN_SCORE, SEMANTIC_RECALL_PLUGIN_ID, VECTORS_DB_FILE,
 };
 pub use vault::{
-    scan_source_tree, validate_api_key_env_name, AgentSection, McpSection, ModeChangePreview,
-    RebuildStats, RouterSection, SecretMigrationOutcome, SecretStorageBackend, SecretStorageStatus,
-    SourceTreeScan, UndoResponse, UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput,
-    Vault, VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
-    ENCRYPTED_SECRETS_FILE, FALLBACK_SECRETS_FILE,
+    scan_source_tree, validate_api_key_env_name, AgentSection, DistillPrincipleResponse,
+    McpSection, ModeChangePreview, RebuildStats, RouterSection, SecretMigrationOutcome,
+    SecretStorageBackend, SecretStorageStatus, SourceTreeScan, UndoResponse, UpsertCaseRequest,
+    UpsertCaseResponse, UpsertPrincipleInput, Vault, VaultConfigFile, VaultSection,
+    AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION, ENCRYPTED_SECRETS_FILE,
+    FALLBACK_SECRETS_FILE,
 };
 pub use watcher::{is_vault_document, is_vault_document_in_root, VaultWatcher};

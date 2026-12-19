@@ -105,8 +105,9 @@ export interface PiRuntimeVaultContext {
 }
 
 export interface PiUpsertExecutionResult {
-  /** The node the write added, `null` when no new id shows in the scene (e.g. a rewrite). */
+  /** The host's primary node and, for a multi-node capture, the whole ordered write set. */
   node_id: string | null;
+  node_ids?: string[];
   kind: string | null;
   file_path: string;
   markdown_line: string;
@@ -115,6 +116,7 @@ export interface PiUpsertExecutionResult {
 
 export interface PiWhatIfExecutionResult {
   branch_id: string;
+  inserted_node_ids?: string[];
   pivot_node_id: string;
   title: string;
   hypothesis: string;
@@ -122,8 +124,9 @@ export interface PiWhatIfExecutionResult {
 }
 
 export interface PiDistillExecutionResult {
-  /** The id the host gave the principle, `null` when its mutation names none. */
-  principle_id: string | null;
+  principle_id: string;
+  mutation_id: string;
+  file_path: string;
   title: string;
   content: string;
   derived_from: string[];
@@ -1382,7 +1385,7 @@ export class KeystavePiAgentRuntime {
               1,
               Math.round(performance.now() - (started?.startMs ?? runStartMs)),
             );
-            const detailsObj = event.result?.details ?? {};
+            const detailsObj = event.isError ? {} : event.result?.details ?? {};
             const detailStr =
               typeof detailsObj.traceDetail === "string"
                 ? detailsObj.traceDetail
@@ -1557,17 +1560,20 @@ export class KeystavePiAgentRuntime {
         this.assertHostBranchMatch(sessionKey, "keystave_upsert");
         const res = await this.adapter.executeUpsert(params.raw_text, params.case_id);
         const nodeId = res.node_id ? cleanId(res.node_id) : undefined;
+        const nodeIds = res.node_ids?.map(cleanId) ?? (nodeId ? [nodeId] : []);
+        const ids = nodeIds.map((id) => `#${id}`).join(", ");
         const details = {
           kind: "write_diff",
-          traceDetail: nodeId ? `${res.file_path} (#${nodeId})` : res.file_path,
-          traceResult: `1 node woven, SQLite WAL synced`,
+          traceDetail: ids ? `${res.file_path} (${ids})` : res.file_path,
+          traceResult: `${nodeIds.length} node(s) written`,
           nodeId,
+          nodeIds,
           nodeKind: res.kind ?? undefined,
           filePath: res.file_path,
           diffCode: res.markdown_line,
           mutationId: res.mutation_id,
         };
-        const woven = nodeId ? `Woven node #${nodeId}${res.kind ? ` (${res.kind})` : ""}` : "Woven";
+        const woven = ids ? `Woven ${ids}` : "Woven";
         return {
           content: [
             {
@@ -1640,10 +1646,12 @@ export class KeystavePiAgentRuntime {
         _toolCallId: string,
         params: Static<typeof WhatIfParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
-        const cleanSlug = params.branch_slug.replace(/^what-if\//, "");
+        let cleanSlug = params.branch_slug.replace(/^what-if\//, "");
+        let created: PiWhatIfExecutionResult | undefined;
         if (params.auto_execute && this.adapter.executeWhatIfBranch) {
           this.assertHostProjectMatch(sessionKey, "keystave_branch_what_if");
-          await this.adapter.executeWhatIfBranch({
+          this.assertHostBranchMatch(sessionKey, "keystave_branch_what_if");
+          created = await this.adapter.executeWhatIfBranch({
             branch_slug: cleanSlug,
             pivot_node_id: params.pivot_node_id,
             title: params.title,
@@ -1651,13 +1659,17 @@ export class KeystavePiAgentRuntime {
             decision_content: params.decision_content,
             ...(params.initial_relation ? { initial_relation: params.initial_relation } : {}),
           });
+          cleanSlug = created.branch_id.replace(/^what-if\//, "");
         }
+        const pivot = cleanId(created?.pivot_node_id ?? params.pivot_node_id);
         const details = {
           kind: "what_if_proposal",
-          traceDetail: `pivot=#${cleanId(params.pivot_node_id)} → what-if/${cleanSlug}`,
-          traceResult: `sandbox isolated`,
+          traceDetail: `pivot=#${pivot} → what-if/${cleanSlug}`,
+          traceResult: created ? "sandbox created" : "draft ready",
+          createdBranchId: created?.branch_id,
+          insertedNodeIds: created?.inserted_node_ids,
           branchSlug: cleanSlug,
-          pivotNodeId: `#${cleanId(params.pivot_node_id)}`,
+          pivotNodeId: pivot ? `#${pivot}` : "",
           whatIfTitle: params.title,
           whatIfHypothesis: params.hypothesis,
           whatIfDecision: params.decision_content,
@@ -1667,7 +1679,7 @@ export class KeystavePiAgentRuntime {
           content: [
             {
               type: "text",
-              text: `Prepared what-if scenario sandbox branch what-if/${cleanSlug} pivoted at #${cleanId(params.pivot_node_id)}.`,
+              text: `${created ? "Created" : "Prepared"} what-if scenario sandbox branch what-if/${cleanSlug}${pivot ? ` pivoted at #${pivot}` : ""}.`,
             },
           ],
           details,
@@ -1686,30 +1698,37 @@ export class KeystavePiAgentRuntime {
         params: Static<typeof DistillParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
         const cleanSources = params.derived_from.map((id) => cleanId(id));
-        let committed = false;
-        let committedId: string | null = null;
         if (params.commit_immediately && this.adapter.executeDistillPrinciple) {
           this.assertHostProjectMatch(sessionKey, "keystave_distill_principle");
+          this.assertHostBranchMatch(sessionKey, "keystave_distill_principle");
           const res = await this.adapter.executeDistillPrinciple({
             title: params.title,
             content: params.content,
             derived_from: cleanSources.map((id) => `#${id}`),
           });
-          committed = true;
-          committedId = res.principle_id;
+          const id = cleanId(res.principle_id);
+          return {
+            content: [{ type: "text", text: `Committed #${id} to ${res.file_path}.` }],
+            details: {
+              kind: "write_diff",
+              traceDetail: res.file_path,
+              traceResult: `committed #${id}`,
+              nodeId: id,
+              nodeKind: "principle",
+              filePath: res.file_path,
+              mutationId: res.mutation_id,
+              diffCode: `+ [principle] #${id} ${res.title} ${res.content}`,
+            },
+          };
         }
         const details = {
           kind: "principle_draft",
           traceDetail: `sources=${cleanSources.map((s) => `#${s}`).join(",")} → principles/core-principles.md`,
-          traceResult: committed
-            ? committedId
-              ? `committed #${cleanId(committedId)}`
-              : "committed"
-            : `draft ready`,
+          traceResult: "draft ready",
           principleTitle: params.title,
           principleContent: params.content,
           sourceNodes: cleanSources,
-          committed,
+          committed: false,
         };
         return {
           content: [
@@ -2441,6 +2460,9 @@ export class KeystavePiAgentRuntime {
 
     // Check if a write (`keystave_upsert`) just executed
     const writeMsg = toolResultMsgs.find((m) => m.toolName === "keystave_upsert");
+    if (writeMsg?.isError || (writeMsg && writeMsg.details?.kind !== "write_diff")) {
+      return isZh ? "无法确认这次写入，请检查项目的变更记录。" : "Could not confirm the write. Check the project history.";
+    }
     if (writeMsg?.details) {
       const d = writeMsg.details;
       const label = String(d.nodeKind ?? d.nodeType ?? "node").toUpperCase();

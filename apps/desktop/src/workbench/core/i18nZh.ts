@@ -165,6 +165,7 @@ export const I18N_ZH: Record<string, string> = {
   "agent.draftContent": "原则正文与适用条件",
   "agent.draftSources": "关联节点",
   "agent.draftWrite": "保存到原则库",
+  "agent.writeUnconfirmed": "无法确认这次写入，请检查原项目的变更记录。",
   "agent.draftEmpty": "原则正文不能为空",
   "agent.unknownCommand": "没有这个命令，可用：",
   "agent.activityFilterAll": "全部",

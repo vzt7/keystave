@@ -587,6 +587,7 @@ function renderAgentResultCard(msg: AgentChatMessage): string {
   }
 
   if (card.kind === "principle_draft" && card.draft) {
+    if (card.done) return "";
     const d = card.draft;
     const sources = d.candidates
       .map((c) => {

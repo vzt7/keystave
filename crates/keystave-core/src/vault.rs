@@ -34,8 +34,8 @@ pub use secrets::{
     ENCRYPTED_SECRETS_FILE, FALLBACK_SECRETS_FILE,
 };
 pub use types::{
-    ModeChangePreview, RebuildStats, SourceTreeScan, UndoResponse, UpsertCaseRequest,
-    UpsertCaseResponse, UpsertPrincipleInput,
+    DistillPrincipleResponse, ModeChangePreview, RebuildStats, SourceTreeScan, UndoResponse,
+    UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput,
 };
 
 pub struct Vault {

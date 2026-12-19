@@ -1,24 +1,19 @@
 // What the assistant writes and reports from the HUD: payloads and the ids the host actually
 // wrote, never a sample id or a placeholder that names no node ([PIT-37]).
 import type { LangCode } from "../core/types.ts";
+import type { WorkbenchIpcResultMap } from "../core/ipcContracts.ts";
 
-/** Node ids (without `#`) in `after` that were not in `beforeIds`, once each, in scene order. */
-export function addedNodeIds(
-  beforeIds: ReadonlySet<string>,
-  after: readonly { node_id: string }[],
-): string[] {
-  const added: string[] = [];
-  for (const n of after) {
-    const id = n.node_id.replace(/^#/, "");
-    if (!beforeIds.has(id) && !added.includes(id)) added.push(id);
-  }
-  return added;
-}
-
-/** The principle a `distill_principle` mutation names (`Distilled principle #<id> (<title>)`), else `null`. */
-export function distilledPrincipleId(summary: string | undefined): string | null {
-  const match = summary?.match(/^Distilled principle #(\S+)/);
-  return match ? `#${match[1]}` : null;
+/** Captures may append several nodes at once. Preserve the host's order for the card. */
+export function captureExecution(receipt: WorkbenchIpcResultMap["submit_cmd_k_dump"], rawText: string) {
+  const ids = receipt.upserted_node_ids.map((id) => id.replace(/^#/, ""));
+  return {
+    node_id: ids.at(-1) ?? null,
+    node_ids: ids,
+    kind: null,
+    file_path: receipt.file_path,
+    markdown_line: `+ ${rawText.trim()}`,
+    mutation_id: receipt.mutation_id,
+  };
 }
 
 export interface AgentNoteSourceInput {

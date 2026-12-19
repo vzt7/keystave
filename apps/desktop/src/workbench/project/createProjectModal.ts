@@ -13,6 +13,18 @@ import { configureCustomSelect } from "../toolbar/customSelect.ts";
 
 export const PROJECT_SELECT_SEARCH_THRESHOLD = 8;
 
+/** The host can attach the previous project snapshot to a switch error. */
+export async function switchToRegisteredProject(projectId: string): Promise<boolean> {
+  try {
+    const { error, snapshot } = await callIpcResult("switch_project", { project_id: projectId });
+    if (error) showToast(error, "ERROR");
+    return !error && snapshot?.active_project_id === projectId;
+  } catch (error) {
+    showToast(String(error), "ERROR");
+    return false;
+  }
+}
+
 export function resetCreateProjectModalState(): void {
   wb.pendingProjectDirectoryInspection = null;
   wb.createProjFieldsManuallyEdited = false;

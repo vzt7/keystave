@@ -6,22 +6,22 @@ import {
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
-import { findSnapNode, showToast } from "../core/dom.ts";
+import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
 import {
   callDynamicIpcResult,
-  callIpc,
   callIpcResult,
   getTauriChannelCtor,
   getTauriInvoke,
 } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { computeAgentContextItems, ensureCanvasStageForAgentAction } from "./agentContext.ts";
 import { createTauriRelayLlmStream } from "./agentRelay.ts";
-import { addedNodeIds, distilledPrincipleId } from "./agentWriteModel.ts";
+import { captureExecution } from "./agentWriteModel.ts";
 
 const tauriInvoke = getTauriInvoke();
 const tauriChannelCtor = getTauriChannelCtor();
@@ -169,30 +169,15 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     };
   },
   executeUpsert: async (rawText: string, caseId?: string) => {
-    const knownIds = new Set((wb.SNAP?.scene.nodes ?? []).map((n) => n.node_id.replace(/^#/, "")));
-    const snap = await callIpc("submit_cmd_k_dump", {
+    const receipt = await callWriteWithReceipt("submit_cmd_k_dump", {
       raw_text: rawText.trim(),
       ...(caseId?.trim() ? { case_id: caseId.trim() } : {}),
     });
-    const latestMut = snap.overview.recent_mutations[0];
-    // The host's summary names no node, so the new node is the one the scene did not have before.
-    const newNodeId = addedNodeIds(knownIds, snap.scene.nodes).at(-1) ?? null;
-    wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
-    const newNode = newNodeId ? findSnapNode(newNodeId) : undefined;
-    return {
-      node_id: newNodeId,
-      kind: newNode?.kind ?? null,
-      file_path: snap.active_file_path,
-      markdown_line: `+ ${rawText.trim()}`,
-      mutation_id: latestMut?.mutation_id,
-    };
+    return captureExecution(receipt, rawText);
   },
   executeWhatIfBranch: async (params) => {
     const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
-    const fallbackBranchId = `what-if/${cleanSlug}`;
-    ensureCanvasStageForAgentAction();
-    wb.showAllWhatIfBranches = false;
-    const nextSnap = await callIpc("create_what_if_branch", {
+    const receipt = await callWriteWithReceipt("create_what_if_branch", {
       branch_slug: cleanSlug,
       pivot_node_id: params.pivot_node_id,
       title: params.title || cleanSlug,
@@ -200,42 +185,29 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       ...(params.decision_content.trim() ? { decision_content: params.decision_content } : {}),
       ...(params.initial_relation ? { initial_relation: params.initial_relation } : {}),
     });
-    const branchId =
-      nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
-        ? nextSnap.active_branch_id
-        : fallbackBranchId;
-    setActiveBottomDockTab("what-if");
-    applyBottomDockOpenState("click_inside");
-    renderWhatIfBottomDock(true);
-    revealOnCanvas({
-      kind: "whatIf",
-      focus: {
-        kind: "branch",
-        branchId,
-        pivotNodeId: params.pivot_node_id,
-      },
-    });
-    return {
-      branch_id: branchId,
-      pivot_node_id: params.pivot_node_id,
-      title: params.title,
-      hypothesis: params.hypothesis,
-      decision_content: params.decision_content,
-    };
+    if (wb.SNAP?.active_branch_id === receipt.branch_id) {
+      ensureCanvasStageForAgentAction();
+      wb.showAllWhatIfBranches = false;
+      setActiveBottomDockTab("what-if");
+      applyBottomDockOpenState("click_inside");
+      renderWhatIfBottomDock(true);
+      revealOnCanvas({
+        kind: "whatIf",
+        focus: {
+          kind: "branch",
+          branchId: receipt.branch_id,
+          pivotNodeId: receipt.pivot_node_id,
+        },
+      });
+    }
+    return { ...params, ...receipt };
   },
   executeDistillPrinciple: async (params) => {
-    const snap = await callIpc("distill_principle", {
+    const receipt = await callWriteWithReceipt("distill_principle", {
       title: params.title,
       content: params.content,
       linked_nodes: params.derived_from,
     });
-    const latestMut = snap.overview.recent_mutations[0];
-    wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
-    return {
-      principle_id: distilledPrincipleId(latestMut?.summary),
-      title: params.title,
-      content: params.content,
-      derived_from: params.derived_from,
-    };
+    return { ...params, ...receipt };
   },
 });

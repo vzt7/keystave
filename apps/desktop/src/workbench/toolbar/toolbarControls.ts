@@ -20,7 +20,7 @@ import {
 } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
-import { openRelocateProjectModal } from "../project/createProjectModal.ts";
+import { openRelocateProjectModal, switchToRegisteredProject } from "../project/createProjectModal.ts";
 import { setOptimisticActiveFilePath } from "../sidebar/sidebarStore.ts";
 import { syncWorkspaceUi } from "../workspaceSync.ts";
 import { refreshAllCustomSelects } from "./customSelect.ts";
@@ -182,8 +182,12 @@ export function wireToolbarControls(): void {
         saveCanvasViewportStateToStorage(prevProjId);
       }
       stopTimelinePlayback();
+      if (!(await switchToRegisteredProject(pid))) {
+        projSelect.value = wb.SNAP?.active_project_id || "";
+        refreshAllCustomSelects();
+        return;
+      }
       wb.showAllWhatIfBranches = false;
-      await callIpc("switch_project", { project_id: pid });
       restoreCanvasViewportForProject(pid);
       restoreCanvasViewForProject(pid);
       const proj = wb.SNAP?.projects.find((p) => p.project_id === pid);

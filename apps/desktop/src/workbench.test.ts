@@ -9203,7 +9203,7 @@ test("HUD dates follow the local calendar, not UTC (PIT-35)", async (t) => {
 });
 
 test("writes with no target stay empty instead of using a sample id or the first node (PIT-37)", async () => {
-  const { addedNodeIds, buildAgentNoteSource, distilledPrincipleId } = await import("./workbench/agent/agentWriteModel.ts");
+  const { buildAgentNoteSource, captureExecution } = await import("./workbench/agent/agentWriteModel.ts");
   const { activeProjectDisplayLabel, vaultPathLabel } = await import("./workbench/editor/createDocModel.ts");
   const { resolveWhatIfFormPivot } = await import("./diffAndWhatIf.ts");
 
@@ -9219,12 +9219,15 @@ test("writes with no target stay empty instead of using a sample id or the first
   );
 
   // The assistant reports the ids the host wrote, or none, never `d-new` / `#prin-new`.
-  assert.deepEqual(addedNodeIds(new Set(["a-1"]), [{ node_id: "#a-1" }, { node_id: "#b-2" }, { node_id: "b-2" }]), ["b-2"]);
-  assert.deepEqual(addedNodeIds(new Set(["a-1"]), [{ node_id: "a-1" }]), []);
-  assert.equal(distilledPrincipleId("Distilled principle #prin-007 (Wait it out)"), "#prin-007");
-  assert.equal(distilledPrincipleId("Distilled principle #rule-pricing (Hold)"), "#rule-pricing");
-  assert.equal(distilledPrincipleId("Upserted 1 node(s) into q4-plan"), null);
-  assert.equal(distilledPrincipleId(undefined), null);
+  const receipt = {
+    project_id: "project", branch_id: "main" as const, case_id: "q4-plan", file_path: "cases/q4-plan.md",
+    upserted_node_ids: ["a-1", "#b-2"], mutation_id: "mut-capture",
+  };
+  const capture = captureExecution(receipt, "Hold");
+  assert.deepEqual(capture.node_ids, ["a-1", "b-2"]);
+  assert.equal(capture.node_id, "b-2");
+  assert.equal(capture.mutation_id, "mut-capture");
+  assert.equal(captureExecution({ ...receipt, upserted_node_ids: [] }, "Hold").node_id, null);
 
   // Paths show the human-facing project name (never raw `<slug>-<6hex>` when name exists) and no invented project when empty.
   assert.equal(

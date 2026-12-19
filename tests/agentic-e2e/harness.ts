@@ -23,6 +23,7 @@ import {
   type PiRuntimeVaultContext,
   type PiSessionStore,
 } from "../../apps/desktop/src/piAgentRuntime.ts";
+import { captureExecution } from "../../apps/desktop/src/workbench/agent/agentWriteModel.ts";
 import { createSseParser } from "../../apps/desktop/src/piLlmStream.ts";
 import type { NavigateAction } from "../../apps/desktop/src/piUserActions.ts";
 
@@ -520,60 +521,26 @@ export class HeadlessWorkbenchHost {
         };
       },
       executeUpsert: async (rawText, caseId) => {
-        const beforeIds = new Set(
-          (this.snap?.scene?.nodes ?? []).map((n: any) => String(n.node_id).replace(/^#/, "")),
-        );
-        const snap = await this.ipc("submit_cmd_k_dump", {
+        const { upsert } = await this.ipc("submit_cmd_k_dump", {
           raw_text: rawText.trim(),
           ...(caseId?.trim() ? { case_id: caseId.trim() } : {}),
         });
-        const added = (snap.scene?.nodes ?? [])
-          .map((n: any) => ({
-            id: String(n.node_id).replace(/^#/, ""),
-            kind: String(n.kind ?? "fact"),
-          }))
-          .filter((n: { id: string }) => !beforeIds.has(n.id));
-        const newest = added.at(-1);
-        const latestMut = snap.overview?.recent_mutations?.[0];
-        return {
-          node_id: newest?.id ?? null,
-          kind: newest?.kind ?? null,
-          file_path: snap.active_file_path,
-          markdown_line: `+ ${rawText.trim()}`,
-          mutation_id: latestMut?.mutation_id,
-        };
+        return captureExecution(upsert, rawText);
       },
       executeWhatIfBranch: async (params) => {
         const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
-        await this.ipc("create_what_if_branch", {
-          branch_slug: cleanSlug,
-          pivot_node_id: params.pivot_node_id,
-          title: params.title || cleanSlug,
-          hypothesis: params.hypothesis,
-          decision_content: params.decision_content,
+        const { result } = await this.ipc("create_what_if_branch", {
+          ...params, branch_slug: cleanSlug, title: params.title || cleanSlug,
         });
-        return {
-          branch_id: `what-if/${cleanSlug}`,
-          pivot_node_id: params.pivot_node_id,
-          title: params.title,
-          hypothesis: params.hypothesis,
-          decision_content: params.decision_content,
-        };
+        return { ...params, ...result };
       },
       executeDistillPrinciple: async (params) => {
-        const snap = await this.ipc("distill_principle", {
+        const { result } = await this.ipc("distill_principle", {
           title: params.title,
           content: params.content,
           linked_nodes: params.derived_from,
         });
-        const latestMut = snap.overview?.recent_mutations?.[0];
-        const m = String(latestMut?.summary ?? "").match(/#(p-[A-Za-z0-9_-]+)/);
-        return {
-          principle_id: m?.[1] ?? null,
-          title: params.title,
-          content: params.content,
-          derived_from: params.derived_from,
-        };
+        return { ...params, ...result };
       },
     };
   }

@@ -184,6 +184,7 @@ export const I18N_EN: Record<string, string> = {
   "agent.draftContent": "Statement & applicable conditions",
   "agent.draftSources": "Related nodes",
   "agent.draftWrite": "Save principle",
+  "agent.writeUnconfirmed": "Could not verify this write. Check the original project’s history.",
   "agent.draftEmpty": "Statement cannot be empty",
   "agent.unknownCommand": "Unknown command. Available:",
   "agent.activityFilterAll": "All",

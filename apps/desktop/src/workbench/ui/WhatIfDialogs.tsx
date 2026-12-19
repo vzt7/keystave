@@ -34,6 +34,7 @@ import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import {
@@ -204,14 +205,11 @@ export function CreateWhatIfDialog() {
           : "What-If hypothesis");
     const resolvedTitle = title.trim() || resolvedHypothesis.slice(0, 48);
     const trimmedDecision = decision.trim();
-    const fallbackBranchId = `what-if/${cleanSlug}`;
     const submitPivotOpt = pivotOptions.find((opt) => opt.value === trimmedPivot);
 
     setSubmitting(true);
     try {
-      dialogStore.getState().closeCreateWhatIf();
-      wb.showAllWhatIfBranches = false;
-      const nextSnap = await callIpc("create_what_if_branch", {
+      const receipt = await callWriteWithReceipt("create_what_if_branch", {
         branch_slug: cleanSlug,
         ...(submitPivotOpt?.caseId ? { case_id: submitPivotOpt.caseId } : {}),
         ...(trimmedPivot ? { pivot_node_id: trimmedPivot } : {}),
@@ -220,10 +218,10 @@ export function CreateWhatIfDialog() {
         ...(trimmedDecision ? { decision_content: trimmedDecision } : {}),
         initial_relation: initialRelation,
       });
-      const createdBranchId =
-        nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
-          ? nextSnap.active_branch_id
-          : fallbackBranchId;
+      const createdBranchId = receipt.branch_id;
+      dialogStore.getState().closeCreateWhatIf();
+      if (wb.SNAP?.active_branch_id !== createdBranchId) return;
+      wb.showAllWhatIfBranches = false;
       setActiveBottomDockTab("what-if");
       applyBottomDockOpenState("click_inside");
       renderWhatIfBottomDock(true);
@@ -236,6 +234,8 @@ export function CreateWhatIfDialog() {
         },
       });
       showToast(`${t("whatif.createdToast")}: ${resolvedTitle}`, "WHAT-IF");
+    } catch (error) {
+      showToast(String(error), "ERROR");
     } finally {
       setSubmitting(false);
     }

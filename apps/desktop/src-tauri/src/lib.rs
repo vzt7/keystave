@@ -852,9 +852,15 @@ impl TauriHostBridge {
             "submit_cmd_k_dump" => {
                 let p: ipc_payloads::SubmitCmdKDumpPayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                check_write_context(wb, p.expected_project_id, p.expected_branch_id)?;
                 let raw_text = p.raw_text.as_str();
                 let res = wb.submit_cmd_k_dump(p.case_id, raw_text)?;
-                Ok(serde_json::to_value(res)?)
+                // Preserve native capture telemetry alongside the write's own IDs.
+                let mut reply = serde_json::to_value(res)?;
+                reply["upsert"]["project_id"] = json!(wb.active_project_id);
+                reply["upsert"]["branch_id"] = json!("main");
+                reply["snapshot"] = wb.snapshot_state_delta(known_revisions)?;
+                Ok(reply)
             }
             "undo_last_mutation" => {
                 let p: ipc_payloads::UndoLastMutationPayload =
@@ -1049,17 +1055,28 @@ impl TauriHostBridge {
             "distill_principle" => {
                 let p: ipc_payloads::DistillPrinciplePayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                check_write_context(wb, p.expected_project_id, p.expected_branch_id)?;
                 let title = p.title.as_deref().unwrap_or("经验原则沉淀");
                 let content = p.content.as_str();
                 let tags = p.tags.unwrap_or_default();
                 let derived_from = p.derived_from.unwrap_or_default();
-                let snap =
-                    wb.distill_principle(p.principle_id, title, content, tags, derived_from)?;
-                Ok(serde_json::to_value(snap)?)
+                let project = wb.active_project_id.clone();
+                let (snapshot, receipt) = wb.distill_principle_with_result(
+                    p.principle_id,
+                    title,
+                    content,
+                    tags,
+                    derived_from,
+                )?;
+                let mut result = serde_json::to_value(receipt)?;
+                result["project_id"] = json!(project);
+                result["branch_id"] = json!("main");
+                Ok(json!({ "snapshot": snapshot, "result": result }))
             }
             "create_what_if_branch" => {
                 let p: ipc_payloads::CreateWhatIfBranchPayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                check_write_context(wb, p.expected_project_id, p.expected_branch_id)?;
                 let branch_slug = p.branch_slug.as_deref().unwrap_or("");
                 let title = p
                     .title
@@ -1078,7 +1095,8 @@ impl TauriHostBridge {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
-                let snap = wb.create_what_if_branch(
+                let project = wb.active_project_id.clone();
+                let (snapshot, receipt) = wb.create_what_if_branch_with_result(
                     branch_slug,
                     p.case_id,
                     p.pivot_node_id,
@@ -1087,7 +1105,9 @@ impl TauriHostBridge {
                     decision_content,
                     p.initial_relation.as_deref(),
                 )?;
-                Ok(serde_json::to_value(snap)?)
+                let mut result = serde_json::to_value(receipt)?;
+                result["project_id"] = json!(project);
+                Ok(json!({ "snapshot": snapshot, "result": result }))
             }
             "promote_what_if_branch" => {
                 let p: ipc_payloads::PromoteWhatIfBranchPayload =
@@ -1821,6 +1841,24 @@ impl TauriHostBridge {
                 "builtin_mcp_active": snap.system_tray.builtin_mcp_active,
             }))
         })
+    }
+}
+
+// Legacy native callers omit both fields. Desktop writes pin the exact project
+// and branch observed when the user or assistant initiated the operation.
+fn check_write_context(
+    wb: &WorkbenchController,
+    project: Option<String>,
+    branch: Option<String>,
+) -> Result<()> {
+    match (project, branch) {
+        (None, None) => Ok(()),
+        (Some(project), Some(branch))
+            if project == wb.active_project_id && branch == wb.active_branch_id =>
+        {
+            Ok(())
+        }
+        _ => bail!("Write cancelled because the active project or branch changed"),
     }
 }
 
@@ -2631,7 +2669,7 @@ mod tests {
                 }),
             )
             .expect("ipc 13 distill_principle");
-        assert!(r13["scene"]["nodes"]
+        assert!(r13["snapshot"]["scene"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -2653,8 +2691,11 @@ mod tests {
                 }),
             )
             .expect("ipc 14 create_what_if_branch");
-        assert_eq!(r14["active_branch_id"], "what-if/milestone-escrow");
-        assert!(r14["overview"]["what_if_details"]
+        assert_eq!(
+            r14["snapshot"]["active_branch_id"],
+            "what-if/milestone-escrow"
+        );
+        assert!(r14["snapshot"]["overview"]["what_if_details"]
             .as_array()
             .unwrap()
             .iter()
@@ -3018,7 +3059,7 @@ mod tests {
             )
             .expect("create_what_if_branch");
         assert_eq!(
-            created["active_branch_id"],
+            created["snapshot"]["active_branch_id"],
             "what-if/escrow-circuit-breaker"
         );
         let wi_file = tmp
@@ -3849,7 +3890,8 @@ kinds:
                 }),
             )
             .expect("first pure-Chinese what-if");
-        assert_eq!(snap1["active_branch_id"], "what-if/scenario-1");
+        assert_eq!(snap1["snapshot"]["active_branch_id"], "what-if/scenario-1");
+        assert_eq!(snap1["result"]["branch_id"], "what-if/scenario-1");
 
         let snap2 = bridge
             .dispatch_ipc_command(
@@ -3862,9 +3904,10 @@ kinds:
                 }),
             )
             .expect("second pure-Chinese what-if");
-        assert_eq!(snap2["active_branch_id"], "what-if/scenario-2");
+        assert_eq!(snap2["snapshot"]["active_branch_id"], "what-if/scenario-2");
+        assert_eq!(snap2["result"]["branch_id"], "what-if/scenario-2");
 
-        let details = snap2["overview"]["what_if_details"]
+        let details = snap2["snapshot"]["overview"]["what_if_details"]
             .as_array()
             .expect("what_if_details");
         let titles: Vec<&str> = details.iter().filter_map(|d| d["title"].as_str()).collect();
@@ -3928,6 +3971,7 @@ kinds:
             )
             .expect("create cross-case falsifies branch");
 
+        let snap = &snap["snapshot"];
         assert_eq!(snap["active_branch_id"], "what-if/test-s1");
         let details = snap["overview"]["what_if_details"]
             .as_array()

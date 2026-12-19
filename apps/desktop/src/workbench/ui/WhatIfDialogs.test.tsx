@@ -107,6 +107,14 @@ beforeAll(() => {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
         calls.push({ command: args.command, payload: args.payload });
+        if (args.command === "create_what_if_branch") {
+          return { snapshot_omitted: true, result: {
+            project_id: wb.SNAP?.active_project_id,
+            branch_id: `what-if/${args.payload.branch_slug}`,
+            pivot_node_id: args.payload.pivot_node_id ?? "",
+            inserted_node_ids: ["w-hyp-01", "w-dec-01"],
+          } };
+        }
         return { snapshot_omitted: true };
       },
     },
@@ -180,6 +188,8 @@ test("CreateWhatIfDialog preselects pivot, updates live slug preview, and dispat
   });
   const call = calls.find((c) => c.command === "create_what_if_branch");
   expect(call?.payload).toEqual({
+    expected_project_id: "proj-wi",
+    expected_branch_id: "main",
     branch_slug: "escrow-guard",
     case_id: "c1",
     pivot_node_id: "#n-1",
@@ -304,6 +314,8 @@ test("CreateWhatIfDialog derives unique ASCII scenario slug from Chinese title, 
   });
   const call = calls.find((c) => c.command === "create_what_if_branch")!;
   expect(call.payload).toEqual({
+    expected_project_id: "proj-wi",
+    expected_branch_id: "main",
     branch_slug: "scenario-2",
     case_id: "c2",
     pivot_node_id: "#s-20",

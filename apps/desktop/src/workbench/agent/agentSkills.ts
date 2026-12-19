@@ -64,7 +64,7 @@ import {
 } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { setAgentQuickConfirmView } from "./agentStore.ts";
-import { distilledPrincipleId } from "./agentWriteModel.ts";
+import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import type {
   AgentActionChip,
   AgentChatMessage,
@@ -364,7 +364,9 @@ function buildAgentMessageFromPiResult(
   if (writeDet) {
     const newNode =
       writtenNodeIds.length === 1 ? findSnapNode(writtenNodeIds[0]!) : undefined;
-    const lastMutationId = [...writeDets].reverse().find((w) => w?.mutationId)?.mutationId;
+    // A single Undo cannot represent multiple writes. Their individual entries
+    // remain available in History.
+    const mutationId = writeDets.length === 1 ? writeDet.mutationId : undefined;
     const combinedDiffCode =
       writeDets.length > 1
         ? writeDets
@@ -389,7 +391,7 @@ function buildAgentMessageFromPiResult(
             : writtenNodeIds[0]
               ? `#${writtenNodeIds[0]}`
               : undefined,
-      mutationId: lastMutationId,
+      mutationId,
       code: combinedDiffCode,
     };
   } else if (whatIfDet) {
@@ -398,32 +400,26 @@ function buildAgentMessageFromPiResult(
       wb.SNAP?.overview?.branches ?? [],
       "scenario",
     );
-    const slug = `what-if/${cleanSlug}`;
+    const slug = whatIfDet.createdBranchId ?? `what-if/${cleanSlug}`;
     const rel =
       whatIfDet.initialRelation === "falsifies" || whatIfDet.initialRelation === "supersedes"
         ? whatIfDet.initialRelation
         : "causes";
-    const relOp =
-      rel === "falsifies" ? "! falsifies" : rel === "supersedes" ? "~ supersedes" : "<- causes";
     const titleText =
       String(whatIfDet.whatIfTitle || "").trim() ||
       String(whatIfDet.whatIfHypothesis || "")
         .trim()
         .slice(0, 48);
     const decText = String(whatIfDet.whatIfDecision || "").trim();
-    const codeLines = [
-      `- [note] #w-hyp-01 (${slug}) ${whatIfDet.whatIfHypothesis}`,
-      `  ${relOp}: ${whatIfDet.pivotNodeId}`,
-    ];
-    if (decText) {
-      codeLines.push(`- [decision] #w-dec-01 (${slug}) ${decText}`);
-    }
     card = {
       kind: "branch",
       tone: "indigo",
       title: t("agent.cardBranch"),
       meta: titleText || slug,
-      code: codeLines.join("\n"),
+      done: Boolean(whatIfDet.createdBranchId),
+      code: whatIfDet.createdBranchId ? branchWriteLines(
+        slug, whatIfDet.insertedNodeIds, whatIfDet.pivotNodeId, rel, whatIfDet.whatIfHypothesis, decText,
+      ) : undefined,
       branch: {
         slug,
         title: titleText,
@@ -1021,6 +1017,17 @@ export async function answerAgentQuestion(question: string) {
   finishStreamingAgentTurn(turn, buildWriteFollowUps(extractWriteSummary(turn.piResult.toolDetails)));
 }
 
+function branchWriteLines(
+  branchId: string, ids: string[] = [], pivot: string, relation: string, hypothesis: string, decision: string,
+) {
+  const label = (i: number) => ids[i] ? ` #${cleanNodeIdOf(ids[i])}` : "";
+  const lines = [`- [note]${label(0)} (${branchId}) ${hypothesis}`];
+  const operator = relation === "falsifies" ? "! falsifies" : relation === "supersedes" ? "~ supersedes" : "<- causes";
+  if (pivot) lines.push(`  ${operator}: ${pivot}`);
+  if (decision) lines.push(`- [decision]${label(1)} (${branchId}) ${decision}`);
+  return lines.join("\n");
+}
+
 export async function executeWhatIfBranch(msg: AgentChatMessage) {
   const b = msg.card?.branch;
   if (!b || !msg.card) return;
@@ -1041,11 +1048,7 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
     : undefined;
   const rel = b.initialRelation ?? "causes";
   const trimmedDecision = b.decision.trim();
-  const fallbackBranchId = `what-if/${cleanSlug}`;
-
-  ensureCanvasStageForAgentAction();
-  wb.showAllWhatIfBranches = false;
-  const nextSnap = await callIpc("create_what_if_branch", {
+  const receipt = await callWriteWithReceipt("create_what_if_branch", {
     branch_slug: cleanSlug,
     ...(pivotCaseId ? { case_id: pivotCaseId } : {}),
     ...(trimmedPivot ? { pivot_node_id: trimmedPivot } : {}),
@@ -1054,32 +1057,24 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
     ...(trimmedDecision ? { decision_content: trimmedDecision } : {}),
     initial_relation: rel,
   });
-  const branchId =
-    nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
-      ? nextSnap.active_branch_id
-      : fallbackBranchId;
-  if (wb.SNAP) {
+  const branchId = receipt.branch_id;
+  const pivot = receipt.pivot_node_id ? `#${cleanNodeIdOf(receipt.pivot_node_id)}` : "";
+  if (wb.SNAP?.active_branch_id === branchId) {
+    ensureCanvasStageForAgentAction();
+    wb.showAllWhatIfBranches = false;
     piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, branchId);
+    setActiveBottomDockTab("what-if");
+    applyBottomDockOpenState("click_inside");
+    renderWhatIfBottomDock(true);
+    revealOnCanvas({
+      kind: "whatIf",
+      focus: { kind: "branch", branchId, pivotNodeId: pivot },
+    });
   }
-  setActiveBottomDockTab("what-if");
-  applyBottomDockOpenState("click_inside");
-  renderWhatIfBottomDock(true);
-  revealOnCanvas({
-    kind: "whatIf",
-    focus: {
-      kind: "branch",
-      branchId,
-      pivotNodeId: trimmedPivot,
-    },
-  });
-  const relOp =
-    rel === "falsifies" ? "! falsifies" : rel === "supersedes" ? "~ supersedes" : "<- causes";
-  const codeLines = [`- [note] #w-hyp-01 (${branchId}) ${resolvedHypothesis}`];
-  if (trimmedPivot) codeLines.push(`  ${relOp}: ${trimmedPivot}`);
-  if (trimmedDecision) codeLines.push(`- [decision] #w-dec-01 (${branchId}) ${trimmedDecision}`);
   b.slug = branchId;
   b.title = resolvedTitle;
-  msg.card.code = codeLines.join("\n");
+  b.pivot = pivot;
+  msg.card.code = branchWriteLines(branchId, receipt.inserted_node_ids, pivot, rel, resolvedHypothesis, trimmedDecision);
   msg.card.done = true;
   msg.card.meta = `${resolvedTitle} (${t("agent.created")})`;
   bumpAgentFeed();
@@ -1089,21 +1084,15 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
 
 export async function executeDistillPrincipleWrite(title: string, content: string, linkedNodes: string[]) {
   if (!content.trim()) return;
-  const snap = await callIpc("distill_principle", {
+  const receipt = await callWriteWithReceipt("distill_principle", {
     title: title.trim(),
     content: content.trim(),
     linked_nodes: linkedNodes,
   });
-
-  const latestMut = snap.overview.recent_mutations[0];
-  const newPrinId = distilledPrincipleId(latestMut?.summary);
-  wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
-
-  const savedAs = newPrinId
-    ? wb.currentLang === "zh"
-      ? `，新节点 <code>${escapeHtml(newPrinId)}</code>`
-      : ` as <code>${escapeHtml(newPrinId)}</code>`
-    : "";
+  const newPrinId = `#${cleanNodeIdOf(receipt.principle_id)}`;
+  const savedAs = wb.currentLang === "zh"
+    ? `，新节点 <code>${escapeHtml(newPrinId)}</code>`
+    : ` as <code>${escapeHtml(newPrinId)}</code>`;
   pushAgentMessage({
     role: "agent",
     htmlBody:
@@ -1114,12 +1103,12 @@ export async function executeDistillPrincipleWrite(title: string, content: strin
       kind: "principle_written",
       tone: "emerald",
       title: `${t("agent.cardWritten")} core-principles.md`,
-      meta: newPrinId ?? "principles/core-principles.md",
-      mutationId: latestMut?.mutation_id,
-      code: `+ - [principle]${newPrinId ? ` ${newPrinId}` : ""} 【${title.trim()}】${content.trim()}\n${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`,
+      meta: newPrinId,
+      mutationId: receipt.mutation_id,
+      code: `+ - [principle] ${newPrinId} 【${title.trim()}】${content.trim()}\n${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`,
     },
   });
-  showToast(`${newPrinId ? `${newPrinId} → ` : ""}principles/core-principles.md`, "PRINCIPLE");
+  showToast(`${newPrinId} → ${receipt.file_path}`, "PRINCIPLE");
 }
 
 export async function executeSemanticWeaveToMarkdown(rawText: string) {

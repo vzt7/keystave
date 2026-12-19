@@ -20,6 +20,13 @@ fn default_principle_kind() -> String {
     "principle".to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DistillPrincipleResponse {
+    pub file_path: String,
+    pub principle_id: String,
+    pub mutation_id: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpsertCaseRequest {
     #[serde(default)]

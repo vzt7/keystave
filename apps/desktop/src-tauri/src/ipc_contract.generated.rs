@@ -32,6 +32,8 @@ ipc_contract! {
         #[serde(alias = "compare_with_main")] show_what_if_overlay: Option<bool>,
     } => frame [scene];
     submit_cmd_k_dump SubmitCmdKDumpPayload {
+        expected_project_id: Option<String>,
+        expected_branch_id: Option<String>,
         case_id: Option<String>,
         raw_text: String,
     } => capture [scene, files, mutations];
@@ -115,13 +117,17 @@ ipc_contract! {
         project_id: String,
     } => snapshot [scene, files, mutations, config, tray];
     distill_principle DistillPrinciplePayload {
+        expected_project_id: Option<String>,
+        expected_branch_id: Option<String>,
         principle_id: Option<String>,
         title: Option<String>,
         content: String,
         tags: Option<Vec<String>>,
         #[serde(alias = "linked_nodes")] derived_from: Option<Vec<String>>,
-    } => snapshot [scene, files, mutations];
+    } => principle [scene, files, mutations];
     create_what_if_branch CreateWhatIfBranchPayload {
+        expected_project_id: Option<String>,
+        expected_branch_id: Option<String>,
         branch_slug: Option<String>,
         case_id: Option<String>,
         pivot_node_id: Option<String>,
@@ -129,7 +135,7 @@ ipc_contract! {
         hypothesis: Option<String>,
         decision_content: Option<String>,
         initial_relation: Option<String>,
-    } => snapshot [scene, files, mutations];
+    } => branch [scene, files, mutations];
     promote_what_if_branch PromoteWhatIfBranchPayload {
         branch_id: Option<String>,
         branch_slug: Option<String>,

@@ -471,10 +471,28 @@ impl WorkbenchController {
         tags: Vec<String>,
         derived_from: Vec<String>,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.distill_principle_with_result(principle_id, title, content, tags, derived_from)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    pub fn distill_principle_with_result(
+        &mut self,
+        principle_id: Option<String>,
+        title: &str,
+        content: &str,
+        tags: Vec<String>,
+        derived_from: Vec<String>,
+    ) -> Result<(
+        WorkbenchHudSnapshot,
+        keystave_core::DistillPrincipleResponse,
+    )> {
+        if self.active_branch_id != "main" {
+            bail!("Distilling a principle requires the main branch.");
+        }
         let first_case = self.first_case_id();
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        vault.distill_principle(keystave_core::UpsertPrincipleInput {
+        let result = vault.distill_principle(keystave_core::UpsertPrincipleInput {
             id: principle_id.unwrap_or_default(),
             kind: "principle".to_owned(),
             title: title.to_owned(),
@@ -494,7 +512,7 @@ impl WorkbenchController {
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
-        self.snapshot_state()
+        Ok((self.snapshot_state()?, result))
     }
 
     /// IPC 16: Creates or updates a free-form Source / Raw Notes manuscript (`sources/<slug>.md`)

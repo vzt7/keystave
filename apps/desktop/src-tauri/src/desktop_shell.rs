@@ -386,7 +386,7 @@ async fn snapshot_revisions(state: State<'_, ShellState>) -> Result<Value, Strin
 /// What `dispatch_ipc` answers: the fresh snapshot alone, `{ snapshot_omitted: true, ... }`, or
 /// `{ snapshot, result?, error? }`. `result` is the command's own answer when it returns one next
 /// to a snapshot (`agent_tool_call` → `AgentToolOutcome::result`, `dispatch_builtin_mcp_rpc` →
-/// `BuiltinMcpDispatchResult::rpc_response`); `callIpcResult` reads it back.
+/// `BuiltinMcpDispatchResult::rpc_response`, `submit_cmd_k_dump` → `CmdKDumpResult::upsert`).
 fn ipc_reply(snapshot: Value, answer: Option<&Value>, error: Option<String>) -> Value {
     if snapshot.get("snapshot_omitted") == Some(&Value::Bool(true)) {
         if error.is_none() {
@@ -408,7 +408,12 @@ fn ipc_reply(snapshot: Value, answer: Option<&Value>, error: Option<String>) -> 
     let result = answer
         .and_then(Value::as_object)
         .filter(|fields| fields.contains_key("snapshot"))
-        .and_then(|fields| fields.get("result").or_else(|| fields.get("rpc_response")))
+        .and_then(|fields| {
+            fields
+                .get("result")
+                .or_else(|| fields.get("rpc_response"))
+                .or_else(|| fields.get("upsert"))
+        })
         .cloned();
     if result.is_none() && error.is_none() {
         return snapshot;
@@ -1535,6 +1540,77 @@ mod tests {
             "{failed}"
         );
         assert!(failed.get("result").is_none(), "{failed}");
+    }
+
+    #[test]
+    fn write_receipts_belong_to_the_command_and_failed_captures_have_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_shell_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let call = |command: &str, payload: Value| {
+            get_ipc_response(
+                &main,
+                invoke(
+                    "dispatch_ipc",
+                    json!({ "command": command, "payload": payload }),
+                ),
+            )
+            .unwrap()
+            .deserialize::<Value>()
+            .unwrap()
+        };
+        let prior = call(
+            "create_source_file",
+            json!({"source_id":"safe","content":"keep"}),
+        );
+        let unrelated = &prior["overview"]["recent_mutations"][0]["mutation_id"];
+        assert!(unrelated.is_string());
+        let failed = call(
+            "submit_cmd_k_dump",
+            json!({"case_id":"invalid/case","raw_text":"oops"}),
+        );
+        assert!(failed["error"].is_string());
+        assert_eq!(
+            &failed["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"],
+            unrelated
+        );
+        assert!(failed.get("result").is_none());
+
+        let capture = call(
+            "submit_cmd_k_dump",
+            json!({"case_id":"report","raw_text":"A new fact"}),
+        );
+        let receipt = &capture["result"];
+        assert_eq!(receipt["file_path"], "cases/report.md");
+        assert_eq!(receipt["project_id"], prior["active_project_id"]);
+        assert_eq!(receipt["branch_id"], "main");
+        assert!(receipt["upserted_node_ids"][0].is_string());
+        assert_ne!(&receipt["mutation_id"], unrelated);
+        assert_eq!(
+            receipt["mutation_id"],
+            capture["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"]
+        );
+        let principle = call("distill_principle", json!({"content":"A principle"}));
+        assert!(principle["result"]["principle_id"].is_string());
+        assert_eq!(
+            principle["result"]["mutation_id"],
+            principle["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"]
+        );
+        let branch = call(
+            "create_what_if_branch",
+            json!({"case_id":"report","title":"alternate"}),
+        );
+        assert_eq!(
+            branch["result"]["branch_id"],
+            branch["snapshot"]["active_branch_id"]
+        );
+        assert!(branch["result"]["inserted_node_ids"][0].is_string());
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("safe.md")).unwrap(),
+            "keep"
+        );
     }
 
     #[test]

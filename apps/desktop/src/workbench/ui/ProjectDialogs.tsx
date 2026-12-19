@@ -14,7 +14,6 @@ import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import {
-  callIpc,
   callIpcResult,
   isNativeTauriWindow,
   pickProjectDirectory,
@@ -27,7 +26,7 @@ import type {
 } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
-import { pickDirectoryForCreateProjectModal } from "../project/createProjectModal.ts";
+import { pickDirectoryForCreateProjectModal, switchToRegisteredProject } from "../project/createProjectModal.ts";
 import {
   HUMANISTIC_PROJECT_MODES,
   type ProjectThemeTabId,
@@ -243,8 +242,8 @@ export function CreateProjectDialog() {
         const regId = inspection.already_registered_project_id;
         const existingEntry = snap?.projects?.find((p) => p.project_id === regId);
         stopTimelinePlayback();
+        if (!(await switchToRegisteredProject(regId))) return;
         wb.showAllWhatIfBranches = false;
-        await callIpc("switch_project", { project_id: regId });
         wb.pendingProjectDirectoryInspection = null;
         dialogStore.getState().closeCreateProject();
         restoreCanvasViewportForProject(regId);

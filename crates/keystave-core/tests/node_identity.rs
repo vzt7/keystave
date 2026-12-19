@@ -1,0 +1,232 @@
+//! Node ids used by edges, recall and the canvas identify a single owner on main.
+
+use std::fs;
+
+use keystave_core::{
+    handle_rpc_value, parse_case_markdown, StructurerRouter, StructuringContext, UpsertCaseRequest,
+    UpsertNodeInput, UpsertPrincipleInput, Vault,
+};
+use serde_json::json;
+use tempfile::TempDir;
+
+fn project() -> (TempDir, Vault) {
+    let tmp = TempDir::new().unwrap();
+    let vault = Vault::init_bare(tmp.path()).unwrap();
+    (tmp, vault)
+}
+
+fn fact(case: &str, id: &str) -> UpsertCaseRequest {
+    UpsertCaseRequest {
+        case_id: case.into(),
+        nodes: vec![UpsertNodeInput {
+            id: id.into(),
+            kind: "fact".into(),
+            content: "First version".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn cross_case_mcp_rewrite_is_refused_before_writing_but_same_case_rewrite_works() {
+    let (tmp, mut vault) = project();
+    vault.upsert(&fact("alpha", "shared"), "test").unwrap();
+    let before = vault.snapshot_hash().unwrap();
+    let response = handle_rpc_value(
+        &mut vault,
+        &json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
+            "name":"keystave_upsert", "arguments":fact("beta", "#shared"),
+        }}),
+        "mcp:test",
+    );
+    let result = response.result.unwrap();
+    assert_eq!(result["isError"], true);
+    let message = result["content"][0]["text"].as_str().unwrap();
+    for fragment in ["#shared", "cases/alpha.md", "cases/beta.md"] {
+        assert!(message.contains(fragment), "{message}");
+    }
+    assert!(!tmp.path().join(".keystave/cases/beta.md").exists());
+    assert_eq!(before, vault.snapshot_hash().unwrap());
+    assert_eq!(vault.overview().unwrap().recent_mutations.len(), 1);
+
+    let mut rewrite = fact("alpha", "#shared");
+    rewrite.nodes[0].content = "Second version".into();
+    vault.upsert(&rewrite, "test").unwrap();
+    let raw = fs::read_to_string(tmp.path().join(".keystave/cases/alpha.md")).unwrap();
+    assert_eq!(raw.matches("#shared").count(), 1);
+    assert!(raw.contains("Second version"));
+}
+
+#[test]
+fn duplicate_ids_in_a_batch_and_across_tiers_are_rejected() {
+    let (tmp, mut vault) = project();
+    let mut duplicate = fact("alpha", "duplicate");
+    duplicate
+        .nodes
+        .push(fact("alpha", "#duplicate").nodes.remove(0));
+    assert!(vault.upsert(&duplicate, "test").is_err());
+    assert!(!tmp.path().join(".keystave/cases/alpha.md").exists());
+
+    let principles = UpsertCaseRequest {
+        principles: vec![UpsertPrincipleInput {
+            id: "prin-rule".into(),
+            kind: "principle".into(),
+            title: "Rule".into(),
+            content: "Preserve evidence".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    vault.upsert(&principles, "test").unwrap();
+    assert!(vault.upsert(&fact("alpha", "prin-rule"), "test").is_err());
+    assert!(!tmp.path().join(".keystave/cases/alpha.md").exists());
+    vault.upsert(&fact("alpha", "rule"), "test").unwrap();
+    let before = vault.snapshot_hash().unwrap();
+    let promote = UpsertCaseRequest {
+        case_id: "alpha".into(),
+        promote_node_ids: vec!["rule".into()],
+        ..Default::default()
+    };
+    assert!(vault.upsert(&promote, "test").is_err());
+    assert_eq!(before, vault.snapshot_hash().unwrap());
+}
+
+#[test]
+fn promotion_cannot_overwrite_an_unindexed_principle() {
+    let (tmp, mut vault) = project();
+    vault.upsert(&fact("alpha", "rule"), "test").unwrap();
+    let path = tmp.path().join(".keystave/principles/core-principles.md");
+    let manual = "---\nprinciples_set: core-principles\n---\n\n## [principle] #prin-rule Keep me\n";
+    fs::write(&path, manual).unwrap();
+    let before = vault.snapshot_hash().unwrap();
+    let promote = UpsertCaseRequest {
+        case_id: "alpha".into(),
+        promote_node_ids: vec!["rule".into()],
+        ..Default::default()
+    };
+    let error = vault.upsert(&promote, "test").unwrap_err();
+    assert!(error.to_string().contains("#prin-rule"), "{error}");
+    assert_eq!(fs::read_to_string(path).unwrap(), manual);
+    assert_eq!(vault.snapshot_hash().unwrap(), before);
+}
+
+#[test]
+fn undo_a_promotion_that_moves_an_id_between_documents() {
+    let (_tmp, mut vault) = project();
+    vault.upsert(&fact("alpha", "prin-rule"), "test").unwrap();
+    let before = vault.snapshot_hash().unwrap();
+    let promote = UpsertCaseRequest {
+        case_id: "alpha".into(),
+        promote_node_ids: vec!["prin-rule".into()],
+        ..Default::default()
+    };
+    let saved = vault.upsert(&promote, "test").unwrap();
+    assert_eq!(saved.upserted_principle_ids, ["prin-rule"]);
+    assert_eq!(vault.undo().unwrap().mutation_id, saved.mutation_id);
+    assert_eq!(vault.snapshot_hash().unwrap(), before);
+}
+
+#[test]
+fn external_duplicate_ids_are_reported_without_replacing_the_original_owner() {
+    let (tmp, mut vault) = project();
+    vault.upsert(&fact("zulu", "shared"), "test").unwrap();
+    let duplicate = tmp.path().join(".keystave/cases/alpha.md");
+    let raw = "---\ncase_id: alpha\ntitle: Alpha\n---\n- [fact] #shared conflict\n";
+    fs::write(&duplicate, raw).unwrap();
+    let before = vault.snapshot_hash().unwrap();
+    for result in [
+        vault.sync_file(&duplicate).map(|_| ()),
+        vault.rebuild().map(|_| ()),
+    ] {
+        let message = result.unwrap_err().to_string();
+        for fragment in ["cases/alpha.md", "cases/zulu.md", "#shared"] {
+            assert!(message.contains(fragment), "{message}");
+        }
+    }
+    assert_eq!(vault.snapshot_hash().unwrap(), before);
+    assert_eq!(fs::read_to_string(&duplicate).unwrap(), raw);
+    fs::write(&duplicate, raw.replace("#shared", "#fixed")).unwrap();
+    vault.sync_all().unwrap();
+    let after = vault.snapshot_hash().unwrap();
+    assert_eq!(vault.rebuild().unwrap().snapshot_hash, after);
+}
+
+#[test]
+fn repeated_captures_and_extractions_append_distinct_nodes_with_local_edges() {
+    let (tmp, mut vault) = project();
+    for case in ["alpha", "alpha", "beta"] {
+        let capture = vault
+            .submit_natural_language_dump(case, None, "记录现象。决定处理", "2026-01-03", "test")
+            .unwrap();
+        let extraction = vault
+            .extract_source_into_case(
+                case,
+                None,
+                "另一现象。决定跟踪",
+                "sources/a.md#L1",
+                "2026-01-03",
+                "test",
+            )
+            .unwrap();
+        let path = tmp.path().join(format!(".keystave/cases/{case}.md"));
+        let doc = parse_case_markdown(&fs::read_to_string(path).unwrap()).unwrap();
+        for ids in [capture.upserted_node_ids, extraction.upserted_node_ids] {
+            assert_eq!(ids.len(), 2);
+            let second = doc.nodes.iter().find(|n| n.id == ids[1]).unwrap();
+            assert_eq!(second.resolved_edges()[0].source_id, ids[0]);
+        }
+    }
+    assert_eq!(vault.overview().unwrap().active_nodes, 12);
+    let hash = vault.snapshot_hash().unwrap();
+    assert_eq!(vault.rebuild().unwrap().snapshot_hash, hash);
+}
+
+#[test]
+fn capture_reserves_ids_from_unsynced_external_edits_in_the_target_case() {
+    let (tmp, mut vault) = project();
+    let capture = |vault: &mut Vault, text| {
+        vault
+            .submit_natural_language_dump("alpha", None, text, "2026-01-03", "test")
+            .unwrap()
+    };
+    assert_eq!(
+        capture(&mut vault, "First").upserted_node_ids,
+        ["f-auto-01"]
+    );
+    let path = tmp.path().join(".keystave/cases/alpha.md");
+    let hand_written = "- [fact] #f-auto-02 Keep this external edit";
+    let mut raw = fs::read_to_string(&path).unwrap();
+    raw.push_str(&format!("\n{hand_written}\n"));
+    fs::write(&path, raw).unwrap();
+
+    assert_eq!(
+        capture(&mut vault, "Second").upserted_node_ids,
+        ["f-auto-03"]
+    );
+    assert!(fs::read_to_string(&path).unwrap().contains(hand_written));
+    assert_eq!(vault.overview().unwrap().active_nodes, 3);
+    let hash = vault.snapshot_hash().unwrap();
+    assert_eq!(vault.rebuild().unwrap().snapshot_hash, hash);
+}
+
+#[test]
+fn separate_offline_drafts_do_not_replace_each_other_when_upserted_directly() {
+    let (_tmp, mut vault) = project();
+    let router = StructurerRouter::new(vault.config().router.clone());
+    let mode = vault.active_mode_schema().unwrap();
+    for raw_text in ["First observation", "Second observation"] {
+        let draft = router.structure_offline_deterministic(
+            &StructuringContext {
+                case_id: "alpha".into(),
+                section_heading: None,
+                raw_text: raw_text.into(),
+            },
+            &mode,
+            None,
+            "2026-01-03",
+        );
+        vault.upsert(&draft, "test").unwrap();
+    }
+    assert_eq!(vault.overview().unwrap().active_nodes, 2);
+}

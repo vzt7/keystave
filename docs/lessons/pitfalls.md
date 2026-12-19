@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-53); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
+Keep published IDs stable. Each recurrence gets the next free ID and a regression test. Unguarded constraints live in [watchlist.md](watchlist.md).
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -57,6 +57,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-51 | HUD | Scrollbars float inward instead of hugging container edges |
 | PIT-52 | drawer | Right drawer flashes or restarts from `0px` on top stage tab switch |
 | PIT-53 | canvas | Hover highlight stays stuck on Causal Board items on leave |
+| PIT-54 | storage | Silent overwrite or lost undo |
 
 ## Build and HUD shell
 
@@ -315,7 +316,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-34] An external agent's what-if step lands in mainline Markdown, or a node loses its edges
 - **Cause**: `Vault::upsert` previously ignored `branch_id` or overwrote existing nodes without preserving edges.
-- **Rule**: Enforce incremental `.keystave/what-if/<slug>.md` + SQLite routing (`upsert_into_what_if`, never touching mainline `.md`) and `refuse_dropping_edges` inside `keystave-core`'s `Vault::upsert` ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
+- **Rule**: Route branches through `upsert_into_what_if`. Keep `refuse_dropping_edges` in `Vault::upsert` ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
 - **Guard**: `upsert_guards.rs`.
 
 ### [PIT-35] A falsification, capture or new case dated a day unrelated to it
@@ -337,3 +338,8 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Cause**: Unstarted watcher, orphaned index rows on file delete, and hashless empty principle files.
 - **Rule**: Run `TauriHostBridge::watch_vault` → `WorkbenchController::sync_external_changes`, forget deleted files in `sync_all`, and hash every principles file in `principle_docs` ([storage-and-bitemporal.md](../arch/storage-and-bitemporal.md), [system-and-host.md](../arch/system-and-host.md)).
 - **Guard**: `external_edits.rs` (core & renderer) and `lib.rs`.
+
+### [PIT-54] Silent overwrite or lost undo
+- **Cause**: Reused IDs, partial writes, unchecked undo and destructive rebuilds.
+- **Rule**: Enforce [ID ownership](../standards/schemas-and-modes.md) and [recoverable writes](../arch/storage-and-bitemporal.md).
+- **Guard**: `node_identity.rs`, `write_atomicity.rs`, `undo_conflicts.rs`, `rebuild_history.rs`, `document_history.rs`.

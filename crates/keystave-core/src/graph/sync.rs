@@ -1,7 +1,11 @@
-use rusqlite::{params, OptionalExtension};
+use std::collections::HashSet;
 
-use crate::ast::{AstNode, ParsedCaseDoc, ParsedPrinciplesDoc};
-use crate::error::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::ast::{
+    is_valid_node_id, normalize_node_id, AstNode, ParsedCaseDoc, ParsedPrinciplesDoc,
+};
+use crate::error::{KeystaveError, Result};
 use crate::mode::{ModeSchema, NodeClass};
 
 use super::{GraphDb, DETERMINISTIC_EPOCH, MAIN_BRANCH};
@@ -25,6 +29,55 @@ pub(super) fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
 }
 
 impl GraphDb {
+    /// Edges, FTS, and recall all address nodes by (branch, id). A mainline id can
+    /// be updated in place, but cannot be claimed by a second Markdown document.
+    pub(crate) fn validate_main_ids<'a>(
+        conn: &Connection,
+        path: &str,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<()> {
+        let mut owners = conn.prepare_cached(
+            "SELECT CASE WHEN n.tier = 'case' THEN c.file_path ELSE p.file_path END
+             FROM nodes n LEFT JOIN cases c ON c.case_id = n.case_id
+                          LEFT JOIN principles p ON p.id = n.id
+             WHERE n.id = ?1 AND n.branch_id = ?2",
+        )?;
+        let mut seen = HashSet::new();
+        for raw in ids {
+            let id = normalize_node_id(raw);
+            if !is_valid_node_id(&id) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Invalid node id #{id} in {path}"
+                )));
+            }
+            if !seen.insert(id.clone()) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Duplicate node id #{id} in {path}"
+                )));
+            }
+            let owner: Option<String> = owners
+                .query_row(params![id, MAIN_BRANCH], |r| r.get(0))
+                .optional()?;
+            if let Some(other) = owner.filter(|other| other != path) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Duplicate node id #{id} in {path} and {other}. Choose a unique id."
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    // A legacy index may still have a matching file hash after another document
+    // silently replaced one of its rows. Revalidate that document on the next sync.
+    fn indexed_node_count(&self, case_id: &str, tier: &str) -> Result<usize> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = ?3",
+            )?
+            .query_row(params![case_id, MAIN_BRANCH, tier], |r| r.get(0))?)
+    }
+
     pub fn sync_case_doc(
         &mut self,
         rel_file_path: &str,
@@ -33,18 +86,26 @@ impl GraphDb {
         mode_schema: &ModeSchema,
     ) -> Result<bool> {
         let case_id = &doc.frontmatter.case_id;
-        let existing_hash: Option<String> = self
+        let existing: Option<(String, String)> = self
             .conn
-            .prepare_cached("SELECT content_hash FROM cases WHERE case_id = ?1")?
-            .query_row(params![case_id], |row| row.get(0))
+            .prepare_cached("SELECT file_path, content_hash FROM cases WHERE case_id = ?1")?
+            .query_row(params![case_id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
 
-        if existing_hash.as_deref() == Some(content_hash) {
-            return Ok(false);
+        if let Some((owner, hash)) = &existing {
+            if owner != rel_file_path {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Duplicate case_id {case_id} in {rel_file_path} and {owner}"
+                )));
+            }
+            if hash == content_hash && self.indexed_node_count(case_id, "case")? == doc.nodes.len()
+            {
+                return Ok(false);
+            }
         }
 
         let mut stale_reset_candidates: Vec<String> = Vec::new();
-        if existing_hash.is_some() {
+        if existing.is_some() {
             let mut prev_stmt = self.conn.prepare_cached(
                 "SELECT id FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND status = 'falsified'",
             )?;
@@ -66,7 +127,8 @@ impl GraphDb {
         let tags_json = serde_json::to_string(&doc.frontmatter.tags)?;
         let tags_joined = doc.frontmatter.tags.join(" ");
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
+        Self::validate_main_ids(&tx, rel_file_path, doc.nodes.iter().map(|n| n.id.as_str()))?;
 
         tx.prepare_cached(
             r#"
@@ -144,7 +206,7 @@ impl GraphDb {
                 stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
         };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         {
             let mut upd = tx.prepare_cached(
                 "UPDATE nodes SET class = ?1, rank = ?2 WHERE id = ?3 AND branch_id = ?4",
@@ -166,7 +228,7 @@ impl GraphDb {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn insert_ast_node_in_tx(
-        tx: &rusqlite::Transaction<'_>,
+        tx: &rusqlite::Connection,
         case_id: &str,
         branch_id: &str,
         case_tags_joined: &str,
@@ -190,9 +252,14 @@ impl GraphDb {
         let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
         let sources_json = serde_json::to_string(&node.sources)?;
 
+        // Only an overlay may shadow its own copy of a baseline node.
+        if branch_id != MAIN_BRANCH {
+            tx.prepare_cached("DELETE FROM nodes WHERE id = ?1 AND branch_id = ?2")?
+                .execute(params![node.id, branch_id])?;
+        }
         tx.prepare_cached(
             r#"
-            INSERT OR REPLACE INTO nodes (
+            INSERT INTO nodes (
                 id, branch_id, case_id, tier, kind, class, maturity, rank,
                 event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, sources_json,
@@ -339,7 +406,7 @@ impl GraphDb {
             }
         }
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let case_id: Option<String> = tx
             .query_row(
                 "SELECT case_id FROM cases WHERE file_path = ?1",
@@ -415,11 +482,29 @@ impl GraphDb {
             )
             .optional()?;
 
-        if existing_hash.as_deref() == Some(content_hash) {
+        let set = &doc.frontmatter.principles_set;
+        let other: Option<String> = self.conn.query_row(
+            "SELECT file_path FROM principle_docs WHERE principles_set = ?1 AND file_path != ?2",
+            params![set, rel_file_path],
+            |row| row.get(0),
+        ).optional()?;
+        if let Some(owner) = other {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Duplicate principles_set {set} in {rel_file_path} and {owner}"
+            )));
+        }
+        if existing_hash.as_deref() == Some(content_hash)
+            && self.indexed_node_count(set, "principle")? == doc.principles.len()
+        {
             return Ok(false);
         }
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
+        Self::validate_main_ids(
+            &tx,
+            rel_file_path,
+            doc.principles.iter().map(|p| p.id.as_str()),
+        )?;
         tx.execute(
             "DELETE FROM principles WHERE file_path = ?1",
             params![rel_file_path],
@@ -444,7 +529,7 @@ impl GraphDb {
 
             tx.execute(
                 r#"
-                INSERT OR REPLACE INTO principles (
+                INSERT INTO principles (
                     id, principles_set, file_path, content_hash,
                     kind, class, title, tags_json, derived_from_json, content, line_number
                 ) VALUES (?1, ?2, ?3, ?4, ?5, 'principle', ?6, ?7, ?8, ?9, ?10)
@@ -470,7 +555,7 @@ impl GraphDb {
             };
             tx.execute(
                 r#"
-                INSERT OR REPLACE INTO nodes (
+                INSERT INTO nodes (
                     id, branch_id, case_id, tier, kind, class, maturity, rank,
                     event_time, recorded_at, invalidated_at, status, is_folded,
                     content, section_heading, line_number,

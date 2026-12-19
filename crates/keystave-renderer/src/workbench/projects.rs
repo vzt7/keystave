@@ -130,7 +130,7 @@ impl WorkbenchController {
                 let desc = description.map(str::trim).unwrap_or("");
                 write_project_meta_json(&target_root, &pid, display_name, resolved_mode, desc)?;
             }
-            let _ = next_vault.sync_all();
+            next_vault.sync_all()?;
             let summary = register_project_in_home(&self.home_dir, &target_root)?;
             return self.activate_opened_vault(summary.project_id, next_vault);
         }
@@ -188,10 +188,9 @@ impl WorkbenchController {
             if !starter_case.exists() {
                 let md = render_starter_kickoff_case_md(display_name, valid_mode, desc);
                 fs::write(&starter_case, md.as_bytes())?;
-                let _ = next_vault.sync_file(&starter_case);
             }
         }
-        let _ = next_vault.sync_all();
+        next_vault.sync_all()?;
 
         let summary = register_project_in_home(&self.home_dir, &target_root)?;
         self.activate_opened_vault(summary.project_id, next_vault)
@@ -251,7 +250,7 @@ impl WorkbenchController {
         }
 
         let mut next_vault = Vault::open(&target_root)?;
-        let _ = next_vault.sync_all();
+        next_vault.sync_all()?;
         let summary_id = entries
             .iter()
             .find(|e| same_path(Path::new(&e.path), next_vault.root()))

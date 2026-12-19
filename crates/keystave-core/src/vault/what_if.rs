@@ -14,7 +14,7 @@ use crate::error::{KeystaveError, Result};
 use crate::graph::{BranchWhatIfRequest, BranchWhatIfResponse, MutationFileSnapshot, MAIN_BRANCH};
 use crate::mode::NodeClass;
 
-use super::paths::atomic_write_string;
+use super::batch::read_optional;
 use super::{UpsertCaseRequest, UpsertCaseResponse, Vault};
 
 fn attach_falsifies_edge(node: &mut AstNode, target_clean: &str) {
@@ -60,12 +60,29 @@ impl Vault {
         }
         let branch_id = format!("what-if/{slug}");
         let rel_path = format!("what-if/{slug}.md");
-        let abs_path = Self::resolve_rel_path_in_root(&self.root, &rel_path)?;
+        let abs_path = self.mutation_path(&rel_path)?;
         Ok((branch_id, rel_path, abs_path))
     }
 
+    fn write_what_if_doc(
+        &mut self,
+        rel_path: &str,
+        previous: Option<&str>,
+        frontmatter: &WhatIfFrontmatter,
+        nodes: &[AstNode],
+    ) -> Result<()> {
+        let rendered = render_what_if_markdown(frontmatter, nodes);
+        let parsed = parse_what_if_markdown(&rendered)?;
+        let mode_schema = self.active_mode_schema()?;
+        self.replace_file(rel_path, previous, Some(&rendered))?;
+        self.db.sync_what_if_doc(&parsed, &mode_schema)
+    }
+
     pub fn branch_what_if(&mut self, req: &BranchWhatIfRequest) -> Result<BranchWhatIfResponse> {
-        self.check_writable()?;
+        self.with_write_batch(|vault| vault.branch_what_if_inner(req))
+    }
+
+    fn branch_what_if_inner(&mut self, req: &BranchWhatIfRequest) -> Result<BranchWhatIfResponse> {
         let parent_branch = if req.parent_branch_id.trim().is_empty() {
             MAIN_BRANCH
         } else {
@@ -76,8 +93,7 @@ impl Vault {
                 "nested what-if branches are not supported (parent must be 'main', got '{parent_branch}')"
             )));
         }
-        let (branch_id, _rel_path, abs_path) =
-            self.normalize_what_if_branch_and_path(&req.branch_id)?;
+        let (branch_id, rel_path, _) = self.normalize_what_if_branch_and_path(&req.branch_id)?;
         let pivot_id = normalize_node_id(&req.pivot_node_id);
         let mode_schema = self.active_mode_schema()?;
 
@@ -105,10 +121,7 @@ impl Vault {
             created_at: local_today(),
             extra: std::collections::BTreeMap::new(),
         };
-        let rendered = render_what_if_markdown(&frontmatter, &ast_nodes);
-        atomic_write_string(&abs_path, &rendered)?;
-        let parsed = parse_what_if_markdown(&rendered)?;
-        self.db.sync_what_if_doc(&parsed, &mode_schema)?;
+        self.write_what_if_doc(&rel_path, None, &frontmatter, &ast_nodes)?;
 
         Ok(BranchWhatIfResponse {
             branch_id,
@@ -153,16 +166,26 @@ impl Vault {
         &mut self,
         branch_id: &str,
         case_id_filter: Option<&str>,
+        input: UpsertNodeInput,
+    ) -> Result<String> {
+        self.with_write_batch(|vault| {
+            vault.upsert_what_if_node_inner(branch_id, case_id_filter, input)
+        })
+    }
+
+    fn upsert_what_if_node_inner(
+        &mut self,
+        branch_id: &str,
+        case_id_filter: Option<&str>,
         mut input: UpsertNodeInput,
     ) -> Result<String> {
-        self.check_writable()?;
-        let (normalized_branch, _rel_path, abs_path) =
+        let (normalized_branch, rel_path, abs_path) =
             self.normalize_what_if_branch_and_path(branch_id)?;
-        let existing_doc = if abs_path.is_file() {
-            parse_what_if_markdown(&fs::read_to_string(&abs_path)?).ok()
-        } else {
-            None
-        };
+        let previous = read_optional(&abs_path)?;
+        let existing_doc = previous
+            .as_deref()
+            .map(parse_what_if_markdown)
+            .transpose()?;
 
         let resolved_case_id = existing_doc
             .as_ref()
@@ -257,16 +280,16 @@ impl Vault {
             nodes.push(ast_node);
         }
 
-        let rendered = render_what_if_markdown(&doc, &nodes);
-        atomic_write_string(&abs_path, &rendered)?;
-        let parsed = parse_what_if_markdown(&rendered)?;
-        self.db.sync_what_if_doc(&parsed, &mode_schema)?;
+        self.write_what_if_doc(&rel_path, previous.as_deref(), &doc, &nodes)?;
         Ok(clean_id)
     }
 
     pub fn delete_what_if_node(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
-        self.check_writable()?;
-        let (normalized_branch, _rel_path, abs_path) =
+        self.with_write_batch(|vault| vault.delete_what_if_node_inner(branch_id, node_id))
+    }
+
+    fn delete_what_if_node_inner(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
+        let (normalized_branch, rel_path, abs_path) =
             self.normalize_what_if_branch_and_path(branch_id)?;
         let clean_id = normalize_node_id(node_id);
         if clean_id.is_empty() {
@@ -278,8 +301,7 @@ impl Vault {
             |r| r.get(0),
         )?;
 
-        if abs_path.is_file() {
-            let raw = fs::read_to_string(&abs_path)?;
+        if let Some(raw) = read_optional(&abs_path)? {
             let mut parsed = parse_what_if_markdown(&raw)?;
             let before_len = parsed.nodes.len();
             parsed
@@ -300,11 +322,7 @@ impl Vault {
                 }
                 peer.edge_groups.retain(|eg| !eg.target_ids.is_empty());
             }
-            let rendered = render_what_if_markdown(&parsed.frontmatter, &parsed.nodes);
-            atomic_write_string(&abs_path, &rendered)?;
-            let reparsed = parse_what_if_markdown(&rendered)?;
-            let mode_schema = self.active_mode_schema()?;
-            self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
+            self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)?;
             return Ok(true);
         }
 
@@ -317,35 +335,23 @@ impl Vault {
         case_id: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
-        self.check_writable()?;
+        self.with_write_batch(|vault| {
+            vault.promote_what_if_branch_inner(branch_id, case_id, source_channel)
+        })
+    }
+
+    fn promote_what_if_branch_inner(
+        &mut self,
+        branch_id: &str,
+        case_id: &str,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
         let (normalized_branch, wi_rel_path, wi_abs_path) =
             self.normalize_what_if_branch_and_path(branch_id)?;
-        let prev_wi_markdown = wi_abs_path
-            .is_file()
-            .then(|| fs::read_to_string(&wi_abs_path))
-            .transpose()?;
-        let parsed_wi = prev_wi_markdown
-            .as_deref()
-            .and_then(|raw| parse_what_if_markdown(raw).ok());
-
-        // Enforce `baseline_changed` guard: if the branch's pivot disappeared from `main`, refuse promote!
-        let pivot_to_check = parsed_wi
-            .as_ref()
-            .map(|d| normalize_node_id(&d.frontmatter.pivot))
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                self.db
-                    .connection()
-                    .query_row(
-                        "SELECT COALESCE(pivot_node_id, '') FROM branches WHERE branch_id = ?1",
-                        rusqlite::params![&normalized_branch],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .ok()
-                    .map(|s| normalize_node_id(&s))
-                    .filter(|s| !s.is_empty())
-            });
-        if let Some(ref piv) = pivot_to_check {
+        let prev_wi_markdown = fs::read_to_string(&wi_abs_path)?;
+        let parsed_wi = parse_what_if_markdown(&prev_wi_markdown)?;
+        let piv = normalize_node_id(&parsed_wi.frontmatter.pivot);
+        if !piv.is_empty() {
             let pivot_on_main: bool = self.db.connection().query_row(
                 "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
                 rusqlite::params![piv],
@@ -358,45 +364,27 @@ impl Vault {
             }
         }
 
-        let target_case_id = if !case_id.trim().is_empty() {
+        let target_case_id = if case_id.trim().is_empty() {
+            parsed_wi.frontmatter.case_id
+        } else {
             case_id.trim().to_string()
-        } else if let Some(ref p) = parsed_wi {
-            p.frontmatter.case_id.clone()
-        } else {
-            let db_case_id: String = self
-                .db
-                .connection()
-                .query_row(
-                    "SELECT COALESCE(case_id, '') FROM branches WHERE branch_id = ?1",
-                    rusqlite::params![&normalized_branch],
-                    |r| r.get(0),
-                )
-                .unwrap_or_default();
-            if db_case_id.trim().is_empty() {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "{normalized_branch} has no case_id to promote into"
-                )));
-            }
-            db_case_id
         };
-        let branch_title = parsed_wi
-            .as_ref()
-            .map(|d| d.frontmatter.title.clone())
-            .unwrap_or_else(|| normalized_branch.trim_start_matches("what-if/").to_string());
+        let branch_title = parsed_wi.frontmatter.title;
+        if parsed_wi.nodes.is_empty() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "{normalized_branch} has no steps to promote"
+            )));
+        }
+        let nodes_to_promote = parsed_wi
+            .nodes
+            .iter()
+            .map(AstNode::to_upsert_node_input)
+            .collect();
 
-        let nodes_to_promote: Vec<UpsertNodeInput> = if let Some(ref p) = parsed_wi {
-            p.nodes.iter().map(AstNode::to_upsert_node_input).collect()
-        } else {
-            Vec::new()
-        };
-
-        let case_rel_path = format!("cases/{target_case_id}.md");
-        let case_abs_path = Self::resolve_rel_path_in_root(&self.root, &case_rel_path)?;
-        let prev_case_markdown = case_abs_path
-            .is_file()
-            .then(|| fs::read_to_string(&case_abs_path))
-            .transpose()?;
-
+        // Remove this branch from replay while updating main. Both changes share
+        // the same file journal and SQLite transaction, including the undo entry.
+        self.replace_file(&wi_rel_path, Some(&prev_wi_markdown), None)?;
+        self.db.forget_what_if_branch(&normalized_branch)?;
         let upsert_res = self.upsert(
             &UpsertCaseRequest {
                 case_id: target_case_id.clone(),
@@ -412,80 +400,65 @@ impl Vault {
             source_channel,
         )?;
 
-        if wi_abs_path.exists() {
-            fs::remove_file(&wi_abs_path)?;
-        }
-        let _ = self.db.forget_what_if_branch(&normalized_branch)?;
-
-        let mut combined_snapshots = vec![MutationFileSnapshot {
-            rel_path: case_rel_path,
-            previous_markdown: prev_case_markdown,
-        }];
-        if let Some(wi_md) = prev_wi_markdown {
-            combined_snapshots.push(MutationFileSnapshot {
-                rel_path: wi_rel_path,
-                previous_markdown: Some(wi_md),
-            });
-        }
-        let files_json = serde_json::to_string(&combined_snapshots)?;
+        // Use exactly the before-image that upsert checked and replaced.
+        let mut snapshots = self
+            .db
+            .undoable_mutation(Some(&upsert_res.mutation_id))?
+            .ok_or(KeystaveError::NothingToUndo)?
+            .snapshots;
+        snapshots.push(MutationFileSnapshot {
+            rel_path: wi_rel_path,
+            previous_markdown: Some(prev_wi_markdown),
+        });
+        let files_json = serde_json::to_string(&snapshots)?;
+        let after_hash = self.snapshot_hash_after(&snapshots)?;
         let summary =
             format!("promote {normalized_branch} ({branch_title}) -> {target_case_id}.md");
-        let _ = self.db.connection().execute(
-            "UPDATE mutation_log SET files_snapshot_json = ?1, summary = ?2 WHERE mutation_id = ?3",
-            rusqlite::params![files_json, summary, upsert_res.mutation_id],
-        );
+        let changed = self.db.connection().execute(
+            "UPDATE mutation_log SET files_snapshot_json = ?1, summary = ?2, after_hash = ?3 WHERE mutation_id = ?4",
+            rusqlite::params![files_json, summary, after_hash, upsert_res.mutation_id],
+        )?;
+        if changed != 1 {
+            return Err(KeystaveError::InvalidInput(
+                "Missing promotion undo record".into(),
+            ));
+        }
 
         Ok(upsert_res)
     }
 
     pub fn discard_what_if_branch(&mut self, branch_id: &str) -> Result<()> {
-        self.check_writable()?;
+        self.with_write_batch(|vault| vault.discard_what_if_branch_inner(branch_id))
+    }
+
+    fn discard_what_if_branch_inner(&mut self, branch_id: &str) -> Result<()> {
         if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
             return Ok(());
         }
         let (normalized_branch, wi_rel_path, wi_abs_path) =
             self.normalize_what_if_branch_and_path(branch_id)?;
-        let prev_wi_markdown = wi_abs_path
-            .is_file()
-            .then(|| fs::read_to_string(&wi_abs_path))
-            .transpose()?;
-
-        if let Some(wi_md) = prev_wi_markdown {
-            let parsed = parse_what_if_markdown(&wi_md).ok();
-            let case_id = parsed
-                .as_ref()
-                .map(|d| d.frontmatter.case_id.clone())
-                .unwrap_or_else(|| "what-if".to_string());
-            let title = parsed
-                .as_ref()
-                .map(|d| d.frontmatter.title.clone())
-                .unwrap_or_else(|| normalized_branch.clone());
-            let mutation_id = format!("mut-{}", &Uuid::new_v4().simple().to_string()[..12]);
-            let summary = format!("discard {normalized_branch} ({title})");
-            let after_hash = blake3::hash(normalized_branch.as_bytes())
-                .to_hex()
-                .to_string();
-            let snapshots = vec![MutationFileSnapshot {
+        if let Some(wi_md) = read_optional(&wi_abs_path)? {
+            let parsed = parse_what_if_markdown(&wi_md)?;
+            let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+            let summary = format!("discard {normalized_branch} ({})", parsed.frontmatter.title);
+            self.replace_file(&wi_rel_path, Some(&wi_md), None)?;
+            let snapshots = [MutationFileSnapshot {
                 rel_path: wi_rel_path.clone(),
                 previous_markdown: Some(wi_md.clone()),
             }];
             self.db.record_mutation_with_snapshots(
                 &mutation_id,
-                &case_id,
+                &parsed.frontmatter.case_id,
                 &wi_rel_path,
                 "what-if:discard",
                 &summary,
                 &wi_md,
                 &snapshots,
-                &after_hash,
+                &self.snapshot_hash_after(&snapshots)?,
                 "",
             )?;
         }
-
-        if wi_abs_path.exists() {
-            fs::remove_file(&wi_abs_path)?;
-        }
-        let _ = self.db.forget_what_if_branch(&normalized_branch)?;
+        self.db.forget_what_if_branch(&normalized_branch)?;
         Ok(())
     }
 
@@ -496,12 +469,10 @@ impl Vault {
         falsified_by_node_id: Option<&str>,
         invalidated_at: &str,
     ) -> Result<()> {
-        let (_normalized_branch, _rel_path, abs_path) =
-            self.normalize_what_if_branch_and_path(branch_id)?;
-        if !abs_path.is_file() {
+        let (_, rel_path, abs_path) = self.normalize_what_if_branch_and_path(branch_id)?;
+        let Some(raw) = read_optional(&abs_path)? else {
             return Ok(());
-        }
-        let raw = fs::read_to_string(&abs_path)?;
+        };
         let mut parsed = parse_what_if_markdown(&raw)?;
         let target_clean = normalize_node_id(target_node_id);
         if target_clean.is_empty() {
@@ -569,12 +540,7 @@ impl Vault {
             }
         }
 
-        let rendered = render_what_if_markdown(&parsed.frontmatter, &parsed.nodes);
-        atomic_write_string(&abs_path, &rendered)?;
-        let reparsed = parse_what_if_markdown(&rendered)?;
-        let mode_schema = self.active_mode_schema()?;
-        self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
-        Ok(())
+        self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)
     }
 
     pub fn update_what_if_branch_meta(
@@ -583,8 +549,18 @@ impl Vault {
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<()> {
-        self.check_writable()?;
-        let (normalized_branch, _rel_path, abs_path) =
+        self.with_write_batch(|vault| {
+            vault.update_what_if_branch_meta_inner(branch_id, title, hypothesis)
+        })
+    }
+
+    fn update_what_if_branch_meta_inner(
+        &mut self,
+        branch_id: &str,
+        title: Option<&str>,
+        hypothesis: Option<&str>,
+    ) -> Result<()> {
+        let (normalized_branch, rel_path, abs_path) =
             self.normalize_what_if_branch_and_path(branch_id)?;
         if !abs_path.is_file() {
             return Err(KeystaveError::InvalidInput(format!(
@@ -599,12 +575,7 @@ impl Vault {
         if let Some(new_hyp) = hypothesis {
             parsed.frontmatter.hypothesis = new_hyp.trim().to_string();
         }
-        let rendered = render_what_if_markdown(&parsed.frontmatter, &parsed.nodes);
-        atomic_write_string(&abs_path, &rendered)?;
-        let reparsed = parse_what_if_markdown(&rendered)?;
-        let mode_schema = self.active_mode_schema()?;
-        self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
-        Ok(())
+        self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)
     }
 
     pub fn clone_what_if_branch(
@@ -614,10 +585,21 @@ impl Vault {
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<BranchWhatIfResponse> {
-        self.check_writable()?;
+        self.with_write_batch(|vault| {
+            vault.clone_what_if_branch_inner(source_branch_id, target_branch_id, title, hypothesis)
+        })
+    }
+
+    fn clone_what_if_branch_inner(
+        &mut self,
+        source_branch_id: &str,
+        target_branch_id: &str,
+        title: Option<&str>,
+        hypothesis: Option<&str>,
+    ) -> Result<BranchWhatIfResponse> {
         let (src_branch, _src_rel, src_abs) =
             self.normalize_what_if_branch_and_path(source_branch_id)?;
-        let (dst_branch, _dst_rel, dst_abs) =
+        let (dst_branch, dst_rel, dst_abs) =
             self.normalize_what_if_branch_and_path(target_branch_id)?;
         if src_branch == dst_branch {
             return Err(KeystaveError::InvalidInput(format!(
@@ -662,11 +644,7 @@ impl Vault {
             extra: parsed.frontmatter.extra.clone(),
         };
         let inserted_node_ids: Vec<String> = parsed.nodes.iter().map(|n| n.id.clone()).collect();
-        let rendered = render_what_if_markdown(&dst_frontmatter, &parsed.nodes);
-        atomic_write_string(&dst_abs, &rendered)?;
-        let reparsed = parse_what_if_markdown(&rendered)?;
-        let mode_schema = self.active_mode_schema()?;
-        self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
+        self.write_what_if_doc(&dst_rel, None, &dst_frontmatter, &parsed.nodes)?;
 
         Ok(BranchWhatIfResponse {
             branch_id: dst_branch,

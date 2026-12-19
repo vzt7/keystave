@@ -1,0 +1,151 @@
+//! Mainline ids are project-wide. Resolve all auto-generated ids while holding
+//! the same writer lock as the subsequent Markdown and graph updates.
+use std::collections::{HashMap, HashSet};
+
+use super::{UpsertCaseRequest, Vault};
+use crate::ast::normalize_node_id;
+use crate::error::{KeystaveError, Result};
+use crate::graph::{GraphDb, MAIN_BRANCH};
+use crate::mode::ModeSchema;
+
+impl UpsertCaseRequest {
+    pub(super) fn target_principles_set(&self) -> &str {
+        self.principles_file
+            .as_deref()
+            .map(|s| s.trim().trim_end_matches(".md"))
+            .filter(|s| !s.is_empty() && !s.contains('/') && !s.starts_with('.'))
+            .unwrap_or("core-principles")
+    }
+}
+
+impl Vault {
+    pub(super) fn validate_upsert_ids(&self, req: &UpsertCaseRequest) -> Result<()> {
+        if !req.nodes.is_empty() {
+            GraphDb::validate_main_ids(
+                self.db.connection(),
+                &format!("cases/{}.md", req.case_id),
+                req.nodes.iter().map(|n| n.id.as_str()),
+            )?;
+        }
+        if req.principles.is_empty() && req.promote_node_ids.is_empty() {
+            return Ok(());
+        }
+
+        let mut reserved: HashSet<_> = req.nodes.iter().map(|n| normalize_node_id(&n.id)).collect();
+        if !req.principles.is_empty() {
+            GraphDb::validate_main_ids(
+                self.db.connection(),
+                &format!("principles/{}.md", req.target_principles_set()),
+                req.principles.iter().map(|p| p.id.as_str()),
+            )?;
+            for principle in &req.principles {
+                let id = normalize_node_id(&principle.id);
+                if !reserved.insert(id.clone()) {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Duplicate node id #{id} in upsert"
+                    )));
+                }
+            }
+        }
+        for raw in &req.promote_node_ids {
+            let source = normalize_node_id(raw);
+            // Moving an existing prin-* from the case preserves its identity.
+            // A generated prin-* must never rewrite an existing principle.
+            if !source.starts_with("prin-") {
+                let target = format!("prin-{source}");
+                if !reserved.insert(target.clone()) || self.main_id_exists(&target)? {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Cannot promote #{source}: #{target} is already in use"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn main_id_exists(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .connection()
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1 AND branch_id = ?2)")?
+            .query_row([id, MAIN_BRANCH], |r| r.get(0))?)
+    }
+
+    pub(super) fn next_free_id(&self, stem: &str, seq: &mut usize, width: usize) -> Result<String> {
+        loop {
+            let id = format!("{stem}-{:0width$}", *seq);
+            *seq += 1;
+            if !self.main_id_exists(&id)? {
+                return Ok(id);
+            }
+        }
+    }
+
+    pub fn write_case_template(
+        &mut self,
+        rel_path: &str,
+        render: impl FnOnce(&str) -> String,
+    ) -> Result<String> {
+        if !rel_path.starts_with("cases/") || !rel_path.ends_with(".md") {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Invalid case path: {rel_path}"
+            )));
+        }
+        self.with_write_batch(|vault| {
+            let id = vault.next_free_id("f", &mut 1, 3)?;
+            vault.write_document_inner(rel_path, &render(&id), true, None, "desktop")
+        })
+    }
+
+    pub(super) fn assign_capture_ids(
+        &self,
+        req: &mut UpsertCaseRequest,
+        mode: &ModeSchema,
+        source: Option<&str>,
+    ) -> Result<()> {
+        let tag = if source.is_some() { "src" } else { "auto" };
+        let mut seq = 1;
+        let mut assigned = HashMap::new();
+        for node in &mut req.nodes {
+            let old = normalize_node_id(&node.id);
+            let prefix = mode.resolve_kind(&node.kind).class.id_prefix();
+            node.id = self.next_free_id(&format!("{prefix}-{tag}"), &mut seq, 2)?;
+            if assigned
+                .insert(old.clone(), format!("#{}", node.id))
+                .is_some()
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Duplicate node id #{old} in capture"
+                )));
+            }
+        }
+
+        // Fix both forward and backward references within this capture. Links
+        // into the existing graph (e.g. recalled principles) remain untouched.
+        let mut previous = None;
+        for node in &mut req.nodes {
+            for ids in [
+                &mut node.causes,
+                &mut node.supports,
+                &mut node.depends_on,
+                &mut node.links,
+                &mut node.falsifies,
+                &mut node.supersedes,
+            ] {
+                for id in ids {
+                    if let Some(new) = assigned.get(&normalize_node_id(id)) {
+                        id.clone_from(new);
+                    }
+                }
+            }
+            if let Some(citation) = source {
+                node.causes = previous.into_iter().collect();
+                previous = Some(format!("#{}", node.id));
+                if !citation.is_empty() && !node.sources.iter().any(|s| s == citation) {
+                    node.sources.push(citation.to_owned());
+                }
+            }
+        }
+        Ok(())
+    }
+}

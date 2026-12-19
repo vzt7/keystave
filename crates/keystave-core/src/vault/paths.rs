@@ -391,11 +391,46 @@ pub(crate) fn write_private_file_atomic(target: &Path, bytes: &[u8]) -> Result<(
 }
 
 pub(super) fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
+    atomic_write_checked(path, content, |_| Ok(()))
+}
+
+pub(super) fn atomic_write_checked(
+    path: &Path,
+    content: &str,
+    before_rename: impl FnOnce(&fs::File) -> Result<()>,
+) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp_path = path.with_extension("md.tmp");
-    fs::write(&tmp_path, content.as_bytes())?;
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    use std::io::Write;
+    let mut tmp_path = path.with_added_extension("tmp");
+    // A concurrent writer or a previous crash can leave a file at the usual path.
+    // Never truncate it or follow a link supplied by the project.
+    if tmp_path.is_file() {
+        tmp_path = path.with_added_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Ok(metadata) = path.metadata() {
+            use std::os::unix::fs::PermissionsExt;
+            options.mode(metadata.permissions().mode() & 0o777);
+        }
+    }
+    let mut file = options.open(&tmp_path)?;
+    let result = file
+        .write_all(content.as_bytes())
+        .map_err(KeystaveError::from)
+        .and_then(|()| before_rename(&file));
+    drop(file);
+    let result = result.and_then(|()| {
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(tmp_path);
+    }
+    result
 }

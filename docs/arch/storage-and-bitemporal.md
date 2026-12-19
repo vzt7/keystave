@@ -2,6 +2,7 @@
 
 - **Entry points**: `crates/keystave-core/src/{vault,graph}/`, `crates/keystave-core/src/{vault,graph,layout,router,semantic,watcher,format_versions}.rs`, [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py), `tests/datasets/`
 - **Tests**: [`m1_acceptance.rs`](../../crates/keystave-core/tests/m1_acceptance.rs), [`m2_acceptance.rs`](../../crates/keystave-core/tests/m2_acceptance.rs), [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs), [`external_edits.rs`](../../crates/keystave-core/tests/external_edits.rs), [`recall_hybrid.rs`](../../crates/keystave-core/tests/recall_hybrid.rs), [`semantic_recall.rs`](../../crates/keystave-core/tests/semantic_recall.rs), [`upsert_guards.rs`](../../crates/keystave-core/tests/upsert_guards.rs), [`write_dates.rs`](../../crates/keystave-core/tests/write_dates.rs)
+- **Write and recovery tests** — [node IDs](../../crates/keystave-core/tests/node_identity.rs), [partial failures](../../crates/keystave-core/tests/write_atomicity.rs), [undo](../../crates/keystave-core/tests/undo_conflicts.rs), [mode changes](../../crates/keystave-core/tests/mode_transactions.rs), [rebuild](../../crates/keystave-core/tests/rebuild_history.rs), [editor history](../../crates/keystave-renderer/tests/document_history.rs) and [journal recovery](../../crates/keystave-core/src/vault/batch.rs).
 - **Related**: Markdown AST, mode & theme schemas: [`schemas-and-modes.md`](../standards/schemas-and-modes.md); IPC & MCP write contracts: [`ipc-and-mcp-contracts.md`](../standards/ipc-and-mcp-contracts.md); timeline & `what-if/*` UI: [`timeline-and-what-if.md`](../modules/timeline-and-what-if.md)
 
 ## 1. Colocated Multi-Project Vault Layout
@@ -24,7 +25,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
     ├── .gitignore                   # Managed block ignoring graph.sqlite*, vectors.sqlite*, *.lock, config.toml, secrets.*, agent-sessions/, plugin-state.json; cases/principles/what-if/modes/themes/project.json stay committable
     ├── project.json                 # ProjectSummary (project_id, name, mode, description, format version)
     ├── config.toml                  # Non-secret per-project BYOK routing overrides
-    ├── graph.sqlite                 # Derived SQLite WAL + FTS5 cache + what-if/* sandboxes + mutation_log (rebuildable)
+    ├── graph.sqlite                 # Derived graph, FTS5 and branch projections plus local history and commit marker
     ├── vectors.sqlite               # Optional derived semantic vector cache (WAL, L2-normalized f16 blobs keyed by node_id/branch_id/text_hash; created only when ext.semantic-recall is enabled, rebuildable)
     ├── cases/*.md                   # Tier 2 (`cases/`): structured bi-temporal causal nodes rendered on the canvas
     ├── principles/*.md              # Tier 3 (`principles/`): cross-case principles, lore, or guidelines
@@ -42,7 +43,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 
 ## 2. SQLite Schema Contract (`.keystave/graph.sqlite`)
 
-Authoritative DDL lives in [`crates/keystave-core/src/graph/schema.rs`](../../crates/keystave-core/src/graph/schema.rs) (`PRAGMA user_version = 1`; older/incompatible caches rebuild automatically from Markdown, newer versions open read-only). `GraphDb::open_read_only` uses `PRAGMA query_only = ON` for concurrent WAL reads.
+Authoritative DDL lives in [`crates/keystave-core/src/graph/schema.rs`](../../crates/keystave-core/src/graph/schema.rs) (`PRAGMA user_version = 1`; older or incompatible derived tables rebuild from Markdown, newer formats open read-only using an in-memory graph). `GraphDb::open_read_only` uses `PRAGMA query_only = ON` for concurrent WAL reads.
 
 | Table | Primary Key | Key Columns & Constraints |
 | :--- | :--- | :--- |
@@ -56,12 +57,19 @@ Authoritative DDL lives in [`crates/keystave-core/src/graph/schema.rs`](../../cr
 | `principle_docs` | `file_path` | `principles_set`, `content_hash` (tracks empty principle files so `sync_all` stays a no-op, [PIT-38](../lessons/pitfalls.md)) |
 | `branches` | `branch_id` | `parent_branch_id`, `case_id`, `pivot_node_id`, `title`, `hypothesis` (`main` or `what-if/<slug>`) |
 | `mutation_log` | `mutation_id` | `case_id`, `file_path`, `source_channel`, `summary`, `previous_markdown`, `files_snapshot_json`, `after_hash`, `what_if_snapshot_json`, `undone` |
+| `file_commit` | `id = 1` | Last file batch token, initialized on the first write and committed with the index and history |
+
+The graph is derived. **History and the recovery marker are local state**. `Vault::rebuild` and automatic schema repair replace only derived tables in a transaction on the existing connection. Readers can continue to use the WAL. Replay errors, incompatible history and newer versions stop replacement. Deleting the database by hand loses history, which Markdown cannot reconstruct.
 
 ## 3. Sync, Watcher & Byte-Exact Undo Protocol
 
-1. **Atomic lossless writes (`Vault::upsert` / `Vault::invalidate` / `Vault::revalidate`)**: Snapshot original `.md` into `mutation_log`, weave AST updates losslessly (preserving frontmatter order, inline tokens, and prose), and sync SQLite + 3D layout coordinates in one `<5ms` transaction. Rewriting an existing node without its edges is refused unless `allow_replace_edges` is set ([PIT-34](../lessons/pitfalls.md)).
-2. **External edits (`VaultWatcher`)**: Watches the active project folder (re-aimed on project switch) with debounced batching and full rescan on OS queue overflow. `Vault::sync_all` compares BLAKE3 content hashes so self-writes are no-ops, re-indexes changed files, replays `what-if/*.md` over `main`, and forgets deleted documents. `sync_all` also runs on project switch, before MCP tool calls, on CLI startup, and when `graph.sqlite` is absent.
-3. **Byte-exact undo (`Vault::undo`)**: Restores `files_snapshot_json` (multi-file atomic snapshot) or `previous_markdown` byte-for-byte and re-syncs SQLite—removing newly created files whose prior snapshot was `null` and cleanly restoring promoted/discarded `what-if/*.md` files.
+1. **Checked writes.** [Vault batches](../../crates/keystave-core/src/vault/batch.rs) serialize cooperating processes with a project-local `.keystave/write.lock` and use one SQLite write transaction. Nested graph operations use savepoints. The AST preserves frontmatter order, inline tokens and prose. Replacing existing edges requires `allow_replace_edges` ([PIT-34](../lessons/pitfalls.md)). Mainline ID ownership is checked during writes and replay ([schema rules](../standards/schemas-and-modes.md#11-casesmd-syntax)).
+2. **Recovery.** Before each replacement or deletion Core saves the original bytes or explicit absence, intended content digests and commit tokens in the private `.keystave/.backup/pending-write.json` journal. It checks current bytes before replacement and checks final versions before committing. Failure rolls back SQLite and restores the files. On reopen a matching commit token means cleanup only. Otherwise recovery verifies all targets before restoring any. An unknown revision, damaged journal or divergent file stops recovery and keeps the journal for investigation. External editors do not acquire the project lock.
+3. **External edits (`VaultWatcher`)**: Watches the active project folder (re-aimed on project switch) with debounced batching and full rescan on OS queue overflow. `Vault::sync_all` compares BLAKE3 content hashes so self-writes are no-ops, re-indexes changed files, replays `what-if/*.md` over `main`, and forgets deleted documents. `sync_all` also runs on project switch, before MCP tool calls, on CLI startup, and when `graph.sqlite` is absent.
+4. **History.** Each recorded edit gets a unique mutation ID. `files_snapshot_json` distinguishes an absent file from an empty one. `after_hash` stores a single file's BLAKE3 digest or `absent`. Multiple files use a versioned digest over the ordered paths, presence flags and content hashes. Editor saves with identical bytes leave history alone.
+5. **Undo.** An omitted ID selects the latest pending entry. An explicit ID must match a pending entry exactly. [Undo](../../crates/keystave-core/src/vault/undo.rs) verifies every target before restoring bytes, deleting files created by that entry, re-indexing and marking the entry undone in one batch. External changes, later edits to a target and unverifiable legacy hashes such as length-only records leave the files and entry untouched. Older entries with verifiable content hashes remain usable.
+
+The M1 latency gate measures three genuine single-file edits without concurrent fixture flushes from the other M1 tests. The fastest sync must stay below 5 ms and recall over 1,000 nodes below 3 ms. A separate two-connection test exercises concurrent ID allocation and undo ordering.
 
 ## 4. Bi-Temporal Queries & Non-Destructive `stale` Cascade
 

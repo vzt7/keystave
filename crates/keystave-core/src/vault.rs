@@ -6,7 +6,9 @@ use crate::format_versions::{PROJECT_CONFIG_SCHEMA, PROJECT_FORMAT};
 use crate::graph::GraphDb;
 use crate::mode::ModeSchema;
 
+mod batch;
 mod config;
+mod identity;
 mod lifecycle;
 mod modes;
 mod mutations;
@@ -15,6 +17,7 @@ mod secrets;
 mod sources;
 mod sync;
 mod types;
+mod undo;
 mod what_if;
 
 #[cfg(test)]
@@ -36,6 +39,7 @@ pub use types::{
 };
 
 pub struct Vault {
+    pending_files: Option<batch::FileBatch>,
     pub(super) root: PathBuf,
     pub(super) config: VaultConfigFile,
     pub(super) db: GraphDb,
@@ -46,45 +50,56 @@ impl Vault {
     /// Reads the single project-level domain mode ID from `.keystave/project.json` (falling back to
     /// `config.vault.default_mode`).
     pub fn active_mode_id(&self) -> String {
-        let meta_path = self.root.join(".keystave").join("project.json");
-        if let Ok(raw) = fs::read_to_string(&meta_path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(m) = val
-                    .get("mode")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    return m.to_string();
-                }
-            }
-        }
-        self.config.vault.default_mode.clone()
+        Self::project_mode(&Self::project_metadata(&self.root), &self.config).to_string()
+    }
+
+    fn project_metadata(root: &Path) -> serde_json::Value {
+        fs::read_to_string(root.join(".keystave/project.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    fn project_mode<'a>(meta: &'a serde_json::Value, config: &'a VaultConfigFile) -> &'a str {
+        meta.get("mode")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&config.vault.default_mode)
     }
 
     /// Whether any project persistence artifact (`graph.sqlite`, `project.json`, `config.toml`, or
     /// the active `.keystave/modes/<id>.yml`) declares a format/schema version higher than this build.
     pub fn is_read_only_newer_format(&self) -> bool {
-        if self.db.is_read_only_newer_version() || self.config.schema > PROJECT_CONFIG_SCHEMA {
-            return true;
-        }
-        let meta_path = self.root.join(".keystave").join("project.json");
-        if let Ok(raw) = fs::read_to_string(&meta_path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(fmt_ver) = val
-                    .get("keystave")
-                    .and_then(|k| k.get("format"))
-                    .and_then(|f| f.as_u64())
-                {
-                    if fmt_ver > PROJECT_FORMAT as u64 {
-                        return true;
-                    }
-                }
+        self.db.is_read_only_newer_version()
+            || Self::project_uses_newer_format(&self.root, &self.config)
+    }
+
+    fn project_uses_newer_format(root: &Path, config: &VaultConfigFile) -> bool {
+        let meta = Self::project_metadata(root);
+        config.schema > PROJECT_CONFIG_SCHEMA
+            || meta["keystave"]["format"]
+                .as_u64()
+                .is_some_and(|version| version > u64::from(PROJECT_FORMAT))
+            || Self::mode_uses_newer_schema(root, Self::project_mode(&meta, config))
+    }
+
+    fn mode_uses_newer_schema(root: &Path, id: &str) -> bool {
+        // Flattened snapshots start with a plain integer schema header. Re-read it on
+        // every sync without resolving all kinds. Other YAML and library modes use
+        // the normal loader, including files with comments or reordered keys.
+        let path = root.join(".keystave/modes").join(format!("{id}.yml"));
+        if let Ok(raw) = fs::read_to_string(path) {
+            if let Some(version) = raw
+                .lines()
+                .next()
+                .and_then(|line| line.strip_prefix("schema: "))
+                .and_then(|value| value.parse::<u32>().ok())
+            {
+                return version > crate::MODE_SCHEMA;
             }
         }
-        let mode_id = self.active_mode_id();
-        ModeSchema::load_from_vault(&self.root, &mode_id)
-            .is_ok_and(|schema| schema.read_only_newer_schema)
+        ModeSchema::load_from_vault(root, id).is_ok_and(|schema| schema.read_only_newer_schema)
     }
 
     pub(super) fn check_writable(&self) -> Result<()> {

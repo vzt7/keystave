@@ -7,8 +7,14 @@ use keystave_core::{
 };
 use tempfile::TempDir;
 
+// This gate measures single-file latency. The other fixtures can run together,
+// but their journal flushes and WAL checkpoints must not overlap the benchmark.
+// Concurrent writers are exercised independently in write_atomicity.rs.
+static FIXTURE_IO: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 #[test]
 fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
@@ -63,6 +69,7 @@ fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
 
 #[test]
 fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
+    let _guard = FIXTURE_IO.write().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
@@ -198,6 +205,7 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
 
 #[test]
 fn test_m1_exit_gate_3_rebuild_idempotency() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
@@ -214,6 +222,7 @@ fn test_m1_exit_gate_3_rebuild_idempotency() {
 
 #[test]
 fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
@@ -388,6 +397,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
 
 #[test]
 fn test_sources_provenance_round_trip_and_extract() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 

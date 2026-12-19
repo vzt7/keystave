@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use uuid::Uuid;
@@ -7,10 +6,9 @@ use crate::error::{KeystaveError, Result};
 use crate::graph::{MutationFileSnapshot, OverviewResponse, SchemaFinding, MAIN_BRANCH};
 use crate::mode::{
     is_valid_mode_id, normalize_kind_key, KindSpec, LocalizedText, ModeSchema, NodeClass,
-    BUILTIN_MODE_IDS,
 };
 
-use super::paths::atomic_write_string;
+use super::batch::read_optional;
 use super::{ModeChangePreview, UndoResponse, Vault};
 
 impl Vault {
@@ -135,7 +133,18 @@ impl Vault {
         home_dir: Option<&Path>,
         source_channel: &str,
     ) -> Result<UndoResponse> {
-        self.check_writable()?;
+        self.with_write_batch(|vault| {
+            vault.apply_mode_schema_inner(mode_id, custom_yaml, home_dir, source_channel)
+        })
+    }
+
+    fn apply_mode_schema_inner(
+        &mut self,
+        mode_id: &str,
+        custom_yaml: Option<&str>,
+        home_dir: Option<&Path>,
+        source_channel: &str,
+    ) -> Result<UndoResponse> {
         let home_fallback;
         let effective_home = match home_dir {
             Some(h) => Some(h),
@@ -151,6 +160,16 @@ impl Vault {
             )));
         }
 
+        let pj_rel = ".keystave/project.json".to_string();
+        let prev_pj = read_optional(&self.mutation_path(&pj_rel)?)?;
+        let mode_rel = format!(".keystave/modes/{clean_id}.yml");
+        let prev_mode = read_optional(&self.mutation_path(&mode_rel)?)?;
+        if let Some(raw) = &prev_mode {
+            let draft = ModeSchema::validate_draft_in_home(raw, Some(&self.root), effective_home);
+            if draft.schema > crate::MODE_SCHEMA {
+                return Err(KeystaveError::InvalidInput(draft.errors.join("; ")));
+            }
+        }
         let flattened_yaml = if let Some(raw) = custom_yaml {
             let v = ModeSchema::validate_draft_in_home(raw, Some(&self.root), effective_home);
             if !v.valid {
@@ -167,46 +186,34 @@ impl Vault {
             }
             let hash = &blake3::hash(raw.as_bytes()).to_hex().to_string()[..12];
             resolved.to_flattened_snapshot_yaml(Some(format!("custom:{clean_id}@{hash}")))?
+        } else if let Some(yaml) =
+            Self::library_mode_snapshot(&self.root, clean_id, effective_home)?
+        {
+            yaml
         } else {
-            ModeSchema::require_known_with_home(&self.root, effective_home, clean_id)?;
-            if BUILTIN_MODE_IDS.contains(&clean_id) {
-                ModeSchema::builtin_snapshot_yaml(clean_id)?
-            } else if let Some(lib_file) = effective_home
-                .map(|h| h.join("modes").join(format!("{clean_id}.yml")))
-                .filter(|p| p.is_file())
-            {
-                let raw = fs::read_to_string(&lib_file)?;
-                let hash = &blake3::hash(raw.as_bytes()).to_hex().to_string()[..12];
-                let resolved = ModeSchema::parse_and_resolve_yaml_with_home(
-                    &raw,
-                    Some(&self.root),
-                    effective_home,
-                )?;
-                resolved.to_flattened_snapshot_yaml(Some(format!("library:{clean_id}@{hash}")))?
-            } else {
-                let proj_file = self
-                    .root
-                    .join(".keystave")
-                    .join("modes")
-                    .join(format!("{clean_id}.yml"));
-                let raw = fs::read_to_string(&proj_file)?;
-                let resolved = ModeSchema::parse_and_resolve_yaml_with_home(
-                    &raw,
-                    Some(&self.root),
-                    effective_home,
-                )?;
-                resolved.to_flattened_snapshot_yaml(resolved.origin.clone())?
-            }
+            let raw = prev_mode.as_deref().ok_or_else(|| {
+                KeystaveError::InvalidInput(format!("unknown mode \"{clean_id}\""))
+            })?;
+            let resolved = ModeSchema::parse_and_resolve_yaml_with_home(
+                raw,
+                Some(&self.root),
+                effective_home,
+            )?;
+            resolved.to_flattened_snapshot_yaml(resolved.origin.clone())?
         };
 
-        let pj_rel = ".keystave/project.json".to_string();
-        let pj_abs = self.root.join(&pj_rel);
-        let prev_pj = fs::read_to_string(&pj_abs).ok();
+        let summary_meta = crate::mcp::read_project_summary(&self.root, "project", "project");
+        let after_pj = crate::mcp::render_project_meta_preserving_extra(
+            prev_pj.as_deref(),
+            &summary_meta.project_id,
+            &summary_meta.name,
+            clean_id,
+            &summary_meta.description,
+        )
+        .map_err(|e| KeystaveError::InvalidInput(e.to_string()))?;
 
-        let mode_rel = format!(".keystave/modes/{clean_id}.yml");
-        let mode_abs = self.root.join(&mode_rel);
-        let prev_mode = fs::read_to_string(&mode_abs).ok();
-
+        self.replace_file(&mode_rel, prev_mode.as_deref(), Some(&flattened_yaml))?;
+        self.replace_file(&pj_rel, prev_pj.as_deref(), Some(&after_pj))?;
         let snapshots = vec![
             MutationFileSnapshot {
                 rel_path: pj_rel.clone(),
@@ -218,19 +225,7 @@ impl Vault {
             },
         ];
 
-        atomic_write_string(&mode_abs, &flattened_yaml)?;
-        let summary_meta = crate::mcp::read_project_summary(&self.root, "project", "project");
-        crate::mcp::write_project_meta_preserving_extra(
-            &self.root,
-            &summary_meta.project_id,
-            &summary_meta.name,
-            clean_id,
-            &summary_meta.description,
-        )
-        .map_err(|e| KeystaveError::InvalidInput(e.to_string()))?;
-
-        let after_pj = fs::read_to_string(&pj_abs)?;
-        let after_hash = blake3::hash(after_pj.as_bytes()).to_hex().to_string();
+        let after_hash = self.snapshot_hash_after(&snapshots)?;
         let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
         let summary = format!("Applied domain mode \"{clean_id}\" to project");
         self.db.record_mutation_with_snapshots(
@@ -247,8 +242,13 @@ impl Vault {
 
         self.invalidate_mode_cache();
         let active_schema = self.active_mode_schema()?;
+        if active_schema.read_only_newer_schema {
+            return Err(KeystaveError::InvalidInput(format!(
+                "mode \"{clean_id}\" uses a newer schema version and is read-only"
+            )));
+        }
         self.db.reclassify_nodes_with_mode(&active_schema)?;
-        let _ = self.sync_what_if_branches();
+        self.sync_what_if_branches()?;
 
         Ok(UndoResponse {
             mutation_id,
@@ -271,7 +271,30 @@ impl Vault {
         home_dir: Option<&Path>,
         source_channel: &str,
     ) -> Result<UndoResponse> {
-        self.check_writable()?;
+        self.with_write_batch(|vault| {
+            vault.classify_unclassified_kind_inner(
+                raw_kind,
+                target_class,
+                alias_to_kind,
+                label_zh,
+                label_en,
+                home_dir,
+                source_channel,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn classify_unclassified_kind_inner(
+        &mut self,
+        raw_kind: &str,
+        target_class: NodeClass,
+        alias_to_kind: Option<&str>,
+        label_zh: Option<&str>,
+        label_en: Option<&str>,
+        home_dir: Option<&Path>,
+        source_channel: &str,
+    ) -> Result<UndoResponse> {
         if target_class == NodeClass::Unclassified {
             return Err(KeystaveError::InvalidInput(
                 "target_class must be one of the 8 authored classes, not unclassified".to_string(),
@@ -294,12 +317,19 @@ impl Vault {
 
         let active_id = self.active_mode_id();
         let mode_rel = format!(".keystave/modes/{active_id}.yml");
-        let mode_abs = self.root.join(&mode_rel);
-        let prev_yaml = fs::read_to_string(&mode_abs).ok();
-
-        Self::snapshot_mode_if_missing_with_home(&self.root, &active_id, effective_home)?;
+        let prev_yaml = read_optional(&self.mutation_path(&mode_rel)?)?;
+        let initial;
+        let raw = if let Some(yaml) = &prev_yaml {
+            yaml
+        } else {
+            initial = Self::library_mode_snapshot(&self.root, &active_id, effective_home)?
+                .ok_or_else(|| {
+                    KeystaveError::InvalidInput(format!("unknown mode \"{active_id}\""))
+                })?;
+            &initial
+        };
         let mut schema =
-            ModeSchema::load_from_vault_with_home(&self.root, &active_id, effective_home)?;
+            ModeSchema::parse_and_resolve_yaml_with_home(raw, Some(&self.root), effective_home)?;
         if schema.read_only_newer_schema {
             return Err(KeystaveError::InvalidInput(format!(
                 "active mode \"{active_id}\" uses a newer schema version and is read-only"
@@ -373,8 +403,7 @@ impl Vault {
             effective_home,
         )?;
 
-        atomic_write_string(&mode_abs, &updated_yaml)?;
-        let after_hash = blake3::hash(updated_yaml.as_bytes()).to_hex().to_string();
+        self.replace_file(&mode_rel, prev_yaml.as_deref(), Some(&updated_yaml))?;
         let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
         let summary = format!(
             "Classified kind [{clean_kind}] as {} in mode \"{active_id}\"",
@@ -384,6 +413,7 @@ impl Vault {
             rel_path: mode_rel.clone(),
             previous_markdown: prev_yaml.clone(),
         }];
+        let after_hash = self.snapshot_hash_after(&snapshots)?;
         self.db.record_mutation_with_snapshots(
             &mutation_id,
             "__mode__",
@@ -399,7 +429,7 @@ impl Vault {
         self.invalidate_mode_cache();
         self.mode_cache.insert(active_id, validated.clone());
         self.db.reclassify_nodes_with_mode(&validated)?;
-        let _ = self.sync_what_if_branches();
+        self.sync_what_if_branches()?;
 
         Ok(UndoResponse {
             mutation_id,

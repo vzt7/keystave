@@ -359,7 +359,7 @@ impl GraphDb {
 
         let downstream = self.find_downstream_dependent_nodes(&req.branch_id, &target_id)?;
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(
             "UPDATE nodes SET status = 'falsified', invalidated_at = ?1, revalidated_at = NULL WHERE id = ?2 AND branch_id = ?3",
             params![invalidated_at, target_id, req.branch_id],
@@ -429,7 +429,7 @@ impl GraphDb {
 
         let candidate_downstream = self.find_downstream_dependent_nodes(&branch_id, &target_id)?;
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(
             "UPDATE nodes SET status = 'active', invalidated_at = NULL, revalidated_at = ?1 WHERE id = ?2 AND branch_id = ?3",
             params![revalidated_at, target_id, branch_id],

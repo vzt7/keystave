@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 use crate::error::{KeystaveError, Result};
 use crate::format_versions::GRAPH_DB_VERSION;
@@ -31,95 +31,80 @@ pub(super) const DETERMINISTIC_EPOCH: &str = "1970-01-01T00:00:00Z";
 
 pub struct GraphDb {
     pub(crate) conn: Connection,
-    pub(crate) needs_initial_sync: bool,
     pub(crate) read_only_newer_version: bool,
-}
-
-fn is_sqlite_lock_error(err: &KeystaveError) -> bool {
-    matches!(
-        err,
-        KeystaveError::Sqlite(rusqlite::Error::SqliteFailure(inner, _))
-            if matches!(inner.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-    )
 }
 
 impl GraphDb {
     pub fn open(sqlite_path: &Path) -> Result<Self> {
+        let mut db = Self::connect(sqlite_path)?;
+        if !db.read_only_newer_version && db.needs_index_rebuild()? {
+            let tx = db
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            schema::reset_derived_schema(&tx)?;
+            tx.commit()?;
+        }
+        Ok(db)
+    }
+
+    /// Opening a vault defers schema replacement until Markdown replay can join the same
+    /// transaction. Never unlink a potentially live SQLite file or its WAL to fix a cache.
+    pub(crate) fn connect(sqlite_path: &Path) -> Result<Self> {
         if let Some(parent) = sqlite_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let existed = sqlite_path.exists();
-        let mut conn = Connection::open(sqlite_path)?;
+        let conn = Connection::open(sqlite_path)?;
         conn.busy_timeout(Duration::from_millis(5000))?;
-        let mut needs_initial_sync = !existed;
-        let mut read_only_newer_version = false;
-
-        if existed {
-            let user_version: i32 = match conn.query_row("PRAGMA user_version", [], |r| r.get(0)) {
-                Ok(v) => v,
-                Err(rusqlite::Error::SqliteFailure(inner, _))
-                    if matches!(
-                        inner.code,
-                        ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
-                    ) =>
-                {
-                    return Err(KeystaveError::Sqlite(rusqlite::Error::SqliteFailure(
-                        inner, None,
-                    )));
-                }
-                Err(_) => 0,
-            };
-            if user_version > GRAPH_DB_VERSION {
-                // Newer DB format: never overwrite on disk; fall back to an in-memory index.
-                drop(conn);
-                conn = Connection::open_in_memory()?;
-                needs_initial_sync = true;
-                read_only_newer_version = true;
-            } else {
-                let mut needs_rebuild = user_version < GRAPH_DB_VERSION;
-                if !needs_rebuild {
-                    match schema::apply_additive_column_upgrades(&conn) {
-                        Ok(()) => {}
-                        Err(err) if is_sqlite_lock_error(&err) => return Err(err),
-                        Err(_) => needs_rebuild = true,
-                    }
-                }
-                if !needs_rebuild {
-                    match schema::sqlite_schema_matches_current(&conn) {
-                        Ok(true) => {}
-                        Ok(false) => needs_rebuild = true,
-                        Err(err) if is_sqlite_lock_error(&err) => return Err(err),
-                        Err(_) => needs_rebuild = true,
-                    }
-                }
-                if needs_rebuild {
-                    // Legacy unversioned or schema-incompatible cache: drop DB + WAL/SHM and rebuild cleanly from Markdown.
-                    drop(conn);
-                    schema::remove_sqlite_with_sidecars(sqlite_path);
-                    conn = Connection::open(sqlite_path)?;
-                    conn.busy_timeout(Duration::from_millis(5000))?;
-                    needs_initial_sync = true;
-                }
-            }
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > GRAPH_DB_VERSION {
+            return Self::read_only_projection();
         }
-
-        let db = Self {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA foreign_keys = ON;",
+        )?;
+        Ok(Self {
             conn,
-            needs_initial_sync,
-            read_only_newer_version,
-        };
-        db.init_pragmas_and_schema()?;
-        Ok(db)
+            read_only_newer_version: false,
+        })
+    }
+
+    pub(crate) fn needs_index_rebuild(&mut self) -> Result<bool> {
+        let version = schema::writable_version(&self.conn)?;
+        if version < GRAPH_DB_VERSION {
+            return Ok(true);
+        }
+        // Already-current databases never need a writer lock. Only commit an additive
+        // upgrade if it fixes the entire schema, otherwise replay Markdown atomically.
+        if schema::sqlite_schema_matches_current(&self.conn)? {
+            return Ok(false);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        schema::writable_version(&tx)?;
+        schema::apply_additive_column_upgrades(&tx)?;
+        if !schema::sqlite_schema_matches_current(&tx)? {
+            return Ok(true);
+        }
+        tx.commit()?;
+        Ok(false)
     }
 
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
-        let db = Self {
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        schema::reset_derived_schema(&conn)?;
+        Ok(Self {
             conn,
-            needs_initial_sync: false,
             read_only_newer_version: false,
-        };
-        db.init_pragmas_and_schema()?;
+        })
+    }
+
+    pub(crate) fn read_only_projection() -> Result<Self> {
+        let mut db = Self::open_in_memory()?;
+        db.read_only_newer_version = true;
         Ok(db)
     }
 
@@ -148,7 +133,6 @@ PRAGMA busy_timeout = 5000;",
         }
         Ok(Self {
             conn,
-            needs_initial_sync: false,
             read_only_newer_version: false,
         })
     }

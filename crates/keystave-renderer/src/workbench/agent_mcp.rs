@@ -189,31 +189,8 @@ impl WorkbenchController {
             bail!("the edit changes nothing");
         }
 
-        fs::write(&abs_path, updated.as_bytes())?;
-        if let Err(err) = vault.sync_file(&abs_path) {
-            fs::write(&abs_path, previous.as_bytes())?;
-            let _ = vault.sync_file(&abs_path);
-            bail!("the edited document no longer parses, so it was restored: {err:#}");
-        }
-        let case_id = Path::new(&clean_rel)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("doc");
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default();
-        let mutation_id = format!("mut-agent-{stamp:x}");
-        let summary = format!("Assistant edited {clean_rel}");
-        vault.db().record_mutation(
-            &mutation_id,
-            case_id,
-            &clean_rel,
-            AGENT_CHANNEL,
-            &summary,
-            &previous,
-            &format!("len-{}", updated.len()),
-        )?;
+        let mutation_id =
+            vault.save_source_document(&clean_rel, &updated, Some(&previous), AGENT_CHANNEL)?;
         let clip = |text: &str| -> String { text.chars().take(AGENT_DIFF_PREVIEW_CHARS).collect() };
         Ok(json!({
             "path": clean_rel,

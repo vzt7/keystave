@@ -42,13 +42,13 @@ Registered in [`piAgentRuntime.ts`](../../apps/desktop/src/piAgentRuntime.ts), [
 | :--- | :--- | :--- |
 | `keystave_recall` | `read` | Hybrid BM25/trigram/CJK + bilingual `queries[]` + optional `recall.seedProvider` plugin seeds (including opt-in `ext.semantic-recall` via Ollama or OpenAI-compatible embeddings) + 2-hop graph recall scoped to active branch & scrubber, with zero-hit `vault_hints` fallback. |
 | `keystave_overview` / `keystave_list_sources` / `keystave_read_document` | `read` | Project overview + source inventory, `sources/` extraction status, and document Markdown. |
-| `keystave_edit_document` | `write` | Exact-text undoable replacement strictly on free-form `sources/*` (refuses structured & `what-if/*` tiers). |
+| `keystave_edit_document` | `write` | Exact-text replacement on free-form `sources/*` only. Core checks the full original text again under the write lock and rolls back if logging the edit fails. |
 | `keystave_upsert` | `write` | Structured node upsert or raw dump structuring; routes full multi-edge, `@entity`, `@time`, and `@source` metadata to `upsert_what_if_node` on `what-if/*`. |
 | `keystave_invalidate` | `read` (`write` if `apply: true`) | Stale/falsified audit, or non-destructive falsification when `apply: true`. |
 | `keystave_branch_what_if` / `keystave_distill_principle` | `read` (`write` if immediate) | Interactive inline-editable proposal/draft card (title, pivot, `initial_relation`, premise, optional decision), or executes `create_what_if_branch` / `distill_principle`. |
 | `keystave_navigate` | `view` | `open_document`, `focus_node`, `set_time_slice`, `highlight_entity`, `switch_branch`, `set_view` (including registered `canvas.view` plugins). |
 | `keystave_create_document` / `keystave_extract_source` | `write` | Creates case/source note; extracts a source passage into a case citing it. |
-| `keystave_manage_what_if` / `keystave_undo` | `danger` | `delete_step` / `promote` / `discard` on `what-if/*`; reverts a `mutation_log` entry by id. |
+| `keystave_manage_what_if` / `keystave_undo` | `danger` | `delete_step` / `promote` / `discard` on `what-if/*`; reverts the requested pending entry only if its [file versions match](../arch/storage-and-bitemporal.md#3-sync-watcher--byte-exact-undo-protocol). |
 | plugin `agent.tool` | `risk` (`write` default) | Dynamic plugin tool with optional JSON Schema; cannot shadow built-in tools or downgrade built-in risk. |
 
 **Permission matrix (`[agent] permission` via `set_agent_permission`, default `confirm_risky`)**:

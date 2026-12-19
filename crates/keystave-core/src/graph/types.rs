@@ -277,6 +277,8 @@ pub struct EntityStat {
 pub struct MutationFileSnapshot {
     pub rel_path: String,
     /// `None` means the file did not exist prior to the mutation and should be deleted on undo.
+    /// Require an explicit null so that a missing field in a damaged log cannot delete a file.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub previous_markdown: Option<String>,
 }
 

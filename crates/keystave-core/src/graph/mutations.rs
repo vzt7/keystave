@@ -1,11 +1,50 @@
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 
-use crate::error::Result;
+use crate::error::{KeystaveError, Result};
 
 use super::types::MutationFileSnapshot;
 use super::GraphDb;
 
+pub(crate) struct UndoableMutation {
+    pub mutation_id: String,
+    pub case_id: String,
+    pub file_path: String,
+    pub previous_markdown: String,
+    pub source_channel: String,
+    pub what_if_snapshot_json: String,
+    pub snapshots: Vec<MutationFileSnapshot>,
+    pub after_hash: String,
+}
+
 impl GraphDb {
+    /// Digest of the intended file versions in snapshot order. Keep the original single-file
+    /// content hash for compatibility. A missing file and an empty file have distinct digests.
+    pub fn mutation_after_hash<'a>(
+        files: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    ) -> String {
+        let mut files = files.into_iter().peekable();
+        let Some(first) = files.next() else {
+            return String::new();
+        };
+        if files.peek().is_none() {
+            return match first.1 {
+                Some(text) => blake3::hash(text.as_bytes()).to_hex().to_string(),
+                None => "absent".into(),
+            };
+        }
+
+        let mut hash = blake3::Hasher::new();
+        for (path, contents) in std::iter::once(first).chain(files) {
+            hash.update(&(path.len() as u64).to_le_bytes());
+            hash.update(path.as_bytes());
+            hash.update(&[u8::from(contents.is_some())]);
+            if let Some(text) = contents {
+                hash.update(blake3::hash(text.as_bytes()).as_bytes());
+            }
+        }
+        format!("v1:{}", hash.finalize().to_hex())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn record_mutation(
         &self,
@@ -73,7 +112,7 @@ impl GraphDb {
         } else {
             serde_json::to_string(files_snapshots)?
         };
-        self.conn.execute(
+        let inserted = self.conn.execute(
             r#"
             INSERT INTO mutation_log (
                 mutation_id, case_id, file_path, source_channel, summary,
@@ -92,6 +131,11 @@ impl GraphDb {
                 what_if_snapshot_json
             ],
         )?;
+        if inserted != 1 {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Failed to record mutation {mutation_id}"
+            )));
+        }
         Ok(())
     }
 
@@ -123,74 +167,60 @@ impl GraphDb {
             Vec<MutationFileSnapshot>,
         )>,
     > {
-        if let Some(target_id) = mutation_id.filter(|s| !s.trim().is_empty()) {
-            let row = self
-                .conn
-                .query_row(
-                    r#"
-                    SELECT mutation_id, case_id, file_path, previous_markdown, source_channel,
-                           COALESCE(what_if_snapshot_json, ''), COALESCE(files_snapshot_json, '[]')
-                    FROM mutation_log
-                    WHERE mutation_id = ?1 AND undone = 0
-                    LIMIT 1
-                    "#,
-                    params![target_id],
-                    |r| {
-                        let files_raw: String = r.get(6)?;
-                        let files: Vec<MutationFileSnapshot> =
-                            serde_json::from_str(&files_raw).unwrap_or_default();
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
-                            r.get::<_, String>(5)?,
-                            files,
-                        ))
-                    },
-                )
-                .optional()?;
-            if row.is_some() {
-                return Ok(row);
-            }
-        }
-        let row = self
-            .conn
-            .query_row(
-                r#"
-                SELECT mutation_id, case_id, file_path, previous_markdown, source_channel,
-                       COALESCE(what_if_snapshot_json, ''), COALESCE(files_snapshot_json, '[]')
-                FROM mutation_log
-                WHERE undone = 0
-                ORDER BY rowid DESC
-                LIMIT 1
-                "#,
-                [],
-                |r| {
-                    let files_raw: String = r.get(6)?;
-                    let files: Vec<MutationFileSnapshot> =
-                        serde_json::from_str(&files_raw).unwrap_or_default();
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        files,
-                    ))
-                },
+        Ok(self.undoable_mutation(mutation_id)?.map(|entry| {
+            (
+                entry.mutation_id,
+                entry.case_id,
+                entry.file_path,
+                entry.previous_markdown,
+                entry.source_channel,
+                entry.what_if_snapshot_json,
+                entry.snapshots,
             )
-            .optional()?;
-        Ok(row)
+        }))
+    }
+
+    pub(crate) fn undoable_mutation(
+        &self,
+        mutation_id: Option<&str>,
+    ) -> Result<Option<UndoableMutation>> {
+        // Only an omitted ID means "latest". A stale, blank or already undone ID must
+        // never select an unrelated mutation, even when a new write has arrived.
+        let mut stmt = self.conn.prepare_cached(
+            r#"
+            SELECT mutation_id, case_id, file_path, previous_markdown, source_channel,
+                   what_if_snapshot_json, files_snapshot_json, after_hash
+            FROM mutation_log
+            WHERE undone = 0 AND mutation_id = COALESCE(?1, (
+                SELECT mutation_id FROM mutation_log WHERE undone = 0 ORDER BY rowid DESC LIMIT 1
+            ))
+            "#,
+        )?;
+        let mut rows = stmt.query(params![mutation_id])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some(UndoableMutation {
+            mutation_id: row.get(0)?,
+            case_id: row.get(1)?,
+            file_path: row.get(2)?,
+            previous_markdown: row.get(3)?,
+            source_channel: row.get(4)?,
+            what_if_snapshot_json: row.get(5)?,
+            // A damaged multi-file snapshot must never degrade into a single-file undo.
+            snapshots: serde_json::from_str(&row.get::<_, String>(6)?)?,
+            after_hash: row.get(7)?,
+        }))
     }
 
     pub fn mark_mutation_undone(&self, mutation_id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE mutation_log SET undone = 1 WHERE mutation_id = ?1",
+        let changed = self.conn.execute(
+            "UPDATE mutation_log SET undone = 1 WHERE mutation_id = ?1 AND undone = 0",
             params![mutation_id],
         )?;
+        if changed != 1 {
+            return Err(KeystaveError::NothingToUndo);
+        }
         Ok(())
     }
 

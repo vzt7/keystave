@@ -13,12 +13,12 @@ use crate::ast::{
 use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
 use crate::graph::{
-    BranchWhatIfRequest, InvalidateRequest, InvalidateResponse, MutationFileSnapshot,
-    RecallRequest, RecallResponse, RevalidateRequest, RevalidateResponse, MAIN_BRANCH,
+    InvalidateRequest, InvalidateResponse, MutationFileSnapshot, RecallRequest, RecallResponse,
+    RevalidateRequest, RevalidateResponse, MAIN_BRANCH,
 };
 use crate::mode::NodeClass;
 
-use super::paths::atomic_write_string;
+use super::batch::read_optional;
 use super::{UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault};
 
 fn refuse_dropping_edges(existing_markdown: &str, nodes: &[UpsertNodeInput]) -> Result<()> {
@@ -62,6 +62,15 @@ impl Vault {
         req: &UpsertCaseRequest,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
+        self.with_write_batch(|vault| vault.upsert_inner(req, source_channel, false))
+    }
+
+    fn upsert_inner(
+        &mut self,
+        req: &UpsertCaseRequest,
+        source_channel: &str,
+        append_only: bool,
+    ) -> Result<UpsertCaseResponse> {
         self.check_writable()?;
         let start = Instant::now();
         let branch = req.branch_id.trim();
@@ -75,6 +84,7 @@ impl Vault {
             ));
         }
 
+        self.validate_upsert_ids(req)?;
         let mode_schema = self.active_mode_schema()?;
         if mode_schema.read_only_newer_schema {
             return Err(KeystaveError::InvalidInput(format!(
@@ -88,7 +98,6 @@ impl Vault {
         let mut upserted_principle_ids = Vec::new();
         let mut unclassified_set: BTreeSet<String> = BTreeSet::new();
         let mut primary_rel_path = String::new();
-        let mut after_hash = String::new();
 
         // 1. Optional case upsert + optional candidate promotion from this case
         if !req.case_id.trim().is_empty()
@@ -96,19 +105,11 @@ impl Vault {
                 || req.case_meta.is_some()
                 || !req.promote_node_ids.is_empty())
         {
-            let case_file = self
-                .root
-                .join(".keystave")
-                .join("cases")
-                .join(format!("{}.md", req.case_id));
             let rel_path = format!("cases/{}.md", req.case_id);
+            let case_file = self.mutation_path(&rel_path)?;
             primary_rel_path = rel_path.clone();
 
-            let previous_markdown = if case_file.exists() {
-                Some(fs::read_to_string(&case_file)?)
-            } else {
-                None
-            };
+            let previous_markdown = read_optional(&case_file)?;
             if !req.allow_replace_edges {
                 if let Some(raw) = previous_markdown.as_deref() {
                     refuse_dropping_edges(raw, &req.nodes)?;
@@ -127,6 +128,18 @@ impl Vault {
                         .collect()
                 })
                 .unwrap_or_default();
+
+            // An external editor can race allocation despite the project writer lock.
+            if append_only
+                && req
+                    .nodes
+                    .iter()
+                    .any(|n| previous_recorded.contains_key(&n.id))
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Write conflict: {rel_path} changed during capture. Retry the capture."
+                )));
+            }
 
             let ast_nodes: Vec<AstNode> = req
                 .nodes
@@ -203,26 +216,25 @@ impl Vault {
                 previous_markdown: previous_markdown.clone(),
             });
 
-            atomic_write_string(&case_file, &updated_markdown)?;
-            after_hash = blake3::hash(updated_markdown.as_bytes())
+            self.replace_file(
+                &rel_path,
+                previous_markdown.as_deref(),
+                Some(&updated_markdown),
+            )?;
+            let after_hash = blake3::hash(updated_markdown.as_bytes())
                 .to_hex()
                 .to_string();
             let parsed_doc = parse_case_markdown(&updated_markdown)?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
-            let _ = self.sync_what_if_branches();
+            self.sync_what_if_branches()?;
 
             if !promoted_items.is_empty() {
-                let target_pset = req
-                    .principles_file
-                    .as_deref()
-                    .map(|s| s.trim().trim_end_matches(".md"))
-                    .filter(|s| !s.is_empty() && !s.contains('/') && !s.starts_with('.'))
-                    .unwrap_or("core-principles");
                 let prin_ids = self.write_principle_items_with_snapshot(
-                    target_pset,
+                    req.target_principles_set(),
                     &promoted_items,
                     &mut snapshots,
+                    true,
                 )?;
                 upserted_principle_ids.extend(prin_ids);
             }
@@ -230,12 +242,7 @@ impl Vault {
 
         // 2. Optional direct `principles` upsert into `principles/<principles_file>.md`
         if !req.principles.is_empty() {
-            let target_pset = req
-                .principles_file
-                .as_deref()
-                .map(|s| s.trim().trim_end_matches(".md"))
-                .filter(|s| !s.is_empty() && !s.contains('/') && !s.starts_with('.'))
-                .unwrap_or("core-principles");
+            let target_pset = req.target_principles_set();
             let items: Vec<PrincipleItem> = req
                 .principles
                 .iter()
@@ -249,18 +256,25 @@ impl Vault {
                     line_number: 0,
                 })
                 .collect();
-            let prin_ids =
-                self.write_principle_items_with_snapshot(target_pset, &items, &mut snapshots)?;
+            let prin_ids = self.write_principle_items_with_snapshot(
+                target_pset,
+                &items,
+                &mut snapshots,
+                false,
+            )?;
             if primary_rel_path.is_empty() {
                 primary_rel_path = format!("principles/{target_pset}.md");
-                after_hash = blake3::hash(prin_ids.join(",").as_bytes())
-                    .to_hex()
-                    .to_string();
             }
             upserted_principle_ids.extend(prin_ids);
         }
 
+        if snapshots.is_empty() {
+            return Err(KeystaveError::InvalidInput(
+                "Upsert requires a document change".into(),
+            ));
+        }
         let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+        let after_hash = self.snapshot_hash_after(&snapshots)?;
         let first_prev = snapshots
             .first()
             .and_then(|s| s.previous_markdown.as_deref())
@@ -315,13 +329,25 @@ impl Vault {
         principles_set: &str,
         items: &[PrincipleItem],
         snapshots: &mut Vec<MutationFileSnapshot>,
+        append_only: bool,
     ) -> Result<Vec<String>> {
         let rel_path = format!("principles/{principles_set}.md");
         let abs_path = Self::resolve_rel_path_in_root(&self.root, &rel_path)?;
-        let prev = abs_path
-            .exists()
-            .then(|| fs::read_to_string(&abs_path))
-            .transpose()?;
+        let prev = read_optional(&abs_path)?;
+        if append_only {
+            if let Some(raw) = &prev {
+                let doc = parse_principles_markdown(raw)?;
+                if let Some(item) = items
+                    .iter()
+                    .find(|p| doc.principles.iter().any(|q| p.id == q.id))
+                {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Cannot promote to #{}: already in use in {rel_path}",
+                        item.id
+                    )));
+                }
+            }
+        }
         if !snapshots.iter().any(|s| s.rel_path == rel_path) {
             snapshots.push(MutationFileSnapshot {
                 rel_path: rel_path.clone(),
@@ -330,7 +356,7 @@ impl Vault {
         }
         let updated =
             weave_upsert_into_principles_markdown(prev.as_deref(), principles_set, items)?;
-        atomic_write_string(&abs_path, &updated)?;
+        self.replace_file(&rel_path, prev.as_deref(), Some(&updated))?;
         let hash = blake3::hash(updated.as_bytes()).to_hex().to_string();
         let parsed = parse_principles_markdown(&updated)?;
         self.db.sync_principles_doc(&rel_path, &hash, &parsed)?;
@@ -342,16 +368,20 @@ impl Vault {
         req: &InvalidateRequest,
         source_channel: &str,
     ) -> Result<InvalidateResponse> {
+        self.with_write_batch(|vault| vault.invalidate_inner(req, source_channel))
+    }
+
+    fn invalidate_inner(
+        &mut self,
+        req: &InvalidateRequest,
+        source_channel: &str,
+    ) -> Result<InvalidateResponse> {
         self.check_writable()?;
         let res = self.db.invalidate_node(req)?;
 
         if req.branch_id == MAIN_BRANCH || req.branch_id.is_empty() {
-            let case_file = self
-                .root
-                .join(".keystave")
-                .join("cases")
-                .join(format!("{}.md", req.case_id));
             let rel_path = format!("cases/{}.md", req.case_id);
+            let case_file = self.mutation_path(&rel_path)?;
             if !case_file.exists() {
                 return Err(KeystaveError::CaseNotFound(req.case_id.clone()));
             }
@@ -364,7 +394,7 @@ impl Vault {
                 &res.stale_downstream_nodes,
             )?;
 
-            atomic_write_string(&case_file, &updated_markdown)?;
+            self.replace_file(&rel_path, Some(&previous_markdown), Some(&updated_markdown))?;
             let after_hash = blake3::hash(updated_markdown.as_bytes())
                 .to_hex()
                 .to_string();
@@ -390,7 +420,7 @@ impl Vault {
             let mode_schema = self.active_mode_schema()?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
-            let _ = self.sync_what_if_branches();
+            self.sync_what_if_branches()?;
         } else {
             self.persist_what_if_invalidation(
                 &req.branch_id,
@@ -408,16 +438,20 @@ impl Vault {
         req: &RevalidateRequest,
         source_channel: &str,
     ) -> Result<RevalidateResponse> {
+        self.with_write_batch(|vault| vault.revalidate_inner(req, source_channel))
+    }
+
+    fn revalidate_inner(
+        &mut self,
+        req: &RevalidateRequest,
+        source_channel: &str,
+    ) -> Result<RevalidateResponse> {
         self.check_writable()?;
         let res = self.db.revalidate_node(req)?;
 
         if req.branch_id == MAIN_BRANCH || req.branch_id.trim().is_empty() {
-            let case_file = self
-                .root
-                .join(".keystave")
-                .join("cases")
-                .join(format!("{}.md", req.case_id));
             let rel_path = format!("cases/{}.md", req.case_id);
+            let case_file = self.mutation_path(&rel_path)?;
             if !case_file.exists() {
                 return Err(KeystaveError::CaseNotFound(req.case_id.clone()));
             }
@@ -429,7 +463,7 @@ impl Vault {
                 &res.cleared_downstream_nodes,
             )?;
 
-            atomic_write_string(&case_file, &updated_markdown)?;
+            self.replace_file(&rel_path, Some(&previous_markdown), Some(&updated_markdown))?;
             let after_hash = blake3::hash(updated_markdown.as_bytes())
                 .to_hex()
                 .to_string();
@@ -453,7 +487,7 @@ impl Vault {
             let mode_schema = self.active_mode_schema()?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
-            let _ = self.sync_what_if_branches();
+            self.sync_what_if_branches()?;
         }
 
         Ok(res)
@@ -462,6 +496,17 @@ impl Vault {
     /// Removes a mainline node (and cleans up intra-case edge references to it) from `cases/<case_id>.md`
     /// with an undoable `mutation_log` snapshot.
     pub fn delete_case_node(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        source_channel: &str,
+    ) -> Result<UndoResponse> {
+        self.with_write_batch(|vault| {
+            vault.delete_case_node_inner(case_id, node_id, source_channel)
+        })
+    }
+
+    fn delete_case_node_inner(
         &mut self,
         case_id: &str,
         node_id: &str,
@@ -491,7 +536,7 @@ impl Vault {
         }
         let updated_markdown =
             remove_or_redirect_node_in_case_markdown(&previous_markdown, &clean_id, None)?;
-        atomic_write_string(&case_file, &updated_markdown)?;
+        self.replace_file(&rel_path, Some(&previous_markdown), Some(&updated_markdown))?;
         let after_hash = blake3::hash(updated_markdown.as_bytes())
             .to_hex()
             .to_string();
@@ -516,7 +561,7 @@ impl Vault {
         let mode_schema = self.active_mode_schema()?;
         self.db
             .sync_case_doc(&rel_path, &after_hash, &parsed_after, &mode_schema)?;
-        let _ = self.sync_what_if_branches();
+        self.sync_what_if_branches()?;
 
         Ok(UndoResponse {
             mutation_id,
@@ -530,89 +575,11 @@ impl Vault {
     }
 
     pub fn undo_mutation(&mut self, mutation_id: Option<&str>) -> Result<UndoResponse> {
-        self.check_writable()?;
-        let Some((
-            mutation_id,
-            case_id,
-            rel_file_path,
-            previous_markdown,
-            source_channel,
-            what_if_snapshot_json,
-            file_snapshots,
-        )) = self.db.pop_undoable_mutation_full(mutation_id)?
-        else {
-            return Err(KeystaveError::NothingToUndo);
-        };
-
-        let is_legacy_what_if_discard = file_snapshots.is_empty()
-            && (source_channel == "what-if:discard" || source_channel == "what-if-discard");
-
-        if !is_legacy_what_if_discard {
-            let mut mode_files_restored = false;
-            if !file_snapshots.is_empty() {
-                for snap in &file_snapshots {
-                    if snap.rel_path == ".keystave/project.json"
-                        || snap.rel_path.starts_with(".keystave/modes/")
-                    {
-                        mode_files_restored = true;
-                    }
-                    let target_path = Self::resolve_rel_path_in_root(&self.root, &snap.rel_path)
-                        .unwrap_or_else(|_| self.root.join(&snap.rel_path));
-                    match &snap.previous_markdown {
-                        None => {
-                            if target_path.exists() {
-                                fs::remove_file(&target_path)?;
-                            }
-                            let _ = self.db.forget_document(&snap.rel_path);
-                        }
-                        Some(prev_content) => {
-                            atomic_write_string(&target_path, prev_content)?;
-                            self.sync_file(&target_path)?;
-                        }
-                    }
-                }
-            } else {
-                let target_path = Self::resolve_rel_path_in_root(&self.root, &rel_file_path)
-                    .unwrap_or_else(|_| self.root.join(&rel_file_path));
-                if previous_markdown.is_empty() {
-                    if target_path.exists() {
-                        fs::remove_file(&target_path)?;
-                    }
-                    let _ = self.db.forget_document(&rel_file_path);
-                } else {
-                    atomic_write_string(&target_path, &previous_markdown)?;
-                    self.sync_file(&target_path)?;
-                }
-            }
-            if mode_files_restored {
-                self.invalidate_mode_cache();
-                if let Ok(schema) = self.active_mode_schema() {
-                    self.db.reclassify_nodes_with_mode(&schema)?;
-                }
-                let _ = self.sync_what_if_branches();
-            }
-        }
-
-        if !what_if_snapshot_json.trim().is_empty() && file_snapshots.is_empty() {
-            if let Ok(snap_req) =
-                serde_json::from_str::<BranchWhatIfRequest>(&what_if_snapshot_json)
-            {
-                let _ = self.branch_what_if(&snap_req)?;
-            }
-        }
-
-        self.db.mark_mutation_undone(&mutation_id)?;
-
-        Ok(UndoResponse {
-            mutation_id,
-            case_id,
-            file_path: rel_file_path,
-        })
+        self.with_write_batch(|vault| vault.undo_mutation_inner(mutation_id))
     }
 
     pub fn clear_mutation_log(&mut self) -> Result<usize> {
-        self.check_writable()?;
-        self.db.clear_mutation_log()
+        self.with_write_batch(|vault| vault.db.clear_mutation_log())
     }
 
     pub fn recall(&self, req: &RecallRequest) -> Result<RecallResponse> {
@@ -643,29 +610,14 @@ impl Vault {
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
-        let mode_schema = self.active_mode_schema()?;
-        let recall_query: String = raw_text.trim().chars().take(240).collect();
-        let recall_ctx = self
-            .recall(&RecallRequest {
-                query: (!recall_query.is_empty()).then_some(recall_query),
-                include_principles: true,
-                ..Default::default()
-            })
-            .ok();
-
-        let router = crate::router::StructurerRouter::new(self.config.router.clone());
-        let ctx = crate::router::StructuringContext {
-            case_id: case_id.to_string(),
+        self.append_capture(
+            case_id,
             section_heading,
-            raw_text: raw_text.to_string(),
-        };
-        let upsert_req = router.structure_natural_language(
-            &ctx,
-            &mode_schema,
-            recall_ctx.as_ref(),
+            raw_text,
+            None,
             default_date,
-        )?;
-        self.upsert(&upsert_req, source_channel)
+            source_channel,
+        )
     }
 
     pub fn extract_source_into_case(
@@ -674,6 +626,25 @@ impl Vault {
         section_heading: Option<String>,
         raw_text: &str,
         source_citation: &str,
+        default_date: &str,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        self.append_capture(
+            case_id,
+            section_heading,
+            raw_text,
+            Some(source_citation.trim()),
+            default_date,
+            source_channel,
+        )
+    }
+
+    fn append_capture(
+        &mut self,
+        case_id: &str,
+        section_heading: Option<String>,
+        raw_text: &str,
+        citation: Option<&str>,
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
@@ -693,37 +664,29 @@ impl Vault {
             section_heading,
             raw_text: raw_text.to_string(),
         };
-        let mut upsert_req = router.structure_natural_language(
+        let draft = router.structure_natural_language(
             &ctx,
             &mode_schema,
             recall_ctx.as_ref(),
             default_date,
         )?;
-        let citation = source_citation.trim().to_string();
-        let existing_count = self
-            .db
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM nodes WHERE case_id = ?1 AND branch_id = 'main'",
-                rusqlite::params![case_id],
-                |r| r.get::<_, usize>(0),
-            )
-            .unwrap_or(0);
-        let mut prev_id: Option<String> = None;
-        for (i, node) in upsert_req.nodes.iter_mut().enumerate() {
-            let prefix = mode_schema.resolve_kind(&node.kind).class.id_prefix();
-            let new_id = format!("{prefix}-src-{:02}", existing_count + i + 1);
-            if let Some(ref pid) = prev_id {
-                node.causes = vec![format!("#{pid}")];
-            } else {
-                node.causes.clear();
+        // A generated draft may propose ids that already exist. Only its nodes
+        // and metadata belong to this capture, scoped to the caller's case.
+        let mut request = UpsertCaseRequest {
+            case_id: ctx.case_id,
+            section_heading: draft.section_heading,
+            case_meta: draft.case_meta,
+            nodes: draft.nodes,
+            ..Default::default()
+        };
+        self.with_write_batch(|vault| {
+            // Include edits made directly in the destination since its last sync.
+            let path = vault.mutation_path(&format!("cases/{}.md", request.case_id))?;
+            if path.try_exists()? {
+                vault.sync_file(&path)?;
             }
-            node.id = new_id.clone();
-            prev_id = Some(new_id);
-            if !citation.is_empty() && !node.sources.contains(&citation) {
-                node.sources.push(citation.clone());
-            }
-        }
-        self.upsert(&upsert_req, source_channel)
+            vault.assign_capture_ids(&mut request, &mode_schema, citation)?;
+            vault.upsert_inner(&request, source_channel, true)
+        })
     }
 }

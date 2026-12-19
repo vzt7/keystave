@@ -1,24 +1,20 @@
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
 
 use rusqlite::Connection;
 
-use crate::error::Result;
+use crate::error::{KeystaveError, Result};
 use crate::format_versions::GRAPH_DB_VERSION;
 
 use super::GraphDb;
 
-fn sqlite_sidecar_path(sqlite_path: &Path, suffix: &str) -> std::path::PathBuf {
-    let mut os = sqlite_path.as_os_str().to_os_string();
-    os.push(suffix);
-    std::path::PathBuf::from(os)
-}
-
-pub(super) fn remove_sqlite_with_sidecars(sqlite_path: &Path) {
-    let _ = fs::remove_file(sqlite_path);
-    let _ = fs::remove_file(sqlite_sidecar_path(sqlite_path, "-wal"));
-    let _ = fs::remove_file(sqlite_sidecar_path(sqlite_path, "-shm"));
+pub(super) fn writable_version(conn: &Connection) -> Result<i32> {
+    let version = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > GRAPH_DB_VERSION {
+        return Err(KeystaveError::InvalidInput(
+            "Graph database was written by a newer version of Keystave and is read-only".into(),
+        ));
+    }
+    Ok(version)
 }
 
 const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
@@ -345,84 +341,78 @@ pub(super) fn rebuild_fts_tables_in_active_tx(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn core_tables_ready_for_fts_upgrade(conn: &Connection) -> Result<bool> {
-    let nodes_cols = table_columns(conn, "nodes")?;
-    let cases_cols = table_columns(conn, "cases")?;
-    Ok([
-        "id",
-        "branch_id",
-        "case_id",
-        "tier",
-        "kind",
-        "class",
-        "content",
-    ]
-    .iter()
-    .all(|c| nodes_cols.contains(*c))
-        && ["case_id", "title", "summary", "tags_json"]
-            .iter()
-            .all(|c| cases_cols.contains(*c)))
+fn upgrade_history_columns(conn: &Connection) -> Result<()> {
+    ensure_additive_column_in_tx(
+        conn,
+        "mutation_log",
+        "files_snapshot_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
+    ensure_additive_column_in_tx(
+        conn,
+        "mutation_log",
+        "what_if_snapshot_json",
+        "TEXT NOT NULL DEFAULT ''",
+    )
 }
 
+/// Recheck under the writer lock in case another opener has already updated the schema.
 pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
-    // Fast read-only pre-check so already-current DBs avoid taking a write lock on open.
-    let needs_branches_case_id = table_missing_column(conn, "branches", "case_id")?;
-    let needs_files_snapshot = table_missing_column(conn, "mutation_log", "files_snapshot_json")?;
-    let needs_fts_upgrade =
-        core_tables_ready_for_fts_upgrade(conn)? && fts_tables_need_upgrade(conn)?;
-    if !needs_branches_case_id && !needs_files_snapshot && !needs_fts_upgrade {
-        return Ok(());
+    ensure_additive_column_in_tx(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
+    upgrade_history_columns(conn)?;
+    if fts_tables_need_upgrade(conn)? && tables_match(conn, false)? {
+        rebuild_fts_tables_in_active_tx(conn)?;
     }
-
-    // Acquire write lock up front (`BEGIN IMMEDIATE`) and re-check inside the lock so two
-    // concurrent processes opening a legacy DB serialize cleanly and never hit duplicate-column DDL races.
-    conn.execute_batch("BEGIN IMMEDIATE;")?;
-    let outcome = (|| -> Result<()> {
-        ensure_additive_column_in_tx(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
-        ensure_additive_column_in_tx(
-            conn,
-            "mutation_log",
-            "files_snapshot_json",
-            "TEXT NOT NULL DEFAULT '[]'",
-        )?;
-        // Upgrade FTS5 indexes in place (preserving `mutation_log`) only when core tables already
-        // match the current schema (pre-v2 incompatible DBs fall through to full Markdown rebuild).
-        if core_tables_ready_for_fts_upgrade(conn)? && fts_tables_need_upgrade(conn)? {
-            rebuild_fts_tables_in_active_tx(conn)?;
-        }
-        Ok(())
-    })();
-
-    match outcome {
-        Ok(()) => {
-            conn.execute_batch("COMMIT;")?;
-            Ok(())
-        }
-        Err(err) => {
-            let _ = conn.execute_batch("ROLLBACK;");
-            Err(err)
-        }
-    }
+    Ok(())
 }
 
-pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
+fn tables_match(conn: &Connection, include_fts: bool) -> Result<bool> {
     for &(table, expected_cols) in EXPECTED_SQLITE_TABLES {
+        if !include_fts && matches!(table, "nodes_fts" | "nodes_fts_words") {
+            continue;
+        }
         let cols = table_columns(conn, table)?;
         if expected_cols.iter().any(|col| !cols.contains(*col)) {
             return Ok(false);
         }
     }
-    Ok(true)
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM branches WHERE branch_id = 'main')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
+    tables_match(conn, true)
 }
 
 impl GraphDb {
-    pub(super) fn init_pragmas_and_schema(&self) -> Result<()> {
-        self.conn.execute_batch(&format!(
-            r#"
-            PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
-            PRAGMA foreign_keys = ON;
-            PRAGMA busy_timeout = 5000;
+    pub(crate) fn check_index_version(&self) -> Result<()> {
+        writable_version(&self.conn)?;
+        Ok(())
+    }
+
+    pub(crate) fn reset_derived_schema(&self) -> Result<()> {
+        reset_derived_schema(&self.conn)
+    }
+}
+
+/// Called under a write transaction or on a fresh, private in-memory connection. Keep the
+/// operation log and commit markers in place so that undo order and recovery survive a rebuild.
+pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
+    writable_version(conn)?;
+    conn.execute_batch(&format!(
+        r#"
+            DROP TABLE IF EXISTS nodes_fts;
+            DROP TABLE IF EXISTS nodes_fts_words;
+            DROP TABLE IF EXISTS node_entities;
+            DROP TABLE IF EXISTS edges;
+            DROP TABLE IF EXISTS nodes;
+            DROP TABLE IF EXISTS cases;
+            DROP TABLE IF EXISTS principles;
+            DROP TABLE IF EXISTS principle_docs;
+            DROP TABLE IF EXISTS branches;
             PRAGMA user_version = {GRAPH_DB_VERSION};
 
             CREATE TABLE IF NOT EXISTS cases (
@@ -571,12 +561,16 @@ impl GraphDb {
             );
             "#
         ))?;
-        apply_additive_column_upgrades(&self.conn)?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
-             VALUES ('main', 'main', '', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z')",
-            [],
-        )?;
-        Ok(())
+    upgrade_history_columns(conn)?;
+    conn.execute(
+        "INSERT INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
+         VALUES ('main', 'main', '', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z')",
+        [],
+    )?;
+    if !sqlite_schema_matches_current(conn)? {
+        return Err(KeystaveError::InvalidInput(
+            "Cannot rebuild the graph without preserving the existing mutation_log schema".into(),
+        ));
     }
+    Ok(())
 }

@@ -7,17 +7,77 @@ use crate::ast::{
     parse_case_markdown, parse_principles_markdown, parse_what_if_markdown, ParsedWhatIfDoc,
 };
 use crate::error::Result;
-use crate::graph::GraphDb;
 
 use super::{RebuildStats, Vault};
 
+// A rusqlite Transaction borrows the connection and would prevent the callback from
+// using the rest of Vault. Keep the entire Vault borrowed until commit or rollback.
+struct IndexTransaction<'a>(&'a mut Vault);
+
+impl Drop for IndexTransaction<'_> {
+    fn drop(&mut self) {
+        let conn = self.0.db.connection();
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+fn markdown_paths(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    if dir.try_exists()? {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|s| s == "md") {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+    }
+    Ok(paths)
+}
+
 impl Vault {
+    /// Coordinate writers before reading the baseline. Nested operations use their
+    /// caller's transaction and the graph methods use savepoints for local rollback.
+    pub(super) fn with_index_transaction<T>(
+        &mut self,
+        apply: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if !self.db.connection().is_autocommit() {
+            return apply(self);
+        }
+        // A failed file batch restores its files *after* the SQL rollback. Take the
+        // same writer lock before reading Markdown so sync never indexes those bytes.
+        let _lock = if self.pending_files.is_none() && !self.db.is_read_only_newer_version() {
+            let lock = self.writer_lock()?;
+            self.check_writable()?;
+            if self.journal_path().try_exists()? {
+                self.db.check_index_version()?;
+                self.recover_locked()?;
+            }
+            Some(lock)
+        } else {
+            None
+        };
+        self.db.connection().execute_batch("BEGIN IMMEDIATE")?;
+        let tx = IndexTransaction(self);
+        tx.0.db.check_index_version()?;
+        let result = apply(tx.0)?;
+        tx.0.db.connection().execute_batch("COMMIT")?;
+        Ok(result)
+    }
+
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
+        self.with_index_transaction(Self::sync_all_inner)
+    }
+
+    fn sync_all_inner(&mut self) -> Result<(usize, usize)> {
         let (mut cases_forgotten, mut principles_forgotten) = (0usize, 0usize);
         for rel_path in self.db.indexed_document_paths()? {
             let physical = Self::resolve_rel_path_in_root(&self.root, &rel_path)
                 .unwrap_or_else(|_| self.root.join(&rel_path));
-            if !physical.exists() && self.db.forget_document(&rel_path)? {
+            if !physical.try_exists()? && self.db.forget_document(&rel_path)? {
                 if rel_path.starts_with("principles/") {
                     principles_forgotten += 1;
                 } else {
@@ -28,35 +88,21 @@ impl Vault {
 
         let mut principles_synced = principles_forgotten;
         let principles_dir = self.root.join(".keystave").join("principles");
-        if principles_dir.exists() {
-            let mut entries: Vec<PathBuf> = fs::read_dir(&principles_dir)?
-                .filter_map(|e| e.ok().map(|d| d.path()))
-                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
-                .collect();
-            entries.sort();
-            for path in entries {
-                if self.sync_file(&path)? {
-                    principles_synced += 1;
-                }
+        for path in markdown_paths(&principles_dir)? {
+            if self.sync_file_inner(&path, false)? {
+                principles_synced += 1;
             }
         }
 
         let mut cases_synced = cases_forgotten;
         let cases_dir = self.root.join(".keystave").join("cases");
-        if cases_dir.exists() {
-            let mut entries: Vec<PathBuf> = fs::read_dir(&cases_dir)?
-                .filter_map(|e| e.ok().map(|d| d.path()))
-                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
-                .collect();
-            entries.sort();
-            for path in entries {
-                if self.sync_file_inner(&path, false)? {
-                    cases_synced += 1;
-                }
+        for path in markdown_paths(&cases_dir)? {
+            if self.sync_file_inner(&path, false)? {
+                cases_synced += 1;
             }
         }
 
-        let _ = self.sync_what_if_branches()?;
+        self.sync_what_if_branches_inner()?;
 
         Ok((cases_synced, principles_synced))
     }
@@ -64,32 +110,24 @@ impl Vault {
     /// Replays all `.keystave/what-if/*.md` files over the current `main` baseline in SQLite and
     /// drops any SQLite `what-if/*` branch whose file was deleted on disk.
     pub fn sync_what_if_branches(&mut self) -> Result<usize> {
+        self.with_index_transaction(Self::sync_what_if_branches_inner)
+    }
+
+    fn sync_what_if_branches_inner(&mut self) -> Result<usize> {
         let what_if_dir = self.root.join(".keystave").join("what-if");
-        let mut disk_files: Vec<PathBuf> = if what_if_dir.is_dir() {
-            let mut list: Vec<PathBuf> = fs::read_dir(&what_if_dir)?
-                .filter_map(|e| e.ok().map(|d| d.path()))
-                .filter(|p| {
-                    p.extension().and_then(|s| s.to_str()) == Some("md")
-                        && p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|n| !n.starts_with('.'))
-                })
-                .collect();
-            list.sort();
-            list
-        } else {
-            Vec::new()
-        };
+        let disk_files = markdown_paths(&what_if_dir)?;
 
         let mut on_disk_branches: BTreeSet<String> = BTreeSet::new();
         let mut parsed_docs: Vec<ParsedWhatIfDoc> = Vec::with_capacity(disk_files.len());
-        for path in disk_files.drain(..) {
-            let Ok(raw) = fs::read_to_string(&path) else {
+        for path in disk_files {
+            if path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+            {
                 continue;
-            };
-            let Ok(mut doc) = parse_what_if_markdown(&raw) else {
-                continue;
-            };
+            }
+            let raw = fs::read_to_string(&path)?;
+            let mut doc = parse_what_if_markdown(&raw)?;
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 if doc.frontmatter.branch.trim().is_empty() || doc.frontmatter.branch == "what-if/"
                 {
@@ -118,10 +156,14 @@ impl Vault {
     }
 
     pub fn sync_file(&mut self, file_path: &Path) -> Result<bool> {
-        self.sync_file_inner(file_path, true)
+        self.with_index_transaction(|vault| vault.sync_file_inner(file_path, true))
     }
 
-    fn sync_file_inner(&mut self, file_path: &Path, replay_what_if: bool) -> Result<bool> {
+    pub(super) fn sync_file_inner(
+        &mut self,
+        file_path: &Path,
+        replay_what_if: bool,
+    ) -> Result<bool> {
         let abs_path = if file_path.is_absolute() {
             file_path.to_path_buf()
         } else if self.root.join(file_path).exists() {
@@ -168,7 +210,7 @@ impl Vault {
                 .db
                 .sync_case_doc(&rel_path, &content_hash, &doc, &mode_schema)?;
             if changed && replay_what_if {
-                let _ = self.sync_what_if_branches();
+                self.sync_what_if_branches_inner()?;
             }
             Ok(changed)
         }
@@ -176,26 +218,14 @@ impl Vault {
 
     pub fn rebuild(&mut self) -> Result<RebuildStats> {
         let start = Instant::now();
-        let ks_dir = self.root.join(".keystave");
-        let sqlite_path = ks_dir.join("graph.sqlite");
-        let wal_path = ks_dir.join("graph.sqlite-wal");
-        let shm_path = ks_dir.join("graph.sqlite-shm");
-
-        self.db = GraphDb::open_in_memory()?;
-        if sqlite_path.exists() {
-            let _ = fs::remove_file(&sqlite_path);
-        }
-        if wal_path.exists() {
-            let _ = fs::remove_file(&wal_path);
-        }
-        if shm_path.exists() {
-            let _ = fs::remove_file(&shm_path);
-        }
-
-        self.db = GraphDb::open(&sqlite_path)?;
-        self.invalidate_mode_cache();
-        let (cases_synced, principles_synced) = self.sync_all()?;
-        let snapshot_hash = self.db.snapshot_hash()?;
+        self.check_writable()?;
+        let ((cases_synced, principles_synced), snapshot_hash) =
+            self.with_index_transaction(|vault| {
+                vault.invalidate_mode_cache();
+                vault.db.reset_derived_schema()?;
+                let counts = vault.sync_all_inner()?;
+                Ok((counts, vault.db.snapshot_hash()?))
+            })?;
 
         Ok(RebuildStats {
             cases_synced,

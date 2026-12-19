@@ -109,10 +109,20 @@ impl Vault {
         if target.exists() {
             return Ok(());
         }
+        if let Some(yaml) = Self::library_mode_snapshot(root, mode_id, home_dir)? {
+            atomic_write_string(&target, &yaml)?;
+        }
+        Ok(())
+    }
+
+    /// Resolve a missing project snapshot without creating a file before validation.
+    pub(super) fn library_mode_snapshot(
+        root: &Path,
+        mode_id: &str,
+        home_dir: Option<&Path>,
+    ) -> Result<Option<String>> {
         if BUILTIN_MODE_IDS.contains(&mode_id) {
-            let snap = ModeSchema::builtin_snapshot_yaml(mode_id)?;
-            atomic_write_string(&target, &snap)?;
-            return Ok(());
+            return ModeSchema::builtin_snapshot_yaml(mode_id).map(Some);
         }
         if let Some(home) = home_dir {
             let lib_file = home.join("modes").join(format!("{mode_id}.yml"));
@@ -121,12 +131,17 @@ impl Vault {
                 let hash = &blake3::hash(raw.as_bytes()).to_hex().to_string()[..12];
                 let resolved =
                     ModeSchema::parse_and_resolve_yaml_with_home(&raw, Some(root), Some(home))?;
-                let snap = resolved
-                    .to_flattened_snapshot_yaml(Some(format!("library:{mode_id}@{hash}")))?;
-                atomic_write_string(&target, &snap)?;
+                if resolved.read_only_newer_schema {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "mode \"{mode_id}\" uses a newer schema version and is read-only"
+                    )));
+                }
+                return resolved
+                    .to_flattened_snapshot_yaml(Some(format!("library:{mode_id}@{hash}")))
+                    .map(Some);
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
@@ -145,22 +160,30 @@ impl Vault {
             toml::from_str(templates::DEFAULT_CONFIG_TOML)?
         };
 
-        let sqlite_path = ks_dir.join("graph.sqlite");
-        let db = GraphDb::open(&sqlite_path)?;
-        let needs_sync = db.needs_initial_sync;
+        let db = if Self::project_uses_newer_format(&root, &config) {
+            GraphDb::read_only_projection()?
+        } else {
+            GraphDb::connect(&ks_dir.join("graph.sqlite"))?
+        };
 
         let mut vault = Self {
             root,
             config,
             db,
             mode_cache: std::collections::BTreeMap::new(),
+            pending_files: None,
         };
-        if !vault.is_read_only_newer_format() {
-            let _ =
-                ensure_managed_keystave_gitignore(&vault.root.join(".keystave").join(".gitignore"));
-        }
-        if needs_sync {
+        if vault.db.is_read_only_newer_version() {
             vault.sync_all()?;
+            return Ok(vault);
+        }
+        vault.recover_interrupted_write()?;
+        let _ = ensure_managed_keystave_gitignore(&vault.root.join(".keystave").join(".gitignore"));
+        if vault.db.needs_index_rebuild()? {
+            vault.with_index_transaction(|vault| {
+                vault.db.reset_derived_schema()?;
+                vault.sync_all()
+            })?;
         }
         Ok(vault)
     }

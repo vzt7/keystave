@@ -215,36 +215,14 @@ impl WorkbenchController {
     ) -> Result<WorkbenchHudSnapshot> {
         self.ensure_project_writable()?;
         let clean_rel = normalize_rel_path_slashes(rel_path);
+        self.require_vault_mut()?
+            .save_source_document(&clean_rel, content, None, channel)?;
+        self.refresh_written_document(clean_rel)
+    }
+
+    fn refresh_written_document(&mut self, clean_rel: String) -> Result<WorkbenchHudSnapshot> {
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        let abs_path = Vault::resolve_rel_path_in_root(vault.root(), &clean_rel)?;
-        let previous_md = if abs_path.exists() {
-            fs::read_to_string(&abs_path).ok()
-        } else {
-            None
-        };
-        if let Some(parent) = abs_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&abs_path, content.as_bytes())?;
-        if let Some(prev) = previous_md.filter(|p| p != content) {
-            let case_id = Path::new(&clean_rel)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("doc");
-            let mut_id = format!("mut-edit-{}-{}", case_id, content.len());
-            let summary = format!("Edited {clean_rel}");
-            let _ = vault.db().record_mutation(
-                &mut_id,
-                case_id,
-                &clean_rel,
-                channel,
-                &summary,
-                &prev,
-                &format!("len-{}", content.len()),
-            );
-        }
-        vault.sync_file(&abs_path)?;
         let is_indexed = !clean_rel.starts_with("sources/");
         let next_scene = if is_indexed {
             Some(vault.compute_layout(show_overlay, true)?)
@@ -378,6 +356,7 @@ impl WorkbenchController {
         case_id: &str,
         title: &str,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
         let clean_slug: String = case_id
             .chars()
             .map(|c| {
@@ -415,10 +394,12 @@ impl WorkbenchController {
             _ => ("Core-Track", "痛点", "初始关键痛点与经历记录"),
         };
         let today = local_today();
-        let template = format!(
-            "---\ncase_id: {slug}\ntitle: \"{title}\"\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @{today} {first_text}\n"
-        );
-        self.write_and_sync_markdown_file(&rel_path, &template, "create-case")
+        self.require_vault_mut()?.write_case_template(&rel_path, |id| {
+            format!(
+                "---\ncase_id: {slug}\ntitle: \"{title}\"\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #{id} @{today} {first_text}\n"
+            )
+        })?;
+        self.refresh_written_document(rel_path)
     }
 
     /// IPC 13: Distills a reusable Principle entry (`[principle] #prin-xxx`) into `principles/core-principles.md`,
@@ -431,73 +412,25 @@ impl WorkbenchController {
         tags: Vec<String>,
         derived_from: Vec<String>,
     ) -> Result<WorkbenchHudSnapshot> {
-        let rel_path = "principles/core-principles.md";
         let first_case = self.first_case_id();
-        let existing_prin_count = self
-            .current_scene
-            .nodes
-            .iter()
-            .filter(|n| n.tier == "principle")
-            .count();
         let show_overlay = self.show_what_if_overlay;
-
         let vault = self.require_vault_mut()?;
-        let abs_path = Vault::resolve_rel_path_in_root(vault.root(), rel_path)?;
-        let previous_md = fs::read_to_string(&abs_path).unwrap_or_else(|_| {
-            "---\nprinciples_set: \"core-principles\"\n---\n\n# 核心经验与决策原则库\n".to_string()
-        });
-
-        let raw_id = principle_id
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| format!("prin-{:03}", existing_prin_count + 1));
-        let clean_id = raw_id.trim_start_matches('#').to_string();
-
-        let tags_list = if tags.is_empty() {
-            vec!["distilled".to_string(), "governance".to_string()]
-        } else {
-            tags
-        };
-        let derived_list = if derived_from.is_empty() {
-            first_case.into_iter().collect()
-        } else {
-            derived_from
-        };
-
-        let tags_formatted = tags_list
-            .iter()
-            .map(|t| format!("\"{t}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let derived_formatted = derived_list
-            .iter()
-            .map(|d| format!("\"{d}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-
-        let appended_block = format!(
-            "\n## [principle] #{clean_id} {title}\n- tags: [{tags_formatted}]\n- derived_from: [{derived_formatted}]\n- content: {content}\n"
-        );
-        let updated_md = format!("{}{}", previous_md.trim_end(), appended_block);
-
-        if let Some(parent) = abs_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&abs_path, updated_md.as_bytes())?;
-
-        let after_hash = format!("prin-distill-{clean_id}");
-        let mutation_id = format!("mut-prin-{clean_id}");
-        let summary = format!("Distilled principle #{clean_id} ({title})");
-        let _ = vault.db().record_mutation(
-            &mutation_id,
-            "principles",
-            rel_path,
-            "agent-assistant",
-            &summary,
-            &previous_md,
-            &after_hash,
-        );
-
-        let _ = vault.sync_file(&abs_path);
+        vault.distill_principle(keystave_core::UpsertPrincipleInput {
+            id: principle_id.unwrap_or_default(),
+            kind: "principle".to_owned(),
+            title: title.to_owned(),
+            content: content.to_owned(),
+            tags: if tags.is_empty() {
+                vec!["distilled".to_string(), "governance".to_string()]
+            } else {
+                tags
+            },
+            derived_from: if derived_from.is_empty() {
+                first_case.into_iter().collect()
+            } else {
+                derived_from
+            },
+        })?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
@@ -588,6 +521,34 @@ impl WorkbenchController {
         Ok(snap)
     }
 
+    fn move_and_rewrite_citations(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        from_rel: &str,
+        to_rel: &str,
+        is_dir: bool,
+    ) -> Result<usize> {
+        self.ensure_project_writable()?;
+        let vault = self.require_vault_mut()?;
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(from, to)?;
+        match vault.rewrite_source_citations_on_move(from_rel, to_rel, is_dir, "explorer-move") {
+            Ok(count) => Ok(count),
+            Err(error) => {
+                if from.try_exists()? || from.is_symlink() {
+                    bail!("{error}. Cannot restore {from_rel} because it was recreated. Source remains at {to_rel}");
+                }
+                fs::rename(to, from).with_context(|| {
+                    format!("{error}. Could not move {to_rel} back to {from_rel}")
+                })?;
+                Err(error.into())
+            }
+        }
+    }
+
     /// Moves or renames a source file or folder like [`Self::move_source_entry`], returning both
     /// the refreshed snapshot and the number of rewritten `@source:` citations across cases.
     pub fn move_source_entry_with_count(
@@ -616,15 +577,12 @@ impl WorkbenchController {
             if abs_to.exists() {
                 bail!("Destination `{clean_to_input}` already exists");
             }
-            if let Some(parent) = abs_to.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::rename(&abs_from, &abs_to)?;
-            let count = self.require_vault_mut()?.rewrite_source_citations_on_move(
+            let count = self.move_and_rewrite_citations(
+                &abs_from,
+                &abs_to,
                 &clean_from_input,
                 &clean_to_input,
                 false,
-                "explorer-move",
             )?;
             if self.active_file_path == clean_from_input {
                 self.active_file_path = clean_to_input;
@@ -653,17 +611,14 @@ impl WorkbenchController {
             if abs_to.exists() {
                 bail!("Destination `sources/{to_sub}` already exists");
             }
-            if let Some(parent) = abs_to.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::rename(&abs_from, &abs_to)?;
             let old_source_rel = format!("sources/{from_sub}");
             let new_source_rel = format!("sources/{to_sub}");
-            let count = self.require_vault_mut()?.rewrite_source_citations_on_move(
+            let count = self.move_and_rewrite_citations(
+                &abs_from,
+                &abs_to,
                 &old_source_rel,
                 &new_source_rel,
                 true,
-                "explorer-move",
             )?;
             let old_prefix = format!("{old_source_rel}/");
             if self.active_file_path.starts_with(&old_prefix) {
@@ -1044,7 +999,7 @@ impl WorkbenchController {
     pub fn rebuild_active_vault_index(&mut self) -> Result<WorkbenchHudSnapshot> {
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        let _ = vault.rebuild();
+        vault.rebuild()?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;

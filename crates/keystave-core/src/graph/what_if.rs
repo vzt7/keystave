@@ -8,7 +8,7 @@ use crate::mode::ModeSchema;
 use super::types::{BranchWhatIfRequest, BranchWhatIfResponse};
 use super::{GraphDb, DETERMINISTIC_EPOCH, MAIN_BRANCH};
 
-fn lookup_case_fts_meta(tx: &rusqlite::Transaction<'_>, case_id: &str) -> (String, String, String) {
+fn lookup_case_fts_meta(tx: &rusqlite::Connection, case_id: &str) -> (String, String, String) {
     tx.query_row(
         "SELECT title, summary, tags_json FROM cases WHERE case_id = ?1",
         params![case_id],
@@ -29,7 +29,7 @@ fn lookup_case_fts_meta(tx: &rusqlite::Transaction<'_>, case_id: &str) -> (Strin
 }
 
 fn copy_case_fts_to_branch(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     target_branch: &str,
     source_branch: &str,
     case_id: &str,
@@ -74,7 +74,7 @@ impl GraphDb {
         if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
             return Ok(false);
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute("DELETE FROM nodes WHERE branch_id = ?1", params![branch_id])?;
         tx.execute("DELETE FROM edges WHERE branch_id = ?1", params![branch_id])?;
         tx.execute(
@@ -116,7 +116,7 @@ impl GraphDb {
             doc.frontmatter.created_at.trim()
         };
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute("DELETE FROM nodes WHERE branch_id = ?1", params![branch_id])?;
         tx.execute("DELETE FROM edges WHERE branch_id = ?1", params![branch_id])?;
         tx.execute(
@@ -248,7 +248,7 @@ impl GraphDb {
         };
         let pivot_id = normalize_node_id(&req.pivot_node_id);
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(
             r#"
             INSERT OR REPLACE INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
@@ -449,7 +449,7 @@ impl GraphDb {
         let resolved = mode_schema.resolve_kind(&input.kind);
         let ast_node = input.into_ast_node(resolved.maturity_default, None);
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(
             r#"
             INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
@@ -528,7 +528,7 @@ impl GraphDb {
             )));
         }
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let deleted = tx.execute(
             "DELETE FROM nodes WHERE branch_id = ?1 AND id = ?2",
             params![branch_id, clean_id],

@@ -1442,17 +1442,40 @@ pub fn write_project_meta_preserving_extra(
     let ks_dir = project_root.join(".keystave");
     fs::create_dir_all(&ks_dir)?;
     let meta_path = ks_dir.join("project.json");
-    let mut obj = if let Ok(raw) = fs::read_to_string(&meta_path) {
-        serde_json::from_str::<serde_json::Map<String, Value>>(&raw).unwrap_or_default()
-    } else {
-        serde_json::Map::new()
+    let previous = match fs::read_to_string(&meta_path) {
+        Ok(raw) => Some(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
     };
+    let text = render_project_meta_preserving_extra(
+        previous.as_deref(),
+        project_id,
+        name,
+        mode,
+        description,
+    )?;
+    fs::write(meta_path, text)?;
+    Ok(())
+}
+
+/// Render from the exact bytes captured for undo, without reading or writing the file again.
+pub(crate) fn render_project_meta_preserving_extra(
+    previous: Option<&str>,
+    project_id: &str,
+    name: &str,
+    mode: &str,
+    description: &str,
+) -> Result<String> {
+    let mut obj = previous
+        .map(serde_json::from_str::<serde_json::Map<String, Value>>)
+        .transpose()?
+        .unwrap_or_default();
     let existing_format = obj
         .get("keystave")
         .and_then(|v| v.get("format"))
         .and_then(Value::as_u64)
-        .unwrap_or(1) as u32;
-    if existing_format > crate::PROJECT_FORMAT {
+        .unwrap_or(1);
+    if existing_format > u64::from(crate::PROJECT_FORMAT) {
         anyhow::bail!(
             "Refusing to overwrite project.json written by newer format {} (supported <= {})",
             existing_format,
@@ -1474,8 +1497,7 @@ pub fn write_project_meta_preserving_extra(
     obj.insert("mode".to_string(), json!(mode));
     obj.insert("description".to_string(), json!(description));
     let text = serde_json::to_string_pretty(&Value::Object(obj))?;
-    fs::write(&meta_path, format!("{text}\n"))?;
-    Ok(())
+    Ok(format!("{text}\n"))
 }
 
 pub fn read_project_summary(
@@ -1863,7 +1885,7 @@ fn recall_across_projects(
         let Ok(mut proj_vault) = Vault::open(&proj_root) else {
             continue;
         };
-        let _ = proj_vault.sync_all();
+        proj_vault.sync_all()?;
         let mut proj_req = req.clone();
         proj_req.external_seeds.clear();
         if let Some(pre) = precomputed_semantic {

@@ -405,7 +405,7 @@ fn ollama_cross_lingual_recall_incremental_sync_rebuild_reuse_and_min_score_hint
     assert_eq!(stats2.embedded_now, 0);
     assert_eq!(server.embed_requests.load(Ordering::Relaxed), calls_before);
 
-    // 3. `vault.rebuild()` wipes and recreates `graph.sqlite`, yet `vectors.sqlite` keeps 100% reuse!
+    // 3. `vault.rebuild()` rebuilds graph tables in place while reusing all of `vectors.sqlite`.
     vault.rebuild().unwrap();
     let stats3 = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
     assert_eq!(stats3.embedded_now, 0);

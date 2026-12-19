@@ -217,6 +217,19 @@ impl StructurerRouter {
 
         let mut nodes = Vec::new();
         let mut prev_node_id: Option<String> = None;
+        // A caller may upsert this deterministic draft directly. Scope the
+        // provisional ids to the input so a different draft cannot replace it.
+        let scope = blake3::hash(
+            format!(
+                "{}\0{}\0{}\0{}",
+                ctx.case_id,
+                ctx.section_heading.as_deref().unwrap_or_default(),
+                default_date,
+                ctx.raw_text
+            )
+            .as_bytes(),
+        )
+        .to_hex();
 
         for (idx, clause) in clauses.iter().enumerate() {
             let event_time = date_re
@@ -266,7 +279,7 @@ impl StructurerRouter {
             };
 
             let prefix = mode_schema.resolve_kind(&kind).class.id_prefix();
-            let node_id = format!("{prefix}-auto-{:02}", idx + 1);
+            let node_id = format!("{prefix}-auto-{:02}-{}", idx + 1, &scope[..16]);
 
             let causes = if let Some(ref prev) = prev_node_id {
                 vec![format!("#{prev}")]

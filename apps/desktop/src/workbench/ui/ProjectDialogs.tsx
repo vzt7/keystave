@@ -142,7 +142,7 @@ export function CreateProjectDialog() {
     void callIpcResult("list_mode_library", {}).then(({ result, error }) => {
       if (cancelled) return;
       if (!error && result && typeof result === "object") {
-        const modes = (result as { modes?: unknown }).modes;
+        const modes = result.modes;
         if (Array.isArray(modes)) {
           setUserModes((modes as ModeLibraryEntry[]).filter((m) => m.source === "user"));
           return;

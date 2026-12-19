@@ -14,6 +14,8 @@ use keystave_core::{
 use keystave_renderer::{WhatIfStepExtras, WorkbenchController};
 use serde_json::{json, Value};
 
+#[cfg(test)]
+mod ipc_contract_tests;
 mod ipc_payloads;
 
 pub const HOST_REVISIONS_CHANGED_EVENT: &str = "ks://revisions-changed";
@@ -645,6 +647,10 @@ impl TauriHostBridge {
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
     ) -> Result<Value> {
         let result = self.dispatch_ipc_inner(command, payload, known_revisions);
+        #[cfg(test)]
+        if let Ok(ref reply) = result {
+            ipc_contract_tests::assert_reply(command, reply);
+        }
         if matches!(
             command,
             "open_or_init_project_directory"
@@ -754,9 +760,9 @@ impl TauriHostBridge {
 
         match command {
             "set_viewport_dimension" => {
-                let p: ipc_payloads::DimensionPayload =
+                let p: ipc_payloads::SetViewportDimensionPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let dim_str = ipc_payloads::require_str(&p.dimension, "dimension")?;
+                let dim_str = p.dimension.as_str();
                 let dim = match dim_str {
                     "2d" => ViewportDimension::D2,
                     "2.5d" => ViewportDimension::D2_5,
@@ -771,7 +777,7 @@ impl TauriHostBridge {
                 }
             }
             "set_camera_orbit" => {
-                let p: ipc_payloads::CameraOrbitPayload =
+                let p: ipc_payloads::SetCameraOrbitPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let yaw = p.yaw.unwrap_or(-0.14);
                 let pitch = p.pitch.unwrap_or(0.72);
@@ -783,7 +789,7 @@ impl TauriHostBridge {
                 }
             }
             "set_scrubber_timestamp" => {
-                let p: ipc_payloads::ScrubberTimestampPayload =
+                let p: ipc_payloads::SetScrubberTimestampPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let frame = wb.set_scrubber_timestamp(p.timestamp)?;
                 if can_omit(wb)? {
@@ -793,7 +799,7 @@ impl TauriHostBridge {
                 }
             }
             "highlight_entity_thread" => {
-                let p: ipc_payloads::HighlightEntityPayload =
+                let p: ipc_payloads::HighlightEntityThreadPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let frame = wb.highlight_entity_thread(p.entity_name)?;
                 if can_omit(wb)? {
@@ -803,9 +809,9 @@ impl TauriHostBridge {
                 }
             }
             "set_visual_theme" => {
-                let p: ipc_payloads::ThemeIdPayload =
+                let p: ipc_payloads::SetVisualThemePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
+                let theme_id = p.theme_id.as_str();
                 let res = wb.set_visual_theme(theme_id)?;
                 if can_omit(wb)? {
                     Ok(wb.slim_view_snapshot())
@@ -816,22 +822,22 @@ impl TauriHostBridge {
             "save_canvas_theme" => {
                 let p: ipc_payloads::SaveCanvasThemePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let draft = p.theme.context("Missing 'theme' object")?;
+                let draft = p.theme;
                 let res = wb.save_canvas_theme(&draft)?;
                 Ok(serde_json::to_value(res)?)
             }
             "delete_canvas_theme" => {
-                let p: ipc_payloads::ThemeIdPayload =
+                let p: ipc_payloads::DeleteCanvasThemePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
+                let theme_id = p.theme_id.as_str();
                 let res = wb.delete_canvas_theme(theme_id)?;
                 Ok(serde_json::to_value(res)?)
             }
             "rename_canvas_theme" => {
                 let p: ipc_payloads::RenameCanvasThemePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
-                let new_id = ipc_payloads::require_str(&p.new_id, "new_id")?;
+                let theme_id = p.theme_id.as_str();
+                let new_id = p.new_id.as_str();
                 let res = wb.rename_canvas_theme(theme_id, new_id, p.name)?;
                 Ok(serde_json::to_value(res)?)
             }
@@ -846,7 +852,7 @@ impl TauriHostBridge {
             "submit_cmd_k_dump" => {
                 let p: ipc_payloads::SubmitCmdKDumpPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let raw_text = ipc_payloads::require_str(&p.raw_text, "raw_text")?;
+                let raw_text = p.raw_text.as_str();
                 let res = wb.submit_cmd_k_dump(p.case_id, raw_text)?;
                 Ok(serde_json::to_value(res)?)
             }
@@ -861,17 +867,17 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "open_markdown_file" => {
-                let p: ipc_payloads::RelPathPayload =
+                let p: ipc_payloads::OpenMarkdownFilePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let rel_path = ipc_payloads::require_str(&p.rel_path, "rel_path")?;
+                let rel_path = p.rel_path.as_str();
                 let snap = wb.open_markdown_file(rel_path)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "save_markdown_file" => {
                 let p: ipc_payloads::SaveMarkdownFilePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let rel_path = ipc_payloads::require_str(&p.rel_path, "rel_path")?;
-                let content = ipc_payloads::require_str(&p.content, "content")?;
+                let rel_path = p.rel_path.as_str();
+                let content = p.content.as_str();
                 let snap = wb.save_markdown_file(rel_path, content)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -879,7 +885,7 @@ impl TauriHostBridge {
                 let p: ipc_payloads::UpsertStructuredNodePayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let case_id = p.case_id.as_deref().unwrap_or("");
-                let node = p.node.context("Missing 'node' object")?;
+                let node = p.node;
                 let snap =
                     wb.upsert_structured_node(case_id, p.branch_id, node, p.section_heading)?;
                 Ok(serde_json::to_value(snap)?)
@@ -887,16 +893,16 @@ impl TauriHostBridge {
             "delete_structured_node" => {
                 let p: ipc_payloads::DeleteStructuredNodePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
-                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
+                let case_id = p.case_id.as_str();
+                let node_id = p.node_id.as_str();
                 let snap = wb.delete_structured_node(case_id, node_id, p.branch_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "promote_node_to_principle" => {
                 let p: ipc_payloads::PromoteNodeToPrinciplePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
-                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
+                let case_id = p.case_id.as_str();
+                let node_id = p.node_id.as_str();
                 let snap = wb.promote_node_to_principle(case_id, node_id, p.principles_file)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -912,9 +918,9 @@ impl TauriHostBridge {
                 }))
             }
             "validate_mode_draft" => {
-                let p: ipc_payloads::ModeYamlPayload =
+                let p: ipc_payloads::ValidateModeDraftPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let yaml = ipc_payloads::require_str(&p.yaml, "yaml")?;
+                let yaml = p.yaml.as_str();
                 let res = wb.validate_mode_draft(yaml);
                 Ok(json!({
                     "snapshot_omitted": true,
@@ -923,9 +929,9 @@ impl TauriHostBridge {
                 }))
             }
             "save_mode_to_library" => {
-                let p: ipc_payloads::ModeYamlPayload =
+                let p: ipc_payloads::SaveModeToLibraryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let yaml = ipc_payloads::require_str(&p.yaml, "yaml")?;
+                let yaml = p.yaml.as_str();
                 let (entry, modes) = wb.save_mode_to_library(yaml)?;
                 Ok(json!({
                     "snapshot_omitted": true,
@@ -937,8 +943,9 @@ impl TauriHostBridge {
                 }))
             }
             "delete_mode_from_library" => {
-                let p: ipc_payloads::ModeIdPayload = ipc_payloads::parse_payload(command, payload)?;
-                let mode_id = ipc_payloads::require_str(&p.mode_id, "mode_id")?;
+                let p: ipc_payloads::DeleteModeFromLibraryPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let mode_id = p.mode_id.as_str();
                 let modes = wb.delete_mode_from_library(mode_id)?;
                 Ok(json!({
                     "snapshot_omitted": true,
@@ -950,7 +957,7 @@ impl TauriHostBridge {
                 }))
             }
             "preview_mode_change" => {
-                let p: ipc_payloads::ModeChangePayload =
+                let p: ipc_payloads::PreviewModeChangePayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let mode_id = p.mode_id.as_deref().unwrap_or("");
                 let res = wb.preview_mode_change(mode_id, p.yaml.as_deref())?;
@@ -961,17 +968,17 @@ impl TauriHostBridge {
                 }))
             }
             "apply_mode_to_project" => {
-                let p: ipc_payloads::ModeChangePayload =
+                let p: ipc_payloads::ApplyModeToProjectPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let mode_id = ipc_payloads::require_str(&p.mode_id, "mode_id")?;
+                let mode_id = p.mode_id.as_str();
                 let snap = wb.apply_mode_to_project(mode_id, p.yaml.as_deref())?;
                 Ok(serde_json::to_value(snap)?)
             }
             "classify_unclassified_kind" => {
                 let p: ipc_payloads::ClassifyUnclassifiedKindPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let kind = ipc_payloads::require_str(&p.kind, "kind")?;
-                let target_class = ipc_payloads::require_str(&p.target_class, "target_class")?;
+                let kind = p.kind.as_str();
+                let target_class = p.target_class.as_str();
                 let snap = wb.classify_unclassified_kind(
                     kind,
                     target_class,
@@ -984,21 +991,22 @@ impl TauriHostBridge {
             "create_markdown_file" => {
                 let p: ipc_payloads::CreateMarkdownFilePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
+                let case_id = p.case_id.as_str();
                 let title = p.title.as_deref().unwrap_or(case_id);
                 let snap = wb.create_markdown_file(case_id, title)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "switch_project" => {
-                let p: ipc_payloads::ProjectIdPayload =
+                let p: ipc_payloads::SwitchProjectPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let project_id = ipc_payloads::require_str(&p.project_id, "project_id")?;
+                let project_id = p.project_id.as_str();
                 let snap = wb.switch_project(project_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "inspect_project_directory" => {
-                let p: ipc_payloads::PathPayload = ipc_payloads::parse_payload(command, payload)?;
-                let path_str = ipc_payloads::require_str(&p.path, "path")?;
+                let p: ipc_payloads::InspectProjectDirectoryPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let path_str = p.path.as_str();
                 let inspection = wb.inspect_project_directory(Path::new(path_str))?;
                 let snap = wb.snapshot_state()?;
                 Ok(json!({
@@ -1009,7 +1017,7 @@ impl TauriHostBridge {
             "open_or_init_project_directory" => {
                 let p: ipc_payloads::OpenOrInitProjectDirectoryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let path_str = ipc_payloads::require_str(&p.path, "path")?;
+                let path_str = p.path.as_str();
                 let snap = wb.open_or_init_project_directory(
                     Path::new(path_str),
                     p.name.as_deref(),
@@ -1021,15 +1029,15 @@ impl TauriHostBridge {
             "relocate_project_directory" => {
                 let p: ipc_payloads::RelocateProjectDirectoryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let project_id = ipc_payloads::require_str(&p.project_id, "project_id")?;
-                let new_path = ipc_payloads::require_str(&p.new_path, "new_path")?;
+                let project_id = p.project_id.as_str();
+                let new_path = p.new_path.as_str();
                 let snap = wb.relocate_project_directory(project_id, Path::new(new_path))?;
                 Ok(serde_json::to_value(snap)?)
             }
             "remove_project_from_registry" => {
-                let p: ipc_payloads::ProjectIdPayload =
+                let p: ipc_payloads::RemoveProjectFromRegistryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let project_id = ipc_payloads::require_str(&p.project_id, "project_id")?;
+                let project_id = p.project_id.as_str();
                 let snap = wb.remove_project_from_registry(project_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -1037,7 +1045,7 @@ impl TauriHostBridge {
                 let p: ipc_payloads::DistillPrinciplePayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let title = p.title.as_deref().unwrap_or("经验原则沉淀");
-                let content = ipc_payloads::require_str(&p.content, "content")?;
+                let content = p.content.as_str();
                 let tags = p.tags.unwrap_or_default();
                 let derived_from = p.derived_from.unwrap_or_default();
                 let snap =
@@ -1087,7 +1095,7 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "discard_what_if_branch" => {
-                let p: ipc_payloads::BranchRefPayload =
+                let p: ipc_payloads::DiscardWhatIfBranchPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let branch_id = ipc_payloads::require_branch_id(
                     p.branch_id.as_deref(),
@@ -1113,8 +1121,7 @@ impl TauriHostBridge {
             "clone_what_if_branch" => {
                 let p: ipc_payloads::CloneWhatIfBranchPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let source_branch_id =
-                    ipc_payloads::require_str(&p.source_branch_id, "source_branch_id")?;
+                let source_branch_id = p.source_branch_id.as_str();
                 let snap = wb.clone_what_if_branch(
                     source_branch_id,
                     p.branch_slug.as_deref(),
@@ -1164,15 +1171,15 @@ impl TauriHostBridge {
                     p.branch_id.as_deref(),
                     p.branch_slug.as_deref(),
                 )?;
-                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
+                let node_id = p.node_id.as_str();
                 let snap = wb.delete_what_if_node(branch_id, node_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "revalidate_stale_node" => {
                 let p: ipc_payloads::RevalidateStaleNodePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
-                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
+                let case_id = p.case_id.as_str();
+                let node_id = p.node_id.as_str();
                 let snap =
                     wb.revalidate_stale_node(case_id, node_id, p.branch_id, p.revalidated_at)?;
                 Ok(serde_json::to_value(snap)?)
@@ -1180,9 +1187,8 @@ impl TauriHostBridge {
             "invalidate_node" => {
                 let p: ipc_payloads::InvalidateNodePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
-                let target_node_id =
-                    ipc_payloads::require_str(&p.target_node_id, "target_node_id")?;
+                let case_id = p.case_id.as_str();
+                let target_node_id = p.target_node_id.as_str();
                 let falsified_by_node_id = p.falsified_by_node_id.filter(|s| !s.trim().is_empty());
                 let invalidated_at = p.invalidated_at.filter(|s| !s.trim().is_empty());
                 let snap = wb.invalidate_node_from_hud(
@@ -1216,7 +1222,7 @@ impl TauriHostBridge {
             "create_source_directory" => {
                 let p: ipc_payloads::CreateSourceDirectoryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let rel_dir = ipc_payloads::require_str(&p.rel_dir, "rel_dir")?;
+                let rel_dir = p.rel_dir.as_str();
                 let snap = wb.create_source_directory(rel_dir)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -1234,22 +1240,23 @@ impl TauriHostBridge {
                 }))
             }
             "trash_vault_entry" => {
-                let p: ipc_payloads::RelPathPayload =
+                let p: ipc_payloads::TrashVaultEntryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let rel_path = ipc_payloads::require_str(&p.rel_path, "rel_path")?;
+                let rel_path = p.rel_path.as_str();
                 let snap = wb.trash_vault_entry(rel_path)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "import_external_paths_to_source_dir" => {
-                let p: ipc_payloads::ImportExternalPathsPayload =
+                let p: ipc_payloads::ImportExternalPathsToSourceDirPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let external_paths = p.external_paths.context("Missing 'external_paths' array")?;
+                let external_paths = p.external_paths;
                 let target_dir = p.target_dir.as_deref().unwrap_or("");
-                let snap = wb.import_external_paths_to_source_dir(&external_paths, target_dir)?;
-                Ok(serde_json::to_value(snap)?)
+                let (snapshot, count) =
+                    wb.import_external_paths_with_count(&external_paths, target_dir)?;
+                Ok(json!({ "snapshot": snapshot, "result": { "imported_count": count } }))
             }
             "extract_from_source_to_case" => {
-                let p: ipc_payloads::ExtractFromSourcePayload =
+                let p: ipc_payloads::ExtractFromSourceToCasePayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let snap = wb.extract_from_source_to_case(
                     p.source_path,
@@ -1283,9 +1290,9 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "set_app_runtime_mode" => {
-                let p: ipc_payloads::AppRuntimeModePayload =
+                let p: ipc_payloads::SetAppRuntimeModePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let mode = p.mode.as_deref().unwrap_or("workbench");
+                let mode = p.mode.as_str();
                 let snap = wb.set_app_runtime_mode(mode)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -1298,16 +1305,15 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "set_close_to_tray_enabled" => {
-                let p: ipc_payloads::CloseToTrayPayload =
+                let p: ipc_payloads::SetCloseToTrayEnabledPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let enabled = p.enabled.unwrap_or(true);
-                let snap = wb.set_close_to_tray_enabled(enabled)?;
+                let snap = wb.set_close_to_tray_enabled(p.enabled)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "set_active_project_mode" => {
-                let p: ipc_payloads::ProjectModePayload =
+                let p: ipc_payloads::SetActiveProjectModePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let mode = p.mode.as_deref().unwrap_or("decision_os");
+                let mode = p.mode.as_str();
                 let snap = wb.set_active_project_mode(mode)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -1320,9 +1326,9 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "set_mcp_project_scope" => {
-                let p: ipc_payloads::McpProjectScopePayload =
+                let p: ipc_payloads::SetMcpProjectScopePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let scope = p.scope.as_deref().unwrap_or("all");
+                let scope = p.scope.as_str();
                 let snap = wb.set_mcp_project_scope(scope)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -1337,23 +1343,23 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "set_mcp_permission" => {
-                let p: ipc_payloads::PermissionLevelPayload =
+                let p: ipc_payloads::SetMcpPermissionPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let level = ipc_payloads::require_str(&p.level, "level")?;
+                let level = p.level.as_str();
                 let snap = wb.set_mcp_permission(level)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "set_agent_permission" => {
-                let p: ipc_payloads::PermissionLevelPayload =
+                let p: ipc_payloads::SetAgentPermissionPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let level = ipc_payloads::require_str(&p.level, "level")?;
+                let level = p.level.as_str();
                 let snap = wb.set_agent_permission(level)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "agent_tool_call" => {
                 let p: ipc_payloads::AgentToolCallPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let tool = ipc_payloads::require_str(&p.tool, "tool")?;
+                let tool = p.tool.as_str();
                 let arguments = p.arguments.unwrap_or_else(|| json!({}));
                 let known = can_omit(wb)?.then_some(before_revisions);
                 let res = wb.agent_tool_call_with_known_revisions(tool, arguments, known)?;
@@ -1408,7 +1414,7 @@ impl TauriHostBridge {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
             let res = (|| -> Result<Value> {
-                let p: ipc_payloads::SemanticStatusPayload =
+                let p: ipc_payloads::SemanticRecallStatusPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
                 let (in_progress, last_error) = self
                     .semantic_indexer
@@ -1436,7 +1442,7 @@ impl TauriHostBridge {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
             let res = (|| -> Result<Value> {
-                let p: ipc_payloads::SemanticSetApiKeyPayload =
+                let p: ipc_payloads::SemanticRecallSetApiKeyPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
                 if keystave_core::is_untrusted_project_ks_home(
                     &ctx.home_dir,
@@ -1444,7 +1450,7 @@ impl TauriHostBridge {
                 ) {
                     bail!("Refusing to store embedding API key inside a project directory");
                 }
-                let raw_key = p.api_key.as_deref().unwrap_or("");
+                let raw_key = p.api_key.as_str();
                 let origin = if raw_key.trim().is_empty() {
                     None
                 } else {
@@ -1505,7 +1511,7 @@ impl TauriHostBridge {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
             let res = (|| -> Result<Value> {
-                let p: ipc_payloads::SemanticTestPayload =
+                let p: ipc_payloads::SemanticRecallTestPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
                 let out = test_semantic_connection(
                     &ctx.home_dir,
@@ -1534,7 +1540,7 @@ impl TauriHostBridge {
                     .active_project_root
                     .as_deref()
                     .context("No active project open")?;
-                let p: ipc_payloads::SemanticSyncPayload =
+                let p: ipc_payloads::SemanticRecallSyncPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
                 let force_rebuild = p.force_rebuild.unwrap_or(false);
                 if p.wait.unwrap_or(false) {
@@ -1593,7 +1599,7 @@ impl TauriHostBridge {
                         "result": { "seeds": [] },
                     }));
                 };
-                let p: ipc_payloads::SemanticSeedsPayload =
+                let p: ipc_payloads::SemanticRecallSeedsPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
                 let branch_id = p
                     .branch_id
@@ -1666,9 +1672,9 @@ impl TauriHostBridge {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
             let parsed = (|| -> Result<Value> {
-                let p: ipc_payloads::ModeYamlPayload =
+                let p: ipc_payloads::ValidateModeDraftPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
-                let yaml = ipc_payloads::require_str(&p.yaml, "yaml")?;
+                let yaml = p.yaml.as_str();
                 let res = ModeSchema::validate_draft_in_home(
                     yaml,
                     ctx.active_project_root.as_deref(),
@@ -1716,10 +1722,7 @@ impl TauriHostBridge {
                     Ok(p) => p,
                     Err(err) => return Some(Err(err)),
                 };
-            let tool = match ipc_payloads::require_str(&parsed.tool, "tool") {
-                Ok(t) => t,
-                Err(err) => return Some(Err(err)),
-            };
+            let tool = parsed.tool.as_str();
             let arguments = parsed.arguments.unwrap_or_else(|| json!({}));
             if !matches!(tool, "keystave_read_document" | "keystave_recall") {
                 return None;

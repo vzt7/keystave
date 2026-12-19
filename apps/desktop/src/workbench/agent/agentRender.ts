@@ -931,14 +931,14 @@ function hydrateAgentModeDraftCards(feedEl: HTMLElement): void {
     }
     void (async () => {
       const valRes = await callIpcResult("validate_mode_draft", { yaml: rawYaml });
-      const validation = (valRes.result as ModeDraftValidation | null) ?? null;
+      const validation = valRes.result;
       let preview: ModeChangePreview | null = null;
       if (validation?.valid && wb.SNAP?.has_active_project !== false) {
         const prevRes = await callIpcResult("preview_mode_change", {
           mode_id: validation.id || "",
           yaml: rawYaml,
         });
-        preview = (prevRes.result as ModeChangePreview | null) ?? null;
+        preview = prevRes.result;
       }
       const entry = { validation, preview };
       modeDraftValidationCache.set(cacheKey, entry);

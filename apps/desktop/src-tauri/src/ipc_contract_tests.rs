@@ -1,0 +1,219 @@
+//! Check the generated contract against real bridge replies, including the lock-free paths.
+use super::{ipc_payloads, TauriHostBridge};
+use keystave_core::{
+    ExternalRecallSeed, ModeChangePreview, ModeDraftValidation, ModeLibraryEntry, ModeSchema,
+    SemanticRecallStatus, SemanticSyncStats, SemanticTestResult,
+};
+use keystave_renderer::{
+    CmdKDumpResult, FrameTelemetry, ProjectDirectoryInspection, ThemeSwitchTelemetry,
+    UndoRefreshResult, WorkbenchRevisions,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::fs;
+use tempfile::TempDir;
+
+fn check<T: DeserializeOwned>(command: &str, value: &Value) {
+    T::deserialize(value).unwrap_or_else(|err| {
+        panic!(
+            "{command} returned an invalid {}: {err}",
+            std::any::type_name::<T>()
+        )
+    });
+}
+
+fn check_snapshot(command: &str, value: &Value) {
+    check::<WorkbenchRevisions>(command, &value["revisions"]);
+    assert!(
+        value["scene_omitted"] == true
+            || (value["scene"]["nodes"].is_array() && value["scene"]["edges"].is_array()),
+        "{command}: missing scene"
+    );
+    assert!(
+        value["files_omitted"] == true
+            || (value["vault_files"].is_array() && value["active_file_content"].is_string()),
+        "{command}: missing files"
+    );
+}
+
+pub(super) fn assert_reply(command: &str, reply: &Value) {
+    let (kind, _) = ipc_payloads::contract(command);
+    let result = &reply["result"];
+    if let Some(snapshot) = reply.get("snapshot") {
+        check_snapshot(command, snapshot);
+    }
+    match kind {
+        "snapshot" => check_snapshot(command, reply),
+        "frame" | "theme" if reply["snapshot_omitted"] == true => {
+            check::<WorkbenchRevisions>(command, &reply["revisions"]);
+            check::<FrameTelemetry>(command, &reply["latest_frame"]);
+            assert!(reply["active_theme_id"].is_string() && reply["active_dimension"].is_string());
+        }
+        "frame" => check::<FrameTelemetry>(command, reply),
+        "theme" => check::<ThemeSwitchTelemetry>(command, reply),
+        "capture" => check::<CmdKDumpResult>(command, reply),
+        "undo" => check::<UndoRefreshResult>(command, reply),
+        "schema" => check::<ModeSchema>(command, reply),
+        "revisions" => check::<WorkbenchRevisions>(command, reply),
+        "library" | "savedMode" | "deletedMode" => {
+            check::<Vec<ModeLibraryEntry>>(command, &result["modes"]);
+            match kind {
+                "library" => assert!(result["active_mode_id"].is_string()),
+                "savedMode" => check::<ModeLibraryEntry>(command, &result["entry"]),
+                _ => assert!(result["deleted_mode_id"].is_string()),
+            }
+        }
+        "validation" | "preview" => {
+            // Defaulted Serde fields are still required arrays in the webview.
+            assert!(
+                result["errors"].is_array() && result["warnings"].is_array(),
+                "{command}"
+            );
+            if kind == "preview" {
+                check::<ModeChangePreview>(command, result);
+            } else {
+                check::<ModeDraftValidation>(command, result);
+            }
+        }
+        "inspection" => check::<ProjectDirectoryInspection>(command, result),
+        "moved" => assert!(result["updated_citations"].is_u64()),
+        "imported" => assert!(result["imported_count"].is_u64()),
+        "tool" => assert!(reply.get("result").is_some()),
+        "rpc" => assert!(reply
+            .get("rpc_response")
+            .is_some_and(|v| v.is_object() || v.is_null())),
+        "key" => {
+            assert!(result["saved"].is_boolean() && result["has_embedding_api_key"].is_boolean())
+        }
+        "connection" => check::<SemanticTestResult>(command, result),
+        "sync" if result.get("embedded_now").is_some() => {
+            check::<SemanticSyncStats>(command, result)
+        }
+        "status" | "sync" => check::<SemanticRecallStatus>(command, result),
+        "seeds" => check::<Vec<ExternalRecallSeed>>(command, &result["seeds"]),
+        _ => panic!("missing IPC reply check for {kind}"),
+    }
+}
+
+#[test]
+fn invalid_payloads_cannot_toggle_settings_or_delete_keys_by_default() {
+    let tmp = TempDir::new().unwrap();
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    for (command, payload) in [
+        ("semantic_recall_set_api_key", json!({})),
+        ("semantic_recall_set_api_key", json!({"api_key": null})),
+        ("set_close_to_tray_enabled", json!({"enabled": "true"})),
+        ("set_app_runtime_mode", Value::Null),
+        ("set_active_project_mode", json!({})),
+        ("set_mcp_project_scope", json!({})),
+        (
+            "invalidate_node",
+            json!({"case_id": "c", "node_id": "n", "target_node_id": "other"}),
+        ),
+    ] {
+        let err = bridge.dispatch_ipc_command(command, payload).unwrap_err();
+        assert!(
+            err.to_string().contains("Invalid IPC payload"),
+            "{command}: {err}"
+        );
+    }
+    assert!(
+        ipc_payloads::parse_payload::<ipc_payloads::SetAppRuntimeModePayload>(
+            "set_active_project_mode",
+            json!({"mode": "workbench"})
+        )
+        .is_err()
+    );
+}
+
+// External edits can advance unrelated domains. Compare only on a private fixture with no watcher.
+fn dispatch(bridge: &TauriHostBridge, command: &str, payload: Value) -> Value {
+    let revisions = || bridge.with_controller(|wb| Ok(wb.revisions())).unwrap();
+    let before = revisions();
+    let reply = bridge
+        .dispatch_ipc_command_with_revisions(command, payload, Some(before))
+        .unwrap_or_else(|err| panic!("{command}: {err:#}"));
+    let after = revisions();
+    let (_, domains) = ipc_payloads::contract(command);
+    let old = json!(before);
+    let new = json!(after);
+    for (key, value) in new.as_object().unwrap() {
+        assert_eq!(
+            *value != old[key],
+            domains.contains(&key.as_str()),
+            "{command}: {key} changed inconsistently with {domains:?}, {before:?} -> {after:?}"
+        );
+    }
+    reply
+}
+
+#[test]
+fn bridge_effects_match_the_contract_across_all_five_domains() {
+    let tmp = TempDir::new().unwrap();
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    for (command, args) in [
+        ("snapshot_state", json!({})),
+        ("snapshot_revisions", json!({})),
+        ("project_mode_schema", json!({})),
+        ("list_mode_library", json!({})),
+        (
+            "validate_mode_draft",
+            json!({"yaml":"schema: 1\nid: sample\nextends: _core\n"}),
+        ),
+        ("preview_mode_change", json!({"mode_id":"decision_os"})),
+        ("semantic_recall_status", json!({})),
+        ("set_camera_orbit", json!({"yaw":0.42})),
+        ("set_scrubber_timestamp", json!({"timestamp":"2026-01-01"})),
+        ("highlight_entity_thread", json!({"entity_name":"test"})),
+        ("set_visual_theme", json!({"theme_id":"studio"})),
+        ("set_close_to_tray_enabled", json!({"enabled":false})),
+        ("enter_lightweight_mcp_mode", json!({})),
+        ("wake_workbench_from_tray", json!({})),
+        ("set_agent_permission", json!({"level":"read_only"})),
+        (
+            "configure_system_tray_display",
+            json!({"menu_show_status":false}),
+        ),
+        (
+            "create_source_directory",
+            json!({"rel_dir":"sources/drafts"}),
+        ),
+        (
+            "create_source_file",
+            json!({"source_id":"test", "content":"draft"}),
+        ),
+        (
+            "save_markdown_file",
+            json!({"rel_path":"sources/test.md","content":"revision"}),
+        ),
+        ("clear_mutation_log", json!({})),
+        ("create_markdown_file", json!({"case_id":"sample"})),
+    ] {
+        dispatch(&bridge, command, args);
+    }
+}
+
+#[test]
+fn importing_a_directory_reports_copied_files_and_returns_the_files_delta() {
+    let tmp = TempDir::new().unwrap();
+    let folder = tmp.path().join("notes");
+    fs::create_dir_all(folder.join("child")).unwrap();
+    for name in ["a.md", "child/b.md", ".hidden.md", "child/.DS_Store"] {
+        fs::write(folder.join(name), "note").unwrap();
+    }
+    let bridge = TauriHostBridge::open_or_init(tmp.path().join("vault"), 640, 360).unwrap();
+    let reply = dispatch(
+        &bridge,
+        "import_external_paths_to_source_dir",
+        json!({"external_paths":[folder]}),
+    );
+    assert_eq!(reply["result"]["imported_count"], 2);
+    let snapshot = &reply["snapshot"];
+    assert_eq!(snapshot["scene_omitted"], true);
+    assert_eq!(snapshot["active_file_path"], "sources/notes/a.md");
+    assert!(snapshot["vault_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|file| file["rel_path"] == "sources/notes/child/b.md"));
+}

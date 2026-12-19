@@ -251,13 +251,13 @@ export async function onAgentFeedClick(ev: MouseEvent) {
         showToast(error, "MODE");
         return;
       }
-      const modeId = (result as { entry?: { id?: string } } | null)?.entry?.id || "custom";
+      const modeId = result?.entry?.id || "custom";
       showToast(tf("agent.modeDraftSaved", { id: modeId }), "MODE");
       return;
     }
     if (op === "apply-project") {
       const valRes = await callIpcResult("validate_mode_draft", { yaml: rawYaml });
-      const val = valRes.result as { valid?: boolean; id?: string; errors?: string[] } | null;
+      const val = valRes.result;
       if (!val?.valid || !val.id) {
         showToast(val?.errors?.[0] || valRes.error || "Invalid mode YAML", "MODE");
         return;

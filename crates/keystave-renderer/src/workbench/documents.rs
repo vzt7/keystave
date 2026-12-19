@@ -727,6 +727,16 @@ impl WorkbenchController {
         external_paths: &[PathBuf],
         target_dir: &str,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.import_external_paths_with_count(external_paths, target_dir)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    /// The sidebar reports copied files, excluding filtered entries and counting nested files.
+    pub fn import_external_paths_with_count(
+        &mut self,
+        external_paths: &[PathBuf],
+        target_dir: &str,
+    ) -> Result<(WorkbenchHudSnapshot, usize)> {
         if external_paths.is_empty() {
             bail!("No external files or folders provided");
         }
@@ -737,6 +747,7 @@ impl WorkbenchController {
         let canon_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         let mut first_imported_source: Option<String> = None;
 
+        let mut copied = 0;
         for src in external_paths {
             if !src.exists() {
                 bail!("Source path does not exist: {}", src.display());
@@ -762,14 +773,15 @@ impl WorkbenchController {
             if dst.exists() {
                 bail!("`{name_str}` already exists in the target folder");
             }
-            copy_external_entry_filtered(&canon_src, &dst, &root, &mut first_imported_source)?;
+            copied +=
+                copy_external_entry_filtered(&canon_src, &dst, &root, &mut first_imported_source)?;
         }
 
         if let Some(first_rel) = first_imported_source {
             self.active_file_path = first_rel;
         }
         self.revisions.files += 1;
-        self.snapshot_state()
+        Ok((self.snapshot_state()?, copied))
     }
 
     /// IPC 17: Distills raw prose or excerpts from a `sources/...` manuscript into structured

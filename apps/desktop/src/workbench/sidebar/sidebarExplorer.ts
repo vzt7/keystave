@@ -313,10 +313,7 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
       saveSidebarStateToStorage();
       bumpSidebarDocsRev();
     }
-    const updatedCitations =
-      result && typeof result === "object" && "updated_citations" in result
-        ? Number((result as { updated_citations?: number }).updated_citations ?? 0)
-        : 0;
+    const updatedCitations = result?.updated_citations ?? 0;
     const msg =
       updatedCitations > 0
         ? tf("tree.movedWithCitationsToast", { name: normalizedName, n: updatedCitations })
@@ -1162,10 +1159,7 @@ export function initSidebarExplorerInteractions(): void {
           }
           saveSidebarStateToStorage();
           bumpSidebarDocsRev();
-          const updatedCitations =
-            result && typeof result === "object" && "updated_citations" in result
-              ? Number((result as { updated_citations?: number }).updated_citations ?? 0)
-              : 0;
+          const updatedCitations = result?.updated_citations ?? 0;
           const destLabel = dropSubDir ? `sources/${dropSubDir}/` : "sources/";
           const msg =
             updatedCitations > 0
@@ -1280,7 +1274,7 @@ export function bindSidebarExternalFileDrop(): Promise<(() => void) | null> {
         }
         saveSidebarStateToStorage();
         bumpSidebarDocsRev();
-        const count = Array.isArray(result) ? result.length : payload.paths.length;
+        const count = result?.imported_count ?? payload.paths.length;
         showToast(tf("tree.importedFilesToast", { n: count }), "IMPORT");
       });
     }

@@ -483,9 +483,9 @@ pub struct ModeDraftValidation {
     pub schema: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<ModeSchema>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub errors: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub warnings: Vec<String>,
 }
 

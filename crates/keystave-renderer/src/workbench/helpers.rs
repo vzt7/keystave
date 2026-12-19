@@ -224,7 +224,8 @@ pub(super) fn copy_external_entry_filtered(
     dst: &Path,
     vault_root: &Path,
     first_imported_source: &mut Option<String>,
-) -> Result<()> {
+) -> Result<usize> {
+    let mut copied = 0;
     if src.is_dir() {
         fs::create_dir_all(dst)?;
         let mut entries: Vec<_> = fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
@@ -234,7 +235,7 @@ pub(super) fn copy_external_entry_filtered(
             if name.to_string_lossy().starts_with('.') {
                 continue;
             }
-            copy_external_entry_filtered(
+            copied += copy_external_entry_filtered(
                 &entry.path(),
                 &dst.join(name),
                 vault_root,
@@ -246,6 +247,7 @@ pub(super) fn copy_external_entry_filtered(
             fs::create_dir_all(parent)?;
         }
         fs::copy(src, dst)?;
+        copied = 1;
         if first_imported_source.is_none() {
             if let Some(rel) = Vault::rel_path_from_abs(vault_root, dst) {
                 if rel.starts_with("sources/") {
@@ -254,7 +256,7 @@ pub(super) fn copy_external_entry_filtered(
             }
         }
     }
-    Ok(())
+    Ok(copied)
 }
 
 pub(super) fn render_starter_kickoff_case_md(

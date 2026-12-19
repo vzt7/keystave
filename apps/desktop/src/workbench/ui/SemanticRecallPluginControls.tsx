@@ -132,7 +132,7 @@ export function SemanticRecallPluginControls({
       });
       if (!mountedRef.current || reqSeq !== statusReqSeqRef.current) return;
       if (!res.error && res.result && typeof res.result === "object") {
-        setStatus(res.result as SemanticRecallStatusResult);
+        setStatus(res.result);
       }
     } catch {
       // Ignore in non-host environments
@@ -265,7 +265,7 @@ export function SemanticRecallPluginControls({
           message: res.error,
         });
       } else if (res.result && typeof res.result === "object") {
-        const parsed = res.result as SemanticRecallTestResult;
+        const parsed = res.result;
         setTestResult(parsed);
         if (parsed.ok) {
           await recoverIfCircuitBroken();
@@ -293,8 +293,8 @@ export function SemanticRecallPluginControls({
       if (res.error) {
         showToast(res.error, "ERROR");
       } else {
-        if (syncSeq === statusReqSeqRef.current && res.result && typeof res.result === "object") {
-          setStatus(res.result as SemanticRecallStatusResult);
+        if (syncSeq === statusReqSeqRef.current && res.result && "indexing_in_progress" in res.result) {
+          setStatus(res.result);
         } else {
           void refreshStatus();
         }

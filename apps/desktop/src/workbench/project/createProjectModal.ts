@@ -51,7 +51,7 @@ export async function pickDirectoryForCreateProjectModal(): Promise<void> {
     return;
   }
 
-  applyInspectionToCreateProjectModal(result as ProjectDirectoryInspection);
+  applyInspectionToCreateProjectModal(result);
 }
 
 export function openRelocateProjectModal(projectId: string): void {

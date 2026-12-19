@@ -1,79 +1,10 @@
-// Typed frontend <-> Rust `dispatch_ipc` contracts mirroring `src-tauri/src/ipc_payloads.rs`.
-import type { UpsertNodeInput } from "../../piHostTools.ts";
+// Workbench wire contract. Regenerate the host declarations with pnpm --filter @keystave/desktop sync:ipc.
+import type { ExternalRecallSeedPayload, UpsertNodeInput } from "../../piHostTools.ts";
+import type {
+  ModeChangePreview, ModeDraftValidation, ModeLibraryEntry, ModeSchemaManifest, ProjectDirectoryInspection,
+} from "../../types.ts";
 import type { CanvasThemeDraft } from "../settings/themeDraftModel.ts";
-import type { RuntimeSnapshot } from "./types.ts";
-
-export const WORKBENCH_IPC_COMMANDS = [
-  "set_viewport_dimension",
-  "set_camera_orbit",
-  "set_scrubber_timestamp",
-  "highlight_entity_thread",
-  "set_visual_theme",
-  "save_canvas_theme",
-  "delete_canvas_theme",
-  "rename_canvas_theme",
-  "set_active_branch",
-  "submit_cmd_k_dump",
-  "undo_last_mutation",
-  "clear_mutation_log",
-  "open_markdown_file",
-  "save_markdown_file",
-  "upsert_structured_node",
-  "delete_structured_node",
-  "promote_node_to_principle",
-  "list_mode_library",
-  "validate_mode_draft",
-  "save_mode_to_library",
-  "delete_mode_from_library",
-  "preview_mode_change",
-  "apply_mode_to_project",
-  "classify_unclassified_kind",
-  "create_markdown_file",
-  "switch_project",
-  "inspect_project_directory",
-  "open_or_init_project_directory",
-  "relocate_project_directory",
-  "remove_project_from_registry",
-  "distill_principle",
-  "create_what_if_branch",
-  "promote_what_if_branch",
-  "discard_what_if_branch",
-  "update_what_if_branch_meta",
-  "clone_what_if_branch",
-  "upsert_what_if_node",
-  "delete_what_if_node",
-  "revalidate_stale_node",
-  "invalidate_node",
-  "create_source_file",
-  "create_source_directory",
-  "move_source_entry",
-  "trash_vault_entry",
-  "import_external_paths_to_source_dir",
-  "extract_from_source_to_case",
-  "configure_byok_provider",
-  "set_app_runtime_mode",
-  "wake_workbench_from_tray",
-  "enter_lightweight_mcp_mode",
-  "set_close_to_tray_enabled",
-  "set_active_project_mode",
-  "project_mode_schema",
-  "rebuild_active_vault_index",
-  "set_mcp_project_scope",
-  "configure_system_tray_display",
-  "set_mcp_permission",
-  "set_agent_permission",
-  "agent_tool_call",
-  "dispatch_builtin_mcp_rpc",
-  "semantic_recall_status",
-  "semantic_recall_set_api_key",
-  "semantic_recall_test",
-  "semantic_recall_sync",
-  "semantic_recall_seeds",
-  "snapshot_state",
-  "snapshot_revisions",
-] as const;
-
-export type WorkbenchIpcCommand = (typeof WORKBENCH_IPC_COMMANDS)[number];
+import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
 
 export type UpsertStructuredNodeInput = Omit<UpsertNodeInput, "id" | "event_time"> & {
   id: string;
@@ -81,218 +12,6 @@ export type UpsertStructuredNodeInput = Omit<UpsertNodeInput, "id" | "event_time
   is_folded?: boolean;
   recorded_at?: string;
 };
-
-export interface IpcCallResult {
-  snapshot: RuntimeSnapshot;
-  error: string | null;
-  result: unknown;
-}
-
-export interface WorkbenchIpcPayloadMap {
-  set_viewport_dimension: { dimension: "2d" | "2.5d" | "3d" };
-  set_camera_orbit: { yaw?: number; pitch?: number };
-  set_scrubber_timestamp: { timestamp?: string | null };
-  highlight_entity_thread: { entity_name?: string | null };
-  set_visual_theme: { theme_id: string };
-  save_canvas_theme: { theme: CanvasThemeDraft };
-  delete_canvas_theme: { theme_id: string };
-  rename_canvas_theme: {
-    theme_id: string;
-    new_id: string;
-    name?: { readonly zh: string; readonly en: string } | null;
-  };
-  set_active_branch: {
-    branch_id?: string;
-    compare_with_main?: boolean;
-    show_what_if_overlay?: boolean;
-  };
-  submit_cmd_k_dump: { case_id?: string; raw_text: string };
-  undo_last_mutation: { mutation_id?: string };
-  clear_mutation_log: Record<string, never>;
-  open_markdown_file: { rel_path: string };
-  save_markdown_file: { rel_path: string; content: string };
-  upsert_structured_node: {
-    case_id?: string;
-    branch_id?: string;
-    section_heading?: string;
-    node: UpsertStructuredNodeInput;
-  };
-  delete_structured_node: { case_id: string; node_id: string; branch_id?: string };
-  promote_node_to_principle: { case_id: string; node_id: string; principles_file?: string };
-  list_mode_library: Record<string, never>;
-  validate_mode_draft: { yaml: string };
-  save_mode_to_library: { yaml: string };
-  delete_mode_from_library: { mode_id: string };
-  preview_mode_change: { mode_id?: string; yaml?: string };
-  apply_mode_to_project: { mode_id: string; yaml?: string };
-  classify_unclassified_kind: {
-    kind: string;
-    target_class: string;
-    alias_to_kind?: string;
-    label_zh?: string;
-    label_en?: string;
-  };
-  create_markdown_file: { case_id: string; title?: string };
-  switch_project: { project_id: string };
-  inspect_project_directory: { path: string };
-  open_or_init_project_directory: {
-    path: string;
-    name?: string;
-    mode?: string;
-    description?: string;
-  };
-  relocate_project_directory: { project_id: string; new_path: string };
-  remove_project_from_registry: { project_id: string };
-  distill_principle: {
-    principle_id?: string;
-    title?: string;
-    content: string;
-    tags?: string[];
-    derived_from?: string[];
-    linked_nodes?: string[];
-  };
-  create_what_if_branch: {
-    branch_slug?: string;
-    case_id?: string;
-    pivot_node_id?: string;
-    title?: string;
-    hypothesis?: string;
-    decision_content?: string;
-    initial_relation?: "causes" | "falsifies" | "supersedes";
-  };
-  promote_what_if_branch: { branch_id?: string; branch_slug?: string; case_id?: string };
-  discard_what_if_branch: { branch_id?: string; branch_slug?: string };
-  update_what_if_branch_meta: {
-    branch_id?: string;
-    branch_slug?: string;
-    title?: string;
-    hypothesis?: string;
-  };
-  clone_what_if_branch: {
-    source_branch_id: string;
-    branch_slug?: string;
-    title?: string;
-    hypothesis?: string;
-  };
-  upsert_what_if_node: {
-    branch_id?: string;
-    branch_slug?: string;
-    case_id?: string;
-    node_id?: string;
-    kind?: string;
-    node_type?: string;
-    content?: string;
-    target_node_id?: string;
-    relation?: string;
-    event_time?: string;
-    entities?: string[];
-    sources?: string[];
-    causes?: string[];
-    supports?: string[];
-    depends_on?: string[];
-    links?: string[];
-    falsifies?: string[];
-    supersedes?: string[];
-  };
-  delete_what_if_node: { branch_id?: string; branch_slug?: string; node_id: string };
-  revalidate_stale_node: {
-    case_id: string;
-    node_id?: string;
-    target_node_id?: string;
-    branch_id?: string;
-    revalidated_at?: string;
-  };
-  invalidate_node: {
-    case_id: string;
-    target_node_id?: string;
-    node_id?: string;
-    falsified_by_node_id?: string;
-    invalidated_at?: string;
-    branch_id?: string;
-  };
-  create_source_file: {
-    source_id?: string;
-    title?: string;
-    content?: string;
-    linked_case_id?: string;
-    parent_dir?: string;
-  };
-  create_source_directory: { rel_dir: string };
-  move_source_entry: { from_rel: string; to_rel: string };
-  trash_vault_entry: { rel_path: string };
-  import_external_paths_to_source_dir: { external_paths: string[]; target_dir?: string };
-  extract_from_source_to_case: {
-    source_path?: string;
-    case_id?: string;
-    raw_excerpt?: string;
-    line_range?: string;
-  };
-  configure_byok_provider: {
-    scope?: "global" | "project";
-    override_global?: boolean;
-    enabled?: boolean;
-    provider?: string;
-    model?: string;
-    models?: string[];
-    base_url?: string;
-    api_key?: string | null;
-    api_key_env?: string;
-  };
-  set_app_runtime_mode: { mode: "workbench" | "headless_mcp" | (string & {}) };
-  wake_workbench_from_tray: Record<string, never>;
-  enter_lightweight_mcp_mode: Record<string, never>;
-  set_close_to_tray_enabled: { enabled: boolean };
-  set_active_project_mode: { mode: string };
-  project_mode_schema: Record<string, never>;
-  rebuild_active_vault_index: Record<string, never>;
-  set_mcp_project_scope: { scope: string };
-  configure_system_tray_display: {
-    icon_status_mode?: string;
-    menu_show_status?: boolean;
-    mcp_project_scope?: string;
-  };
-  set_mcp_permission: { level: "read_only" | "confirm_writes" | "allow_writes" | (string & {}) };
-  set_agent_permission: {
-    level: "read_only" | "confirm_writes" | "confirm_risky" | "autonomous" | (string & {});
-  };
-  agent_tool_call: { tool: string; arguments?: Record<string, unknown> };
-  dispatch_builtin_mcp_rpc:
-    | { agent_name?: string; rpc: Record<string, unknown> }
-    | (Record<string, unknown> & { jsonrpc: string; method: string });
-  semantic_recall_status: {
-    settings_override?: SemanticConfigOverridePayload;
-  };
-  semantic_recall_set_api_key: {
-    api_key: string;
-    base_url?: string;
-  };
-  semantic_recall_test: {
-    settings_override?: SemanticConfigOverridePayload;
-    draft_api_key?: string;
-  };
-  semantic_recall_sync: {
-    force_rebuild?: boolean;
-    wait?: boolean;
-    settings_override?: SemanticConfigOverridePayload;
-  };
-  semantic_recall_seeds: {
-    branch_id?: string;
-    query?: string;
-    queries?: string[];
-    case_ids?: string[];
-    tags?: string[];
-    classes?: string[];
-    maturity?: string[];
-    as_of_time?: string;
-    hop_depth?: number;
-    include_principles?: boolean;
-    include_folded?: boolean;
-    limit?: number;
-    settings_override?: SemanticConfigOverridePayload;
-  };
-  snapshot_state: Record<string, never>;
-  snapshot_revisions: Record<string, never>;
-}
 
 export interface SemanticConfigOverridePayload {
   enabled?: boolean;
@@ -331,4 +50,236 @@ export interface SemanticRecallTestResult {
   latency_ms: number;
   message: string;
   hint?: string | null;
+}
+
+export interface SemanticSyncStats {
+  total_nodes: number;
+  indexed_nodes: number;
+  embedded_now: number;
+  deleted_stale: number;
+  dims: number;
+  cancelled: boolean;
+}
+
+interface FieldTypes {
+  string: string;
+  strings: string[];
+  paths: string[];
+  nullable: string | null;
+  boolean: boolean;
+  float: number;
+  uint: number;
+  object: Record<string, unknown>;
+  dimension: "2d" | "2.5d" | "3d";
+  scope: "global" | "project";
+  relation: "causes" | "falsifies" | "supersedes";
+  theme: CanvasThemeDraft;
+  themeName: { readonly zh: string; readonly en: string } | null;
+  node: UpsertStructuredNodeInput;
+  settings: SemanticConfigOverridePayload;
+}
+
+// The shell forwards these command-specific results alongside the installed snapshot.
+// Frame, theme, capture and undo telemetry stay on the native side.
+interface Results {
+  snapshot: null;
+  frame: null;
+  theme: null;
+  capture: null;
+  undo: null;
+  schema: ModeSchemaManifest;
+  revisions: WorkbenchRevisions;
+  library: { modes: ModeLibraryEntry[]; active_mode_id: string };
+  validation: ModeDraftValidation;
+  savedMode: { entry: ModeLibraryEntry; modes: ModeLibraryEntry[] };
+  deletedMode: { deleted_mode_id: string; modes: ModeLibraryEntry[] };
+  preview: ModeChangePreview;
+  inspection: ProjectDirectoryInspection;
+  moved: { updated_citations: number };
+  imported: { imported_count: number };
+  tool: unknown;
+  rpc: Record<string, unknown> | null;
+  status: SemanticRecallStatusResult;
+  key: { saved: boolean; has_embedding_api_key: boolean };
+  connection: SemanticRecallTestResult;
+  sync: SemanticRecallStatusResult | SemanticSyncStats;
+  seeds: { seeds: ExternalRecallSeedPayload[] };
+}
+
+type Domain = keyof WorkbenchRevisions;
+type Field = keyof FieldTypes | `?${keyof FieldTypes}`;
+type Fields = Record<string, Field>;
+function command<const P extends Fields, R extends keyof Results>(
+  params: P, result: R, changes: readonly Domain[],
+) {
+  return { params, result, changes };
+}
+
+const graph = ["scene", "files", "mutations"] as const;
+const project = [...graph, "config", "tray"] as const;
+const mode = [...graph, "config"] as const;
+const theme = ["scene", "config"] as const;
+const runtime = [...graph, "tray"] as const;
+
+// A ? marks an optional field. A | separates a canonical key and its Serde alias.
+// Changes list possible command effects, excluding concurrent external edits.
+export const IPC_CONTRACT = {
+  set_viewport_dimension: command({ dimension: "dimension" }, "frame", ["scene"]),
+  set_camera_orbit: command({ yaw: "?float", pitch: "?float" }, "frame", []),
+  set_scrubber_timestamp: command({ timestamp: "?nullable" }, "frame", ["scene"]),
+  highlight_entity_thread: command({ entity_name: "?nullable" }, "frame", ["scene"]),
+  set_visual_theme: command({ theme_id: "string" }, "theme", theme),
+  save_canvas_theme: command({ theme: "theme" }, "theme", theme),
+  delete_canvas_theme: command({ theme_id: "string" }, "theme", theme),
+  rename_canvas_theme: command({ theme_id: "string", new_id: "string", name: "?themeName" }, "theme", theme),
+  set_active_branch: command({ branch_id: "?string", "show_what_if_overlay|compare_with_main": "?boolean" }, "frame", ["scene"]),
+
+  submit_cmd_k_dump: command({ case_id: "?string", raw_text: "string" }, "capture", graph),
+  undo_last_mutation: command({ mutation_id: "?string" }, "undo", graph),
+  clear_mutation_log: command({}, "snapshot", ["mutations"]),
+  open_markdown_file: command({ rel_path: "string" }, "snapshot", ["files"]),
+  save_markdown_file: command({ rel_path: "string", content: "string" }, "snapshot", ["files", "mutations"]),
+  upsert_structured_node: command({ case_id: "?string", branch_id: "?string", section_heading: "?string", node: "node" }, "snapshot", graph),
+  delete_structured_node: command({ case_id: "string", node_id: "string", branch_id: "?string" }, "snapshot", graph),
+  promote_node_to_principle: command({ case_id: "string", node_id: "string", principles_file: "?string" }, "snapshot", graph),
+
+  list_mode_library: command({}, "library", []),
+  validate_mode_draft: command({ yaml: "string" }, "validation", []),
+  save_mode_to_library: command({ yaml: "string" }, "savedMode", ["config"]),
+  delete_mode_from_library: command({ mode_id: "string" }, "deletedMode", ["config"]),
+  preview_mode_change: command({ mode_id: "?string", yaml: "?string" }, "preview", []),
+  apply_mode_to_project: command({ mode_id: "string", yaml: "?string" }, "snapshot", mode),
+  classify_unclassified_kind: command({
+    kind: "string", target_class: "string", alias_to_kind: "?string", label_zh: "?string",
+    label_en: "?string",
+  }, "snapshot", mode),
+
+  create_markdown_file: command({ case_id: "string", title: "?string" }, "snapshot", graph),
+  switch_project: command({ project_id: "string" }, "snapshot", project),
+  inspect_project_directory: command({ path: "string" }, "inspection", []),
+  open_or_init_project_directory: command({ path: "string", name: "?string", mode: "?string", description: "?string" }, "snapshot", project),
+  relocate_project_directory: command({ project_id: "string", new_path: "string" }, "snapshot", project),
+  remove_project_from_registry: command({ project_id: "string" }, "snapshot", project),
+  distill_principle: command({
+    principle_id: "?string", title: "?string", content: "string", tags: "?strings",
+    "derived_from|linked_nodes": "?strings",
+  }, "snapshot", graph),
+
+  create_what_if_branch: command({
+    branch_slug: "?string", case_id: "?string", pivot_node_id: "?string", title: "?string",
+    hypothesis: "?string", decision_content: "?string", initial_relation: "?relation",
+  }, "snapshot", graph),
+  promote_what_if_branch: command({ branch_id: "?string", branch_slug: "?string", case_id: "?string" }, "snapshot", graph),
+  discard_what_if_branch: command({ branch_id: "?string", branch_slug: "?string" }, "snapshot", graph),
+  update_what_if_branch_meta: command({
+    branch_id: "?string", branch_slug: "?string", title: "?string", hypothesis: "?string",
+  }, "snapshot", graph),
+  clone_what_if_branch: command({
+    source_branch_id: "string", branch_slug: "?string", title: "?string", hypothesis: "?string",
+  }, "snapshot", graph),
+  upsert_what_if_node: command({
+    branch_id: "?string", branch_slug: "?string", case_id: "?string", node_id: "?string",
+    "kind|node_type": "?string", content: "?string", target_node_id: "?string", relation: "?string",
+    event_time: "?string", entities: "?strings", sources: "?strings", causes: "?strings",
+    supports: "?strings", depends_on: "?strings", links: "?strings", falsifies: "?strings",
+    supersedes: "?strings",
+  }, "snapshot", graph),
+  delete_what_if_node: command({ branch_id: "?string", branch_slug: "?string", node_id: "string" }, "snapshot", graph),
+  revalidate_stale_node: command({
+    case_id: "string", "node_id|target_node_id": "string", branch_id: "?string",
+    revalidated_at: "?string",
+  }, "snapshot", graph),
+  invalidate_node: command({
+    case_id: "string", "target_node_id|node_id": "string", falsified_by_node_id: "?string",
+    invalidated_at: "?string", branch_id: "?string",
+  }, "snapshot", graph),
+
+  create_source_file: command({
+    source_id: "?string", title: "?string", content: "?string", linked_case_id: "?string",
+    parent_dir: "?string",
+  }, "snapshot", ["files", "mutations"]),
+  create_source_directory: command({ rel_dir: "string" }, "snapshot", ["files"]),
+  move_source_entry: command({
+    "from_rel|from_rel_path": "?string", to_rel: "?string", to_dir: "?string", new_name: "?string",
+  }, "moved", graph),
+  trash_vault_entry: command({ rel_path: "string" }, "snapshot", graph),
+  import_external_paths_to_source_dir: command({ external_paths: "paths", target_dir: "?string" }, "imported", ["files"]),
+  extract_from_source_to_case: command({
+    source_path: "?string", case_id: "?string", raw_excerpt: "?string", line_range: "?string",
+  }, "snapshot", graph),
+
+  configure_byok_provider: command({
+    scope: "?scope", override_global: "?boolean", enabled: "?boolean", provider: "?string",
+    model: "?string", models: "?strings", base_url: "?string", api_key: "?nullable",
+    api_key_env: "?string",
+  }, "snapshot", ["config"]),
+  set_app_runtime_mode: command({ mode: "string" }, "snapshot", runtime),
+  wake_workbench_from_tray: command({}, "snapshot", runtime),
+  enter_lightweight_mcp_mode: command({}, "snapshot", ["tray"]),
+  set_close_to_tray_enabled: command({ enabled: "boolean" }, "snapshot", ["tray"]),
+  set_active_project_mode: command({ mode: "string" }, "snapshot", mode),
+  project_mode_schema: command({}, "schema", []),
+  rebuild_active_vault_index: command({}, "snapshot", graph),
+  set_mcp_project_scope: command({ scope: "string" }, "snapshot", ["config", "tray"]),
+  configure_system_tray_display: command({
+    icon_status_mode: "?string", menu_show_status: "?boolean", mcp_project_scope: "?string",
+  }, "snapshot", ["config", "tray"]),
+  set_mcp_permission: command({ level: "string" }, "snapshot", ["config", "tray"]),
+  set_agent_permission: command({ level: "string" }, "snapshot", ["config"]),
+  agent_tool_call: command({ tool: "string", arguments: "?object" }, "tool", graph),
+  dispatch_builtin_mcp_rpc: command({ agent_name: "?string", rpc: "?object" }, "rpc", project),
+
+  semantic_recall_status: command({ settings_override: "?settings" }, "status", []),
+  semantic_recall_set_api_key: command({ api_key: "string", base_url: "?string" }, "key", []),
+  semantic_recall_test: command({ settings_override: "?settings", draft_api_key: "?string" }, "connection", []),
+  semantic_recall_sync: command({ force_rebuild: "?boolean", wait: "?boolean", settings_override: "?settings" }, "sync", []),
+  semantic_recall_seeds: command({
+    branch_id: "?string", query: "?string", queries: "?strings", case_ids: "?strings", tags: "?strings",
+    classes: "?strings", maturity: "?strings", as_of_time: "?string", hop_depth: "?uint",
+    include_principles: "?boolean", include_folded: "?boolean", limit: "?uint",
+    settings_override: "?settings",
+  }, "seeds", []),
+  snapshot_state: command({}, "snapshot", []),
+  snapshot_revisions: command({}, "revisions", []),
+} as const;
+
+export type WorkbenchIpcCommand = keyof typeof IPC_CONTRACT;
+export const WORKBENCH_IPC_COMMANDS = Object.keys(IPC_CONTRACT) as WorkbenchIpcCommand[];
+
+type FieldValue<T> = T extends `?${infer V extends keyof FieldTypes}` ? FieldTypes[V]
+  : T extends keyof FieldTypes ? FieldTypes[T] : never;
+type Payload<P extends Fields> = {
+  -readonly [K in keyof P as P[K] extends `?${string}` ? never : K]: FieldValue<P[K]>;
+} & {
+  -readonly [K in keyof P as P[K] extends `?${string}` ? K : never]?: FieldValue<P[K]>;
+};
+
+type EitherKey<A extends string, B extends string, T> =
+  | (Record<A, T> & Partial<Record<B, never>>)
+  | (Record<B, T> & Partial<Record<A, never>>);
+
+type WithAliases<P extends Fields, A extends keyof P = Extract<keyof P, `${string}|${string}`>> =
+  [A] extends [never] ? Payload<P>
+  : A extends `${infer K}|${infer Alias}` ? Payload<Omit<P, A>> & (
+      P[A] extends `?${string}` ? Partial<EitherKey<K, Alias, FieldValue<P[A]>>>
+        : EitherKey<K, Alias, FieldValue<P[A]>>
+    ) : never;
+
+type CommandPayload<K extends WorkbenchIpcCommand, P extends Fields = (typeof IPC_CONTRACT)[K]["params"]> =
+  K extends "dispatch_builtin_mcp_rpc" ? { agent_name?: string; rpc: Record<string, unknown> }
+    | (Record<string, unknown> & { jsonrpc: string; method: string })
+  : K extends "move_source_entry" ? { from_rel: string; to_rel: string }
+    | { from_rel_path: string; to_dir: string; new_name?: string }
+  : keyof P extends never ? Record<string, never>
+  : "branch_slug" extends keyof P ? "branch_id" extends keyof P
+    ? WithAliases<P> & ({ branch_id: string } | { branch_slug: string }) : WithAliases<P>
+  : WithAliases<P>;
+
+export type WorkbenchIpcPayloadMap = { [K in WorkbenchIpcCommand]: CommandPayload<K> };
+export type WorkbenchIpcResultMap = { [K in WorkbenchIpcCommand]: Results[(typeof IPC_CONTRACT)[K]["result"]] };
+
+export interface IpcCallResult<K extends WorkbenchIpcCommand = WorkbenchIpcCommand> {
+  snapshot: RuntimeSnapshot;
+  error: string | null;
+  result: WorkbenchIpcResultMap[K] | null;
 }

@@ -312,6 +312,9 @@ async fn dispatch_ipc<R: Runtime>(
                 }
             };
         let snapshot = match answer.as_ref() {
+            Some(schema) if cmd == "project_mode_schema" => {
+                Ok(json!({ "snapshot_omitted": true, "result": schema }))
+            }
             Some(val) if val.get("snapshot_omitted") == Some(&Value::Bool(true)) => Ok(val.clone()),
             Some(val)
                 if (val.get("scene").is_some()
@@ -1472,6 +1475,11 @@ mod tests {
         );
         assert_eq!(rpc["result"]["id"], 7, "rpc response lost: {rpc}");
         assert!(rpc["result"]["result"]["tools"].is_array(), "{rpc}");
+
+        let schema = call("project_mode_schema", json!({}));
+        assert_eq!(schema["snapshot_omitted"], true);
+        assert!(schema["result"]["kinds"].is_object());
+        assert!(schema.get("revisions").is_none());
 
         let plain = call("snapshot_state", json!({}));
         assert!(plain.get("system_tray").is_some(), "{plain}");

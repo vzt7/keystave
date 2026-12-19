@@ -87,9 +87,9 @@ async function fetchModeLibraryFromHost(): Promise<ModeLibraryEntry[]> {
   if (typeof window === "undefined") return modeLibraryStore.getState().entries;
   const { result, error } = await callIpcResult("list_mode_library", {});
   if (!error && result && typeof result === "object") {
-    const raw = (result as { modes?: unknown }).modes;
+    const raw = result.modes;
     if (Array.isArray(raw)) {
-      const entries = raw as ModeLibraryEntry[];
+      const entries = raw;
       modeLibraryStore.setState((prev) => ({
         entries,
         selectedModeId: prev.selectedModeId || wb.SNAP?.active_mode_schema?.id || "decision_os",
@@ -110,14 +110,14 @@ export async function runModeDraftValidationAndPreview(
     return null;
   }
   const valRes = await callIpcResult("validate_mode_draft", { yaml: rawYaml });
-  const val = valRes.result as ModeDraftValidation | null;
+  const val = valRes.result;
   let preview: ModeChangePreview | null = null;
   if (val && val.valid && wb.SNAP?.has_active_project !== false) {
     const prevRes = await callIpcResult("preview_mode_change", {
       mode_id: val.id || "",
       yaml: rawYaml,
     });
-    preview = (prevRes.result as ModeChangePreview | null) ?? null;
+    preview = prevRes.result;
   }
   modeLibraryStore.setState({ lastValidation: val, lastPreview: preview });
   return val;
@@ -192,7 +192,7 @@ export async function saveModeYamlToLibrary(): Promise<void> {
     showToast(error, "MODE");
     return;
   }
-  const payload = result as { entry?: ModeLibraryEntry; modes?: ModeLibraryEntry[] } | null;
+  const payload = result;
   let nextEntries = modeLibraryStore.getState().entries;
   if (Array.isArray(payload?.modes)) {
     nextEntries = payload.modes;
@@ -261,7 +261,7 @@ export function requestDeleteSelectedMode(): void {
         showToast(error, "MODE");
         return;
       }
-      const modes = (result as { modes?: ModeLibraryEntry[] } | null)?.modes;
+      const modes = result?.modes;
       const nextEntries = Array.isArray(modes) ? modes : await fetchModeLibraryFromHost();
       modeLibraryStore.setState((prev) => ({
         entries: nextEntries,

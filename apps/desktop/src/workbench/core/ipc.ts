@@ -457,11 +457,11 @@ function ipcValueOf(raw: unknown): unknown {
 export async function callIpcResult<K extends OptionalPayloadCommands>(
   command: K,
   payload?: WorkbenchIpcPayloadMap[K],
-): Promise<IpcCallResult>;
+): Promise<IpcCallResult<K>>;
 export async function callIpcResult<K extends WorkbenchIpcCommand>(
   command: K,
   payload: WorkbenchIpcPayloadMap[K],
-): Promise<IpcCallResult>;
+): Promise<IpcCallResult<K>>;
 export async function callIpcResult(
   command: WorkbenchIpcCommand,
   payload: Record<string, unknown> = {},
@@ -624,6 +624,10 @@ export async function callDynamicIpcResult(
   command: string,
   payload: Record<string, unknown> = {},
 ): Promise<IpcCallResult> {
+  if (command === "snapshot_revisions") {
+    const result = await fetchSnapshotRevisions();
+    return { snapshot: wb.SNAP as RuntimeSnapshot, error: null, result };
+  }
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) {
     if (typeof window === "undefined" && wb.SNAP?.revisions) {

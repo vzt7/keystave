@@ -457,8 +457,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         if (res.error) {
           throw new Error(res.error);
         }
-        const rawSeeds = (res.result as { seeds?: Array<{ node_id: string; score: number; max_hops?: number }> } | null)
-          ?.seeds;
+        const rawSeeds = res.result?.seeds;
         if (!Array.isArray(rawSeeds)) return [];
         return rawSeeds.map((s): RecallSeedCandidate => ({
           nodeId: s.node_id,

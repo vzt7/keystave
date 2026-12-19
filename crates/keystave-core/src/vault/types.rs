@@ -74,9 +74,9 @@ pub struct RebuildStats {
 pub struct ModeChangePreview {
     pub target_mode_id: String,
     pub valid: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub errors: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub warnings: Vec<String>,
     pub total_nodes: usize,
     pub newly_classified: usize,

@@ -2,13 +2,16 @@
 import type {
   PersistedGlobalPluginStore,
   PersistedProjectPluginStore,
+  PluginStateBundle,
 } from "../../plugins/pluginContracts.ts";
 import {
   appliedRevisions, applyReply, beginSnapshotRequest, covers, installHeadlessSnapshot,
 } from "./ipcSnapshots.ts";
 export { areRevisionsEqual, computeSnapshotUiDigest } from "./ipcSnapshots.ts";
+import { t } from "./i18n.ts";
+import { matchesScope, projectScope, type ProjectScope } from "./projectScope.ts";
 import {
-  WORKBENCH_IPC_COMMANDS,
+  IPC_CONTRACT, WORKBENCH_IPC_COMMANDS,
   type IpcCallResult,
   type WorkbenchIpcCommand,
   type WorkbenchIpcPayloadMap,
@@ -116,17 +119,15 @@ interface RawPluginStateBundle {
     kv?: Record<string, Record<string, unknown>>;
   };
   project_id?: string | null;
+  project_root?: string | null;
 }
 
-export async function loadPluginHostState(projectId?: string | null): Promise<{
-  global: PersistedGlobalPluginStore;
-  project: PersistedProjectPluginStore;
-  projectId: string | null;
-}> {
-  const empty = {
-    global: { version: 1, enabledMap: {}, settings: {}, kv: {} } satisfies PersistedGlobalPluginStore,
-    project: { version: 1, settings: {}, kv: {} } satisfies PersistedProjectPluginStore,
-    projectId: null as string | null,
+export async function loadPluginHostState(projectId?: string | null): Promise<PluginStateBundle> {
+  const empty: PluginStateBundle = {
+    global: { version: 1, enabledMap: {}, settings: {}, kv: {} },
+    project: { version: 1, settings: {}, kv: {} },
+    projectId: null,
+    projectRoot: null,
   };
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) return empty;
@@ -150,16 +151,25 @@ export async function loadPluginHostState(projectId?: string | null): Promise<{
         kv: { ...(raw.project?.kv ?? {}) },
       },
       projectId: typeof raw.project_id === "string" && raw.project_id ? raw.project_id : null,
+      projectRoot: typeof raw.project_root === "string" && raw.project_root ? raw.project_root : null,
     };
   } catch {
     return empty;
   }
 }
 
+export function savePluginHostState(scope: "global", data: PersistedGlobalPluginStore): Promise<void>;
+export function savePluginHostState(
+  scope: "project",
+  data: PersistedProjectPluginStore,
+  projectId: string,
+  projectRoot: string,
+): Promise<void>;
 export async function savePluginHostState(
   scope: "global" | "project",
   data: PersistedGlobalPluginStore | PersistedProjectPluginStore,
   projectId?: string | null,
+  projectRoot?: string | null,
 ): Promise<void> {
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) return;
@@ -177,10 +187,12 @@ export async function savePluginHostState(
     });
     return;
   }
+  if (!projectId || !projectRoot) throw new Error("Missing plugin project binding");
   const p = data as PersistedProjectPluginStore;
   await tauriInvoke("plugin_state_save", {
     scope: "project",
-    projectId: projectId ?? null,
+    projectId,
+    projectRoot,
     data: {
       version: p.version ?? 1,
       settings: p.settings ?? {},
@@ -315,16 +327,19 @@ type OptionalPayloadCommands = {
 export async function callIpc<K extends OptionalPayloadCommands>(
   command: K,
   payload?: WorkbenchIpcPayloadMap[K],
+  origin?: ProjectScope,
 ): Promise<RuntimeSnapshot>;
 export async function callIpc<K extends WorkbenchIpcCommand>(
   command: K,
   payload: WorkbenchIpcPayloadMap[K],
+  origin?: ProjectScope,
 ): Promise<RuntimeSnapshot>;
 export async function callIpc(
   command: WorkbenchIpcCommand,
   payload: Record<string, unknown> = {},
+  origin?: ProjectScope,
 ): Promise<RuntimeSnapshot> {
-  return (await callDynamicIpcResult(command, payload)).snapshot;
+  return (await callDynamicIpcResult(command, payload, origin)).snapshot;
 }
 
 /** The host's message for a command that failed (`dispatch_ipc` answers `{ snapshot, error }`), else `null`. */
@@ -345,16 +360,19 @@ function ipcValueOf(raw: unknown): unknown {
 export async function callIpcResult<K extends OptionalPayloadCommands>(
   command: K,
   payload?: WorkbenchIpcPayloadMap[K],
+  origin?: ProjectScope,
 ): Promise<IpcCallResult<K>>;
 export async function callIpcResult<K extends WorkbenchIpcCommand>(
   command: K,
   payload: WorkbenchIpcPayloadMap[K],
+  origin?: ProjectScope,
 ): Promise<IpcCallResult<K>>;
 export async function callIpcResult(
   command: WorkbenchIpcCommand,
   payload: Record<string, unknown> = {},
+  origin?: ProjectScope,
 ): Promise<IpcCallResult> {
-  return callDynamicIpcResult(command, payload);
+  return callDynamicIpcResult(command, payload, origin);
 }
 
 /**
@@ -364,11 +382,27 @@ export async function callIpcResult(
 export async function callDynamicIpcResult(
   command: string,
   payload: Record<string, unknown> = {},
+  origin?: ProjectScope,
 ): Promise<IpcCallResult> {
   if (command === "snapshot_revisions") {
     const result = await fetchSnapshotRevisions();
     return { snapshot: wb.SNAP as RuntimeSnapshot, error: null, result };
   }
+  // Freeze the originating view before editor navigation can flush or prompt. Tool
+  // envelopes can contain writes. Only the host decides which tools are read-only.
+  const access = IPC_CONTRACT[command as WorkbenchIpcCommand]?.access;
+  const guarded = access === "Project" || access === "Workspace" || access === "Agent" ||
+    access === "Mcp" || (access === "Provider" && payload.scope === "project");
+  const source = guarded ? (origin ? {
+    project_id: origin.project_id, project_root: origin.project_root, branch_id: origin.branch_id,
+  } : projectScope(wb.SNAP)) : undefined;
+  const stale = () => ({ snapshot: wb.SNAP as RuntimeSnapshot, error: t("doc.saveScopeChanged"), result: null });
+  const sameProject = () => !source || (source.project_id === (wb.SNAP?.active_project_id ?? "") &&
+    source.project_root === (wb.SNAP?.active_project_root ?? ""));
+  // Agent reads can span branches. The host checks the original branch for every write.
+  const stillCurrent = () => !source || (access === "Agent" ? sameProject() : matchesScope(source, wb.SNAP));
+  if (source && ("_origin" in payload || !stillCurrent())) return stale();
+
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) {
     if (typeof window === "undefined" && wb.SNAP?.revisions) {
@@ -385,6 +419,10 @@ export async function callDynamicIpcResult(
     }
     payload = decision.payload;
   }
+  if (source) {
+    if (!stillCurrent()) return stale();
+    payload = { ...payload, _origin: source };
+  }
 
   const request = beginSnapshotRequest();
   const { known: knownRevisions } = request;
@@ -400,5 +438,9 @@ export async function callDynamicIpcResult(
       throw new Error("Host did not provide a complete workbench snapshot");
     }
   }
-  return { snapshot: wb.SNAP as RuntimeSnapshot, error: ipcErrorOf(raw), result: ipcValueOf(raw) };
+  // An MCP overview is allowed to select another project. Other late successes
+  // cannot authorize follow-up UI actions on a different project.
+  const error = ipcErrorOf(raw);
+  if (!error && access !== "Mcp" && !sameProject()) return stale();
+  return { snapshot: wb.SNAP as RuntimeSnapshot, error, result: ipcValueOf(raw) };
 }

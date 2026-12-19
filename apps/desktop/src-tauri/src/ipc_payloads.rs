@@ -26,10 +26,22 @@ pub(crate) trait Payload: DeserializeOwned {
     const COMMAND: &'static str;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Access {
+    Project,
+    Workspace,
+    Global,
+    View,
+    Read,
+    Agent,
+    Mcp,
+    Provider,
+}
+
 // Bind the wire name to its exact Serde type. The test table below also covers
 // payload-free commands, without putting strings or reflection on the hot path.
 macro_rules! ipc_contract {
-    ($($command:ident $($name:ident { $($(#[$attr:meta])* $field:ident : $ty:ty,)* })?
+    ($($access:ident $command:ident $($name:ident { $($(#[$attr:meta])* $field:ident : $ty:ty,)* })?
         => $result:ident [$($domain:ident),*];)*) => {
         $($(
             #[derive(Debug, Deserialize)]
@@ -41,6 +53,13 @@ macro_rules! ipc_contract {
                 const COMMAND: &'static str = stringify!($command);
             }
         )?)*
+
+        pub(crate) fn access(command: &str) -> Result<Access> {
+            match command {
+                $(stringify!($command) => Ok(Access::$access),)*
+                _ => bail!("Unknown IPC command '{command}'"),
+            }
+        }
 
         #[cfg(test)]
         pub(crate) fn contract(command: &str) -> (&'static str, &'static [&'static str]) {

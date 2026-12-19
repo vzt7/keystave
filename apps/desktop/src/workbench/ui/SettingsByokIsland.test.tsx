@@ -137,6 +137,15 @@ afterEach(() => {
   resetByokSettingsStoreForTest();
 });
 
+test("relocating the same project clears the previous directory's unsaved BYOK key", () => {
+  wb.activeByokScopeTab = "project";
+  syncByokSettingsAndRuntimeUi(true);
+  byokSettingsStore.setState({ apiKey: "unsaved-draft" });
+  wb.SNAP = makeSnapshot({ active_project_root: "/new-directory" });
+  syncByokSettingsAndRuntimeUi();
+  expect(byokSettingsStore.getState().apiKey).toBe("");
+});
+
 test("SettingsByokIsland switches provider presets, manages model chips, saves global config, and clears ephemeral apiKey", async () => {
   render(
     <>

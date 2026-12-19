@@ -6,8 +6,9 @@ import type { WhatIfBranchDetail } from "../../../types.ts";
 import { showToast } from "../../core/dom.ts";
 import { hooks } from "../../core/hooks.ts";
 import { t, tf } from "../../core/i18n.ts";
-import { callIpc } from "../../core/ipc.ts";
+import { callIpcResult } from "../../core/ipc.ts";
 import { openActionConfirmModal } from "../../core/modals.ts";
+import { matchesScope, projectScope } from "../../core/projectScope.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout } from "../../core/types.ts";
 import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../../editor/citationModel.ts";
@@ -456,6 +457,7 @@ export function resolveStaleReviewActions(params: {
   content?: string;
 }): CardPluginAction[] {
   const { cleanId, caseId, branchId } = params;
+  const scope = projectScope(wb.SNAP);
   const snippet = stripInlineSourceTokens(params.content ?? "").slice(0, 72);
   const targetBadge = `#${cleanId} (cases/${caseId}.md)`;
   return [
@@ -467,6 +469,7 @@ export function resolveStaleReviewActions(params: {
       tooltip: t("card.revalidateTooltip"),
       onActivate: () => {
         openActionConfirmModal({
+          scope,
           actionKey: `revalidate-stale::${cleanId}::${branchId}`,
           tone: "valid",
           title: t("confirm.revalidateNodeTitle"),
@@ -475,17 +478,15 @@ export function resolveStaleReviewActions(params: {
           targetDetail: snippet,
           confirmLabel: t("confirm.revalidateNodeConfirmBtn"),
           onConfirm: async () => {
-            if (wb.SNAP?.scene?.nodes) {
-              const target = wb.SNAP.scene.nodes.find(
-                (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
-              );
-              if (target) target.status = "active";
-            }
-            await callIpc("revalidate_stale_node", {
+            const { error } = await callIpcResult("revalidate_stale_node", {
               case_id: caseId,
               node_id: cleanId,
               branch_id: branchId,
-            });
+            }, scope);
+            if (error) {
+              showToast(error, "ERROR");
+              return;
+            }
             showToast(t("card.revalidatedToast").replace("{id}", `#${cleanId}`));
           },
         });
@@ -499,6 +500,7 @@ export function resolveStaleReviewActions(params: {
       tooltip: t("card.invalidateTooltip"),
       onActivate: () => {
         openActionConfirmModal({
+          scope,
           actionKey: `cascade-invalidate::${cleanId}::${branchId}`,
           tone: "danger",
           title: t("confirm.invalidateNodeTitle"),
@@ -507,17 +509,15 @@ export function resolveStaleReviewActions(params: {
           targetDetail: snippet,
           confirmLabel: t("confirm.invalidateNodeConfirmBtn"),
           onConfirm: async () => {
-            if (wb.SNAP?.scene?.nodes) {
-              const target = wb.SNAP.scene.nodes.find(
-                (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
-              );
-              if (target) target.status = "falsified";
-            }
-            await callIpc("invalidate_node", {
+            const { error } = await callIpcResult("invalidate_node", {
               case_id: caseId,
               target_node_id: cleanId,
               branch_id: branchId,
-            });
+            }, scope);
+            if (error) {
+              showToast(error, "ERROR");
+              return;
+            }
             showToast(t("card.invalidatedToast").replace("{id}", `#${cleanId}`));
           },
         });
@@ -534,6 +534,7 @@ export function resolveStructuredInspectorActions(params: {
   const { node, isHistoricalScrub, readOnlyNewerFormat } = params;
   if (isHistoricalScrub || readOnlyNewerFormat) return [];
   if (node.tier === "principle") return [];
+  const scope = projectScope(wb.SNAP);
   const cleanId = cleanNodeId(node.node_id);
   const branchId = normalizeBranch(node.branch_id);
   const actions: CardPluginAction[] = [
@@ -544,6 +545,7 @@ export function resolveStructuredInspectorActions(params: {
       icon: "edit",
       tooltip: t("inspector.editNodeTooltip"),
       onActivate: () => {
+        if (!matchesScope(scope, wb.SNAP)) return;
         hooks.openNodeInspector({
           mode: "edit",
           nodeId: cleanId,
@@ -563,6 +565,7 @@ export function resolveStructuredInspectorActions(params: {
       tooltip: t("inspector.promotePrincipleTooltip"),
       onActivate: () => {
         openActionConfirmModal({
+          scope,
           actionKey: `promote-principle::${node.case_id}::${cleanId}`,
           tone: "valid",
           title: t("confirm.promotePrincipleTitle"),
@@ -571,10 +574,14 @@ export function resolveStructuredInspectorActions(params: {
           targetDetail: snippet,
           confirmLabel: t("inspector.promotePrincipleBtn"),
           onConfirm: async () => {
-            await callIpc("promote_node_to_principle", {
+            const { error } = await callIpcResult("promote_node_to_principle", {
               case_id: node.case_id,
               node_id: cleanId,
-            });
+            }, scope);
+            if (error) {
+              showToast(error, "ERROR");
+              return;
+            }
             showToast(t("inspector.promotedToast").replace("{id}", `#${cleanId}`), "PRINCIPLE");
           },
         });

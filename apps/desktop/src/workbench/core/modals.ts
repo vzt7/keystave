@@ -2,7 +2,7 @@
 // and the reusable secondary confirmation dialog (`#ks-action-confirm-modal`).
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
 import { dialogStore } from "./dialogStore.ts";
-import { formatMutationHumanSummary } from "./dom.ts";
+import { formatMutationHumanSummary, showToast } from "./dom.ts";
 import { hooks } from "./hooks.ts";
 import {
   stepActionConfirmModalState,
@@ -11,10 +11,11 @@ import {
 import { t, tf } from "./i18n.ts";
 import { isReactOwned } from "./islands.ts";
 import { closeAllPluginModals, pluginModalStore } from "./pluginModalStore.ts";
-import { matchesScope, projectScope } from "./projectScope.ts";
+import { matchesScope, projectScope, type ProjectScope } from "./projectScope.ts";
 import { wb } from "./state.ts";
 
 export interface ActionConfirmDialogSpec {
+  scope?: ProjectScope;
   actionKey: string;
   tone?: ActionConfirmTone;
   title: string;
@@ -28,6 +29,11 @@ export interface ActionConfirmDialogSpec {
 
 /** Opens `#ks-action-confirm-modal` (Base UI `<ActionConfirmDialog />`) with the given specification. */
 export function openActionConfirmModal(spec: ActionConfirmDialogSpec): void {
+  const scope = spec.scope ?? projectScope(wb.SNAP);
+  if (!matchesScope(scope, wb.SNAP)) {
+    showToast(t("doc.saveScopeChanged"), "ERROR");
+    return;
+  }
   closeActiveCustomSelect();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
@@ -44,7 +50,6 @@ export function openActionConfirmModal(spec: ActionConfirmDialogSpec): void {
     cancelLabel: spec.cancelLabel || t("modal.cancelBtn"),
   });
   wb.actionConfirmModalState = next;
-  const scope = projectScope(wb.SNAP);
   const confirm = () => {
     if (matchesScope(scope, wb.SNAP)) return spec.onConfirm();
   };
@@ -86,6 +91,7 @@ export async function confirmActionConfirmModal(): Promise<boolean> {
 
 /** Opens `#ks-action-confirm-modal` before reverting a recorded mutation via `undo_last_mutation`. */
 export function requestUndoMutationWithConfirm(opts: {
+  scope?: ProjectScope;
   mutationId?: string | null;
   summary?: string | null;
   relPath?: string | null;
@@ -103,6 +109,7 @@ export function requestUndoMutationWithConfirm(opts: {
   const rawSummary = opts.summary?.trim() || matched?.summary?.trim() || "";
   const targetDetail = rawSummary ? formatMutationHumanSummary(rawSummary) : "";
   openActionConfirmModal({
+    scope: opts.scope,
     actionKey: `undo-mutation::${mutationId ?? "latest"}`,
     tone: "danger",
     title: t("confirm.undoMutationTitle"),
@@ -116,11 +123,13 @@ export function requestUndoMutationWithConfirm(opts: {
 
 /** Opens `#ks-action-confirm-modal` before clearing local `mutation_log` entries via `clear_mutation_log`. */
 export function requestClearMutationLogWithConfirm(opts: {
+  scope?: ProjectScope;
   count?: number;
   onConfirm: () => void | Promise<void>;
 }): void {
   const count = Math.max(0, Math.floor(opts.count ?? 0));
   openActionConfirmModal({
+    scope: opts.scope,
     actionKey: "clear-mutation-log",
     tone: "danger",
     title: t("confirm.clearMutationsTitle"),

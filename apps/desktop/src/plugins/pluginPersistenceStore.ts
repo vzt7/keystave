@@ -9,6 +9,7 @@ import {
   type PersistedProjectPluginStore,
   type PluginPersistenceBackend,
   type PluginScopedStorage,
+  type PluginStateBundle,
   type PluginStorageScopeOptions,
 } from "./pluginContracts.ts";
 
@@ -142,6 +143,7 @@ export class PluginPersistenceStore {
 
   private hydratedFromHost = false;
   private activeProjectId: string | null = null;
+  private activeProjectRoot: string | null = null;
   private globalState: PersistedGlobalPluginStore = createEmptyGlobalStore();
   private projectStates = new Map<string, PersistedProjectPluginStore>();
 
@@ -149,8 +151,7 @@ export class PluginPersistenceStore {
   private globalSaveQueued = false;
   private globalSaveChainActive = false;
   private globalSavePromise: Promise<void> = Promise.resolve();
-  private readonly projectSaveQueued = new Set<string>();
-  private readonly projectSaveChainActive = new Set<string>();
+  private readonly projectSaveQueued = new Map<string, PersistedProjectPluginStore>();
   private readonly projectSavePromises = new Map<string, Promise<void>>();
   private readonly dirtyEnabledBeforeHydration = new Set<string>();
 
@@ -207,19 +208,22 @@ export class PluginPersistenceStore {
   }
 
   private scheduleSaveProject(projectId: string): void {
-    if (!this.backend || !this.hydratedFromHost || !projectId) return;
-    this.projectSaveQueued.add(projectId);
-    if (this.projectSaveChainActive.has(projectId)) return;
-    this.projectSaveChainActive.add(projectId);
+    const projectRoot = this.activeProjectRoot;
+    const state = this.projectStates.get(projectId);
+    if (!this.backend || !this.hydratedFromHost || !projectRoot || !state) return;
+    // A relocation can reuse the id before an older save settles. Capture both
+    // the loaded directory and its store, never look them up again by id.
+    const key = JSON.stringify([projectId, projectRoot]);
+    this.projectSaveQueued.set(key, state);
+    if (this.projectSavePromises.has(key)) return;
     const run = async () => {
       try {
         await Promise.resolve();
-        while (this.projectSaveQueued.has(projectId)) {
-          this.projectSaveQueued.delete(projectId);
-          const current = this.projectStates.get(projectId) ?? createEmptyProjectStore();
-          const snapshot = cloneProjectStore(current);
+        while (this.projectSaveQueued.has(key)) {
+          const snapshot = cloneProjectStore(this.projectSaveQueued.get(key)!);
+          this.projectSaveQueued.delete(key);
           try {
-            await this.backend!.saveProject(projectId, snapshot);
+            await this.backend!.saveProject(projectId, snapshot, projectRoot);
           } catch (err) {
             console.warn(
               `[KeystavePluginHost] Failed saving project plugin state (${projectId}):`,
@@ -228,10 +232,10 @@ export class PluginPersistenceStore {
           }
         }
       } finally {
-        this.projectSaveChainActive.delete(projectId);
+        this.projectSavePromises.delete(key);
       }
     };
-    this.projectSavePromises.set(projectId, run());
+    this.projectSavePromises.set(key, run());
   }
 
   async flushPendingSaves(): Promise<void> {
@@ -348,9 +352,29 @@ export class PluginPersistenceStore {
     return migratedAny;
   }
 
+  private installProject(
+    bundle: PluginStateBundle,
+    expectedId: string | null,
+    expectedRoot?: string,
+  ): void {
+    const { projectId, projectRoot } = bundle;
+    this.activeProjectId = null;
+    this.activeProjectRoot = null;
+    if (
+      !projectId ||
+      !projectRoot ||
+      (expectedId && expectedId !== projectId) ||
+      (expectedRoot && expectedRoot !== projectRoot)
+    ) return;
+    this.activeProjectId = projectId;
+    this.activeProjectRoot = projectRoot;
+    this.projectStates.set(projectId, cloneProjectStore(bundle.project));
+  }
+
   async hydrateFromHost(
     projectId: string | null,
     manifests: ReadonlyMap<string, KeystavePluginManifest | undefined>,
+    projectRoot?: string,
   ): Promise<{
     enabledMap: Record<string, boolean>;
     changedSettings: Array<{ pluginId: string; key: string; value: unknown }>;
@@ -395,10 +419,7 @@ export class PluginPersistenceStore {
     }
 
     this.globalState = nextGlobal;
-    this.activeProjectId = bundle.projectId ?? projectId;
-    if (this.activeProjectId) {
-      this.projectStates.set(this.activeProjectId, cloneProjectStore(bundle.project));
-    }
+    this.installProject(bundle, projectId, projectRoot);
     this.hydratedFromHost = true;
 
     if (migrated || this.dirtyEnabledBeforeHydration.size > 0) {
@@ -416,6 +437,7 @@ export class PluginPersistenceStore {
   async switchProject(
     projectId: string | null,
     manifests: ReadonlyMap<string, KeystavePluginManifest | undefined>,
+    projectRoot?: string,
   ): Promise<Array<{ pluginId: string; key: string; value: unknown }>> {
     const cleanId = projectId && projectId.trim().length > 0 ? projectId.trim() : null;
     const beforeSettings = this.collectEffectiveSettingsSnapshot(manifests);
@@ -424,14 +446,17 @@ export class PluginPersistenceStore {
       return this.emitChangedSettingsDiff(beforeSettings, manifests);
     }
 
+    // Invalidate in-flight loads even on a rapid A → B → A switch.
     const seq = ++this.loadSeq;
+    if (cleanId && cleanId === this.activeProjectId && projectRoot === this.activeProjectRoot) {
+      return [];
+    }
+    this.activeProjectId = null;
+    this.activeProjectRoot = null;
+    if (!cleanId) return this.emitChangedSettingsDiff(beforeSettings, manifests);
     const bundle = await this.backend.load(cleanId);
     if (seq !== this.loadSeq) return [];
-    const resolvedId = bundle.projectId ?? cleanId;
-    this.activeProjectId = resolvedId;
-    if (resolvedId) {
-      this.projectStates.set(resolvedId, cloneProjectStore(bundle.project));
-    }
+    this.installProject(bundle, cleanId, projectRoot);
     return this.emitChangedSettingsDiff(beforeSettings, manifests);
   }
 

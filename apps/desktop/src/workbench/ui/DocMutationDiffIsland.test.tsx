@@ -29,6 +29,8 @@ beforeEach(() => {
 
   wb.SNAP = {
     active_project_id: "proj-diff",
+    active_project_root: "/tmp/p",
+    active_branch_id: "main",
     active_file_path: "cases/c1.md",
     active_file_content: "# Case 1\n- [decision] #d-1 Updated line\n",
     projects: [{ project_id: "proj-diff", name: "Proj Diff", root_path: "/tmp/p", case_count: 1 }],
@@ -83,4 +85,24 @@ test("DocMutationDiffIsland opens line diff, routes revert to ActionConfirmDialo
   expect(docView.getAttribute("data-diff-open")).toBe("false");
   expect(wb.activeDiffMutationId).toBeNull();
   expect(document.querySelectorAll("#doc-mutation-diff-body .diff-line").length).toBe(0);
+});
+
+test("a diff cannot be reverted after opening the same mutation id in a moved project", async () => {
+  render(<DocMutationDiffIsland />);
+  await act(async () => { await openMutationDiffInDrawer("mut-42"); });
+  act(() => {
+    wb.SNAP = { ...wb.SNAP!, active_project_root: "/other" };
+    hudStore.getState().setSnapshot(wb.SNAP);
+  });
+  fireEvent.click(document.getElementById("diff-revert-mutation-btn")!);
+  expect(dialogStore.getState().actionConfirm.isOpen).toBe(false);
+  expect(wb.activeDiffMutationId).toBeNull();
+});
+
+test("opening a diff is cancelled if file navigation crosses branches", async () => {
+  wb.SNAP = { ...wb.SNAP!, active_file_path: "cases/c2.md" };
+  const opening = openMutationDiffInDrawer("mut-42");
+  wb.SNAP = { ...wb.SNAP, active_branch_id: "what-if/other" };
+  await opening;
+  expect(wb.activeDiffMutationId).toBeNull();
 });

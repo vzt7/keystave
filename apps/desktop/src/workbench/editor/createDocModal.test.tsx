@@ -128,6 +128,7 @@ test("without initial content the host writes its own template, and subfolder co
 
   expect(payload).not.toHaveProperty("content");
   expect(payload).toEqual({
+    _origin: { project_id: "proj-8f3a2c", project_root: "/ResearchVault", branch_id: "main" },
     project_id: "proj-8f3a2c", project_root: "/ResearchVault", branch_id: "main",
     source_id: "board-notes",
     title: "Board notes",
@@ -142,4 +143,18 @@ test("a conflicting create retains the draft and the binding used at dialog open
   expect(isModalOpen()).toBe(true);
   expect(byId<HTMLTextAreaElement>("new-doc-body").value).toBe("Unpublished notes");
   expect(byId<HTMLInputElement>("new-doc-slug").value).toBe("board-notes");
+});
+
+test("changing projects with a document draft never sends its content to the new project", async () => {
+  act(() => openCreateDocumentDialog("interviews"));
+  const body = byId<HTMLTextAreaElement>("new-doc-body");
+  fireEvent.change(body, { target: { value: "Unpublished notes" } });
+  act(() => {
+    wb.SNAP = { ...wb.SNAP!, active_project_root: "/OtherVault" };
+    hudStore.getState().setSnapshot(wb.SNAP);
+  });
+  await act(async () => { fireEvent.submit(byId("create-doc-form")); });
+  expect(calls).toEqual([]);
+  expect(body.value).toBe("Unpublished notes");
+  expect(isModalOpen()).toBe(true);
 });

@@ -3,6 +3,7 @@
 // cross-column causal spotlight, Hover Peek + Floating Inspector integration, safe maturity/role
 // drag-and-drop, and dual-axis DOM windowing (`<16ms` on `stress-10k`).
 // Constructs all DOM safely via `createElement` + `textContent` and SVG via `createElementNS`.
+import { matchesScope, projectScope, type ProjectScope } from "../workbench/core/projectScope.ts";
 import { isNodeClass, resolveNodeKindLabel } from "../modeCatalog.ts";
 import type {
   ModeSchemaManifest,
@@ -574,6 +575,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   // Pointer-based Drag-and-Drop (avoids Tauri WebView native HTML5 DragDrop interception) & middle/space pan state
   let pointerDragCandidate: {
+    origin: ProjectScope;
     pointerId: number;
     cleanId: string;
     caseId: string;
@@ -587,6 +589,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     startY: number;
   } | null = null;
   let activeDragCard: {
+    origin: ProjectScope;
     pointerId: number;
     cleanId: string;
     caseId: string;
@@ -2646,6 +2649,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       if (dx * dx + dy * dy < 36) return;
 
       activeDragCard = {
+        origin: cand.origin,
         pointerId: cand.pointerId,
         cleanId: cand.cleanId,
         caseId: cand.caseId,
@@ -2709,7 +2713,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const targetColId = resolveDropColumnIdAtPointer(ev);
     cleanupPointerDrag();
 
-    if (!targetColId || targetColId === moved.sourceColId) return;
+    if (!targetColId || targetColId === moved.sourceColId || !matchesScope(moved.origin, api.getSnapshot())) return;
     const proj = ensureSliceProjection(api.getState());
     const col = proj.columns.find((c) => c.id === targetColId);
     if (!col || (!col.dropMaturity && !col.dropKind)) return;
@@ -2810,6 +2814,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       cleanId;
 
     pointerDragCandidate = {
+      origin: projectScope(api.getSnapshot()),
       pointerId: typeof ptrEv.pointerId === "number" ? ptrEv.pointerId : 0,
       cleanId,
       caseId,

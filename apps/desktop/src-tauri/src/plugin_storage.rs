@@ -72,6 +72,7 @@ pub struct PluginStateBundle {
     pub global: GlobalPluginStateFile,
     pub project: ProjectPluginStateFile,
     pub project_id: Option<String>,
+    pub project_root: Option<String>,
 }
 
 fn validate_plugin_id(plugin_id: &str) -> Result<()> {

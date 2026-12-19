@@ -4,6 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { createInitialWhatIfConfirmPopoverState, type WhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
 import type { KeystavePluginHost } from "../../pluginSystem.ts";
+import type { ProjectScope } from "./projectScope.ts";
 import {
   WORKBENCH_STATE_DOMAIN_KEYS,
   createDomainView,
@@ -118,6 +119,7 @@ export class WorkbenchState {
   >();
   activeSidebarTreeProjectId = "";
   treeInlineEdit: {
+    scope: ProjectScope;
     mode: "new_note" | "new_folder" | "rename";
     parentDir: string;
     targetRelPath?: string;
@@ -302,7 +304,8 @@ export class WorkbenchState {
   fileContentByRelPathCache = new Map<string, string>();
   showAllWhatIfBranches = false;
   hoveredWhatIfBranchId: string | null = null;
-  whatIfConfirmPopoverState: WhatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+  whatIfConfirmPopoverState: WhatIfConfirmPopoverState & { scope?: ProjectScope } =
+    createInitialWhatIfConfirmPopoverState();
   actionConfirmModalState: ActionConfirmModalState = createInitialActionConfirmModalState();
   actionConfirmPendingCallback: (() => void | Promise<void>) | null = null;
 

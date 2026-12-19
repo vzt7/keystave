@@ -176,6 +176,9 @@ impl JsonRpcError {
 pub struct McpCallOptions<'a> {
     pub channel: &'a str,
     pub permission: McpPermission,
+    /// Desktop IPC has already validated this exact vault. Do not resolve a write
+    /// target again through the shared MCP registry or tray selection.
+    pub pin_writes_to_vault: bool,
     pub precomputed_semantic: Option<&'a crate::PrecomputedSemanticRecall>,
 }
 
@@ -438,6 +441,7 @@ fn dispatch_stdio_single<R: BufRead, W: Write>(
     let opts = McpCallOptions {
         channel: "mcp",
         permission,
+        pin_writes_to_vault: false,
         precomputed_semantic: None,
     };
     let in_flight_id = message.get("id").cloned();
@@ -559,6 +563,7 @@ pub fn handle_rpc_request_with_channel(
     let opts = McpCallOptions {
         channel,
         permission,
+        pin_writes_to_vault: false,
         precomputed_semantic: None,
     };
     handle_rpc_request_with_options(vault, id, method, params, &opts)
@@ -855,19 +860,22 @@ fn call_tool(
             }
         }
     }
-    Ok(
-        match dispatch_tool_call_with_channel_and_semantic(
+    let result = if opts.pin_writes_to_vault && is_write_tool(name) {
+        execute_single_vault_tool(vault, name, args, opts.channel, None, None, None)
+    } else {
+        dispatch_tool_call_with_channel_and_semantic(
             vault,
             name,
             args,
             opts.channel,
             opts.precomputed_semantic,
             None,
-        ) {
-            Ok(payload) => tool_result(payload),
-            Err(err) => tool_error(format!("Error: {err}")),
-        },
-    )
+        )
+    };
+    Ok(match result {
+        Ok(payload) => tool_result(payload),
+        Err(err) => tool_error(format!("Error: {err}")),
+    })
 }
 
 /// Asks the user before an external write.
@@ -942,6 +950,7 @@ pub fn handle_rpc_value(vault: &mut Vault, payload: &Value, channel: &str) -> Js
     let opts = McpCallOptions {
         channel,
         permission,
+        pin_writes_to_vault: false,
         precomputed_semantic: None,
     };
     handle_rpc_value_with_options(vault, payload, &opts)

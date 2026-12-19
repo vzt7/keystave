@@ -73,7 +73,7 @@ async function write(doc: Buffer, content: string): Promise<boolean> {
   try {
     const { error } = await callIpcResult("save_markdown_file", {
       ...doc.target, expected_content: doc.baseline, content,
-    });
+    }, doc.target);
     if (error) throw new Error(error);
     doc.baseline = content;
     if (doc === active) wb.lastLoadedFullContent = content;

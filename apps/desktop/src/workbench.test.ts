@@ -8049,31 +8049,6 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   // Stale nodes expose clear "恢复为有效" (`#10b981`) and "标记为已证伪" (`#f43f5e`) actions on live head,
   // with tooltips and secondary confirmation before mutating
   const staleNode = { ...mk("stale-1", "待复核决策节点"), status: "stale" };
-  const staleModel = buildNodeDetailCardModel({
-    node: staleNode,
-    effectiveStatus: "stale",
-    projectMode: "decision_os",
-    scene: { nodes: [staleNode], edges: [] },
-    pivotBranches: [],
-    activeSimBranchId: null,
-    fileRelPath: "cases/2026-q1-pricing-reset.md",
-  });
-  assert.deepEqual(
-    staleModel.pluginActions.map((a) => [a.key, a.label, a.accentHex]),
-    [
-      ["revalidate-stale", "恢复为有效", "#10b981"],
-      ["cascade-invalidate", "标记为已证伪", "#f43f5e"],
-    ],
-  );
-  assert.ok(
-    staleModel.pluginActions.every((a) => Boolean(a.tooltip && a.tooltip.includes("二次确认"))),
-    "both stale review actions include clear confirmation tooltips",
-  );
-  const staleLayout = layoutNodeDetailCard(staleModel, measure);
-  const actionBtnTooltips = staleLayout.buttons.filter((b) => b.key.startsWith("plugin-chip::")).map((b) => b.tooltip);
-  assert.equal(actionBtnTooltips.length, 2);
-  assert.ok(actionBtnTooltips.every((tip) => Boolean(tip && tip.includes("二次确认"))));
-
   // Activating a stale node action opens the secondary confirmation modal without mutating immediately
   const {
     closeActionConfirmModal,
@@ -8086,6 +8061,7 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   const { wb } = await import("./workbench/core/state.ts");
   setHeadlessTestSnapshot({
     active_project_id: "proj-confirm-test",
+    active_project_root: "/confirm-test",
     active_dimension: "2.5d",
     active_theme_id: "cosmos",
     active_branch_id: "main",
@@ -8131,6 +8107,32 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
     },
   });
 
+  // Card actions capture the project shown when the card is rendered.
+  const staleModel = buildNodeDetailCardModel({
+    node: staleNode,
+    effectiveStatus: "stale",
+    projectMode: "decision_os",
+    scene: { nodes: [staleNode], edges: [] },
+    pivotBranches: [],
+    activeSimBranchId: null,
+    fileRelPath: "cases/2026-q1-pricing-reset.md",
+  });
+  assert.deepEqual(
+    staleModel.pluginActions.map((a) => [a.key, a.label, a.accentHex]),
+    [
+      ["revalidate-stale", "恢复为有效", "#10b981"],
+      ["cascade-invalidate", "标记为已证伪", "#f43f5e"],
+    ],
+  );
+  assert.ok(
+    staleModel.pluginActions.every((a) => Boolean(a.tooltip && a.tooltip.includes("二次确认"))),
+    "both stale review actions include clear confirmation tooltips",
+  );
+  const staleLayout = layoutNodeDetailCard(staleModel, measure);
+  const actionBtnTooltips = staleLayout.buttons.filter((b) => b.key.startsWith("plugin-chip::")).map((b) => b.tooltip);
+  assert.equal(actionBtnTooltips.length, 2);
+  assert.ok(actionBtnTooltips.every((tip) => Boolean(tip && tip.includes("二次确认"))));
+
   await staleModel.pluginActions[1].onActivate();
   assert.equal(wb.actionConfirmModalState.isOpen, true, "clicking 标记为已证伪 opens confirmation modal first");
   assert.equal(wb.actionConfirmModalState.tone, "danger");
@@ -8147,9 +8149,31 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.equal(wb.actionConfirmModalState.isOpen, true, "clicking 恢复为有效 opens confirmation modal first");
   assert.equal(wb.actionConfirmModalState.tone, "valid");
   assert.equal(wb.SNAP?.scene.nodes[0]?.status, "stale");
-  await confirmActionConfirmModal();
+  const previousApplied = hooks.onSnapshotApplied;
+  const globals = globalThis as { window?: unknown };
+  const previousWindow = globals.window;
+  hooks.onSnapshotApplied = () => {};
+  globals.window = {
+    __TAURI__: { core: {
+      invoke: async (_: string, args: { command: string; payload: Record<string, unknown> }) => {
+        assert.equal(args.command, "revalidate_stale_node");
+        assert.deepEqual(args.payload._origin, {
+          project_id: "proj-confirm-test", project_root: "/confirm-test", branch_id: "main",
+        });
+        assert.equal(wb.SNAP?.scene.nodes[0]?.status, "stale", "wait for the host before changing status");
+        return { ...wb.SNAP, scene: { nodes: [{ ...staleNode, status: "active" }], edges: [] } };
+      },
+    } },
+  };
+  try {
+    await confirmActionConfirmModal();
+  } finally {
+    hooks.onSnapshotApplied = previousApplied;
+    if (previousWindow === undefined) delete globals.window;
+    else globals.window = previousWindow;
+  }
   assert.equal(wb.actionConfirmModalState.isOpen, false);
-  assert.equal(wb.SNAP?.scene.nodes[0]?.status, "active", "confirming executes the status update");
+  assert.equal(wb.SNAP?.scene.nodes[0]?.status, "active", "confirming applies the host status update");
 
   let undoConfirmedCount = 0;
   requestUndoMutationWithConfirm({

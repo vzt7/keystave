@@ -357,7 +357,7 @@ test("a project switch while reading a note stops the tool continuation before i
   const reply = await runtime.runPrompt("PRIVATE_PROMPT_A");
   assert.match(reply.errorMessage ?? "", /project.*changed/i);
   assert.equal(requests.length, 1);
-  assert.deepEqual(toolScopes, [{ project_id: "a", project_root: "/vault/a" }]);
+  assert.deepEqual(toolScopes, [{ project_id: "a", project_root: "/vault/a", branch_id: "main" }]);
   assert.deepEqual(requests[0].scope, {
     project_id: "a", project_root: "/vault/a", config_revision: 1, base_url: "https://llm.example/v1",
   });
@@ -366,6 +366,37 @@ test("a project switch while reading a note stops the tool continuation before i
   assert.equal((await runtime.runPrompt("B")).assistantMarkdown, "ok");
   assert.equal(requests.length, 2);
   assert.doesNotMatch(JSON.stringify(requests[1]), /PRIVATE_/);
+});
+
+test("a running turn can keep reading across branches but never sends writes after its scope changes", async () => {
+  for (const changed of [{ active_branch_id: "what-if/a" }, { project_root: "/moved" }]) {
+    const live = { project_id: "a", project_root: "/a", active_branch_id: "main" };
+    const tools: unknown[] = [];
+    let first = true;
+    const runtime = runtimeWith(async (_, _body, onData) => {
+      if (first) {
+        first = false;
+        Object.assign(live, changed);
+        onData(JSON.stringify(delta({ tool_calls: [
+          { index: 0, id: "read", function: { name: "keystave_read_document", arguments: '{"path":"sources/note.md"}' } },
+          { index: 1, id: "write", function: {
+            name: "keystave_upsert", arguments: '{"case_id":"a","nodes":[{"kind":"fact","content":"stale"}]}',
+          } },
+        ] })));
+        onData(JSON.stringify(delta({}, "tool_calls")));
+      } else {
+        onData(JSON.stringify(delta({ content: "ok" }, "stop")));
+      }
+      return { status: 200, body: null };
+    }, live, async (tool, _args, origin) => {
+      tools.push({ tool, origin });
+      return { content: "note" };
+    });
+    await runtime.runPrompt("read and weave");
+    assert.deepEqual(tools, changed.active_branch_id ? [{
+      tool: "keystave_read_document", origin: { project_id: "a", project_root: "/a", branch_id: "main" },
+    }] : []);
+  }
 });
 
 test("every retry keeps the turn's project, root, revision and endpoint even after a transient failure", async () => {
@@ -555,15 +586,15 @@ test("a failed summary request leaves a gap note and the turn still runs", async
 function memoryStore(initial: Record<string, any[]> = {}) {
   const files = new Map(Object.entries(initial));
   const titles = new Map<string, string>();
-  const saves: Array<{ key: string; messages: any[]; title?: string }> = [];
+  const saves: Array<{ key: string; messages: any[]; title?: string; projectRoot: string }> = [];
   const sessionStore: NonNullable<KeystavePiHostAdapter["sessionStore"]> = {
     load: async (projectId, branchId, conversationId) =>
       structuredClone(files.get(`${projectId}::${branchId}::${conversationId}`) ?? []),
-    save: async (projectId, branchId, conversationId, messages, title) => {
+    save: async (projectId, branchId, conversationId, messages, title, projectRoot) => {
       const key = `${projectId}::${branchId}::${conversationId}`;
       files.set(key, structuredClone(messages));
       if (title) titles.set(key, title);
-      saves.push({ key, messages: structuredClone(messages), title });
+      saves.push({ key, messages: structuredClone(messages), title, projectRoot });
     },
     list: async (projectId, branchId) =>
       [...files.entries()]
@@ -595,6 +626,24 @@ test("each finished turn is saved without system messages", async () => {
   const last = store.saves.at(-1)!;
   assert.equal(last.key, "p::main::default");
   assert.deepEqual(last.messages.map((m) => m.role), ["user", "assistant"]);
+});
+
+test("a background transcript keeps the turn's branch and root even if the project moves before completion", async () => {
+  const live = { project_root: "/original", active_branch_id: "what-if/a" };
+  const store = memoryStore();
+  const runtime = runtimeWith(async (_, _body, onData) => {
+    Object.assign(live, { project_root: "/moved", active_branch_id: "main" });
+    runtime.syncSessionBranch("p", "main");
+    onData(JSON.stringify(delta({ content: "answer" }, "stop")));
+    return { status: 200, body: null };
+  }, live);
+  (runtime as any).adapter.sessionStore = store.sessionStore;
+  await runtime.runPrompt("question");
+  assert.deepEqual(store.saves.map(({ key, projectRoot }) => ({ key, projectRoot })), [
+    { key: "p::what-if/a::default", projectRoot: "/original" },
+  ]);
+  await assert.rejects(runtime.deleteConversation("p", "what-if/a", "default", "/original"), /moved/);
+  assert.ok(store.files.has("p::what-if/a::default"));
 });
 
 test("a restored transcript is replayed under the current system prompt", async () => {

@@ -851,14 +851,17 @@ export interface PersistedProjectPluginStore {
   kv: Record<string, Record<string, unknown>>;
 }
 
+export interface PluginStateBundle {
+  global: PersistedGlobalPluginStore;
+  project: PersistedProjectPluginStore;
+  projectId: string | null;
+  projectRoot: string | null;
+}
+
 export interface PluginPersistenceBackend {
-  load(projectId?: string | null): Promise<{
-    global: PersistedGlobalPluginStore;
-    project: PersistedProjectPluginStore;
-    projectId: string | null;
-  }>;
+  load(projectId?: string | null): Promise<PluginStateBundle>;
   saveGlobal(state: PersistedGlobalPluginStore): Promise<void>;
-  saveProject(projectId: string, state: PersistedProjectPluginStore): Promise<void>;
+  saveProject(projectId: string, state: PersistedProjectPluginStore, projectRoot: string): Promise<void>;
 }
 
 export interface PluginScopedStorage {
@@ -1040,7 +1043,9 @@ export interface PluginHostEnvironment {
   /** Optional host-backed persistence adapter (`plugins.json` + `.keystave/plugin-state.json`). */
   persistenceBackend?: PluginPersistenceBackend;
   /** Optional host bridge used by `runSourceImporter` when writing drafts to `sources/`. */
-  createSourceFile?: (draft: ImportedSourceDraft) => Promise<boolean>;
+  createSourceFile?: (
+    draft: ImportedSourceDraft, origin: import("../workbench/core/projectScope.ts").ProjectScope,
+  ) => Promise<boolean>;
   onSlotsChanged?: () => void;
   /** Called whenever a registered `canvas.view` extension is disposed (plugin stop, reload, or circuit-break). */
   onCanvasViewUnregistered?: (viewId: string) => void;

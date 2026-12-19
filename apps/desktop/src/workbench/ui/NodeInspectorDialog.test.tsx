@@ -22,6 +22,7 @@ interface DispatchCall {
 }
 
 const calls: DispatchCall[] = [];
+let hostError: string | null = null;
 let portal: HTMLElement;
 let rootEl: HTMLElement;
 let unmountRoot: (() => void) | null = null;
@@ -29,6 +30,7 @@ let unmountRoot: (() => void) | null = null;
 function makeSnapshot(opts?: { readOnlyNewerFormat?: boolean }): RuntimeSnapshot {
   return {
     active_project_id: "proj-ni",
+    active_project_root: "/vault",
     active_branch_id: "main",
     active_theme_id: "studio",
     active_dimension: "2d",
@@ -134,6 +136,7 @@ beforeAll(() => {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
         calls.push({ command: args.command, payload: args.payload });
+        if (hostError) return { snapshot_omitted: true, error: hostError };
         if (args.command === "upsert_structured_node") {
           const { id } = args.payload.node as { id: string };
           if (id === "f-hidden") return { snapshot_omitted: true, error: "Node already exists" };
@@ -151,6 +154,7 @@ afterAll(() => {
 
 beforeEach(() => {
   calls.length = 0;
+  hostError = null;
   portal = document.createElement("div");
   portal.id = HUD_PORTAL_ID;
   document.body.append(portal);
@@ -227,6 +231,7 @@ test("NodeInspectorDialog creates structured nodes with local date, edges, entit
   const call = calls.find((c) => c.command === "upsert_structured_node");
   const expectedDefaultKind = listModeCompletionKinds(snap.active_mode_schema)[0]?.tag ?? "fact";
   expect(call?.payload).toEqual({
+    _origin: { project_id: "proj-ni", project_root: "/vault", branch_id: "main" },
     case_id: "case-alpha",
     branch_id: "main",
     create_only: true,
@@ -275,6 +280,7 @@ test("editing sends only changed fields and explicit edge removals, never the vi
   fireEvent.change(document.getElementById("node-inspector-content")!, { target: { value: "Revised" } });
   fireEvent.submit(document.getElementById("node-inspector-form")!);
   await waitFor(() => expect(calls[0]?.payload).toEqual({
+    _origin: { project_id: "proj-ni", project_root: "/vault", branch_id: "main" },
     case_id: "case-alpha",
     branch_id: "main",
     create_only: false,
@@ -341,6 +347,7 @@ test("NodeInspectorDialog edit mode reconstructs edges and layers delete/promote
     expect(calls.some((c) => c.command === "promote_node_to_principle")).toBe(true);
   });
   expect(calls.find((c) => c.command === "promote_node_to_principle")?.payload).toEqual({
+    _origin: { project_id: "proj-ni", project_root: "/vault", branch_id: "main" },
     case_id: "case-alpha",
     node_id: "de-201",
   });
@@ -362,6 +369,7 @@ test("NodeInspectorDialog edit mode reconstructs edges and layers delete/promote
     expect(calls.some((c) => c.command === "delete_structured_node")).toBe(true);
   });
   expect(calls.find((c) => c.command === "delete_structured_node")?.payload).toEqual({
+    _origin: { project_id: "proj-ni", project_root: "/vault", branch_id: "main" },
     case_id: "case-alpha",
     node_id: "de-201",
     branch_id: "main",
@@ -435,4 +443,41 @@ test("NodeInspectorDialog renders live entity avatar chips and quick-pick sugges
   } finally {
     resetEntityAvatarStoreForTest();
   }
+});
+
+test.each([
+  { active_project_id: "another-project" },
+  { active_project_root: "/moved" },
+  { active_branch_id: "what-if/other" },
+])("inspector keeps the draft and refuses old actions after %o", async (change) => {
+  const snap = makeSnapshot();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openNodeInspectorModal({ mode: "edit", nodeId: "#de-201" }));
+  const draft = document.getElementById("node-inspector-content") as HTMLTextAreaElement;
+  fireEvent.change(draft, { target: { value: "Private draft" } });
+  act(() => {
+    wb.SNAP = { ...snap, ...change };
+    hudStore.getState().setSnapshot(wb.SNAP);
+  });
+
+  for (const action of ["delete", "promote"]) {
+    fireEvent.click(document.getElementById(`node-inspector-${action}-btn`)!);
+    expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).toBeNull();
+  }
+  await act(async () => { fireEvent.submit(document.getElementById("node-inspector-form")!); });
+  expect(calls).toEqual([]);
+  expect(isModalOpen()).toBe(true);
+  expect(draft.value).toBe("Private draft");
+});
+
+test.each(["delete", "promote"])("host rejection during %s keeps the inspector open", async (action) => {
+  wb.SNAP = makeSnapshot();
+  hudStore.getState().setSnapshot(wb.SNAP);
+  act(() => openNodeInspectorModal({ mode: "edit", nodeId: "#de-201" }));
+  fireEvent.click(document.getElementById(`node-inspector-${action}-btn`)!);
+  hostError = "The host has changed projects";
+  await act(async () => { fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!); });
+  expect(calls).toHaveLength(1);
+  expect(portal.querySelector("#node-inspector-modal:not([data-closed])")).not.toBeNull();
 });

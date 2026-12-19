@@ -990,6 +990,7 @@ test("Inline-editable /whatif proposal card updates title, relation, hypothesis,
   try {
     const snap = {
       active_project_id: "proj-1",
+      active_project_root: "/tmp/proj-1",
       active_branch_id: "main",
       active_file_path: "cases/c1.md",
       vault_files: [{ id: "c1", rel_path: "cases/c1.md", title: "Case 1", kind: "case" }],
@@ -1087,6 +1088,7 @@ test("Inline-editable /whatif proposal card updates title, relation, hypothesis,
     const call = recorded.find((c) => c.command === "create_what_if_branch")!;
     expect(call).toBeDefined();
     expect(call.payload).toEqual({
+      _origin: { project_id: "proj-1", project_root: "/tmp/proj-1", branch_id: "main" },
       expected_project_id: "proj-1",
       expected_branch_id: "main",
       branch_slug: "draft-a",

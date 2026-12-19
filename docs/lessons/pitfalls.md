@@ -351,3 +351,6 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-57] A partial edit erases hidden fields
 - Allocate IDs and merge edits against Markdown under the write lock. Guarded by `node_identity.rs`, `node_edit_tests.rs` and `NodeInspectorDialog.test.tsx`.
+
+### [PIT-58] An old IPC write changes another vault
+- Check [the write origin](../standards/ipc-and-mcp-contracts.md#project-write-isolation) before dispatch, even for matching revisions. Guarded by `write_scope_tests.rs` and `ipc.test.tsx`.

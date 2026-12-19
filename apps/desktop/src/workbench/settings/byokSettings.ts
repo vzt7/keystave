@@ -22,7 +22,7 @@ import { byokSettingsStore, normalizePiProvider } from "./byokSettingsStore.ts";
 
 export { normalizePiProvider } from "./byokSettingsStore.ts";
 
-let lastSyncedProjectIdForByok = "";
+let lastSyncedProjectKeyForByok = "";
 let lastByokFormSignature = "";
 /** A save that finishes faster than this holds its spinner briefly so it never flickers. */
 const MIN_SAVE_BUSY_MS = 380;
@@ -154,8 +154,9 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   const isByokConfigured = isByokReady(byok);
   const providerKind = normalizePiProvider(eff.provider);
 
-  if (lastSyncedProjectIdForByok !== wb.SNAP.active_project_id) {
-    lastSyncedProjectIdForByok = wb.SNAP.active_project_id;
+  const projectKey = JSON.stringify([wb.SNAP.active_project_id, wb.SNAP.active_project_root]);
+  if (lastSyncedProjectKeyForByok !== projectKey) {
+    lastSyncedProjectKeyForByok = projectKey;
     wb.activeProjectByokPolicy = isProj ? "custom" : "inherit";
   }
 
@@ -233,7 +234,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const gModelsSig = Array.isArray(globalCfg.models) ? globalCfg.models.join(",") : globalCfg.model;
   const pModelsSig = Array.isArray(projCfg.models) ? projCfg.models.join(",") : projCfg.model;
-  const sig = `${wb.SNAP.active_project_id}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${Boolean(globalCfg.api_key_set)}|${globalCfg.api_key_env ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${Boolean(projCfg.api_key_set)}|${projCfg.api_key_env ?? ""}`;
+  const sig = `${projectKey}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${Boolean(globalCfg.api_key_set)}|${globalCfg.api_key_env ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${Boolean(projCfg.api_key_set)}|${projCfg.api_key_env ?? ""}`;
   if (!forceForm && sig === lastByokFormSignature) {
     // Still refresh placeholder language if language changed without changing backend snapshot.
     const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;
@@ -253,7 +254,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
 }
 
 export function resetByokSyncStateForTest(): void {
-  lastSyncedProjectIdForByok = "";
+  lastSyncedProjectKeyForByok = "";
   lastByokFormSignature = "";
   if (byokSettingsStore.getState().saving) {
     byokSettingsStore.setState({ saving: false });

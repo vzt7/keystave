@@ -1,5 +1,6 @@
 // Host snapshots, view deltas and local previews share one publication path.
 // Network dispatch and retries stay in ipc.ts.
+import { createInitialWhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
 import { IPC_CONTRACT, type WorkbenchIpcCommand } from "./ipcContracts.ts";
 import { dialogStore } from "./dialogStore.ts";
 import { hooks } from "./hooks.ts";
@@ -119,6 +120,8 @@ function publishSnapshot(snapshot: RuntimeSnapshot, hostDigest?: string): void {
     wb.actionConfirmPendingCallback = null;
     wb.actionConfirmModalState = createInitialActionConfirmModalState();
     dialogStore.getState().clearActionConfirm();
+    wb.whatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+    dialogStore.getState().closeWhatIfConfirm();
   }
   wb.SNAP = snapshot;
   if (hostDigest !== undefined) {

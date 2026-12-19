@@ -15,9 +15,11 @@ import { SidebarDocsIsland } from "../ui/SidebarDocsIsland.tsx";
 import {
   bindSidebarExternalFileDrop,
   closeTreeContextMenu,
+  commitInlineTreeEdit,
   isTreeContextMenuOpen,
   openExplorerDocumentContextMenu,
   startInlineTreeCreate,
+  startInlineTreeRename,
 } from "./sidebarExplorer.ts";
 import { resetSidebarStoreForTest } from "./sidebarStore.ts";
 
@@ -697,6 +699,12 @@ test("bindSidebarExternalFileDrop ignores empty-path drag events and only highli
   expect(sidebarEl.getAttribute("data-external-drop")).toBe("true");
   dropListener!({ payload: { phase: "leave", paths: [], x: 0, y: 0 } });
   expect(sidebarEl.getAttribute("data-external-drop")).toBeNull();
+
+  dropListener!({ payload: { phase: "enter", paths: ["/tmp/external.md"], x: 40, y: 40 } });
+  act(() => applySnap({ ...makeSampleSnap("sources/alpha.md"), active_project_root: "/other" }));
+  dropListener!({ payload: { phase: "drop", paths: ["/tmp/external.md"], x: 40, y: 40 } });
+  expect(calls).toEqual([]);
+  expect(sidebarEl.getAttribute("data-external-drop")).toBeNull();
   expect(sourcesRow.classList.contains("is-drop-target")).toBe(false);
 });
 
@@ -758,6 +766,44 @@ test("trash confirms the displayed path in the original project only", async () 
   await act(async () => { await confirmActionConfirmModal(); });
   expect(calls.filter((c) => c.command === "trash_vault_entry")).toEqual([{
     command: "trash_vault_entry",
-    payload: { project_id: "demo", project_root: "/demo", branch_id: "main", rel_path: "sources/alpha.md" },
+    payload: {
+      _origin: { project_id: "demo", project_root: "/demo", branch_id: "main" },
+      project_id: "demo", project_root: "/demo", branch_id: "main", rel_path: "sources/alpha.md",
+    },
   }]);
+});
+
+test.each(["new_note", "new_folder", "rename"] as const)("inline %s stays bound to its original branch", async (mode) => {
+  const snap = makeSampleSnap("sources/alpha.md");
+  applySnap(snap);
+  if (mode === "rename") startInlineTreeRename("sources/alpha.md", false);
+  else startInlineTreeCreate(mode, "research");
+  applySnap({ ...snap, active_branch_id: "what-if/test" });
+  await commitInlineTreeEdit("newname");
+  expect(calls).toEqual([]);
+});
+
+test("a stale explorer menu cannot open a rename editor on an identically named file", () => {
+  const snap = makeSampleSnap("sources/alpha.md");
+  applySnap(snap);
+  render(<SidebarDocsIsland />);
+  fireEvent.contextMenu(document.querySelector('.tree-item[data-rel-path="sources/alpha.md"]')!);
+  const rename = Array.from(document.querySelectorAll("#ks-tree-context-menu .ks-tree-ctx-item"))
+    .find((button) => button.textContent?.includes("重命名"));
+  act(() => applySnap({ ...snap, active_project_id: "other" }));
+  fireEvent.click(rename!);
+  expect(wb.treeInlineEdit).toBeNull();
+});
+
+test.each(["single", "batch"])("a %s extraction confirmation cannot follow a moved root", (mode) => {
+  const snap = makeSampleSnap("sources/alpha.md");
+  applySnap(snap);
+  render(<SidebarDocsIsland />);
+  fireEvent.click(document.querySelector(mode === "single"
+    ? '.tree-extract-action-btn[data-extract-source-path="sources/beta.md"]'
+    : "#sidebar-batch-extract-btn")!);
+  act(() => applySnap({ ...snap, active_project_root: "/other" }));
+  fireEvent.click(document.querySelector('[data-extract-popover-action="confirm"]')!);
+  expect(singleExtractCalls).toEqual([]);
+  expect(batchExtractCalls).toEqual([]);
 });

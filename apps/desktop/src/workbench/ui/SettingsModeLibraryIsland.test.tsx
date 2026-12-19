@@ -7,6 +7,8 @@ import { wb } from "../core/state.ts";
 import type { ModeLibraryEntry, RuntimeSnapshot } from "../core/types.ts";
 import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
 import {
+  applyModeDraftToProject,
+  modeLibraryStore,
   refreshModeLibrarySettingsUi,
   resetModeLibraryStoreForTest,
 } from "../settings/modeLibrarySettings.ts";
@@ -29,6 +31,7 @@ function makeSnapshot(): RuntimeSnapshot {
   return {
     has_active_project: true,
     active_project_id: "proj-mode",
+    active_project_root: "/proj-mode",
     active_branch_id: "main",
     active_theme_id: "studio",
     active_dimension: "2d",
@@ -176,6 +179,17 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+test("mode validation cannot authorize applying the draft to a relocated project", async () => {
+  modeLibraryStore.setState({ editorOpen: true, yamlDraft: "id: custom_ops" });
+  await act(async () => {
+    const applying = applyModeDraftToProject();
+    wb.SNAP = { ...makeSnapshot(), active_project_root: "/relocated" };
+    await applying;
+  });
+  expect(calls.some(c => c.command === "validate_mode_draft")).toBe(true);
+  expect(calls.some(c => c.command === "apply_mode_to_project")).toBe(false);
+});
+
 test("SettingsModeLibraryIsland loads modes, validates/applies YAML, classifies unclassified tags, and confirms delete", async () => {
   await act(async () => {
     await refreshModeLibrarySettingsUi(true);
@@ -202,6 +216,7 @@ test("SettingsModeLibraryIsland loads modes, validates/applies YAML, classifies 
     expect(calls.some((c) => c.command === "classify_unclassified_kind")).toBe(true);
   });
   expect(calls.find((c) => c.command === "classify_unclassified_kind")?.payload).toEqual({
+    _origin: { project_id: "proj-mode", project_root: "/proj-mode", branch_id: "main" },
     kind: "痛点2",
     target_class: "claim",
   });

@@ -4,13 +4,14 @@ import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { undoConfirmedMutation } from "../core/undo.ts";
+import { matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { setActiveDiffMutationId } from "../sidebar/sidebarStore.ts";
-import { setDocMutationDiffView } from "./drawerStore.ts";
+import { drawerStore, setDocMutationDiffView } from "./drawerStore.ts";
 import { expandRightDrawer } from "./rightDrawer.ts";
 
 export function closeMutationDiffInDrawer(): void {
@@ -27,26 +28,31 @@ export function closeMutationDiffInDrawer(): void {
 
 export function revertActiveMutationDiff(): void {
   const mutId = wb.activeDiffMutationId;
-  if (!mutId) return;
+  const diff = drawerStore.getState().mutationDiff;
+  if (!mutId || !diff || diff.mutationId !== mutId) return;
   requestUndoMutationWithConfirm({
+    scope: diff.scope,
     mutationId: mutId,
     onConfirm: async (id) => {
       if (!(await undoConfirmedMutation(id))) return;
-      closeMutationDiffInDrawer();
+      if (drawerStore.getState().mutationDiff === diff) closeMutationDiffInDrawer();
       renderWhatIfBottomDock(true);
       showToast(t("diff.revertedToast"), "UNDO");
     },
   });
 }
 
-export async function openMutationDiffInDrawer(mutationId: string): Promise<void> {
-  if (!wb.SNAP) return;
+export async function openMutationDiffInDrawer(
+  mutationId: string, scope = projectScope(wb.SNAP),
+): Promise<void> {
+  if (!wb.SNAP || !matchesScope(scope, wb.SNAP)) return;
   let recentMuts = wb.SNAP.overview.recent_mutations ?? [];
   let mut = recentMuts.find((m) => m.mutation_id === mutationId);
   if (!mut) return;
 
   if (mut.file_path && mut.file_path !== wb.SNAP.active_file_path) {
-    await callIpc("open_markdown_file", { rel_path: mut.file_path });
+    const { error } = await callIpcResult("open_markdown_file", { rel_path: mut.file_path });
+    if (error || !matchesScope(scope, wb.SNAP)) return;
     recentMuts = wb.SNAP.overview.recent_mutations ?? [];
     mut = recentMuts.find((m) => m.mutation_id === mutationId) ?? mut;
   }
@@ -66,6 +72,7 @@ export async function openMutationDiffInDrawer(mutationId: string): Promise<void
   const diff = computeMarkdownLineDiff(beforeMarkdown, afterMarkdown);
 
   setDocMutationDiffView({
+    scope,
     mutationId,
     channel: mut.source_channel || "ui",
     rawSummary: mut.summary,

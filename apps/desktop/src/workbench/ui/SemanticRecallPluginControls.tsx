@@ -12,6 +12,7 @@ import type {
   SemanticRecallStatusResult,
   SemanticRecallTestResult,
 } from "../core/ipcContracts.ts";
+import { projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { renderSettingsPluginsManager } from "../settings/pluginManager.ts";
 import { useHudStore } from "./useHudStore.ts";
@@ -198,6 +199,7 @@ export function SemanticRecallPluginControls({
   };
 
   const handleSaveApiKey = async () => {
+    const origin = projectScope(wb.SNAP);
     const key = draftApiKey.trim();
     if (!key) return;
     if (onBeforeAction?.() === false) return;
@@ -208,7 +210,7 @@ export function SemanticRecallPluginControls({
       const res = await callIpcResult("semantic_recall_set_api_key", {
         api_key: key,
         base_url: cur.baseUrl,
-      });
+      }, origin);
       if (!mountedRef.current) return;
       if (res.error) {
         showToast(res.error, "ERROR");
@@ -278,6 +280,7 @@ export function SemanticRecallPluginControls({
   };
 
   const handleSync = async (forceRebuild: boolean) => {
+    const origin = projectScope(wb.SNAP);
     if (onBeforeAction?.() === false) return;
     setSyncing(true);
     try {
@@ -288,7 +291,7 @@ export function SemanticRecallPluginControls({
         force_rebuild: forceRebuild,
         wait: false,
         settings_override: toSemanticSettingsOverride(cur, enabled),
-      });
+      }, origin);
       if (!mountedRef.current) return;
       if (res.error) {
         showToast(res.error, "ERROR");

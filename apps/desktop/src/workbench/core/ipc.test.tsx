@@ -4,7 +4,8 @@ import { dialogStore } from "./dialogStore.ts";
 import { confirmActionConfirmModal, openActionConfirmModal } from "./modals.ts";
 import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
-import { callIpc, callIpcResult, pollSnapshotIfChanged, syncSnapshotOnHostRevisions } from "./ipc.ts";
+import { IPC_CONTRACT } from "./ipcContracts.ts";
+import { callDynamicIpcResult, callIpc, callIpcResult, pollSnapshotIfChanged, syncSnapshotOnHostRevisions } from "./ipc.ts";
 import { installHeadlessSnapshot, previewScrubberTimestamp, previewSnapshot } from "./ipcSnapshots.ts";
 import { wb } from "./state.ts";
 import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
@@ -52,6 +53,60 @@ afterEach(() => {
   installHeadlessSnapshot(null);
   wb.pendingScrubberTimestamp = undefined;
   hudStore.setState({ snapshot: null });
+});
+
+const originA = { project_id: "A", project_root: "/A", branch_id: "main" };
+
+test("every project write carries the original binding separately from business fields and revisions", async () => {
+  invoke.mockResolvedValue({ snapshot_omitted: true });
+  for (const [command, { access }] of Object.entries(IPC_CONTRACT)) {
+    if (access !== "Project" && access !== "Workspace") continue;
+    const payload = Object.freeze({ branch_id: "what-if/other" });
+    await callDynamicIpcResult(command, payload);
+    expect(invoke.mock.lastCall?.[1], command).toMatchObject({
+      command, payload: { ...payload, _origin: originA },
+    });
+  }
+  await callIpcResult("configure_byok_provider", { scope: "project" });
+  expect(invoke.mock.lastCall?.[1].payload).toEqual({ scope: "project", _origin: originA });
+  await callIpcResult("configure_byok_provider", { scope: "global" });
+  expect(invoke.mock.lastCall?.[1].payload).toEqual({ scope: "global" });
+});
+
+test.each([
+  { active_project_id: "B" }, { active_project_root: "/moved" }, { active_branch_id: "what-if/new" },
+])("a write cannot rebind while editor navigation is pending (%j)", async changed => {
+  const gate = deferred();
+  vi.spyOn(hooks, "prepareEditorNavigation").mockImplementation(async (_command, payload) => {
+    await gate.answer;
+    return { payload };
+  });
+  const request = callIpcResult("discard_what_if_branch", { branch_id: "what-if/other" });
+  wb.SNAP = { ...snapshot(), ...changed };
+  gate.resolve(null);
+  expect((await request).error).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("a dynamic caller cannot override a stale origin or smuggle a binding in business fields", async () => {
+  const args = { case_id: "case", node_id: "same" };
+  const stale = { ...originA, project_root: "/old" };
+  expect((await callIpcResult("delete_structured_node", args, stale)).error).toBeTruthy();
+  expect((await callDynamicIpcResult("delete_structured_node", { ...args, _origin: stale })).error).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("a late success cannot authorize actions in another project or trigger a second write", async () => {
+  const gate = deferred();
+  invoke.mockReturnValueOnce(gate.answer).mockResolvedValueOnce(snapshot({ scene: 4, files: 4 }, "B"));
+  const write = callIpcResult("undo_last_mutation", { mutation_id: "shared" });
+  await callIpc("snapshot_state");
+  gate.resolve({ snapshot: snapshot({ scene: 2, files: 2 }), result: { mutation_id: "shared" } });
+  const reply = await write;
+  expect(reply.error).toBeTruthy();
+  expect(reply.result).toBeNull();
+  expect(wb.SNAP?.active_project_id).toBe("B");
+  expect(invoke.mock.calls.map(([, args]) => args.command)).toEqual(["undo_last_mutation", "snapshot_state"]);
 });
 
 test("a local file preview publishes to the HUD without hiding a same-length host correction", async () => {

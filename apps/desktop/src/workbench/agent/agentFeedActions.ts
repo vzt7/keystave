@@ -13,6 +13,7 @@ import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { undoConfirmedMutation } from "../core/undo.ts";
+import { projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
@@ -256,6 +257,7 @@ export async function onAgentFeedClick(ev: MouseEvent) {
       return;
     }
     if (op === "apply-project") {
+      const origin = projectScope(wb.SNAP);
       const valRes = await callIpcResult("validate_mode_draft", { yaml: rawYaml });
       const val = valRes.result;
       if (!val?.valid || !val.id) {
@@ -265,7 +267,7 @@ export async function onAgentFeedClick(ev: MouseEvent) {
       const { error } = await callIpcResult("apply_mode_to_project", {
         mode_id: val.id,
         yaml: rawYaml,
-      });
+      }, origin);
       if (error) {
         showToast(error, "MODE");
         return;

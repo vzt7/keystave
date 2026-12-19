@@ -5,6 +5,7 @@ import {
   renderShadcnInputHtml,
   renderShadcnSwitchHtml,
 } from "../shadcnPrimitives.ts";
+import { matchesScope, projectScope } from "../workbench/core/projectScope.ts";
 import type { NodeSpatialLayout, SceneEdge, WorkbenchSnapshot } from "../types.ts";
 import {
   type AgentBridge,
@@ -404,11 +405,12 @@ export class KeystavePluginHost {
    * (`.keystave/plugin-state.json`) plugin state from the host persistence backend, migrating any
    * legacy `localStorage` entries once and reconciling plugin activation & settings listeners.
    */
-  hydratePersistenceFromHost(projectId: string | null = null): Promise<void> {
+  hydratePersistenceFromHost(projectId: string | null = null, projectRoot?: string): Promise<void> {
     const run = async () => {
       const { enabledMap, changedSettings } = await this.persistence.hydrateFromHost(
         projectId,
         this.manifestMap(),
+        projectRoot,
       );
       let lifecycleChanged = false;
       for (const [id, rec] of this.plugins.entries()) {
@@ -443,15 +445,12 @@ export class KeystavePluginHost {
    * Reloads the `.keystave/plugin-state.json` override layer when switching projects and fires
    * `settings.onChange` listeners for any setting whose effective value changed.
    */
-  async switchPersistenceProject(projectId: string | null): Promise<void> {
+  async switchPersistenceProject(projectId: string | null, projectRoot?: string): Promise<void> {
     if (this.hydratePromise) {
       await this.hydratePromise;
     }
     const cleanNext = projectId && projectId.trim().length > 0 ? projectId.trim() : null;
-    if (cleanNext === this.persistence.getActiveProjectId()) {
-      return;
-    }
-    const changes = await this.persistence.switchProject(cleanNext, this.manifestMap());
+    const changes = await this.persistence.switchProject(cleanNext, this.manifestMap(), projectRoot);
     if (changes.length > 0) {
       this.onSettingsMutated();
     }
@@ -1320,6 +1319,8 @@ export class KeystavePluginHost {
     writtenCount: number;
     error?: string;
   }> {
+    const snapshot = this.env.getSnapshot();
+    const origin = projectScope(snapshot);
     await this.triggerActivationEvent(`onImport:${importerId}`);
     const entry = this.slots.map("source.importer").get(importerId);
     if (!entry) {
@@ -1343,7 +1344,7 @@ export class KeystavePluginHost {
       async () => {
         const raw = await entry.ext.importSources(
           input,
-          this.env.getSnapshot(),
+          snapshot,
           this.env.getLang(),
         );
         if (!Array.isArray(raw)) {
@@ -1396,7 +1397,10 @@ export class KeystavePluginHost {
     let writtenCount = 0;
     try {
       for (const draft of drafts) {
-        const ok = await this.env.createSourceFile(draft);
+        if (!matchesScope(origin, this.env.getSnapshot())) {
+          throw new Error("The project or branch changed during import");
+        }
+        const ok = await this.env.createSourceFile(draft, origin);
         if (ok) writtenCount++;
       }
       return { executed: true, pluginId: entry.pluginId, drafts, writtenCount };

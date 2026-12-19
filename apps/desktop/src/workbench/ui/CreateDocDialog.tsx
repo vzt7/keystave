@@ -120,7 +120,7 @@ export function CreateDocDialog() {
       const { error } = await callIpcResult("create_source_file", {
         ...dialog.scope,
         ...buildCreateSourcePayload({ slug: resolvedSlug, title: resolvedTitle, today, body, parentDir }),
-      });
+      }, dialog.scope);
       if (error) {
         showToast(error, "ERROR");
         return;

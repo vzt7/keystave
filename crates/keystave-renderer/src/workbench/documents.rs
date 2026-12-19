@@ -215,6 +215,19 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
+    /// Pin project-level storage to the canonical directory that supplied the state.
+    /// A project ID can survive relocation. Return the validated path for off-thread I/O.
+    pub fn require_project_root(&self, project_id: &str, project_root: &str) -> Result<PathBuf> {
+        if self.active_project_id != project_id {
+            bail!("The project or branch changed before the operation");
+        }
+        let root = fs::canonicalize(self.require_vault()?.root())?;
+        if root.to_string_lossy() != project_root {
+            bail!("The project or branch changed before the operation");
+        }
+        Ok(root)
+    }
+
     /// Verify the identity captured before a confirmation, editor flush or agent turn.
     /// The host must hold the controller lock through the following operation.
     pub fn require_project_scope(
@@ -223,13 +236,11 @@ impl WorkbenchController {
         project_root: &str,
         branch_id: &str,
     ) -> Result<()> {
-        if self.active_project_id != project_id
-            || self.active_branch_id != branch_id
-            || fs::canonicalize(self.require_vault()?.root())?.to_string_lossy() != project_root
-        {
+        if self.active_branch_id != branch_id {
             bail!("The project or branch changed before the operation");
         }
-        Ok(())
+        self.require_project_root(project_id, project_root)
+            .map(|_| ())
     }
 
     /// IPC 9. The caller must echo the document binding and bytes it actually edited.

@@ -112,6 +112,64 @@ test("the default level runs writes and asks before dangerous operations", async
   assert.deepEqual(commands.at(-1), { command: "discard_what_if_branch", payload: { branch_id: "what-if/a" } });
 });
 
+test("approvals keep the initiating branch separate from the target, even with another conversation open", async () => {
+  const writes: unknown[] = [];
+  const { runtime, live } = gatedRuntime({
+    runCommand: async (command, payload, origin) => { writes.push({ command, payload, origin }); },
+  });
+  Object.assign(live, { active_branch_id: "main", project_root: "/projects/p" });
+  runtime.syncSessionBranch("p", "main");
+  const args = { action: "discard", branch_id: "what-if/a" };
+  await callGated(runtime, "keystave_manage_what_if", args, async () => {
+    runtime.startConversation("p", "main", "parallel");
+    return true;
+  });
+  assert.deepEqual(writes, [{
+    command: "discard_what_if_branch",
+    payload: { branch_id: "what-if/a" },
+    origin: { project_id: "p", project_root: "/projects/p", branch_id: "main" },
+  }]);
+
+  for (const changed of [{ active_branch_id: "what-if/a" }, { project_root: "/moved" }, { project_id: "q" }]) {
+    Object.assign(live, { project_id: "p", active_branch_id: "main", project_root: "/projects/p" });
+    const result = await callGated(runtime, "keystave_manage_what_if", args, async () => {
+      Object.assign(live, changed);
+      return true;
+    });
+    assert.match(result.blocked!, /changed while awaiting approval/);
+  }
+  assert.equal(writes.length, 1);
+});
+
+test("structured tools and every sandbox step check the owning branch before writing", async () => {
+  const calls: unknown[] = [];
+  const { runtime, live } = gatedRuntime({
+    callTool: async (name, _args, origin) => {
+      calls.push({ name, origin });
+      return { upserted_node_ids: ["n"] };
+    },
+    upsertWhatIfNode: async (step, origin) => {
+      calls.push({ branch: step.branch_id, origin });
+      live.active_branch_id = "what-if/b";
+      return "step";
+    },
+  });
+  Object.assign(live, { active_branch_id: "main", project_root: "/projects/p" });
+  runtime.syncSessionBranch("p", "main");
+  const upsert = () => (runtime.agent.state.tools as any[]).find((t) => t.name === "keystave_upsert");
+  const main = upsert();
+  const node = { kind: "claim", content: "first" };
+  await main.execute("1", { nodes: [node] });
+  live.active_branch_id = "what-if/a";
+  runtime.syncSessionBranch("p", "what-if/a");
+  await assert.rejects(main.execute("2", { nodes: [node] }), /branch switched/);
+  await assert.rejects(upsert().execute("3", { nodes: [node, { ...node, content: "second" }] }), /branch switched/);
+  assert.deepEqual(calls, [
+    { name: "keystave_upsert", origin: { project_id: "p", project_root: "/projects/p", branch_id: "main" } },
+    { branch: "what-if/a", origin: { project_id: "p", project_root: "/projects/p", branch_id: "what-if/a" } },
+  ]);
+});
+
 test("read-only blocks writes without asking, and no one to ask means no", async () => {
   const { runtime } = gatedRuntime();
   runtime.setPermissionLevel("read_only");

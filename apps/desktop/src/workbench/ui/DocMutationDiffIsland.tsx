@@ -5,6 +5,7 @@ import { Icon } from "#components/icon";
 import { formatMutationDateTime } from "../../lib/localDate.ts";
 import { formatDocHumanTitle, formatMutationHumanSummary } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
+import { matchesScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { drawerStore } from "../drawer/drawerStore.ts";
 import { closeMutationDiffInDrawer, revertActiveMutationDiff } from "../drawer/mutationDiff.ts";
@@ -23,6 +24,12 @@ export function DocMutationDiffIsland({ container }: DocMutationDiffIslandProps 
 
   const snap = storeSnap ?? wb.SNAP;
   const lang = hudLang ?? wb.currentLang;
+
+  useEffect(() => {
+    if (diffView && !matchesScope(diffView.scope, snap) && drawerStore.getState().mutationDiff === diffView) {
+      closeMutationDiffInDrawer();
+    }
+  }, [diffView, snap]);
 
   useEffect(() => {
     if (!diffView) return;

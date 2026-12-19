@@ -119,10 +119,15 @@ interface Results {
 type Domain = keyof WorkbenchRevisions;
 type Field = keyof FieldTypes | `?${keyof FieldTypes}`;
 type Fields = Record<string, Field>;
+// Each command declares how it selects a write target. The host consumes this same
+// classification via sync-ipc-contract.mjs, including commands with no business fields.
+type Access = "Project" | "Workspace" | "Global" | "View" | "Read" | "Agent" | "Mcp" | "Provider";
+
 function command<const P extends Fields, R extends keyof Results>(
+  access: Access,
   params: P, result: R, changes: readonly Domain[],
 ) {
-  return { params, result, changes };
+  return { access, params, result, changes };
 }
 
 const projectScope = { project_id: "string", project_root: "string", branch_id: "string" } as const;
@@ -135,70 +140,70 @@ const runtime = [...graph, "tray"] as const;
 // A ? marks an optional field. A | separates a canonical key and its Serde alias.
 // Changes list possible command effects, excluding concurrent external edits.
 export const IPC_CONTRACT = {
-  set_viewport_dimension: command({ dimension: "dimension" }, "frame", ["scene"]),
-  set_camera_orbit: command({ yaw: "?float", pitch: "?float" }, "frame", []),
-  set_scrubber_timestamp: command({ timestamp: "?nullable" }, "frame", ["scene"]),
-  highlight_entity_thread: command({ entity_name: "?nullable" }, "frame", ["scene"]),
-  set_visual_theme: command({ theme_id: "string" }, "theme", theme),
-  save_canvas_theme: command({ theme: "theme" }, "theme", theme),
-  delete_canvas_theme: command({ theme_id: "string" }, "theme", theme),
-  rename_canvas_theme: command({ theme_id: "string", new_id: "string", name: "?themeName" }, "theme", theme),
-  set_active_branch: command({ branch_id: "?string", "show_what_if_overlay|compare_with_main": "?boolean" }, "frame", ["scene"]),
+  set_viewport_dimension: command("View", { dimension: "dimension" }, "frame", ["scene"]),
+  set_camera_orbit: command("View", { yaw: "?float", pitch: "?float" }, "frame", []),
+  set_scrubber_timestamp: command("View", { timestamp: "?nullable" }, "frame", ["scene"]),
+  highlight_entity_thread: command("View", { entity_name: "?nullable" }, "frame", ["scene"]),
+  set_visual_theme: command("Global", { theme_id: "string" }, "theme", theme),
+  save_canvas_theme: command("Global", { theme: "theme" }, "theme", theme),
+  delete_canvas_theme: command("Workspace", { theme_id: "string" }, "theme", theme),
+  rename_canvas_theme: command("Workspace", { theme_id: "string", new_id: "string", name: "?themeName" }, "theme", theme),
+  set_active_branch: command("View", { branch_id: "?string", "show_what_if_overlay|compare_with_main": "?boolean" }, "frame", ["scene"]),
 
-  submit_cmd_k_dump: command({
+  submit_cmd_k_dump: command("Project", {
     expected_project_id: "?string", expected_branch_id: "?string", case_id: "?string", raw_text: "string",
   }, "capture", graph),
-  undo_last_mutation: command({ mutation_id: "?string" }, "undo", graph),
-  clear_mutation_log: command(projectScope, "snapshot", ["mutations"]),
-  open_markdown_file: command({ rel_path: "string" }, "snapshot", ["files"]),
-  save_markdown_file: command({
+  undo_last_mutation: command("Project", { mutation_id: "?string" }, "undo", graph),
+  clear_mutation_log: command("Project", projectScope, "snapshot", ["mutations"]),
+  open_markdown_file: command("View", { rel_path: "string" }, "snapshot", ["files"]),
+  save_markdown_file: command("Project", {
     ...projectScope,
     rel_path: "string", expected_content: "string", content: "string",
   }, "snapshot", ["files", "mutations"]),
-  upsert_structured_node: command({
+  upsert_structured_node: command("Project", {
     case_id: "?string", branch_id: "?string", section_heading: "?string", create_only: "?boolean",
     remove_edges: "?strings", node: "node",
   }, "nodeWrite", graph),
-  delete_structured_node: command({ case_id: "string", node_id: "string", branch_id: "?string" }, "snapshot", graph),
-  promote_node_to_principle: command({ case_id: "string", node_id: "string", principles_file: "?string" }, "snapshot", graph),
+  delete_structured_node: command("Project", { case_id: "string", node_id: "string", branch_id: "?string" }, "snapshot", graph),
+  promote_node_to_principle: command("Project", { case_id: "string", node_id: "string", principles_file: "?string" }, "snapshot", graph),
 
-  list_mode_library: command({}, "library", []),
-  validate_mode_draft: command({ yaml: "string" }, "validation", []),
-  save_mode_to_library: command({ yaml: "string" }, "savedMode", ["config"]),
-  delete_mode_from_library: command({ mode_id: "string" }, "deletedMode", ["config"]),
-  preview_mode_change: command({ mode_id: "?string", yaml: "?string" }, "preview", []),
-  apply_mode_to_project: command({ mode_id: "string", yaml: "?string" }, "snapshot", mode),
-  classify_unclassified_kind: command({
+  list_mode_library: command("Read", {}, "library", []),
+  validate_mode_draft: command("Read", { yaml: "string" }, "validation", []),
+  save_mode_to_library: command("Global", { yaml: "string" }, "savedMode", ["config"]),
+  delete_mode_from_library: command("Global", { mode_id: "string" }, "deletedMode", ["config"]),
+  preview_mode_change: command("Read", { mode_id: "?string", yaml: "?string" }, "preview", []),
+  apply_mode_to_project: command("Project", { mode_id: "string", yaml: "?string" }, "snapshot", mode),
+  classify_unclassified_kind: command("Project", {
     kind: "string", target_class: "string", alias_to_kind: "?string", label_zh: "?string",
     label_en: "?string",
   }, "snapshot", mode),
 
-  create_markdown_file: command({ ...projectScope, case_id: "string", title: "?string" }, "snapshot", graph),
-  switch_project: command({ project_id: "string" }, "snapshot", project),
-  inspect_project_directory: command({ path: "string" }, "inspection", []),
-  open_or_init_project_directory: command({ path: "string", name: "?string", mode: "?string", description: "?string" }, "snapshot", project),
-  relocate_project_directory: command({ project_id: "string", new_path: "string" }, "snapshot", project),
-  remove_project_from_registry: command({ project_id: "string" }, "snapshot", project),
-  distill_principle: command({
+  create_markdown_file: command("Project", { ...projectScope, case_id: "string", title: "?string" }, "snapshot", graph),
+  switch_project: command("Global", { project_id: "string" }, "snapshot", project),
+  inspect_project_directory: command("Read", { path: "string" }, "inspection", []),
+  open_or_init_project_directory: command("Global", { path: "string", name: "?string", mode: "?string", description: "?string" }, "snapshot", project),
+  relocate_project_directory: command("Global", { project_id: "string", new_path: "string" }, "snapshot", project),
+  remove_project_from_registry: command("Global", { project_id: "string" }, "snapshot", project),
+  distill_principle: command("Project", {
     expected_project_id: "?string", expected_branch_id: "?string",
     principle_id: "?string", title: "?string", content: "string", tags: "?strings",
     "derived_from|linked_nodes": "?strings",
   }, "principle", graph),
 
-  create_what_if_branch: command({
+  create_what_if_branch: command("Project", {
     expected_project_id: "?string", expected_branch_id: "?string",
     branch_slug: "?string", case_id: "?string", pivot_node_id: "?string", title: "?string",
     hypothesis: "?string", decision_content: "?string", initial_relation: "?relation",
   }, "branch", graph),
-  promote_what_if_branch: command({ branch_id: "?string", branch_slug: "?string", case_id: "?string" }, "snapshot", graph),
-  discard_what_if_branch: command({ branch_id: "?string", branch_slug: "?string" }, "snapshot", graph),
-  update_what_if_branch_meta: command({
+  promote_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string", case_id: "?string" }, "snapshot", graph),
+  discard_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string" }, "snapshot", graph),
+  update_what_if_branch_meta: command("Project", {
     branch_id: "?string", branch_slug: "?string", title: "?string", hypothesis: "?string",
   }, "snapshot", graph),
-  clone_what_if_branch: command({
+  clone_what_if_branch: command("Project", {
     source_branch_id: "string", branch_slug: "?string", title: "?string", hypothesis: "?string",
   }, "snapshot", graph),
-  upsert_what_if_node: command({
+  upsert_what_if_node: command("Project", {
     branch_id: "?string", branch_slug: "?string", case_id: "?string", node_id: "?string",
     "kind|node_type": "?string", content: "?string", target_node_id: "?string", relation: "?string",
     previous_target_node_id: "?string", previous_relation: "?string", require_existing: "?boolean", maturity: "?string",
@@ -206,65 +211,65 @@ export const IPC_CONTRACT = {
     supports: "?strings", depends_on: "?strings", links: "?strings", falsifies: "?strings",
     supersedes: "?strings",
   }, "nodeWrite", graph),
-  delete_what_if_node: command({ branch_id: "?string", branch_slug: "?string", node_id: "string" }, "snapshot", graph),
-  revalidate_stale_node: command({
+  delete_what_if_node: command("Project", { branch_id: "?string", branch_slug: "?string", node_id: "string" }, "snapshot", graph),
+  revalidate_stale_node: command("Project", {
     case_id: "string", "node_id|target_node_id": "string", branch_id: "?string",
     revalidated_at: "?string",
   }, "snapshot", graph),
-  invalidate_node: command({
+  invalidate_node: command("Project", {
     case_id: "string", "target_node_id|node_id": "string", falsified_by_node_id: "?string",
     invalidated_at: "?string", branch_id: "?string",
   }, "snapshot", graph),
 
-  create_source_file: command({
+  create_source_file: command("Project", {
     ...projectScope,
     source_id: "?string", title: "?string", content: "?string", linked_case_id: "?string",
     parent_dir: "?string",
   }, "snapshot", ["files", "mutations"]),
-  create_source_directory: command({ rel_dir: "string" }, "snapshot", ["files"]),
-  move_source_entry: command({
+  create_source_directory: command("Project", { rel_dir: "string" }, "snapshot", ["files"]),
+  move_source_entry: command("Project", {
     "from_rel|from_rel_path": "?string", to_rel: "?string", to_dir: "?string", new_name: "?string",
   }, "moved", graph),
-  trash_vault_entry: command({ ...projectScope, rel_path: "string" }, "snapshot", graph),
-  import_external_paths_to_source_dir: command({ external_paths: "paths", target_dir: "?string" }, "imported", ["files"]),
-  extract_from_source_to_case: command({
+  trash_vault_entry: command("Project", { ...projectScope, rel_path: "string" }, "snapshot", graph),
+  import_external_paths_to_source_dir: command("Project", { external_paths: "paths", target_dir: "?string" }, "imported", ["files"]),
+  extract_from_source_to_case: command("Project", {
     project_id: "string", branch_id: "string",
     source_path: "?string", case_id: "?string", raw_excerpt: "?string", line_range: "?string",
   }, "snapshot", graph),
 
-  configure_byok_provider: command({
+  configure_byok_provider: command("Provider", {
     scope: "?scope", override_global: "?boolean", enabled: "?boolean", provider: "?string",
     model: "?string", models: "?strings", base_url: "?string", api_key: "?nullable",
     api_key_env: "?string",
   }, "snapshot", ["config"]),
-  set_app_runtime_mode: command({ mode: "string" }, "snapshot", runtime),
-  wake_workbench_from_tray: command({}, "snapshot", runtime),
-  enter_lightweight_mcp_mode: command({}, "snapshot", ["tray"]),
-  set_close_to_tray_enabled: command({ enabled: "boolean" }, "snapshot", ["tray"]),
-  set_active_project_mode: command({ mode: "string" }, "snapshot", mode),
-  project_mode_schema: command({}, "schema", []),
-  rebuild_active_vault_index: command({}, "snapshot", graph),
-  set_mcp_project_scope: command({ scope: "string" }, "snapshot", ["config", "tray"]),
-  configure_system_tray_display: command({
+  set_app_runtime_mode: command("Global", { mode: "string" }, "snapshot", runtime),
+  wake_workbench_from_tray: command("Global", {}, "snapshot", runtime),
+  enter_lightweight_mcp_mode: command("Global", {}, "snapshot", ["tray"]),
+  set_close_to_tray_enabled: command("Global", { enabled: "boolean" }, "snapshot", ["tray"]),
+  set_active_project_mode: command("Project", { mode: "string" }, "snapshot", mode),
+  project_mode_schema: command("Read", {}, "schema", []),
+  rebuild_active_vault_index: command("Project", {}, "snapshot", graph),
+  set_mcp_project_scope: command("Global", { scope: "string" }, "snapshot", ["config", "tray"]),
+  configure_system_tray_display: command("Global", {
     icon_status_mode: "?string", menu_show_status: "?boolean", mcp_project_scope: "?string",
   }, "snapshot", ["config", "tray"]),
-  set_mcp_permission: command({ level: "string" }, "snapshot", ["config", "tray"]),
-  set_agent_permission: command({ level: "string" }, "snapshot", ["config"]),
-  agent_tool_call: command({ tool: "string", arguments: "?object", project_id: "string", project_root: "string" }, "tool", graph),
-  dispatch_builtin_mcp_rpc: command({ agent_name: "?string", rpc: "?object" }, "rpc", project),
+  set_mcp_permission: command("Global", { level: "string" }, "snapshot", ["config", "tray"]),
+  set_agent_permission: command("Global", { level: "string" }, "snapshot", ["config"]),
+  agent_tool_call: command("Agent", { tool: "string", arguments: "?object", project_id: "string", project_root: "string" }, "tool", graph),
+  dispatch_builtin_mcp_rpc: command("Mcp", { agent_name: "?string", rpc: "?object" }, "rpc", project),
 
-  semantic_recall_status: command({ settings_override: "?settings" }, "status", []),
-  semantic_recall_set_api_key: command({ api_key: "string", base_url: "?string" }, "key", []),
-  semantic_recall_test: command({ settings_override: "?settings", draft_api_key: "?string" }, "connection", []),
-  semantic_recall_sync: command({ force_rebuild: "?boolean", wait: "?boolean", settings_override: "?settings" }, "sync", []),
-  semantic_recall_seeds: command({
+  semantic_recall_status: command("Read", { settings_override: "?settings" }, "status", []),
+  semantic_recall_set_api_key: command("Workspace", { api_key: "string", base_url: "?string" }, "key", []),
+  semantic_recall_test: command("Read", { settings_override: "?settings", draft_api_key: "?string" }, "connection", []),
+  semantic_recall_sync: command("Project", { force_rebuild: "?boolean", wait: "?boolean", settings_override: "?settings" }, "sync", []),
+  semantic_recall_seeds: command("Read", {
     branch_id: "?string", query: "?string", queries: "?strings", case_ids: "?strings", tags: "?strings",
     classes: "?strings", maturity: "?strings", as_of_time: "?string", hop_depth: "?uint",
     include_principles: "?boolean", include_folded: "?boolean", limit: "?uint",
     settings_override: "?settings",
   }, "seeds", []),
-  snapshot_state: command({}, "snapshot", []),
-  snapshot_revisions: command({}, "revisions", []),
+  snapshot_state: command("Read", {}, "snapshot", []),
+  snapshot_revisions: command("Read", {}, "revisions", []),
 } as const;
 
 export type WorkbenchIpcCommand = keyof typeof IPC_CONTRACT;

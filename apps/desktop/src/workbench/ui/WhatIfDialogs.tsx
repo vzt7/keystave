@@ -32,11 +32,11 @@ import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
-import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
+import { applyWhatIfBranchAction, renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import {
   formatWhatIfFriendlyName,
   getResolvedWhatIfDetails,
@@ -217,7 +217,8 @@ export function CreateWhatIfDialog() {
         hypothesis: resolvedHypothesis,
         ...(trimmedDecision ? { decision_content: trimmedDecision } : {}),
         initial_relation: initialRelation,
-      });
+      }, dialog.scope);
+      if (dialogStore.getState().createWhatIf.seq !== dialog.seq) return;
       const createdBranchId = receipt.branch_id;
       dialogStore.getState().closeCreateWhatIf();
       if (wb.SNAP?.active_branch_id !== createdBranchId) return;
@@ -639,7 +640,8 @@ export function WhatIfStepDialog() {
         } : {}),
         ...(trimmedDate !== previous?.date ? { event_time: trimmedDate } : {}),
         ...(entitiesText !== previous?.entities ? { entities: parsedEntities } : {}),
-      });
+      }, dialog.scope);
+      if (dialogStore.getState().whatIfStep.seq !== dialog.seq) return;
       if (error || !result?.node_id) {
         showToast(error || t("agent.writeUnconfirmed"), "ERROR");
         return;
@@ -853,7 +855,7 @@ export function EditWhatIfMetaDialog() {
       titleRef.current?.select();
     });
     return () => cancelAnimationFrame(raf);
-  }, [dialog.open, dialog.seq, branchId, detail?.title, detail?.hypothesis]);
+  }, [dialog.open, dialog.seq]);
 
   const handleClose = () => {
     if (submitting) return;
@@ -867,12 +869,17 @@ export function EditWhatIfMetaDialog() {
     if (!trimmedTitle) return;
     setSubmitting(true);
     try {
-      dialogStore.getState().closeEditWhatIfMeta();
-      await callIpc("update_what_if_branch_meta", {
+      const { error } = await callIpcResult("update_what_if_branch_meta", {
         branch_id: branchId,
         title: trimmedTitle,
         hypothesis: hypothesis.trim(),
-      });
+      }, dialog.scope);
+      if (dialogStore.getState().editWhatIfMeta.seq !== dialog.seq) return;
+      if (error) {
+        showToast(error, "ERROR");
+        return;
+      }
+      dialogStore.getState().closeEditWhatIfMeta();
       renderWhatIfBottomDock(true);
       showToast(`${trimmedTitle}：${t("whatif.metaUpdatedToast")}`, "WHAT-IF");
     } finally {
@@ -1004,36 +1011,11 @@ export function WhatIfConfirmDialog() {
     if (submitting || !branchId) return;
     setSubmitting(true);
     try {
-      dialogStore.getState().closeWhatIfConfirm();
-      if (isPromote) {
-        wb.hoveredWhatIfBranchId = null;
-        wb.showAllWhatIfBranches = false;
-        await callIpc("promote_what_if_branch", {
-          branch_id: branchId,
-          case_id: detail?.case_id || impact?.caseId || undefined,
-        });
-        renderWhatIfBottomDock(true);
-        revealOnCanvas({
-          kind: "whatIf",
-          focus: { kind: "main", pivotNodeId: detail?.pivot_node_id },
-        });
-        showToast(`${friendlyName}：${t("whatif.promotedToast")}`, "PROMOTED");
-      } else {
-        if (wb.hoveredWhatIfBranchId === branchId) wb.hoveredWhatIfBranchId = null;
-        await callIpc("discard_what_if_branch", { branch_id: branchId });
-        if (getResolvedWhatIfDetails().length === 0) {
-          wb.showAllWhatIfBranches = false;
-        }
-        renderWhatIfBottomDock(true);
-        if (wb.showAllWhatIfBranches) {
-          revealOnCanvas({ kind: "whatIf", focus: { kind: "compare-all" } });
-        } else if ((wb.SNAP?.active_branch_id || "main") === "main") {
-          revealOnCanvas({
-            kind: "whatIf",
-            focus: { kind: "main", pivotNodeId: detail?.pivot_node_id },
-          });
-        }
-        showToast(`${friendlyName}：${t("whatif.discardedToast")}`, "DISCARDED");
+      const applied = await applyWhatIfBranchAction(
+        dialog.action, branchId, dialog.scope, detail?.case_id || impact?.caseId,
+      );
+      if (applied && dialogStore.getState().whatIfConfirm.seq === dialog.seq) {
+        dialogStore.getState().closeWhatIfConfirm();
       }
     } finally {
       setSubmitting(false);

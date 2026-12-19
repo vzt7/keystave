@@ -44,9 +44,9 @@ const sessionStore: PiSessionStore = {
       return [];
     }
   },
-  save: async (projectId, branchId, conversationId, messages, title) => {
+  save: async (projectId, branchId, conversationId, messages, title, projectRoot) => {
     try {
-      await getTauriInvoke()!("agent_session_save", { projectId, branchId, conversationId, title, messages });
+      await getTauriInvoke()!("agent_session_save", { projectId, projectRoot, branchId, conversationId, title, messages });
       sessionSaveFailing = false;
     } catch (err) {
       if (!sessionSaveFailing) showToast(`${t("agent.sessionSaveFailed")} ${String(err)}`, "AGENT");
@@ -66,8 +66,8 @@ const sessionStore: PiSessionStore = {
       return [];
     }
   },
-  remove: async (projectId, branchId, conversationId) => {
-    await getTauriInvoke()!("agent_session_delete", { projectId, branchId, conversationId });
+  remove: async (projectId, branchId, conversationId, projectRoot) => {
+    await getTauriInvoke()!("agent_session_delete", { projectId, projectRoot, branchId, conversationId });
   },
 };
 
@@ -78,22 +78,24 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   sessionStore: getTauriInvoke() ? sessionStore : undefined,
   // Host tools apply their snapshot like any IPC call, so the canvas and docs follow the edit.
   callTool: getTauriInvoke()
-    ? async (tool, args, scope) => {
-        const { error, result } = await callIpcResult("agent_tool_call", { tool, arguments: args, ...scope });
+    ? async (tool, args, origin) => {
+        const { error, result } = await callIpcResult("agent_tool_call", {
+          tool, arguments: args, project_id: origin.project_id, project_root: origin.project_root,
+        }, origin);
         if (error) throw new Error(error);
         return result;
       }
     : undefined,
   navigate: getTauriInvoke() ? (action, value) => hooks.runAgentNavigation(action, value) : undefined,
   runCommand: getTauriInvoke()
-    ? async (command, payload) => {
-        const { error } = await callDynamicIpcResult(command, payload);
+    ? async (command, payload, origin) => {
+        const { error } = await callDynamicIpcResult(command, payload, origin);
         if (error) throw new Error(error);
       }
     : undefined,
   upsertWhatIfNode: getTauriInvoke()
-    ? async (step) => {
-        const { error, result } = await callIpcResult("upsert_what_if_node", { ...step });
+    ? async (step, origin) => {
+        const { error, result } = await callIpcResult("upsert_what_if_node", { ...step }, origin);
         if (error) throw new Error(error);
         return result?.node_id ?? "";
       }
@@ -124,7 +126,6 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     const ctxNodeId = ctxItems.find((c) => c.kind === "node")?.value ?? wb.focusedNodeId;
     const ctxEntity = ctxItems.find((c) => c.kind === "entity")?.value ?? wb.SNAP?.highlighted_entity ?? null;
     const ctxSlice = ctxItems.find((c) => c.kind === "slice")?.value ?? wb.SNAP?.scrubber_timestamp ?? null;
-    const ctxBranch = ctxItems.find((c) => c.kind === "branch")?.value ?? wb.SNAP?.active_branch_id ?? "main";
     const entityNames = wb.SNAP?.entity_names ?? [];
 
     return {
@@ -135,7 +136,7 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       project_mode: activeProj?.mode ?? "decision_os",
       active_mode_schema: wb.SNAP?.active_mode_schema ?? null,
       active_file_path: wb.SNAP?.active_file_path ?? "cases/index.md",
-      active_branch_id: ctxBranch,
+      active_branch_id: wb.SNAP?.active_branch_id ?? "main",
       scrubber_timestamp: ctxSlice,
       highlighted_entity: ctxEntity,
       focused_node_id: ctxNodeId,
@@ -171,14 +172,14 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       })),
     };
   },
-  executeUpsert: async (rawText: string, caseId?: string) => {
+  executeUpsert: async (rawText, caseId, origin) => {
     const receipt = await callWriteWithReceipt("submit_cmd_k_dump", {
       raw_text: rawText.trim(),
       ...(caseId?.trim() ? { case_id: caseId.trim() } : {}),
-    });
+    }, origin);
     return captureExecution(receipt, rawText);
   },
-  executeWhatIfBranch: async (params) => {
+  executeWhatIfBranch: async (params, origin) => {
     const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
     const receipt = await callWriteWithReceipt("create_what_if_branch", {
       branch_slug: cleanSlug,
@@ -187,7 +188,7 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       hypothesis: params.hypothesis,
       ...(params.decision_content.trim() ? { decision_content: params.decision_content } : {}),
       ...(params.initial_relation ? { initial_relation: params.initial_relation } : {}),
-    });
+    }, origin);
     if (wb.SNAP?.active_branch_id === receipt.branch_id) {
       ensureCanvasStageForAgentAction();
       wb.showAllWhatIfBranches = false;
@@ -205,12 +206,12 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     }
     return { ...params, ...receipt };
   },
-  executeDistillPrinciple: async (params) => {
+  executeDistillPrinciple: async (params, origin) => {
     const receipt = await callWriteWithReceipt("distill_principle", {
       title: params.title,
       content: params.content,
       linked_nodes: params.derived_from,
-    });
+    }, origin);
     return { ...params, ...receipt };
   },
 });

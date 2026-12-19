@@ -41,7 +41,6 @@ import {
   closePluginModalsByPlugin,
   openPluginModal,
 } from "./core/pluginModalStore.ts";
-import { projectScope } from "./core/projectScope.ts";
 import { wb } from "./core/state.ts";
 import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type RuntimeSnapshot, type SidebarTabId } from "./core/types.ts";
 import {
@@ -110,12 +109,13 @@ function setActiveFileContent(content: string): void {
   previewSnapshot({ active_file_content: content });
 }
 
-function createTauriPluginPersistenceBackend(): PluginPersistenceBackend | undefined {
+export function createTauriPluginPersistenceBackend(): PluginPersistenceBackend | undefined {
   if (!isNativeTauriWindow()) return undefined;
   return {
     load: (projectId) => loadPluginHostState(projectId),
     saveGlobal: (state) => savePluginHostState("global", state),
-    saveProject: (projectId, state) => savePluginHostState("project", state, projectId),
+    saveProject: (projectId, state, projectRoot) =>
+      savePluginHostState("project", state, projectId, projectRoot),
   };
 }
 
@@ -390,18 +390,18 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       setRightPanelView(tabId as RightPanelView);
       expandRightDrawer({ view: tabId as RightPanelView, mode: expandMode });
     },
-    createSourceFile: async (draft) => {
+    createSourceFile: async (draft, origin) => {
       if (!wb.SNAP || wb.SNAP.has_active_project === false || wb.SNAP.read_only_newer_format) {
         return false;
       }
       const { error } = await callIpcResult("create_source_file", {
-        ...projectScope(wb.SNAP),
+        ...origin,
         source_id: draft.sourceId,
         title: draft.title,
         content: draft.content,
         linked_case_id: draft.linkedCaseId,
         parent_dir: draft.parentDir,
-      });
+      }, origin);
       return !error;
     },
     onCanvasViewUnregistered: (viewId) => handleCanvasViewUnregistered(viewId),
@@ -481,7 +481,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
   if (persistenceBackend) {
     const initialProjectId =
       wb.SNAP && wb.SNAP.has_active_project !== false ? (wb.SNAP.active_project_id || null) : null;
-    void host.hydratePersistenceFromHost(initialProjectId);
+    void host.hydratePersistenceFromHost(initialProjectId, wb.SNAP?.active_project_root);
   }
 
   // Hook dynamic editor tokens and Pi Agent tools

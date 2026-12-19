@@ -17,8 +17,12 @@ use serde_json::{json, Value};
 #[cfg(test)]
 mod ipc_contract_tests;
 mod ipc_payloads;
+mod write_scope;
+use write_scope::WriteOrigin;
 #[cfg(test)]
 mod node_edit_tests;
+#[cfg(test)]
+mod write_scope_tests;
 
 pub const HOST_REVISIONS_CHANGED_EVENT: &str = "ks://revisions-changed";
 
@@ -28,6 +32,7 @@ type RevisionsListener = Arc<dyn Fn(keystave_renderer::WorkbenchRevisions) + Sen
 struct BridgeReadContext {
     home_dir: PathBuf,
     active_project_id: String,
+    active_branch_id: String,
     active_project_root: Option<PathBuf>,
     active_mode_id: String,
     revisions: keystave_renderer::WorkbenchRevisions,
@@ -49,6 +54,7 @@ impl BridgeReadContext {
         Self {
             home_dir: wb.home_dir.clone(),
             active_project_id: wb.active_project_id.clone(),
+            active_branch_id: wb.active_branch_id.clone(),
             active_project_root: wb.active_project_root().map(Path::to_path_buf),
             active_mode_id,
             revisions: wb.revisions(),
@@ -650,7 +656,29 @@ impl TauriHostBridge {
         payload: Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
     ) -> Result<Value> {
-        let result = self.dispatch_ipc_inner(command, payload, known_revisions);
+        let origin = WriteOrigin::parse(command, &payload)?;
+        self.dispatch_ipc_inner(command, payload, known_revisions, origin)
+    }
+
+    /// Only the authenticated HTTP listener calls this method. No webview field
+    /// (including agent_name) can select the external, multi-project transport.
+    pub fn dispatch_http_mcp_rpc(&self, rpc: Value) -> Result<Value> {
+        self.dispatch_ipc_inner(
+            "dispatch_builtin_mcp_rpc",
+            json!({ "agent_name": "mcp:http-client", "rpc": rpc }),
+            None,
+            None,
+        )
+    }
+
+    fn dispatch_ipc_inner(
+        &self,
+        command: &str,
+        payload: Value,
+        known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+        origin: Option<WriteOrigin>,
+    ) -> Result<Value> {
+        let result = self.dispatch_checked(command, payload, known_revisions, origin.as_ref());
         #[cfg(test)]
         if let Ok(ref reply) = result {
             ipc_contract_tests::assert_reply(command, reply);
@@ -672,11 +700,12 @@ impl TauriHostBridge {
         result
     }
 
-    fn dispatch_ipc_inner(
+    fn dispatch_checked(
         &self,
         command: &str,
         payload: Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+        origin: Option<&WriteOrigin>,
     ) -> Result<Value> {
         let known_revisions = known_revisions.or_else(|| {
             payload
@@ -684,7 +713,7 @@ impl TauriHostBridge {
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
         });
         if let Some(fast_result) =
-            self.try_dispatch_lock_free_read(command, &payload, known_revisions)
+            self.try_dispatch_lock_free(command, &payload, known_revisions, origin)
         {
             return fast_result;
         }
@@ -722,6 +751,15 @@ impl TauriHostBridge {
             .controller
             .lock()
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+        if let Some(origin) = origin {
+            origin.check(&wb)?;
+            if command == "dispatch_builtin_mcp_rpc"
+                && wb.mcp_project_scope != "all"
+                && wb.mcp_project_scope != wb.active_project_id
+            {
+                bail!("The MCP scope is pinned to another project");
+            }
+        }
         let before_revisions = wb.revisions();
         let mut outcome = Self::dispatch_ipc_locked(
             &mut wb,
@@ -729,6 +767,7 @@ impl TauriHostBridge {
             payload,
             known_revisions,
             precomputed_semantic.as_ref(),
+            origin.is_some(),
         );
         let project_changed = self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();
@@ -748,6 +787,7 @@ impl TauriHostBridge {
         payload: Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
         precomputed_semantic: Option<&PrecomputedSemanticRecall>,
+        pin_mcp_write: bool,
     ) -> Result<Value> {
         let before_revisions = wb.revisions();
         // A view patch can only describe the current graph. A different process
@@ -1444,6 +1484,7 @@ impl TauriHostBridge {
                     rpc_payload,
                     p.agent_name,
                     precomputed_semantic,
+                    pin_mcp_write,
                 )?;
                 Ok(serde_json::to_value(res)?)
             }
@@ -1471,18 +1512,41 @@ impl TauriHostBridge {
         }
     }
 
-    fn try_dispatch_lock_free_read(
+    fn try_dispatch_lock_free(
         &self,
         command: &str,
         payload: &Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+        origin: Option<&WriteOrigin>,
     ) -> Option<Result<Value>> {
+        // Assistant writes always validate against the controller under its mutex.
+        if command == "agent_tool_call" && origin.is_some() {
+            return None;
+        }
+        if !matches!(
+            command,
+            "semantic_recall_status"
+                | "semantic_recall_set_api_key"
+                | "semantic_recall_test"
+                | "semantic_recall_sync"
+                | "semantic_recall_seeds"
+                | "validate_mode_draft"
+                | "list_mode_library"
+                | "agent_tool_call"
+        ) {
+            return None;
+        }
+        let ctx = self
+            .read_context
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(origin) = origin {
+            if let Err(err) = origin.check_context(&ctx) {
+                return Some(Err(err));
+            }
+        }
         if command == "semantic_recall_status" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let res = (|| -> Result<Value> {
                 let p: ipc_payloads::SemanticRecallStatusPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
@@ -1506,11 +1570,6 @@ impl TauriHostBridge {
             return Some(res);
         }
         if command == "semantic_recall_set_api_key" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let res = (|| -> Result<Value> {
                 let p: ipc_payloads::SemanticRecallSetApiKeyPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
@@ -1575,11 +1634,6 @@ impl TauriHostBridge {
             return Some(res);
         }
         if command == "semantic_recall_test" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let res = (|| -> Result<Value> {
                 let p: ipc_payloads::SemanticRecallTestPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
@@ -1597,11 +1651,6 @@ impl TauriHostBridge {
             return Some(res);
         }
         if command == "semantic_recall_sync" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let res = (|| -> Result<Value> {
                 if ctx.read_only_newer_format {
                     bail!("Active project is read-only (newer format)");
@@ -1651,11 +1700,6 @@ impl TauriHostBridge {
             return Some(res);
         }
         if command == "semantic_recall_seeds" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let res = (|| -> Result<Value> {
                 if ctx.read_only_newer_format {
                     return Ok(json!({
@@ -1736,11 +1780,6 @@ impl TauriHostBridge {
             return Some(res);
         }
         if command == "validate_mode_draft" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let parsed = (|| -> Result<Value> {
                 let p: ipc_payloads::ValidateModeDraftPayload =
                     ipc_payloads::parse_payload(command, payload.clone())?;
@@ -1759,11 +1798,6 @@ impl TauriHostBridge {
             return Some(parsed);
         }
         if command == "list_mode_library" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             let modes = ModeSchema::list_library_in_home(
                 Some(&ctx.home_dir),
                 ctx.active_project_root.as_deref(),
@@ -1778,11 +1812,6 @@ impl TauriHostBridge {
             })));
         }
         if command == "agent_tool_call" {
-            let ctx = self
-                .read_context
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
             if known_revisions != Some(ctx.revisions) || ctx.read_only_newer_format {
                 return None;
             }
@@ -2114,7 +2143,7 @@ mod tests {
     }
 
     fn agent_tool(bridge: &TauriHostBridge, tool: &str, arguments: Value) -> Result<Value> {
-        bridge.dispatch_ipc_command(
+        bridge.dispatch_current(
             "agent_tool_call",
             scoped(
                 &bridge.dispatch_ipc_command("snapshot_state", json!({}))?,
@@ -2155,13 +2184,13 @@ mod tests {
             ] {
                 let args = json!({"tool":tool, "arguments": arguments});
                 assert!(bridge
-                    .dispatch_ipc_command_with_revisions("agent_tool_call", args.clone(), known)
+                    .dispatch_current_with_revisions("agent_tool_call", args.clone(), known)
                     .is_err());
                 for key in ["project_id", "project_root"] {
                     let mut stale = scoped(&after, args.clone());
                     stale[key] = before[format!("active_{key}")].clone();
                     let error = bridge
-                        .dispatch_ipc_command_with_revisions("agent_tool_call", stale, known)
+                        .dispatch_current_with_revisions("agent_tool_call", stale, known)
                         .unwrap_err();
                     assert!(error.to_string().contains("project"), "{error}");
                 }
@@ -2272,7 +2301,7 @@ mod tests {
             .any(|m| m["mutation_id"] == mutation_id.as_str() && m["source_channel"] == "agent"));
 
         bridge
-            .dispatch_ipc_command("undo_last_mutation", json!({ "mutation_id": mutation_id }))
+            .dispatch_current("undo_last_mutation", json!({ "mutation_id": mutation_id }))
             .expect("undo source edit");
         let restored = std::fs::read_to_string(&disk_source).unwrap();
         assert!(
@@ -2351,7 +2380,7 @@ mod tests {
             std::fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md"))
                 .unwrap();
         let res = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:claude-code",
@@ -2380,7 +2409,7 @@ mod tests {
         let tmp = TempDir::new().expect("tempdir");
         let bridge = sample_bridge(tmp.path());
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "keep-talking",
@@ -2437,7 +2466,7 @@ mod tests {
         let bridge = sample_bridge(tmp.path());
         // A branch with the id the host used to fall back to (PIT-37).
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "accept-offer",
@@ -2478,7 +2507,7 @@ mod tests {
             ("discard_what_if_branch", json!({ "branch_id": "  " })),
         ] {
             let err = bridge
-                .dispatch_ipc_command(command, payload)
+                .dispatch_current(command, payload)
                 .expect_err(command);
             assert!(err.to_string().contains("branch_id"), "{command}: {err}");
         }
@@ -2568,7 +2597,7 @@ mod tests {
             "a built-in id cannot be overwritten with a different base"
         );
         let renamed = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "rename_canvas_theme",
                 json!({ "theme_id": "qa-night", "new_id": "qa-dusk", "name": { "zh": "暮色", "en": "Dusk" } }),
             )
@@ -2578,7 +2607,7 @@ mod tests {
             "the renamed theme stays active"
         );
         let deleted = bridge
-            .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "qa-dusk" }))
+            .dispatch_current("delete_canvas_theme", json!({ "theme_id": "qa-dusk" }))
             .expect("delete a canvas theme");
         assert_eq!(
             deleted["theme_id"], "studio",
@@ -2597,12 +2626,12 @@ mod tests {
             .expect("customize a built-in theme in place");
         assert_eq!(customized_builtin["theme_id"], "cosmos");
         let restored_builtin = bridge
-            .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "cosmos" }))
+            .dispatch_current("delete_canvas_theme", json!({ "theme_id": "cosmos" }))
             .expect("delete built-in override to restore default");
         assert_eq!(restored_builtin["theme_id"], "cosmos");
         assert!(
             bridge
-                .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "cosmos" }))
+                .dispatch_current("delete_canvas_theme", json!({ "theme_id": "cosmos" }))
                 .is_err(),
             "an unmodified built-in has no file to delete"
         );
@@ -2616,7 +2645,7 @@ mod tests {
         assert!(r5["node_count"].as_u64().unwrap() >= 1);
 
         let r6 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "submit_cmd_k_dump",
                 json!({ "raw_text": "2026-10-15 和 @老张 确认启动架构升级决策" }),
             )
@@ -2627,12 +2656,12 @@ mod tests {
             .is_empty());
 
         let r7 = bridge
-            .dispatch_ipc_command("undo_last_mutation", json!({}))
+            .dispatch_current("undo_last_mutation", json!({}))
             .expect("ipc 7");
         assert!(r7["undo"]["mutation_id"].is_string());
 
         let r8 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_markdown_file",
                 scoped(
                     &bridge
@@ -2658,7 +2687,7 @@ mod tests {
 
         assert!(
             bridge
-                .dispatch_ipc_command(
+                .dispatch_current(
                     "save_markdown_file",
                     json!({
                         "project_id": r9["active_project_id"],
@@ -2674,7 +2703,7 @@ mod tests {
         );
 
         let r10 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "2026-obsidian-split",
@@ -2700,7 +2729,7 @@ mod tests {
             ));
 
         let _ = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "2026-obsidian-split",
@@ -2715,7 +2744,7 @@ mod tests {
             )
             .expect("upsert candidate principle");
         let after_promote = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "promote_node_to_principle",
                 json!({ "case_id": "2026-obsidian-split", "node_id": "#p-cand-01" }),
             )
@@ -2730,7 +2759,7 @@ mod tests {
             ));
 
         let after_del_struct = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "delete_structured_node",
                 json!({ "case_id": "2026-obsidian-split", "node_id": "#f-777", "branch_id": "main" }),
             )
@@ -2769,7 +2798,7 @@ mod tests {
         assert_eq!(r12["active_project_id"], venture_pid);
 
         let r13 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "distill_principle",
                 json!({
                     "title": "资金共管与止损红线",
@@ -2790,7 +2819,7 @@ mod tests {
                     .contains("第三方共管账户")));
 
         let r14 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "milestone-escrow",
@@ -2813,7 +2842,7 @@ mod tests {
 
         // Promote `what-if/milestone-escrow` into real `.md` file
         let r14b = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "promote_what_if_branch",
                 json!({ "branch_id": "what-if/milestone-escrow" }),
             )
@@ -2829,7 +2858,7 @@ mod tests {
 
         // Create and discard a temporary what-if branch
         let _ = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "temp-sandbox",
@@ -2841,7 +2870,7 @@ mod tests {
             )
             .expect("create temp what-if");
         let r14c = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "discard_what_if_branch",
                 json!({ "branch_id": "what-if/temp-sandbox" }),
             )
@@ -2854,7 +2883,7 @@ mod tests {
             .any(|b| b.as_str() == Some("what-if/temp-sandbox")));
 
         let r16 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_source_file",
                 scoped(&bridge.dispatch_ipc_command("snapshot_state", json!({})).unwrap(),json!({
                     "source_id": "2026-07-01-board-notes",
@@ -2880,7 +2909,7 @@ mod tests {
         );
 
         let r17 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "extract_from_source_to_case",
                 json!({
                     "project_id": r16["active_project_id"],
@@ -2900,7 +2929,7 @@ mod tests {
 
         // 18. Global App-Level BYOK Configuration (shared across all projects by default)
         let r18 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "configure_byok_provider",
                 json!({
                     "scope": "global",
@@ -2933,7 +2962,7 @@ mod tests {
 
         // 20. Per-Project Override (`override_global: true`) overrides only `proj-sci-fi`
         let r20 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "configure_byok_provider",
                 json!({
                     "scope": "project",
@@ -2980,7 +3009,7 @@ mod tests {
 
         // 23. Dispatch Built-in Headless MCP JSON-RPC 2.0 while in Lightweight Background Mode
         let r23_tools = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:claude-code",
@@ -3004,7 +3033,7 @@ mod tests {
         assert_eq!(r23_tools["snapshot"]["system_tray"]["mcp_call_count"], 1);
 
         let r23_upsert = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:cursor",
@@ -3100,7 +3129,7 @@ mod tests {
 
         // Create a dedicated case with a clean 3-node positive causal chain: `#f-501 -> #d-502 -> #o-503`
         let _ = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_markdown_file",
                 scoped(
                     &bridge
@@ -3127,7 +3156,7 @@ mod tests {
             }),
         ] {
             let _ = bridge
-                .dispatch_ipc_command(
+                .dispatch_current(
                     "upsert_structured_node",
                     json!({
                         "case_id": "2026-sandbox-deduction",
@@ -3139,7 +3168,7 @@ mod tests {
                 .expect("seed node");
         }
         let saved = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "2026-sandbox-deduction",
@@ -3162,7 +3191,7 @@ mod tests {
 
         // 1. Fork `what-if/escrow-circuit-breaker` from `#f-501`
         let created = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "escrow-circuit-breaker",
@@ -3184,7 +3213,7 @@ mod tests {
 
         // 2. Append a counterfactual `falsifies` step against `#d-502` + a downstream `outcome` step
         let after_falsify = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_what_if_node",
                 json!({
                     "branch_id": "what-if/escrow-circuit-breaker",
@@ -3244,7 +3273,7 @@ mod tests {
 
         // 3. Append a temporary outcome step, edit it in-place, then delete it (and verify baseline `main` node deletion is blocked)
         let after_temp = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_what_if_node",
                 json!({
                     "branch_id": "what-if/escrow-circuit-breaker",
@@ -3273,7 +3302,7 @@ mod tests {
         assert_eq!(after_temp["result"]["node_id"], temp_id);
 
         let after_edit = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_what_if_node",
                 json!({
                     "branch_id": "what-if/escrow-circuit-breaker",
@@ -3295,7 +3324,7 @@ mod tests {
 
         // Deleting a baseline `main` node from a `what-if/*` branch must fail safely
         assert!(bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "delete_what_if_node",
                 json!({
                     "branch_id": "what-if/escrow-circuit-breaker",
@@ -3306,7 +3335,7 @@ mod tests {
 
         // Deleting the temporary counterfactual step succeeds cleanly
         let after_del = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "delete_what_if_node",
                 json!({
                     "branch_id": "what-if/escrow-circuit-breaker",
@@ -3322,7 +3351,7 @@ mod tests {
 
         // 4. Promote weaves the remaining counterfactual steps (including `! falsifies: #d-502`) into `.md`, and Undo restores byte-exact `.md`
         let promoted = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "promote_what_if_branch",
                 json!({ "branch_id": "what-if/escrow-circuit-breaker" }),
             )
@@ -3333,7 +3362,7 @@ mod tests {
         assert!(!wi_file.exists(), "promote removes what-if branch file");
 
         let undone = bridge
-            .dispatch_ipc_command("undo_last_mutation", json!({}))
+            .dispatch_current("undo_last_mutation", json!({}))
             .expect("undo_last_mutation");
         assert!(undone["undo"]["mutation_id"].is_string());
         assert!(wi_file.is_file(), "undo restores what-if branch file");
@@ -3357,7 +3386,7 @@ mod tests {
             .unwrap();
         let base_stale = after_undo_snap["overview"]["stale_nodes"].as_u64().unwrap();
         let after_inv = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "invalidate_node",
                 json!({
                     "case_id": "2026-sandbox-deduction",
@@ -3376,7 +3405,7 @@ mod tests {
         );
 
         let after_rev = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "revalidate_stale_node",
                 json!({
                     "case_id": "2026-sandbox-deduction",
@@ -3449,7 +3478,7 @@ kinds:
 
         // 4. Add an unknown [用户吐槽] node (absent from decision_os), then preview + apply
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "01-kickoff",
@@ -3471,7 +3500,7 @@ kinds:
         assert_eq!(prev["result"]["newly_classified"], 1);
 
         let applied = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "apply_mode_to_project",
                 json!({ "mode_id": "product_discovery" }),
             )
@@ -3490,7 +3519,7 @@ kinds:
 
         // 5. Undo reverts back to `decision_os`, making `用户吐槽` unclassified again
         bridge
-            .dispatch_ipc_command("undo_last_mutation", json!({}))
+            .dispatch_current("undo_last_mutation", json!({}))
             .expect("undo apply_mode_to_project");
         let after_undo = bridge
             .dispatch_ipc_command("snapshot_state", json!({}))
@@ -3499,7 +3528,7 @@ kinds:
 
         // 6. classify_unclassified_kind classifies `[用户吐槽]` into active `decision_os` mode
         let classified = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "classify_unclassified_kind",
                 json!({
                     "kind": "用户吐槽",
@@ -3536,7 +3565,7 @@ kinds:
         let bridge = sample_bridge(tmp.path());
 
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "alt-route",
@@ -3593,7 +3622,7 @@ kinds:
         let bridge = sample_bridge(tmp.path());
 
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "distill_principle",
                 json!({
                     "title": "合同前置审计",
@@ -3612,7 +3641,7 @@ kinds:
         );
 
         let err = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "distill_principle",
                 json!({
                     "content": "bad types",
@@ -3629,7 +3658,7 @@ kinds:
         let bridge = sample_bridge(tmp.path());
 
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_source_file",
                 scoped(
                     &bridge
@@ -3645,7 +3674,7 @@ kinds:
             .expect("create_source_file");
 
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "w-partnership",
@@ -3667,7 +3696,7 @@ kinds:
             .expect("open_markdown_file");
 
         let canonical = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "move_source_entry",
                 json!({
                     "from_rel": "sources/brief.md",
@@ -3688,7 +3717,7 @@ kinds:
         assert!(case_after_canonical.contains("sources/archive/brief.md"));
 
         let legacy = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "move_source_entry",
                 json!({
                     "from_rel_path": "sources/archive/brief.md",
@@ -3776,7 +3805,7 @@ kinds:
         assert_ne!(view["snapshot_omitted"], true);
         let known = bridge.with_controller(|wb| Ok(wb.revisions())).unwrap();
         let read = bridge
-            .dispatch_ipc_command_with_revisions(
+            .dispatch_current_with_revisions(
                 "agent_tool_call",
                 scoped(
                     &scope,
@@ -3849,7 +3878,7 @@ kinds:
         assert_eq!(valid["result"]["valid"], json!(true));
 
         let read_doc = bridge
-            .dispatch_ipc_command_with_revisions(
+            .dispatch_current_with_revisions(
                 "agent_tool_call",
                 scoped(
                     &scope,
@@ -3871,7 +3900,7 @@ kinds:
             .is_some_and(|c| c.contains("w-partnership")));
 
         let recall = bridge
-            .dispatch_ipc_command_with_revisions(
+            .dispatch_current_with_revisions(
                 "agent_tool_call",
                 scoped(
                     &scope,
@@ -3906,7 +3935,7 @@ kinds:
             serde_json::from_value(full["revisions"].clone()).expect("rev0");
 
         let cfg_delta = bridge
-            .dispatch_ipc_command_with_revisions(
+            .dispatch_current_with_revisions(
                 "configure_byok_provider",
                 json!({
                     "scope": "global",
@@ -3938,7 +3967,7 @@ kinds:
         assert!(snap_delta.get("vault_files").is_none());
 
         let created = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_source_file",
                 scoped(
                     &bridge
@@ -3956,7 +3985,7 @@ kinds:
             serde_json::from_value(created["revisions"].clone()).expect("rev2");
 
         let saved_delta = bridge
-            .dispatch_ipc_command_with_revisions(
+            .dispatch_current_with_revisions(
                 "save_markdown_file",
                 json!({
                     "project_id": created["active_project_id"],
@@ -3984,7 +4013,7 @@ kinds:
         let bridge = sample_bridge(tmp.path());
 
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "submit_cmd_k_dump",
                 json!({ "raw_text": "记录关键推演事实 #f-clear-1" }),
             )
@@ -4002,7 +4031,7 @@ kinds:
             .is_empty());
 
         let cleared = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "clear_mutation_log",
                 scoped(
                     &bridge
@@ -4031,7 +4060,7 @@ kinds:
         let bridge = sample_bridge(tmp.path());
 
         let snap1 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "方案一",
@@ -4045,7 +4074,7 @@ kinds:
         assert_eq!(snap1["result"]["branch_id"], "what-if/scenario-1");
 
         let snap2 = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "",
@@ -4072,7 +4101,7 @@ kinds:
         let bridge = sample_bridge(tmp.path());
 
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "case-secondary",
@@ -4087,7 +4116,7 @@ kinds:
             )
             .expect("upsert s-1");
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "case-secondary",
@@ -4110,7 +4139,7 @@ kinds:
             .expect("focus primary case");
 
         let snap = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "test-s1",
@@ -4176,7 +4205,7 @@ kinds:
         let bridge = sample_bridge(tmp.path());
 
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "rich-plan",
@@ -4189,7 +4218,7 @@ kinds:
             .expect("create branch");
 
         let step_snap = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_what_if_node",
                 json!({
                     "branch_id": "what-if/rich-plan",
@@ -4230,7 +4259,7 @@ kinds:
         );
 
         let updated = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "update_what_if_branch_meta",
                 json!({
                     "branch_id": "what-if/rich-plan",
@@ -4249,7 +4278,7 @@ kinds:
         assert_eq!(updated_detail["hypothesis"], "修订后的未来推演前提");
 
         let cloned = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "clone_what_if_branch",
                 json!({ "source_branch_id": "what-if/rich-plan" }),
             )
@@ -4273,7 +4302,7 @@ kinds:
 
         // Legacy `initialize` works identically with `serverInfo.name == "keystave-mcp"`
         let init = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:claude-code",
@@ -4299,7 +4328,7 @@ kinds:
 
         // Notification yields null rpc_response without bumping `mcp_call_count`
         let notif = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:claude-code",
@@ -4312,7 +4341,7 @@ kinds:
 
         // 2026-07-28 `server/discover` & unsupported version code `-32022` stay consistent
         let discover = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:modern",
@@ -4331,7 +4360,7 @@ kinds:
             "keystave-mcp"
         );
         let bad_ver = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:modern",
@@ -4353,7 +4382,7 @@ kinds:
 
         // `tools/call` without an open project returns friendly `isError: true`
         let tool = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
                     "agent_name": "mcp:claude-code",
@@ -4397,14 +4426,14 @@ kinds:
 
         // Round-3 P1-5: refusing to save an unbound key when saved provider is Ollama and no `base_url` is given
         assert!(bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "semantic_recall_set_api_key",
                 json!({ "api_key": "sk-unbound-rejected" }),
             )
             .is_err());
 
         let saved = bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "semantic_recall_set_api_key",
                 json!({
                     "api_key": "sk-lockfree-embed-test",
@@ -4432,7 +4461,7 @@ kinds:
         assert_eq!(st_unsaved["result"]["effective_key_source"], json!("none"));
 
         // Disabled plugin must reject `semantic_recall_sync` even when override passes `enabled: true`
-        let disabled_sync = bridge.dispatch_ipc_command(
+        let disabled_sync = bridge.dispatch_current(
             "semantic_recall_sync",
             json!({
                 "wait": true,
@@ -4481,7 +4510,7 @@ kinds:
         // Round-4 P2-1: explicit invalid `base_url` must fail loudly rather than silently
         // falling back to the previously saved OpenAI origin.
         assert!(bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "semantic_recall_set_api_key",
                 json!({
                     "api_key": "sk-bad-explicit-url",
@@ -4490,7 +4519,7 @@ kinds:
             )
             .is_err());
         assert!(bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "semantic_recall_set_api_key",
                 json!({
                     "api_key": "sk-bad-space-url",
@@ -4500,7 +4529,7 @@ kinds:
             .is_err());
 
         let cleared = bridge
-            .dispatch_ipc_command("semantic_recall_set_api_key", json!({ "api_key": "" }))
+            .dispatch_current("semantic_recall_set_api_key", json!({ "api_key": "" }))
             .expect("clear embedding key");
         assert_eq!(cleared["result"]["has_embedding_api_key"], json!(false));
 
@@ -4513,7 +4542,7 @@ kinds:
         let colocated_bridge =
             TauriHostBridge::open_or_init(&colocated_proj, 1280, 720).expect("open_or_init");
         assert!(colocated_bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "semantic_recall_set_api_key",
                 json!({
                     "api_key": "sk-never-in-project",

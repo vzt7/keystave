@@ -12,6 +12,8 @@ import {
   suppressHoverPeekForGesture,
   syncNodeDetailSelection,
 } from "../canvas/detailCard/nodeDetailStore.ts";
+import { resolveStaleReviewActions, resolveStructuredInspectorActions } from "../canvas/detailCard/detailCardModel.ts";
+import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -619,5 +621,45 @@ test("Floating inspector animates in at full clarity before settling semi-transp
     wb.SNAP = prevSnap;
     wb.currentLang = prevLang;
     hudStore.getState().setLang(prevLang);
+  }
+});
+
+test("cached card actions cannot open a new confirmation after the project directory changes", async () => {
+  const prevSnap = wb.SNAP;
+  try {
+    wb.SNAP = { ...buildFixtureSnapshot(), active_project_root: "/first" };
+    const actions = [
+      ...resolveStaleReviewActions({ cleanId: "o-405", caseId: "launch-review", branchId: "main" }),
+      ...resolveStructuredInspectorActions({ node: { ...wb.SNAP.scene.nodes[0], class: "principle" } }),
+    ];
+    wb.SNAP = { ...wb.SNAP, active_project_root: "/second" };
+    for (const action of actions) {
+      await action.onActivate();
+      expect(wb.actionConfirmModalState.isOpen).toBe(false);
+    }
+  } finally {
+    closeActionConfirmModal();
+    wb.SNAP = prevSnap;
+  }
+});
+
+test("a rejected stale-node review does not change the displayed node status", async () => {
+  const prevSnap = wb.SNAP;
+  const invoke = vi.fn(async () => ({ snapshot_omitted: true, error: "Project changed" }));
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  try {
+    wb.SNAP = { ...buildFixtureSnapshot(), active_project_root: "/first" };
+    const target = wb.SNAP.scene.nodes.find((node) => node.node_id === "o-405")!;
+    const actions = resolveStaleReviewActions({ cleanId: "o-405", caseId: "launch-review", branchId: "main" });
+    for (const action of actions) {
+      await action.onActivate();
+      await confirmActionConfirmModal();
+      expect(target.status).toBe("stale");
+    }
+    expect(invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+    closeActionConfirmModal();
+    wb.SNAP = prevSnap;
   }
 });

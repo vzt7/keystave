@@ -13,8 +13,9 @@ import {
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { formatNodeHumanSummary, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
+import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { bumpWhatIfDockRev, setWhatIfConfirmAnchorLeftPx } from "./dockStore.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
@@ -35,11 +36,10 @@ export function openWhatIfConfirmPopover(
   anchorEl?: HTMLElement | null,
 ): void {
   if (!branchId) return;
-  wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, {
-    type: "open",
-    action,
-    branchId,
-  });
+  wb.whatIfConfirmPopoverState = {
+    ...stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, { type: "open", action, branchId }),
+    scope: projectScope(wb.SNAP),
+  };
   let clampedX: number | null = null;
   if (typeof document !== "undefined") {
     const dockEl = document.getElementById("aeon-scrubber-dock");
@@ -57,21 +57,36 @@ export function openWhatIfConfirmPopover(
 }
 
 export async function confirmWhatIfPopoverAction(): Promise<void> {
-  const targetBranch = wb.whatIfConfirmPopoverState.branchId;
-  const targetAction = wb.whatIfConfirmPopoverState.action;
+  const { branchId, action, scope } = wb.whatIfConfirmPopoverState;
   wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, {
     type: "confirm",
   });
   setWhatIfConfirmAnchorLeftPx(null);
   bumpWhatIfDockRev();
-  if (!targetBranch || !targetAction) return;
+  if (branchId && action && scope) await applyWhatIfBranchAction(action, branchId, scope);
+}
 
+/** Both confirmation surfaces retain the active branch at open, independently of the target. */
+export async function applyWhatIfBranchAction(
+  targetAction: WhatIfConfirmActionKind,
+  targetBranch: string,
+  scope: ProjectScope,
+  caseId?: string,
+): Promise<boolean> {
   const branchDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === targetBranch);
   const toastBranchName = formatWhatIfFriendlyName(targetBranch, branchDetail?.title);
+  const { error } = targetAction === "promote"
+    ? await callIpcResult("promote_what_if_branch", {
+        branch_id: targetBranch, ...(caseId ? { case_id: caseId } : {}),
+      }, scope)
+    : await callIpcResult("discard_what_if_branch", { branch_id: targetBranch }, scope);
+  if (error) {
+    showToast(error, "ERROR");
+    return false;
+  }
   if (targetAction === "promote") {
     wb.hoveredWhatIfBranchId = null;
     wb.showAllWhatIfBranches = false;
-    await callIpc("promote_what_if_branch", { branch_id: targetBranch });
     renderWhatIfBottomDock(true);
     revealOnCanvas({
       kind: "whatIf",
@@ -81,11 +96,10 @@ export async function confirmWhatIfPopoverAction(): Promise<void> {
       },
     });
     showToast(`${toastBranchName}：${t("whatif.promotedToast")}`, "PROMOTED");
-    return;
+    return true;
   }
 
   if (wb.hoveredWhatIfBranchId === targetBranch) wb.hoveredWhatIfBranchId = null;
-  await callIpc("discard_what_if_branch", { branch_id: targetBranch });
   if (getResolvedWhatIfDetails().length === 0) {
     wb.showAllWhatIfBranches = false;
   }
@@ -102,6 +116,20 @@ export async function confirmWhatIfPopoverAction(): Promise<void> {
     });
   }
   showToast(`${toastBranchName}：${t("whatif.discardedToast")}`, "DISCARDED");
+  return true;
+}
+
+async function activateBranch(branchId: string): Promise<boolean> {
+  const scope = projectScope(wb.SNAP);
+  const { error } = await callIpcResult("set_active_branch", {
+    branch_id: branchId,
+    compare_with_main: true,
+  }, scope);
+  if (error) {
+    showToast(error, "ERROR");
+    return false;
+  }
+  return matchesScope({ ...scope, branch_id: branchId }, wb.SNAP);
 }
 
 export async function switchToMainlineWhatIfView(): Promise<void> {
@@ -112,11 +140,8 @@ export async function switchToMainlineWhatIfView(): Promise<void> {
     { activeBranchId: prevBranch, showAllBranches: wb.showAllWhatIfBranches },
     { type: "switch_main" },
   );
+  if (!(await activateBranch(next.activeBranchId))) return;
   wb.showAllWhatIfBranches = next.showAllBranches;
-  await callIpc("set_active_branch", {
-    branch_id: next.activeBranchId,
-    compare_with_main: true,
-  });
   renderWhatIfBottomDock(true);
   revealOnCanvas({
     kind: "whatIf",
@@ -135,6 +160,7 @@ export async function toggleShowAllWhatIfView(): Promise<void> {
     { activeBranchId: prevBranch, showAllBranches: wb.showAllWhatIfBranches },
     { type: "toggle_show_all" },
   );
+  if (prevBranch !== next.activeBranchId && !(await activateBranch(next.activeBranchId))) return;
   wb.showAllWhatIfBranches = next.showAllBranches;
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.55);
   if (wb.SNAP?.scene?.nodes) {
@@ -148,12 +174,6 @@ export async function toggleShowAllWhatIfView(): Promise<void> {
         }
       }
     }
-  }
-  if (prevBranch !== next.activeBranchId) {
-    await callIpc("set_active_branch", {
-      branch_id: next.activeBranchId,
-      compare_with_main: true,
-    });
   }
   renderWhatIfBottomDock(true);
   if (wb.showAllWhatIfBranches) {
@@ -178,13 +198,8 @@ export async function clickWhatIfStatusPill(): Promise<void> {
     { type: "click_status_pill" },
   );
   if (!next.changed) return;
+  if (prevBranch !== next.activeBranchId && !(await activateBranch(next.activeBranchId))) return;
   wb.showAllWhatIfBranches = next.showAllBranches;
-  if (prevBranch !== next.activeBranchId) {
-    await callIpc("set_active_branch", {
-      branch_id: next.activeBranchId,
-      compare_with_main: true,
-    });
-  }
   renderWhatIfBottomDock(true);
   revealOnCanvas({
     kind: "whatIf",
@@ -209,11 +224,8 @@ export async function selectWhatIfBranchCard(
     },
     { type: "select_branch", branchId },
   );
+  if (!(await activateBranch(next.activeBranchId))) return;
   wb.showAllWhatIfBranches = next.showAllBranches;
-  await callIpc("set_active_branch", {
-    branch_id: next.activeBranchId,
-    compare_with_main: true,
-  });
   renderWhatIfBottomDock(true);
   revealOnCanvas(
     {
@@ -236,11 +248,9 @@ export async function selectWhatIfBranchCard(
 export async function openWhatIfAddStepForBranch(branchId: string): Promise<void> {
   if (!branchId) return;
   if (wb.SNAP?.active_branch_id !== branchId || wb.showAllWhatIfBranches) {
+    const destination = { ...projectScope(wb.SNAP), branch_id: branchId };
+    if (!(await activateBranch(branchId)) || !matchesScope(destination, wb.SNAP)) return;
     wb.showAllWhatIfBranches = false;
-    await callIpc("set_active_branch", {
-      branch_id: branchId,
-      compare_with_main: true,
-    });
     renderWhatIfBottomDock(true);
   }
   openWhatIfStepModal({ branchId });
@@ -286,10 +296,14 @@ export function discardActiveSandboxBranch(branchId: string): void {
 
 export async function cloneWhatIfBranchAction(sourceBranchId: string): Promise<void> {
   if (!sourceBranchId || sourceBranchId === "main") return;
-  wb.showAllWhatIfBranches = false;
-  const nextSnap = await callIpc("clone_what_if_branch", {
+  const { snapshot: nextSnap, error } = await callIpcResult("clone_what_if_branch", {
     source_branch_id: sourceBranchId,
   });
+  if (error) {
+    showToast(error, "ERROR");
+    return;
+  }
+  wb.showAllWhatIfBranches = false;
   const createdBranch =
     nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
       ? nextSnap.active_branch_id
@@ -317,11 +331,8 @@ export async function cloneWhatIfBranchAction(sourceBranchId: string): Promise<v
 }
 
 export async function returnToMainlineFromSandboxBar(): Promise<void> {
+  if (!(await activateBranch("main"))) return;
   wb.showAllWhatIfBranches = false;
-  await callIpc("set_active_branch", {
-    branch_id: "main",
-    compare_with_main: true,
-  });
   renderWhatIfBottomDock(true);
   showToast(t("whatif.switchedMainToast"), "MAIN");
 }
@@ -344,10 +355,14 @@ export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string
     targetDetail: formatNodeHumanSummary(`#${cleanId}`, 64),
     confirmLabel: t("confirm.deleteWhatIfNodeConfirmBtn"),
     onConfirm: async () => {
-      await callIpc("delete_what_if_node", {
+      const { error } = await callIpcResult("delete_what_if_node", {
         branch_id: branchId,
         node_id: cleanId,
       });
+      if (error) {
+        showToast(error, "ERROR");
+        return;
+      }
       renderWhatIfBottomDock(true);
       showToast(`#${cleanId} ${t("whatif.stepDeletedToast")}`, "WHAT-IF");
     },

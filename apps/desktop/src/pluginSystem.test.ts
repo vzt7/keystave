@@ -34,6 +34,7 @@ import {
   setDynamicEditorTokenRules,
 } from "./codemirrorKeystavePlugin.ts";
 import {
+  createTauriPluginPersistenceBackend,
   isActiveDocumentPluginWritable,
   syncPluginAgentToolsToPiRuntime,
 } from "./workbench/pluginHostBootstrap.ts";
@@ -3773,6 +3774,67 @@ test("initKeystavePluginSystem falls back stale persisted sidebar tab risk-radar
   }
 });
 
+test("plugin saves keep their loaded directory across relocation with the same project id", async () => {
+  const globals = globalThis as Record<string, unknown>;
+  const previous = globals.window;
+  let root: string | null = "/original";
+  const saves: unknown[][] = [];
+  let release!: () => void;
+  const firstSave = new Promise<void>((resolve) => { release = resolve; });
+  globals.window = {
+    __TAURI_INTERNALS__: {
+      invoke: async (command: string, args: Record<string, unknown>) => {
+        if (command === "plugin_state_load") {
+          return {
+            global: {}, project_id: args.projectId, project_root: root,
+            project: { settings: { probe: { marker: root } } },
+          };
+        }
+        if (command === "plugin_state_save") {
+          const data = args.data as { settings: { probe: { marker: string } } };
+          saves.push([args.projectId, args.projectRoot, data.settings.probe.marker]);
+          if (saves.length === 1) await firstSave;
+        }
+      },
+    },
+  };
+  try {
+    const env = createMockEnvironment(createMockSnapshot());
+    env.persistenceBackend = createTauriPluginPersistenceBackend();
+    const host = new KeystavePluginHost(env);
+    const set = (value: string) => host.setPluginSetting("probe", "marker", value, { scope: "project" });
+    await host.hydratePersistenceFromHost("same", root);
+    set("first");
+    await Promise.resolve();
+    set("queued");
+    root = "/relocated";
+    await host.switchPersistenceProject("same", root);
+    assert.equal(host.getPluginSetting("probe", "marker"), root);
+    set("new");
+    release();
+    await host.flushPersistence();
+    assert.deepEqual(saves.filter(([, path]) => path === "/original"), [
+      ["same", "/original", "first"],
+      ["same", "/original", "queued"],
+    ]);
+    assert.deepEqual(saves.filter(([, path]) => path === "/relocated"), [
+      ["same", "/relocated", "new"],
+    ]);
+    for (const response of [null, "/unexpected"]) {
+      root = response;
+      await host.switchPersistenceProject("same", "/expected");
+      assert.equal(host.getPluginSetting("probe", "marker", "default"), "default");
+      set("unbound");
+      await host.flushPersistence();
+    }
+    assert.equal(saves.length, 3);
+  } finally {
+    release();
+    if (previous === undefined) delete globals.window;
+    else globals.window = previous;
+  }
+});
+
 test("Phase C.1: Layered host persistence (global + project override, project switch, and one-time localStorage migration)", async () => {
   const prevStorage = (globalThis as Record<string, unknown>).localStorage;
   const mem = new Map<string, string>();
@@ -3840,6 +3902,7 @@ test("Phase C.1: Layered host persistence (global + project override, project sw
             ? (diskProjects.get(cleanPid) ?? { version: 1, settings: {}, kv: {} })
             : { version: 1, settings: {}, kv: {} },
           projectId: cleanPid,
+          projectRoot: cleanPid ? `/${cleanPid}` : null,
         };
       },
       saveGlobal: async (state) => {
@@ -4173,6 +4236,18 @@ test("Phase C.3: source.importer & vault.exporter execution, validation, and ext
   assert.strictEqual(writeRes.writtenCount, 1);
   assert.strictEqual(createdDrafts[0]?.sourceId, "imported-note-1");
 
+  // A project switch during activation must not rebind the imported content.
+  const pending = host.runSourceImporter("ext.md-importer.notes", {
+    sourceName: "private.md", content: "private body",
+  });
+  const original = env.getSnapshot;
+  env.getSnapshot = () => ({ ...snap, active_project_root: "/other" });
+  const stale = await pending;
+  env.getSnapshot = original;
+  assert.equal(stale.writtenCount, 0);
+  assert.match(stale.error ?? "", /project or branch changed/);
+  assert.equal(createdDrafts.length, 1);
+
   // Vault exporter includes ext.risk-radar.audit-markdown
   const exporters = host.listVaultExporters();
   assert.ok(exporters.some((e) => e.id === "ext.risk-radar.audit-markdown"));
@@ -4205,6 +4280,7 @@ test("Phase C.3: declarative activationEvents park plugins in dormant and activa
       global: { version: 1, enabledMap: { ...diskEnabledMap }, settings: {}, kv: {} },
       project: { version: 1, settings: {}, kv: {} },
       projectId: null,
+      projectRoot: null,
     }),
     saveGlobal: async () => {},
     saveProject: async () => {},
@@ -5000,6 +5076,7 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
         global: { version: 1, enabledMap: {}, settings: {}, kv: {} },
         project: { version: 1, settings: {}, kv: {} },
         projectId: "proj-mock",
+        projectRoot: "/proj-mock",
       }),
       saveGlobal: async () => {},
       saveProject: async () => {},
@@ -5100,6 +5177,7 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
         },
         project: { version: 1, settings: {}, kv: {} },
         projectId: "proj-mock",
+        projectRoot: "/proj-mock",
       }),
       saveGlobal: async (payload) => {
         bootSavedPayloads.push(payload.settings[SEMANTIC_RECALL_PLUGIN_ID] ?? {});

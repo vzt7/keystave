@@ -3,6 +3,7 @@
 import { t } from "./i18n.ts";
 import { callIpcResult, type WorkbenchIpcPayloadMap } from "./ipc.ts";
 import type { WorkbenchIpcResultMap } from "./ipcContracts.ts";
+import { matchesScope, projectScope, type ProjectScope } from "./projectScope.ts";
 import { wb } from "./state.ts";
 
 type ReceiptCommand = "submit_cmd_k_dump" | "distill_principle" | "create_what_if_branch";
@@ -30,19 +31,20 @@ function validReceipt(command: ReceiptCommand, result: WorkbenchIpcResultMap[Rec
 }
 
 export async function callWriteWithReceipt<K extends ReceiptCommand>(
-  command: K, payload: WorkbenchIpcPayloadMap[K],
+  command: K, payload: WorkbenchIpcPayloadMap[K], origin: ProjectScope = projectScope(wb.SNAP),
 ): Promise<WorkbenchIpcResultMap[K]> {
-  const origin = wb.SNAP;
-  if (!origin?.active_project_id || !origin.active_branch_id) throw new Error(t("agent.writeUnconfirmed"));
+  if (!origin.project_id || !wb.SNAP?.active_branch_id || !matchesScope(origin, wb.SNAP)) {
+    throw new Error(t("agent.writeUnconfirmed"));
+  }
   const { error, result } = await callIpcResult(command, {
     ...payload,
-    expected_project_id: origin.active_project_id,
-    expected_branch_id: origin.active_branch_id,
-  });
+    expected_project_id: origin.project_id,
+    expected_branch_id: origin.branch_id,
+  }, origin);
   if (error) throw new Error(error);
   if (!result || typeof result !== "object" ||
-      result.project_id !== origin.active_project_id || wb.SNAP?.active_project_id !== origin.active_project_id ||
-      wb.SNAP.active_project_root !== origin.active_project_root || !validReceipt(command, result)) {
+      result.project_id !== origin.project_id || wb.SNAP?.active_project_id !== origin.project_id ||
+      (wb.SNAP.active_project_root ?? "") !== origin.project_root || !validReceipt(command, result)) {
     throw new Error(t("agent.writeUnconfirmed"));
   }
   return result;

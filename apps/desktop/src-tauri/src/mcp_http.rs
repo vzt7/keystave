@@ -229,10 +229,7 @@ impl McpHttpServer {
         }
         let result = self
             .bridge
-            .dispatch_ipc_command(
-                "dispatch_builtin_mcp_rpc",
-                json!({ "agent_name": "mcp:http-client", "rpc": rpc }),
-            )
+            .dispatch_http_mcp_rpc(rpc)
             .unwrap_or_else(|e| json!({ "error": e.to_string() }));
         (self.on_rpc)();
         let rpc_response = result.get("rpc_response").cloned().unwrap_or(result);
@@ -730,10 +727,17 @@ mod tests {
         copy_dir_recursive(&ds.join("sources"), tmp.path());
 
         let bridge = Arc::new(TauriHostBridge::open_or_init(tmp.path(), 800, 600).expect("bridge"));
+        let snapshot = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .unwrap();
         bridge
             .dispatch_ipc_command(
                 "set_active_project_mode",
-                json!({ "mode": "adr_architect" }),
+                json!({ "mode": "adr_architect", "_origin": {
+                    "project_id": snapshot["active_project_id"],
+                    "project_root": snapshot["active_project_root"],
+                    "branch_id": snapshot["active_branch_id"]
+                }}),
             )
             .expect("set_active_project_mode");
         let token = load_or_create_access_token(tmp.path()).expect("token");

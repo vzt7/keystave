@@ -25,10 +25,7 @@ impl WorkbenchController {
         let on_what_if = self.active_branch_id != "main" && !self.active_branch_id.is_empty();
         let active_branch = self.active_branch_id.clone();
         let show_overlay = self.show_what_if_overlay;
-        let is_write_tool = matches!(
-            tool,
-            "keystave_invalidate" | "keystave_upsert" | "keystave_edit_document"
-        );
+        let is_write_tool = keystave_core::mcp_confirm::is_write_tool(tool);
         let result = match tool {
             "keystave_recall" | "keystave_overview" | "keystave_list_sources" => {
                 let vault = self.require_vault_mut()?;
@@ -88,10 +85,7 @@ impl WorkbenchController {
         args: Value,
         known_revisions: Option<WorkbenchRevisions>,
     ) -> Result<Value> {
-        let is_write_tool = matches!(
-            tool,
-            "keystave_invalidate" | "keystave_upsert" | "keystave_edit_document"
-        );
+        let is_write_tool = keystave_core::mcp_confirm::is_write_tool(tool);
         if !is_write_tool && known_revisions == Some(self.revisions) {
             let result = match tool {
                 "keystave_recall" | "keystave_overview" | "keystave_list_sources" => {
@@ -215,7 +209,7 @@ impl WorkbenchController {
         rpc_payload: Value,
         agent_name: Option<String>,
     ) -> Result<BuiltinMcpDispatchResult> {
-        self.dispatch_builtin_mcp_rpc_with_semantic(rpc_payload, agent_name, None)
+        self.dispatch_builtin_mcp_rpc_with_semantic(rpc_payload, agent_name, None, false)
     }
 
     pub fn dispatch_builtin_mcp_rpc_with_semantic(
@@ -223,6 +217,7 @@ impl WorkbenchController {
         rpc_payload: Value,
         agent_name: Option<String>,
         precomputed_semantic: Option<&keystave_core::PrecomputedSemanticRecall>,
+        pin_writes_to_vault: bool,
     ) -> Result<BuiltinMcpDispatchResult> {
         let channel = agent_name
             .clone()
@@ -268,6 +263,7 @@ impl WorkbenchController {
             channel: &channel,
             permission: McpPermission::parse(&self.mcp_permission)
                 .unwrap_or(McpPermission::AllowWrites),
+            pin_writes_to_vault,
             precomputed_semantic,
         };
         let outcome = handle_rpc_message_in_session(self.vault.as_mut(), &rpc_payload, &opts, None);
@@ -291,14 +287,8 @@ impl WorkbenchController {
                 .map(|e| e.project_id.clone())
                 .unwrap_or_else(|| resolve_vault_project_id_from_root(&current_root));
 
-            let is_write_mcp_tool = method == "tools/call"
-                && !matches!(
-                    tool_label.as_str(),
-                    "keystave_recall"
-                        | "keystave_overview"
-                        | "keystave_list_sources"
-                        | "keystave_read_document"
-                );
+            let is_write_mcp_tool =
+                method == "tools/call" && keystave_core::mcp_confirm::is_write_tool(&tool_label);
             let write_succeeded = is_write_mcp_tool
                 && resp.error.is_none()
                 && resp

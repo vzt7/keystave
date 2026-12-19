@@ -13,6 +13,38 @@ use serde_json::{json, Value};
 use std::fs;
 use tempfile::TempDir;
 
+// Existing functional tests model a caller acting on the current UI snapshot.
+// Isolation tests send raw requests to the real entry point, including missing origins.
+impl TauriHostBridge {
+    fn current_payload(&self, mut payload: Value) -> Value {
+        if payload.is_object() && payload.get("_origin").is_none() {
+            let ctx = self.read_context.read().unwrap();
+            let root = ctx
+                .active_project_root
+                .as_ref()
+                .map(|p| p.canonicalize().unwrap())
+                .unwrap_or_default();
+            payload["_origin"] = json!({
+                "project_id": ctx.active_project_id, "project_root": root, "branch_id": ctx.active_branch_id,
+            });
+        }
+        payload
+    }
+
+    pub(super) fn dispatch_current(&self, command: &str, payload: Value) -> anyhow::Result<Value> {
+        self.dispatch_ipc_command(command, self.current_payload(payload))
+    }
+
+    pub(super) fn dispatch_current_with_revisions(
+        &self,
+        command: &str,
+        payload: Value,
+        known: Option<WorkbenchRevisions>,
+    ) -> anyhow::Result<Value> {
+        self.dispatch_ipc_command_with_revisions(command, self.current_payload(payload), known)
+    }
+}
+
 fn check<T: DeserializeOwned>(command: &str, value: &Value) {
     T::deserialize(value).unwrap_or_else(|err| {
         panic!(
@@ -127,7 +159,7 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
 fn assistant_writes_check_the_origin_before_committing() {
     let tmp = TempDir::new().unwrap();
     let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
-    let send = |command: &str, payload| bridge.dispatch_ipc_command(command, payload);
+    let send = |command: &str, payload| bridge.dispatch_current(command, payload);
     let before = send("snapshot_state", json!({})).unwrap();
     for (command, mut args) in [
         (
@@ -167,7 +199,7 @@ fn inspector_and_assistant_allocate_ids_outside_the_visible_scene() {
     let tmp = TempDir::new().unwrap();
     drop(keystave_core::Vault::init_bare(tmp.path()).unwrap());
     let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
-    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
     let create = |id: &str, content: &str, folded: bool| {
         send(
             "upsert_structured_node",
@@ -224,7 +256,7 @@ fn what_if_receipts_report_generated_and_remapped_step_ids_without_overwriting_h
     let tmp = TempDir::new().unwrap();
     drop(keystave_core::Vault::init_bare(tmp.path()).unwrap());
     let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
-    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
     send(
         "upsert_structured_node",
         json!({
@@ -299,7 +331,7 @@ fn invalid_payloads_cannot_toggle_settings_or_delete_keys_by_default() {
             json!({"case_id": "c", "node_id": "n", "target_node_id": "other"}),
         ),
     ] {
-        let err = bridge.dispatch_ipc_command(command, payload).unwrap_err();
+        let err = bridge.dispatch_current(command, payload).unwrap_err();
         assert!(
             err.to_string().contains("Invalid IPC payload"),
             "{command}: {err}"
@@ -319,7 +351,7 @@ fn dispatch(bridge: &TauriHostBridge, command: &str, payload: Value) -> Value {
     let revisions = || bridge.with_controller(|wb| Ok(wb.revisions())).unwrap();
     let before = revisions();
     let reply = bridge
-        .dispatch_ipc_command_with_revisions(command, payload, Some(before))
+        .dispatch_current_with_revisions(command, payload, Some(before))
         .unwrap_or_else(|err| panic!("{command}: {err:#}"));
     let after = revisions();
     let (_, domains) = ipc_payloads::contract(command);
@@ -396,7 +428,7 @@ fn delayed_editor_save_rejects_wrong_scope_and_external_replacements() {
     let a = tmp.path().join("project-a");
     let b = tmp.path().join("project-b");
     let bridge = TauriHostBridge::open_or_init(&a, 640, 360).unwrap();
-    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
     let create = || {
         send(
             "create_source_file",
@@ -478,7 +510,7 @@ fn delayed_editor_save_rejects_wrong_scope_and_external_replacements() {
 fn source_extraction_requires_the_original_mainline_session() {
     let tmp = TempDir::new().unwrap();
     let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
-    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
     let base = send(
         "create_markdown_file",
         scoped(
@@ -568,7 +600,7 @@ fn stale_confirmations_and_creates_cannot_follow_an_mcp_project_switch() {
     let a = tmp.path().join("a");
     let b = tmp.path().join("b");
     let bridge = TauriHostBridge::open_or_init(&a, 640, 360).unwrap();
-    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
     let snapshot = || send("snapshot_state", json!({})).unwrap();
     let create = |text| {
         send(
@@ -643,7 +675,7 @@ fn stale_confirmations_and_creates_cannot_follow_an_mcp_project_switch() {
 fn creation_is_mainline_only_and_never_replaces_existing_sources() {
     let tmp = TempDir::new().unwrap();
     let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
-    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
     let snapshot = || send("snapshot_state", json!({})).unwrap();
     let scope = snapshot();
     send(
@@ -709,7 +741,7 @@ fn read_only_projects_reject_creates_trash_and_imports_before_touching_disk() {
     fs::write(&input, "import").unwrap();
     fs::write(dir.join("keep.md"), "untouched").unwrap();
     let bridge = TauriHostBridge::open_or_init(&dir, 640, 360).unwrap();
-    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
     let before = send("snapshot_state", json!({})).unwrap();
     assert_eq!(before["read_only_newer_format"], true);
     for (command, args) in [

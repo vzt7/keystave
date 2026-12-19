@@ -143,7 +143,18 @@ function openTreeContextMenuAt(
 ): void {
   if (entries.length === 0) return;
   hideSidebarHoverTooltip();
-  openTreeContextMenuState(clientX, clientY, entries, target);
+  const scope = projectScope(wb.SNAP);
+  const actions = entries.map((entry) => {
+    if (entry.kind === "divider" || !entry.onSelect) return entry;
+    const select = entry.onSelect;
+    return {
+      ...entry,
+      onSelect: () => {
+        if (matchesScope(scope, wb.SNAP)) return select();
+      },
+    };
+  });
+  openTreeContextMenuState(clientX, clientY, actions, target);
 }
 
 export function pinDocToAgentContext(relPath: string): void {
@@ -192,6 +203,7 @@ export function startInlineTreeCreate(
   }
   wb.activeSidebarDocsViewMode = "files";
   wb.treeInlineEdit = {
+    scope: projectScope(wb.SNAP),
     mode,
     parentDir: normParent,
     initialValue: "",
@@ -207,6 +219,7 @@ export function startInlineTreeRename(targetRelPath: string, isFolder: boolean):
   const baseName = extractVaultFileBasename(cleanRel);
   const parentSub = parentSourceSubdir(cleanRel);
   wb.treeInlineEdit = {
+    scope: projectScope(wb.SNAP),
     mode: "rename",
     parentDir: parentSub,
     targetRelPath: cleanRel,
@@ -223,7 +236,7 @@ export function cancelInlineTreeEdit(): void {
 
 export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
   const edit = wb.treeInlineEdit;
-  if (!edit) return;
+  if (!edit || !matchesScope(edit.scope, wb.SNAP)) return;
   const isFolder =
     edit.mode === "new_folder" ||
     Boolean(
@@ -254,11 +267,11 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
   if (edit.mode === "new_note") {
     const stem = normalizedName.replace(/\.(?:md|markdown|txt)$/i, "") || normalizedName;
     const { error } = await callIpcResult("create_source_file", {
-      ...projectScope(wb.SNAP),
+      ...edit.scope,
       source_id: normalizedName,
       title: stem,
       ...(edit.parentDir ? { parent_dir: edit.parentDir } : {}),
-    });
+    }, edit.scope);
     if (error) {
       showToast(error, "ERROR");
       bumpSidebarDocsRev();
@@ -276,7 +289,7 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
     const relDir = edit.parentDir
       ? `${edit.parentDir}/${normalizedName}`
       : normalizedName;
-    const { error } = await callIpcResult("create_source_directory", { rel_dir: relDir });
+    const { error } = await callIpcResult("create_source_directory", { rel_dir: relDir }, edit.scope);
     if (error) {
       showToast(error, "ERROR");
       bumpSidebarDocsRev();
@@ -297,6 +310,7 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
     const { error, result } = await callIpcResult(
       "move_source_entry",
       buildMoveSourceEntryPayload(edit.targetRelPath, edit.parentDir, normalizedName),
+      edit.scope,
     );
     if (error) {
       showToast(error, "ERROR");
@@ -325,12 +339,12 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
 }
 
 function confirmTrashVaultEntry(scope: ProjectScope, relPath: string, isFolder: boolean, childCount: number): void {
-  if (!matchesScope(scope, wb.SNAP)) return;
   const displayName = extractVaultFileBasename(relPath) || relPath;
   const description = isFolder
     ? tf("tree.trashFolderDesc", { path: relPath, n: childCount })
     : tf("tree.trashFileDesc", { path: relPath });
   openActionConfirmModal({
+    scope,
     actionKey: `trash-vault-entry::${relPath}`,
     tone: "danger",
     title: tf("tree.trashTitle", { name: displayName }),
@@ -339,7 +353,7 @@ function confirmTrashVaultEntry(scope: ProjectScope, relPath: string, isFolder: 
     targetDetail: relPath,
     confirmLabel: t("tree.trashConfirmBtn"),
     onConfirm: async () => {
-      const { error } = await callIpcResult("trash_vault_entry", { ...scope, rel_path: relPath });
+      const { error } = await callIpcResult("trash_vault_entry", { ...scope, rel_path: relPath }, scope);
       if (error) {
         showToast(error, "ERROR");
         return;
@@ -932,6 +946,7 @@ export function initSidebarExplorerInteractions(): void {
   if (fileListEl) {
     // Pointer-based Drag-and-Drop (Tree-internal folder move + Cross-panel drag to AI Assistant)
     let dragCandidate: {
+      scope: ProjectScope;
       pointerId: number;
       relPath: string;
       isFolder: boolean;
@@ -993,6 +1008,7 @@ export function initSidebarExplorerInteractions(): void {
         const label = itemEl.dataset.fileName ?? extractVaultFileBasename(relPath);
         if (relPath) {
           dragCandidate = {
+            scope: projectScope(wb.SNAP),
             pointerId: ev.pointerId,
             relPath,
             isFolder: false,
@@ -1011,6 +1027,7 @@ export function initSidebarExplorerInteractions(): void {
         const label = subFolderEl.dataset.folderName ?? extractVaultFileBasename(relDir);
         if (relDir) {
           dragCandidate = {
+            scope: projectScope(wb.SNAP),
             pointerId: ev.pointerId,
             relPath: relDir,
             isFolder: true,
@@ -1025,6 +1042,7 @@ export function initSidebarExplorerInteractions(): void {
 
     window.addEventListener("pointermove", (ev: PointerEvent) => {
       if (!dragCandidate || ev.pointerId !== dragCandidate.pointerId) return;
+      if (!matchesScope(dragCandidate.scope, wb.SNAP)) return cleanupPointerDrag();
       const dx = ev.clientX - dragCandidate.startX;
       const dy = ev.clientY - dragCandidate.startY;
       if (!isDragging) {
@@ -1082,7 +1100,7 @@ export function initSidebarExplorerInteractions(): void {
             const dirToExpand = targetSubDir;
             hoverExpandTimer = setTimeout(() => {
               hoverExpandTimer = null;
-              if (dirToExpand) {
+              if (dirToExpand && dragCandidate && matchesScope(dragCandidate.scope, wb.SNAP)) {
                 wb.expandedSourceSubdirs.add(dirToExpand);
                 saveSidebarStateToStorage();
                 bumpSidebarDocsRev();
@@ -1131,7 +1149,7 @@ export function initSidebarExplorerInteractions(): void {
       const dropSubDir = currentDropSubDir;
       cleanupPointerDrag();
 
-      if (!wasDragging) return;
+      if (!wasDragging || !matchesScope(cand.scope, wb.SNAP)) return;
       if (dropAgent && !cand.isFolder) {
         pinDocToAgentContext(cand.relPath);
         return;
@@ -1140,6 +1158,7 @@ export function initSidebarExplorerInteractions(): void {
         void callIpcResult(
           "move_source_entry",
           buildMoveSourceEntryPayload(cand.relPath, dropSubDir),
+          cand.scope,
         ).then(({ error, result }) => {
           if (error) {
             showToast(error, "ERROR");
@@ -1190,7 +1209,7 @@ export function initSidebarExplorerInteractions(): void {
 // External Finder / OS File & Folder Drag-Drop (`ks://external-file-drop`)
 export function bindSidebarExternalFileDrop(): Promise<(() => void) | null> {
   let extHighlightEl: HTMLElement | null = null;
-  let externalDragHasFiles = false;
+  let dragScope: ProjectScope | null = null;
   const clearExternalDropUi = () => {
     if (extHighlightEl) {
       extHighlightEl.classList.remove("is-drop-target");
@@ -1237,13 +1256,13 @@ export function bindSidebarExternalFileDrop(): Promise<(() => void) | null> {
 
   return listenExternalFileDrop((payload) => {
     if (payload.phase === "leave" || wb.SNAP?.has_active_project === false) {
-      externalDragHasFiles = false;
+      dragScope = null;
       clearExternalDropUi();
       return;
     }
     if (payload.phase === "enter") {
-      externalDragHasFiles = Array.isArray(payload.paths) && payload.paths.length > 0;
-      if (!externalDragHasFiles) {
+      dragScope = Array.isArray(payload.paths) && payload.paths.length ? projectScope(wb.SNAP) : null;
+      if (!dragScope) {
         clearExternalDropUi();
         return;
       }
@@ -1251,21 +1270,22 @@ export function bindSidebarExternalFileDrop(): Promise<(() => void) | null> {
       return;
     }
     if (payload.phase === "over") {
-      if (!externalDragHasFiles) return;
+      if (!dragScope) return;
       applyExternalDropHighlight(payload.x, payload.y);
       return;
     }
     if (payload.phase === "drop") {
-      externalDragHasFiles = false;
-      const { subDir } = resolveExternalDropSubDir(payload.x, payload.y);
+      const scope = dragScope;
+      dragScope = null;
       clearExternalDropUi();
-      if (!payload.paths || payload.paths.length === 0) return;
+      if (!scope || !matchesScope(scope, wb.SNAP) || !payload.paths?.length) return;
+      const { subDir } = resolveExternalDropSubDir(payload.x, payload.y);
       setActiveSidebarTab("docs", false);
       setSidebarPinnedState(true, false);
       void callIpcResult("import_external_paths_to_source_dir", {
         external_paths: payload.paths,
         target_dir: subDir,
-      }).then(({ error, result }) => {
+      }, scope).then(({ error, result }) => {
         if (error) {
           showToast(error, "ERROR");
           return;

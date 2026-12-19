@@ -38,7 +38,7 @@ import {
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -292,6 +292,7 @@ export function NodeInspectorDialog() {
     const targetCaseId = caseId;
     const targetBranchId = branchId;
     openActionConfirmModal({
+      scope: dialog.scope,
       actionKey: `delete-structured-node::${targetBranchId}::${nodeId}`,
       tone: "danger",
       title: t("confirm.deleteStructuredNodeTitle"),
@@ -301,11 +302,16 @@ export function NodeInspectorDialog() {
       })`,
       confirmLabel: t("inspector.deleteBtn"),
       onConfirm: async () => {
-        await callIpc("delete_structured_node", {
+        const { error } = await callIpcResult("delete_structured_node", {
           case_id: targetCaseId,
           node_id: nodeId,
           branch_id: targetBranchId,
-        });
+        }, dialog.scope);
+        if (error) {
+          showToast(error, "ERROR");
+          return;
+        }
+        if (dialogStore.getState().nodeInspector.seq !== dialog.seq) return;
         dialogStore.getState().closeNodeInspector();
         showToast(t("inspector.deletedToast").replace("{id}", `#${nodeId}`), "DELETED");
       },
@@ -317,6 +323,7 @@ export function NodeInspectorDialog() {
     const nodeId = origNodeId;
     const targetCaseId = caseId;
     openActionConfirmModal({
+      scope: dialog.scope,
       actionKey: `promote-principle::${targetCaseId}::${nodeId}`,
       tone: "valid",
       title: t("confirm.promotePrincipleTitle"),
@@ -324,10 +331,15 @@ export function NodeInspectorDialog() {
       targetBadge: `#${nodeId} -> principles/core-principles.md`,
       confirmLabel: t("inspector.promotePrincipleBtn"),
       onConfirm: async () => {
-        await callIpc("promote_node_to_principle", {
+        const { error } = await callIpcResult("promote_node_to_principle", {
           case_id: targetCaseId,
           node_id: nodeId,
-        });
+        }, dialog.scope);
+        if (error) {
+          showToast(error, "ERROR");
+          return;
+        }
+        if (dialogStore.getState().nodeInspector.seq !== dialog.seq) return;
         dialogStore.getState().closeNodeInspector();
         showToast(t("inspector.promotedToast").replace("{id}", `#${nodeId}`), "PRINCIPLE");
       },
@@ -425,7 +437,8 @@ export function NodeInspectorDialog() {
             supersedes: bucket("supersedes"),
           } : {}),
         },
-      });
+      }, dialog.scope);
+      if (dialogStore.getState().nodeInspector.seq !== dialog.seq) return;
       if (error || !result?.node_id) {
         showToast(error || (lang === "zh" ? "未收到节点 ID，请检查保存结果。" : "Missing node ID. Check the saved document."), "ERROR");
         return;

@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createInitialWhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { openWhatIfAddStepForBranch } from "../dock/whatIfDock.ts";
 import { resetDockStoreForTest } from "../dock/dockStore.ts";
 import { WhatIfDockIsland } from "./WhatIfDockIsland.tsx";
 
@@ -17,6 +19,7 @@ const prevShowAll = wb.showAllWhatIfBranches;
 const prevPopoverState = wb.whatIfConfirmPopoverState;
 
 let calls: RecordedIpc[] = [];
+let hostError: string | null = null;
 
 function makeSnapshot(opts: {
   activeBranchId?: string;
@@ -26,6 +29,7 @@ function makeSnapshot(opts: {
   const activeBranchId = opts.activeBranchId ?? "main";
   return {
     active_project_id: "proj-wi",
+    active_project_root: "/vault",
     active_branch_id: activeBranchId,
     active_file_path: "cases/case-1.md",
     read_only_newer_format: Boolean(opts.readOnlyNewerFormat),
@@ -103,6 +107,7 @@ function applySnap(snap: RuntimeSnapshot): void {
 
 beforeEach(() => {
   calls = [];
+  hostError = null;
   wb.currentLang = "zh";
   hudStore.getState().setLang("zh");
   wb.showAllWhatIfBranches = false;
@@ -137,7 +142,7 @@ beforeEach(() => {
             command: String(args.command ?? ""),
             payload: (args.payload ?? {}) as Record<string, unknown>,
           });
-          return { snapshot_omitted: true, result: null, error: null };
+          return { snapshot_omitted: true, result: null, error: hostError };
         }
         return wb.SNAP;
       },
@@ -181,6 +186,9 @@ test("WhatIfDockIsland renders branch cards, opens confirm popover, and promotes
       calls.some((c) => c.command === "promote_what_if_branch" && c.payload.branch_id === "what-if/escrow"),
     ).toBe(true),
   );
+  expect(calls.find((c) => c.command === "promote_what_if_branch")?.payload._origin).toEqual({
+    project_id: "proj-wi", project_root: "/vault", branch_id: "main",
+  });
   expect(document.getElementById("whatif-confirm-popover")).toBeNull();
 });
 
@@ -314,4 +322,42 @@ test("WhatIfDockIsland renders compare-all metrics strip and clones branches cle
       ),
     ).toBe(true);
   });
+});
+
+test("dock confirmation targets the project where its popover opened", async () => {
+  applySnap(makeSnapshot());
+  render(<WhatIfDockIsland />);
+  fireEvent.click(document.querySelector('[data-whatif-promote="what-if/escrow"]')!);
+  act(() => applySnap({ ...makeSnapshot(), active_project_id: "another" }));
+  await act(async () => { fireEvent.click(document.getElementById("whatif-confirm-submit-btn")!); });
+  expect(calls).toEqual([]);
+});
+
+test("host rejection of a promotion leaves the comparison view unchanged", async () => {
+  applySnap(makeSnapshot());
+  wb.showAllWhatIfBranches = true;
+  render(<WhatIfDockIsland />);
+  fireEvent.click(document.querySelector('[data-whatif-promote="what-if/escrow"]')!);
+  hostError = "Project changed";
+  await act(async () => { fireEvent.click(document.getElementById("whatif-confirm-submit-btn")!); });
+  expect(calls.find((c) => c.command === "promote_what_if_branch")).toBeDefined();
+  expect(wb.showAllWhatIfBranches).toBe(true);
+});
+
+test.each(["/vault", "/other"])("add-step opens only after navigating within the same project root (%s)", async (root) => {
+  applySnap(makeSnapshot());
+  try {
+    const opening = openWhatIfAddStepForBranch("what-if/escrow");
+    applySnap({ ...makeSnapshot({ activeBranchId: "what-if/escrow" }), active_project_root: root });
+    await opening;
+    const step = dialogStore.getState().whatIfStep;
+    expect(step.open).toBe(root === "/vault");
+    if (step.open) {
+      expect(step.scope).toEqual({
+        project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/escrow",
+      });
+    }
+  } finally {
+    dialogStore.getState().closeWhatIfStep();
+  }
 });

@@ -695,6 +695,19 @@ fn active_project_root(state: &ShellState, project_id: &str) -> Result<PathBuf, 
     Ok(root)
 }
 
+// Sessions can finish on a background branch. Their branch is an explicit
+// storage key, while the project ID and canonical directory must remain current.
+fn project_storage_root(
+    state: &ShellState,
+    project_id: &str,
+    project_root: &str,
+) -> Result<PathBuf, String> {
+    state
+        .bridge
+        .with_controller(|wb| wb.require_project_root(project_id, project_root))
+        .map_err(|err| format!("{err:#}"))
+}
+
 /// Installed external open targets for the active project directory (strict non-IDE whitelist).
 #[tauri::command]
 async fn list_open_targets(
@@ -768,12 +781,13 @@ async fn agent_session_load(
 async fn agent_session_save(
     state: State<'_, ShellState>,
     project_id: String,
+    project_root: String,
     branch_id: String,
     conversation_id: Option<String>,
     title: Option<String>,
     messages: Vec<Value>,
 ) -> Result<(), String> {
-    let root = active_project_root(&state, &project_id)?;
+    let root = project_storage_root(&state, &project_id, &project_root)?;
     let conversation =
         conversation_id.unwrap_or_else(|| agent_sessions::DEFAULT_CONVERSATION.into());
     tauri::async_runtime::spawn_blocking(move || {
@@ -795,10 +809,11 @@ async fn agent_session_save(
 async fn agent_session_delete(
     state: State<'_, ShellState>,
     project_id: String,
+    project_root: String,
     branch_id: String,
     conversation_id: String,
 ) -> Result<(), String> {
-    let root = active_project_root(&state, &project_id)?;
+    let root = project_storage_root(&state, &project_id, &project_root)?;
     tauri::async_runtime::spawn_blocking(move || {
         agent_sessions::delete(&root, &branch_id, &conversation_id)
     })
@@ -845,6 +860,7 @@ async fn plugin_state_load(
         } else {
             plugin_storage::load_global(&home_dir)?
         };
+        let resolved_root = resolved_root.map(std::fs::canonicalize).transpose()?;
         let project = match resolved_root.as_deref() {
             Some(root) => plugin_storage::load_project(root).unwrap_or_else(|err| {
                 eprintln!(
@@ -859,6 +875,7 @@ async fn plugin_state_load(
             global,
             project,
             project_id: resolved_project_id,
+            project_root: resolved_root.map(|root| root.to_string_lossy().into_owned()),
         })
     })
     .await
@@ -872,6 +889,7 @@ async fn plugin_state_save(
     state: State<'_, ShellState>,
     scope: String,
     project_id: Option<String>,
+    project_root: Option<String>,
     data: Value,
 ) -> Result<(), String> {
     match scope.as_str() {
@@ -954,7 +972,13 @@ async fn plugin_state_save(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "project_id is required for project plugin state".to_string())?;
-            let root = active_project_root(&state, pid)?;
+            let root = project_storage_root(
+                &state,
+                pid,
+                project_root
+                    .as_deref()
+                    .ok_or("projectRoot is required for project plugin state")?,
+            )?;
             let parsed: plugin_storage::ProjectPluginStateFile = serde_json::from_value(data)
                 .map_err(|e| format!("invalid project plugin state: {e}"))?;
             tauri::async_runtime::spawn_blocking(move || {
@@ -1472,6 +1496,11 @@ mod tests {
     }
 
     fn scoped(snapshot: &Value, mut payload: Value) -> Value {
+        payload["_origin"] = json!({
+            "project_id": snapshot["active_project_id"],
+            "project_root": snapshot["active_project_root"],
+            "branch_id": snapshot["active_branch_id"]
+        });
         payload["project_id"] = snapshot["active_project_id"].clone();
         payload["project_root"] = snapshot["active_project_root"].clone();
         payload["branch_id"] = snapshot["active_branch_id"].clone();
@@ -1627,7 +1656,7 @@ mod tests {
         assert!(unrelated.is_string());
         let failed = call(
             "submit_cmd_k_dump",
-            json!({"case_id":"invalid/case","raw_text":"oops"}),
+            scoped(&prior, json!({"case_id":"invalid/case","raw_text":"oops"})),
         );
         assert!(failed["error"].is_string());
         assert_eq!(
@@ -1638,7 +1667,7 @@ mod tests {
 
         let capture = call(
             "submit_cmd_k_dump",
-            json!({"case_id":"report","raw_text":"A new fact"}),
+            scoped(&prior, json!({"case_id":"report","raw_text":"A new fact"})),
         );
         let receipt = &capture["result"];
         assert_eq!(receipt["file_path"], "cases/report.md");
@@ -1650,7 +1679,10 @@ mod tests {
             receipt["mutation_id"],
             capture["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"]
         );
-        let principle = call("distill_principle", json!({"content":"A principle"}));
+        let principle = call(
+            "distill_principle",
+            scoped(&prior, json!({"content":"A principle"})),
+        );
         assert!(principle["result"]["principle_id"].is_string());
         assert_eq!(
             principle["result"]["mutation_id"],
@@ -1658,7 +1690,7 @@ mod tests {
         );
         let branch = call(
             "create_what_if_branch",
-            json!({"case_id":"report","title":"alternate"}),
+            scoped(&prior, json!({"case_id":"report","title":"alternate"})),
         );
         assert_eq!(
             branch["result"]["branch_id"],
@@ -1736,10 +1768,27 @@ mod tests {
             &main,
             invoke(
                 "agent_session_save",
-                json!({ "projectId": active, "branchId": "main", "messages": [message] }),
+                json!({ "projectId": active, "projectRoot": snapshot["active_project_root"], "branchId": "main", "messages": [message] }),
             ),
         )
         .expect("agent_session_save allowed for the main window");
+        // Neither a queued save nor a delete may follow the same ID to a new root.
+        for command in ["agent_session_save", "agent_session_delete"] {
+            for root in [Value::Null, json!("/stale-project")] {
+                let result = get_ipc_response(
+                    &main,
+                    invoke(
+                        command,
+                        json!({
+                            "projectId": active, "projectRoot": root, "branchId": "main",
+                            "conversationId": agent_sessions::DEFAULT_CONVERSATION,
+                            "messages": []
+                        }),
+                    ),
+                );
+                assert!(result.is_err(), "{command} accepted a stale root");
+            }
+        }
         let loaded = get_ipc_response(
             &main,
             invoke(
@@ -1767,7 +1816,7 @@ mod tests {
             invoke(
                 "agent_session_save",
                 json!({
-                    "projectId": active, "branchId": "main", "conversationId": "c-extract",
+                    "projectId": active, "projectRoot": snapshot["active_project_root"], "branchId": "main", "conversationId": "c-extract",
                     "title": "提炼 · notes.md", "messages": [message],
                 }),
             ),
@@ -1796,7 +1845,7 @@ mod tests {
             &main,
             invoke(
                 "agent_session_delete",
-                json!({ "projectId": active, "branchId": "main", "conversationId": "c-extract" }),
+                json!({ "projectId": active, "projectRoot": snapshot["active_project_root"], "branchId": "main", "conversationId": "c-extract" }),
             ),
         )
         .expect("agent_session_delete allowed");
@@ -1804,7 +1853,7 @@ mod tests {
             &main,
             invoke(
                 "agent_session_delete",
-                json!({ "projectId": active, "branchId": "main", "conversationId": "../x" }),
+                json!({ "projectId": active, "projectRoot": snapshot["active_project_root"], "branchId": "main", "conversationId": "../x" }),
             ),
         )
         .expect_err("a path is not a conversation id");
@@ -2041,6 +2090,7 @@ mod tests {
         );
         assert!(save_global.is_ok(), "{save_global:?}");
 
+        let project_root = proj.canonicalize().unwrap();
         let save_proj = get_ipc_response(
             &main,
             invoke(
@@ -2048,6 +2098,7 @@ mod tests {
                 json!({
                     "scope": "project",
                     "projectId": active_pid,
+                    "projectRoot": project_root,
                     "data": {
                         "version": 1,
                         "settings": { "ext.risk-radar": { "criticalThreshold": 50 } },
@@ -2057,6 +2108,19 @@ mod tests {
             ),
         );
         assert!(save_proj.is_ok(), "{save_proj:?}");
+        for root in [Value::Null, json!("/stale-project")] {
+            let stale = get_ipc_response(
+                &main,
+                invoke(
+                    "plugin_state_save",
+                    json!({
+                        "scope":"project", "projectId":active_pid, "projectRoot":root,
+                        "data": { "version":1, "settings":{}, "kv":{} }
+                    }),
+                ),
+            );
+            assert!(stale.is_err(), "project plugin state accepted a stale root");
+        }
 
         let loaded = get_ipc_response(
             &main,
@@ -2065,6 +2129,7 @@ mod tests {
         .expect("plugin_state_load")
         .deserialize::<plugin_storage::PluginStateBundle>()
         .expect("bundle");
+        assert_eq!(loaded.project_root.as_deref(), project_root.to_str());
         assert_eq!(
             loaded.global.enabled_map.get("ext.risk-radar"),
             Some(&false)
@@ -2081,6 +2146,7 @@ mod tests {
                 json!({
                     "scope": "project",
                     "projectId": "other-project",
+                    "projectRoot": project_root,
                     "data": { "version": 1, "settings": {}, "kv": {} }
                 }),
             ),
@@ -2216,10 +2282,13 @@ mod tests {
             let url = format!("http://{}/v1", listener.local_addr().unwrap());
             let snapshot = dispatch(
                 "configure_byok_provider",
-                json!({
-                    "scope":"project", "override_global":true, "enabled":true, "provider":"openai-compatible",
-                    "model":"gpt-test", "base_url":url, "api_key":"sk-test"
-                }),
+                scoped(
+                    &dispatch("snapshot_state", json!({})),
+                    json!({
+                        "scope":"project", "override_global":true, "enabled":true, "provider":"openai-compatible",
+                        "model":"gpt-test", "base_url":url, "api_key":"sk-test"
+                    }),
+                ),
             );
             let scope = relay_scope(&snapshot);
             assert_eq!(scope["base_url"], url);

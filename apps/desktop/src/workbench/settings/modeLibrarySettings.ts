@@ -5,6 +5,7 @@ import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
+import { projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type {
   ModeChangePreview,
@@ -211,6 +212,7 @@ export async function saveModeYamlToLibrary(): Promise<void> {
 
 export async function applyModeDraftToProject(): Promise<void> {
   if (!wb.SNAP || wb.SNAP.has_active_project === false) return;
+  const origin = projectScope(wb.SNAP);
   const s = modeLibraryStore.getState();
   const rawYaml = s.yamlDraft;
   const editorActive = Boolean(s.editorOpen && rawYaml.trim());
@@ -230,7 +232,7 @@ export async function applyModeDraftToProject(): Promise<void> {
   const { error } = await callIpcResult("apply_mode_to_project", {
     mode_id: modeId,
     ...(customYaml ? { yaml: customYaml } : {}),
-  });
+  }, origin);
   if (error) {
     showToast(error, "MODE");
     return;

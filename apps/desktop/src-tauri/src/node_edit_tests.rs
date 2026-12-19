@@ -58,7 +58,7 @@ fn text_edits_preserve_lifecycle_and_metadata_through_rebuild_and_undo() {
         let file = tmp.path().join(if sandbox { DELTA } else { MAIN });
         let before = fs::read_to_string(&file).unwrap();
         let main = fs::read(tmp.path().join(MAIN)).unwrap();
-        let send = |command, args| bridge.dispatch_ipc_command(command, args).unwrap();
+        let send = |command, args| bridge.dispatch_current(command, args).unwrap();
         send(
             "invalidate_node",
             json!({
@@ -154,7 +154,7 @@ fn editing_one_step_edge_twice_keeps_the_other_edges_and_allows_explicit_clears(
     let (tmp, bridge) = project(true);
     let file = tmp.path().join(DELTA);
     let change = |from, to| {
-        bridge.dispatch_ipc_command(
+        bridge.dispatch_current(
             "upsert_what_if_node",
             json!({
                 "branch_id": BRANCH, "node_id": "root", "require_existing": true,
@@ -196,7 +196,7 @@ fn inspector_clears_only_selected_fields_and_keeps_edges_to_hidden_nodes() {
         let branch = if sandbox { BRANCH } else { "main" };
         let before = fs::read(&file).unwrap();
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "edit", "branch_id": branch, "create_only": false,
@@ -234,7 +234,7 @@ fn default_empty_relation_arrays_never_authorize_removing_existing_edges() {
         let branch = if sandbox { BRANCH } else { "main" };
         let previous = read_nodes(&fs::read_to_string(&file).unwrap(), sandbox);
         bridge
-            .dispatch_ipc_command(
+            .dispatch_current(
                 "upsert_structured_node",
                 json!({
                     "case_id": "edit", "branch_id": branch,

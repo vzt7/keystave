@@ -7,10 +7,20 @@ import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { wireToolbarControls } from "../toolbar/toolbarControls.ts";
+import { callWriteWithReceipt } from "../core/writeReceipts.ts";
+import { triggerAgentConversationDelete } from "./agentConversations.ts";
+import { onAgentFeedClick } from "./agentFeedActions.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { executeDistillPrincipleWrite } from "./agentSkills.ts";
+import {
+  confirmAgentQuickConfirmPopover, executeDistillPrincipleWrite, requestAgentTurnWithPopover,
+} from "./agentSkills.ts";
 
-const invoke = vi.fn<(name: string, args: Record<string, unknown>) => Promise<unknown>>();
+// The runtime selects the native conversation store at module initialization.
+const invoke = vi.hoisted(() => {
+  const invoke = vi.fn<(name: string, args: Record<string, unknown>) => Promise<unknown>>();
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  return invoke;
+});
 const receipt = {
   project_id: "A", branch_id: "main", case_id: "written", file_path: "cases/written.md",
   mutation_id: "mut-here", upserted_node_ids: ["n-1", "n-2"],
@@ -50,6 +60,22 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+test("native transcript saves and deletes include the root and a two-click delete cannot cross roots", async () => {
+  const project = { projectId: "A", projectRoot: "/A", branchId: "main" };
+  const conversationId = piAgentRuntime.getActiveConversationId("A", "main");
+  piAgentRuntime.resetCurrentBranchSession();
+  expect(invoke).toHaveBeenCalledWith("agent_session_save", expect.objectContaining({
+    ...project, conversationId, messages: [],
+  }));
+  triggerAgentConversationDelete("other");
+  installHeadlessSnapshot({ ...snapshot(2), active_project_root: "/moved" });
+  triggerAgentConversationDelete("other");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  installHeadlessSnapshot(snapshot(3));
+  await piAgentRuntime.deleteConversation("A", "main", "other");
+  expect(invoke).toHaveBeenCalledWith("agent_session_delete", { ...project, conversationId: "other" });
+});
+
 test("a rejected capture cannot claim the last successful mutation or offer to undo it", async () => {
   invoke.mockResolvedValueOnce({ snapshot: snapshot(2), error: "invalid case path" });
   await expect(capture()).rejects.toThrow("invalid case path");
@@ -58,8 +84,59 @@ test("a rejected capture cannot claim the last successful mutation or offer to u
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(invoke.mock.calls[0]?.[1]).toMatchObject({
     command: "submit_cmd_k_dump",
-    payload: { expected_project_id: "A", expected_branch_id: "main", raw_text: "note" },
+    payload: {
+      expected_project_id: "A", expected_branch_id: "main", raw_text: "note",
+      _origin: { project_id: "A", project_root: "/A", branch_id: "main" },
+    },
   });
+});
+
+test("a tool invocation captures the project root before yielding to its permission gate", async () => {
+  const pending = capture();
+  installHeadlessSnapshot({ ...snapshot(2), active_project_root: "/other" });
+  await expect(pending).rejects.toThrow(/project or branch changed/);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("a deferred receipt write cannot be rebound to a moved root or switched branch", async () => {
+  const origin = { project_id: "A", project_root: "/A", branch_id: "main" };
+  for (const changed of [{ active_project_root: "/moved" }, { active_branch_id: "what-if/other" }]) {
+    installHeadlessSnapshot({ ...snapshot(2), ...changed });
+    await expect(callWriteWithReceipt("submit_cmd_k_dump", { raw_text: "old" }, origin)).rejects.toThrow();
+  }
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("a mode draft validated after a project switch is never applied to the new project", async () => {
+  document.body.innerHTML = `<div data-mode-draft-card="true">
+    <code data-mode-yaml>id: custom</code><button data-mode-draft-action="apply-project"></button>
+  </div>`;
+  invoke.mockResolvedValueOnce({ snapshot: snapshot(2, "B"), result: { valid: true, id: "custom" } });
+  await onAgentFeedClick({ target: document.querySelector("button") } as unknown as MouseEvent);
+  expect(wb.SNAP?.active_project_id).toBe("B");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke.mock.calls[0]?.[1]).toMatchObject({ command: "validate_mode_draft" });
+});
+
+test("a pending onboarding confirmation cannot start a turn for another root, branch or conversation", () => {
+  const start = vi.fn();
+  const ask = () => requestAgentTurnWithPopover(document.createElement("button"), "extract", {
+    kind: "confirm_agent_turn", title: "Extract", badge: "Write", targetCode: "Alpha",
+    description: "Extract sources", submitLabel: "Confirm", tone: "write",
+  }, start);
+  for (const changed of [{ active_project_root: "/moved" }, { active_branch_id: "what-if/other" }]) {
+    ask();
+    installHeadlessSnapshot({ ...snapshot(2), ...changed });
+    confirmAgentQuickConfirmPopover();
+    installHeadlessSnapshot(snapshot(3));
+  }
+  ask();
+  piAgentRuntime.startConversation("A", "main", "other");
+  confirmAgentQuickConfirmPopover();
+  expect(start).not.toHaveBeenCalled();
+  ask();
+  confirmAgentQuickConfirmPopover();
+  expect(start).toHaveBeenCalledTimes(1);
 });
 
 test("two captures keep their own receipt when a newer snapshot is installed first", async () => {

@@ -13,7 +13,7 @@ const lines = [
   "// Generated from ipcContracts.ts by pnpm --filter @keystave/desktop sync:ipc.",
   "ipc_contract! {",
 ];
-for (const [command, { params, result, changes }] of Object.entries(IPC_CONTRACT)) {
+for (const [command, { access, params, result, changes }] of Object.entries(IPC_CONTRACT)) {
   const name = command.split("_").map(s => s[0].toUpperCase() + s.slice(1)).join("") + "Payload";
   const fields = Object.entries(params).map(([field, kind]) => {
     const [key, alias] = field.split("|");
@@ -23,7 +23,7 @@ for (const [command, { params, result, changes }] of Object.entries(IPC_CONTRACT
     return `${attr}${key}: ${kind.startsWith("?") ? `Option<${ty}>` : ty}`;
   });
   const payload = fields.length ? ` ${name} {\n        ${fields.join(",\n        ")},\n    }` : "";
-  lines.push(`    ${command}${payload} => ${result} [${changes.join(", ")}];`);
+  lines.push(`    ${access} ${command}${payload} => ${result} [${changes.join(", ")}];`);
 }
 lines.push("}", "");
 const output = new URL("../src-tauri/src/ipc_contract.generated.rs", import.meta.url);

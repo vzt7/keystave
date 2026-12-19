@@ -43,7 +43,7 @@ Panel boundaries (rendered via `sidebarStore.ts` into `[data-react-island]` host
 
 ---
 
-An action confirmation expires on a project, canonical root or branch switch. The explorer binds the path when asking to trash an entry. History clears unread state only after the host accepts the command. The new-note form binds the project when opened and keeps the draft on a collision. See the [required IPC fields](../standards/ipc-and-mcp-contracts.md) and [confirmation tests](../../apps/desktop/src/workbench/core/ipc.test.tsx).
+An action confirmation expires on a project, canonical root or branch switch. The explorer binds inline edits, drops and extraction requests to their original selection. The node inspector and history diff retain the [write origin](../standards/ipc-and-mcp-contracts.md#project-write-isolation) from when they opened. Mode application retains it across YAML validation and preview. History clears unread state only after the host accepts the command. The new-note form binds the project when opened and keeps the draft on a collision. See the [required IPC fields](../standards/ipc-and-mcp-contracts.md) and [confirmation tests](../../apps/desktop/src/workbench/core/ipc.test.tsx).
 
 ## 3. Onboarding, Settings & Global Input
 

@@ -55,6 +55,7 @@ import {
 } from "./piAgentPermissions.ts";
 import { buildUserActionTools, type NavigateAction } from "./piUserActions.ts";
 import type { ModeSchemaManifest } from "./types.ts";
+import type { ProjectScope } from "./workbench/core/projectScope.ts";
 
 // ── Keystave Domain Types for Pi Agent Runtime ──
 
@@ -106,6 +107,14 @@ export interface PiRuntimeVaultContext {
   edges: PiRuntimeEdgeSummary[];
 }
 
+function vaultScope(view: PiRuntimeVaultContext): ProjectScope {
+  return {
+    project_id: view.project_id,
+    project_root: view.project_root ?? "",
+    branch_id: view.active_branch_id || "main",
+  };
+}
+
 export interface PiUpsertExecutionResult {
   /** The host's primary node and, for a multi-node capture, the whole ordered write set. */
   node_id: string | null;
@@ -144,7 +153,7 @@ export interface PiRelayScope {
 
 export interface KeystavePiHostAdapter {
   getVaultContext: () => PiRuntimeVaultContext;
-  executeUpsert: (rawText: string, caseId?: string) => Promise<PiUpsertExecutionResult>;
+  executeUpsert: (rawText: string, caseId: string | undefined, origin: ProjectScope) => Promise<PiUpsertExecutionResult>;
   executeWhatIfBranch?: (params: {
     branch_slug: string;
     pivot_node_id: string;
@@ -152,12 +161,12 @@ export interface KeystavePiHostAdapter {
     hypothesis: string;
     decision_content: string;
     initial_relation?: "causes" | "falsifies" | "supersedes";
-  }) => Promise<PiWhatIfExecutionResult>;
+  }, origin: ProjectScope) => Promise<PiWhatIfExecutionResult>;
   executeDistillPrinciple?: (params: {
     title: string;
     content: string;
     derived_from: string[];
-  }) => Promise<PiDistillExecutionResult>;
+  }, origin: ProjectScope) => Promise<PiDistillExecutionResult>;
   /**
    * Host-side BYOK relay (`byok_proxy_stream`): the host attaches the stored API key, posts to the
    * configured endpoint and hands back each SSE `data:` payload through `onData`. It resolves with
@@ -180,16 +189,16 @@ export interface KeystavePiHostAdapter {
   callTool?: (
     tool: string,
     args: Record<string, unknown>,
-    scope: Pick<PiRelayScope, "project_id" | "project_root">,
+    origin: ProjectScope,
   ) => Promise<unknown>;
   /** A What-If step inside the active what-if branch (`upsert_what_if_node`, persisted in `.keystave/what-if/<slug>.md`). */
-  upsertWhatIfNode?: (step: WhatIfStep) => Promise<string>;
+  upsertWhatIfNode?: (step: WhatIfStep, origin: ProjectScope) => Promise<string>;
   /** Optional Route-3 plugin seed provider bridge (`KeystavePluginHost.collectRecallSeeds`). */
   collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   /** The HUD's own navigation (open a document, focus a node, time slice, entity, branch, view). */
   navigate?: (action: NavigateAction, value: string) => Promise<void>;
   /** A workbench IPC command, as the HUD sends it; rejects with the host's error. */
-  runCommand?: (command: string, payload: Record<string, unknown>) => Promise<void>;
+  runCommand?: (command: string, payload: Record<string, unknown>, origin: ProjectScope) => Promise<void>;
 }
 
 /** A tool call waiting for the user's approval (see `piAgentPermissions.ts`). */
@@ -225,10 +234,11 @@ export interface PiSessionStore {
     branchId: string,
     conversationId: string,
     messages: AgentMessage[],
-    title?: string,
+    title: string | undefined,
+    projectRoot: string,
   ) => Promise<void>;
   list?: (projectId: string, branchId: string) => Promise<PiConversationSummary[]>;
-  remove?: (projectId: string, branchId: string, conversationId: string) => Promise<void>;
+  remove?: (projectId: string, branchId: string, conversationId: string, projectRoot: string) => Promise<void>;
 }
 
 /** The conversation a branch starts with; a transcript saved before conversations existed is this one. */
@@ -250,6 +260,7 @@ interface RunningTurnState {
   modelId: string;
   api: PiLlmApi | null;
   relayScope: PiRelayScope;
+  readonly origin: ProjectScope;
   streamingStarted: boolean;
   aborted?: boolean;
 }
@@ -631,28 +642,35 @@ export class KeystavePiAgentRuntime {
     };
   }
 
-  private assertHostProjectMatch(sessionKey: string, operation: string) {
-    const ref = this.sessionRefs.get(sessionKey);
-    const scope = this.runningTurns.get(sessionKey)?.relayScope;
-    const { project_id, project_root = "" } = this.adapter.getVaultContext();
-    const expected = scope?.project_id ?? (ref?.projectId === "default" ? project_id : ref?.projectId);
-    if (project_id !== expected || (scope && scope.project_root !== project_root)) {
+  /** A background turn keeps its own project and session branch through approvals and IPC. */
+  private hostScope(sessionKey: string, operation: string, requireActiveBranch = true): ProjectScope {
+    const turn = this.runningTurns.get(sessionKey);
+    const ref = turn?.ref ?? this.sessionRefs.get(sessionKey);
+    const live = vaultScope(this.adapter.getVaultContext());
+    // Only the unbound evaluation adapter has no real session yet.
+    if (!turn && ref?.projectId === "default" && live.project_id !== "default") return live;
+    if (!ref) throw new Error(`The conversation for ${operation} is no longer available.`);
+    const origin = turn?.origin ?? { ...live, project_id: ref.projectId, branch_id: ref.branchId };
+    if (live.project_id !== origin.project_id || live.project_root !== origin.project_root) {
       throw new Error(
-        `Active project switched or moved; cannot run ${operation} for project '${expected}'.`,
+        `Active project switched or moved; cannot run ${operation} for project '${origin.project_id}'.`,
       );
     }
-    return { project_id, project_root };
+    if (requireActiveBranch && ref.branchId !== origin.branch_id) {
+      throw new Error(`Conversation branch '${ref.branchId}' was inactive when this turn began.`);
+    }
+    if (requireActiveBranch && live.branch_id !== origin.branch_id) {
+      throw new Error(
+        `Active branch switched from '${origin.branch_id}' to '${live.branch_id}'; switch back to '${origin.branch_id}' to run ${operation}.`,
+      );
+    }
+    return { ...origin };
   }
 
-  private assertHostBranchMatch(sessionKey: string, operation: string) {
-    const ref = this.sessionRefs.get(sessionKey);
-    if (!ref || ref.projectId === "default") return;
-    const liveBranch = this.adapter.getVaultContext().active_branch_id || "main";
-    if (liveBranch !== ref.branchId) {
-      throw new Error(
-        `Active branch switched from '${ref.branchId}' to '${liveBranch}'; switch back to '${ref.branchId}' to run ${operation}.`,
-      );
-    }
+  private stillInScope(origin: ProjectScope): boolean {
+    const live = vaultScope(this.adapter.getVaultContext());
+    return live.project_id === origin.project_id && live.project_root === origin.project_root &&
+      live.branch_id === origin.branch_id;
   }
 
   public setLanguage(lang: "zh" | "en") {
@@ -709,6 +727,12 @@ export class KeystavePiAgentRuntime {
     if (!confirm) {
       return { block: true, reason: "Refused: this operation needs the user's confirmation, and nobody can be asked here." };
     }
+    let origin: ProjectScope;
+    try {
+      origin = this.hostScope(sessionKey, ctx.toolCall.name);
+    } catch (error) {
+      return { block: true, reason: String(error) };
+    }
     const aborted = new Promise<boolean>((resolve) => {
       if (signal?.aborted) resolve(false);
       signal?.addEventListener("abort", () => resolve(false), { once: true });
@@ -717,9 +741,13 @@ export class KeystavePiAgentRuntime {
       confirm({ toolCallId: ctx.toolCall.id, tool: ctx.toolCall.name, args, risk }),
       aborted,
     ]);
-    return approved
-      ? undefined
-      : { block: true, reason: "The user declined this operation. Do not retry it; ask what they would like instead." };
+    if (!approved) {
+      return { block: true, reason: "The user declined this operation. Do not retry it; ask what they would like instead." };
+    }
+    if (!this.stillInScope(origin)) {
+      return { block: true, reason: "Active project, root or branch changed while awaiting approval. Do not retry." };
+    }
+    return undefined;
   }
 
   /** How long to wait before each retry of a transient provider failure; `[]` turns retries off. */
@@ -762,18 +790,22 @@ export class KeystavePiAgentRuntime {
     args: Record<string, unknown>,
     opts?: { autoConfirm?: boolean },
   ): Promise<{ ok: boolean; blocked?: string; text: string; details?: unknown }> {
+    const sessionKey = this.activeSessionKey;
+    const origin = vaultScope(this.adapter.getVaultContext());
+    const tool = (this.agent.state.tools ?? []).find((t) => t.name === toolName);
     const gate = await this.gateToolCall(
       { toolCall: { id: `eval-${Date.now()}`, name: toolName }, args },
       undefined,
       opts?.autoConfirm ? async () => true : undefined,
+      sessionKey,
     );
     if (gate?.block) {
       return { ok: false, blocked: gate.reason, text: gate.reason };
     }
-    const tool = (this.agent.state.tools ?? []).find((t) => t.name === toolName);
     if (!tool) {
       return { ok: false, text: `Unknown Keystave tool: ${toolName}` };
     }
+    if (!this.stillInScope(origin)) throw new Error("The project or branch changed before tool execution.");
     const res = await tool.execute(`eval-${Date.now()}`, args);
     const text = (res.content ?? [])
       .filter((c: any) => c && c.type === "text" && typeof c.text === "string")
@@ -782,7 +814,7 @@ export class KeystavePiAgentRuntime {
     return { ok: true, text, details: res.details };
   }
 
-  private buildMappedPluginTools(): AgentTool<any, any>[] {
+  private buildMappedPluginTools(sessionKey: string): AgentTool<any, any>[] {
     return this.dynamicPluginTools.map((spec) => ({
       name: spec.name,
       label: `Plugin Tool: ${spec.name}`,
@@ -798,6 +830,8 @@ export class KeystavePiAgentRuntime {
             : {};
         const nodeId = typeof safeParams.node_id === "string" ? safeParams.node_id : "";
         const query = typeof safeParams.query === "string" ? safeParams.query : "";
+        const risk = classifyToolCall(spec.name, safeParams, spec.risk);
+        this.hostScope(sessionKey, spec.name, risk === "write" || risk === "danger");
         const out = await spec.execute(safeParams);
         const outText = String(out ?? "");
         const details = {
@@ -820,7 +854,7 @@ export class KeystavePiAgentRuntime {
   }
 
   private buildSessionTools(sessionKey: string): AgentTool<any, any>[] {
-    return [...this.buildKeystaveTools(sessionKey), ...this.buildMappedPluginTools()];
+    return [...this.buildKeystaveTools(sessionKey), ...this.buildMappedPluginTools(sessionKey)];
   }
 
   /**
@@ -842,9 +876,8 @@ export class KeystavePiAgentRuntime {
         this.pluginToolRisks.set(spec.name, spec.risk);
       }
     }
-    const mappedPluginTools = this.buildMappedPluginTools();
     for (const [key, sessionAgent] of this.sessionAgents) {
-      sessionAgent.state.tools = [...this.buildKeystaveTools(key), ...mappedPluginTools];
+      sessionAgent.state.tools = this.buildSessionTools(key);
     }
   }
 
@@ -1048,10 +1081,16 @@ export class KeystavePiAgentRuntime {
    * Deletes a conversation of `(projectId, branchId)`. Deleting the open one leaves a new, empty
    * conversation open. Refused only while that specific conversation is actively replying.
    */
-  public async deleteConversation(projectId: string, branchId: string, conversationId: string): Promise<void> {
+  public async deleteConversation(
+    projectId: string, branchId: string, conversationId: string, projectRoot?: string,
+  ): Promise<void> {
     const { key } = this.sessionFor(projectId, branchId, conversationId);
     if (this.isSessionBusyKey(key)) throw new Error("the assistant is still replying");
-    await this.adapter.sessionStore?.remove?.(projectId, branchId || "main", conversationId);
+    const origin = this.hostScope(key, "agent_session_delete", false);
+    if (projectRoot !== undefined && projectRoot !== origin.project_root) {
+      throw new Error("Active project moved before conversation deletion.");
+    }
+    await this.adapter.sessionStore?.remove?.(projectId, branchId || "main", conversationId, origin.project_root);
     const wasActive = key === this.activeSessionKey;
     this.sessionAgents.delete(key);
     this.branchSessionTree.delete(key);
@@ -1098,12 +1137,13 @@ export class KeystavePiAgentRuntime {
   public resetCurrentBranchSession() {
     const key = this.activeSessionKey;
     if (this.isSessionBusyKey(key)) throw new Error("the assistant is still replying");
+    const origin = this.hostScope(key, "agent_session_save", false);
     const sessionAgent = this.getOrCreateSessionAgent(key);
     sessionAgent.reset();
     this.branchSessionTree.set(key, sessionAgent.state.messages.slice());
     this.compactions.delete(key);
     this.promptedSessionKeys.add(key);
-    this.persistSession(key);
+    this.persistSession(key, origin.project_root);
   }
 
   /**
@@ -1145,14 +1185,14 @@ export class KeystavePiAgentRuntime {
     }
   }
 
-  private persistSession(key: string) {
+  private persistSession(key: string, projectRoot: string) {
     const store = this.adapter.sessionStore;
     const ref = this.sessionRefs.get(key);
     if (!store || !ref) return;
     const messages = prepareTranscriptForSave((this.branchSessionTree.get(key) ?? []) as any[], MAX_SAVED_MESSAGES);
     // The adapter reports failures; an unsaved turn stays in memory for this run.
     void store
-      .save(ref.projectId, ref.branchId, ref.conversationId, messages as AgentMessage[], this.conversationTitles.get(key))
+      .save(ref.projectId, ref.branchId, ref.conversationId, messages as AgentMessage[], this.conversationTitles.get(key), projectRoot)
       .catch(() => undefined);
   }
 
@@ -1380,6 +1420,7 @@ export class KeystavePiAgentRuntime {
       initialUserText: userText.replace(/\s+/g, " ").trim(),
       modelId: turnModelId,
       api: this.resolveProviderApi(),
+      origin: vaultScope(ctx),
       relayScope: {
         project_id: turnRef.projectId,
         project_root: ctx.project_root ?? "",
@@ -1490,7 +1531,8 @@ export class KeystavePiAgentRuntime {
       unsubscribe();
       this.runningTurns.delete(turnKey);
       this.branchSessionTree.set(turnKey, sessionAgent.state.messages.slice());
-      this.persistSession(turnKey);
+      // The turn can complete in a background branch, or after the project was moved.
+      this.persistSession(turnKey, turnState.origin.project_root);
       this.notifyBusyChange();
     }
 
@@ -1595,9 +1637,8 @@ export class KeystavePiAgentRuntime {
           return hostUpsert(this.hostDeps(sessionKey), { ...params, nodes });
         }
         if (!params.raw_text) throw new Error("Pass nodes, or raw_text for a plain-language note.");
-        this.assertHostProjectMatch(sessionKey, "keystave_upsert");
-        this.assertHostBranchMatch(sessionKey, "keystave_upsert");
-        const res = await this.adapter.executeUpsert(params.raw_text, params.case_id);
+        const origin = this.hostScope(sessionKey, "keystave_upsert");
+        const res = await this.adapter.executeUpsert(params.raw_text, params.case_id, origin);
         const nodeId = res.node_id ? cleanId(res.node_id) : undefined;
         const nodeIds = res.node_ids?.map(cleanId) ?? (nodeId ? [nodeId] : []);
         const ids = nodeIds.map((id) => `#${id}`).join(", ");
@@ -1637,8 +1678,6 @@ export class KeystavePiAgentRuntime {
       ): Promise<AgentToolResult<any>> => {
         if (params.apply) {
           if (!this.adapter.callTool) throw new Error("Falsifying needs the desktop host.");
-          this.assertHostProjectMatch(sessionKey, "keystave_invalidate");
-          this.assertHostBranchMatch(sessionKey, "keystave_invalidate");
           return hostInvalidate(this.hostDeps(sessionKey), params);
         }
         const vctx = this.sessionVaultContext(sessionKey);
@@ -1688,8 +1727,7 @@ export class KeystavePiAgentRuntime {
         let cleanSlug = params.branch_slug.replace(/^what-if\//, "");
         let created: PiWhatIfExecutionResult | undefined;
         if (params.auto_execute && this.adapter.executeWhatIfBranch) {
-          this.assertHostProjectMatch(sessionKey, "keystave_branch_what_if");
-          this.assertHostBranchMatch(sessionKey, "keystave_branch_what_if");
+          const origin = this.hostScope(sessionKey, "keystave_branch_what_if");
           created = await this.adapter.executeWhatIfBranch({
             branch_slug: cleanSlug,
             pivot_node_id: params.pivot_node_id,
@@ -1697,7 +1735,7 @@ export class KeystavePiAgentRuntime {
             hypothesis: params.hypothesis,
             decision_content: params.decision_content,
             ...(params.initial_relation ? { initial_relation: params.initial_relation } : {}),
-          });
+          }, origin);
           cleanSlug = created.branch_id.replace(/^what-if\//, "");
         }
         const pivot = cleanId(created?.pivot_node_id ?? params.pivot_node_id);
@@ -1738,13 +1776,12 @@ export class KeystavePiAgentRuntime {
       ): Promise<AgentToolResult<any>> => {
         const cleanSources = params.derived_from.map((id) => cleanId(id));
         if (params.commit_immediately && this.adapter.executeDistillPrinciple) {
-          this.assertHostProjectMatch(sessionKey, "keystave_distill_principle");
-          this.assertHostBranchMatch(sessionKey, "keystave_distill_principle");
+          const origin = this.hostScope(sessionKey, "keystave_distill_principle");
           const res = await this.adapter.executeDistillPrinciple({
             title: params.title,
             content: params.content,
             derived_from: cleanSources.map((id) => `#${id}`),
-          });
+          }, origin);
           const id = cleanId(res.principle_id);
           return {
             content: [{ type: "text", text: `Committed #${id} to ${res.file_path}.` }],
@@ -1787,7 +1824,7 @@ export class KeystavePiAgentRuntime {
       navigate && runCommand
         ? buildUserActionTools({
             navigate: async (action, value) => {
-              this.assertHostProjectMatch(sessionKey, `navigate:${action}`);
+              this.hostScope(sessionKey, `navigate:${action}`, action === "switch_branch");
               if (action === "switch_branch" && sessionKey !== this.activeSessionKey) {
                 throw new Error(
                   "Background conversation cannot switch the active branch while another conversation is open.",
@@ -1796,18 +1833,16 @@ export class KeystavePiAgentRuntime {
               await navigate(action, value);
             },
             runCommand: async (command, payload) => {
-              this.assertHostProjectMatch(sessionKey, command);
+              const origin = this.hostScope(sessionKey, command);
               if (command === "create_source_file" || command === "create_markdown_file") {
-                this.assertHostBranchMatch(sessionKey, command);
-                const { project_id, project_root, active_branch_id } = this.sessionVaultContext(sessionKey);
-                return runCommand(command, { ...payload, project_id, project_root, branch_id: active_branch_id });
+                return runCommand(command, { ...payload, ...origin }, origin);
               }
               if (command === "extract_from_source_to_case") {
-                this.assertHostBranchMatch(sessionKey, command);
-                const { project_id, active_branch_id } = this.sessionVaultContext(sessionKey);
-                return runCommand(command, { ...payload, project_id, branch_id: active_branch_id });
+                const { project_id, branch_id } = origin;
+                return runCommand(command, { ...payload, project_id, branch_id }, origin);
               }
-              await runCommand(command, payload);
+              // Management commands can target a different branch from the initiating session.
+              await runCommand(command, payload, origin);
             },
             activeBranch: () => this.sessionVaultContext(sessionKey).active_branch_id || "main",
           })
@@ -1818,21 +1853,19 @@ export class KeystavePiAgentRuntime {
   private hostDeps(sessionKey: string): HostToolDeps {
     return {
       callTool: async (tool, args) => {
-        const scope = this.assertHostProjectMatch(sessionKey, tool);
-        if (tool === "keystave_edit_document") {
-          this.assertHostBranchMatch(sessionKey, tool);
-        }
-        return this.adapter.callTool!(tool, args, scope);
+        // hostInvalidate reaches the host only for apply=true, without the model's apply flag.
+        const write = tool === "keystave_invalidate" || classifyToolCall(tool, args) !== "read";
+        return this.adapter.callTool!(tool, args, this.hostScope(sessionKey, tool, write));
       },
       upsertWhatIfNode: this.adapter.upsertWhatIfNode
         ? async (step) => {
-            this.assertHostProjectMatch(sessionKey, "upsert_what_if_node");
-            return this.adapter.upsertWhatIfNode!(step);
+            const origin = this.hostScope(sessionKey, "upsert_what_if_node");
+            return this.adapter.upsertWhatIfNode!(step, origin);
           }
         : undefined,
       collectRecallSeeds: this.adapter.collectRecallSeeds
         ? async (ctx) => {
-            this.assertHostProjectMatch(sessionKey, "keystave_recall");
+            this.hostScope(sessionKey, "keystave_recall", false);
             return this.adapter.collectRecallSeeds!(ctx);
           }
         : undefined,

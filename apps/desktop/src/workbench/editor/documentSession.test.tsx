@@ -121,6 +121,7 @@ test("navigation flushes a pending edit once with its original binding before sw
   expect(invoke.mock.calls.map(([, args]) => args.command)).toEqual(["save_markdown_file", "switch_project"]);
   expect(invoke.mock.calls[0][1].payload).toEqual({
     project_id: "old", project_root: "/old", branch_id: "main", rel_path: path,
+    _origin: { project_id: "old", project_root: "/old", branch_id: "main" },
     expected_content: "disk", content: "my draft",
   });
   expect(wb.saveDebounceTimer).toBeNull();
@@ -203,7 +204,10 @@ test("undo flushes a draft first and stays pinned to the original operation", as
   const rejected = await callIpcResult("undo_last_mutation", { mutation_id: "create-original" });
   expect(rejected.error).toBe("later edit");
   expect(invoke.mock.calls.map(([, args]) => args.command)).toEqual(["save_markdown_file", "undo_last_mutation"]);
-  expect(invoke.mock.calls[1][1].payload).toEqual({ mutation_id: "create-original" });
+  expect(invoke.mock.calls[1][1].payload).toEqual({
+    mutation_id: "create-original",
+    _origin: { project_id: "undo", project_root: "/undo", branch_id: "main" },
+  });
   expect(body()).toBe("uncommitted");
 });
 

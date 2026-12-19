@@ -63,6 +63,7 @@ let lastRenderedProjSelectHtml = "";
 let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 let lastPluginPersistenceProjectId: string | null | undefined = undefined;
+let lastPluginPersistenceProjectRoot: string | undefined;
 let lastPrewarmedAvatarSig = "";
 
 export function computeHorizontalWheelTranslation(
@@ -294,9 +295,12 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   setOptimisticActiveFilePath(undefined);
   const nextPersistenceProjectId =
     data.has_active_project === false ? null : (data.active_project_id || null);
-  if (nextPersistenceProjectId !== lastPluginPersistenceProjectId) {
+  const nextPersistenceRoot = nextPersistenceProjectId ? data.active_project_root : undefined;
+  if (nextPersistenceProjectId !== lastPluginPersistenceProjectId ||
+      nextPersistenceRoot !== lastPluginPersistenceProjectRoot) {
     lastPluginPersistenceProjectId = nextPersistenceProjectId;
-    void wb.pluginHost?.switchPersistenceProject(nextPersistenceProjectId);
+    lastPluginPersistenceProjectRoot = nextPersistenceRoot;
+    void wb.pluginHost?.switchPersistenceProject(nextPersistenceProjectId, nextPersistenceRoot);
   }
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
     clearJumpReturnStack();

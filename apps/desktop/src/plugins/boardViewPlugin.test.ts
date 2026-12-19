@@ -1458,6 +1458,22 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     );
     assert.equal(fieldUpdates.length, 0);
 
+    // Reusing the same card IDs after a project relocation cannot redirect the drop.
+    const oldRoot = sampleSnap.active_project_root;
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }),
+    );
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointermove", { bubbles: true, clientX: 160, clientY: 112 }),
+    );
+    sampleSnap.active_project_root = "/relocated";
+    settledCol.dispatchEvent(
+      new (win as any).MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 400, clientY: 112 }),
+    );
+    sampleSnap.active_project_root = oldRoot;
+    assert.equal(fieldUpdates.length, 0);
+    assert.equal(dragGuideEl.hidden, true);
+
     // Full pointer drag >= 6px threshold shows ghost, banners, and guide; dropping onto eligible column updates node
     workingCard.dispatchEvent(
       new (win as any).MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }),

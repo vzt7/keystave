@@ -117,9 +117,10 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                 ev.stopPropagation();
                 const scope = projectScope(snap);
                 requestClearMutationLogWithConfirm({
+                  scope,
                   count: recentMuts.length,
                   onConfirm: async () => {
-                    const { error } = await callIpcResult("clear_mutation_log", scope);
+                    const { error } = await callIpcResult("clear_mutation_log", scope, scope);
                     if (error) {
                       showToast(error, "ERROR");
                       return;
@@ -227,7 +228,7 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                 data-mut-op={opMeta.kind}
                 data-mut-source={sourceMeta.kind}
                 onClick={() => {
-                  void openMutationDiffInDrawer(m.mutation_id);
+                  void openMutationDiffInDrawer(m.mutation_id, projectScope(snap));
                 }}
               >
                 <div className="mut-summary-row">
@@ -305,6 +306,7 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                         ev.stopPropagation();
                         const mutId = m.mutation_id;
                         requestUndoMutationWithConfirm({
+                          scope: projectScope(snap),
                           mutationId: mutId,
                           onConfirm: async (id) => {
                             if (!(await undoConfirmedMutation(id))) return;

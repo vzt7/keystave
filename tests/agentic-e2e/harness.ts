@@ -23,6 +23,7 @@ import {
   type PiRuntimeVaultContext,
   type PiSessionStore,
 } from "../../apps/desktop/src/piAgentRuntime.ts";
+import { projectScope, type ProjectScope } from "../../apps/desktop/src/workbench/core/projectScope.ts";
 import { captureExecution } from "../../apps/desktop/src/workbench/agent/agentWriteModel.ts";
 import { createSseParser } from "../../apps/desktop/src/piLlmStream.ts";
 import type { NavigateAction } from "../../apps/desktop/src/piUserActions.ts";
@@ -416,11 +417,14 @@ export class HeadlessWorkbenchHost {
     this.creds = { baseUrl, apiKey };
   }
 
-  public async ipc(command: string, payload: Record<string, unknown> = {}): Promise<any> {
+  public async ipc(
+    command: string, payload: Record<string, unknown> = {}, origin: ProjectScope = projectScope(this.snap),
+  ): Promise<any> {
     const id = this.nextId++;
+    const scoped = { ...payload, _origin: origin };
     const raw = await new Promise<any>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.child.stdin.write(`${JSON.stringify({ id, command, payload })}\n`);
+      this.child.stdin.write(`${JSON.stringify({ id, command, payload: scoped })}\n`);
     });
     if (raw && typeof raw === "object" && "snapshot" in raw && raw.snapshot) {
       this.snap = raw.snapshot;
@@ -438,15 +442,17 @@ export class HeadlessWorkbenchHost {
     return {
       relayLlmStream: createHostRelay(() => this.creds),
       sessionStore: this.sessionStore,
-      callTool: async (tool, args, scope) => {
-        const raw = await this.ipc("agent_tool_call", { tool, arguments: args, ...scope });
+      callTool: async (tool, args, origin) => {
+        const raw = await this.ipc("agent_tool_call", {
+          tool, arguments: args, project_id: origin.project_id, project_root: origin.project_root,
+        }, origin);
         return raw?.result ?? raw;
       },
-      runCommand: async (command, payload) => {
-        await this.ipc(command, payload);
+      runCommand: async (command, payload, origin) => {
+        await this.ipc(command, payload, origin);
       },
-      upsertWhatIfNode: async (step) => {
-        const raw = await this.ipc("upsert_what_if_node", { ...step });
+      upsertWhatIfNode: async (step, origin) => {
+        const raw = await this.ipc("upsert_what_if_node", { ...step }, origin);
         return raw?.result?.node_id ?? "";
       },
       navigate: async (action: NavigateAction, value: string) => {
@@ -523,26 +529,26 @@ export class HeadlessWorkbenchHost {
           })),
         };
       },
-      executeUpsert: async (rawText, caseId) => {
+      executeUpsert: async (rawText, caseId, origin) => {
         const { upsert } = await this.ipc("submit_cmd_k_dump", {
           raw_text: rawText.trim(),
           ...(caseId?.trim() ? { case_id: caseId.trim() } : {}),
-        });
+        }, origin);
         return captureExecution(upsert, rawText);
       },
-      executeWhatIfBranch: async (params) => {
+      executeWhatIfBranch: async (params, origin) => {
         const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
         const { result } = await this.ipc("create_what_if_branch", {
           ...params, branch_slug: cleanSlug, title: params.title || cleanSlug,
-        });
+        }, origin);
         return { ...params, ...result };
       },
-      executeDistillPrinciple: async (params) => {
+      executeDistillPrinciple: async (params, origin) => {
         const { result } = await this.ipc("distill_principle", {
           title: params.title,
           content: params.content,
           linked_nodes: params.derived_from,
-        });
+        }, origin);
         return { ...params, ...result };
       },
     };

@@ -12,6 +12,7 @@ import {
   KeystavePiAgentRuntime,
   type PiToolConfirmation,
 } from "../../apps/desktop/src/piAgentRuntime.ts";
+import { projectScope } from "../../apps/desktop/src/workbench/core/projectScope.ts";
 import {
   buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
@@ -458,7 +459,9 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
 
   try {
     host.setRelayCredentials(mockAnthropic.baseUrl, "sk-ant-e2e-secret");
-    const runtime = new KeystavePiAgentRuntime(host.createAdapter());
+    const adapter = host.createAdapter();
+    const mainOrigin = projectScope(host.snap);
+    const runtime = new KeystavePiAgentRuntime(adapter);
     runtime.setRetryDelays([]);
     runtime.setPermissionLevel("autonomous");
     runtime.setEndpointConfig({
@@ -482,6 +485,14 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
     assert.equal(turn1.errorMessage, undefined);
     assert.equal(host.snap.active_branch_id, "what-if/escrow-tranche");
     assert.deepEqual(fs.readFileSync(caseAbsPath), mainlineBefore);
+
+    // Deliver an old mainline action after branch creation. The adapter must forward
+    // its original branch even though the current snapshot and action target agree.
+    await assert.rejects(
+      adapter.runCommand!("discard_what_if_branch", { branch_id: "what-if/escrow-tranche" }, mainOrigin),
+      /project or branch changed/i,
+    );
+    assert.equal((await host.ipc("snapshot_state")).active_branch_id, "what-if/escrow-tranche");
 
     // Sync session to `what-if/escrow-tranche` and verify conversation forked from `main`
     const syncInfo = runtime.syncSessionBranch(

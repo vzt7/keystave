@@ -12,6 +12,7 @@ import { cleanNodeIdOf, findSnapNode, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
+import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { bumpDocHeaderRev, setSourceExtractPopoverView } from "../drawer/drawerStore.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
@@ -183,7 +184,7 @@ export function stepSourceExtractConfirmPopoverState(
   };
 }
 
-let sourceExtractPopoverState: SourceExtractConfirmPopoverState = {
+let sourceExtractPopoverState: SourceExtractConfirmPopoverState & { scope?: ProjectScope } = {
   isOpen: false,
   mode: "single",
   sourcePath: null,
@@ -386,6 +387,7 @@ export function toggleSourceExtractConfirmPopover(
     return;
   }
 
+  sourceExtractPopoverState.scope = projectScope(wb.SNAP);
   const { leftPx, topPx } = resolveExtractPopoverAnchorCoords(opts);
   setSourceExtractPopoverView({
     isOpen: true,
@@ -400,36 +402,31 @@ export function toggleSourceExtractConfirmPopover(
   });
 }
 
-export function confirmSourceExtractPopover(): void {
-  const mode = sourceExtractPopoverState.mode;
-  const capturedBatch = [...sourceExtractPopoverState.batchPaths];
+function consumeExtractPopover(copyPrompt: boolean): void {
+  const { isOpen, scope, mode, batchPaths } = sourceExtractPopoverState;
   const capturedSingle: ActiveSourceExtractionSelection = {
     sourcePath: sourceExtractPopoverState.sourcePath ?? undefined,
     rawExcerpt: sourceExtractPopoverState.rawExcerpt ?? undefined,
     lineRange: sourceExtractPopoverState.lineRange ?? undefined,
   };
   closeSourceExtractConfirmPopover("confirm");
+  if (!isOpen || !scope || !matchesScope(scope, wb.SNAP)) return;
   if (mode === "batch") {
-    void hooks.extractBatchSourcesViaAgent({ sourcePaths: capturedBatch });
-    return;
+    if (copyPrompt) void copyBatchSourceExtractMcpPrompt(batchPaths);
+    else void hooks.extractBatchSourcesViaAgent({ sourcePaths: [...batchPaths] });
+  } else if (copyPrompt) {
+    void copySourceExtractMcpPrompt(capturedSingle);
+  } else {
+    void extractActiveSourceToCase(capturedSingle);
   }
-  void extractActiveSourceToCase(capturedSingle);
+}
+
+export function confirmSourceExtractPopover(): void {
+  consumeExtractPopover(false);
 }
 
 export function copyMcpFromSourceExtractPopover(): void {
-  const mode = sourceExtractPopoverState.mode;
-  const capturedBatch = [...sourceExtractPopoverState.batchPaths];
-  const capturedSingle: ActiveSourceExtractionSelection = {
-    sourcePath: sourceExtractPopoverState.sourcePath ?? undefined,
-    rawExcerpt: sourceExtractPopoverState.rawExcerpt ?? undefined,
-    lineRange: sourceExtractPopoverState.lineRange ?? undefined,
-  };
-  closeSourceExtractConfirmPopover("confirm");
-  if (mode === "batch") {
-    void copyBatchSourceExtractMcpPrompt(capturedBatch);
-    return;
-  }
-  void copySourceExtractMcpPrompt(capturedSingle);
+  consumeExtractPopover(true);
 }
 
 export async function returnFromSourceBreadcrumb(): Promise<void> {

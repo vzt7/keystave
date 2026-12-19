@@ -2,8 +2,10 @@
 // Pure `.ts` so legacy drawer/editor modules and `node --test` can import it without touching `.tsx`.
 import { createStore } from "zustand/vanilla";
 import type { MarkdownDiffLine } from "../../diffAndWhatIf.ts";
+import type { ProjectScope } from "../core/projectScope.ts";
 
 export interface DocMutationDiffView {
+  scope: ProjectScope;
   mutationId: string;
   channel: string;
   rawSummary: string;

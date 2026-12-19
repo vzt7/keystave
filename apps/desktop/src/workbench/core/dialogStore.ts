@@ -25,18 +25,21 @@ export interface CreateDocDialogState {
 }
 
 export interface CreateWhatIfDialogState {
+  scope: ProjectScope;
   open: boolean;
   defaultPivotNodeId: string;
   seq: number;
 }
 
 export interface EditWhatIfMetaDialogState {
+  scope: ProjectScope;
   open: boolean;
   branchId: string;
   seq: number;
 }
 
 export interface WhatIfConfirmDialogState {
+  scope: ProjectScope;
   open: boolean;
   action: "promote" | "discard";
   branchId: string;
@@ -44,6 +47,7 @@ export interface WhatIfConfirmDialogState {
 }
 
 export interface WhatIfStepDialogState {
+  scope: ProjectScope;
   open: boolean;
   branchId: string;
   editNodeId: string;
@@ -65,6 +69,7 @@ export interface RelocateProjectDialogState {
 }
 
 export interface NodeInspectorDialogState {
+  scope: ProjectScope;
   open: boolean;
   mode: OpenNodeInspectorOptions["mode"];
   nodeId: string;
@@ -130,16 +135,16 @@ export interface DialogStoreState {
   openCreateDoc(scope: ProjectScope, parentDir?: string): void;
   closeCreateDoc(): void;
 
-  openCreateWhatIf(defaultPivotNodeId?: string): void;
+  openCreateWhatIf(scope: ProjectScope, defaultPivotNodeId?: string): void;
   closeCreateWhatIf(): void;
 
-  openEditWhatIfMeta(branchId: string): void;
+  openEditWhatIfMeta(scope: ProjectScope, branchId: string): void;
   closeEditWhatIfMeta(): void;
 
-  openWhatIfConfirm(action: "promote" | "discard", branchId: string): void;
+  openWhatIfConfirm(scope: ProjectScope, action: "promote" | "discard", branchId: string): void;
   closeWhatIfConfirm(): void;
 
-  openWhatIfStep(input: OpenWhatIfStepDialogInput): void;
+  openWhatIfStep(scope: ProjectScope, input: OpenWhatIfStepDialogInput): void;
   closeWhatIfStep(): void;
 
   openCreateProject(): void;
@@ -149,7 +154,7 @@ export interface DialogStoreState {
   openRelocateProject(projectId: string): void;
   closeRelocateProject(): void;
 
-  openNodeInspector(input: OpenNodeInspectorDialogInput): void;
+  openNodeInspector(scope: ProjectScope, input: OpenNodeInspectorDialogInput): void;
   closeNodeInspector(): void;
 
   openSettings(tab?: SettingsModalTabId): void;
@@ -168,22 +173,26 @@ export interface DialogStoreState {
 
 const INITIAL_CREATE_DOC: CreateDocDialogState = { scope: projectScope(null), open: false, parentDir: "", seq: 0 };
 const INITIAL_CREATE_WHATIF: CreateWhatIfDialogState = {
+  scope: projectScope(null),
   open: false,
   defaultPivotNodeId: "",
   seq: 0,
 };
 const INITIAL_EDIT_WHATIF_META: EditWhatIfMetaDialogState = {
+  scope: projectScope(null),
   open: false,
   branchId: "",
   seq: 0,
 };
 const INITIAL_WHATIF_CONFIRM: WhatIfConfirmDialogState = {
+  scope: projectScope(null),
   open: false,
   action: "promote",
   branchId: "",
   seq: 0,
 };
 const INITIAL_WHATIF_STEP: WhatIfStepDialogState = {
+  scope: projectScope(null),
   open: false,
   branchId: "",
   editNodeId: "",
@@ -202,6 +211,7 @@ const INITIAL_RELOCATE_PROJECT: RelocateProjectDialogState = {
   seq: 0,
 };
 const INITIAL_NODE_INSPECTOR: NodeInspectorDialogState = {
+  scope: projectScope(null),
   open: false,
   mode: "create",
   nodeId: "",
@@ -265,9 +275,10 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   closeCreateDoc: () =>
     set((prev) => (prev.createDoc.open ? { createDoc: { ...prev.createDoc, open: false } } : prev)),
 
-  openCreateWhatIf: (defaultPivotNodeId = "") =>
+  openCreateWhatIf: (scope, defaultPivotNodeId = "") =>
     set((prev) => ({
       createWhatIf: {
+        scope,
         open: true,
         defaultPivotNodeId,
         seq: prev.createWhatIf.seq + 1,
@@ -279,9 +290,10 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       prev.createWhatIf.open ? { createWhatIf: { ...prev.createWhatIf, open: false } } : prev,
     ),
 
-  openEditWhatIfMeta: (branchId) =>
+  openEditWhatIfMeta: (scope, branchId) =>
     set((prev) => ({
       editWhatIfMeta: {
+        scope,
         open: true,
         branchId,
         seq: prev.editWhatIfMeta.seq + 1,
@@ -295,9 +307,10 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
         : prev,
     ),
 
-  openWhatIfConfirm: (action, branchId) =>
+  openWhatIfConfirm: (scope, action, branchId) =>
     set((prev) => ({
       whatIfConfirm: {
+        scope,
         open: true,
         action,
         branchId,
@@ -310,9 +323,10 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       prev.whatIfConfirm.open ? { whatIfConfirm: { ...prev.whatIfConfirm, open: false } } : prev,
     ),
 
-  openWhatIfStep: (input) =>
+  openWhatIfStep: (scope, input) =>
     set((prev) => ({
       whatIfStep: {
+        scope,
         open: true,
         branchId: input.branchId,
         editNodeId: input.editNodeId ?? "",
@@ -367,9 +381,10 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
         : prev,
     ),
 
-  openNodeInspector: (input) =>
+  openNodeInspector: (scope, input) =>
     set((prev) => ({
       nodeInspector: {
+        scope,
         open: true,
         mode: input.mode,
         nodeId: input.nodeId ?? "",

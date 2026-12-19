@@ -3,16 +3,18 @@ import type { WhatIfStepRelationKind } from "../../diffAndWhatIf.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { closeAllKsModals } from "../core/modals.ts";
+import { projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { getResolvedWhatIfDetails } from "./whatIfModel.ts";
 
 export function openCreateWhatIfModal(defaultPivotNodeId?: string): void {
   if (!wb.SNAP) return;
+  const scope = projectScope(wb.SNAP);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
   }
-  dialogStore.getState().openCreateWhatIf(defaultPivotNodeId ?? "");
+  dialogStore.getState().openCreateWhatIf(scope, defaultPivotNodeId ?? "");
 }
 
 export function openWhatIfStepModal(options?: {
@@ -34,11 +36,12 @@ export function openWhatIfStepModal(options?: {
     return;
   }
 
+  const scope = projectScope(wb.SNAP);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
   }
-  dialogStore.getState().openWhatIfStep({
+  dialogStore.getState().openWhatIfStep(scope, {
     branchId: resolvedBranch,
     editNodeId: options?.editNodeId,
     defaultTargetNodeId: options?.defaultTargetNodeId,
@@ -48,11 +51,12 @@ export function openWhatIfStepModal(options?: {
 
 export function openEditWhatIfMetaModal(branchId: string): void {
   if (!wb.SNAP || !branchId || branchId === "main") return;
+  const scope = projectScope(wb.SNAP);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
   }
-  dialogStore.getState().openEditWhatIfMeta(branchId);
+  dialogStore.getState().openEditWhatIfMeta(scope, branchId);
 }
 
 export function openWhatIfConfirmModal(
@@ -60,9 +64,10 @@ export function openWhatIfConfirmModal(
   branchId: string,
 ): void {
   if (!wb.SNAP || !branchId || branchId === "main") return;
+  const scope = projectScope(wb.SNAP);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
   }
-  dialogStore.getState().openWhatIfConfirm(action, branchId);
+  dialogStore.getState().openWhatIfConfirm(scope, action, branchId);
 }

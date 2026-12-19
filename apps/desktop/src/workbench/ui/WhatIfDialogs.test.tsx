@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { HUD_PORTAL_ID } from "#lib/portal";
+import { dialogStore } from "../core/dialogStore.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { closeAllKsModals, isModalOpen } from "../core/modals.ts";
+import { applyReply, beginSnapshotRequest } from "../core/ipcSnapshots.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import {
@@ -32,6 +34,7 @@ let unmountRoot: (() => void) | null = null;
 function makeSnapshot(withWhatIf: boolean): RuntimeSnapshot {
   return {
     active_project_id: "proj-wi",
+    active_project_root: "/vault",
     active_branch_id: withWhatIf ? "what-if/alt-pricing" : "main",
     active_theme_id: "studio",
     active_dimension: "2d",
@@ -191,6 +194,7 @@ test("CreateWhatIfDialog preselects pivot, updates live slug preview, and dispat
   });
   const call = calls.find((c) => c.command === "create_what_if_branch");
   expect(call?.payload).toEqual({
+    _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "main" },
     expected_project_id: "proj-wi",
     expected_branch_id: "main",
     branch_slug: "escrow-guard",
@@ -274,6 +278,7 @@ test("WhatIfStepDialog text edits omit untouched fields and never attach a fallb
   await waitFor(() => expect(isModalOpen()).toBe(false));
   const writes = () => calls.filter((c) => c.command === "upsert_what_if_node");
   expect(writes()[0].payload).toEqual({
+    _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/alt-pricing" },
     branch_id: "what-if/alt-pricing",
     case_id: "c1",
     node_id: "wi-1",
@@ -363,6 +368,7 @@ test("CreateWhatIfDialog derives unique ASCII scenario slug from Chinese title, 
   });
   const call = calls.find((c) => c.command === "create_what_if_branch")!;
   expect(call.payload).toEqual({
+    _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "main" },
     expected_project_id: "proj-wi",
     expected_branch_id: "main",
     branch_slug: "scenario-2",
@@ -448,6 +454,7 @@ test("EditWhatIfMetaDialog updates branch title and hypothesis via update_what_i
     expect(calls.some((c) => c.command === "update_what_if_branch_meta")).toBe(true);
   });
   expect(calls.find((c) => c.command === "update_what_if_branch_meta")?.payload).toEqual({
+    _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/alt-pricing" },
     branch_id: "what-if/alt-pricing",
     title: "Usage-Based Pricing Plan B",
     hypothesis: "Keep legacy floor and add metered overage",
@@ -526,7 +533,65 @@ test("WhatIfConfirmDialog previews added steps, falsified/stale counts, target f
     expect(calls.some((c) => c.command === "promote_what_if_branch")).toBe(true);
   });
   expect(calls.find((c) => c.command === "promote_what_if_branch")?.payload).toEqual({
+    _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/alt-pricing" },
     branch_id: "what-if/alt-pricing",
     case_id: "c1",
   });
+});
+
+test.each([
+  ["create-whatif-form", "whatif-slug-input", () => openCreateWhatIfModal("#n-1")],
+  ["whatif-step-form", "whatif-step-content-input", () => openWhatIfStepModal({ editNodeId: "#wi-1" })],
+  ["edit-whatif-meta-form", "whatif-edit-title-input", () => openEditWhatIfMetaModal("what-if/alt-pricing")],
+] as const)("%s cannot submit a draft into a different root with the same ids", async (form, field, open) => {
+  const snap = makeSnapshot(true);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(open);
+  const input = document.getElementById(field) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "keep-draft" } });
+  act(() => {
+    const next = makeSnapshot(true);
+    next.active_project_root = "/other";
+    next.overview.what_if_details![0].title = "Unrelated title";
+    wb.SNAP = next;
+    hudStore.getState().setSnapshot(next);
+  });
+  await act(async () => { fireEvent.submit(document.getElementById(form)!); });
+  expect(calls).toEqual([]);
+  expect(isModalOpen()).toBe(true);
+  expect(input.value).toBe("keep-draft");
+});
+
+test.each(["promote", "discard"] as const)("old %s confirmation cannot follow the active branch", async (action) => {
+  const snap = makeSnapshot(true);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openWhatIfConfirmModal(action, "what-if/alt-pricing"));
+  act(() => {
+    wb.SNAP = { ...snap, active_branch_id: "main" };
+    hudStore.getState().setSnapshot(wb.SNAP);
+  });
+  await act(async () => { fireEvent.click(document.getElementById("submit-whatif-impact-confirm-btn")!); });
+  expect(calls).toEqual([]);
+});
+
+test("a published host switch clears pending branch confirmations but preserves edit drafts", () => {
+  const snap = makeSnapshot(true);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openWhatIfConfirmModal("discard", "what-if/alt-pricing"));
+  const switched = { ...snap, active_project_root: "/other" };
+  act(() => {
+    expect(applyReply(switched, "snapshot_state", beginSnapshotRequest())).toBe(true);
+  });
+  expect(dialogStore.getState().whatIfConfirm.open).toBe(false);
+  act(() => openEditWhatIfMetaModal("what-if/alt-pricing"));
+  const title = document.getElementById("whatif-edit-title-input") as HTMLInputElement;
+  fireEvent.change(title, { target: { value: "Keep draft" } });
+  act(() => {
+    expect(applyReply(snap, "snapshot_state", beginSnapshotRequest())).toBe(true);
+  });
+  expect(title.value).toBe("Keep draft");
+  expect(dialogStore.getState().editWhatIfMeta.open).toBe(true);
 });

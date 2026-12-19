@@ -14,6 +14,7 @@ import {
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult, probeAgentEnvironment } from "../core/ipc.ts";
+import { matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
@@ -516,7 +517,7 @@ export async function runSourceExtractionViaAgent(opts?: {
 
   // Each extraction is its own conversation, named after the passage it reads; any running
   // conversation before stays active in the background and remains selectable from the menu.
-  const startProjectId = wb.SNAP.active_project_id;
+  const origin = projectScope(wb.SNAP);
   const title = tf("agent.extractConversationTitle", {
     source: extractionSourceLabel(sourceFile.rel_path, opts?.rawExcerpt ? opts?.lineRange : undefined),
   });
@@ -539,7 +540,7 @@ export async function runSourceExtractionViaAgent(opts?: {
   finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
 
   if (writtenNodeIds.length > 0) {
-    if (wb.SNAP?.active_project_id === startProjectId) {
+    if (matchesScope(origin, wb.SNAP)) {
       const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
       wb.focusedNodeId = lastId;
       revealOnCanvas({ kind: "node", nodeId: lastId });
@@ -697,7 +698,14 @@ export function requestAgentTurnWithPopover(
     closeAgentQuickConfirmPopover("close");
     return;
   }
-  openQuickConfirmPopoverDom(triggerEl, actionKey, payload, onConfirm);
+  // A confirmation starts a new turn, so it must still refer to the conversation that offered it.
+  const origin = projectScope(wb.SNAP);
+  const currentConversation = () => piAgentRuntime.getActiveConversationId(origin.project_id, origin.branch_id);
+  const conversation = currentConversation();
+  openQuickConfirmPopoverDom(triggerEl, actionKey, payload, () => {
+    if (!matchesScope(origin, wb.SNAP) || currentConversation() !== conversation) return;
+    return onConfirm();
+  });
 }
 
 export async function copyExternalMcpOnboardPrompt(): Promise<void> {

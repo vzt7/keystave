@@ -246,6 +246,7 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
   fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
   await waitFor(() => {
     expect(calls.find((c) => c.command === "clear_mutation_log")?.payload).toEqual({
+      _origin: { project_id: "mut-proj", project_root: "/mut-proj", branch_id: "main" },
       project_id: "mut-proj", project_root: "/mut-proj", branch_id: "main",
     });
   });

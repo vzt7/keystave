@@ -2,6 +2,7 @@
 // Menu markup (`#agent-conversation-menu`) lives in `workbench/ui/AgentMenusIsland.tsx`.
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
+import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { buildConversationMenuItems, type ConversationMenuItem } from "./agentConversationModel.ts";
 import {
@@ -24,7 +25,7 @@ const MENU_MARGIN = 12;
 const DELETE_CONFIRM_MS = 3000;
 
 let menuRenderToken = 0;
-let pendingDelete: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
+let pendingDelete: { id: string; origin: ProjectScope; timer: ReturnType<typeof setTimeout> } | null = null;
 
 function scope(): { projectId: string; branchId: string } | null {
   if (!wb.SNAP) return null;
@@ -61,16 +62,18 @@ export async function switchAgentConversation(conversationId: string): Promise<v
   showAgentConversationFeed(conversationId, transcript);
 }
 
-export async function deleteAgentConversation(conversationId: string): Promise<void> {
+export async function deleteAgentConversation(
+  conversationId: string, origin: ProjectScope = projectScope(wb.SNAP),
+): Promise<void> {
   const s = scope();
-  if (!s) return;
+  if (!s || !matchesScope(origin, wb.SNAP)) return;
   if (piAgentRuntime.isSessionBusy(s.projectId, s.branchId, conversationId)) {
     showToast(t("agent.conversationBusy"), "AGENT");
     return;
   }
   const wasActive = piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === conversationId;
   try {
-    await piAgentRuntime.deleteConversation(s.projectId, s.branchId, conversationId);
+    await piAgentRuntime.deleteConversation(s.projectId, s.branchId, conversationId, origin.project_root);
   } catch (err) {
     showToast(
       `${t("agent.conversationDeleteFailed")} ${err instanceof Error ? err.message : String(err)}`,
@@ -78,6 +81,7 @@ export async function deleteAgentConversation(conversationId: string): Promise<v
     );
     return;
   }
+  if (!matchesScope(origin, wb.SNAP)) return;
   forgetAgentConversationFeed(conversationId);
   if (wasActive) {
     openFreshAgentConversationFeed(piAgentRuntime.getActiveConversationId(s.projectId, s.branchId));
@@ -95,14 +99,16 @@ export function clearAgentConversationPendingDelete(): void {
 /** First click arms the row's delete button; a second click within 3 seconds deletes. */
 export function triggerAgentConversationDelete(conversationId: string): void {
   if (pendingDelete?.id === conversationId) {
+    const { origin } = pendingDelete;
     clearAgentConversationPendingDelete();
-    void deleteAgentConversation(conversationId);
+    void deleteAgentConversation(conversationId, origin);
     return;
   }
   clearAgentConversationPendingDelete();
   setAgentConversationMenuState({ pendingDeleteId: conversationId });
   pendingDelete = {
     id: conversationId,
+    origin: projectScope(wb.SNAP),
     timer: setTimeout(clearAgentConversationPendingDelete, DELETE_CONFIRM_MS),
   };
 }

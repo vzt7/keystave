@@ -167,3 +167,36 @@ fn two_writers_share_one_allocation_and_undo_order() {
         assert_eq!(count, 0);
     }
 }
+
+#[test]
+fn concurrent_source_creation_has_one_winner_and_one_undo() {
+    let tmp = TempDir::new().unwrap();
+    let first = Vault::init_bare(tmp.path()).unwrap();
+    let second = Vault::open(tmp.path()).unwrap();
+    let start = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|scope| {
+        let workers = [(first, "left"), (second, "right")].map(|(mut vault, body)| {
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                vault
+                    .create_source_document("sources/shared.md", body)
+                    .map(|_| body)
+            })
+        });
+        workers.map(|worker| worker.join().unwrap())
+    });
+    let mut vault = Vault::open(tmp.path()).unwrap();
+    assert_eq!(history(&vault), 1);
+    let (body, err) = match results {
+        [Ok(body), Err(err)] | [Err(err), Ok(body)] => (body, err),
+        other => panic!("Expected one successful creation, got {other:?}"),
+    };
+    assert!(err.to_string().contains("already exists"));
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("shared.md")).unwrap(),
+        body
+    );
+    vault.undo().unwrap();
+    assert!(!tmp.path().join("shared.md").exists());
+}

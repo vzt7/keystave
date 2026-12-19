@@ -23,10 +23,12 @@ interface RecordedIpc {
 
 let calls: RecordedIpc[] = [];
 let undoError: string | null = null;
+let clearError: string | null = null;
 
 function makeSnapshot(mutations: MutationLogEntry[], byokEnabled = true): RuntimeSnapshot {
   return {
     active_project_id: "mut-proj",
+    active_project_root: "/mut-proj",
     active_branch_id: "main",
     active_theme_id: "studio",
     active_dimension: "2d",
@@ -77,6 +79,7 @@ function makeSnapshot(mutations: MutationLogEntry[], byokEnabled = true): Runtim
 beforeEach(() => {
   calls = [];
   undoError = null;
+  clearError = null;
   wb.currentLang = "zh";
   wb.activeDiffMutationId = null;
   wb.agentUnreadActivity = 0;
@@ -120,7 +123,9 @@ beforeEach(() => {
             command: String(args.command ?? ""),
             payload: (args.payload ?? {}) as Record<string, unknown>,
           });
-          return { snapshot_omitted: true, result: null, error: args.command === "undo_last_mutation" ? undoError : null };
+          const error = args.command === "undo_last_mutation" ? undoError :
+            args.command === "clear_mutation_log" ? clearError : null;
+          return { snapshot_omitted: true, result: null, error };
         }
         return wb.SNAP;
       },
@@ -228,12 +233,21 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
   document.getElementById("ribbon-mutations-unread-dot")!.hidden = false;
   const clearBtn = document.querySelector<HTMLButtonElement>('[data-sidebar-clear-mutations="true"]')!;
   expect(clearBtn).not.toBeNull();
+  clearError = "The project or branch changed";
+  fireEvent.click(clearBtn);
+  await act(async () => { await confirmActionConfirmModal(); });
+  expect(wb.agentUnreadActivity).toBe(2);
+  expect(document.getElementById("ribbon-mutations-unread-dot")?.hidden).toBe(false);
+  calls = [];
+  clearError = null;
   fireEvent.click(clearBtn);
   expect(document.getElementById("ks-action-confirm-modal")).not.toBeNull();
 
   fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
   await waitFor(() => {
-    expect(calls.some((c) => c.command === "clear_mutation_log")).toBe(true);
+    expect(calls.find((c) => c.command === "clear_mutation_log")?.payload).toEqual({
+      project_id: "mut-proj", project_root: "/mut-proj", branch_id: "main",
+    });
   });
   expect(wb.agentUnreadActivity).toBe(0);
   expect(document.getElementById("ribbon-mutations-unread-dot")?.hidden).toBe(true);

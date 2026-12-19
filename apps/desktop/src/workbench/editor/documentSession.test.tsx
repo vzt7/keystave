@@ -214,13 +214,13 @@ test("a failed or redirected flush cannot send the following destructive command
   const rejected = await callIpcResult("move_source_entry", { from_rel: path, to_rel: "sources/new.md" });
   expect(rejected.error).toBeTruthy();
   open(snapshot("from", "other", { active_file_path: "sources/another.md" }));
-  expect((await callIpcResult("trash_vault_entry", { rel_path: path })).error).toBeTruthy();
+  expect((await callIpcResult("trash_vault_entry", { project_id: "from", project_root: "/from", branch_id: "main", rel_path: path })).error).toBeTruthy();
   expect(invoke).toHaveBeenCalledTimes(1);
   open(snapshot("from", "external"));
   expect(body()).toBe("first");
   edit("second");
   invoke.mockResolvedValueOnce(snapshot("different", "unrelated"));
-  const redirected = await callIpcResult("trash_vault_entry", { rel_path: path });
+  const redirected = await callIpcResult("trash_vault_entry", { project_id: "from", project_root: "/from", branch_id: "main", rel_path: path });
   expect(redirected.error).toBeTruthy();
   expect(invoke.mock.calls.map(([, args]) => args.command)).toEqual(["save_markdown_file", "save_markdown_file"]);
   expect(body()).toBe("unrelated");

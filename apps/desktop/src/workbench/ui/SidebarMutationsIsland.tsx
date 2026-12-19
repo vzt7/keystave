@@ -22,7 +22,8 @@ import {
   showToast,
 } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
+import { projectScope } from "../core/projectScope.ts";
 import {
   requestClearMutationLogWithConfirm,
   requestUndoMutationWithConfirm,
@@ -114,11 +115,16 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
               data-ks-tooltip={t("agent.activityClear")}
               onClick={(ev) => {
                 ev.stopPropagation();
+                const scope = projectScope(snap);
                 requestClearMutationLogWithConfirm({
                   count: recentMuts.length,
                   onConfirm: async () => {
+                    const { error } = await callIpcResult("clear_mutation_log", scope);
+                    if (error) {
+                      showToast(error, "ERROR");
+                      return;
+                    }
                     closeMutationDiffInDrawer();
-                    await callIpc("clear_mutation_log", {});
                     wb.agentUnreadActivity = 0;
                     syncMutationsUnreadBadge();
                     renderWhatIfBottomDock(true);

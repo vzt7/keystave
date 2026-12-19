@@ -41,6 +41,7 @@ import {
   closePluginModalsByPlugin,
   openPluginModal,
 } from "./core/pluginModalStore.ts";
+import { projectScope } from "./core/projectScope.ts";
 import { wb } from "./core/state.ts";
 import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type RuntimeSnapshot, type SidebarTabId } from "./core/types.ts";
 import {
@@ -393,14 +394,15 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       if (!wb.SNAP || wb.SNAP.has_active_project === false || wb.SNAP.read_only_newer_format) {
         return false;
       }
-      await callIpc("create_source_file", {
+      const { error } = await callIpcResult("create_source_file", {
+        ...projectScope(wb.SNAP),
         source_id: draft.sourceId,
         title: draft.title,
         content: draft.content,
         linked_case_id: draft.linkedCaseId,
         parent_dir: draft.parentDir,
       });
-      return true;
+      return !error;
     },
     onCanvasViewUnregistered: (viewId) => handleCanvasViewUnregistered(viewId),
     onSlotsChanged: () => {

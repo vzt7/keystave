@@ -40,7 +40,11 @@ ipc_contract! {
     undo_last_mutation UndoLastMutationPayload {
         mutation_id: Option<String>,
     } => undo [scene, files, mutations];
-    clear_mutation_log => snapshot [mutations];
+    clear_mutation_log ClearMutationLogPayload {
+        project_id: String,
+        project_root: String,
+        branch_id: String,
+    } => snapshot [mutations];
     open_markdown_file OpenMarkdownFilePayload {
         rel_path: String,
     } => snapshot [files];
@@ -94,6 +98,9 @@ ipc_contract! {
         label_en: Option<String>,
     } => snapshot [scene, files, mutations, config];
     create_markdown_file CreateMarkdownFilePayload {
+        project_id: String,
+        project_root: String,
+        branch_id: String,
         case_id: String,
         title: Option<String>,
     } => snapshot [scene, files, mutations];
@@ -195,6 +202,9 @@ ipc_contract! {
         branch_id: Option<String>,
     } => snapshot [scene, files, mutations];
     create_source_file CreateSourceFilePayload {
+        project_id: String,
+        project_root: String,
+        branch_id: String,
         source_id: Option<String>,
         title: Option<String>,
         content: Option<String>,
@@ -211,6 +221,9 @@ ipc_contract! {
         new_name: Option<String>,
     } => moved [scene, files, mutations];
     trash_vault_entry TrashVaultEntryPayload {
+        project_id: String,
+        project_root: String,
+        branch_id: String,
         rel_path: String,
     } => snapshot [scene, files, mutations];
     import_external_paths_to_source_dir ImportExternalPathsToSourceDirPayload {

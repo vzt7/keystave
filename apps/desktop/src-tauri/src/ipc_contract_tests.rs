@@ -246,7 +246,7 @@ fn bridge_effects_match_the_contract_across_all_five_domains() {
         ),
         (
             "create_source_file",
-            json!({"source_id":"test", "content":"draft"}),
+            scoped(&scope, json!({"source_id":"test", "content":"draft"})),
         ),
         (
             "save_markdown_file",
@@ -255,8 +255,11 @@ fn bridge_effects_match_the_contract_across_all_five_domains() {
                 "branch_id": "main", "rel_path":"sources/test.md","expected_content":"draft","content":"revision"
             }),
         ),
-        ("clear_mutation_log", json!({})),
-        ("create_markdown_file", json!({"case_id":"sample"})),
+        ("clear_mutation_log", scoped(&scope, json!({}))),
+        (
+            "create_markdown_file",
+            scoped(&scope, json!({"case_id":"sample"})),
+        ),
     ] {
         dispatch(&bridge, command, args);
     }
@@ -272,7 +275,10 @@ fn delayed_editor_save_rejects_wrong_scope_and_external_replacements() {
     let create = || {
         send(
             "create_source_file",
-            json!({"source_id":"notes","content":"abc"}),
+            scoped(
+                &send("snapshot_state", json!({})).unwrap(),
+                json!({"source_id":"notes","content":"abc"}),
+            ),
         )
         .unwrap()
     };
@@ -327,7 +333,7 @@ fn delayed_editor_save_rejects_wrong_scope_and_external_replacements() {
     fs::write(&note, "abc").unwrap();
     send(
         "create_source_file",
-        json!({"source_id":"another","content":"keep"}),
+        scoped(&original, json!({"source_id":"another","content":"keep"})),
     )
     .unwrap();
     let saved = save(edit).unwrap();
@@ -348,7 +354,14 @@ fn source_extraction_requires_the_original_mainline_session() {
     let tmp = TempDir::new().unwrap();
     let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
     let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
-    let base = send("create_markdown_file", json!({"case_id":"base"})).unwrap();
+    let base = send(
+        "create_markdown_file",
+        scoped(
+            &send("snapshot_state", json!({})).unwrap(),
+            json!({"case_id":"base"}),
+        ),
+    )
+    .unwrap();
     let id = &base["active_project_id"];
     let case = tmp.path().join(".keystave/cases/base.md");
     let branch = tmp.path().join(".keystave/what-if/probe.md");
@@ -415,4 +428,193 @@ fn importing_a_directory_reports_copied_files_and_returns_the_files_delta() {
         .unwrap()
         .iter()
         .any(|file| file["rel_path"] == "sources/notes/child/b.md"));
+}
+
+pub(super) fn scoped(snapshot: &Value, mut args: Value) -> Value {
+    for key in ["project_id", "project_root", "branch_id"] {
+        args[key] = snapshot[format!("active_{key}")].clone();
+    }
+    args
+}
+
+#[test]
+fn stale_confirmations_and_creates_cannot_follow_an_mcp_project_switch() {
+    let tmp = TempDir::new().unwrap();
+    let a = tmp.path().join("a");
+    let b = tmp.path().join("b");
+    let bridge = TauriHostBridge::open_or_init(&a, 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let snapshot = || send("snapshot_state", json!({})).unwrap();
+    let create = |text| {
+        send(
+            "create_source_file",
+            scoped(&snapshot(), json!({"source_id":"memo","content":text})),
+        )
+        .unwrap()
+    };
+    let first = create("original A");
+    send("open_or_init_project_directory", json!({"path":b})).unwrap();
+    let other = create("original B");
+    send(
+        "switch_project",
+        json!({"project_id":first["active_project_id"]}),
+    )
+    .unwrap();
+    send("dispatch_builtin_mcp_rpc", json!({"rpc":{
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"keystave_overview","arguments":{"project_id":other["active_project_id"]}}
+    }})).unwrap();
+    let before = snapshot();
+    assert_eq!(before["active_project_id"], other["active_project_id"]);
+    assert_ne!(first["active_project_id"], other["active_project_id"]);
+    for (command, args) in [
+        ("clear_mutation_log", json!({})),
+        ("trash_vault_entry", json!({"rel_path":"sources/memo.md"})),
+        ("create_source_file", json!({"source_id":"other"})),
+        ("create_markdown_file", json!({"case_id":"other"})),
+    ] {
+        let stale = scoped(&first, args.clone());
+        assert!(
+            send(command, stale.clone()).is_err(),
+            "{command} followed the MCP switch"
+        );
+        let mut moved = stale;
+        moved["project_id"] = other["active_project_id"].clone();
+        assert!(
+            send(command, moved).is_err(),
+            "{command} ignored the changed root"
+        );
+        let mut different_branch = scoped(&other, args.clone());
+        different_branch["branch_id"] = json!("what-if/old");
+        assert!(send(command, different_branch).is_err());
+        assert!(
+            send(command, args).is_err(),
+            "{command} accepted missing scope"
+        );
+    }
+    let after = snapshot();
+    assert_eq!(before["revisions"], after["revisions"]);
+    assert_eq!(
+        after["overview"]["recent_mutations"],
+        other["overview"]["recent_mutations"]
+    );
+    let back = send(
+        "switch_project",
+        json!({"project_id":first["active_project_id"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        back["overview"]["recent_mutations"],
+        first["overview"]["recent_mutations"]
+    );
+    for (dir, original) in [(&a, "original A"), (&b, "original B")] {
+        assert_eq!(fs::read_to_string(dir.join("memo.md")).unwrap(), original);
+        assert!(!dir.join("other.md").exists());
+        assert!(!dir.join(".keystave/cases/other.md").exists());
+    }
+}
+
+#[test]
+fn creation_is_mainline_only_and_never_replaces_existing_sources() {
+    let tmp = TempDir::new().unwrap();
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let snapshot = || send("snapshot_state", json!({})).unwrap();
+    let scope = snapshot();
+    send(
+        "create_markdown_file",
+        scoped(&scope, json!({"case_id":"base"})),
+    )
+    .unwrap();
+    send(
+        "create_source_file",
+        scoped(&scope, json!({"source_id":"memo","content":"important"})),
+    )
+    .unwrap();
+    fs::write(tmp.path().join("empty.md"), "").unwrap();
+    let main = snapshot();
+    for id in ["memo", "memo.md", "sources/memo.md", "empty.md"] {
+        let err = send("create_source_file", scoped(&main, json!({"source_id":id}))).unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{id}: {err}");
+    }
+    assert_eq!(fs::read(tmp.path().join("memo.md")).unwrap(), b"important");
+    assert_eq!(fs::read(tmp.path().join("empty.md")).unwrap(), b"");
+    assert_eq!(
+        snapshot()["overview"]["recent_mutations"],
+        main["overview"]["recent_mutations"]
+    );
+    assert_eq!(snapshot()["revisions"], main["revisions"]);
+    send(
+        "create_what_if_branch",
+        json!({"branch_slug":"probe","case_id":"base","hypothesis":"sandbox"}),
+    )
+    .unwrap();
+    let branch = snapshot();
+    assert_eq!(branch["active_branch_id"], "what-if/probe");
+    for (command, args) in [
+        ("create_source_file", json!({"source_id":"blocked"})),
+        ("create_markdown_file", json!({"case_id":"blocked"})),
+    ] {
+        for scope in [&branch, &main] {
+            assert!(
+                send(command, scoped(scope, args.clone())).is_err(),
+                "{command} escaped the sandbox"
+            );
+        }
+    }
+    assert!(!tmp.path().join("blocked.md").exists());
+    assert!(!tmp.path().join(".keystave/cases/blocked.md").exists());
+    assert_eq!(
+        snapshot()["overview"]["recent_mutations"],
+        branch["overview"]["recent_mutations"]
+    );
+    assert_eq!(snapshot()["revisions"], branch["revisions"]);
+}
+
+#[test]
+fn read_only_projects_reject_creates_trash_and_imports_before_touching_disk() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("vault");
+    drop(TauriHostBridge::open_or_init(&dir, 640, 360).unwrap());
+    let meta = dir.join(".keystave/project.json");
+    let mut future: Value = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+    future["keystave"]["format"] = json!(99);
+    fs::write(meta, serde_json::to_vec(&future).unwrap()).unwrap();
+    let input = tmp.path().join("input.md");
+    fs::write(&input, "import").unwrap();
+    fs::write(dir.join("keep.md"), "untouched").unwrap();
+    let bridge = TauriHostBridge::open_or_init(&dir, 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_ipc_command(cmd, payload);
+    let before = send("snapshot_state", json!({})).unwrap();
+    assert_eq!(before["read_only_newer_format"], true);
+    for (command, args) in [
+        (
+            "create_source_file",
+            scoped(&before, json!({"source_id":"new/memo"})),
+        ),
+        (
+            "create_markdown_file",
+            scoped(&before, json!({"case_id":"memo"})),
+        ),
+        (
+            "trash_vault_entry",
+            scoped(&before, json!({"rel_path":"sources/keep.md"})),
+        ),
+        (
+            "import_external_paths_to_source_dir",
+            json!({"external_paths":[input],"target_dir":"sources/new"}),
+        ),
+    ] {
+        assert!(
+            send(command, args).is_err(),
+            "{command} wrote a read-only vault"
+        );
+    }
+    assert!(!dir.join("new").exists());
+    assert!(!dir.join(".keystave/cases/memo.md").exists());
+    assert_eq!(fs::read(dir.join("keep.md")).unwrap(), b"untouched");
+    assert_eq!(
+        send("snapshot_state", json!({})).unwrap()["overview"]["recent_mutations"],
+        before["overview"]["recent_mutations"]
+    );
 }

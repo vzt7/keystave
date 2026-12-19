@@ -15,7 +15,7 @@ import { localDateString } from "#lib/localDate";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
@@ -117,18 +117,17 @@ export function CreateDocDialog() {
 
     setSubmitting(true);
     try {
+      const { error } = await callIpcResult("create_source_file", {
+        ...dialog.scope,
+        ...buildCreateSourcePayload({ slug: resolvedSlug, title: resolvedTitle, today, body, parentDir }),
+      });
+      if (error) {
+        showToast(error, "ERROR");
+        return;
+      }
+      if (dialogStore.getState().createDoc.seq !== dialog.seq) return;
       wb.pendingCreateDocParentDir = "";
       dialogStore.getState().closeCreateDoc();
-      await callIpc(
-        "create_source_file",
-        buildCreateSourcePayload({
-          slug: resolvedSlug,
-          title: resolvedTitle,
-          today,
-          body,
-          parentDir,
-        }),
-      );
       expandRightDrawer({ view: "doc" });
       const relOut = parentDir ? `sources/${parentDir}/${resolvedSlug}.md` : `sources/${resolvedSlug}.md`;
       showToast(vaultPathLabel(projLabel, relOut), "NEW DOC");

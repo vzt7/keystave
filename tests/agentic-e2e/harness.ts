@@ -485,6 +485,7 @@ export class HeadlessWorkbenchHost {
         const entityNames: string[] = snap.entity_names ?? [];
         return {
           project_id: snap.active_project_id ?? "default",
+          project_root: snap.active_project_root,
           project_name: activeProj?.name ?? "Keystave Vault",
           project_mode: activeProj?.mode ?? "decision_os",
           active_file_path: snap.active_file_path ?? "cases/index.md",

@@ -1,7 +1,9 @@
 // Host snapshots, view deltas and local previews share one publication path.
 // Network dispatch and retries stay in ipc.ts.
 import { IPC_CONTRACT, type WorkbenchIpcCommand } from "./ipcContracts.ts";
+import { dialogStore } from "./dialogStore.ts";
 import { hooks } from "./hooks.ts";
+import { createInitialActionConfirmModalState } from "./hudModels.ts";
 import { hudStore } from "./hudStore.ts";
 import { wb } from "./state.ts";
 import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
@@ -110,6 +112,14 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
 // Only installed host data advances the five revision counters. A local preview
 // invalidates the digest so a later equal-revision full read can undo the preview.
 function publishSnapshot(snapshot: RuntimeSnapshot, hostDigest?: string): void {
+  if (wb.SNAP && (!sameProject(wb.SNAP, snapshot) ||
+    wb.SNAP.active_branch_id !== snapshot.active_branch_id)) {
+    // A host-driven switch can arrive while a destructive confirmation is open.
+    wb.treeInlineEdit = null;
+    wb.actionConfirmPendingCallback = null;
+    wb.actionConfirmModalState = createInitialActionConfirmModalState();
+    dialogStore.getState().clearActionConfirm();
+  }
   wb.SNAP = snapshot;
   if (hostDigest !== undefined) {
     wb.lastSyncedRevisions = snapshot.revisions ? { ...snapshot.revisions } : null;

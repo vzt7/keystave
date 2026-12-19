@@ -87,6 +87,7 @@ export interface PiRuntimeEdgeSummary {
 
 export interface PiRuntimeVaultContext {
   project_id: string;
+  project_root?: string;
   project_name: string;
   project_mode: string;
   active_mode_schema?: ModeSchemaManifest | null;
@@ -1768,6 +1769,11 @@ export class KeystavePiAgentRuntime {
             },
             runCommand: async (command, payload) => {
               this.assertHostProjectMatch(sessionKey, command);
+              if (command === "create_source_file" || command === "create_markdown_file") {
+                this.assertHostBranchMatch(sessionKey, command);
+                const { project_id, project_root, active_branch_id } = this.sessionVaultContext(sessionKey);
+                return runCommand(command, { ...payload, project_id, project_root, branch_id: active_branch_id });
+              }
               if (command === "extract_from_source_to_case") {
                 this.assertHostBranchMatch(sessionKey, command);
                 const { project_id, active_branch_id } = this.sessionVaultContext(sessionKey);

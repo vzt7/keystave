@@ -7,6 +7,7 @@ import {
   type ActionConfirmModalState,
   createInitialActionConfirmModalState,
 } from "./hudModels.ts";
+import { projectScope, type ProjectScope } from "./projectScope.ts";
 import type { OpenNodeInspectorOptions } from "./hooks.ts";
 import type {
   EdgeIntensityMode,
@@ -17,6 +18,7 @@ import type {
 } from "./types.ts";
 
 export interface CreateDocDialogState {
+  scope: ProjectScope;
   open: boolean;
   parentDir: string;
   seq: number;
@@ -125,7 +127,7 @@ export interface DialogStoreState {
   ): void;
   clearActionConfirm(): void;
 
-  openCreateDoc(parentDir?: string): void;
+  openCreateDoc(scope: ProjectScope, parentDir?: string): void;
   closeCreateDoc(): void;
 
   openCreateWhatIf(defaultPivotNodeId?: string): void;
@@ -164,7 +166,7 @@ export interface DialogStoreState {
   closeAll(): boolean;
 }
 
-const INITIAL_CREATE_DOC: CreateDocDialogState = { open: false, parentDir: "", seq: 0 };
+const INITIAL_CREATE_DOC: CreateDocDialogState = { scope: projectScope(null), open: false, parentDir: "", seq: 0 };
 const INITIAL_CREATE_WHATIF: CreateWhatIfDialogState = {
   open: false,
   defaultPivotNodeId: "",
@@ -250,9 +252,10 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       actionConfirmCallback: null,
     }),
 
-  openCreateDoc: (parentDir = "") =>
+  openCreateDoc: (scope, parentDir = "") =>
     set((prev) => ({
       createDoc: {
+        scope,
         open: true,
         parentDir,
         seq: prev.createDoc.seq + 1,

@@ -85,7 +85,9 @@ async function callGated(runtime: KeystavePiAgentRuntime, name: string, args: Re
 }
 
 test("the default level runs writes and asks before dangerous operations", async () => {
-  const { runtime, commands } = gatedRuntime();
+  const { runtime, commands, live } = gatedRuntime();
+  live.active_branch_id = "main";
+  runtime.syncSessionBranch("p", "main");
   const asked: PiToolConfirmation[] = [];
   const write = await callGated(runtime, "keystave_create_document", { kind: "source", id: "s1", title: "T" }, async (r) => {
     asked.push(r);
@@ -94,6 +96,8 @@ test("the default level runs writes and asks before dangerous operations", async
   assert.ok(write.result);
   assert.equal(asked.length, 0, "a reversible write does not ask");
 
+  live.active_branch_id = "what-if/a";
+  runtime.syncSessionBranch("p", "what-if/a");
   const declined = await callGated(runtime, "keystave_manage_what_if", { action: "discard" }, async (r) => {
     asked.push(r);
     return false;
@@ -445,5 +449,33 @@ test("BUILTIN_AGENT_TOOL_NAMES, host tools, and risk classification match Rust M
   }
   for (const name of agentMcpTools) {
     assert.ok(builtinSet.has(name), `host assistant tool ${name} must be in BUILTIN_AGENT_TOOL_NAMES`);
+  }
+});
+
+test("document creation only writes from the original main session and binds the root", async () => {
+  const { runtime, commands, live } = gatedRuntime();
+  Object.assign(live, { project_root: "/projects/p" });
+  const create = () => runtime.agent.state.tools.find((t) => t.name === "keystave_create_document")!;
+  runtime.syncSessionBranch("p", "what-if/a");
+  const branch = create();
+  for (const kind of ["case", "source"]) {
+    const args = { kind, id: "memo", title: "Memo" };
+    await assert.rejects(branch.execute("1", args), /main/);
+    live.active_branch_id = "main";
+    runtime.syncSessionBranch("p", "main");
+    await assert.rejects(branch.execute("2", args), /main/);
+    const main = create();
+    live.project_id = "other";
+    await assert.rejects(main.execute("3", args), /project switched/);
+    live.project_id = "p";
+    live.active_branch_id = "what-if/a";
+    await assert.rejects(main.execute("4", args), /branch switched/);
+    live.active_branch_id = "main";
+    await main.execute("5", args);
+    assert.deepEqual(commands.pop(), {
+      command: kind === "case" ? "create_markdown_file" : "create_source_file",
+      payload: { project_id: "p", project_root: "/projects/p", branch_id: "main", [kind + "_id"]: "memo", title: "Memo" },
+    });
+    assert.equal(commands.length, 0);
   }
 });

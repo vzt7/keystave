@@ -11,6 +11,18 @@ use super::batch::read_optional;
 use super::{scan_source_tree, DistillPrincipleResponse, UpsertPrincipleInput, Vault};
 
 impl Vault {
+    /// Check absence inside the same write batch as the new file and undo record.
+    pub fn create_source_document(&mut self, rel_path: &str, content: &str) -> Result<String> {
+        if !rel_path.starts_with("sources/") {
+            return Err(KeystaveError::InvalidInput(
+                "Only sources can be created as notes".into(),
+            ));
+        }
+        self.with_write_batch(|vault| {
+            vault.write_document_inner(rel_path, content, true, None, "create-source")
+        })
+    }
+
     /// Persist a note and its exact before-image in one batch. Both editors and
     /// assistants supply their baseline so stale replacements fail.
     pub fn save_source_document(

@@ -21,6 +21,7 @@ import {
   revealInFileManager,
 } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
+import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type { LangCode, RuntimeSnapshot, VaultFileEntry } from "../core/types.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
@@ -253,6 +254,7 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
   if (edit.mode === "new_note") {
     const stem = normalizedName.replace(/\.(?:md|markdown|txt)$/i, "") || normalizedName;
     const { error } = await callIpcResult("create_source_file", {
+      ...projectScope(wb.SNAP),
       source_id: normalizedName,
       title: stem,
       ...(edit.parentDir ? { parent_dir: edit.parentDir } : {}),
@@ -322,7 +324,8 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
   }
 }
 
-function confirmTrashVaultEntry(relPath: string, isFolder: boolean, childCount: number): void {
+function confirmTrashVaultEntry(scope: ProjectScope, relPath: string, isFolder: boolean, childCount: number): void {
+  if (!matchesScope(scope, wb.SNAP)) return;
   const displayName = extractVaultFileBasename(relPath) || relPath;
   const description = isFolder
     ? tf("tree.trashFolderDesc", { path: relPath, n: childCount })
@@ -336,7 +339,7 @@ function confirmTrashVaultEntry(relPath: string, isFolder: boolean, childCount: 
     targetDetail: relPath,
     confirmLabel: t("tree.trashConfirmBtn"),
     onConfirm: async () => {
-      const { error } = await callIpcResult("trash_vault_entry", { rel_path: relPath });
+      const { error } = await callIpcResult("trash_vault_entry", { ...scope, rel_path: relPath });
       if (error) {
         showToast(error, "ERROR");
         return;
@@ -488,6 +491,7 @@ export function openExplorerSubdirContextMenu(
   clientX: number,
   clientY: number,
 ): void {
+  const scope = projectScope(wb.SNAP);
   openTreeContextMenuAt(clientX, clientY, [
     {
       iconName: "plus",
@@ -515,7 +519,7 @@ export function openExplorerSubdirContextMenu(
       iconName: "trash",
       label: t("tree.ctxMoveToTrash"),
       danger: true,
-      onSelect: () => confirmTrashVaultEntry(relDir, true, fileCount),
+      onSelect: () => confirmTrashVaultEntry(scope, relDir, true, fileCount),
     },
   ], { kind: "subdir", subDir });
 }
@@ -547,6 +551,7 @@ export function openExplorerDocumentContextMenu(
   const entries: TreeContextMenuEntry[] = [];
 
   if (kind === "source") {
+    const scope = projectScope(wb.SNAP);
     const matchedEntry = wb.SNAP?.vault_files.find((f) => f.rel_path === relPath);
     const extractionState = wb.SNAP
       ? evaluateSourceExtractionStatus(
@@ -592,7 +597,7 @@ export function openExplorerDocumentContextMenu(
         iconName: "trash",
         label: t("tree.ctxMoveToTrash"),
         danger: true,
-        onSelect: () => confirmTrashVaultEntry(relPath, false, 0),
+        onSelect: () => confirmTrashVaultEntry(scope, relPath, false, 0),
       },
     );
   } else {

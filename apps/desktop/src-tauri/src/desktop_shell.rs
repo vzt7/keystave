@@ -1438,6 +1438,13 @@ mod tests {
         }
     }
 
+    fn scoped(snapshot: &Value, mut payload: Value) -> Value {
+        payload["project_id"] = snapshot["active_project_id"].clone();
+        payload["project_root"] = snapshot["active_project_root"].clone();
+        payload["branch_id"] = snapshot["active_branch_id"].clone();
+        payload
+    }
+
     /// A command that answers next to its snapshot (`agent_tool_call`, `dispatch_builtin_mcp_rpc`)
     /// must reach the webview with that answer as `result`; plain commands answer the snapshot alone.
     #[test]
@@ -1563,7 +1570,10 @@ mod tests {
         };
         let prior = call(
             "create_source_file",
-            json!({"source_id":"safe","content":"keep"}),
+            scoped(
+                &call("snapshot_state", json!({})),
+                json!({"source_id":"safe","content":"keep"}),
+            ),
         );
         let unrelated = &prior["overview"]["recent_mutations"][0]["mutation_id"];
         assert!(unrelated.is_string());

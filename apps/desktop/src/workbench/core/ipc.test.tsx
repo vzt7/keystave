@@ -1,5 +1,7 @@
 // Browser IPC with intentionally reordered Tauri replies. No real timers or host required.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { dialogStore } from "./dialogStore.ts";
+import { confirmActionConfirmModal, openActionConfirmModal } from "./modals.ts";
 import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
 import { callIpc, callIpcResult, pollSnapshotIfChanged, syncSnapshotOnHostRevisions } from "./ipc.ts";
@@ -324,4 +326,22 @@ test("a second host notification while reading triggers one follow-up for the ne
   await Promise.all([pending, next, duplicate]);
   expect(wb.SNAP?.scene).toBe(third.scene);
   expect(invoke).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  { active_project_id: "B", active_project_root: "/B" },
+  { active_project_root: "/moved" },
+  { active_branch_id: "what-if/a" },
+])("a host switch invalidates an already open confirmation and its captured callback: %j", async (scope) => {
+  const onConfirm = vi.fn();
+  openActionConfirmModal({ actionKey: "trash", title: "Trash", description: "memo.md", onConfirm });
+  const old = dialogStore.getState().actionConfirmCallback!;
+  expect(old).toBeTypeOf("function");
+  invoke.mockResolvedValueOnce({ ...snapshot({ scene: 2, files: 2 }), ...scope });
+  await callIpc("snapshot_state");
+  expect(wb.actionConfirmModalState.isOpen).toBe(false);
+  expect(dialogStore.getState().actionConfirmCallback).toBeNull();
+  expect(await confirmActionConfirmModal()).toBe(false);
+  await old();
+  expect(onConfirm).not.toHaveBeenCalled();
 });

@@ -11,7 +11,7 @@ The assistant (`#agent-panel-view`, default stage view under `对话` / `Chat` a
 ## 1. Core Invariants
 
 1. **Tools only, every call gated.** Every model tool call—including plugin `agent.tool` entries—passes `piAgentPermissions.ts` (`beforeToolCall` → `gateToolCall`; undeclared risk defaults to `write`). Settings, themes, API keys, projects, and domain modes are **never** tools.
-2. **Recorded, branch-safe writes ([PIT-32, PIT-34](../lessons/pitfalls.md)).** The assistant writes through host tools or checked workbench commands. On `what-if/*`, upserts use `upsert_what_if_node`. Editing mainline documents and extracting a source into a mainline case are refused. [Session tests](../../apps/desktop/src/piAgentPermissions.test.ts) cover inactive conversations and branch changes.
+2. **Recorded, branch-safe writes ([PIT-32, PIT-34](../lessons/pitfalls.md)).** The assistant writes through host tools or checked workbench commands. On `what-if/*`, upserts use `upsert_what_if_node`. Creating or editing mainline documents and extracting a source into a mainline case are refused. [Session tests](../../apps/desktop/src/piAgentPermissions.test.ts) cover inactive conversations and branch changes.
 3. **Host-confined secrets.** BYOK keys live only in the host encrypted secret store (`~/.keystave/secrets.enc` / `0600` fallback) or resolve at runtime from a validated host `api_key_env` ([`storage-and-bitemporal.md` §1](../arch/storage-and-bitemporal.md#1-colocated-multi-project-vault-layout)). Snapshots expose only non-secret status (`api_key_set`, availability, storage mode—never any characters of the key); LLM traffic streams exclusively host-side via `byok_proxy_stream`.
 4. **Guided setup, dual-track launchpad & confirmation gating.**
    - Fresh installs with no project, no BYOK config, and zero MCP calls auto-open the skippable fullscreen `#ks-first-run-onboarding` (`firstRunOnboarding.ts`), using `probe_agent_environment` to configure Built-in BYOK, External MCP, or Both (never storing secrets in `localStorage`).
@@ -47,7 +47,7 @@ Registered in [`piAgentRuntime.ts`](../../apps/desktop/src/piAgentRuntime.ts), [
 | `keystave_invalidate` | `read` (`write` if `apply: true`) | Stale/falsified audit, or non-destructive falsification when `apply: true`. |
 | `keystave_branch_what_if` / `keystave_distill_principle` | `read` (`write` if immediate) | Interactive inline-editable proposal/draft card (title, pivot, `initial_relation`, premise, optional decision), or executes `create_what_if_branch` / `distill_principle`. |
 | `keystave_navigate` | `view` | `open_document`, `focus_node`, `set_time_slice`, `highlight_entity`, `switch_branch`, `set_view` (including registered `canvas.view` plugins). |
-| `keystave_create_document` / `keystave_extract_source` | `write` | Creates a case or source note. Extraction requires a matching mainline session and cites the source passage in the case. |
+| `keystave_create_document` / `keystave_extract_source` | `write` | Creates a case or source note only at an unused path on main. Extraction requires a matching mainline session and cites the source passage in the case. |
 | `keystave_manage_what_if` / `keystave_undo` | `danger` | `delete_step` / `promote` / `discard` on `what-if/*`; reverts the requested pending entry only if its [file versions match](../arch/storage-and-bitemporal.md#3-sync-watcher--byte-exact-undo-protocol). |
 | plugin `agent.tool` | `risk` (`write` default) | Dynamic plugin tool with optional JSON Schema; cannot shadow built-in tools or downgrade built-in risk. |
 

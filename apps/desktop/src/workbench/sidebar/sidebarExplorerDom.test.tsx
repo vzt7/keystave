@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { confirmActionConfirmModal } from "../core/modals.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
@@ -730,4 +731,33 @@ test("case document context menu includes Focus Only This Doc action", async () 
       ),
     ).toBe(true);
   });
+});
+
+test("trash confirms the displayed path in the original project only", async () => {
+  const original = { ...makeSampleSnap("sources/alpha.md"), active_project_root: "/demo" };
+  applySnap(original);
+  render(<SidebarDocsIsland />);
+  const ask = (beforeClick?: () => void) => {
+    fireEvent.contextMenu(document.querySelector('.tree-item[data-rel-path="sources/alpha.md"]')!);
+    const trash = Array.from(document.querySelectorAll("#ks-tree-context-menu .ks-tree-ctx-item"))
+      .find((button) => button.textContent?.includes("移到废纸篓"));
+    beforeClick?.();
+    fireEvent.click(trash!);
+  };
+  const switchProject = () => applySnap({ ...original, active_project_id: "other", active_project_root: "/other" });
+  ask(switchProject);
+  expect(wb.actionConfirmModalState.isOpen).toBe(false);
+  applySnap(original);
+  ask();
+  expect(wb.actionConfirmModalState.isOpen).toBe(true);
+  switchProject();
+  await act(async () => { await confirmActionConfirmModal(); });
+  expect(calls.filter((c) => c.command === "trash_vault_entry")).toHaveLength(0);
+  applySnap(original);
+  ask();
+  await act(async () => { await confirmActionConfirmModal(); });
+  expect(calls.filter((c) => c.command === "trash_vault_entry")).toEqual([{
+    command: "trash_vault_entry",
+    payload: { project_id: "demo", project_root: "/demo", branch_id: "main", rel_path: "sources/alpha.md" },
+  }]);
 });

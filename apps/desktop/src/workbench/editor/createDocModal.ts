@@ -4,6 +4,7 @@ import { hideSidebarHoverTooltip } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { isReactOwned } from "../core/islands.ts";
 import { closeAllKsModals } from "../core/modals.ts";
+import { projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 
 function normalizeParentSubdir(raw: string): string {
@@ -22,7 +23,7 @@ export function openCreateDocumentDialog(parentDir = ""): void {
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
   }
-  dialogStore.getState().openCreateDoc(normalized);
+  dialogStore.getState().openCreateDoc(projectScope(wb.SNAP), normalized);
 }
 
 export function wireCreateDocModal(): void {

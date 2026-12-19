@@ -869,6 +869,9 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(res)?)
             }
             "clear_mutation_log" => {
+                let p: ipc_payloads::ClearMutationLogPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                wb.require_project_scope(&p.project_id, &p.project_root, &p.branch_id)?;
                 let snap = wb.clear_mutation_log()?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -1002,6 +1005,7 @@ impl TauriHostBridge {
             "create_markdown_file" => {
                 let p: ipc_payloads::CreateMarkdownFilePayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                wb.require_project_scope(&p.project_id, &p.project_root, &p.branch_id)?;
                 let case_id = p.case_id.as_str();
                 let title = p.title.as_deref().unwrap_or(case_id);
                 let snap = wb.create_markdown_file(case_id, title)?;
@@ -1228,6 +1232,7 @@ impl TauriHostBridge {
             "create_source_file" => {
                 let p: ipc_payloads::CreateSourceFilePayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                wb.require_project_scope(&p.project_id, &p.project_root, &p.branch_id)?;
                 let source_id = p.source_id.as_deref().unwrap_or("source-note");
                 let title = p.title.as_deref().unwrap_or("随写与来源手稿");
                 let parent_dir = p
@@ -1267,6 +1272,7 @@ impl TauriHostBridge {
             "trash_vault_entry" => {
                 let p: ipc_payloads::TrashVaultEntryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                wb.require_project_scope(&p.project_id, &p.project_root, &p.branch_id)?;
                 let rel_path = p.rel_path.as_str();
                 let snap = wb.trash_vault_entry(rel_path)?;
                 Ok(serde_json::to_value(snap)?)
@@ -1947,6 +1953,7 @@ fn resolve_startup_vault_for_home(
 
 #[cfg(test)]
 mod tests {
+    use super::ipc_contract_tests::scoped;
     use super::*;
     use tempfile::TempDir;
 
@@ -2530,7 +2537,12 @@ mod tests {
         let r8 = bridge
             .dispatch_ipc_command(
                 "create_markdown_file",
-                json!({ "case_id": "2026-obsidian-split", "title": "Obsidian Split Case" }),
+                scoped(
+                    &bridge
+                        .dispatch_ipc_command("snapshot_state", json!({}))
+                        .unwrap(),
+                    json!({ "case_id": "2026-obsidian-split", "title": "Obsidian Split Case" }),
+                ),
             )
             .expect("ipc 8 create_markdown_file");
         assert_eq!(r8["active_file_path"], "cases/2026-obsidian-split.md");
@@ -2746,12 +2758,12 @@ mod tests {
         let r16 = bridge
             .dispatch_ipc_command(
                 "create_source_file",
-                json!({
+                scoped(&bridge.dispatch_ipc_command("snapshot_state", json!({})).unwrap(),json!({
                     "source_id": "2026-07-01-board-notes",
                     "title": "7月1日投委会复盘随记",
                     "content": "2026-07-01 @老张 在投委会上确认：所有新合资主体必须先完成穿透尽调与共管开户。",
                     "linked_case_id": "2025-w-partnership"
-                }),
+                })),
             )
             .expect("ipc 16 create_source_file");
         assert_eq!(r16["active_file_path"], "sources/2026-07-01-board-notes.md");
@@ -2992,7 +3004,12 @@ mod tests {
         let _ = bridge
             .dispatch_ipc_command(
                 "create_markdown_file",
-                json!({ "case_id": "2026-sandbox-deduction", "title": "平行推演沙盒试算验证" }),
+                scoped(
+                    &bridge
+                        .dispatch_ipc_command("snapshot_state", json!({}))
+                        .unwrap(),
+                    json!({ "case_id": "2026-sandbox-deduction", "title": "平行推演沙盒试算验证" }),
+                ),
             )
             .expect("create_markdown_file");
         for node in [
@@ -3513,11 +3530,16 @@ kinds:
         bridge
             .dispatch_ipc_command(
                 "create_source_file",
-                json!({
-                    "source_id": "brief",
-                    "title": "Brief",
-                    "content": "# Brief\nInitial source note.\n"
-                }),
+                scoped(
+                    &bridge
+                        .dispatch_ipc_command("snapshot_state", json!({}))
+                        .unwrap(),
+                    json!({
+                        "source_id": "brief",
+                        "title": "Brief",
+                        "content": "# Brief\nInitial source note.\n"
+                    }),
+                ),
             )
             .expect("create_source_file");
 
@@ -3802,11 +3824,16 @@ kinds:
         let created = bridge
             .dispatch_ipc_command(
                 "create_source_file",
-                json!({
-                    "source_id": "delta-source",
-                    "title": "Delta Source",
-                    "content": "# Delta Source\nInitial.\n"
-                }),
+                scoped(
+                    &bridge
+                        .dispatch_ipc_command("snapshot_state", json!({}))
+                        .unwrap(),
+                    json!({
+                        "source_id": "delta-source",
+                        "title": "Delta Source",
+                        "content": "# Delta Source\nInitial.\n"
+                    }),
+                ),
             )
             .expect("create_source_file");
         let rev2: keystave_renderer::WorkbenchRevisions =
@@ -3859,7 +3886,15 @@ kinds:
             .is_empty());
 
         let cleared = bridge
-            .dispatch_ipc_command("clear_mutation_log", json!({}))
+            .dispatch_ipc_command(
+                "clear_mutation_log",
+                scoped(
+                    &bridge
+                        .dispatch_ipc_command("snapshot_state", json!({}))
+                        .unwrap(),
+                    json!({}),
+                ),
+            )
             .expect("clear_mutation_log");
         assert!(cleared["overview"]["recent_mutations"]
             .as_array()

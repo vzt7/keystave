@@ -43,6 +43,8 @@ Panel boundaries (rendered via `sidebarStore.ts` into `[data-react-island]` host
 
 ---
 
+An action confirmation expires on a project, canonical root or branch switch. The explorer binds the path when asking to trash an entry. History clears unread state only after the host accepts the command. The new-note form binds the project when opened and keeps the draft on a collision. See the [required IPC fields](../standards/ipc-and-mcp-contracts.md) and [confirmation tests](../../apps/desktop/src/workbench/core/ipc.test.tsx).
+
 ## 3. Onboarding, Settings & Global Input
 
 - **Onboarding & Project Modals**: First launch opens the skippable fullscreen `#ks-first-run-onboarding` ([`assistant.md`](assistant.md)); when no project is active, `#ks-empty-workspace-overlay` covers the stage. `#create-project-modal` opens modal-first without auto-popping the OS picker, inspects the selected folder (`inspect_project_directory`) to adapt across registered, existing `.keystave/`, and fresh directories with built-in/user modes, and lands directly on full-stage Chat (`preview` + `agent`) after submit. Missing project folders open `#relocate-project-modal`.

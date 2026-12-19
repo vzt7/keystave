@@ -124,6 +124,7 @@ function command<const P extends Fields, R extends keyof Results>(
   return { params, result, changes };
 }
 
+const projectScope = { project_id: "string", project_root: "string", branch_id: "string" } as const;
 const graph = ["scene", "files", "mutations"] as const;
 const project = [...graph, "config", "tray"] as const;
 const mode = [...graph, "config"] as const;
@@ -147,10 +148,10 @@ export const IPC_CONTRACT = {
     expected_project_id: "?string", expected_branch_id: "?string", case_id: "?string", raw_text: "string",
   }, "capture", graph),
   undo_last_mutation: command({ mutation_id: "?string" }, "undo", graph),
-  clear_mutation_log: command({}, "snapshot", ["mutations"]),
+  clear_mutation_log: command(projectScope, "snapshot", ["mutations"]),
   open_markdown_file: command({ rel_path: "string" }, "snapshot", ["files"]),
   save_markdown_file: command({
-    project_id: "string", project_root: "string", branch_id: "string",
+    ...projectScope,
     rel_path: "string", expected_content: "string", content: "string",
   }, "snapshot", ["files", "mutations"]),
   upsert_structured_node: command({ case_id: "?string", branch_id: "?string", section_heading: "?string", node: "node" }, "snapshot", graph),
@@ -168,7 +169,7 @@ export const IPC_CONTRACT = {
     label_en: "?string",
   }, "snapshot", mode),
 
-  create_markdown_file: command({ case_id: "string", title: "?string" }, "snapshot", graph),
+  create_markdown_file: command({ ...projectScope, case_id: "string", title: "?string" }, "snapshot", graph),
   switch_project: command({ project_id: "string" }, "snapshot", project),
   inspect_project_directory: command({ path: "string" }, "inspection", []),
   open_or_init_project_directory: command({ path: "string", name: "?string", mode: "?string", description: "?string" }, "snapshot", project),
@@ -211,6 +212,7 @@ export const IPC_CONTRACT = {
   }, "snapshot", graph),
 
   create_source_file: command({
+    ...projectScope,
     source_id: "?string", title: "?string", content: "?string", linked_case_id: "?string",
     parent_dir: "?string",
   }, "snapshot", ["files", "mutations"]),
@@ -218,7 +220,7 @@ export const IPC_CONTRACT = {
   move_source_entry: command({
     "from_rel|from_rel_path": "?string", to_rel: "?string", to_dir: "?string", new_name: "?string",
   }, "moved", graph),
-  trash_vault_entry: command({ rel_path: "string" }, "snapshot", graph),
+  trash_vault_entry: command({ ...projectScope, rel_path: "string" }, "snapshot", graph),
   import_external_paths_to_source_dir: command({ external_paths: "paths", target_dir: "?string" }, "imported", ["files"]),
   extract_from_source_to_case: command({
     project_id: "string", branch_id: "string",

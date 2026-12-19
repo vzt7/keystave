@@ -214,6 +214,23 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
+    /// Verify the identity captured before a confirmation, editor flush or agent turn.
+    /// The host must hold the controller lock through the following operation.
+    pub fn require_project_scope(
+        &self,
+        project_id: &str,
+        project_root: &str,
+        branch_id: &str,
+    ) -> Result<()> {
+        if self.active_project_id != project_id
+            || self.active_branch_id != branch_id
+            || fs::canonicalize(self.require_vault()?.root())?.to_string_lossy() != project_root
+        {
+            bail!("The project or branch changed before the operation");
+        }
+        Ok(())
+    }
+
     /// IPC 9. The caller must echo the document binding and bytes it actually edited.
     /// A delayed save to the previous file must not refocus it.
     pub fn save_editor_document(
@@ -226,13 +243,7 @@ impl WorkbenchController {
         content: &str,
     ) -> Result<WorkbenchHudSnapshot> {
         self.ensure_project_writable()?;
-        let root = self.require_vault()?.root();
-        if self.active_project_id != project_id
-            || self.active_branch_id != branch_id
-            || fs::canonicalize(root)?.to_string_lossy() != project_root
-        {
-            bail!("The project or branch changed before saving {rel_path}");
-        }
+        self.require_project_scope(project_id, project_root, branch_id)?;
         self.require_vault_mut()?.save_source_document(
             rel_path,
             content,
@@ -415,7 +426,7 @@ impl WorkbenchController {
         case_id: &str,
         title: &str,
     ) -> Result<WorkbenchHudSnapshot> {
-        self.ensure_project_writable()?;
+        self.require_document_creation()?;
         let clean_slug: String = case_id
             .chars()
             .map(|c| {
@@ -515,7 +526,15 @@ impl WorkbenchController {
         Ok((self.snapshot_state()?, result))
     }
 
-    /// IPC 16: Creates or updates a free-form Source / Raw Notes manuscript (`sources/<slug>.md`)
+    fn require_document_creation(&self) -> Result<()> {
+        self.ensure_project_writable()?;
+        if self.active_branch_id != "main" {
+            bail!("Creating a document requires the main branch.");
+        }
+        Ok(())
+    }
+
+    /// IPC 16: Creates a new free-form Source / Raw Notes manuscript (`sources/<slug>.md`)
     /// at the project root (or nested folder when `source_id` contains `/` or via [`Self::create_source_file_in_dir`]).
     pub fn create_source_file(
         &mut self,
@@ -537,6 +556,7 @@ impl WorkbenchController {
         linked_case_id: Option<String>,
         parent_dir: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.require_document_creation()?;
         let root = self.require_vault()?.root().to_path_buf();
         let rel_path = build_safe_source_rel_path(&root, source_id, parent_dir)?;
         // Link the note to a case only when one exists; a vault without cases links none.
@@ -564,7 +584,9 @@ impl WorkbenchController {
             )
         });
 
-        self.write_and_sync_markdown_file(&rel_path, &body, "create-source")
+        self.require_vault_mut()?
+            .create_source_document(&rel_path, &body)?;
+        self.refresh_written_document(rel_path)
     }
 
     /// Creates a new subdirectory inside `<project_dir>` for the nested `sources` Explorer tree.
@@ -720,6 +742,7 @@ impl WorkbenchController {
     /// Moves a source file/folder, case `.md`, or principles `.md` to the OS Trash (or
     /// `$KEYSTAVE_TRASH_DIR` when overridden in automated tests) instead of `unlink`ing permanently.
     pub fn trash_vault_entry(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
         let root = self.require_vault()?.root().to_path_buf();
         let clean_rel = normalize_rel_path_slashes(rel_path);
         if clean_rel.is_empty() || clean_rel == "sources" {
@@ -790,6 +813,7 @@ impl WorkbenchController {
         external_paths: &[PathBuf],
         target_dir: &str,
     ) -> Result<(WorkbenchHudSnapshot, usize)> {
+        self.ensure_project_writable()?;
         if external_paths.is_empty() {
             bail!("No external files or folders provided");
         }

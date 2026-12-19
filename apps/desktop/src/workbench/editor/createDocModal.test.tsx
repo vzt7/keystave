@@ -17,6 +17,7 @@ interface DispatchCall {
 }
 
 const calls: DispatchCall[] = [];
+let hostError: string | null = null;
 let portal: HTMLElement;
 let rootEl: HTMLElement;
 let unmountRoot: (() => void) | null = null;
@@ -32,7 +33,7 @@ beforeAll(() => {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
         calls.push({ command: args.command, payload: args.payload });
-        return { snapshot_omitted: true };
+        return { snapshot_omitted: true, error: hostError };
       },
     },
   };
@@ -43,6 +44,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  hostError = null;
   calls.length = 0;
   document.body.innerHTML = `
     <section id="ks-editor-pane" data-drawer-state="closed"></section>
@@ -59,6 +61,8 @@ beforeEach(() => {
 
   const snap = {
     active_project_id: "proj-8f3a2c",
+    active_project_root: "/ResearchVault",
+    active_branch_id: "main",
     active_file_path: "cases/q4-plan.md",
     vault_files: [{ id: "q4-plan", kind: "case", rel_path: "cases/q4-plan.md", title: "Q4 plan" }],
     projects: [{ project_id: "proj-8f3a2c", name: "ResearchVault" }],
@@ -124,8 +128,18 @@ test("without initial content the host writes its own template, and subfolder co
 
   expect(payload).not.toHaveProperty("content");
   expect(payload).toEqual({
+    project_id: "proj-8f3a2c", project_root: "/ResearchVault", branch_id: "main",
     source_id: "board-notes",
     title: "Board notes",
     parent_dir: "interviews/q3",
   });
+});
+
+test("a conflicting create retains the draft and the binding used at dialog open", async () => {
+  hostError = "Document already exists: sources/board-notes.md";
+  const { payload } = await submitDocument("Unpublished notes");
+  expect(payload).toMatchObject({ project_id: "proj-8f3a2c", project_root: "/ResearchVault", branch_id: "main" });
+  expect(isModalOpen()).toBe(true);
+  expect(byId<HTMLTextAreaElement>("new-doc-body").value).toBe("Unpublished notes");
+  expect(byId<HTMLInputElement>("new-doc-slug").value).toBe("board-notes");
 });

@@ -11,6 +11,7 @@ import {
 import { t, tf } from "./i18n.ts";
 import { isReactOwned } from "./islands.ts";
 import { closeAllPluginModals, pluginModalStore } from "./pluginModalStore.ts";
+import { matchesScope, projectScope } from "./projectScope.ts";
 import { wb } from "./state.ts";
 
 export interface ActionConfirmDialogSpec {
@@ -43,8 +44,12 @@ export function openActionConfirmModal(spec: ActionConfirmDialogSpec): void {
     cancelLabel: spec.cancelLabel || t("modal.cancelBtn"),
   });
   wb.actionConfirmModalState = next;
-  wb.actionConfirmPendingCallback = spec.onConfirm;
-  dialogStore.getState().setActionConfirm(next, spec.onConfirm);
+  const scope = projectScope(wb.SNAP);
+  const confirm = () => {
+    if (matchesScope(scope, wb.SNAP)) return spec.onConfirm();
+  };
+  wb.actionConfirmPendingCallback = confirm;
+  dialogStore.getState().setActionConfirm(next, confirm);
 }
 
 /** Closes `#ks-action-confirm-modal` without executing the pending action. */

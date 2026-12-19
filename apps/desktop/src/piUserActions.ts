@@ -97,6 +97,9 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
     description: "Creates an empty case (cases/<id>.md) or source note (sources/<id>.md) in the active project.",
     parameters: CreateDocumentParamsSchema,
     execute: async (_id, params) => {
+      if (deps.activeBranch() !== "main") {
+        throw new Error("Creating a document writes to main. Switch to main before creating a document.");
+      }
       const id = params.id.trim();
       if (params.kind === "case") {
         await deps.runCommand("create_markdown_file", { case_id: id, title: params.title });

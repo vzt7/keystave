@@ -31,6 +31,7 @@ Plugins register disposables on `PluginContext` across 7 bridges (`ctx.vault`, `
 | **Editor & Assistant** | `editor.tokenRule`, `agent.slashCommand`, `agent.tool` (risk defaults to `write`; cannot shadow built-in tools), `command` |
 | **Vault Pipelines** | `lint.rule`, `source.importer`, `vault.exporter`, `recall.seedProvider` (fail-open external/semantic seed providers fused via RRF into `keystave_recall`) |
 
+- **Source import.** The host `createSourceFile` bridge returns false on a rejected write, including [creation conflicts](../standards/ipc-and-mcp-contracts.md). Only successful drafts contribute to `writtenCount`.
 - **Indexed graph bridge (`vaultGraphIndex.ts`)**: Provides $O(1)$ revision-anchored active-branch graph queries and memoized positive-edge downstream traversal (`depends_on` inverted; negative edges excluded) so render passes never re-walk raw scene arrays.
 - **Sanitized UI modals (`ctx.ui`)**: `ui.openModal` closes host popups and mounts into Base UI `<Dialog>` via `<PluginModalHost>` after sanitizing HTML fragments (stripping scripts, handlers, `srcdoc`, and dangerous URIs).
 - **Scoped persistence (`ctx.settings`, `pluginPersistenceStore.ts`)**: Declarative `manifest.settingsSchema` persists global defaults in `~/.keystave/plugins.json` and optional per-project overrides in `.keystave/plugin-state.json` via `plugin_state_load` / `plugin_state_save`, notifying `onChange` listeners before refreshing host slots.

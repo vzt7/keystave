@@ -1,6 +1,7 @@
 // Exercise the desktop adapter with the same envelopes as desktop_shell::dispatch_ipc.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { notifyToastProviderMounted, toastManager } from "../../lib/toast.ts";
+import type { KeystavePiHostAdapter } from "../../piAgentRuntime.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
@@ -8,12 +9,13 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { wireToolbarControls } from "../toolbar/toolbarControls.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
-import { triggerAgentConversationDelete } from "./agentConversations.ts";
-import { pushAgentMessage, renderAgentChatFeed } from "./agentRender.ts";
+import { startAgentConversation, switchAgentConversation, triggerAgentConversationDelete } from "./agentConversations.ts";
+import { pushAgentMessage, renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "./agentRender.ts";
 import { onAgentFeedClick, onAgentFeedInput } from "./agentFeedActions.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
   confirmAgentQuickConfirmPopover, executeDistillPrincipleWrite, requestAgentTurnWithPopover,
+  runModeKickoffInterview, runAgentQuickSkill,
 } from "./agentSkills.ts";
 
 // The runtime selects the native conversation store at module initialization.
@@ -53,12 +55,151 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetAgentSessionFeedsForTest();
   invoke.mockReset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   installHeadlessSnapshot(null);
   hudStore.setState({ snapshot: null });
   document.body.replaceChildren();
+});
+
+test.each(["confirm_risky", "autonomous"])("interviews, proposals and audits block writes even with %s permission", async (level) => {
+  invoke.mockResolvedValue([]);
+  const adapter = (piAgentRuntime as unknown as { adapter: KeystavePiHostAdapter }).adapter;
+  const relay = adapter.relayLlmStream;
+  const config = piAgentRuntime.getEndpointConfig();
+  const plugin = vi.fn(() => "should never run");
+  const refusals: string[] = [];
+  adapter.relayLlmStream = async (_api, body) => {
+    const messages = (body as any).messages;
+    if (messages.at(-1).role === "tool") {
+      refusals.push(...messages.slice(-2).map((m: any) => m.content));
+      return { status: 200, body: { choices: [{ message: { content: "Finished" }, finish_reason: "stop" }] } };
+    }
+    const tool_calls = [
+      { id: "create", type: "function", function: { name: "keystave_create_document",
+        arguments: JSON.stringify({ kind: "source", id: "unapproved", title: "Unapproved" }) } },
+      { id: "plugin", type: "function", function: { name: "plugin_write", arguments: "{}" } },
+    ];
+    return { status: 200, body: { choices: [{ message: { tool_calls }, finish_reason: "tool_calls" }] } };
+  };
+  try {
+    piAgentRuntime.setDynamicPluginTools([{ name: "plugin_write", description: "write", execute: plugin }]);
+    piAgentRuntime.setPermissionLevel(level);
+    piAgentRuntime.setEndpointConfig({ enabled: true, provider: "openai", modelId: "mock" });
+    startAgentConversation();
+    await runModeKickoffInterview();
+    const skills = ["mode_design", "propose_what_if", "distill_principle", "inspect_stale", "trace_entities", "audit_project"];
+    for (const skill of skills) {
+      startAgentConversation();
+      await runAgentQuickSkill(skill, "review");
+    }
+    expect(refusals).toHaveLength(2 * (1 + skills.length));
+    for (const refusal of refusals) expect(refusal).toMatch(/Refused: .*read_only/);
+    expect(plugin).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.some(([name]) => name === "dispatch_ipc")).toBe(false);
+  } finally {
+    piAgentRuntime.setDynamicPluginTools([]);
+    piAgentRuntime.setPermissionLevel("confirm_risky");
+    piAgentRuntime.setEndpointConfig(config);
+    adapter.relayLlmStream = relay;
+  }
+});
+
+test("a background draft can still be proposed and keeps its own project's source candidates", async () => {
+  invoke.mockResolvedValue([]);
+  const adapter = (piAgentRuntime as unknown as { adapter: KeystavePiHostAdapter }).adapter;
+  const relay = adapter.relayLlmStream;
+  const config = piAgentRuntime.getEndpointConfig();
+  const a = snapshot(1);
+  a.scene.nodes[0].status = "stale";
+  installHeadlessSnapshot(a);
+  adapter.relayLlmStream = async (_api, body) => {
+    if ((body as any).messages.at(-1).role === "tool") {
+      const b = snapshot(2, "B");
+      b.scene.nodes[0].status = "stale";
+      installHeadlessSnapshot(b);
+      syncAgentProjectScope();
+      return { status: 200, body: { choices: [{ message: { content: "Done" }, finish_reason: "stop" }] } };
+    }
+    const tool_calls = [{ id: "draft", type: "function", function: {
+      name: "keystave_distill_principle",
+      arguments: JSON.stringify({ title: "Rule", content: "A draft", derived_from: ["other-1"], commit_immediately: false }),
+    } }];
+    return { status: 200, body: { choices: [{ message: { tool_calls }, finish_reason: "tool_calls" }] } };
+  };
+  try {
+    piAgentRuntime.setEndpointConfig({ enabled: true, provider: "openai", modelId: "mock" });
+    startAgentConversation();
+    await runAgentQuickSkill("distill_principle");
+    expect(wb.SNAP?.active_project_id).toBe("B");
+    expect(wb.agentChatHistory).toEqual([]);
+    installHeadlessSnapshot(a);
+    syncAgentProjectScope();
+    expect(wb.agentChatHistory[0]?.card?.draft?.candidates.map((c) => c.id)).toEqual(["#other-1"]);
+    expect(invoke.mock.calls.some(([name]) => name === "dispatch_ipc")).toBe(false);
+  } finally {
+    piAgentRuntime.setEndpointConfig(config);
+    adapter.relayLlmStream = relay;
+  }
+});
+
+test("a delayed transcript never replaces another project's feed or aliases the previous conversation", async () => {
+  let finish!: (transcript: unknown) => void;
+  invoke.mockImplementation(async (name, args) => name === "agent_session_load" && args.conversationId === "slow"
+    ? new Promise((resolve) => { finish = resolve; }) : []);
+  startAgentConversation();
+  pushAgentMessage({ role: "user", htmlBody: "previous conversation" });
+  const pending = switchAgentConversation("slow");
+  expect(wb.agentChatHistory).toEqual([]);
+  installHeadlessSnapshot(snapshot(2, "B"));
+  syncAgentProjectScope();
+  finish([{ role: "user", content: "project A transcript", timestamp: 123 }]);
+  await pending;
+  expect(wb.agentChatHistory).toEqual([]);
+  expect(piAgentRuntime.getActiveSessionKey()).toMatch(/^B::main::/);
+  installHeadlessSnapshot(snapshot(3));
+  syncAgentProjectScope();
+  await vi.waitFor(() => expect(wb.agentChatHistory[0]?.htmlBody).toContain("project A transcript"));
+  expect(wb.agentChatHistory).toHaveLength(1);
+});
+
+test.each(["project", "conversation"])("a committed principle retires its own draft after a %s switch", async (change) => {
+  let finish!: (value: unknown) => void;
+  invoke.mockImplementation(async name => name === "dispatch_ipc" ? new Promise(resolve => { finish = resolve; }) : []);
+  document.body.innerHTML = '<div id="agent-chat-feed"></div>';
+  startAgentConversation();
+  const owner = piAgentRuntime.getActiveConversationId("A", "main");
+  pushAgentMessage({
+    role: "agent", id: "late", htmlBody: "",
+    card: { kind: "principle_draft", title: "Draft", tone: "gold",
+      draft: { title: "Late", content: "A's principle", sources: [], candidates: [] } },
+  });
+  const target = document.querySelector('[data-card-action="write-principle"]')!;
+  const pending = onAgentFeedClick({ target } as unknown as MouseEvent);
+  if (change === "project") {
+    installHeadlessSnapshot(snapshot(3, "B"));
+    syncAgentProjectScope();
+  }
+  startAgentConversation();
+  finish({ snapshot: snapshot(2), result: {
+    project_id: "A", branch_id: "main", file_path: "principles/core-principles.md",
+    principle_id: "assigned", mutation_id: "mut-late",
+  } });
+  await pending;
+  expect(wb.agentChatHistory).toEqual([]);
+  if (change === "project") {
+    expect(wb.SNAP?.active_project_id).toBe("B");
+    installHeadlessSnapshot(snapshot(4));
+    syncAgentProjectScope();
+  } else {
+    await switchAgentConversation(owner);
+  }
+  expect(wb.agentChatHistory[0].card?.done).toBe(true);
+  expect(wb.agentChatHistory[1].card?.mutationId).toBe("mut-late");
+  await onAgentFeedClick({ target } as unknown as MouseEvent);
+  expect(invoke.mock.calls.filter(([name]) => name === "dispatch_ipc")).toHaveLength(1);
 });
 
 test("native transcript saves and deletes include the root and a two-click delete cannot cross roots", async () => {

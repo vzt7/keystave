@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { summarizeToolCall } from "./agentConfirm.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+
+test("a sandbox deletion displays only the matching branch's step, never its mainline twin", () => {
+  const previous = wb.SNAP;
+  const args = { action: "delete_step", branch_id: "what-if/b", node_id: "n" };
+  try {
+    wb.SNAP = {
+      active_branch_id: "main", vault_files: [],
+      scene: { nodes: [
+        { node_id: "n", branch_id: "main", content: "main text" },
+        { node_id: "n", branch_id: "what-if/b", content: "sandbox text" },
+      ] },
+    } as unknown as RuntimeSnapshot;
+    const summary = summarizeToolCall("keystave_manage_what_if", args, "main");
+    assert.match(summary.detail, /sandbox text/);
+    const hidden = summarizeToolCall("keystave_manage_what_if", { ...args, branch_id: "what-if/c" }, "main");
+    assert.doesNotMatch(hidden.detail, /main text|sandbox text/);
+  } finally {
+    wb.SNAP = previous;
+  }
+});
 
 test("a confirmation names the operation, its target and what would change", () => {
   const edit = summarizeToolCall(
@@ -21,6 +43,15 @@ test("a confirmation names the operation, its target and what would change", () 
   );
   assert.match(upsert.title, /what-if\/a/);
   assert.equal(upsert.detail, "+ [note] #n-1 补充");
+
+  const scoped = summarizeToolCall("keystave_upsert", {
+    case_id: "review", branch_id: "what-if/ignored",
+    nodes: [{ kind: "note", content: "A", causes: ["d"], sources: ["sources/a.md#L2"] }],
+  }, "main");
+  assert.match(scoped.title, /review/);
+  assert.doesNotMatch(scoped.title, /ignored/);
+  assert.match(scoped.detail, /causes.*"d"/);
+  assert.match(scoped.detail, /sources\/a.md#L2/);
 
   const plugin = summarizeToolCall("audit_causal_risk", { node_id: "n-1" }, "main");
   assert.match(plugin.title, /audit_causal_risk/);

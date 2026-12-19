@@ -180,7 +180,6 @@ test("on a what-if branch upsert writes multi-edge sandbox steps with entities, 
   assert.equal(calls.length, 0);
   assert.deepEqual(steps[0], {
     branch_id: "what-if/a",
-    case_id: "w",
     nodes: [{
       id: "w-1",
       kind: "decision",
@@ -195,6 +194,19 @@ test("on a what-if branch upsert writes multi-edge sandbox steps with entities, 
   });
   assert.match(text(result), /sandbox/);
   assert.doesNotMatch(text(result), /were not added/);
+});
+
+test("sandbox steps never infer a case from an external edge or forward undeclared metadata", async () => {
+  const { deps, steps } = fakeHost({ active_branch_id: "what-if/a" });
+  const node = { content: "A local step", causes: ["d-401"] };
+  await hostUpsert(deps, { case_id: "cases/local.md", nodes: [node] });
+  assert.equal(steps[0].case_id, "local");
+  await hostUpsert(deps, { nodes: [node] });
+  assert.ok(!("case_id" in steps[1]));
+  for (const extra of [{ is_folded: true }, { recorded_at: "2000-10-01" }, { invalidated_at: "2000-10-02" }]) {
+    await assert.rejects(hostUpsert(deps, { nodes: [{ ...node, ...extra }] }), /Unsupported node field/);
+  }
+  assert.equal(steps.length, 2);
 });
 
 test("invalidate finds the case of its target and reports the cascade", async () => {

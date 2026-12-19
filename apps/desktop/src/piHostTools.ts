@@ -266,7 +266,7 @@ const UpsertNodeSchema = Type.Object({
       }),
     ),
   ),
-});
+}, { additionalProperties: false });
 
 export type UpsertNodeInput = Static<typeof UpsertNodeSchema>;
 
@@ -282,7 +282,7 @@ export const UpsertParamsSchema = Type.Object({
   raw_text: Type.Optional(
     Type.String({ description: "Alternative to nodes: a plain-language note the workbench structures itself" }),
   ),
-});
+}, { additionalProperties: false });
 
 function writtenNodeId(raw: unknown): string {
   const id = typeof raw === "string" ? cleanId(raw) : "";
@@ -290,7 +290,34 @@ function writtenNodeId(raw: unknown): string {
   return id;
 }
 
-const cleanCaseId = (raw: string) => raw.trim().replace(/^cases\//, "").replace(/\.md$/, "");
+function cleanCaseId(raw: string): string {
+  const id = raw.trim().replace(/^cases\//, "").replace(/\.md$/, "").trim();
+  if (!id || id.includes("/") || id.includes("\\") || id.endsWith(".md")) {
+    throw new Error("Pass a single case_id.");
+  }
+  return id;
+}
+
+/** Bind defaults once on pi-agent's validated argument copy, before any approval awaits.
+ * Direct/evaluation callers also pass through this boundary without relying on a schema validator. */
+export function prepareUpsert(view: HostVaultView, params: Static<typeof UpsertParamsSchema>) {
+  for (const key of Object.keys(params)) {
+    if (!Object.hasOwn(UpsertParamsSchema.properties, key)) throw new Error(`Unsupported upsert field: ${key}`);
+  }
+  for (const node of params.nodes ?? []) {
+    for (const key of Object.keys(node)) {
+      if (!Object.hasOwn(UpsertNodeSchema.properties, key)) throw new Error(`Unsupported node field: ${key}`);
+    }
+  }
+  if (params.case_id !== undefined) {
+    params.case_id = cleanCaseId(params.case_id);
+  } else if (!isWhatIf(view.active_branch_id)) {
+    const open = caseOfActiveFile(view);
+    if (open) params.case_id = cleanCaseId(open);
+    else if (!params.nodes?.length && params.raw_text?.trim()) params.case_id = "inbox-dump";
+    else throw new Error("Pass case_id: no case document is open.");
+  }
+}
 
 export async function hostUpsert(
   deps: HostToolDeps,
@@ -298,6 +325,7 @@ export async function hostUpsert(
 ): Promise<AgentToolResult<any>> {
   const view = deps.getVaultContext();
   const branch = view.active_branch_id || "main";
+  prepareUpsert(view, params);
   const nodes = (params.nodes ?? []).map((n) => {
     // The scene can be stale or hide folded nodes. Only Core may allocate ids.
     const id = cleanId(n.id ?? "");
@@ -305,13 +333,15 @@ export async function hostUpsert(
     const cleanedSources = n.sources
       ?.map((s) => s.trim().replace(/^-?\s*@source:\s*/i, ""))
       .filter(Boolean);
-    const { node_type: _legacyType, ...rest } = n;
     return {
-      ...rest,
       id,
       kind: resolvedKind,
+      content: n.content,
+      ...(n.maturity !== undefined ? { maturity: n.maturity } : {}),
+      ...(n.event_time !== undefined ? { event_time: n.event_time } : {}),
+      ...(n.entities !== undefined ? { entities: n.entities } : {}),
       ...Object.fromEntries(EDGE_FIELDS.filter((f) => n[f]).map((f) => [f, n[f]!.map(cleanId)])),
-      ...(cleanedSources && cleanedSources.length > 0 ? { sources: cleanedSources } : {}),
+      ...(cleanedSources ? { sources: cleanedSources } : {}),
     };
   });
   if (nodes.length === 0) throw new Error("Pass at least one node (or raw_text).");
@@ -324,11 +354,9 @@ export async function hostUpsert(
       if (node.id && requested.has(node.id)) throw new Error(`Duplicate sandbox step #${node.id}.`);
       if (node.id) requested.add(node.id);
     }
-    const firstTarget = EDGE_FIELDS.flatMap((field) => nodes[0][field] ?? [])[0];
     const receipt = await deps.upsertWhatIfNodes({
       branch_id: branch,
-      case_id: params.case_id ? cleanCaseId(params.case_id) :
-        view.nodes.find((n) => cleanId(n.node_id) === firstTarget)?.case_id,
+      ...(params.case_id ? { case_id: params.case_id } : {}),
       nodes,
     });
     if (!Array.isArray(receipt?.upserted_node_ids) || receipt.upserted_node_ids.length !== nodes.length ||
@@ -356,9 +384,7 @@ export async function hostUpsert(
     );
   }
 
-  const rawCaseId = params.case_id ? cleanCaseId(params.case_id) : caseOfActiveFile(view);
-  if (!rawCaseId) throw new Error("Pass case_id: no case document is open.");
-  const caseId = rawCaseId;
+  const caseId = params.case_id;
   const result: any = await deps.callTool("keystave_upsert", {
     case_id: caseId,
     section_heading: params.section_heading,
@@ -388,15 +414,24 @@ export async function hostUpsert(
   });
 }
 
+export function prepareInvalidation(view: HostVaultView, params: { target_node_id?: string; case_id?: string }) {
+  if (!params.target_node_id) throw new Error("Pass target_node_id: the node to falsify.");
+  const target = cleanId(params.target_node_id);
+  const matches = view.nodes.filter((n) => cleanId(n.node_id) === target);
+  const owner = matches.find((n) => (n.branch_id || "main") === (view.active_branch_id || "main")) ??
+    matches.find((n) => (n.branch_id || "main") === "main");
+  const caseId = params.case_id ?? owner?.case_id;
+  if (!caseId) throw new Error(`#${target} is not in this project or branch; pass case_id if it is new.`);
+  params.case_id = cleanCaseId(caseId);
+  return { target, caseId: params.case_id };
+}
+
 export async function hostInvalidate(
   deps: HostToolDeps,
   params: { target_node_id?: string; falsified_by_node_id?: string; invalidated_at?: string; case_id?: string },
 ): Promise<AgentToolResult<any>> {
-  if (!params.target_node_id) throw new Error("Pass target_node_id: the node to falsify.");
   const view = deps.getVaultContext();
-  const target = cleanId(params.target_node_id);
-  const caseId = params.case_id ?? view.nodes.find((n) => cleanId(n.node_id) === target)?.case_id;
-  if (!caseId) throw new Error(`#${target} is not in this project; pass case_id if it is new.`);
+  const { target, caseId } = prepareInvalidation(view, params);
   const result: any = await deps.callTool("keystave_invalidate", {
     case_id: caseId,
     target_node_id: target,
@@ -470,7 +505,10 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
       "Read the document first and quote old_text exactly. Undoable.",
     parameters: EditDocumentParamsSchema,
     execute: async (_id, params) => {
-      const result: any = await deps.callTool("keystave_edit_document", { ...params });
+      const { path, old_text, new_text, replace_all } = params;
+      const result: any = await deps.callTool("keystave_edit_document", {
+        path, old_text, new_text, ...(replace_all !== undefined ? { replace_all } : {}),
+      });
       const replaced = Number(result?.replacements ?? 1);
       return textResult(`Edited ${params.path} (${replaced} replacement${replaced === 1 ? "" : "s"}).`, {
         kind: "write_diff",

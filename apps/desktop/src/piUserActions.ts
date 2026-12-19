@@ -57,7 +57,8 @@ const CreateDocumentParamsSchema = Type.Object({
 const ExtractSourceParamsSchema = Type.Object({
   source_path: Type.String({ description: "sources/<id>.md to extract from" }),
   target_case_id: Type.String({ description: "Case that receives the extracted node (cites the source)" }),
-  excerpt: Type.Optional(Type.String({ description: "The passage to extract; defaults to the whole note" })),
+  excerpt: Type.Optional(Type.String({ description: "Exact passage to extract, defaults to the first two body lines" })),
+  line_range: Type.Optional(Type.String({ description: "One-based source lines, e.g. L4 or L4-L8. Include when selecting a specific occurrence." })),
 });
 
 const ManageWhatIfParamsSchema = Type.Object({
@@ -132,18 +133,23 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
       if (deps.activeBranch() !== "main") {
         throw new Error("Source extraction writes a mainline case. Switch to main before extracting a source.");
       }
+      if (!params.source_path.trim() || !params.target_case_id.trim()) {
+        throw new Error("Name a source_path and target_case_id before extracting.");
+      }
       await deps.runCommand("extract_from_source_to_case", {
         source_path: params.source_path,
         case_id: params.target_case_id,
         raw_excerpt: params.excerpt,
+        ...(params.line_range !== undefined ? { line_range: params.line_range } : {}),
       });
       const path = `cases/${params.target_case_id}.md`;
-      return done(`Extracted ${params.source_path} into ${path}.`, {
+      const source = params.source_path + (params.line_range ? "#" + params.line_range.replace(/^#/, "") : "");
+      return done(`Extracted ${source} into ${path}.`, {
         kind: "write_diff",
-        traceDetail: `${params.source_path} → ${path}`,
+        traceDetail: `${source} → ${path}`,
         traceResult: "extracted",
         filePath: path,
-        diffCode: `+ @source: ${params.source_path}`,
+        diffCode: `+ @source: ${source}`,
       });
     },
   };
@@ -163,8 +169,10 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
         await deps.runCommand("delete_what_if_node", { branch_id: branch, node_id: cleanId(params.node_id) });
       } else if (params.action === "promote") {
         await deps.runCommand("promote_what_if_branch", { branch_id: branch, case_id: params.case_id });
-      } else {
+      } else if (params.action === "discard") {
         await deps.runCommand("discard_what_if_branch", { branch_id: branch });
+      } else {
+        throw new Error("Unknown what-if action.");
       }
       const what =
         params.action === "delete_step"
@@ -188,6 +196,7 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
     description: "Restores a document to how it was before a recorded change (mutation_log), like the undo button on a write card.",
     parameters: UndoParamsSchema,
     execute: async (_id, params) => {
+      if (!params.mutation_id.trim()) throw new Error("Pass the mutation_id of the change to undo.");
       await deps.runCommand("undo_last_mutation", { mutation_id: params.mutation_id.trim() });
       return done(`Reverted ${params.mutation_id}.`, {
         kind: "undo",

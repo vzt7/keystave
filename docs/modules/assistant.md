@@ -55,16 +55,20 @@ For read tools the host checks the [snapshot baseline](../standards/ipc-and-mcp-
 
 Desktop capture, document creation, principle distillation and scenario creation pin the initiating project and branch. The [desktop adapter](../../apps/desktop/src/workbench/core/writeReceipts.ts) checks the host's result before reporting success, independently of which snapshot is installed. A capture, document or principle card can undo only its own mutation. Document cards show the exact path the host created. A combined card covering multiple writes leaves individual undo actions in History. Scenario cards show the allocated branch and step IDs.
 
-A principle draft locks its fields, source chips and submit action until the write completes. Rejection unlocks the original draft. A successful submission retires it. [Regression tests](../../apps/desktop/src/workbench/agent/agentWriteReceipts.test.tsx) exercise failed writes, missing receipts and out-of-order replies.
+A principle draft locks its fields, source chips and submit action until the write completes. Rejection unlocks the original draft. A verified receipt retires the draft and adds the undo card to the submitting conversation even after the user switches conversations or projects. A late receipt cannot replace the current project's snapshot. A pending conversation load renders only if the same project, root, branch and conversation remain active. [Regression tests](../../apps/desktop/src/workbench/agent/agentWriteReceipts.test.tsx) exercise failed writes, missing receipts and out-of-order replies.
 
 **Permission matrix (`[agent] permission` via `set_agent_permission`, default `confirm_risky`)**:
-- Phase-one import and batch scans force `read_only` for that turn, including plugin calls. The gate rejects writes even when the configured policy would allow them. Parallel conversations retain their own policy. The confirmed extraction runs as a separate turn with normal permission checks.
+- Empty-project interviews, `/mode`, phase-one import, batch scans, audits and proposal skills force `read_only` for that turn, including plugin calls. The gate rejects writes even when the configured policy would allow them. Parallel conversations retain their own policy. The confirmed extraction runs as a separate turn with normal permission checks. The `/whatif` and `/distill` skills can prepare drafts for manual submission.
 - `read_only`: allows `read`/`view`, blocks `write`/`danger`.
 - `confirm_writes`: confirms `write` and `danger`.
 - `confirm_risky` *(default)*: allows `write`, confirms `danger`.
 - `autonomous`: allows all.
 
-Confirmations render an in-feed approval card (`agentConfirm.ts`); declines or aborts return a non-retriable tool refusal so the turn terminates cleanly.
+Confirmations render an in-feed approval card (`agentConfirm.ts`). Declines or aborts return a non-retriable tool refusal. Before approval, the [gate](../../apps/desktop/src/piAgentRuntime.ts) rejects undeclared upsert fields and binds the destination and node metadata shown in the card. On main, an omitted case uses the case open when the turn began. Without an open case, structured writes require a case ID and plain notes default to `inbox-dump`. Scenario steps use the branch's declared case unless the caller explicitly supplies a matching case.
+
+Immediate scenario creation requires an explicit pivot before approval. A draft may leave the pivot open for the user to choose.
+
+For [editor selections](workbench-and-editor.md#43-source-citations-extraction--mutation-diff), the built-in assistant binds the passage to the turn. Both extraction tools use its citation range and reject conflicting anchors. For a structured upsert, the adapter also forwards the original selected text for host verification under the write lock. The model cannot supply that verification field. [Permission tests](../../apps/desktop/src/piAgentPermissions.test.ts) exercise both routes.
 
 ---
 

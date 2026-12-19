@@ -444,7 +444,10 @@ export async function callDynamicIpcResult(
       return { snapshot: wb.SNAP as RuntimeSnapshot, result: null,
         error: t(command === "save_markdown_file" ? "doc.saveUnconfirmed" : "agent.writeUnconfirmed") };
     }
-    if (raw != null && !applyReply(raw, command, request)) {
+    // A confirmed principle must retire the originating draft even if the user
+    // has since opened another project. Never publish its snapshot over that project.
+    const principle = command === "distill_principle";
+    if (raw != null && !(principle && !sameProject()) && !applyReply(raw, command, request)) {
       // Retry only the read, never the command (which may have written to disk).
       const retry = beginSnapshotRequest(false);
       const full = await tauriInvoke("dispatch_ipc", { command: "snapshot_state", payload: {} });
@@ -455,7 +458,7 @@ export async function callDynamicIpcResult(
     // An MCP overview is allowed to select another project. Other late successes
     // cannot authorize follow-up UI actions on a different project.
     const error = ipcErrorOf(raw);
-    if (!error && access !== "Mcp" && !sameProject()) return stale();
+    if (!error && access !== "Mcp" && !principle && !sameProject()) return stale();
     return { snapshot: wb.SNAP as RuntimeSnapshot, error, result: ipcValueOf(raw) };
   } finally {
     release?.();

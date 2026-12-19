@@ -231,11 +231,16 @@ export function resolveActiveSourceExtractionSelection(): ActiveSourceExtraction
     const state = wb.editorView.state;
     const sel = state.selection.main;
     if (sel.from !== sel.to) {
-      const selectedText = state.sliceDoc(sel.from, sel.to).trim().replace(/\s+/g, " ");
+      const selected = state.doc.sliceString(sel.from, sel.to);
+      const selectedText = selected.trim();
       if (selectedText.length > 0) {
         rawExcerpt = selectedText;
-        const startLine = state.doc.lineAt(sel.from).number + wb.currentFrontmatterLineCount;
-        const endLine = state.doc.lineAt(sel.to).number + wb.currentFrontmatterLineCount;
+        // CodeMirror's end offset is exclusive. Anchor the first and last
+        // retained characters and preserve whitespace inside the passage.
+        const first = sel.from + selected.indexOf(selectedText);
+        const last = first + selectedText.length - 1;
+        const startLine = state.doc.lineAt(first).number + wb.currentFrontmatterLineCount;
+        const endLine = state.doc.lineAt(last).number + wb.currentFrontmatterLineCount;
         lineRange = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
       }
     }

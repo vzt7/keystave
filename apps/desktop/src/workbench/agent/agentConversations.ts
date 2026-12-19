@@ -56,9 +56,15 @@ export async function switchAgentConversation(conversationId: string): Promise<v
   syncAgentProjectScope();
   closeAgentConversationMenu();
   if (piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === conversationId) return;
+  const origin = projectScope(wb.SNAP);
   stashAgentConversationFeed();
-  const transcript = await piAgentRuntime.switchConversation(s.projectId, s.branchId, conversationId);
-  if (piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) !== conversationId) return;
+  const loading = piAgentRuntime.switchConversation(s.projectId, s.branchId, conversationId);
+  // Selection changes synchronously. Bind the new feed now so a second switch
+  // cannot stash the previous transcript under the pending conversation.
+  showAgentConversationFeed(conversationId, []);
+  const transcript = await loading;
+  if (!matchesScope(origin, wb.SNAP) ||
+      piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) !== conversationId) return;
   showAgentConversationFeed(conversationId, transcript);
 }
 
@@ -71,9 +77,9 @@ export async function deleteAgentConversation(
     showToast(t("agent.conversationBusy"), "AGENT");
     return;
   }
-  const wasActive = piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === conversationId;
+  let fresh: string | undefined;
   try {
-    await piAgentRuntime.deleteConversation(s.projectId, s.branchId, conversationId, origin.project_root);
+    fresh = await piAgentRuntime.deleteConversation(s.projectId, s.branchId, conversationId, origin.project_root);
   } catch (err) {
     showToast(
       `${t("agent.conversationDeleteFailed")} ${err instanceof Error ? err.message : String(err)}`,
@@ -83,8 +89,8 @@ export async function deleteAgentConversation(
   }
   if (!matchesScope(origin, wb.SNAP)) return;
   forgetAgentConversationFeed(conversationId);
-  if (wasActive) {
-    openFreshAgentConversationFeed(piAgentRuntime.getActiveConversationId(s.projectId, s.branchId));
+  if (fresh && piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === fresh) {
+    openFreshAgentConversationFeed(fresh);
   }
   await renderAgentConversationMenu();
 }
@@ -153,8 +159,9 @@ export async function renderAgentConversationMenu(): Promise<void> {
   const s = scope();
   if (!s) return;
   const token = ++menuRenderToken;
+  const origin = projectScope(wb.SNAP);
   const rows = await piAgentRuntime.listConversations(s.projectId, s.branchId);
-  if (token !== menuRenderToken) return;
+  if (token !== menuRenderToken || !matchesScope(origin, wb.SNAP)) return;
   const activeId = piAgentRuntime.getActiveConversationId(s.projectId, s.branchId);
   const busyIds = piAgentRuntime.getBusyConversationIds(s.projectId, s.branchId);
   const pendingConfirmIds = getPendingConfirmationConversationIds(s.projectId, s.branchId);

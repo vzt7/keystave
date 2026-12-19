@@ -36,6 +36,8 @@ import {
   hostInvalidate,
   hostRecall,
   hostUpsert,
+  prepareUpsert,
+  prepareInvalidation,
   HostRecallParamsSchema,
   UpsertParamsSchema,
   type ExternalRecallSeedPayload,
@@ -260,10 +262,50 @@ interface SessionRef {
   conversationId: string;
 }
 
+/** Owned by the extraction UI, independent of any line numbers chosen by the model. */
+export interface PiSourceSelection {
+  source_path: string;
+  line_range: string;
+  excerpt: string;
+}
+
+function bindSourceSelection(tool: string, args: Record<string, unknown>, selected: PiSourceSelection) {
+  const { source_path, line_range, excerpt } = selected;
+  const anchor = source_path + "#" + line_range;
+  if (tool === "keystave_extract_source") {
+    if (args.source_path !== source_path ||
+        (args.line_range !== undefined && String(args.line_range).replace(/^#/, "") !== line_range) ||
+        (args.excerpt !== undefined && String(args.excerpt).replace(/\r\n/g, "\n").trim() !== excerpt)) {
+      throw new Error(`Extract only the selected passage at ${anchor}.`);
+    }
+    Object.assign(args, selected);
+  } else if (tool === "keystave_upsert") {
+    if (!Array.isArray(args.nodes) || !args.nodes.length) throw new Error("Extract the selection using structured nodes.");
+    for (const node of args.nodes) {
+      let cited = false;
+      const sources = (node.sources ?? []).map((source: string) => {
+        const ref = source.trim().replace(/^-?\s*@source:\s*/i, "");
+        if (ref === source_path || ref.startsWith(source_path + ' "')) {
+          cited = true;
+          return anchor + ref.slice(source_path.length);
+        }
+        if (ref.startsWith(source_path + "#")) {
+          if (ref !== anchor && !ref.startsWith(anchor + ' "')) throw new Error(`Cite the selected passage at ${anchor}.`);
+          cited = true;
+        }
+        return ref;
+      });
+      node.sources = cited ? sources : [...sources, anchor];
+    }
+  }
+}
+
 interface RunningTurnState {
   lang: "zh" | "en";
   intentOverride: "auto" | "ask" | "weave";
   readonly readOnly: boolean;
+  readonly selectedSource?: PiSourceSelection;
+  readonly activeFilePath: string;
   confirm?: PiConfirmHandler;
   ref: SessionRef;
   initialUserText: string;
@@ -434,6 +476,12 @@ const EMPTY_USAGE = {
 
 function cleanId(id: string): string {
   return id.replace(/^#/, "");
+}
+
+function requiredPivot(value: unknown): string {
+  const pivot = typeof value === "string" ? value.trim() : "";
+  if (!/[^#\s]/.test(pivot)) throw new Error("Pass pivot_node_id before creating a what-if branch.");
+  return pivot;
 }
 
 const KEYSTAVE_SYSTEM_PROMPT = [
@@ -731,13 +779,32 @@ export class KeystavePiAgentRuntime {
     );
     const permission = this.turnPermission(sessionKey);
     const gate = gateFor(permission, risk);
-    if (gate === "allow") return undefined;
     if (gate === "block") {
       return {
         block: true,
         reason: `Refused: the assistant permission level is ${permission} for this turn, which does not allow ${risk} operations. Describe the proposed change without applying it.`,
       };
     }
+    // pi-agent-core passes this validated copy to execute after the gate. Pin
+    // default destinations on that copy before a confirmation can yield.
+    try {
+      const turn = this.runningTurns.get(sessionKey);
+      if (turn?.selectedSource && ["keystave_upsert", "keystave_extract_source"].includes(ctx.toolCall.name)) {
+        if (turn.ref.branchId !== "main") throw new Error("Switch to main before extracting a selected passage.");
+        bindSourceSelection(ctx.toolCall.name, args, turn.selectedSource);
+      }
+      if (ctx.toolCall.name === "keystave_upsert") {
+        const view = this.sessionVaultContext(sessionKey);
+        prepareUpsert(turn ? { ...view, active_file_path: turn.activeFilePath } : view, args);
+      } else if (ctx.toolCall.name === "keystave_invalidate" && args.apply === true) {
+        prepareInvalidation(this.sessionVaultContext(sessionKey), args);
+      } else if (ctx.toolCall.name === "keystave_branch_what_if" && args.auto_execute === true) {
+        args.pivot_node_id = requiredPivot(args.pivot_node_id);
+      }
+    } catch (error) {
+      return { block: true, reason: String(error) };
+    }
+    if (gate === "allow") return undefined;
     if (!confirm) {
       return { block: true, reason: "Refused: this operation needs the user's confirmation, and nobody can be asked here." };
     }
@@ -755,7 +822,7 @@ export class KeystavePiAgentRuntime {
       signal?.addEventListener("abort", () => resolve(false), { once: true });
     });
     const approved = await Promise.race([
-      confirm({ toolCallId: ctx.toolCall.id, tool: ctx.toolCall.name, args, risk }),
+      confirm({ toolCallId: ctx.toolCall.id, tool: ctx.toolCall.name, args: structuredClone(args), risk }),
       aborted,
     ]);
     if (!approved) {
@@ -810,6 +877,7 @@ export class KeystavePiAgentRuntime {
   ): Promise<{ ok: boolean; blocked?: string; text: string; details?: unknown }> {
     const sessionKey = this.activeSessionKey;
     const origin = vaultScope(this.adapter.getVaultContext());
+    args = structuredClone(args);
     const tool = (this.agent.state.tools ?? []).find((t) => t.name === toolName);
     const gate = await this.gateToolCall(
       { toolCall: { id: `eval-${Date.now()}`, name: toolName }, args },
@@ -1101,7 +1169,7 @@ export class KeystavePiAgentRuntime {
    */
   public async deleteConversation(
     projectId: string, branchId: string, conversationId: string, projectRoot?: string,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const { key } = this.sessionFor(projectId, branchId, conversationId);
     if (this.isSessionBusyKey(key)) throw new Error("the assistant is still replying");
     const origin = this.hostScope(key, "agent_session_delete", false);
@@ -1128,6 +1196,7 @@ export class KeystavePiAgentRuntime {
       this.activeSessionKey = next;
       const freshAgent = this.getOrCreateSessionAgent(next, baseline);
       this.branchSessionTree.set(next, freshAgent.state.messages.slice());
+      return fresh;
     }
   }
 
@@ -1138,10 +1207,12 @@ export class KeystavePiAgentRuntime {
    */
   public async openLatestConversation(projectId: string, branchId: string): Promise<AgentMessage[]> {
     const branchKey = branchKeyOf(projectId, branchId);
+    const initialSession = this.activeSessionKey;
     const { key: defaultKey } = this.sessionFor(projectId, branchId);
     if (!this.activeConversations.has(branchKey) && !this.isSessionBusyKey(defaultKey)) {
       const [latest] = await this.listConversations(projectId, branchId);
       const untouched =
+        this.activeSessionKey === initialSession &&
         !this.promptedSessionKeys.has(defaultKey) &&
         !this.activeConversations.has(branchKey) &&
         !this.isSessionBusyKey(defaultKey);
@@ -1388,6 +1459,7 @@ export class KeystavePiAgentRuntime {
           intentOverride?: "auto" | "ask" | "weave";
           /** Restrict this turn to reads and navigation even if the user allows writes. */
           readOnly?: boolean;
+          selectedSource?: PiSourceSelection;
           onStreamingDelta?: PiStreamingDeltaListener;
           /** Asks the user about a gated tool call during this turn. */
           confirmToolCall?: PiConfirmHandler;
@@ -1433,6 +1505,8 @@ export class KeystavePiAgentRuntime {
       lang: turnLang,
       intentOverride: turnIntent,
       readOnly: opts?.readOnly === true,
+      selectedSource: opts?.selectedSource && { ...opts.selectedSource },
+      activeFilePath: ctx.active_file_path,
       confirm: opts?.confirmToolCall,
       ref: turnRef,
       initialUserText: userText.replace(/\s+/g, " ").trim(),
@@ -1695,7 +1769,7 @@ export class KeystavePiAgentRuntime {
         _toolCallId: string,
         params: Static<typeof InvalidateParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
-        if (params.apply) {
+        if (params.apply === true) {
           if (!this.adapter.callTool) throw new Error("Falsifying needs the desktop host.");
           return hostInvalidate(this.hostDeps(sessionKey), params);
         }
@@ -1745,11 +1819,11 @@ export class KeystavePiAgentRuntime {
       ): Promise<AgentToolResult<any>> => {
         let cleanSlug = params.branch_slug.replace(/^what-if\//, "");
         let created: PiWhatIfExecutionResult | undefined;
-        if (params.auto_execute && this.adapter.executeWhatIfBranch) {
+        if (params.auto_execute === true && this.adapter.executeWhatIfBranch) {
           const origin = this.hostScope(sessionKey, "keystave_branch_what_if");
           created = await this.adapter.executeWhatIfBranch({
             branch_slug: cleanSlug,
-            pivot_node_id: params.pivot_node_id,
+            pivot_node_id: requiredPivot(params.pivot_node_id),
             title: params.title,
             hypothesis: params.hypothesis,
             decision_content: params.decision_content,
@@ -1794,7 +1868,7 @@ export class KeystavePiAgentRuntime {
         params: Static<typeof DistillParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
         const cleanSources = params.derived_from.map((id) => cleanId(id));
-        if (params.commit_immediately && this.adapter.executeDistillPrinciple) {
+        if (params.commit_immediately === true && this.adapter.executeDistillPrinciple) {
           const origin = this.hostScope(sessionKey, "keystave_distill_principle");
           const res = await this.adapter.executeDistillPrinciple({
             title: params.title,
@@ -1890,6 +1964,10 @@ export class KeystavePiAgentRuntime {
         // hostInvalidate reaches the host only for apply=true, without the model's apply flag.
         const write = tool === "keystave_invalidate" || classifyToolCall(tool, args) !== "read";
         const origin = this.hostScope(sessionKey, tool, write);
+        const selected = this.runningTurns.get(sessionKey)?.selectedSource;
+        if (tool === "keystave_upsert" && selected) {
+          args = { ...args, selected_source: { ...selected } };
+        }
         if (tool === "keystave_invalidate" && origin.branch_id !== "main") {
           if (!origin.generation_id) throw new Error("Missing sandbox identity. Refresh the branch and start a new turn.");
           args = { ...args, generation_id: origin.generation_id };

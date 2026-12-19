@@ -178,6 +178,35 @@ test("structured tools and atomic sandbox batches check the owning branch before
   ]);
 });
 
+test("creating a scenario requires an explicit pivot before approval, while an editable draft can leave it blank", async () => {
+  const written: string[] = [];
+  const { runtime, live } = gatedRuntime({
+    executeWhatIfBranch: async (params) => {
+      written.push(params.pivot_node_id);
+      return { ...params, branch_id: "what-if/test", inserted_node_ids: ["n"] };
+    },
+  });
+  live.active_branch_id = "main";
+  runtime.syncSessionBranch("p", "main");
+  runtime.setPermissionLevel("confirm_writes");
+  const tool = "keystave_branch_what_if";
+  const args = { branch_slug: "test", hypothesis: "What if", decision_content: "act", title: "Test" };
+  let asked = 0;
+  const approve = async () => { asked++; return true; };
+  for (const pivot_node_id of [undefined, "", " ", "#", "  #  ", "##"]) {
+    const invalid = { ...args, pivot_node_id, auto_execute: true };
+    assert.match((await callGated(runtime, tool, invalid, approve)).blocked!, /pivot_node_id/);
+    const direct = runtime.agent.state.tools.find((t) => t.name === tool)!;
+    await assert.rejects(direct.execute("direct", invalid), /pivot_node_id/);
+  }
+  assert.ok((await callGated(runtime, tool, { ...args, pivot_node_id: "" }, approve)).result);
+  assert.equal(asked, 0);
+  assert.deepEqual(written, []);
+  await callGated(runtime, tool, { ...args, auto_execute: true, pivot_node_id: " #chosen " }, approve);
+  assert.equal(asked, 1);
+  assert.deepEqual(written, ["#chosen"]);
+});
+
 test("a sandbox invalidation uses only the host-provided generation", async () => {
   const writes: unknown[] = [];
   const { runtime, live } = gatedRuntime({
@@ -239,6 +268,20 @@ test("user action tools send the workbench's own commands", async () => {
   await assert.rejects(byName("keystave_manage_what_if").execute("6", { action: "discard" }), /what-if/);
 });
 
+test("source extraction carries a selected line through to the host and never defaults a blank source", async () => {
+  const { runtime, commands, live } = gatedRuntime();
+  live.active_branch_id = "main";
+  runtime.syncSessionBranch("p", "main");
+  const args = { source_path: "sources/a.md", target_case_id: "c", excerpt: "repeated text", line_range: "L4" };
+  const result = await runtime.invokeEvalTool("keystave_extract_source", args);
+  assert.match(result.text, /sources\/a.md#L4/);
+  assert.equal(commands[0].payload.line_range, "L4");
+  for (const blank of [{ source_path: " " }, { target_case_id: "" }]) {
+    await assert.rejects(runtime.invokeEvalTool("keystave_extract_source", { ...args, ...blank }), /source_path/);
+  }
+  assert.equal(commands.length, 1);
+});
+
 test("source extraction pins the main session and refuses background or switched branches", async () => {
   const { runtime, commands, live } = gatedRuntime();
   const extract = () => runtime.agent.state.tools.find((t) => t.name === "keystave_extract_source")!;
@@ -262,6 +305,53 @@ test("source extraction pins the main session and refuses background or switched
     command: "extract_from_source_to_case",
     payload: { project_id: "p", branch_id: "main", source_path: "sources/a.md", case_id: "c", raw_excerpt: undefined },
   }]);
+});
+
+test("selected passage binds both extraction tools before approval and rejects a conflicting range", async () => {
+  const selectedSource = { source_path: "sources/a.md", line_range: "L4", excerpt: "same  words" };
+  const source = { source_path: "sources/a.md", target_case_id: "w" };
+  const node = { kind: "fact", content: "fact", sources: ["sources/a.md"] };
+  const calls = [
+    ["keystave_extract_source", source],
+    ["keystave_extract_source", { ...source, line_range: "L2" }],
+    ["keystave_upsert", { nodes: [node] }],
+    ["keystave_upsert", { nodes: [{ ...node, sources: ["sources/a.md#L2"] }] }],
+    ["keystave_upsert", { nodes: [node], selected_source: { ...selectedSource, line_range: "L2" } }],
+  ] as const;
+  const writes: Record<string, unknown>[] = [];
+  const approvals: Record<string, unknown>[] = [];
+  const { runtime, commands, live } = gatedRuntime({
+    callTool: async (_name, args) => {
+      writes.push(args);
+      return { upserted_node_ids: ["n"] };
+    },
+    relayLlmStream: async (_api, body) => {
+      if ((body as any).messages.at(-1).role === "tool") {
+        return { status: 200, body: { choices: [{ message: { content: "Done" }, finish_reason: "stop" }] } };
+      }
+      const tool_calls = calls.map(([name, args], i) => ({
+        id: `select${i}`, type: "function", function: { name, arguments: JSON.stringify(args) },
+      }));
+      return { status: 200, body: { choices: [{ message: { tool_calls }, finish_reason: "tool_calls" }] } };
+    },
+  });
+  live.active_branch_id = "main";
+  runtime.setPermissionLevel("confirm_writes");
+  runtime.setEndpointConfig({ provider: "openai", modelId: "mock" });
+  await runtime.runPrompt("Extract passage", {
+    selectedSource,
+    confirmToolCall: async ({ args }) => { approvals.push(args); return true; },
+  });
+  assert.deepEqual(approvals, [
+    { ...source, ...selectedSource },
+    { case_id: "w", nodes: [{ ...node, sources: ["sources/a.md#L4"] }] },
+  ]);
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].payload.line_range, "L4");
+  assert.equal(commands[0].payload.raw_excerpt, selectedSource.excerpt);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].selected_source, selectedSource);
+  assert.deepEqual((writes[0].nodes as typeof node[])[0].sources, ["sources/a.md#L4"]);
 });
 
 test("a declined call reaches the model as a refusal, and the turn goes on", async () => {
@@ -300,6 +390,68 @@ test("a declined call reaches the model as a refusal, and the turn goes on", asy
   assert.match(toolMessage.content, /declined/);
   assert.match(bodies[0].messages[0].content, /Assistant permission level: confirm_risky/);
   assert.equal(result.assistantMarkdown, "好的，不丢弃。");
+});
+
+test("the model cannot supply undeclared write fields and approval binds the same case and nodes sent to IPC", async () => {
+  const writes: Record<string, unknown>[] = [];
+  const approvals: string[] = [];
+  const node = { kind: "fact", content: "approved content" };
+  const calls = [
+    { branch_id: "what-if/spoofed", nodes: [node] },
+    { nodes: [{ ...node, invalidated_at: "2000-10-02" }] },
+    { nodes: [node] },
+  ];
+  const { runtime, live } = gatedRuntime({
+    callTool: async (_name, args) => {
+      writes.push(args);
+      return { upserted_node_ids: ["n"] };
+    },
+    relayLlmStream: async (_api, body) => {
+      if ((body as any).messages.at(-1).role === "tool") {
+        return { status: 200, body: { choices: [{ message: { content: "Done" }, finish_reason: "stop" }] } };
+      }
+      live.active_file_path = "cases/changed-before-tool.md";
+      const tool_calls = calls.map((args, i) => ({
+        id: `c${i}`, type: "function", function: { name: "keystave_upsert", arguments: JSON.stringify(args) },
+      }));
+      return { status: 200, body: { choices: [{ message: { tool_calls }, finish_reason: "tool_calls" }] } };
+    },
+  });
+  live.active_branch_id = "main";
+  runtime.setPermissionLevel("confirm_writes");
+  runtime.setEndpointConfig({ provider: "openai", modelId: "mock" });
+  await runtime.runPrompt("Record a fact", {
+    confirmToolCall: async ({ args }) => {
+      approvals.push(String(args.case_id));
+      live.active_file_path = "cases/different.md";
+      args.case_id = "changed";
+      (args.nodes as typeof node[])[0].content = "changed";
+      return true;
+    },
+  });
+  assert.deepEqual(approvals, ["w"]);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].case_id, "w");
+  assert.deepEqual(writes[0].nodes, [{ id: "", ...node }]);
+});
+
+test("plain-language captures also retain the case shown at approval", async () => {
+  const written: Array<string | undefined> = [];
+  const { runtime, live } = gatedRuntime({
+    executeUpsert: async (_text, id) => {
+      written.push(id);
+      return { node_id: "n", kind: "note", file_path: "cases/w.md", markdown_line: "" };
+    },
+  });
+  live.active_branch_id = "main";
+  runtime.syncSessionBranch("p", "main");
+  runtime.setPermissionLevel("confirm_writes");
+  await callGated(runtime, "keystave_upsert", { raw_text: "record it" }, async ({ args }) => {
+    assert.equal(args.case_id, "w");
+    live.active_file_path = "cases/different.md";
+    return true;
+  });
+  assert.deepEqual(written, ["w"]);
 });
 
 test("a read-only scan refuses built-in and plugin mutations independently of parallel asks and phase two", async () => {

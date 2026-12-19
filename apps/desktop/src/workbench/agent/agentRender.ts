@@ -21,6 +21,7 @@ import {
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
+import { matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type { ModeChangePreview, ModeDraftValidation } from "../core/types.ts";
 import { syncMutationsUnreadBadge } from "../sidebar/leftSidebar.ts";
@@ -230,10 +231,15 @@ async function restoreBranchFeed(
  * restart. Only into an empty feed of the same project: a turn started meanwhile owns the feed.
  */
 async function restoreAgentFeed(projectId: string, branchId: string) {
-  const transcript = await piAgentRuntime.openLatestConversation(projectId, branchId);
-  if (agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId) return;
+  const origin = projectScope(wb.SNAP);
+  await piAgentRuntime.openLatestConversation(projectId, branchId);
+  if (!matchesScope(origin, wb.SNAP) || agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId) return;
   const convId = piAgentRuntime.getActiveConversationId(projectId, branchId);
   const key = agentSessionFeedKey(projectId, branchId, convId);
+  if (piAgentRuntime.getActiveSessionKey() !== key) return;
+  // A conversation switch may have finished while the initial restore waited.
+  // Read its own transcript, never install the delayed result under this key.
+  const transcript = piAgentRuntime.agent.state.messages.filter((m) => m.role !== "system");
   const existing = sessionFeeds.get(key);
   if ((existing && existing.length > 0) || wb.agentChatHistory.length > 0 || transcript.length === 0) return;
   const restored = buildFeedFromTranscript(transcript as TranscriptMessages);

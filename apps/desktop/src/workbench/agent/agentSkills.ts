@@ -1,5 +1,6 @@
 // Agent skills and actions: quick skills, Q&A, what-if, principles, external follow.
 import { deriveAsciiWhatIfSlug } from "../../diffAndWhatIf.ts";
+import type { PiSourceSelection } from "../../piAgentRuntime.ts";
 import { sanitizeVisibleModelLabel, sanitizeVisibleProviderLabel } from "../../piWebUiComponents.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
@@ -14,7 +15,7 @@ import {
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult, probeAgentEnvironment } from "../core/ipc.ts";
-import { matchesScope, projectScope } from "../core/projectScope.ts";
+import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
@@ -54,6 +55,7 @@ import {
   askAgentConfirmation,
   cancelPendingConfirmationsForSession,
   findAgentMessageInSession,
+  getActiveAgentSessionKey,
   isActiveAgentSessionBusy,
   patchStreamingAgentMessage,
   pushAgentMessage,
@@ -158,6 +160,14 @@ function getPrincipleCandidates(): AgentPrincipleDraft["candidates"] {
 
 type PiTurn = Awaited<ReturnType<typeof piAgentRuntime.runPrompt>>;
 
+interface CompletedTurn {
+  piResult: PiTurn;
+  messageId: string;
+  sessionKey: string;
+  origin: ProjectScope;
+  candidates: AgentPrincipleDraft["candidates"];
+}
+
 const toAgentToolTrace = (tr: PiTurn["traces"][number]): AgentToolTrace => ({
   tool: tr.tool,
   detail: tr.detail,
@@ -186,9 +196,11 @@ export function abortActiveAgentTurn(): boolean {
  */
 async function runStreamingAgentTurn(
   prompt: string,
-  options: { lang: "zh" | "en"; intentOverride: "ask" | "weave"; readOnly?: boolean },
-): Promise<{ piResult: PiTurn; messageId: string; sessionKey: string } | null> {
+  options: { lang: "zh" | "en"; intentOverride: "ask" | "weave"; readOnly?: boolean; selectedSource?: PiSourceSelection },
+): Promise<CompletedTurn | null> {
   syncAgentProjectScope();
+  const origin = projectScope(wb.SNAP);
+  const candidates = getPrincipleCandidates();
   const projectId = wb.SNAP?.active_project_id ?? "default";
   const branchId = wb.SNAP?.active_branch_id || "main";
   const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId);
@@ -241,7 +253,7 @@ async function runStreamingAgentTurn(
           sessionKey,
         ),
     });
-    return { piResult, messageId, sessionKey };
+    return { piResult, messageId, sessionKey, origin, candidates };
   } catch (err) {
     replaceAgentMessage(
       messageId,
@@ -256,15 +268,19 @@ async function runStreamingAgentTurn(
   }
 }
 
+function runReadOnlyTurn(prompt: string) {
+  return runStreamingAgentTurn(prompt, { lang: wb.currentLang, intentOverride: "ask", readOnly: true });
+}
+
 function finishStreamingAgentTurn(
-  turn: { piResult: PiTurn; messageId: string; sessionKey: string },
+  turn: CompletedTurn,
   followUps: AgentActionChip[] = [],
 ) {
   const live = findAgentMessageInSession(turn.sessionKey, turn.messageId);
   replaceAgentMessage(
     turn.messageId,
     {
-      ...buildAgentMessageFromPiResult(turn.piResult, followUps),
+      ...buildAgentMessageFromPiResult(turn, followUps),
       confirmations: live?.confirmations,
     },
     turn.sessionKey,
@@ -301,8 +317,8 @@ function extractWriteSummary(toolDetails: PiTurn["toolDetails"]): WriteSummary {
 }
 
 /** Builds up to 2 post-write jump chips (canvas focus/overview + case/doc open), returning `[]` when nothing was written. */
-function buildWriteFollowUps(summary: WriteSummary): AgentActionChip[] {
-  if (summary.writeDets.length === 0) return [];
+function buildWriteFollowUps(turn: CompletedTurn, summary: WriteSummary): AgentActionChip[] {
+  if (!matchesScope(turn.origin, wb.SNAP) || summary.writeDets.length === 0) return [];
   const chips: AgentActionChip[] = [];
   if (summary.writtenNodeIds.length === 1) {
     const nid = summary.writtenNodeIds[0]!;
@@ -335,9 +351,11 @@ function buildWriteFollowUps(summary: WriteSummary): AgentActionChip[] {
 }
 
 function buildAgentMessageFromPiResult(
-  piResult: PiTurn,
+  turn: CompletedTurn,
   followUps: AgentActionChip[] = [],
 ): Omit<AgentChatMessage, "id" | "timestamp"> {
+  const { piResult } = turn;
+  const snap = matchesScope(turn.origin, wb.SNAP) ? wb.SNAP : null;
   const traces: AgentToolTrace[] = piResult.traces.map(toAgentToolTrace);
   const recallDet = piResult.toolDetails.find((d) => d.details?.kind === "recall")?.details;
   const { writeDets, writtenNodeIds, writtenTargets } = extractWriteSummary(piResult.toolDetails);
@@ -348,7 +366,7 @@ function buildAgentMessageFromPiResult(
     .map((target) => (target.startsWith("what-if/") ? target : fileBaseName(target)))
     .join(", ");
 
-  const writtenLabels = writtenNodeIds.map((id) => formatNodeHumanSummary(id, 12));
+  const writtenLabels = writtenNodeIds.map((id) => snap ? formatNodeHumanSummary(id, 12) : `#${id}`);
   const traceSummary = writeDet
     ? tf("agent.traceWrite", {
         id:
@@ -357,14 +375,14 @@ function buildAgentMessageFromPiResult(
             : targetSummary,
       })
     : tf("agent.traceSummary", {
-        n: recallDet?.recalledCount ?? wb.SNAP?.scene.nodes.length ?? 0,
+        n: recallDet?.recalledCount ?? snap?.scene.nodes.length ?? 0,
         p: recallDet?.principlesRecalled ?? 1,
       });
 
   let card: AgentResultCard | undefined;
   if (writeDet) {
     const newNode =
-      writtenNodeIds.length === 1 ? findSnapNode(writtenNodeIds[0]!) : undefined;
+      snap && writtenNodeIds.length === 1 ? findSnapNode(writtenNodeIds[0]!) : undefined;
     // A single Undo cannot represent multiple writes. Their individual entries
     // remain available in History.
     const mutationId = writeDets.length === 1 ? writeDet.mutationId : undefined;
@@ -398,7 +416,7 @@ function buildAgentMessageFromPiResult(
   } else if (whatIfDet) {
     const cleanSlug = deriveAsciiWhatIfSlug(
       String(whatIfDet.branchSlug || whatIfDet.whatIfTitle || whatIfDet.whatIfHypothesis || ""),
-      wb.SNAP?.overview?.branches ?? [],
+      snap?.overview?.branches ?? [],
       "scenario",
     );
     const slug = whatIfDet.createdBranchId ?? `what-if/${cleanSlug}`;
@@ -431,7 +449,7 @@ function buildAgentMessageFromPiResult(
       },
     };
   } else if (distillDet) {
-    const candidates = getPrincipleCandidates();
+    const candidates = snap ? getPrincipleCandidates() : turn.candidates;
     const sources = (distillDet.sourceNodes as string[]).map((s) => (s.startsWith("#") ? s : `#${s}`));
     card = {
       kind: "principle_draft",
@@ -531,20 +549,23 @@ export async function runSourceExtractionViaAgent(opts?: {
   const turn = await runStreamingAgentTurn(prompt, {
     lang: wb.currentLang,
     intentOverride: "weave",
+    selectedSource: opts?.rawExcerpt && opts.lineRange ? {
+      source_path: sourceFile.rel_path,
+      excerpt: opts.rawExcerpt.trim(),
+      line_range: opts.lineRange.trim().replace(/^#/, ""),
+    } : undefined,
   });
   if (!turn) return;
 
   const writeSummary = extractWriteSummary(turn.piResult.toolDetails);
   const { writtenNodeIds, writtenCaseFiles } = writeSummary;
 
-  finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(turn, writeSummary));
 
-  if (writtenNodeIds.length > 0) {
-    if (matchesScope(origin, wb.SNAP)) {
-      const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
-      wb.focusedNodeId = lastId;
-      revealOnCanvas({ kind: "node", nodeId: lastId });
-    }
+  if (writtenNodeIds.length > 0 && matchesScope(origin, wb.SNAP) && turn.sessionKey === getActiveAgentSessionKey()) {
+    const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
+    wb.focusedNodeId = lastId;
+    revealOnCanvas({ kind: "node", nodeId: lastId });
     const targetNames = writtenCaseFiles.map((f) => formatDocHumanTitle(f) || fileBaseName(f)).join(", ");
     const firstSummary = formatNodeHumanSummary(writtenNodeIds[0]!, 14);
     const countSuffix = writtenNodeIds.length > 1 ? ` +${writtenNodeIds.length - 1}` : "";
@@ -796,11 +817,7 @@ export async function runOnboardingScanPlan(
     });
   }
 
-  const turn = await runStreamingAgentTurn(prompt, {
-    lang: wb.currentLang,
-    intentOverride: "ask",
-    readOnly: true,
-  });
+  const turn = await runReadOnlyTurn(prompt);
   if (!turn) return true;
 
   finishStreamingAgentTurn(turn, [
@@ -871,12 +888,14 @@ export async function runOnboardingExecuteConfirmed(): Promise<boolean> {
   if (!turn) return true;
 
   const writeSummary = extractWriteSummary(turn.piResult.toolDetails);
-  wb.selectedOnboardingSources.clear();
-  finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
+  if (matchesScope(turn.origin, wb.SNAP) && turn.sessionKey === getActiveAgentSessionKey()) {
+    wb.selectedOnboardingSources.clear();
+  }
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(turn, writeSummary));
   return true;
 }
 
-/** Conversational 3-question kickoff for newly created empty projects (confirms before writing). */
+/** Explicitly read-only interview for newly created empty projects. */
 export async function runModeKickoffInterview(): Promise<boolean> {
   if (!wb.SNAP) return false;
   syncAgentProjectScope();
@@ -898,10 +917,7 @@ export async function runModeKickoffInterview(): Promise<boolean> {
     role: "user",
     htmlBody: `<p>${escapeHtml(t("agent.onboardKickoffBtn"))}</p>`,
   });
-  const turn = await runStreamingAgentTurn(prompt, {
-    lang: wb.currentLang,
-    intentOverride: "ask",
-  });
+  const turn = await runReadOnlyTurn(prompt);
   if (!turn) return true;
   finishStreamingAgentTurn(turn, []);
   return true;
@@ -945,10 +961,7 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
       userRequest,
       lang: wb.currentLang,
     });
-    const turn = await runStreamingAgentTurn(prompt, {
-      lang: wb.currentLang,
-      intentOverride: "ask",
-    });
+    const turn = await runReadOnlyTurn(prompt);
     if (!turn) return;
     finishStreamingAgentTurn(turn, []);
     return;
@@ -961,10 +974,9 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
   const targetArg =
     skillId === "trace_entities" ? userRequest?.trim() || wb.SNAP.entity_names[0] : userRequest;
   const prompt = buildQuickSkillPrompt(skillId, wb.currentLang, targetArg);
-  const turn = await runStreamingAgentTurn(prompt, {
-    lang: wb.currentLang,
-    intentOverride: "ask",
-  });
+  // Proposal skills only draft editable cards. They share the same no-write
+  // boundary as audits and interviews until the user submits a card.
+  const turn = await runReadOnlyTurn(prompt);
   if (!turn) return;
 
   const followUps: AgentActionChip[] = [];
@@ -1023,7 +1035,7 @@ export async function answerAgentQuestion(question: string) {
   });
   if (!turn) return;
 
-  finishStreamingAgentTurn(turn, buildWriteFollowUps(extractWriteSummary(turn.piResult.toolDetails)));
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(turn, extractWriteSummary(turn.piResult.toolDetails)));
 }
 
 function branchWriteLines(
@@ -1093,11 +1105,13 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
 
 export async function executeDistillPrincipleWrite(title: string, content: string, linkedNodes: string[]) {
   if (!content.trim()) return;
+  const sessionKey = getActiveAgentSessionKey();
+  const origin = projectScope(wb.SNAP);
   const receipt = await callWriteWithReceipt("distill_principle", {
     title: title.trim(),
     content: content.trim(),
     linked_nodes: linkedNodes,
-  });
+  }, origin);
   const newPrinId = `#${cleanNodeIdOf(receipt.principle_id)}`;
   const savedAs = wb.currentLang === "zh"
     ? `，新节点 <code>${escapeHtml(newPrinId)}</code>`
@@ -1116,8 +1130,10 @@ export async function executeDistillPrincipleWrite(title: string, content: strin
       mutationId: receipt.mutation_id,
       code: `+ - [principle] ${newPrinId} 【${title.trim()}】${content.trim()}\n${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`,
     },
-  });
-  showToast(`${newPrinId} → ${receipt.file_path}`, "PRINCIPLE");
+  }, sessionKey);
+  if (matchesScope(origin, wb.SNAP) && sessionKey === getActiveAgentSessionKey()) {
+    showToast(`${newPrinId} → ${receipt.file_path}`, "PRINCIPLE");
+  }
 }
 
 export async function executeSemanticWeaveToMarkdown(rawText: string) {
@@ -1138,8 +1154,8 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
   const newNodeId: string | undefined = writeDet?.nodeId || undefined;
   const filePath = writeDet?.filePath ?? fallbackFilePath;
 
-  finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
-  if (writeDet) {
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(turn, writeSummary));
+  if (writeDet && matchesScope(turn.origin, wb.SNAP) && turn.sessionKey === getActiveAgentSessionKey()) {
     const summaryLabel = newNodeId ? `${formatNodeHumanSummary(newNodeId, 14)} → ` : "";
     showToast(`${summaryLabel}${formatDocHumanTitle(filePath) || fileBaseName(filePath)}`, "WEAVE");
   }

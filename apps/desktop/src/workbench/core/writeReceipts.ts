@@ -42,9 +42,11 @@ export async function callWriteWithReceipt<K extends ReceiptCommand>(
     expected_branch_id: origin.branch_id,
   }, origin);
   if (error) throw new Error(error);
+  const sameProject = wb.SNAP?.active_project_id === origin.project_id &&
+    (wb.SNAP.active_project_root ?? "") === origin.project_root;
   if (!result || typeof result !== "object" ||
-      result.project_id !== origin.project_id || wb.SNAP?.active_project_id !== origin.project_id ||
-      (wb.SNAP.active_project_root ?? "") !== origin.project_root || !validReceipt(command, result)) {
+      result.project_id !== origin.project_id || !validReceipt(command, result) ||
+      (command !== "distill_principle" && !sameProject)) {
     throw new Error(t("agent.writeUnconfirmed"));
   }
   return result;

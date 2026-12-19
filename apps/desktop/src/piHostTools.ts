@@ -4,7 +4,7 @@
 // call over MCP, against the active project, and the assistant can read a project document and
 // edit it by exact-text replacement. Every write lands in `mutation_log`, so the feed's write card
 // can undo it. Branch rules: on a what-if branch documents are read-only and new or edited steps
-// go to `upsert_what_if_node` (persisted in `.keystave/what-if/<slug>.md`); the host refuses mainline writes there as well.
+// go to `upsert_what_if_nodes` (persisted in `.keystave/what-if/<slug>.md`); the host refuses mainline writes there as well.
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type, type Static } from "typebox";
 import type { ModeSchemaManifest } from "./types.ts";
@@ -64,30 +64,23 @@ export interface RecallSeedRequestContext {
   limit: number;
 }
 
-/** One deduction step for `upsert_what_if_node` (supports multi-edges, entities, sources, and dates). */
-export interface WhatIfStep {
+/** A single undoable batch in the active sandbox. */
+export interface WhatIfBatch {
   branch_id: string;
   case_id?: string;
-  node_id: string;
-  kind: string;
-  maturity?: string;
-  content: string;
-  target_node_id?: string;
-  relation?: (typeof EDGE_FIELDS)[number];
-  event_time?: string;
-  entities?: string[];
-  sources?: string[];
-  causes?: string[];
-  supports?: string[];
-  depends_on?: string[];
-  links?: string[];
-  falsifies?: string[];
-  supersedes?: string[];
+  nodes: (UpsertNodeInput & { id: string; kind: string })[];
+}
+
+export interface WhatIfBatchReceipt {
+  upserted_node_ids: string[];
+  remapped_node_ids?: Record<string, string>;
+  file_path: string;
+  mutation_id: string;
 }
 
 export interface HostToolDeps {
   callTool: (tool: string, args: Record<string, unknown>) => Promise<unknown>;
-  upsertWhatIfNode?: (step: WhatIfStep) => Promise<string>;
+  upsertWhatIfNodes?: (batch: WhatIfBatch) => Promise<WhatIfBatchReceipt>;
   collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   getVaultContext: () => HostVaultView;
 }
@@ -324,44 +317,40 @@ export async function hostUpsert(
   if (nodes.length === 0) throw new Error("Pass at least one node (or raw_text).");
 
   if (isWhatIf(branch)) {
-    if (!deps.upsertWhatIfNode) throw new Error("What-if steps cannot be written here.");
-    const nodeIds: string[] = [];
+    if (!deps.upsertWhatIfNodes) throw new Error("What-if steps cannot be written here.");
+    const requested = new Set<string>();
     for (const node of nodes) {
-      if (node.id && nodeIds.includes(node.id)) throw new Error(`Duplicate sandbox step #${node.id}.`);
-      const edges = EDGE_FIELDS.flatMap((f) => (node[f] ?? []).map((target) => ({ relation: f, target })));
-      const id = await deps.upsertWhatIfNode({
-        branch_id: branch,
-        case_id:
-          (params.case_id ? cleanCaseId(params.case_id) : undefined) ??
-          view.nodes.find((n) => cleanId(n.node_id) === edges[0]?.target)?.case_id,
-        node_id: node.id,
-        kind: node.kind,
-        ...(node.maturity ? { maturity: node.maturity } : {}),
-        content: node.content,
-        target_node_id: edges[0]?.target,
-        relation: edges[0]?.relation,
-        event_time: node.event_time,
-        ...(node.entities?.length ? { entities: node.entities } : {}),
-        ...(node.sources?.length ? { sources: node.sources } : {}),
-        ...(node.causes ? { causes: node.causes } : {}),
-        ...(node.supports ? { supports: node.supports } : {}),
-        ...(node.depends_on ? { depends_on: node.depends_on } : {}),
-        ...(node.links ? { links: node.links } : {}),
-        ...(node.falsifies ? { falsifies: node.falsifies } : {}),
-        ...(node.supersedes ? { supersedes: node.supersedes } : {}),
-      });
-      nodeIds.push(writtenNodeId(id));
+      if (!node.content.trim()) throw new Error("Sandbox steps need content.");
+      if (node.id && requested.has(node.id)) throw new Error(`Duplicate sandbox step #${node.id}.`);
+      if (node.id) requested.add(node.id);
     }
+    const firstTarget = EDGE_FIELDS.flatMap((field) => nodes[0][field] ?? [])[0];
+    const receipt = await deps.upsertWhatIfNodes({
+      branch_id: branch,
+      case_id: params.case_id ? cleanCaseId(params.case_id) :
+        view.nodes.find((n) => cleanId(n.node_id) === firstTarget)?.case_id,
+      nodes,
+    });
+    if (!Array.isArray(receipt?.upserted_node_ids) || receipt.upserted_node_ids.length !== nodes.length ||
+        receipt.file_path !== `${branch}.md` || typeof receipt.mutation_id !== "string" || !receipt.mutation_id.trim()) {
+      throw new Error("Incomplete sandbox write receipt. Check the project before retrying.");
+    }
+    const nodeIds = receipt.upserted_node_ids.map(writtenNodeId);
+    if (new Set(nodeIds).size !== nodes.length) throw new Error("Duplicate node id in sandbox write receipt.");
     const ids = nodeIds.map((id) => `#${id}`).join(", ");
+    const mapping = Object.entries(receipt.remapped_node_ids ?? {}).map(([from, to]) => `#${from} → #${to}`).join(", ");
     return textResult(
-      `Wrote ${ids} into the ${branch} sandbox (persisted in .keystave/what-if/*.md; mainline documents unchanged).`,
+      `Wrote ${ids} into the ${branch} sandbox (persisted in .keystave/${receipt.file_path}; mainline documents unchanged).` +
+        (mapping ? ` Use these assigned IDs for later references: ${mapping}.` : ""),
       {
         kind: "write_diff",
         traceDetail: `${branch} (${ids})`,
         traceResult: `${nodes.length} sandbox step(s)`,
         nodeId: nodeIds[0],
         nodeIds,
-        filePath: branch,
+        filePath: receipt.file_path,
+        mutationId: receipt.mutation_id,
+        remappedNodeIds: receipt.remapped_node_ids,
         diffCode: nodes.map((n, i) => `+ - [${n.kind || "node"}] #${nodeIds[i]} ${clipLine(n.content)}`).join("\n"),
       },
     );

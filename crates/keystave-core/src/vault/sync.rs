@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::ast::{
     parse_case_markdown, parse_principles_markdown, parse_what_if_markdown, ParsedWhatIfDoc,
 };
-use crate::error::Result;
+use crate::error::{KeystaveError, Result};
 use crate::mode::ModeSchema;
 
 use super::{RebuildStats, Vault};
@@ -38,12 +38,22 @@ fn markdown_paths(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn parse_branch(path: &Path, raw: &str) -> Result<ParsedWhatIfDoc> {
+pub(super) fn parse_branch(path: &Path, raw: &str) -> Result<ParsedWhatIfDoc> {
     let mut doc = parse_what_if_markdown(raw)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let slug = Vault::what_if_slug(name)?;
+    let expected = format!("what-if/{slug}");
     if doc.frontmatter.branch == "what-if/" {
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            doc.frontmatter.branch = format!("what-if/{stem}");
-        }
+        doc.frontmatter.branch.clone_from(&expected);
+    }
+    if doc.frontmatter.branch != expected || name != format!("{slug}.md") {
+        return Err(KeystaveError::InvalidInput(format!(
+            "What-if branch conflict: {name} declares '{}', expected '{expected}' in {slug}.md",
+            doc.frontmatter.branch
+        )));
     }
     Ok(doc)
 }
@@ -148,11 +158,14 @@ impl Vault {
         })
     }
 
-    fn sync_what_if_branches_inner(&mut self, mode: &ModeSchema) -> Result<usize> {
+    pub(super) fn what_if_documents(
+        &self,
+    ) -> Result<BTreeMap<String, (ParsedWhatIfDoc, blake3::Hash)>> {
         let what_if_dir = self.root.join(".keystave").join("what-if");
         let disk_files = markdown_paths(&what_if_dir)?;
 
-        // The last path in sorted order wins if two files name the same branch.
+        // Validate every declaration against its unique filename before replacing
+        // any projection. A stray copy must never win by directory sort order.
         let mut parsed_docs = BTreeMap::new();
         for path in disk_files {
             if path
@@ -169,6 +182,11 @@ impl Vault {
             );
         }
 
+        Ok(parsed_docs)
+    }
+
+    fn sync_what_if_branches_inner(&mut self, mode: &ModeSchema) -> Result<usize> {
+        let parsed_docs = self.what_if_documents()?;
         let mut removed = 0;
         for existing_branch in self.db.what_if_branch_ids()? {
             if !parsed_docs.contains_key(&existing_branch) {
@@ -233,10 +251,11 @@ impl Vault {
                 .sync_principles_doc(&rel_path, content_hash.to_hex().as_str(), &doc)
         } else if rel_path.starts_with("what-if/") {
             let doc = parse_branch(&canon_abs, &raw)?;
-            Ok(self
-                .db
-                .sync_what_if_projections([(doc, content_hash)], mode)?
-                > 0)
+            let mut docs = self.what_if_documents()?;
+            let entry = docs.remove(&doc.frontmatter.branch).ok_or_else(|| {
+                KeystaveError::InvalidInput(format!("Missing branch file {rel_path}"))
+            })?;
+            Ok(self.db.sync_what_if_projections([entry], mode)? > 0)
         } else if rel_path.starts_with(".keystave/project.json")
             || rel_path.starts_with(".keystave/modes/")
             || rel_path.starts_with(".keystave/config.toml")

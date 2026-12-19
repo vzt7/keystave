@@ -5,7 +5,7 @@ import { showToast } from "../core/dom.ts";
 import { hooks, type OpenNodeInspectorOptions } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { closeAllKsModals } from "../core/modals.ts";
-import { projectScope } from "../core/projectScope.ts";
+import { branchScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 
 const cleanId = (raw: string | null | undefined) => (raw ?? "").trim().replace(/^#/, "");
@@ -40,7 +40,7 @@ export function openNodeInspectorModal(opts: OpenNodeInspectorOptions): void {
     return;
   }
 
-  const scope = projectScope(wb.SNAP);
+  const scope = branchScope(wb.SNAP, branchId);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();

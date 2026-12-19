@@ -140,6 +140,7 @@ mod tests {
             sources: vec![],
             entities: None,
             is_folded: false,
+            is_branch_step: false,
             pos_2d: Vec3::new(0.0, 0.0, 0.0),
             pos_2_5d: Vec3::new(0.0, 0.0, 0.0),
             pos_3d: Vec3::new(0.0, 0.0, 0.0),
@@ -163,6 +164,7 @@ mod tests {
     fn the_scrubber_counts_nodes_known_and_happened_by_its_day() {
         let scene = SceneLayout {
             project_revision: Default::default(),
+            what_if_steps: Default::default(),
             nodes: vec![
                 node("known-and-happened", Some("2026-06-10"), "2026-06-12"),
                 node("recorded-later", Some("2026-06-10"), "2026-07-01"),

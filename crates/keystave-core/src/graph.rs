@@ -11,6 +11,7 @@ mod cascade;
 mod history;
 mod mutations;
 mod overview;
+mod promotion;
 mod recall;
 mod schema;
 mod sync;
@@ -19,6 +20,7 @@ mod what_if;
 
 pub use history::StatusChange;
 pub(crate) use history::{is_visible_at_time, status_at};
+pub use promotion::{WhatIfStepPreview, WhatIfStepReference};
 pub use recall::RecallSeedProvider;
 pub use types::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint,

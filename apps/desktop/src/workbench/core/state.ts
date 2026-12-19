@@ -304,7 +304,7 @@ export class WorkbenchState {
   fileContentByRelPathCache = new Map<string, string>();
   showAllWhatIfBranches = false;
   hoveredWhatIfBranchId: string | null = null;
-  whatIfConfirmPopoverState: WhatIfConfirmPopoverState & { scope?: ProjectScope } =
+  whatIfConfirmPopoverState: WhatIfConfirmPopoverState & { scope?: ProjectScope; submitting?: boolean } =
     createInitialWhatIfConfirmPopoverState();
   actionConfirmModalState: ActionConfirmModalState = createInitialActionConfirmModalState();
   actionConfirmPendingCallback: (() => void | Promise<void>) | null = null;

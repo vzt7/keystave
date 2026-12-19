@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use uuid::Uuid;
 
 use crate::ast::{
-    is_valid_node_id, normalize_node_id, parse_what_if_markdown, render_what_if_markdown, AstNode,
-    EdgeRelation, InlineEdgeGroup, NodeEdit, NodeStatus, UpsertNodeInput, WhatIfFrontmatter,
+    is_valid_node_id, normalize_node_id, render_what_if_markdown, AstNode, EdgeRelation,
+    InlineEdgeGroup, NodeEdit, NodeStatus, UpsertNodeInput, WhatIfFrontmatter,
 };
 use crate::clock::{local_today, resolve_recorded_at};
 use crate::error::{KeystaveError, Result};
@@ -15,7 +15,33 @@ use crate::graph::{BranchWhatIfRequest, BranchWhatIfResponse, MutationFileSnapsh
 use crate::mode::NodeClass;
 
 use super::batch::read_optional;
+use super::sync::parse_branch;
 use super::{UpsertCaseRequest, UpsertCaseResponse, Vault};
+
+/// A deferred action names both the branch and the specific file it targeted.
+/// Synchronous callers that want the current branch can still pass a plain id.
+#[derive(Clone, Copy)]
+pub struct WhatIfTarget<'a> {
+    pub branch_id: &'a str,
+    pub generation_id: Option<&'a str>,
+}
+
+impl<'a, S: AsRef<str> + ?Sized> From<&'a S> for WhatIfTarget<'a> {
+    fn from(id: &'a S) -> Self {
+        Self {
+            branch_id: id.as_ref(),
+            generation_id: None,
+        }
+    }
+}
+
+pub(super) enum StepWrite<'a> {
+    // Generic MCP upsert may initialize a new sandbox from a case.
+    Upsert,
+    Append(Option<&'a str>),
+    Edit(&'a NodeEdit),
+    Assistant(&'a str),
+}
 
 // A step is local to the branch. A duplicate or a step shadowing the pivot
 // would make the destination of incoming edges ambiguous.
@@ -54,10 +80,7 @@ fn attach_falsifies_edge(node: &mut AstNode, target_clean: &str) {
 }
 
 impl Vault {
-    pub(super) fn normalize_what_if_branch_and_path(
-        &self,
-        raw_branch: &str,
-    ) -> Result<(String, String, PathBuf)> {
+    pub(super) fn what_if_slug(raw_branch: &str) -> Result<&str> {
         let trimmed = raw_branch.trim().trim_end_matches(".md");
         let slug = trimmed
             .strip_prefix("what-if/")
@@ -73,6 +96,14 @@ impl Vault {
                 "invalid what-if branch id '{raw_branch}'"
             )));
         }
+        Ok(slug)
+    }
+
+    pub(super) fn normalize_what_if_branch_and_path(
+        &self,
+        raw_branch: &str,
+    ) -> Result<(String, String, PathBuf)> {
+        let slug = Self::what_if_slug(raw_branch)?;
         let branch_id = format!("what-if/{slug}");
         let rel_path = format!("what-if/{slug}.md");
         let abs_path = self.mutation_path(&rel_path)?;
@@ -87,11 +118,19 @@ impl Vault {
         nodes: &[AstNode],
     ) -> Result<()> {
         step_ids(nodes, &frontmatter.pivot)?;
+        self.what_if_documents()?;
         let rendered = match previous {
             Some(raw) => crate::ast::weave_what_if_steps(raw, frontmatter, nodes)?,
-            None => render_what_if_markdown(frontmatter, nodes),
+            None => {
+                let mut created = frontmatter.clone();
+                created.extra.insert(
+                    "generation_id".into(),
+                    serde_yaml::Value::String(Uuid::new_v4().simple().to_string()),
+                );
+                render_what_if_markdown(&created, nodes)
+            }
         };
-        let parsed = parse_what_if_markdown(&rendered)?;
+        let parsed = parse_branch(Path::new(rel_path), &rendered)?;
         if !nodes
             .iter()
             .map(|n| &n.id)
@@ -182,14 +221,67 @@ impl Vault {
         Ok(result.upserted_node_ids[0].clone())
     }
 
+    pub(super) fn check_branch_generation(
+        doc: &crate::ast::ParsedWhatIfDoc,
+        raw: &str,
+        expected: Option<&str>,
+    ) -> Result<()> {
+        if expected
+            .is_some_and(|id| id != doc.frontmatter.generation_id(blake3::hash(raw.as_bytes())))
+        {
+            return Err(KeystaveError::InvalidInput(format!(
+                "What-if branch {} changed since the operation started",
+                doc.frontmatter.branch
+            )));
+        }
+        Ok(())
+    }
+
+    /// The inspector creates a node without granting permission to create a branch.
+    pub fn append_branch_nodes(
+        &mut self,
+        req: &UpsertCaseRequest,
+        source_channel: &str,
+        generation_id: &str,
+    ) -> Result<UpsertCaseResponse> {
+        self.with_write_batch(|vault| {
+            vault.check_writable()?;
+            vault.upsert_into_what_if(
+                req,
+                &req.branch_id,
+                Instant::now(),
+                source_channel,
+                StepWrite::Append(Some(generation_id)),
+            )
+        })
+    }
+
+    /// An assistant turn can edit only the exact branch it started on.
+    /// Validate that file inside the transaction that allocates and writes all steps.
+    pub fn upsert_what_if_steps(
+        &mut self,
+        req: &UpsertCaseRequest,
+        generation_id: &str,
+    ) -> Result<UpsertCaseResponse> {
+        self.with_write_batch(|vault| {
+            vault.check_writable()?;
+            vault.upsert_into_what_if(
+                req,
+                &req.branch_id,
+                Instant::now(),
+                "agent",
+                StepWrite::Assistant(generation_id),
+            )
+        })
+    }
+
     pub(super) fn upsert_into_what_if(
         &mut self,
         req: &UpsertCaseRequest,
         branch_id: &str,
         start: Instant,
         source_channel: &str,
-        append_only: bool,
-        edit: Option<&NodeEdit>,
+        mode: StepWrite<'_>,
     ) -> Result<UpsertCaseResponse> {
         if req.nodes.is_empty() {
             return Err(KeystaveError::InvalidInput(
@@ -201,8 +293,27 @@ impl Vault {
         let previous = read_optional(&abs_path)?;
         let existing_doc = previous
             .as_deref()
-            .map(parse_what_if_markdown)
+            .map(|raw| parse_branch(&abs_path, raw))
             .transpose()?;
+
+        let assistant_edit = NodeEdit::default();
+        let (append_only, edit, expected) = match mode {
+            StepWrite::Upsert => (false, None, None),
+            StepWrite::Append(generation) => (true, None, generation),
+            StepWrite::Edit(edit) => (
+                false,
+                Some(edit),
+                edit.expected_branch_generation.as_deref(),
+            ),
+            StepWrite::Assistant(id) => (false, Some(&assistant_edit), Some(id)),
+        };
+        if let (Some(doc), Some(raw)) = (&existing_doc, &previous) {
+            Self::check_branch_generation(doc, raw, expected)?;
+        } else if !matches!(mode, StepWrite::Upsert) {
+            return Err(KeystaveError::InvalidInput(format!(
+                "What-if branch {normalized_branch} no longer exists"
+            )));
+        }
 
         let resolved_case_id = existing_doc
             .as_ref()
@@ -251,33 +362,67 @@ impl Vault {
         // Resolve all IDs and edits against one checked before-image. A multi-step
         // write commits once and undo restores the complete branch in one operation.
         let mode_schema = self.active_mode_schema()?;
-        let mut existing_ids = step_ids(&nodes, &doc.pivot)?;
-        let mut assigned = BTreeSet::new();
+        let existing_ids = step_ids(&nodes, &doc.pivot)?;
+        let mut reserved = existing_ids.clone();
+        let mut requested_ids = BTreeSet::new();
+        let mut remapped_node_ids = BTreeMap::new();
         let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
-        let mut unclassified_set = BTreeSet::new();
-        for mut input in req.nodes.iter().cloned() {
+        for input in &req.nodes {
             let requested = normalize_node_id(&input.id);
-            let position = nodes.iter().position(|n| n.id == requested);
-            if position.is_some() && append_only {
+            if !requested.is_empty()
+                && (!requested_ids.insert(requested.clone())
+                    || (reserved.contains(&requested) && !existing_ids.contains(&requested)))
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Duplicate what-if step #{requested} in upsert"
+                )));
+            }
+            let existing = existing_ids.contains(&requested);
+            if existing && append_only {
                 return Err(KeystaveError::InvalidInput(format!(
                     "Node #{requested} already exists in {rel_path}. Choose a different id."
                 )));
             }
-            let clean_id = if position.is_some() {
-                requested
+            let clean_id = if existing {
+                requested.clone()
             } else {
-                self.db
-                    .available_step_id(&normalized_branch, &input, |id| {
-                        id == doc.pivot || existing_ids.contains(id)
-                    })?
+                self.db.available_step_id(&normalized_branch, input, |id| {
+                    id == doc.pivot || reserved.contains(id)
+                })?
             };
-            if !assigned.insert(clean_id.clone()) {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Duplicate what-if step #{clean_id} in upsert"
-                )));
+            if !requested.is_empty() && requested != clean_id {
+                remapped_node_ids.insert(requested, clean_id.clone());
             }
-            existing_ids.insert(clean_id.clone());
-            input.id = clean_id.clone();
+            reserved.insert(clean_id.clone());
+            upserted_node_ids.push(clean_id);
+        }
+
+        // Resolve all six relations after allocating the whole batch. Only
+        // remap new edges. References inherited from the file keep their meaning.
+        let mut unclassified_set = BTreeSet::new();
+        for (mut input, clean_id) in req.nodes.iter().cloned().zip(&upserted_node_ids) {
+            let requested = normalize_node_id(&input.id);
+            for target in [
+                &mut input.causes,
+                &mut input.supports,
+                &mut input.depends_on,
+                &mut input.links,
+                &mut input.falsifies,
+                &mut input.supersedes,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let id = normalize_node_id(target);
+                // A reference to the baseline node this step shadows is not a self-loop.
+                if id != requested {
+                    if let Some(mapped) = remapped_node_ids.get(&id) {
+                        target.clone_from(mapped);
+                    }
+                }
+            }
+            let position = nodes.iter().position(|n| &n.id == clean_id);
+            input.id.clone_from(clean_id);
             let existing = position.map(|pos| &nodes[pos]);
             if existing.is_none() && edit.is_some() {
                 input.event_time.get_or_insert_with(local_today);
@@ -301,7 +446,6 @@ impl Vault {
             } else {
                 nodes.push(node);
             }
-            upserted_node_ids.push(clean_id);
         }
         self.write_what_if_doc(&rel_path, previous.as_deref(), &doc, &nodes)?;
         let mutation_id = self.record_step_mutation(
@@ -316,8 +460,13 @@ impl Vault {
         )?;
         Ok(UpsertCaseResponse {
             case_id: doc.case_id,
-            file_path: branch_id.to_string(),
+            file_path: if matches!(mode, StepWrite::Assistant(_)) {
+                rel_path
+            } else {
+                branch_id.to_string()
+            },
             upserted_node_ids,
+            remapped_node_ids,
             upserted_principle_ids: Vec::new(),
             unclassified_kinds: unclassified_set.into_iter().collect(),
             mutation_id,
@@ -355,13 +504,21 @@ impl Vault {
         Ok(mutation_id)
     }
 
-    pub fn delete_what_if_node(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
-        self.with_write_batch(|vault| vault.delete_what_if_node_inner(branch_id, node_id))
+    pub fn delete_what_if_node<'a>(
+        &mut self,
+        target: impl Into<WhatIfTarget<'a>>,
+        node_id: &str,
+    ) -> Result<bool> {
+        self.with_write_batch(|vault| vault.delete_what_if_node_inner(target.into(), node_id))
     }
 
-    fn delete_what_if_node_inner(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
+    fn delete_what_if_node_inner(
+        &mut self,
+        target: WhatIfTarget<'_>,
+        node_id: &str,
+    ) -> Result<bool> {
         let (normalized_branch, rel_path, abs_path) =
-            self.normalize_what_if_branch_and_path(branch_id)?;
+            self.normalize_what_if_branch_and_path(target.branch_id)?;
         let clean_id = normalize_node_id(node_id);
         if clean_id.is_empty() {
             return Ok(false);
@@ -373,7 +530,8 @@ impl Vault {
         )?;
 
         if let Some(raw) = read_optional(&abs_path)? {
-            let mut parsed = parse_what_if_markdown(&raw)?;
+            let mut parsed = parse_branch(&abs_path, &raw)?;
+            Self::check_branch_generation(&parsed, &raw, target.generation_id)?;
             let before_len = parsed.nodes.len();
             parsed
                 .nodes
@@ -404,17 +562,22 @@ impl Vault {
             return Ok(true);
         }
 
+        if target.generation_id.is_some() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "What-if branch {normalized_branch} no longer exists"
+            )));
+        }
         self.db.delete_what_if_node(&normalized_branch, &clean_id)
     }
 
-    pub fn promote_what_if_branch(
+    pub fn promote_what_if_branch<'a>(
         &mut self,
-        branch_id: &str,
+        target: impl Into<WhatIfTarget<'a>>,
         case_id: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         self.with_write_batch(|vault| {
-            vault.promote_what_if_branch_inner(branch_id, case_id, source_channel)
+            vault.promote_what_if_branch_inner(target.into(), case_id, source_channel)
         })
     }
 
@@ -423,24 +586,18 @@ impl Vault {
         mut nodes: Vec<AstNode>,
         pivot: &str,
     ) -> Result<Vec<UpsertNodeInput>> {
-        let mut reserved = step_ids(&nodes, pivot)?;
-        // Reserve even unresolved references, so a new ID cannot accidentally
-        // turn an external reference into a branch-internal one.
-        for group in nodes.iter().flat_map(|node| &node.edge_groups) {
-            reserved.extend(group.target_ids.iter().map(|id| normalize_node_id(id)));
-        }
-        let mut remapped = BTreeMap::new();
-        let mut seq = 1;
+        step_ids(&nodes, pivot)?;
+        let remapped = self.db.promotion_id_map(
+            nodes.iter().map(|n| n.id.as_str()),
+            nodes
+                .iter()
+                .flat_map(|n| &n.edge_groups)
+                .flat_map(|g| &g.target_ids)
+                .map(String::as_str),
+        )?;
         for node in &mut nodes {
-            if self.main_id_exists(&node.id)? {
-                loop {
-                    let fresh = self.next_free_id("w-promoted", &mut seq, 2)?;
-                    if reserved.insert(fresh.clone()) {
-                        remapped.insert(node.id.clone(), fresh.clone());
-                        node.id = fresh;
-                        break;
-                    }
-                }
+            if let Some(fresh) = remapped.get(&node.id) {
+                node.id.clone_from(fresh);
             }
         }
         // Resolve all six relations only once the map includes forward references.
@@ -456,14 +613,15 @@ impl Vault {
 
     fn promote_what_if_branch_inner(
         &mut self,
-        branch_id: &str,
+        target: WhatIfTarget<'_>,
         case_id: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         let (normalized_branch, wi_rel_path, wi_abs_path) =
-            self.normalize_what_if_branch_and_path(branch_id)?;
+            self.normalize_what_if_branch_and_path(target.branch_id)?;
         let prev_wi_markdown = fs::read_to_string(&wi_abs_path)?;
-        let parsed_wi = parse_what_if_markdown(&prev_wi_markdown)?;
+        let parsed_wi = parse_branch(&wi_abs_path, &prev_wi_markdown)?;
+        Self::check_branch_generation(&parsed_wi, &prev_wi_markdown, target.generation_id)?;
         // Reconcile external edits in the same writer transaction as allocation
         // and promotion, including changes to other cases and principles.
         self.sync_all()?;
@@ -535,18 +693,23 @@ impl Vault {
         Ok(upsert_res)
     }
 
-    pub fn discard_what_if_branch(&mut self, branch_id: &str) -> Result<()> {
-        self.with_write_batch(|vault| vault.discard_what_if_branch_inner(branch_id))
+    pub fn discard_what_if_branch<'a>(
+        &mut self,
+        target: impl Into<WhatIfTarget<'a>>,
+    ) -> Result<()> {
+        self.with_write_batch(|vault| vault.discard_what_if_branch_inner(target.into()))
     }
 
-    fn discard_what_if_branch_inner(&mut self, branch_id: &str) -> Result<()> {
-        if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
+    fn discard_what_if_branch_inner(&mut self, target: WhatIfTarget<'_>) -> Result<()> {
+        if target.branch_id == MAIN_BRANCH || target.branch_id.trim().is_empty() {
             return Ok(());
         }
+        self.what_if_documents()?;
         let (normalized_branch, wi_rel_path, wi_abs_path) =
-            self.normalize_what_if_branch_and_path(branch_id)?;
+            self.normalize_what_if_branch_and_path(target.branch_id)?;
         if let Some(wi_md) = read_optional(&wi_abs_path)? {
-            let parsed = parse_what_if_markdown(&wi_md)?;
+            let parsed = parse_branch(&wi_abs_path, &wi_md)?;
+            Self::check_branch_generation(&parsed, &wi_md, target.generation_id)?;
             let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
             let summary = format!("discard {normalized_branch} ({})", parsed.frontmatter.title);
             self.replace_file(&wi_rel_path, Some(&wi_md), None)?;
@@ -565,9 +728,34 @@ impl Vault {
                 &self.snapshot_hash_after(&snapshots)?,
                 "",
             )?;
+        } else if target.generation_id.is_some() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "What-if branch {normalized_branch} no longer exists"
+            )));
         }
         self.db.forget_what_if_branch(&normalized_branch)?;
         Ok(())
+    }
+
+    // Validate the exact before-image that will be written. A mismatch rolls
+    // back the SQLite status cascade in the same write batch.
+    fn read_status_target(
+        &self,
+        branch_id: &str,
+        generation_id: Option<&str>,
+    ) -> Result<Option<(String, String, crate::ast::ParsedWhatIfDoc)>> {
+        let (_, rel_path, abs_path) = self.normalize_what_if_branch_and_path(branch_id)?;
+        let Some(raw) = read_optional(&abs_path)? else {
+            if generation_id.is_some() {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "What-if branch {branch_id} no longer exists"
+                )));
+            }
+            return Ok(None);
+        };
+        let parsed = parse_branch(&abs_path, &raw)?;
+        Self::check_branch_generation(&parsed, &raw, generation_id)?;
+        Ok(Some((rel_path, raw, parsed)))
     }
 
     pub(super) fn persist_what_if_invalidation(
@@ -577,12 +765,13 @@ impl Vault {
         falsified_by_node_id: Option<&str>,
         invalidated_at: &str,
         source_channel: &str,
+        generation_id: Option<&str>,
     ) -> Result<()> {
-        let (_, rel_path, abs_path) = self.normalize_what_if_branch_and_path(branch_id)?;
-        let Some(raw) = read_optional(&abs_path)? else {
+        let Some((rel_path, raw, mut parsed)) =
+            self.read_status_target(branch_id, generation_id)?
+        else {
             return Ok(());
         };
-        let mut parsed = parse_what_if_markdown(&raw)?;
         let target_clean = normalize_node_id(target_node_id);
         if target_clean.is_empty() {
             return Ok(());
@@ -665,13 +854,13 @@ impl Vault {
         &mut self,
         response: &crate::RevalidateResponse,
         source_channel: &str,
+        generation_id: Option<&str>,
     ) -> Result<()> {
-        let (_, rel_path, abs_path) =
-            self.normalize_what_if_branch_and_path(&response.branch_id)?;
-        let Some(raw) = read_optional(&abs_path)? else {
+        let Some((rel_path, raw, mut parsed)) =
+            self.read_status_target(&response.branch_id, generation_id)?
+        else {
             return Ok(());
         };
-        let mut parsed = parse_what_if_markdown(&raw)?;
         // The delta file only owns steps. Never rewrite the inherited mainline.
         let Some(target) = parsed
             .nodes
@@ -704,32 +893,33 @@ impl Vault {
         Ok(())
     }
 
-    pub fn update_what_if_branch_meta(
+    pub fn update_what_if_branch_meta<'a>(
         &mut self,
-        branch_id: &str,
+        target: impl Into<WhatIfTarget<'a>>,
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<()> {
         self.with_write_batch(|vault| {
-            vault.update_what_if_branch_meta_inner(branch_id, title, hypothesis)
+            vault.update_what_if_branch_meta_inner(target.into(), title, hypothesis)
         })
     }
 
     fn update_what_if_branch_meta_inner(
         &mut self,
-        branch_id: &str,
+        target: WhatIfTarget<'_>,
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<()> {
         let (normalized_branch, rel_path, abs_path) =
-            self.normalize_what_if_branch_and_path(branch_id)?;
+            self.normalize_what_if_branch_and_path(target.branch_id)?;
         if !abs_path.is_file() {
             return Err(KeystaveError::InvalidInput(format!(
                 "what-if branch '{normalized_branch}' does not exist"
             )));
         }
         let raw = fs::read_to_string(&abs_path)?;
-        let mut parsed = parse_what_if_markdown(&raw)?;
+        let mut parsed = parse_branch(&abs_path, &raw)?;
+        Self::check_branch_generation(&parsed, &raw, target.generation_id)?;
         if let Some(new_title) = title.map(str::trim).filter(|s| !s.is_empty()) {
             parsed.frontmatter.title = new_title.to_string();
         }
@@ -739,27 +929,27 @@ impl Vault {
         self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)
     }
 
-    pub fn clone_what_if_branch(
+    pub fn clone_what_if_branch<'a>(
         &mut self,
-        source_branch_id: &str,
+        target: impl Into<WhatIfTarget<'a>>,
         target_branch_id: &str,
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<BranchWhatIfResponse> {
         self.with_write_batch(|vault| {
-            vault.clone_what_if_branch_inner(source_branch_id, target_branch_id, title, hypothesis)
+            vault.clone_what_if_branch_inner(target.into(), target_branch_id, title, hypothesis)
         })
     }
 
     fn clone_what_if_branch_inner(
         &mut self,
-        source_branch_id: &str,
+        target: WhatIfTarget<'_>,
         target_branch_id: &str,
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<BranchWhatIfResponse> {
         let (src_branch, _src_rel, src_abs) =
-            self.normalize_what_if_branch_and_path(source_branch_id)?;
+            self.normalize_what_if_branch_and_path(target.branch_id)?;
         let (dst_branch, dst_rel, dst_abs) =
             self.normalize_what_if_branch_and_path(target_branch_id)?;
         if src_branch == dst_branch {
@@ -778,7 +968,8 @@ impl Vault {
             )));
         }
         let raw = fs::read_to_string(&src_abs)?;
-        let parsed = parse_what_if_markdown(&raw)?;
+        let parsed = parse_branch(&src_abs, &raw)?;
+        Self::check_branch_generation(&parsed, &raw, target.generation_id)?;
         let default_title = if parsed.frontmatter.title.trim().is_empty() {
             dst_branch.trim_start_matches("what-if/").to_string()
         } else {

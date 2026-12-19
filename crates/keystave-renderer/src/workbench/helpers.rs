@@ -29,6 +29,7 @@ pub fn write_project_meta_json(
 pub(super) fn empty_scene_layout() -> SceneLayout {
     SceneLayout {
         project_revision: Default::default(),
+        what_if_steps: Default::default(),
         nodes: Vec::new(),
         edges: Vec::new(),
         entity_ribbons: BTreeMap::new(),

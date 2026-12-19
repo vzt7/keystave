@@ -111,6 +111,18 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
                 }
             }
         }
+        "stepBatch" => {
+            check_snapshot(command, &reply["snapshot"]);
+            check::<keystave_core::UpsertCaseResponse>(command, result);
+            assert!(!result["upserted_node_ids"].as_array().unwrap().is_empty());
+            assert_eq!(
+                result["file_path"],
+                format!(
+                    "{}.md",
+                    reply["snapshot"]["active_branch_id"].as_str().unwrap()
+                )
+            );
+        }
         "nodeWrite" => {
             check_snapshot(command, &reply["snapshot"]);
             assert!(result["node_id"].as_str().is_some_and(|id| !id.is_empty()));
@@ -252,6 +264,324 @@ fn inspector_and_assistant_allocate_ids_outside_the_visible_scene() {
     assert!(doc.nodes[0].is_folded);
     assert_eq!(doc.nodes[1].content, "Assistant entry");
     assert_eq!(doc.nodes[2].content, "Inspector entry");
+}
+
+#[test]
+fn assistant_sandbox_batches_resolve_edges_together_and_undo_as_one() {
+    let tmp = TempDir::new().unwrap();
+    drop(keystave_core::Vault::init_bare(tmp.path()).unwrap());
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
+    let snapshot = || send("snapshot_state", json!({})).unwrap();
+    send(
+        "upsert_structured_node",
+        json!({"case_id":"one","node":{"id":"base","kind":"fact","content":"Baseline"}}),
+    )
+    .unwrap();
+    let main = tmp.path().join(".keystave/cases/one.md");
+    let baseline = fs::read(&main).unwrap();
+    let path = tmp.path().join(".keystave/what-if/probe.md");
+    let branch = "what-if/probe";
+    let created = send(
+        "create_what_if_branch",
+        json!({"branch_slug":"probe","case_id":"one","pivot_node_id":"base"}),
+    )
+    .unwrap();
+    let before = &created["snapshot"];
+    let original = fs::read(&path).unwrap();
+    let generation = &before["overview"]["what_if_details"][0]["generation_id"];
+    assert!(generation.is_string());
+    let batch = |nodes: Value| {
+        send(
+            "upsert_what_if_nodes",
+            json!({"branch_id":branch, "generation_id":generation,"case_id":"one","nodes":nodes}),
+        )
+    };
+    for id in ["bad id", "#first"] {
+        assert!(batch(json!([
+            {"id":"first","kind":"note","content":"Valid first row"},
+            {"id":id,"kind":"fact","content":"Invalid second row"}
+        ]))
+        .is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(snapshot()["revisions"], before["revisions"]);
+        assert_eq!(
+            snapshot()["overview"]["recent_mutations"],
+            before["overview"]["recent_mutations"]
+        );
+    }
+    let reply = batch(json!([
+        {"id":"first","kind":"note","content":"Forward","links":["#base"],"causes":["base"],
+        "supports":["base"],"depends_on":["#base"],"falsifies":["base"],"supersedes":["base"]},
+        {"id":"base","kind":"fact","content":"Remapped","links":["#first","#base"]}
+    ]))
+    .unwrap();
+    assert_reply("upsert_what_if_nodes", &reply);
+    let receipt = &reply["result"];
+    assert_eq!(receipt["upserted_node_ids"], json!(["first", "w-base"]));
+    assert_eq!(receipt["remapped_node_ids"], json!({"base":"w-base"}));
+    assert_eq!(receipt["file_path"], "what-if/probe.md");
+    assert_eq!(
+        reply["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"],
+        receipt["mutation_id"]
+    );
+    let doc = keystave_core::parse_what_if_markdown(&fs::read_to_string(&path).unwrap()).unwrap();
+    let first = doc
+        .nodes
+        .iter()
+        .find(|n| n.id == "first")
+        .unwrap()
+        .to_upsert_node_input();
+    for targets in [
+        first.links,
+        first.causes,
+        first.supports,
+        first.depends_on,
+        first.falsifies,
+        first.supersedes,
+    ] {
+        assert_eq!(targets, ["#w-base"]);
+    }
+    let second = doc
+        .nodes
+        .iter()
+        .find(|n| n.id == "w-base")
+        .unwrap()
+        .to_upsert_node_input();
+    assert_eq!(second.links, ["#first", "#base"]);
+    let again =
+        batch(json!([{"id":"base","kind":"fact","content":"Third","supports":["#w-base"]}]))
+            .unwrap();
+    assert_eq!(again["result"]["upserted_node_ids"], json!(["w-w-base"]));
+    assert_eq!(
+        again["result"]["remapped_node_ids"],
+        json!({"base":"w-w-base"})
+    );
+    let doc = keystave_core::parse_what_if_markdown(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        doc.nodes.last().unwrap().to_upsert_node_input().supports,
+        ["#w-base"]
+    );
+    for mutation in [&again["result"]["mutation_id"], &receipt["mutation_id"]] {
+        send("undo_last_mutation", json!({"mutation_id":mutation})).unwrap();
+    }
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read(main).unwrap(), baseline);
+}
+
+#[test]
+fn discarded_branches_cannot_be_recreated_or_written_by_stale_steps() {
+    let tmp = TempDir::new().unwrap();
+    drop(keystave_core::Vault::init_bare(tmp.path()).unwrap());
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
+    let snapshot = || send("snapshot_state", json!({})).unwrap();
+    let branch = "what-if/probe";
+    let path = tmp.path().join(".keystave/what-if/probe.md");
+    send(
+        "upsert_structured_node",
+        json!({"case_id":"one","node":{"id":"base","kind":"fact","content":"Baseline"}}),
+    )
+    .unwrap();
+    let create = || {
+        let created = send(
+            "create_what_if_branch",
+            json!({"branch_slug":"probe","case_id":"one","pivot_node_id":"base"}),
+        )
+        .unwrap();
+        created["snapshot"]["overview"]["what_if_details"][0]["generation_id"].clone()
+    };
+    let discard = || send("discard_what_if_branch", json!({"branch_id":branch})).unwrap();
+    let node = json!({"id":"late","kind":"note","content":"Late answer"});
+    let batch = |generation: &Value| {
+        send(
+            "upsert_what_if_nodes",
+            json!({"branch_id":branch,"generation_id":generation,"case_id":"one","nodes":[node]}),
+        )
+    };
+    let first = create();
+    let original = fs::read(&path).unwrap();
+    let discarded = discard();
+    assert!(batch(&first).is_err());
+    assert!(send(
+        "upsert_what_if_node",
+        json!({"branch_id":branch,"case_id":"one","content":"Late answer"})
+    )
+    .is_err());
+    assert!(send(
+        "upsert_structured_node",
+        json!({"branch_id":branch,"case_id":"one","create_only":true,"node":node})
+    )
+    .is_err());
+    assert!(!path.exists());
+    assert_eq!(snapshot()["active_branch_id"], "main");
+    assert_eq!(snapshot()["revisions"], discarded["revisions"]);
+    send("undo_last_mutation", json!({})).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    discard();
+    let second = create();
+    assert_ne!(first, second);
+    let before = snapshot();
+    let replacement = fs::read(&path).unwrap();
+    assert!(batch(&first).is_err());
+    assert!(send(
+        "upsert_what_if_node",
+        json!({
+            "branch_id":branch,"generation_id":first,"case_id":"one","content":"Stale dialog"
+        })
+    )
+    .is_err());
+    let direct = scoped(
+        &before,
+        json!({
+            "tool":"keystave_upsert", "arguments":{"branch_id":branch,"case_id":"one","nodes":[node]}
+        }),
+    );
+    let error = send("agent_tool_call", direct).unwrap_err();
+    assert!(
+        error.to_string().contains("upsert_what_if_nodes"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), replacement);
+    assert_eq!(snapshot()["revisions"], before["revisions"]);
+    assert_eq!(
+        snapshot()["overview"]["recent_mutations"],
+        before["overview"]["recent_mutations"]
+    );
+    batch(&second).unwrap();
+    let current = snapshot();
+    let written = fs::read(&path).unwrap();
+    let invalidate = |generation: &Value| {
+        let args = scoped(
+            &current,
+            json!({
+                "tool":"keystave_invalidate", "arguments":{
+                    "generation_id":generation, "case_id":"one","target_node_id":"late"
+                }
+            }),
+        );
+        send("agent_tool_call", args)
+    };
+    for stale in [&Value::Null, &first] {
+        assert!(invalidate(stale).is_err());
+        assert_eq!(fs::read(&path).unwrap(), written);
+        assert_eq!(snapshot()["revisions"], current["revisions"]);
+        assert_eq!(snapshot()["overview"], current["overview"]);
+    }
+    invalidate(&second).unwrap();
+    let status = || {
+        let doc =
+            keystave_core::parse_what_if_markdown(&fs::read_to_string(&path).unwrap()).unwrap();
+        doc.nodes
+            .into_iter()
+            .find(|n| n.id == "late")
+            .unwrap()
+            .status
+    };
+    assert_eq!(status(), keystave_core::NodeStatus::Falsified);
+    send(
+        "revalidate_stale_node",
+        json!({
+            "case_id":"one", "node_id":"late", "branch_id":branch, "generation_id":second
+        }),
+    )
+    .unwrap();
+    assert_eq!(status(), keystave_core::NodeStatus::Active);
+}
+
+#[test]
+fn deferred_management_and_inspector_writes_from_main_require_the_original_target() {
+    let tmp = TempDir::new().unwrap();
+    drop(keystave_core::Vault::init_bare(tmp.path()).unwrap());
+    let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
+    send(
+        "upsert_structured_node",
+        json!({
+            "case_id":"one","node":{"id":"base","kind":"fact","content":"Baseline"}
+        }),
+    )
+    .unwrap();
+    let branch = "what-if/probe";
+    let path = tmp.path().join(".keystave/what-if/probe.md");
+    let create = || {
+        let created = send(
+            "create_what_if_branch",
+            json!({
+                "branch_slug":"probe","case_id":"one","pivot_node_id":"base"
+            }),
+        )
+        .unwrap();
+        let id = created["snapshot"]["overview"]["what_if_details"][0]["generation_id"].clone();
+        send(
+            "upsert_what_if_node",
+            json!({"branch_id":branch,"generation_id":id,
+            "node_id":"shared","kind":"note","content":"Initial"}),
+        )
+        .unwrap();
+        send("set_active_branch", json!({"branch_id":"main"})).unwrap();
+        id
+    };
+    let first = create();
+    send(
+        "discard_what_if_branch",
+        json!({"branch_id":branch,"generation_id":first}),
+    )
+    .unwrap();
+    let second = create();
+    assert_ne!(first, second);
+    let before = send("snapshot_state", json!({})).unwrap();
+    let original = fs::read(&path).unwrap();
+    assert_eq!(before["active_branch_id"], "main");
+    for (command, mut payload) in [
+        (
+            "upsert_structured_node",
+            json!({"case_id":"one","create_only":false,
+            "node":{"id":"shared","kind":"note","content":"Changed"}}),
+        ),
+        (
+            "upsert_structured_node",
+            json!({"case_id":"one","create_only":true,
+            "node":{"id":"new","kind":"note","content":"Addition"}}),
+        ),
+        (
+            "delete_structured_node",
+            json!({"case_id":"one","node_id":"shared"}),
+        ),
+        (
+            "invalidate_node",
+            json!({"case_id":"one", "node_id":"shared"}),
+        ),
+        (
+            "revalidate_stale_node",
+            json!({"case_id":"one", "node_id":"shared"}),
+        ),
+        ("delete_what_if_node", json!({"node_id":"shared"})),
+        ("update_what_if_branch_meta", json!({"title":"Changed"})),
+        ("clone_what_if_branch", json!({"source_branch_id":branch})),
+        ("promote_what_if_branch", json!({})),
+        ("discard_what_if_branch", json!({})),
+    ] {
+        if command != "clone_what_if_branch" {
+            payload["branch_id"] = json!(branch);
+        }
+        payload["generation_id"] = first.clone();
+        let err = send(command, payload).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("changed since"),
+            "{command}: {err:#}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original, "{command}");
+        let after = send("snapshot_state", json!({})).unwrap();
+        assert_eq!(before["revisions"], after["revisions"], "{command}");
+        assert_eq!(before["overview"], after["overview"], "{command}");
+    }
+    send(
+        "delete_what_if_node",
+        json!({"branch_id":branch,"generation_id":second,"node_id":"shared"}),
+    )
+    .unwrap();
+    assert!(!fs::read_to_string(path).unwrap().contains("Initial"));
 }
 
 #[test]

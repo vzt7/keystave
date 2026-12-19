@@ -17,6 +17,7 @@ import type {
   TimelineKeyframePoint,
   UnclassifiedKindUse,
   WhatIfBranchDetail,
+  WhatIfStepPreview,
 } from "../../types.ts";
 import type { CanvasThemeCatalogSnapshot } from "../canvas/theme/themeTypes.ts";
 
@@ -65,6 +66,7 @@ export interface NodeSpatialLayout {
   sources?: string[];
   entities?: string[];
   is_folded?: boolean;
+  is_branch_step?: boolean;
   pos_2d: Vec3;
   pos_2_5d: Vec3;
   pos_3d: Vec3;
@@ -210,6 +212,7 @@ export interface RuntimeSnapshot {
     restored_falsified_nodes_at_scrubber: number;
   };
   scene: {
+    what_if_steps?: Record<string, WhatIfStepPreview[]>;
     nodes: NodeSpatialLayout[];
     edges: EdgeCurveLayout[];
     /** `@entity` thread ribbons (main branch): entity name -> node ids that mention it. */

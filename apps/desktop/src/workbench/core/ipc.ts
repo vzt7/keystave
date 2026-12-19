@@ -9,7 +9,7 @@ import {
 } from "./ipcSnapshots.ts";
 export { areRevisionsEqual, computeSnapshotUiDigest } from "./ipcSnapshots.ts";
 import { t } from "./i18n.ts";
-import { matchesScope, projectScope, type ProjectScope } from "./projectScope.ts";
+import { branchGeneration, matchesScope, projectScope, type ProjectScope } from "./projectScope.ts";
 import {
   IPC_CONTRACT, WORKBENCH_IPC_COMMANDS,
   type IpcCallResult,
@@ -411,6 +411,13 @@ export async function callDynamicIpcResult(
     return { snapshot: wb.SNAP as RuntimeSnapshot, error: null, result: null };
   }
 
+  // A dialog may have opened on main to change a different sandbox. Keep the
+  // captured target separate from the project/active-branch origin.
+  if (origin?.targetGeneration) {
+    const branch = String(payload.source_branch_id ?? payload.branch_id);
+    if (branchGeneration(wb.SNAP, branch) !== origin.targetGeneration) return stale();
+    payload = { ...payload, generation_id: origin.targetGeneration };
+  }
   const navigation = hooks.prepareEditorNavigation(command, payload);
   let release: (() => void) | undefined;
   if (navigation) {

@@ -3,7 +3,7 @@ import type { WhatIfStepRelationKind } from "../../diffAndWhatIf.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { closeAllKsModals } from "../core/modals.ts";
-import { projectScope } from "../core/projectScope.ts";
+import { branchScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { getResolvedWhatIfDetails } from "./whatIfModel.ts";
 
@@ -36,7 +36,7 @@ export function openWhatIfStepModal(options?: {
     return;
   }
 
-  const scope = projectScope(wb.SNAP);
+  const scope = branchScope(wb.SNAP, resolvedBranch);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
@@ -51,7 +51,7 @@ export function openWhatIfStepModal(options?: {
 
 export function openEditWhatIfMetaModal(branchId: string): void {
   if (!wb.SNAP || !branchId || branchId === "main") return;
-  const scope = projectScope(wb.SNAP);
+  const scope = branchScope(wb.SNAP, branchId);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();
@@ -64,7 +64,7 @@ export function openWhatIfConfirmModal(
   branchId: string,
 ): void {
   if (!wb.SNAP || !branchId || branchId === "main") return;
-  const scope = projectScope(wb.SNAP);
+  const scope = branchScope(wb.SNAP, branchId);
   closeAllKsModals();
   if (typeof document !== "undefined") {
     hooks.closeHostPopups();

@@ -10,7 +10,7 @@ import {
   hostUpsert,
   type HostToolDeps,
   type HostVaultView,
-  type WhatIfStep,
+  type WhatIfBatch,
 } from "./piHostTools.ts";
 import { buildSourceExtractionAgentPrompt } from "./workbench/agent/agentSkills.ts";
 import {
@@ -32,15 +32,19 @@ const view = (over: Partial<HostVaultView> = {}): HostVaultView => ({
 
 function fakeHost(over: Partial<HostVaultView> = {}, results: Record<string, unknown> = {}) {
   const calls: Array<{ tool: string; args: any }> = [];
-  const steps: WhatIfStep[] = [];
+  const steps: WhatIfBatch[] = [];
   const deps: HostToolDeps = {
     callTool: async (tool, args) => {
       calls.push({ tool, args });
       return results[tool] ?? {};
     },
-    upsertWhatIfNode: async (step) => {
-      steps.push(step);
-      return step.node_id || `w-hyp-0${steps.length}`;
+    upsertWhatIfNodes: async (batch) => {
+      steps.push(batch);
+      return {
+        upserted_node_ids: batch.nodes.map((n, i) => n.id || `w-hyp-0${i + 1}`),
+        file_path: `${batch.branch_id}.md`,
+        mutation_id: "mut-1",
+      };
     },
     getVaultContext: () => view(over),
   };
@@ -121,22 +125,39 @@ test("upsert fails closed on incomplete or empty node receipts", async () => {
     await assert.rejects(hostUpsert(deps, { nodes: [{ content: "new" }] }), /receipt/);
   }
   const { deps } = fakeHost({ active_branch_id: "what-if/a" });
-  deps.upsertWhatIfNode = async () => "";
-  await assert.rejects(hostUpsert(deps, { nodes: [{ content: "new" }] }), /receipt/);
+  for (const ids of [[], [""], ["n-1", "n-1"]]) {
+    deps.upsertWhatIfNodes = async () => ({
+      upserted_node_ids: ids, file_path: "what-if/a.md", mutation_id: "mut-2",
+    });
+    const nodes = ids.length === 2 ? [{ content: "one" }, { content: "two" }] : [{ content: "new" }];
+    await assert.rejects(hostUpsert(deps, { nodes }), /receipt/);
+  }
 });
 
-test("branch receipts contain the host's allocated ids even for remapped baseline ids", async () => {
+test("one sandbox batch returns the host's ordered ids and mapping for future edges", async () => {
   const { deps } = fakeHost({ active_branch_id: "what-if/a" });
-  const requested: string[] = [];
-  deps.upsertWhatIfNode = async (step) => {
-    requested.push(step.node_id);
-    return step.node_id ? "w-d-401" : "w-hyp-03";
+  const requested: string[][] = [];
+  deps.upsertWhatIfNodes = async ({ nodes }) => {
+    requested.push(nodes.map((node) => node.id));
+    return {
+      upserted_node_ids: ["w-hyp-03", "w-d-401"], remapped_node_ids: { "d-401": "w-d-401" },
+      file_path: "what-if/a.md", mutation_id: "mut-2",
+    };
   };
   const result = await hostUpsert(deps, { nodes: [{ content: "new" }, { id: "#d-401", content: "other" }] });
-  assert.deepEqual(requested, ["", "d-401"]);
+  assert.deepEqual(requested, [["", "d-401"]]);
   assert.deepEqual(result.details.nodeIds, ["w-hyp-03", "w-d-401"]);
+  assert.equal(result.details.nodeId, "w-hyp-03");
+  assert.equal(result.details.filePath, "what-if/a.md");
+  assert.equal(result.details.mutationId, "mut-2");
+  assert.deepEqual(result.details.remappedNodeIds, { "d-401": "w-d-401" });
   assert.match(text(result), /Wrote #w-hyp-03, #w-d-401/);
+  assert.match(text(result), /#d-401 → #w-d-401/);
   assert.match(result.details.diffCode, /#w-d-401 other/);
+  await assert.rejects(hostUpsert(deps, {
+    nodes: [{ id: "n", content: "one" }, { id: "#n", content: "two" }],
+  }), /Duplicate sandbox/);
+  assert.equal(requested.length, 1);
 });
 
 test("on a what-if branch upsert writes multi-edge sandbox steps with entities, dates, and sources without touching mainline", async () => {
@@ -160,17 +181,17 @@ test("on a what-if branch upsert writes multi-edge sandbox steps with entities, 
   assert.deepEqual(steps[0], {
     branch_id: "what-if/a",
     case_id: "w",
-    node_id: "w-1",
-    kind: "decision",
-    maturity: "settled",
-    content: "接受占股",
-    target_node_id: "d-401",
-    relation: "causes",
-    event_time: "2027-03-01",
-    entities: ["张三"],
-    sources: ["sources/notes.md#L1-L4"],
-    causes: ["d-401"],
-    supports: ["f-102"],
+    nodes: [{
+      id: "w-1",
+      kind: "decision",
+      maturity: "settled",
+      content: "接受占股",
+      event_time: "2027-03-01",
+      entities: ["张三"],
+      sources: ["sources/notes.md#L1-L4"],
+      causes: ["d-401"],
+      supports: ["f-102"],
+    }],
   });
   assert.match(text(result), /sandbox/);
   assert.doesNotMatch(text(result), /were not added/);

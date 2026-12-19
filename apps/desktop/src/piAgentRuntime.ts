@@ -41,7 +41,8 @@ import {
   type ExternalRecallSeedPayload,
   type HostToolDeps,
   type RecallSeedRequestContext,
-  type WhatIfStep,
+  type WhatIfBatch,
+  type WhatIfBatchReceipt,
 } from "./piHostTools.ts";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
@@ -95,6 +96,8 @@ export interface PiRuntimeVaultContext {
   active_mode_schema?: ModeSchemaManifest | null;
   active_file_path: string;
   active_branch_id: string;
+  /** Branch management tools can target a sandbox other than the active one. */
+  what_if_generations?: Readonly<Record<string, string | undefined>>;
   scrubber_timestamp: string | null;
   highlighted_entity: string | null;
   focused_node_id: string | null;
@@ -107,11 +110,15 @@ export interface PiRuntimeVaultContext {
   edges: PiRuntimeEdgeSummary[];
 }
 
-function vaultScope(view: PiRuntimeVaultContext): ProjectScope {
+type PiWriteScope = ProjectScope & { generation_id?: string };
+
+function vaultScope(view: PiRuntimeVaultContext): PiWriteScope {
+  const generation = view.what_if_generations?.[view.active_branch_id];
   return {
     project_id: view.project_id,
     project_root: view.project_root ?? "",
     branch_id: view.active_branch_id || "main",
+    ...(generation ? { generation_id: generation } : {}),
   };
 }
 
@@ -191,8 +198,11 @@ export interface KeystavePiHostAdapter {
     args: Record<string, unknown>,
     origin: ProjectScope,
   ) => Promise<unknown>;
-  /** A What-If step inside the active what-if branch (`upsert_what_if_node`, persisted in `.keystave/what-if/<slug>.md`). */
-  upsertWhatIfNode?: (step: WhatIfStep, origin: ProjectScope) => Promise<string>;
+  /** All steps in one call share a generation, mutation and receipt. */
+  upsertWhatIfNodes?: (
+    batch: WhatIfBatch & { generation_id: string },
+    origin: ProjectScope,
+  ) => Promise<WhatIfBatchReceipt>;
   /** Optional Route-3 plugin seed provider bridge (`KeystavePluginHost.collectRecallSeeds`). */
   collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   /** The HUD's own navigation (open a document, focus a node, time slice, entity, branch, view). */
@@ -260,7 +270,8 @@ interface RunningTurnState {
   modelId: string;
   api: PiLlmApi | null;
   relayScope: PiRelayScope;
-  readonly origin: ProjectScope;
+  readonly origin: PiWriteScope;
+  readonly branchGenerations: PiRuntimeVaultContext["what_if_generations"];
   streamingStarted: boolean;
   aborted?: boolean;
 }
@@ -643,7 +654,7 @@ export class KeystavePiAgentRuntime {
   }
 
   /** A background turn keeps its own project and session branch through approvals and IPC. */
-  private hostScope(sessionKey: string, operation: string, requireActiveBranch = true): ProjectScope {
+  private hostScope(sessionKey: string, operation: string, requireActiveBranch = true): PiWriteScope {
     const turn = this.runningTurns.get(sessionKey);
     const ref = turn?.ref ?? this.sessionRefs.get(sessionKey);
     const live = vaultScope(this.adapter.getVaultContext());
@@ -664,13 +675,16 @@ export class KeystavePiAgentRuntime {
         `Active branch switched from '${origin.branch_id}' to '${live.branch_id}'; switch back to '${origin.branch_id}' to run ${operation}.`,
       );
     }
+    if (requireActiveBranch && live.generation_id !== origin.generation_id) {
+      throw new Error(`Active branch '${origin.branch_id}' was replaced. Start a new turn to run ${operation}.`);
+    }
     return { ...origin };
   }
 
-  private stillInScope(origin: ProjectScope): boolean {
+  private stillInScope(origin: PiWriteScope): boolean {
     const live = vaultScope(this.adapter.getVaultContext());
     return live.project_id === origin.project_id && live.project_root === origin.project_root &&
-      live.branch_id === origin.branch_id;
+      live.branch_id === origin.branch_id && live.generation_id === origin.generation_id;
   }
 
   public setLanguage(lang: "zh" | "en") {
@@ -727,12 +741,15 @@ export class KeystavePiAgentRuntime {
     if (!confirm) {
       return { block: true, reason: "Refused: this operation needs the user's confirmation, and nobody can be asked here." };
     }
-    let origin: ProjectScope;
+    let origin: PiWriteScope;
     try {
       origin = this.hostScope(sessionKey, ctx.toolCall.name);
     } catch (error) {
       return { block: true, reason: String(error) };
     }
+    const target = ctx.toolCall.name === "keystave_manage_what_if"
+      ? String(args.branch_id ?? origin.branch_id) : null;
+    const generation = target && this.adapter.getVaultContext().what_if_generations?.[target];
     const aborted = new Promise<boolean>((resolve) => {
       if (signal?.aborted) resolve(false);
       signal?.addEventListener("abort", () => resolve(false), { once: true });
@@ -744,7 +761,8 @@ export class KeystavePiAgentRuntime {
     if (!approved) {
       return { block: true, reason: "The user declined this operation. Do not retry it; ask what they would like instead." };
     }
-    if (!this.stillInScope(origin)) {
+    if (!this.stillInScope(origin) ||
+        (target && this.adapter.getVaultContext().what_if_generations?.[target] !== generation)) {
       return { block: true, reason: "Active project, root or branch changed while awaiting approval. Do not retry." };
     }
     return undefined;
@@ -1421,6 +1439,7 @@ export class KeystavePiAgentRuntime {
       modelId: turnModelId,
       api: this.resolveProviderApi(),
       origin: vaultScope(ctx),
+      branchGenerations: ctx.what_if_generations && { ...ctx.what_if_generations },
       relayScope: {
         project_id: turnRef.projectId,
         project_root: ctx.project_root ?? "",
@@ -1630,7 +1649,7 @@ export class KeystavePiAgentRuntime {
         params: Static<typeof UpsertParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
         const onWhatIf = (this.sessionVaultContext(sessionKey).active_branch_id || "main") !== "main";
-        if (params.nodes?.length || (onWhatIf && this.adapter.upsertWhatIfNode)) {
+        if (params.nodes?.length || onWhatIf) {
           const nodes = params.nodes?.length
             ? params.nodes
             : [{ kind: "claim", content: String(params.raw_text ?? "") }];
@@ -1846,7 +1865,17 @@ export class KeystavePiAgentRuntime {
                 const { project_id, branch_id } = origin;
                 return runCommand(command, { ...payload, project_id, branch_id }, origin);
               }
-              // Management commands can target a different branch from the initiating session.
+              if (command === "promote_what_if_branch" || command === "discard_what_if_branch" ||
+                  command === "delete_what_if_node") {
+                const branch = String(payload.branch_id);
+                const current = this.adapter.getVaultContext().what_if_generations;
+                const captured = this.runningTurns.get(sessionKey)?.branchGenerations ?? current;
+                const generation = captured?.[branch];
+                if (captured && (!generation || generation !== current?.[branch])) {
+                  throw new Error(`Target branch '${branch}' changed. Start a new turn before editing it.`);
+                }
+                if (generation) payload = { ...payload, generation_id: generation };
+              }
               await runCommand(command, payload, origin);
             },
             activeBranch: () => this.sessionVaultContext(sessionKey).active_branch_id || "main",
@@ -1860,12 +1889,20 @@ export class KeystavePiAgentRuntime {
       callTool: async (tool, args) => {
         // hostInvalidate reaches the host only for apply=true, without the model's apply flag.
         const write = tool === "keystave_invalidate" || classifyToolCall(tool, args) !== "read";
-        return this.adapter.callTool!(tool, args, this.hostScope(sessionKey, tool, write));
+        const origin = this.hostScope(sessionKey, tool, write);
+        if (tool === "keystave_invalidate" && origin.branch_id !== "main") {
+          if (!origin.generation_id) throw new Error("Missing sandbox identity. Refresh the branch and start a new turn.");
+          args = { ...args, generation_id: origin.generation_id };
+        }
+        return this.adapter.callTool!(tool, args, origin);
       },
-      upsertWhatIfNode: this.adapter.upsertWhatIfNode
-        ? async (step) => {
-            const origin = this.hostScope(sessionKey, "upsert_what_if_node");
-            return this.adapter.upsertWhatIfNode!(step, origin);
+      upsertWhatIfNodes: this.adapter.upsertWhatIfNodes
+        ? async (batch) => {
+            const origin = this.hostScope(sessionKey, "upsert_what_if_nodes");
+            if (!origin.generation_id || origin.branch_id !== batch.branch_id) {
+              throw new Error("Missing or stale sandbox identity. Refresh the branch and start a new turn.");
+            }
+            return this.adapter.upsertWhatIfNodes!({ ...batch, generation_id: origin.generation_id }, origin);
           }
         : undefined,
       collectRecallSeeds: this.adapter.collectRecallSeeds

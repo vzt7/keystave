@@ -575,6 +575,7 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
       project_mode: "decision_os",
       active_file_path: "cases/2025-w-partnership.md",
       active_branch_id: activeBranch,
+      what_if_generations: { "what-if/escrow-milestone-audit": "gen-1" },
       scrubber_timestamp: null,
       highlighted_entity: "W女士",
       focused_node_id: "d-401",
@@ -652,13 +653,14 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
         },
       ],
     }),
-    executeUpsert: async (rawText: string) => {
-      upsertedLines.push(rawText);
+    executeUpsert: async () => assert.fail("Sandbox steps must not reach the mainline capture tool."),
+    upsertWhatIfNodes: async ({ branch_id, generation_id, nodes }) => {
+      assert.equal(branch_id, activeBranch);
+      assert.equal(generation_id, "gen-1");
+      upsertedLines.push(...nodes.map((node) => node.content));
       return {
-        node_id: "d-409",
-        kind: "decision",
-        file_path: "cases/2025-w-partnership.md",
-        markdown_line: `+ - [decision] #d-409 ${rawText}`,
+        upserted_node_ids: ["d-409"],
+        file_path: `${branch_id}.md`,
         mutation_id: "mut-pi-001",
       };
     },
@@ -12252,7 +12254,7 @@ test("WORKBENCH_IPC_COMMANDS stays in exact 1:1 parity with Rust dispatch_ipc_in
     if (m) rustCommands.push(m[1]);
   }
 
-  assert.equal(rustCommands.length, 67, "expected all 67 Rust IPC commands");
+  assert.equal(rustCommands.length, 68, "expected all 68 Rust IPC commands");
   assert.equal(new Set(rustCommands).size, rustCommands.length, "Rust IPC commands must be unique");
   assert.equal(
     new Set(WORKBENCH_IPC_COMMANDS).size,
@@ -14573,6 +14575,58 @@ test("deriveAsciiWhatIfSlug allocates unique scenario-N slugs for non-ASCII titl
     deriveAsciiWhatIfSlug("Escrow Guard!", ["main", "what-if/escrow-guard"]),
     "escrow-guard-2",
   );
+});
+
+test("what-if clones keep same-ID steps and their edges on the canvas after a sibling promotion", async () => {
+  const { filterAndOverlayCounterfactualScene, resolveWhatIfBranchesByPivot } =
+    await import("./diffAndWhatIf.ts");
+  const branch = "what-if/copy";
+  const main = ["base", "pivot", "premise", "decision"].map((node_id) => ({
+    node_id, branch_id: "main", content: node_id, status: "active", is_branch_step: false,
+  }));
+  const nodes = [...main, ...main.map((n, i) => ({
+    ...n, branch_id: branch, is_branch_step: i >= 2,
+    content: i === 3 ? "edited decision" : n.content,
+    status: i === 3 ? "falsified" : n.status,
+  }))];
+  const links = [
+    { source_id: "base", target_id: "pivot", relation: "SUPPORTS" },
+    { source_id: "pivot", target_id: "premise", relation: "CAUSES" },
+    { source_id: "decision", target_id: "premise", relation: "DEPENDS_ON" },
+  ];
+  const edges = ["main", branch].flatMap((branch_id) => links.map((e) => ({ ...e, branch_id })));
+  for (const all of [false, true]) {
+    const result = filterAndOverlayCounterfactualScene(nodes, edges, all ? "main" : branch, all);
+    assert.deepEqual(result.renderableNodes, [...main, ...nodes.slice(-2)]);
+    assert.deepEqual(result.renderableEdges, [...edges.slice(0, 3), ...edges.slice(-2)]);
+    assert.equal(result.counterfactualMainStatusOverrides.size, 0);
+    assert.equal(result.simulatedFalsifiedCount, 0);
+  }
+  assert.equal(resolveWhatIfBranchesByPivot([branch], undefined, nodes).details[0].node_count, 2);
+});
+
+test("what-if previews use host IDs and remapped references even when no steps are drawable", async () => {
+  const { computeWhatIfBranchImpactSummary } = await import("./diffAndWhatIf.ts");
+  const branchId = "what-if/copy";
+  const base = {
+    branchId, detail: { branch_id: branchId, case_id: "base" }, nodes: [], edges: [],
+    steps: [
+      { node_id: "shared", promoted_id: "w-promoted-02", kind: "note", content: "shared premise",
+        references: [{ relation: "CAUSES", target_id: "pivot" }] },
+      { node_id: "next", promoted_id: "w-promoted-03", kind: "decision", content: "edited decision",
+        references: [{ relation: "CAUSES", target_id: "shared" }, { relation: "LINKS", target_id: "w-promoted-01" }] },
+    ],
+  };
+  const promoted = computeWhatIfBranchImpactSummary({ ...base, action: "promote" });
+  assert.equal(promoted.targetRelPath, "cases/base.md");
+  assert.deepEqual(promoted.addedNodes, [
+    { nodeId: "w-promoted-02", kind: "note", content: "shared premise", relationSummary: "<- #pivot" },
+    { nodeId: "w-promoted-03", kind: "decision", content: "edited decision",
+      relationSummary: "<- #w-promoted-02, links #w-promoted-01" },
+  ]);
+  const discarded = computeWhatIfBranchImpactSummary({ ...base, action: "discard" });
+  assert.deepEqual(discarded.addedNodes.map((n) => n.nodeId), ["shared", "next"]);
+  assert.equal(discarded.addedNodes[1].relationSummary, "<- #shared, links #w-promoted-01");
 });
 
 test("computeWhatIfBranchImpactSummary and computeAllWhatIfBranchMetrics report added nodes and simulated cascade counts", async () => {

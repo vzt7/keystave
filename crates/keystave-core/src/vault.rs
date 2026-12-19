@@ -37,6 +37,7 @@ pub use types::{
     DistillPrincipleResponse, ModeChangePreview, RebuildStats, SourceTreeScan, UndoResponse,
     UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput,
 };
+pub use what_if::WhatIfTarget;
 
 pub struct Vault {
     pending_files: Option<batch::FileBatch>,

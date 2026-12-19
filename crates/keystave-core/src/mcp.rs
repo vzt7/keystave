@@ -1361,8 +1361,24 @@ fn execute_single_vault_tool(
             Ok(serde_json::to_value(res)?)
         }
         "keystave_invalidate" => {
+            // The desktop supplies the sandbox identity outside the model schema.
+            // External MCP calls retain their existing request and write semantics.
+            let generation_id = args
+                .get("generation_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let req: InvalidateRequest = serde_json::from_value(args)?;
-            let res = vault.invalidate(&req, effective_channel)?;
+            let expected = if effective_channel == "agent"
+                && !req.branch_id.is_empty()
+                && req.branch_id != "main"
+            {
+                Some(generation_id.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("Missing sandbox generation for invalidation")
+                })?)
+            } else {
+                None
+            };
+            let res = vault.invalidate_at_generation(&req, effective_channel, expected)?;
             Ok(serde_json::to_value(res)?)
         }
         "keystave_branch_what_if" => {

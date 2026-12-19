@@ -59,6 +59,7 @@ ipc_contract! {
     Project upsert_structured_node UpsertStructuredNodePayload {
         case_id: Option<String>,
         branch_id: Option<String>,
+        generation_id: Option<String>,
         section_heading: Option<String>,
         create_only: Option<bool>,
         remove_edges: Option<Vec<String>>,
@@ -68,6 +69,7 @@ ipc_contract! {
         case_id: String,
         node_id: String,
         branch_id: Option<String>,
+        generation_id: Option<String>,
     } => snapshot [scene, files, mutations];
     Project promote_node_to_principle PromoteNodeToPrinciplePayload {
         case_id: String,
@@ -148,27 +150,38 @@ ipc_contract! {
     Project promote_what_if_branch PromoteWhatIfBranchPayload {
         branch_id: Option<String>,
         branch_slug: Option<String>,
+        generation_id: Option<String>,
         case_id: Option<String>,
     } => snapshot [scene, files, mutations];
     Project discard_what_if_branch DiscardWhatIfBranchPayload {
         branch_id: Option<String>,
         branch_slug: Option<String>,
+        generation_id: Option<String>,
     } => snapshot [scene, files, mutations];
     Project update_what_if_branch_meta UpdateWhatIfBranchMetaPayload {
         branch_id: Option<String>,
         branch_slug: Option<String>,
+        generation_id: Option<String>,
         title: Option<String>,
         hypothesis: Option<String>,
     } => snapshot [scene, files, mutations];
     Project clone_what_if_branch CloneWhatIfBranchPayload {
         source_branch_id: String,
         branch_slug: Option<String>,
+        generation_id: Option<String>,
         title: Option<String>,
         hypothesis: Option<String>,
     } => snapshot [scene, files, mutations];
+    Project upsert_what_if_nodes UpsertWhatIfNodesPayload {
+        branch_id: String,
+        generation_id: String,
+        case_id: Option<String>,
+        nodes: Vec<UpsertNodeInput>,
+    } => stepBatch [scene, files, mutations];
     Project upsert_what_if_node UpsertWhatIfNodePayload {
         branch_id: Option<String>,
         branch_slug: Option<String>,
+        generation_id: Option<String>,
         case_id: Option<String>,
         node_id: Option<String>,
         #[serde(alias = "node_type")] kind: Option<String>,
@@ -192,6 +205,7 @@ ipc_contract! {
     Project delete_what_if_node DeleteWhatIfNodePayload {
         branch_id: Option<String>,
         branch_slug: Option<String>,
+        generation_id: Option<String>,
         node_id: String,
     } => snapshot [scene, files, mutations];
     Project revalidate_stale_node RevalidateStaleNodePayload {
@@ -199,6 +213,7 @@ ipc_contract! {
         #[serde(alias = "target_node_id")] node_id: String,
         branch_id: Option<String>,
         revalidated_at: Option<String>,
+        generation_id: Option<String>,
     } => snapshot [scene, files, mutations];
     Project invalidate_node InvalidateNodePayload {
         case_id: String,
@@ -206,6 +221,7 @@ ipc_contract! {
         falsified_by_node_id: Option<String>,
         invalidated_at: Option<String>,
         branch_id: Option<String>,
+        generation_id: Option<String>,
     } => snapshot [scene, files, mutations];
     Project create_source_file CreateSourceFilePayload {
         project_id: String,

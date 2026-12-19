@@ -141,6 +141,10 @@ fn stale_node_and_branch_writes_cannot_follow_an_mcp_project_switch() {
             json!({"case_id":"same","branch_slug":"new"}),
         ),
         (
+            "upsert_what_if_nodes",
+            json!({"branch_id":"what-if/shared","generation_id":"old","nodes":[{"id":"","kind":"fact","content":"new"}]}),
+        ),
+        (
             "upsert_what_if_node",
             json!({"branch_id":"what-if/shared","kind":"fact","content":"new"}),
         ),

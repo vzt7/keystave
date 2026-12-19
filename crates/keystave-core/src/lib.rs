@@ -106,7 +106,7 @@ pub use vault::{
     scan_source_tree, validate_api_key_env_name, AgentSection, DistillPrincipleResponse,
     McpSection, ModeChangePreview, RebuildStats, RouterSection, SecretMigrationOutcome,
     SecretStorageBackend, SecretStorageStatus, SourceTreeScan, UndoResponse, UpsertCaseRequest,
-    UpsertCaseResponse, UpsertPrincipleInput, Vault, VaultConfigFile, VaultSection,
+    UpsertCaseResponse, UpsertPrincipleInput, Vault, VaultConfigFile, VaultSection, WhatIfTarget,
     AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION, ENCRYPTED_SECRETS_FILE,
     FALLBACK_SECRETS_FILE,
 };

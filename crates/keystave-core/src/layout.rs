@@ -83,6 +83,9 @@ pub struct NodeSpatialLayout {
     pub sources: Vec<String>,
     #[serde(default)]
     pub is_folded: bool,
+    /// The branch Markdown owns this step, even if main now has the same ID.
+    #[serde(default)]
+    pub is_branch_step: bool,
     /// Mainline entities are available in ribbons. A sandbox can have its own
     /// tags for the same ID, so expose them only on sandbox projections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +141,8 @@ pub struct SceneLayout {
     #[serde(skip)]
     pub project_revision: crate::graph::ProjectRevision,
     pub nodes: Vec<NodeSpatialLayout>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub what_if_steps: BTreeMap<String, Vec<crate::graph::WhatIfStepPreview>>,
     pub edges: Vec<EdgeCurveLayout>,
     pub entity_ribbons: BTreeMap<String, EntityThreadRibbon>,
     pub compute_elapsed_micros: u128,
@@ -162,6 +167,7 @@ struct RawNodeRow {
     line_number: i64,
     sources: Vec<String>,
     is_folded: bool,
+    is_branch_step: bool,
 }
 
 fn row_str<'a>(r: &'a rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<&'a str> {
@@ -207,14 +213,14 @@ impl GraphDb {
         let sql = if include_what_if_branches {
             r#"
             SELECT id, branch_id, case_id, tier, kind, class, maturity, rank, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]'), is_folded
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]'), is_folded, is_branch_step
             FROM nodes
             WHERE is_folded = 0 OR status = 'falsified'
             "#
         } else {
             r#"
             SELECT id, branch_id, case_id, tier, kind, class, maturity, rank, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]'), is_folded
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]'), is_folded, is_branch_step
             FROM nodes
             WHERE branch_id = 'main' AND (is_folded = 0 OR status = 'falsified')
             "#
@@ -254,6 +260,7 @@ impl GraphDb {
                     content: r.get(13)?,
                     sources,
                     is_folded: r.get(15)?,
+                    is_branch_step: r.get(16)?,
                 })
             })?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
@@ -406,6 +413,7 @@ impl GraphDb {
                 node_id: r.id,
                 entities: (r.branch_id != MAIN_BRANCH).then(Vec::new),
                 is_folded: r.is_folded,
+                is_branch_step: r.is_branch_step,
                 branch_id: r.branch_id,
                 case_id: r.case_id,
                 tier: r.tier,
@@ -575,9 +583,11 @@ impl GraphDb {
             }
         }
 
+        let what_if_steps = self.what_if_step_previews()?;
         tx.commit()?;
         Ok(SceneLayout {
             project_revision,
+            what_if_steps,
             nodes: node_layouts,
             edges: edge_layouts,
             entity_ribbons,

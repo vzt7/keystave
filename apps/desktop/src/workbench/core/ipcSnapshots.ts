@@ -66,7 +66,7 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     .map((m) => `${m.mutation_id}:${m.undone ? 1 : 0}`)
     .join(",");
   const wiSig = (snap.overview?.what_if_details ?? [])
-    .map((w) => `${w.branch_id}:${w.node_count}:${w.title}`)
+    .map((w) => `${w.branch_id}:${w.generation_id}:${w.node_count}:${w.title}`)
     .join(",");
   const nodes = snap.scene?.nodes ?? [];
   const edges = snap.scene?.edges ?? [];

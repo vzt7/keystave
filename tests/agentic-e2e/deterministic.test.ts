@@ -412,7 +412,7 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
     }
     // Turn 2 (now active on `what-if/escrow-tranche`):
     // Attempt `keystave_edit_document` (must fail because mainline `.md` is read-only on what-if),
-    // then add a sandbox node via `keystave_upsert`.
+    // then add a batch with a forward edge to a step whose requested ID is occupied on main.
     if (idx === 3) {
       return anthropicSseChunks({
         toolCalls: [
@@ -445,6 +445,12 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
                   kind: "decision",
                   content: "Add automatic LME spot fallback clause if assay slips >14d",
                   supports: ["#v-401"],
+                },
+                {
+                  id: "v-401",
+                  kind: "claim",
+                  content: "A remapped sandbox alternative to the original hedge",
+                  links: ["#v-401"],
                 },
               ],
             },
@@ -522,6 +528,16 @@ test("T1.3: Anthropic SSE + bi-temporal slice + what-if SQLite sandbox isolation
       wiNodeIds.includes("wi-step-202"),
       `expected wi-step-202 in scene: ${wiNodeIds.join(",")}`,
     );
+
+    const receipt = turn2.toolDetails.find((entry) => entry.details?.kind === "write_diff")?.details;
+    assert.deepEqual(receipt?.nodeIds, ["wi-step-202", "w-v-401"]);
+    assert.deepEqual(receipt?.remappedNodeIds, { "v-401": "w-v-401" });
+    assert.equal(receipt?.filePath, "what-if/escrow-tranche.md");
+    assert.equal(receipt?.mutationId, host.snap.overview.recent_mutations[0].mutation_id);
+    assert.ok(host.snap.scene.edges.some((edge: any) =>
+      edge.branch_id === "what-if/escrow-tranche" && edge.relation === "SUPPORTS" &&
+      edge.source_id === "w-v-401" && edge.target_id === "wi-step-202"
+    ));
 
     // Verify `PiSessionStore` persisted transcripts for both `main` and `what-if/escrow-tranche`
     const projId = String(host.snap.active_project_id);

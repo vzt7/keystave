@@ -1,5 +1,5 @@
 // Workbench wire contract. Regenerate the host declarations with pnpm --filter @keystave/desktop sync:ipc.
-import type { ExternalRecallSeedPayload, UpsertNodeInput } from "../../piHostTools.ts";
+import type { ExternalRecallSeedPayload, UpsertNodeInput, WhatIfBatchReceipt } from "../../piHostTools.ts";
 import type {
   ModeChangePreview, ModeDraftValidation, ModeLibraryEntry, ModeSchemaManifest, ProjectDirectoryInspection,
 } from "../../types.ts";
@@ -76,6 +76,7 @@ interface FieldTypes {
   theme: CanvasThemeDraft;
   themeName: { readonly zh: string; readonly en: string } | null;
   node: UpsertStructuredNodeInput;
+  nodes: UpsertStructuredNodeInput[];
   settings: SemanticConfigOverridePayload;
 }
 
@@ -97,6 +98,7 @@ interface Results {
   principle: MainWriteReceipt & { principle_id: string };
   branch: { project_id: string; branch_id: string; pivot_node_id: string; inserted_node_ids: string[] };
   nodeWrite: { node_id: string };
+  stepBatch: WhatIfBatchReceipt;
   undo: null;
   schema: ModeSchemaManifest;
   revisions: WorkbenchRevisions;
@@ -162,10 +164,10 @@ export const IPC_CONTRACT = {
     rel_path: "string", expected_content: "string", content: "string",
   }, "snapshot", ["files", "mutations"]),
   upsert_structured_node: command("Project", {
-    case_id: "?string", branch_id: "?string", section_heading: "?string", create_only: "?boolean",
+    case_id: "?string", branch_id: "?string", generation_id: "?string", section_heading: "?string", create_only: "?boolean",
     remove_edges: "?strings", node: "node",
   }, "nodeWrite", graph),
-  delete_structured_node: command("Project", { case_id: "string", node_id: "string", branch_id: "?string" }, "snapshot", graph),
+  delete_structured_node: command("Project", { case_id: "string", node_id: "string", branch_id: "?string", generation_id: "?string" }, "snapshot", graph),
   promote_node_to_principle: command("Project", { case_id: "string", node_id: "string", principles_file: "?string" }, "snapshot", graph),
 
   list_mode_library: command("Read", {}, "library", []),
@@ -196,30 +198,33 @@ export const IPC_CONTRACT = {
     branch_slug: "?string", case_id: "?string", pivot_node_id: "?string", title: "?string",
     hypothesis: "?string", decision_content: "?string", initial_relation: "?relation",
   }, "branch", graph),
-  promote_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string", case_id: "?string" }, "snapshot", graph),
-  discard_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string" }, "snapshot", graph),
+  promote_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string", generation_id: "?string", case_id: "?string" }, "snapshot", graph),
+  discard_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string", generation_id: "?string" }, "snapshot", graph),
   update_what_if_branch_meta: command("Project", {
-    branch_id: "?string", branch_slug: "?string", title: "?string", hypothesis: "?string",
+    branch_id: "?string", branch_slug: "?string", generation_id: "?string", title: "?string", hypothesis: "?string",
   }, "snapshot", graph),
   clone_what_if_branch: command("Project", {
-    source_branch_id: "string", branch_slug: "?string", title: "?string", hypothesis: "?string",
+    source_branch_id: "string", branch_slug: "?string", generation_id: "?string", title: "?string", hypothesis: "?string",
   }, "snapshot", graph),
+  upsert_what_if_nodes: command("Project", {
+    branch_id: "string", generation_id: "string", case_id: "?string", nodes: "nodes",
+  }, "stepBatch", graph),
   upsert_what_if_node: command("Project", {
-    branch_id: "?string", branch_slug: "?string", case_id: "?string", node_id: "?string",
+    branch_id: "?string", branch_slug: "?string", generation_id: "?string", case_id: "?string", node_id: "?string",
     "kind|node_type": "?string", content: "?string", target_node_id: "?string", relation: "?string",
     previous_target_node_id: "?string", previous_relation: "?string", require_existing: "?boolean", maturity: "?string",
     event_time: "?string", entities: "?strings", sources: "?strings", causes: "?strings",
     supports: "?strings", depends_on: "?strings", links: "?strings", falsifies: "?strings",
     supersedes: "?strings",
   }, "nodeWrite", graph),
-  delete_what_if_node: command("Project", { branch_id: "?string", branch_slug: "?string", node_id: "string" }, "snapshot", graph),
+  delete_what_if_node: command("Project", { branch_id: "?string", branch_slug: "?string", generation_id: "?string", node_id: "string" }, "snapshot", graph),
   revalidate_stale_node: command("Project", {
     case_id: "string", "node_id|target_node_id": "string", branch_id: "?string",
-    revalidated_at: "?string",
+    revalidated_at: "?string", generation_id: "?string",
   }, "snapshot", graph),
   invalidate_node: command("Project", {
     case_id: "string", "target_node_id|node_id": "string", falsified_by_node_id: "?string",
-    invalidated_at: "?string", branch_id: "?string",
+    invalidated_at: "?string", branch_id: "?string", generation_id: "?string",
   }, "snapshot", graph),
 
   create_source_file: command("Project", {

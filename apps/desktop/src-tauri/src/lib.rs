@@ -966,6 +966,7 @@ impl TauriHostBridge {
                     p.node,
                     p.section_heading,
                     (!p.create_only.unwrap_or(false)).then_some(edit),
+                    p.generation_id,
                 )?;
                 Ok(json!({ "snapshot": snapshot, "result": { "node_id": node_id } }))
             }
@@ -974,7 +975,12 @@ impl TauriHostBridge {
                     ipc_payloads::parse_payload(command, payload)?;
                 let case_id = p.case_id.as_str();
                 let node_id = p.node_id.as_str();
-                let snap = wb.delete_structured_node(case_id, node_id, p.branch_id)?;
+                let snap = wb.delete_structured_node(
+                    case_id,
+                    node_id,
+                    p.branch_id,
+                    p.generation_id.as_deref(),
+                )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "promote_node_to_principle" => {
@@ -1185,7 +1191,13 @@ impl TauriHostBridge {
                     p.branch_id.as_deref(),
                     p.branch_slug.as_deref(),
                 )?;
-                let snap = wb.promote_what_if_branch(branch_id, p.case_id)?;
+                let snap = wb.promote_what_if_branch(
+                    keystave_core::WhatIfTarget {
+                        branch_id,
+                        generation_id: p.generation_id.as_deref(),
+                    },
+                    p.case_id,
+                )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "discard_what_if_branch" => {
@@ -1195,7 +1207,10 @@ impl TauriHostBridge {
                     p.branch_id.as_deref(),
                     p.branch_slug.as_deref(),
                 )?;
-                let snap = wb.discard_what_if_branch(branch_id)?;
+                let snap = wb.discard_what_if_branch(keystave_core::WhatIfTarget {
+                    branch_id,
+                    generation_id: p.generation_id.as_deref(),
+                })?;
                 Ok(serde_json::to_value(snap)?)
             }
             "update_what_if_branch_meta" => {
@@ -1206,7 +1221,10 @@ impl TauriHostBridge {
                     p.branch_slug.as_deref(),
                 )?;
                 let snap = wb.update_what_if_branch_meta(
-                    branch_id,
+                    keystave_core::WhatIfTarget {
+                        branch_id,
+                        generation_id: p.generation_id.as_deref(),
+                    },
                     p.title.as_deref(),
                     p.hypothesis.as_deref(),
                 )?;
@@ -1217,12 +1235,22 @@ impl TauriHostBridge {
                     ipc_payloads::parse_payload(command, payload)?;
                 let source_branch_id = p.source_branch_id.as_str();
                 let snap = wb.clone_what_if_branch(
-                    source_branch_id,
+                    keystave_core::WhatIfTarget {
+                        branch_id: source_branch_id,
+                        generation_id: p.generation_id.as_deref(),
+                    },
                     p.branch_slug.as_deref(),
                     p.title.as_deref(),
                     p.hypothesis.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
+            }
+            "upsert_what_if_nodes" => {
+                let p: ipc_payloads::UpsertWhatIfNodesPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let (snapshot, receipt) =
+                    wb.upsert_what_if_steps(p.branch_id, &p.generation_id, p.case_id, p.nodes)?;
+                Ok(json!({ "snapshot": snapshot, "result": receipt }))
             }
             "upsert_what_if_node" => {
                 let p: ipc_payloads::UpsertWhatIfNodePayload =
@@ -1236,6 +1264,7 @@ impl TauriHostBridge {
                 let target_node_id = p.target_node_id.as_deref().unwrap_or("");
                 let relation = p.relation.as_deref().unwrap_or("causes");
                 let extras = WhatIfStepExtras {
+                    generation_id: p.generation_id,
                     require_existing: p.require_existing.unwrap_or_default(),
                     maturity: p
                         .maturity
@@ -1276,7 +1305,13 @@ impl TauriHostBridge {
                     p.branch_slug.as_deref(),
                 )?;
                 let node_id = p.node_id.as_str();
-                let snap = wb.delete_what_if_node(branch_id, node_id)?;
+                let snap = wb.delete_what_if_node(
+                    keystave_core::WhatIfTarget {
+                        branch_id,
+                        generation_id: p.generation_id.as_deref(),
+                    },
+                    node_id,
+                )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "revalidate_stale_node" => {
@@ -1284,8 +1319,13 @@ impl TauriHostBridge {
                     ipc_payloads::parse_payload(command, payload)?;
                 let case_id = p.case_id.as_str();
                 let node_id = p.node_id.as_str();
-                let snap =
-                    wb.revalidate_stale_node(case_id, node_id, p.branch_id, p.revalidated_at)?;
+                let snap = wb.revalidate_stale_node(
+                    case_id,
+                    node_id,
+                    p.branch_id,
+                    p.revalidated_at,
+                    p.generation_id.as_deref(),
+                )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "invalidate_node" => {
@@ -1301,6 +1341,7 @@ impl TauriHostBridge {
                     falsified_by_node_id,
                     invalidated_at,
                     p.branch_id,
+                    p.generation_id.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }

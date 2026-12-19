@@ -211,10 +211,15 @@ function runtimeWith(
   relayLlmStream: KeystavePiHostAdapter["relayLlmStream"],
   vault: Partial<ReturnType<KeystavePiHostAdapter["getVaultContext"]>> = {},
   callTool?: KeystavePiHostAdapter["callTool"],
+  upsertWhatIfNodes?: KeystavePiHostAdapter["upsertWhatIfNodes"],
+  runCommand?: KeystavePiHostAdapter["runCommand"],
 ) {
   const runtime = new KeystavePiAgentRuntime({
     relayLlmStream,
     callTool,
+    upsertWhatIfNodes,
+    runCommand,
+    navigate: runCommand ? async () => {} : undefined,
     getVaultContext: () => ({
       project_id: "p",
       project_name: "P",
@@ -396,6 +401,72 @@ test("a running turn can keep reading across branches but never sends writes aft
     assert.deepEqual(tools, changed.active_branch_id ? [{
       tool: "keystave_read_document", origin: { project_id: "a", project_root: "/a", branch_id: "main" },
     }] : []);
+  }
+});
+
+test("a delayed sandbox write stays bound to its original generation through discard and recreation", async () => {
+  for (const destination of ["main", "recreated", "same"]) {
+    const live = { project_id: "p", project_root: "/p", active_branch_id: "what-if/a", what_if_generations: { "what-if/a": "old" } };
+    const writes: string[] = [];
+    let first = true;
+    const runtime = runtimeWith(async (_, _body, onData) => {
+      if (first) {
+        first = false;
+        if (destination === "main") live.active_branch_id = "main";
+        if (destination === "recreated") live.what_if_generations["what-if/a"] = "new";
+        onData(JSON.stringify(delta({ tool_calls: [
+          { index: 0, id: "late", function: {
+            name: "keystave_upsert", arguments: '{"case_id":"a","nodes":[{"kind":"fact","content":"late"}]}',
+          } },
+        ] })));
+        onData(JSON.stringify(delta({}, "tool_calls")));
+      } else {
+        onData(JSON.stringify(delta({ content: "ok" }, "stop")));
+      }
+      return { status: 200, body: null };
+    }, live, async (name) => { writes.push(name); }, async (batch) => {
+      writes.push(batch.generation_id);
+      return { upserted_node_ids: ["one"], file_path: "what-if/a.md", mutation_id: "mut-1" };
+    });
+    await runtime.runPrompt("weave");
+    assert.deepEqual(writes, destination === "same" ? ["old"] : [], destination);
+  }
+});
+
+test("management from main binds the requested sandbox through model delay and confirmation", async () => {
+  for (const action of ["delete_step", "promote", "discard"]) {
+    for (const replaced of ["model", "approval", "never"]) {
+      const branch = "what-if/a";
+      const live = { active_branch_id: "main", what_if_generations: { [branch]: "first" } };
+      const writes: unknown[] = [];
+      let first = true;
+      const runtime = runtimeWith(async (_, _body, onData) => {
+        if (first) {
+          first = false;
+          if (replaced === "model") live.what_if_generations[branch] = "second";
+          onData(JSON.stringify(delta({ tool_calls: [
+            { index: 0, id: "late", function: {
+              name: "keystave_manage_what_if", arguments: JSON.stringify({ action, branch_id: branch, node_id: "one" }),
+            } },
+          ] })));
+          onData(JSON.stringify(delta({}, "tool_calls")));
+        } else {
+          onData(JSON.stringify(delta({ content: "ok" }, "stop")));
+        }
+        return { status: 200, body: null };
+      }, live, undefined, undefined, async (command, payload, origin) => {
+        writes.push([command, payload.generation_id, origin.branch_id]);
+      });
+      runtime.setPermissionLevel("ask");
+      await runtime.runPrompt("manage", {
+        confirmToolCall: async () => {
+          if (replaced === "approval") live.what_if_generations[branch] = "second";
+          return true;
+        },
+      });
+      const command = action === "delete_step" ? "delete_what_if_node" : `${action}_what_if_branch`;
+      assert.deepEqual(writes, replaced === "never" ? [[command, "first", "main"]] : [], action + " " + replaced);
+    }
   }
 });
 

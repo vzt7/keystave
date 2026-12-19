@@ -94,11 +94,11 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
         return result;
       }
     : undefined,
-  upsertWhatIfNode: getTauriInvoke()
-    ? async (step, origin) => {
-        const { error, result } = await callIpcResult("upsert_what_if_node", { ...step }, origin);
-        if (error) throw new Error(error);
-        return result?.node_id ?? "";
+  upsertWhatIfNodes: getTauriInvoke()
+    ? async (batch, origin) => {
+        const { error, result } = await callIpcResult("upsert_what_if_nodes", { ...batch }, origin);
+        if (error || !result) throw new Error(error || "Missing sandbox write receipt.");
+        return result;
       }
     : undefined,
   collectRecallSeeds: (ctx) =>
@@ -138,6 +138,9 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       active_mode_schema: wb.SNAP?.active_mode_schema ?? null,
       active_file_path: wb.SNAP?.active_file_path ?? "cases/index.md",
       active_branch_id: wb.SNAP?.active_branch_id ?? "main",
+      what_if_generations: Object.fromEntries((wb.SNAP?.overview?.what_if_details ?? []).map(
+        branch => [branch.branch_id, branch.generation_id],
+      )),
       scrubber_timestamp: ctxSlice,
       highlighted_entity: ctxEntity,
       focused_node_id: ctxNodeId,

@@ -3,7 +3,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest
 import { HUD_PORTAL_ID } from "#lib/portal";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hudStore } from "../core/hudStore.ts";
-import { closeAllKsModals, isModalOpen } from "../core/modals.ts";
+import { resolveStaleReviewActions } from "../canvas/detailCard/detailCardModel.ts";
+import { closeAllKsModals, confirmActionConfirmModal, isModalOpen } from "../core/modals.ts";
 import { applyReply, beginSnapshotRequest } from "../core/ipcSnapshots.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -27,6 +28,7 @@ interface DispatchCall {
 }
 
 const calls: DispatchCall[] = [];
+let rejected: "full" | "slim" | undefined;
 let portal: HTMLElement;
 let rootEl: HTMLElement;
 let unmountRoot: (() => void) | null = null;
@@ -49,6 +51,7 @@ function makeSnapshot(withWhatIf: boolean): RuntimeSnapshot {
         ? [
             {
               branch_id: "what-if/alt-pricing",
+              generation_id: "first",
               case_id: "c1",
               title: "Alt Pricing",
               pivot_node_id: "#n-1",
@@ -110,6 +113,8 @@ beforeAll(() => {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
         calls.push({ command: args.command, payload: args.payload });
+        if (rejected === "full") return { snapshot: makeSnapshot(true), error: "Conflict" };
+        if (rejected === "slim") return { snapshot_omitted: true, error: "Conflict" };
         if (args.command === "upsert_what_if_node") {
           return { snapshot_omitted: true, result: { node_id: args.payload.node_id ?? "wi-2" } };
         }
@@ -132,6 +137,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  rejected = undefined;
   calls.length = 0;
   portal = document.createElement("div");
   portal.id = HUD_PORTAL_ID;
@@ -208,6 +214,60 @@ test("CreateWhatIfDialog preselects pivot, updates live slug preview, and dispat
   expect(isModalOpen()).toBe(false);
 });
 
+test.each(["full", "slim"] as const)("%s rejection keeps step and branch drafts editable", async (reply) => {
+  wb.SNAP = makeSnapshot(true);
+  hudStore.getState().setSnapshot(wb.SNAP);
+  rejected = reply;
+  for (const [form, field, open] of [
+    ["whatif-step-form", "whatif-step-content-input", () => openWhatIfStepModal({ editNodeId: "#wi-1" })],
+    ["edit-whatif-meta-form", "whatif-edit-title-input", () => openEditWhatIfMetaModal("what-if/alt-pricing")],
+  ] as const) {
+    act(open);
+    const input = () => document.getElementById(field) as HTMLInputElement;
+    fireEvent.change(input(), { target: { value: "Keep my draft" } });
+    await act(async () => { fireEvent.submit(document.getElementById(form)!); });
+    expect(input().value).toBe("Keep my draft");
+    expect(input().disabled).toBe(false);
+    expect(isModalOpen()).toBe(true);
+    act(() => closeAllKsModals());
+  }
+  expect(calls.map(c => c.command)).toEqual(["upsert_what_if_node", "update_what_if_branch_meta"]);
+});
+
+test.each([false, true])("status confirmations bind the original sandbox from main (replaced %s)", async (replaced) => {
+  const snap = makeSnapshot(true);
+  snap.active_branch_id = "main";
+  wb.SNAP = snap;
+  const branchId = "what-if/alt-pricing";
+  const actions = resolveStaleReviewActions({ cleanId: "wi-1", caseId: "c1", branchId });
+  for (const action of actions) {
+    await act(async () => { await action.onActivate(); });
+    if (replaced) snap.overview.what_if_details![0].generation_id = "second";
+    await act(async () => { await confirmActionConfirmModal(); });
+  }
+  expect(calls.map((c) => c.command)).toEqual(replaced ? [] : ["revalidate_stale_node", "invalidate_node"]);
+  for (const { payload } of calls) {
+    expect(payload).toMatchObject({
+      branch_id: branchId, generation_id: "first", _origin: { branch_id: "main" },
+    });
+  }
+});
+
+test("a step draft cannot follow a same-name sandbox replacement", async () => {
+  wb.SNAP = makeSnapshot(true);
+  hudStore.getState().setSnapshot(wb.SNAP);
+  act(() => openWhatIfStepModal({ branchId: "what-if/alt-pricing", editNodeId: "#wi-1" }));
+  const replacement = makeSnapshot(true);
+  replacement.overview.what_if_details![0].generation_id = "second";
+  act(() => {
+    wb.SNAP = replacement;
+    hudStore.getState().setSnapshot(replacement);
+  });
+  await act(async () => { fireEvent.submit(document.getElementById("whatif-step-form")!); });
+  expect(calls.filter((c) => c.command === "upsert_what_if_node")).toHaveLength(0);
+  expect(isModalOpen()).toBe(true);
+});
+
 test("WhatIfStepDialog supports appending and editing counterfactual steps via upsert_what_if_node", async () => {
   const snap = makeSnapshot(true);
   wb.SNAP = snap;
@@ -280,6 +340,7 @@ test("WhatIfStepDialog text edits omit untouched fields and never attach a fallb
   expect(writes()[0].payload).toEqual({
     _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/alt-pricing" },
     branch_id: "what-if/alt-pricing",
+    generation_id: "first",
     case_id: "c1",
     node_id: "wi-1",
     require_existing: true,
@@ -456,9 +517,31 @@ test("EditWhatIfMetaDialog updates branch title and hypothesis via update_what_i
   expect(calls.find((c) => c.command === "update_what_if_branch_meta")?.payload).toEqual({
     _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/alt-pricing" },
     branch_id: "what-if/alt-pricing",
+    generation_id: "first",
     title: "Usage-Based Pricing Plan B",
     hypothesis: "Keep legacy floor and add metered overage",
   });
+});
+
+test.each(["promote", "discard"] as const)("WhatIfConfirmDialog uses host step IDs for %s with the overlay hidden", (action) => {
+  const snap = makeSnapshot(true);
+  snap.scene.nodes = snap.scene.nodes.filter((n) => n.branch_id === "main");
+  snap.scene.edges = [];
+  const branchId = "what-if/alt-pricing";
+  snap.scene.what_if_steps = {
+    [branchId]: [
+      { node_id: "first", promoted_id: "w-promoted-01", kind: "fact", content: "Premise", references: [] },
+      { node_id: "next", promoted_id: "w-promoted-02", kind: "decision", content: "Edited",
+        references: [{ target_id: "first", relation: "CAUSES" }] },
+    ],
+  };
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => { openWhatIfConfirmModal(action, branchId); });
+  const preview = document.getElementById("whatif-impact-preview-list")?.textContent;
+  expect(preview).toContain(action === "promote" ? "[decision] #w-promoted-02" : "[decision] #next");
+  expect(preview).toContain(action === "promote" ? "<- #w-promoted-01" : "<- #first");
+  expect(preview).toContain("Edited");
 });
 
 test("WhatIfConfirmDialog previews added steps, falsified/stale counts, target file, and dispatches promote", async () => {
@@ -535,6 +618,7 @@ test("WhatIfConfirmDialog previews added steps, falsified/stale counts, target f
   expect(calls.find((c) => c.command === "promote_what_if_branch")?.payload).toEqual({
     _origin: { project_id: "proj-wi", project_root: "/vault", branch_id: "what-if/alt-pricing" },
     branch_id: "what-if/alt-pricing",
+    generation_id: "first",
     case_id: "c1",
   });
 });

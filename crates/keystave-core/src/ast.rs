@@ -641,6 +641,17 @@ pub struct WhatIfFrontmatter {
 }
 
 impl WhatIfFrontmatter {
+    /// Bind older branches to their exact bytes until they have a persistent ID.
+    /// Merely reading or editing a hand-authored file must not rewrite its header.
+    pub(crate) fn generation_id(&self, content_hash: blake3::Hash) -> String {
+        self.extra
+            .get("generation_id")
+            .and_then(serde_yaml::Value::as_str)
+            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("legacy-{content_hash}"))
+    }
+
     pub fn to_deterministic_yaml_block(&self) -> String {
         let mut lines = vec![
             "---".to_string(),
@@ -1362,6 +1373,7 @@ pub struct UpsertNodeInput {
 #[derive(Debug, Clone, Default)]
 pub struct NodeEdit {
     pub require_existing: bool,
+    pub expected_branch_generation: Option<String>,
     pub clear_event_time: bool,
     pub replace_entities: bool,
     pub replace_sources: bool,

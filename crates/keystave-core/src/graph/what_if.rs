@@ -148,6 +148,8 @@ impl GraphDb {
                 Entry::Vacant(entry) => entry.insert(self.case_projection_hash(case_id)?),
             };
             let projection = blake3::Hasher::new()
+                // Rebuild older cached projections once to recover step ownership.
+                .update(b"branch-step-ownership-v1")
                 .update(mode.as_bytes())
                 .update(baseline.as_bytes())
                 .update(content_hash.as_bytes())
@@ -156,8 +158,8 @@ impl GraphDb {
             if !self.projection_matches(branch, &projection)? {
                 self.sync_what_if_doc(&doc, schema)?;
                 self.conn.execute(
-                    "UPDATE branches SET projection_hash = ?1 WHERE branch_id = ?2",
-                    params![projection.as_bytes(), branch],
+                    "UPDATE branches SET projection_hash = ?1, generation_id = ?2 WHERE branch_id = ?3",
+                    params![projection.as_bytes(), doc.frontmatter.generation_id(content_hash), branch],
                 )?;
                 changed += 1;
             }
@@ -467,7 +469,7 @@ impl GraphDb {
             r#"
             UPDATE nodes
             SET status = COALESCE(
-                (SELECT m.status FROM nodes m WHERE m.branch_id = 'main' AND m.id = nodes.id),
+                (SELECT m.status FROM nodes m WHERE m.branch_id = 'main' AND m.id = nodes.id AND nodes.is_branch_step = 0),
                 CASE WHEN nodes.invalidated_at IS NOT NULL THEN 'falsified' ELSE 'active' END
             )
             WHERE branch_id = ?1

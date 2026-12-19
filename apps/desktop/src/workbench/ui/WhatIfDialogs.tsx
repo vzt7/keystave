@@ -471,13 +471,16 @@ export function WhatIfStepDialog() {
       false,
     );
     const branchSteps = filtered.renderableNodes.filter((n) => n.branch_id === branchId);
-    const caseMainNodes = filtered.renderableNodes.filter(
-      (n) => n.branch_id === "main" && (!detail?.case_id || n.case_id === detail.case_id),
+    // A reference to a local step always resolves inside the branch. Offering
+    // a second mainline option for that ID would silently target the step.
+    const stepIds = new Set(
+      (snap.scene.what_if_steps?.[branchId] ?? branchSteps).map((n) => n.node_id.replace(/^#/, "")),
     );
-    const mainCandidates =
-      caseMainNodes.length > 0
-        ? caseMainNodes
-        : filtered.renderableNodes.filter((n) => n.branch_id === "main");
+    const mainNodes = filtered.renderableNodes.filter(
+      (n) => n.branch_id === "main" && !stepIds.has(n.node_id.replace(/^#/, "")),
+    );
+    const caseMainNodes = mainNodes.filter((n) => !detail?.case_id || n.case_id === detail.case_id);
+    const mainCandidates = caseMainNodes.length > 0 ? caseMainNodes : mainNodes;
 
     const editingNode = cleanEditId
       ? branchSteps.find((n) => n.node_id.replace(/^#/, "") === cleanEditId)
@@ -882,6 +885,8 @@ export function EditWhatIfMetaDialog() {
       dialogStore.getState().closeEditWhatIfMeta();
       renderWhatIfBottomDock(true);
       showToast(`${trimmedTitle}：${t("whatif.metaUpdatedToast")}`, "WHAT-IF");
+    } catch (error) {
+      showToast(String(error), "ERROR");
     } finally {
       setSubmitting(false);
     }
@@ -982,11 +987,13 @@ export function WhatIfConfirmDialog() {
         ? computeWhatIfBranchImpactSummary({
             branchId,
             detail,
+            steps: snap.scene.what_if_steps?.[branchId],
+            action: isPromote ? "promote" : "discard",
             nodes: snap.scene.nodes ?? [],
             edges: snap.scene.edges ?? [],
           })
         : null,
-    [snap, branchId, detail],
+    [snap, branchId, detail, isPromote],
   );
 
   const [submitting, setSubmitting] = useState(false);

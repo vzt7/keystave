@@ -159,6 +159,39 @@ test("a pending onboarding confirmation cannot start a turn for another root, br
   expect(start).toHaveBeenCalledTimes(1);
 });
 
+test("a sandbox card uses the host's assigned ID, exact file and single batch mutation", async () => {
+  const snap = snapshot(2);
+  const branch = "what-if/probe";
+  snap.active_branch_id = branch;
+  snap.overview.what_if_details = [{
+    branch_id: branch, parent_branch_id: "main", pivot_node_id: "base", case_id: "one",
+    title: "Probe", hypothesis: "", node_count: 0, generation_id: "generation-A",
+  }];
+  installHeadlessSnapshot(snap);
+  piAgentRuntime.syncSessionBranch("A", branch);
+  invoke.mockImplementation(async (name) => name === "dispatch_ipc" ? {
+    snapshot: snap,
+    result: {
+      upserted_node_ids: ["w-base"], remapped_node_ids: { base: "w-base" },
+      file_path: "what-if/probe.md", mutation_id: "mut-batch",
+    },
+  } : []);
+  const result = await piAgentRuntime.invokeEvalTool("keystave_upsert", {
+    nodes: [{ id: "#base", kind: "fact", content: "Alternative" }],
+  });
+  expect(invoke).toHaveBeenCalledWith("dispatch_ipc", expect.objectContaining({
+    command: "upsert_what_if_nodes",
+    payload: expect.objectContaining({
+      branch_id: branch, generation_id: "generation-A",
+      _origin: { project_id: "A", project_root: "/A", branch_id: branch },
+    }),
+  }));
+  expect(result.details).toMatchObject({
+    kind: "write_diff", nodeId: "w-base", nodeIds: ["w-base"], mutationId: "mut-batch",
+    filePath: "what-if/probe.md", diffCode: expect.stringContaining("#w-base Alternative"),
+  });
+});
+
 test("two captures keep their own receipt when a newer snapshot is installed first", async () => {
   let resolveFirst!: (response: unknown) => void;
   invoke.mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }));

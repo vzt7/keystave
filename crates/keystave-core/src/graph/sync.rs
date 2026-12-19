@@ -264,8 +264,8 @@ impl GraphDb {
                 id, branch_id, case_id, tier, kind, class, maturity, rank,
                 event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, sources_json,
-                layout_x, layout_y, layout_z
-            ) VALUES (?1, ?2, ?3, 'case', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                layout_x, layout_y, layout_z, is_branch_step
+            ) VALUES (?1, ?2, ?3, 'case', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
             "#,
         )?
         .execute(params![
@@ -289,6 +289,7 @@ impl GraphDb {
             layout_x,
             layout_y,
             layout_z,
+            branch_id != MAIN_BRANCH,
         ])?;
 
         for entity in &node.entities {

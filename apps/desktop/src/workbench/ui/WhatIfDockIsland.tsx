@@ -593,6 +593,8 @@ export function WhatIfDockIsland({
               ? computeWhatIfBranchImpactSummary({
                   branchId,
                   detail: popDetail,
+                  steps: snap.scene.what_if_steps?.[branchId],
+                  action: isPromote ? "promote" : "discard",
                   nodes: snap.scene.nodes ?? [],
                   edges: snap.scene.edges ?? [],
                 })
@@ -691,6 +693,7 @@ export function WhatIfDockIsland({
                     type="button"
                     className={`whatif-confirm-btn ${isPromote ? "promote" : "discard"}`}
                     id="whatif-confirm-submit-btn"
+                    disabled={popState.submitting}
                     onClick={(ev) => {
                       ev.stopPropagation();
                       void confirmWhatIfPopoverAction();

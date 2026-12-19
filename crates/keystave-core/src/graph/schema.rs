@@ -50,6 +50,7 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
             "revalidated_at",
             "status",
             "is_folded",
+            "is_branch_step",
             "content",
             "section_heading",
             "line_number",
@@ -141,6 +142,7 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
             "title",
             "hypothesis",
             "projection_hash",
+            "generation_id",
             "created_at",
         ],
     ),
@@ -373,8 +375,20 @@ fn upgrade_history_columns(conn: &Connection) -> Result<()> {
 
 /// Recheck under the writer lock in case another opener has already updated the schema.
 pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
+    ensure_additive_column_in_tx(
+        conn,
+        "nodes",
+        "is_branch_step",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     ensure_additive_column_in_tx(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
     ensure_additive_column_in_tx(conn, "branches", "projection_hash", "BLOB")?;
+    ensure_additive_column_in_tx(
+        conn,
+        "branches",
+        "generation_id",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     ensure_project_revision(conn)?;
     upgrade_history_columns(conn)?;
     if fts_tables_need_upgrade(conn)? && tables_match(conn, false)? {
@@ -465,6 +479,7 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'falsified', 'stale')),
                 is_folded INTEGER NOT NULL DEFAULT 0,
+                is_branch_step INTEGER NOT NULL DEFAULT 0,
                 content TEXT NOT NULL,
                 section_heading TEXT,
                 line_number INTEGER,
@@ -563,6 +578,7 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
                 title TEXT NOT NULL,
                 hypothesis TEXT DEFAULT '',
                 projection_hash BLOB,
+                generation_id TEXT NOT NULL DEFAULT '',
                 created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'
             );
 

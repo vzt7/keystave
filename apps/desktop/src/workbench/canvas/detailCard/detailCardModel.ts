@@ -8,7 +8,7 @@ import { hooks } from "../../core/hooks.ts";
 import { t, tf } from "../../core/i18n.ts";
 import { callIpcResult } from "../../core/ipc.ts";
 import { openActionConfirmModal } from "../../core/modals.ts";
-import { matchesScope, projectScope } from "../../core/projectScope.ts";
+import { branchScope, matchesScope, projectScope } from "../../core/projectScope.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout } from "../../core/types.ts";
 import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../../editor/citationModel.ts";
@@ -457,7 +457,7 @@ export function resolveStaleReviewActions(params: {
   content?: string;
 }): CardPluginAction[] {
   const { cleanId, caseId, branchId } = params;
-  const scope = projectScope(wb.SNAP);
+  const scope = branchScope(wb.SNAP, branchId);
   const snippet = stripInlineSourceTokens(params.content ?? "").slice(0, 72);
   const targetBadge = `#${cleanId} (cases/${caseId}.md)`;
   return [

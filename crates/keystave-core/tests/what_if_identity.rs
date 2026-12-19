@@ -100,6 +100,72 @@ fn clones_remap_all_internal_edges_together_and_keep_main_references() {
 }
 
 #[test]
+fn legacy_sandbox_identity_tracks_file_bytes_and_rejects_replacement() {
+    let (tmp, mut vault) = project();
+    let path = tmp.path().join(".keystave/what-if/first.md");
+    let source = "---\nbranch: what-if/first\nparent: main\ncase_id: one\npivot: base\ntitle: Legacy\n---\nLegacy prose\n";
+    fs::write(&path, source).unwrap();
+    vault.sync_all().unwrap();
+    let generation = |vault: &Vault, branch: &str| {
+        vault
+            .overview()
+            .unwrap()
+            .what_if_details
+            .into_iter()
+            .find(|d| d.branch_id == branch)
+            .unwrap()
+            .generation_id
+    };
+    let req = UpsertCaseRequest {
+        case_id: "one".into(),
+        branch_id: "what-if/first".into(),
+        nodes: vec![step("a", "Assistant step")],
+        ..Default::default()
+    };
+    let old = generation(&vault, &req.branch_id);
+    assert!(old.starts_with("legacy-"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    // No watcher round trip. The old filename and every structured field match.
+    let other = source.replace("Legacy prose", "Replacement prose");
+    fs::write(&path, &other).unwrap();
+    assert!(vault.upsert_what_if_steps(&req, &old).is_err());
+    assert!(vault.append_branch_nodes(&req, "inspector", &old).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), other);
+    vault.sync_all().unwrap();
+    let fresh = generation(&vault, &req.branch_id);
+    assert_ne!(old, fresh);
+    vault.upsert_what_if_steps(&req, &fresh).unwrap();
+    let edited = fs::read_to_string(&path).unwrap();
+    assert!(edited.contains("Replacement prose"));
+    assert!(!edited.contains("generation_id:"));
+    let old = generation(&vault, &req.branch_id);
+    assert_ne!(old, fresh);
+    vault.rebuild().unwrap();
+    assert_eq!(generation(&vault, &req.branch_id), old);
+    vault
+        .clone_what_if_branch("first", "copy", None, None)
+        .unwrap();
+    let copied = generation(&vault, "what-if/copy");
+    assert_ne!(old, copied);
+    vault.discard_what_if_branch("first").unwrap();
+    assert!(vault.upsert_what_if_steps(&req, &old).is_err());
+    assert!(!path.exists());
+    vault.undo().unwrap();
+    assert_eq!(generation(&vault, &req.branch_id), old);
+    vault.discard_what_if_branch("first").unwrap();
+    vault.branch_what_if(&branch(vec![])).unwrap();
+    let current = generation(&vault, &req.branch_id);
+    assert_ne!(old, current);
+    assert_ne!(copied, current);
+    let replacement = fs::read(&path).unwrap();
+    assert!(vault.upsert_what_if_steps(&req, &old).is_err());
+    assert_eq!(fs::read(&path).unwrap(), replacement);
+    vault.upsert_what_if_steps(&req, &current).unwrap();
+    vault.rebuild().unwrap();
+    assert_eq!(generation(&vault, &req.branch_id), current);
+}
+
+#[test]
 fn promotion_preserves_external_edits_even_before_the_watcher_runs() {
     let (tmp, mut vault) = project();
     let mut local = step("local", "alternative");

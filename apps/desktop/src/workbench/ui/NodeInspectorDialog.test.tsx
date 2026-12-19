@@ -23,6 +23,7 @@ interface DispatchCall {
 
 const calls: DispatchCall[] = [];
 let hostError: string | null = null;
+let fullError = false;
 let portal: HTMLElement;
 let rootEl: HTMLElement;
 let unmountRoot: (() => void) | null = null;
@@ -136,7 +137,7 @@ beforeAll(() => {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
         calls.push({ command: args.command, payload: args.payload });
-        if (hostError) return { snapshot_omitted: true, error: hostError };
+        if (hostError) return fullError ? { snapshot: makeSnapshot(), error: hostError } : { snapshot_omitted: true, error: hostError };
         if (args.command === "upsert_structured_node") {
           const { id } = args.payload.node as { id: string };
           if (id === "f-hidden") return { snapshot_omitted: true, error: "Node already exists" };
@@ -155,6 +156,7 @@ afterAll(() => {
 beforeEach(() => {
   calls.length = 0;
   hostError = null;
+  fullError = false;
   portal = document.createElement("div");
   portal.id = HUD_PORTAL_ID;
   document.body.append(portal);
@@ -471,13 +473,47 @@ test.each([
   expect(draft.value).toBe("Private draft");
 });
 
-test.each(["delete", "promote"])("host rejection during %s keeps the inspector open", async (action) => {
+test.each([false, true])("the inspector binds edits and deletions to the initial sandbox (replaced %s)", async replaced => {
+  const branchId = "what-if/probe";
+  const snap = makeSnapshot();
+  snap.scene.nodes[1].branch_id = branchId;
+  snap.overview.what_if_details = [{
+    branch_id: branchId, generation_id: "first", case_id: "case-alpha",
+    title: "Probe", pivot_node_id: "fa-101", node_count: 1, parent_branch_id: "main", hypothesis: "",
+  }];
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openNodeInspectorModal({ mode: "edit", nodeId: "#de-201", branchId }));
+  const draft = document.getElementById("node-inspector-content") as HTMLTextAreaElement;
+  fireEvent.change(draft, { target: { value: "Private draft" } });
+  if (replaced) snap.overview.what_if_details[0].generation_id = "second";
+  hostError = "Conflict";
+  await act(async () => { fireEvent.submit(document.getElementById("node-inspector-form")!); });
+  fireEvent.click(document.getElementById("node-inspector-delete-btn")!);
+  await act(async () => { fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!); });
+  expect(calls.map(c => c.command)).toEqual(replaced ? [] : ["upsert_structured_node", "delete_structured_node"]);
+  for (const { payload } of calls) {
+    expect(payload).toMatchObject({ branch_id: branchId, generation_id: "first", _origin: { branch_id: "main" } });
+  }
+  expect(draft.value).toBe("Private draft");
+  expect(isModalOpen()).toBe(true);
+});
+
+test.each(["full", "slim"])("%s rejection keeps the node draft through save, delete and promotion", async (reply) => {
   wb.SNAP = makeSnapshot();
   hudStore.getState().setSnapshot(wb.SNAP);
   act(() => openNodeInspectorModal({ mode: "edit", nodeId: "#de-201" }));
-  fireEvent.click(document.getElementById(`node-inspector-${action}-btn`)!);
-  hostError = "The host has changed projects";
-  await act(async () => { fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!); });
-  expect(calls).toHaveLength(1);
-  expect(portal.querySelector("#node-inspector-modal:not([data-closed])")).not.toBeNull();
+  const draft = () => document.getElementById("node-inspector-content") as HTMLTextAreaElement;
+  fireEvent.change(draft(), { target: { value: "Private draft" } });
+  fullError = reply === "full";
+  hostError = "Conflict";
+  await act(async () => { fireEvent.submit(document.getElementById("node-inspector-form")!); });
+  expect(draft().value).toBe("Private draft");
+  for (const action of ["delete", "promote"]) {
+    fireEvent.click(document.getElementById(`node-inspector-${action}-btn`)!);
+    await act(async () => { fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!); });
+    expect(portal.querySelector("#node-inspector-modal:not([data-closed])")).not.toBeNull();
+    expect(draft().value).toBe("Private draft");
+  }
+  expect(calls.map(c => c.command)).toEqual(["upsert_structured_node", "delete_structured_node", "promote_node_to_principle"]);
 });

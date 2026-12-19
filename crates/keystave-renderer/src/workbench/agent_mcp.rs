@@ -45,7 +45,7 @@ impl WorkbenchController {
                     .and_then(Value::as_str)
                     .unwrap_or("main");
                 if on_what_if || (requested_branch != "main" && !requested_branch.is_empty()) {
-                    bail!("keystave_upsert writes mainline Markdown; on a what-if branch use upsert_what_if_node");
+                    bail!("keystave_upsert writes mainline Markdown; on a what-if branch use upsert_what_if_nodes");
                 }
                 let vault = self.require_vault_mut()?;
                 dispatch_tool_call_with_channel(vault, tool, args, AGENT_CHANNEL)?

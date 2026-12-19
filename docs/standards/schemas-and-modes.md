@@ -61,6 +61,10 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 
 Heading `## [principle] #<prin_id> <title>` followed by bullet keys `- tags: [...]`, `- derived_from: [...]`, `- content: <text>`.
 
+### 1.3 What-if branches
+
+Each `.keystave/what-if/<slug>.md` declares its own `branch: what-if/<slug>` and `parent: main`. A name has one file. A new branch or clone gets a fresh UUID in `generation_id`. Edits and undo preserve the stored value. For a missing or invalid UUID, the index uses `legacy-` followed by the BLAKE3 digest of the original Markdown bytes. An edit changes this fallback identity without inserting a key in the header. See [branch writes](ipc-and-mcp-contracts.md#command-specific-checks).
+
 ---
 
 ## 2. Semantic Classes & Domain Mode Schemas (`.keystave/modes/*.yml`, `schema: 1`)

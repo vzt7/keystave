@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+import { notifyToastProviderMounted, toastManager } from "../../lib/toast.ts";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createInitialWhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
@@ -19,7 +21,7 @@ const prevShowAll = wb.showAllWhatIfBranches;
 const prevPopoverState = wb.whatIfConfirmPopoverState;
 
 let calls: RecordedIpc[] = [];
-let hostError: string | null = null;
+let hostError: "full" | "slim" | "missing" | "offline" | null = null;
 
 function makeSnapshot(opts: {
   activeBranchId?: string;
@@ -142,7 +144,10 @@ beforeEach(() => {
             command: String(args.command ?? ""),
             payload: (args.payload ?? {}) as Record<string, unknown>,
           });
-          return { snapshot_omitted: true, result: null, error: hostError };
+          if (hostError === "missing") return null;
+          if (hostError === "offline") throw new Error("IPC offline");
+          if (hostError === "full") return { snapshot: makeSnapshot(), error: "Conflict" };
+          return { snapshot_omitted: true, result: null, error: hostError && "Conflict" };
         }
         return wb.SNAP;
       },
@@ -160,7 +165,15 @@ afterEach(() => {
 });
 
 test("WhatIfDockIsland renders branch cards, opens confirm popover, and promotes a branch", async () => {
-  applySnap(makeSnapshot({ activeBranchId: "main" }));
+  const snap = makeSnapshot({ activeBranchId: "main" });
+  snap.overview.what_if_details![0].generation_id = "escrow-original";
+  snap.scene.what_if_steps = {
+    "what-if/escrow": [
+      { node_id: "w-1", promoted_id: "w-promoted-01", kind: "decision", content: "Escrow step one", references: [] },
+      { node_id: "w-2", promoted_id: "w-promoted-02", kind: "claim", content: "Escrow step two", references: [] },
+    ],
+  };
+  applySnap(snap);
   render(<WhatIfDockIsland />);
 
   expect(document.getElementById("whatif-tab-count-pill")?.textContent).toBe("1");
@@ -178,6 +191,8 @@ test("WhatIfDockIsland renders branch cards, opens confirm popover, and promotes
   expect(popover).not.toBeNull();
   expect(popover?.getAttribute("data-open")).toBe("true");
   expect(popover?.getAttribute("data-confirm-action")).toBe("promote");
+  expect(Array.from(popover!.querySelectorAll(".whatif-confirm-preview-id"), (item) => item.textContent))
+    .toEqual(["[decision] #w-promoted-01", "[claim] #w-promoted-02"]);
 
   // Confirming dispatches promote_what_if_branch and closes popover
   fireEvent.click(document.getElementById("whatif-confirm-submit-btn")!);
@@ -186,10 +201,23 @@ test("WhatIfDockIsland renders branch cards, opens confirm popover, and promotes
       calls.some((c) => c.command === "promote_what_if_branch" && c.payload.branch_id === "what-if/escrow"),
     ).toBe(true),
   );
+  expect(calls.find((c) => c.command === "promote_what_if_branch")?.payload.generation_id).toBe("escrow-original");
   expect(calls.find((c) => c.command === "promote_what_if_branch")?.payload._origin).toEqual({
     project_id: "proj-wi", project_root: "/vault", branch_id: "main",
   });
   expect(document.getElementById("whatif-confirm-popover")).toBeNull();
+});
+
+test("a confirmation from main cannot discard a replacement sandbox under the same name", async () => {
+  const snap = makeSnapshot({ activeBranchId: "main" });
+  snap.overview.what_if_details![0].generation_id = "escrow-original";
+  applySnap(snap);
+  render(<WhatIfDockIsland />);
+  fireEvent.click(document.querySelector<HTMLButtonElement>('[data-whatif-discard="what-if/escrow"]')!);
+  snap.overview.what_if_details![0].generation_id = "escrow-recreated";
+  await act(async () => { fireEvent.click(document.getElementById("whatif-confirm-submit-btn")!); });
+  expect(calls.some(c => c.command === "discard_what_if_branch")).toBe(false);
+  expect(document.getElementById("whatif-confirm-popover")).not.toBeNull();
 });
 
 test("WhatIfDockIsland enforces baseline_changed guard and renders #doc-whatif-sandbox-bar when branch is active", async () => {
@@ -333,15 +361,35 @@ test("dock confirmation targets the project where its popover opened", async () 
   expect(calls).toEqual([]);
 });
 
-test("host rejection of a promotion leaves the comparison view unchanged", async () => {
+test.each([
+  ["promote", "full"], ["promote", "slim"], ["discard", "full"], ["discard", "slim"],
+  ["promote", "missing"], ["discard", "offline"],
+] as const)("%s rejection with a %s reply retains the confirmation and comparison view", async (action, reply) => {
   applySnap(makeSnapshot());
   wb.showAllWhatIfBranches = true;
+  wb.hoveredWhatIfBranchId = "what-if/escrow";
   render(<WhatIfDockIsland />);
-  fireEvent.click(document.querySelector('[data-whatif-promote="what-if/escrow"]')!);
-  hostError = "Project changed";
-  await act(async () => { fireEvent.click(document.getElementById("whatif-confirm-submit-btn")!); });
-  expect(calls.find((c) => c.command === "promote_what_if_branch")).toBeDefined();
+  fireEvent.click(document.querySelector(`[data-whatif-${action}="what-if/escrow"]`)!);
+  hostError = reply;
+  const submit = () => document.getElementById("whatif-confirm-submit-btn") as HTMLButtonElement;
+  const release = notifyToastProviderMounted();
+  const add = vi.spyOn(toastManager, "add");
+  try {
+    await act(async () => {
+      fireEvent.click(submit());
+      fireEvent.click(submit());
+    });
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0]![0].type).toBe("error");
+  } finally {
+    release();
+    add.mockRestore();
+  }
+  expect(calls.map(c => c.command)).toEqual([`${action}_what_if_branch`]);
   expect(wb.showAllWhatIfBranches).toBe(true);
+  expect(wb.hoveredWhatIfBranchId).toBe("what-if/escrow");
+  expect(submit().disabled).toBe(false);
+  expect(wb.whatIfConfirmPopoverState.isOpen).toBe(true);
 });
 
 test.each(["/vault", "/other"])("add-step opens only after navigating within the same project root (%s)", async (root) => {

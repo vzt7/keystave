@@ -11,7 +11,18 @@ export function projectScope(snapshot: ScopeSnapshot | null) {
   };
 }
 
-export type ProjectScope = ReturnType<typeof projectScope>;
+export function branchGeneration(snapshot: RuntimeSnapshot | null, branchId: string): string | undefined {
+  return snapshot?.overview?.what_if_details?.find(detail => detail.branch_id === branchId)?.generation_id;
+}
+
+// The target can be a different branch from the active one, including from main.
+export type ProjectScope = ReturnType<typeof projectScope> & { targetGeneration?: string };
+
+export function branchScope(snapshot: RuntimeSnapshot | null, branchId: string): ProjectScope {
+  const scope = projectScope(snapshot);
+  const generation = branchGeneration(snapshot, branchId);
+  return generation ? { ...scope, targetGeneration: generation } : scope;
+}
 
 export function matchesScope(scope: ProjectScope, snapshot: ScopeSnapshot | null): boolean {
   const current = projectScope(snapshot);

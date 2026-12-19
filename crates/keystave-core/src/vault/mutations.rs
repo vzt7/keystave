@@ -65,7 +65,13 @@ impl Vault {
         let start = Instant::now();
         let branch = req.branch_id.trim();
         if !branch.is_empty() && branch != MAIN_BRANCH {
-            return self.upsert_into_what_if(req, branch, start, source_channel, append_only, edit);
+            use super::what_if::StepWrite;
+            let mode = match edit {
+                Some(edit) => StepWrite::Edit(edit),
+                None if append_only => StepWrite::Append(None),
+                None => StepWrite::Upsert,
+            };
+            return self.upsert_into_what_if(req, branch, start, source_channel, mode);
         }
 
         if req.case_id.trim().is_empty() && req.principles.is_empty() {
@@ -319,6 +325,7 @@ impl Vault {
             case_id: req.case_id.clone(),
             file_path: primary_rel_path,
             upserted_node_ids,
+            remapped_node_ids: Default::default(),
             upserted_principle_ids,
             unclassified_kinds: unclassified_set.into_iter().collect(),
             mutation_id,
@@ -370,13 +377,23 @@ impl Vault {
         req: &InvalidateRequest,
         source_channel: &str,
     ) -> Result<InvalidateResponse> {
-        self.with_write_batch(|vault| vault.invalidate_inner(req, source_channel))
+        self.invalidate_at_generation(req, source_channel, None)
+    }
+
+    pub fn invalidate_at_generation(
+        &mut self,
+        req: &InvalidateRequest,
+        source_channel: &str,
+        generation_id: Option<&str>,
+    ) -> Result<InvalidateResponse> {
+        self.with_write_batch(|vault| vault.invalidate_inner(req, source_channel, generation_id))
     }
 
     fn invalidate_inner(
         &mut self,
         req: &InvalidateRequest,
         source_channel: &str,
+        generation_id: Option<&str>,
     ) -> Result<InvalidateResponse> {
         self.check_writable()?;
         let res = self.db.invalidate_node(req)?;
@@ -430,6 +447,7 @@ impl Vault {
                 req.falsified_by_node_id.as_deref(),
                 &res.invalidated_at,
                 source_channel,
+                generation_id,
             )?;
         }
 
@@ -441,13 +459,23 @@ impl Vault {
         req: &RevalidateRequest,
         source_channel: &str,
     ) -> Result<RevalidateResponse> {
-        self.with_write_batch(|vault| vault.revalidate_inner(req, source_channel))
+        self.revalidate_at_generation(req, source_channel, None)
+    }
+
+    pub fn revalidate_at_generation(
+        &mut self,
+        req: &RevalidateRequest,
+        source_channel: &str,
+        generation_id: Option<&str>,
+    ) -> Result<RevalidateResponse> {
+        self.with_write_batch(|vault| vault.revalidate_inner(req, source_channel, generation_id))
     }
 
     fn revalidate_inner(
         &mut self,
         req: &RevalidateRequest,
         source_channel: &str,
+        generation_id: Option<&str>,
     ) -> Result<RevalidateResponse> {
         self.check_writable()?;
         let res = self.db.revalidate_node(req)?;
@@ -492,7 +520,7 @@ impl Vault {
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
             self.sync_what_if_branches()?;
         } else {
-            self.persist_what_if_revalidation(&res, source_channel)?;
+            self.persist_what_if_revalidation(&res, source_channel, generation_id)?;
         }
 
         Ok(res)

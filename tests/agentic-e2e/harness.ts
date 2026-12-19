@@ -451,9 +451,9 @@ export class HeadlessWorkbenchHost {
       runCommand: async (command, payload, origin) => {
         return (await this.ipc(command, payload, origin))?.result;
       },
-      upsertWhatIfNode: async (step, origin) => {
-        const raw = await this.ipc("upsert_what_if_node", { ...step }, origin);
-        return raw?.result?.node_id ?? "";
+      upsertWhatIfNodes: async (batch, origin) => {
+        const raw = await this.ipc("upsert_what_if_nodes", { ...batch }, origin);
+        return raw?.result;
       },
       navigate: async (action: NavigateAction, value: string) => {
         switch (action) {
@@ -498,6 +498,9 @@ export class HeadlessWorkbenchHost {
           project_mode: activeProj?.mode ?? "decision_os",
           active_file_path: snap.active_file_path ?? "cases/index.md",
           active_branch_id: snap.active_branch_id ?? "main",
+          what_if_generations: Object.fromEntries((snap.overview?.what_if_details ?? []).map(
+            (branch: { branch_id: string; generation_id: string }) => [branch.branch_id, branch.generation_id],
+          )),
           scrubber_timestamp: snap.scrubber_timestamp ?? null,
           highlighted_entity: snap.highlighted_entity ?? null,
           focused_node_id: this.focusedNodeId,

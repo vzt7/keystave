@@ -145,17 +145,16 @@ test("approvals keep the initiating branch separate from the target, even with a
   assert.equal(writes.length, 1);
 });
 
-test("structured tools and every sandbox step check the owning branch before writing", async () => {
+test("structured tools and atomic sandbox batches check the owning branch before writing", async () => {
   const calls: unknown[] = [];
   const { runtime, live } = gatedRuntime({
     callTool: async (name, _args, origin) => {
       calls.push({ name, origin });
       return { upserted_node_ids: ["n"] };
     },
-    upsertWhatIfNode: async (step, origin) => {
-      calls.push({ branch: step.branch_id, origin });
-      live.active_branch_id = "what-if/b";
-      return "step";
+    upsertWhatIfNodes: async (batch, origin) => {
+      calls.push({ generation: batch.generation_id, count: batch.nodes.length, origin });
+      return { upserted_node_ids: ["one", "two"], file_path: "what-if/a.md", mutation_id: "mut-1" };
     },
   });
   Object.assign(live, { active_branch_id: "main", project_root: "/projects/p" });
@@ -167,11 +166,31 @@ test("structured tools and every sandbox step check the owning branch before wri
   live.active_branch_id = "what-if/a";
   runtime.syncSessionBranch("p", "what-if/a");
   await assert.rejects(main.execute("2", { nodes: [node] }), /branch switched/);
-  await assert.rejects(upsert().execute("3", { nodes: [node, { ...node, content: "second" }] }), /branch switched/);
+  await assert.rejects(upsert().execute("3", { nodes: [node] }), /sandbox identity/);
+  Object.assign(live, { what_if_generations: { "what-if/a": "gen-a" } });
+  await upsert().execute("4", { nodes: [node, { ...node, content: "second" }] });
   assert.deepEqual(calls, [
     { name: "keystave_upsert", origin: { project_id: "p", project_root: "/projects/p", branch_id: "main" } },
-    { branch: "what-if/a", origin: { project_id: "p", project_root: "/projects/p", branch_id: "what-if/a" } },
+    {
+      generation: "gen-a", count: 2,
+      origin: { project_id: "p", project_root: "/projects/p", branch_id: "what-if/a", generation_id: "gen-a" },
+    },
   ]);
+});
+
+test("a sandbox invalidation uses only the host-provided generation", async () => {
+  const writes: unknown[] = [];
+  const { runtime, live } = gatedRuntime({
+    callTool: async (_tool, args) => { writes.push(args.generation_id); return {}; },
+  });
+  runtime.syncSessionBranch("p", "what-if/a");
+  const invalidate = () => runtime.invokeEvalTool("keystave_invalidate", {
+    target_node_id: "t", case_id: "one", apply: true, generation_id: "untrusted",
+  });
+  await assert.rejects(invalidate(), /sandbox identity/);
+  Object.assign(live, { what_if_generations: { "what-if/a": "original" } });
+  await invalidate();
+  assert.deepEqual(writes, ["original"]);
 });
 
 test("read-only blocks writes without asking, and no one to ask means no", async () => {

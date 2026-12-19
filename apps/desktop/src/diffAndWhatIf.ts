@@ -1,4 +1,4 @@
-import type { RecentMutationItem, WhatIfBranchDetail } from "./types.ts";
+import type { RecentMutationItem, WhatIfBranchDetail, WhatIfStepPreview } from "./types.ts";
 
 export interface MarkdownDiffLine {
   kind: "context" | "add" | "del";
@@ -227,6 +227,7 @@ export function deriveAsciiWhatIfSlug(
 
 export interface SceneNodeBranchProbe {
   node_id: string;
+  is_branch_step?: boolean;
   branch_id?: string;
   case_id?: string;
   content?: string;
@@ -268,7 +269,8 @@ export function resolveWhatIfBranchesByPivot(
     if (!branchId || branchId === "main") continue;
     if (!detailMap.has(branchId)) {
       const branchNodes = sceneNodes.filter(
-        (n) => n.branch_id === branchId && !mainIds.has(n.node_id.replace(/^#/, "")),
+        (n) =>
+          n.branch_id === branchId && (n.is_branch_step ?? !mainIds.has(n.node_id.replace(/^#/, ""))),
       );
       let pivotId = "";
       for (const bn of branchNodes) {
@@ -1105,6 +1107,7 @@ export function stepWhatIfConfirmPopoverState(
 
 export interface CounterfactualSceneNodeProbe {
   node_id: string;
+  is_branch_step?: boolean;
   branch_id?: string;
   status?: string;
   invalidated_at?: string | null;
@@ -1170,7 +1173,7 @@ export function filterAndOverlayCounterfactualScene<
   if (activeBranch !== "main" && !showAllWhatIfBranches) {
     for (const n of nodes) {
       const bid = !n.branch_id || n.branch_id.trim() === "" ? "main" : n.branch_id.trim();
-      if (bid !== activeBranch) continue;
+      if (bid !== activeBranch || n.is_branch_step) continue;
       const cleanId = n.node_id.replace(/^#/, "");
       if (!mainNodeIds.has(cleanId)) continue;
       const baselineStatus = mainStatusByCleanId.get(cleanId) ?? "active";
@@ -1191,6 +1194,7 @@ export function filterAndOverlayCounterfactualScene<
   }
 
   const renderableNodes: TNode[] = [];
+  const stepsByBranch = new Map<string, Set<string>>();
   for (const n of nodes) {
     const bid = !n.branch_id || n.branch_id.trim() === "" ? "main" : n.branch_id.trim();
     const cleanId = n.node_id.replace(/^#/, "");
@@ -1207,10 +1211,12 @@ export function filterAndOverlayCounterfactualScene<
       }
       continue;
     }
-    // Omit unmodified/cloned baseline `main` nodes from `what-if/*` swimlanes
-    if (mainNodeIds.has(cleanId)) {
-      continue;
-    }
+    // Only old snapshots lack ownership. A promoted sibling may now share
+    // both ID and content with a step still owned by the branch.
+    if (!(n.is_branch_step ?? !mainNodeIds.has(cleanId))) continue;
+    let steps = stepsByBranch.get(bid);
+    if (!steps) stepsByBranch.set(bid, (steps = new Set()));
+    steps.add(cleanId);
     renderableNodes.push(n);
   }
 
@@ -1235,7 +1241,12 @@ export function filterAndOverlayCounterfactualScene<
     const src = e.source_id.replace(/^#/, "");
     const dst = e.target_id.replace(/^#/, "");
     const rel = (e.relation ?? "CAUSES").toUpperCase();
-    if (mainNodeIds.has(src) && mainNodeIds.has(dst) && mainEdgeKeys.has(`${src}->${dst}:${rel}`)) {
+    const owner = rel === "CAUSES" || rel === "SUPPORTS" ? dst : src;
+    if (
+      !stepsByBranch.get(bid)?.has(owner) &&
+      mainNodeIds.has(src) && mainNodeIds.has(dst) &&
+      mainEdgeKeys.has(`${src}->${dst}:${rel}`)
+    ) {
       continue;
     }
     renderableEdges.push(e);
@@ -1336,7 +1347,7 @@ export interface WhatIfBranchMetrics {
 }
 
 function formatCompactRelationPrefix(
-  relInfo: { targetNodeId: string; relation: WhatIfStepRelationKind },
+  relInfo: { targetNodeId: string; relation: string },
 ): string {
   const target = relInfo.targetNodeId ? `#${relInfo.targetNodeId.replace(/^#/, "")}` : "";
   if (!target) return "";
@@ -1347,6 +1358,8 @@ function formatCompactRelationPrefix(
       return `~ ${target}`;
     case "depends_on":
       return `-> ${target}`;
+    case "links":
+      return `links ${target}`;
     default:
       return `<- ${target}`;
   }
@@ -1358,23 +1371,40 @@ export function computeWhatIfBranchImpactSummary<
 >(params: {
   branchId: string;
   detail?: WhatIfImpactBranchDetailProbe | null;
+  steps?: readonly WhatIfStepPreview[];
+  action?: "promote" | "discard";
   nodes: ReadonlyArray<TNode>;
   edges: ReadonlyArray<TEdge>;
 }): WhatIfBranchImpactSummary {
-  const { branchId, detail, nodes, edges } = params;
+  const { branchId, detail, nodes, edges, steps, action = "promote" } = params;
   const filtered = filterAndOverlayCounterfactualScene(nodes, edges, branchId, false);
-  const addedNodes: WhatIfImpactAddedNode[] = filtered.renderableNodes
-    .filter((n) => (n.branch_id || "main") === branchId)
-    .map((n) => {
-      const cleanId = n.node_id.replace(/^#/, "");
-      const relInfo = resolveCounterfactualStepRelation(cleanId, branchId, edges);
-      return {
-        nodeId: cleanId,
-        kind: (n.kind || "note").trim(),
-        content: (n.content || "").trim(),
-        relationSummary: formatCompactRelationPrefix(relInfo),
-      };
-    });
+  // The host plans IDs against all of main and includes folded steps that
+  // don't have a drawable node. Discard refers to the original file IDs.
+  const promoted = new Map(
+    action === "promote" ? steps?.map((s) => [s.node_id, s.promoted_id] as const) : [],
+  );
+  const addedNodes: WhatIfImpactAddedNode[] = steps
+    ? steps.map((s) => ({
+        nodeId: promoted.get(s.node_id) ?? s.node_id,
+        kind: s.kind,
+        content: s.content,
+        relationSummary: s.references.map((ref) => formatCompactRelationPrefix({
+          targetNodeId: promoted.get(ref.target_id) ?? ref.target_id,
+          relation: ref.relation.toLowerCase(),
+        })).join(", "),
+      }))
+    : filtered.renderableNodes
+        .filter((n) => (n.branch_id || "main") === branchId)
+        .map((n) => {
+          const cleanId = n.node_id.replace(/^#/, "");
+          const relInfo = resolveCounterfactualStepRelation(cleanId, branchId, edges);
+          return {
+            nodeId: cleanId,
+            kind: (n.kind || "note").trim(),
+            content: (n.content || "").trim(),
+            relationSummary: formatCompactRelationPrefix(relInfo),
+          };
+        });
 
   const simulatedFalsifiedIds: string[] = [];
   const simulatedStaleIds: string[] = [];

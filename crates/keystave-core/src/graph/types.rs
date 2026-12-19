@@ -299,6 +299,8 @@ pub struct MutationRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WhatIfBranchDetail {
     pub branch_id: String,
+    #[serde(default)]
+    pub generation_id: String,
     pub parent_branch_id: String,
     pub pivot_node_id: String,
     pub case_id: String,

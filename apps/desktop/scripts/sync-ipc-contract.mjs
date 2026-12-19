@@ -5,7 +5,7 @@ import { IPC_CONTRACT } from "../src/workbench/core/ipcContracts.ts";
 const rust = {
   string: "String", nullable: "String", dimension: "String", relation: "String", scope: "String",
   uint: "usize", float: "f32", boolean: "bool", strings: "Vec<String>", paths: "Vec<PathBuf>",
-  theme: "CanvasThemeDraft", themeName: "CanvasThemeName", node: "UpsertNodeInput",
+  theme: "CanvasThemeDraft", themeName: "CanvasThemeName", node: "UpsertNodeInput", nodes: "Vec<UpsertNodeInput>",
   object: "Value", settings: "keystave_core::SemanticConfigOverride",
 };
 

@@ -135,8 +135,17 @@ export interface RecentMutationItem {
   undone?: boolean;
 }
 
+export interface WhatIfStepPreview {
+  node_id: string;
+  promoted_id: string;
+  kind: string;
+  content: string;
+  references: Array<{ relation: string; target_id: string }>;
+}
+
 export interface WhatIfBranchDetail {
   branch_id: string;
+  generation_id?: string;
   parent_branch_id: string;
   pivot_node_id: string;
   case_id: string;
@@ -308,6 +317,7 @@ export interface NodeSpatialLayout {
   sources?: string[];
   entities?: string[];
   is_folded?: boolean;
+  is_branch_step?: boolean;
   pos_2d: { x: number; y: number; z: number };
   pos_2_5d: { x: number; y: number; z: number };
   pos_3d: { x: number; y: number; z: number };
@@ -400,6 +410,7 @@ export interface WorkbenchSnapshot {
     recent_mutations?: MutationRecord[];
   };
   scene?: {
+    what_if_steps?: Record<string, WhatIfStepPreview[]>;
     nodes: NodeSpatialLayout[];
     edges: SceneEdge[];
   };

@@ -118,20 +118,15 @@ impl GraphDb {
                    COALESCE(NULLIF(b.case_id, ''), (SELECT n.case_id FROM nodes n WHERE n.branch_id = b.branch_id LIMIT 1), ''),
                    b.title,
                    COALESCE(b.hypothesis, ''),
-                   (SELECT COUNT(*) FROM nodes n WHERE n.branch_id = b.branch_id AND NOT EXISTS (
-                       SELECT 1 FROM nodes m
-                       WHERE m.branch_id = 'main'
-                         AND m.id = n.id
-                         AND m.content = n.content
-                         AND m.kind = n.kind
-                   )),
+                   (SELECT COUNT(*) FROM nodes n WHERE n.branch_id = b.branch_id AND n.is_branch_step = 1),
                    CASE
                        WHEN COALESCE(b.pivot_node_id, '') != ''
                         AND NOT EXISTS (
                             SELECT 1 FROM nodes m WHERE m.branch_id = 'main' AND m.id = b.pivot_node_id
                         )
                        THEN 1 ELSE 0
-                   END
+                   END,
+                   b.generation_id
             FROM branches b
             WHERE b.branch_id != 'main'
             ORDER BY b.branch_id
@@ -148,6 +143,7 @@ impl GraphDb {
                     hypothesis: row.get(5)?,
                     node_count: row.get(6)?,
                     baseline_changed: row.get::<_, i64>(7)? != 0,
+                    generation_id: row.get(8)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;

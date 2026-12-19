@@ -70,6 +70,70 @@ fn assert_no_replay(vault: &mut Vault) {
 }
 
 #[test]
+fn conflicting_branch_declarations_never_replace_a_projection_or_promote_either_file() {
+    for (filename, declaration) in [
+        ("aaa.md", "what-if/one"),
+        ("zzz.md", "what-if/one"),
+        ("one.md", "what-if/other"),
+    ] {
+        let (tmp, mut vault) = project();
+        let dir = tmp.path().join(".keystave/what-if");
+        let canonical = dir.join("one.md");
+        let other = dir.join(filename);
+        let case = tmp.path().join(".keystave/cases/alpha.md");
+        let original = format!(
+            "{}\n- [fact] #one-step original step\n",
+            fs::read_to_string(&canonical).unwrap()
+        );
+        fs::write(&canonical, &original).unwrap();
+        vault.sync_all().unwrap();
+        invalidate_alpha(&mut vault);
+        let before = vault.snapshot_hash().unwrap();
+        let revision = vault.db().project_revision().unwrap();
+
+        let main = fs::read(&case).unwrap();
+        let overview = serde_json::to_value(vault.db().overview().unwrap()).unwrap();
+        assert!(!overview["recent_mutations"].as_array().unwrap().is_empty());
+        let conflict = original
+            .replace("what-if/one", declaration)
+            .replace("original step", "wrong step");
+        fs::write(&other, &conflict).unwrap();
+        let canonical_before = fs::read(&canonical).unwrap();
+        for err in [
+            vault.sync_file(&other).unwrap_err(),
+            vault.sync_file(&canonical).unwrap_err(),
+            vault.sync_what_if_branches().unwrap_err(),
+            vault.sync_all().unwrap_err(),
+            vault.rebuild().unwrap_err(),
+            vault
+                .promote_what_if_branch("one", "alpha", "test")
+                .unwrap_err(),
+            vault.discard_what_if_branch("one").unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("branch conflict"), "{err}");
+        }
+        assert_eq!(fs::read(&canonical).unwrap(), canonical_before);
+        assert_eq!(fs::read_to_string(&other).unwrap(), conflict);
+        assert_eq!(fs::read(&case).unwrap(), main);
+        assert_eq!(vault.snapshot_hash().unwrap(), before);
+        assert_eq!(vault.db().project_revision().unwrap(), revision);
+        assert_eq!(
+            serde_json::to_value(vault.db().overview().unwrap()).unwrap(),
+            overview
+        );
+        if other != canonical {
+            fs::remove_file(other).unwrap();
+        }
+        fs::write(canonical, original).unwrap();
+        assert_no_replay(&mut vault);
+        vault
+            .promote_what_if_branch("one", "alpha", "test")
+            .unwrap();
+        assert!(fs::read_to_string(case).unwrap().contains("original step"));
+    }
+}
+
+#[test]
 fn unchanged_sync_and_mcp_queries_do_not_rewrite_branches_even_after_reopen() {
     let (tmp, mut vault) = project();
     for _ in 0..2 {
@@ -265,6 +329,37 @@ fn previous_indexes_fill_projection_hashes_once_and_keep_undo_history() {
     reopened.undo().unwrap();
     assert_eq!(fs::read(file).unwrap(), before);
     assert_no_replay(&mut reopened);
+}
+
+#[test]
+fn upgrading_an_old_branch_projection_recovers_authored_steps_even_when_main_matches() {
+    let (tmp, mut vault) = project();
+    let file = tmp.path().join(".keystave/what-if/one.md");
+    let raw = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{raw}\n- [fact] #shared same text\n")).unwrap();
+    write_case(
+        &vault,
+        "alpha",
+        "- [fact] #alpha-0 original\n- [fact] #shared same text",
+    );
+    vault.sync_all().unwrap();
+    vault
+        .db()
+        .connection()
+        .execute_batch(
+            "ALTER TABLE nodes DROP COLUMN is_branch_step;
+         UPDATE branches SET projection_hash = zeroblob(32) WHERE branch_id != 'main';",
+        )
+        .unwrap();
+    drop(vault);
+    let mut reopened = Vault::open(tmp.path()).unwrap();
+    assert_eq!(reopened.sync_what_if_branches().unwrap(), 2);
+    assert_no_replay(&mut reopened);
+    let scene = reopened.compute_layout(true, false).unwrap();
+    let step = &scene.what_if_steps["what-if/one"][0];
+    assert_eq!(step.node_id, "shared");
+    assert_eq!(step.promoted_id, "w-promoted-01");
+    assert_eq!(scene.nodes.iter().filter(|n| n.is_branch_step).count(), 1);
 }
 
 #[test]

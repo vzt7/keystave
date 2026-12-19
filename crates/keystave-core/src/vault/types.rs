@@ -60,6 +60,8 @@ pub struct UpsertCaseResponse {
     pub case_id: String,
     pub file_path: String,
     pub upserted_node_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub remapped_node_ids: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub upserted_principle_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

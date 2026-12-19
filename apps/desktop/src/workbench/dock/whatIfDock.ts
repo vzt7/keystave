@@ -15,7 +15,7 @@ import { formatNodeHumanSummary, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
-import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
+import { branchScope, matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { bumpWhatIfDockRev, setWhatIfConfirmAnchorLeftPx } from "./dockStore.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
@@ -38,7 +38,7 @@ export function openWhatIfConfirmPopover(
   if (!branchId) return;
   wb.whatIfConfirmPopoverState = {
     ...stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, { type: "open", action, branchId }),
-    scope: projectScope(wb.SNAP),
+    scope: branchScope(wb.SNAP, branchId),
   };
   let clampedX: number | null = null;
   if (typeof document !== "undefined") {
@@ -57,13 +57,21 @@ export function openWhatIfConfirmPopover(
 }
 
 export async function confirmWhatIfPopoverAction(): Promise<void> {
-  const { branchId, action, scope } = wb.whatIfConfirmPopoverState;
-  wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, {
-    type: "confirm",
-  });
-  setWhatIfConfirmAnchorLeftPx(null);
+  const current = wb.whatIfConfirmPopoverState;
+  const { branchId, action, scope } = current;
+  if (!branchId || !action || !scope || current.submitting) return;
+  current.submitting = true;
   bumpWhatIfDockRev();
-  if (branchId && action && scope) await applyWhatIfBranchAction(action, branchId, scope);
+  try {
+    const applied = await applyWhatIfBranchAction(action, branchId, scope);
+    if (applied && wb.whatIfConfirmPopoverState === current) {
+      wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(current, { type: "confirm" });
+      setWhatIfConfirmAnchorLeftPx(null);
+    }
+  } finally {
+    current.submitting = false;
+    bumpWhatIfDockRev();
+  }
 }
 
 /** Both confirmation surfaces retain the active branch at open, independently of the target. */
@@ -75,11 +83,12 @@ export async function applyWhatIfBranchAction(
 ): Promise<boolean> {
   const branchDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === targetBranch);
   const toastBranchName = formatWhatIfFriendlyName(targetBranch, branchDetail?.title);
-  const { error } = targetAction === "promote"
-    ? await callIpcResult("promote_what_if_branch", {
+  const { error } = await (targetAction === "promote"
+    ? callIpcResult("promote_what_if_branch", {
         branch_id: targetBranch, ...(caseId ? { case_id: caseId } : {}),
       }, scope)
-    : await callIpcResult("discard_what_if_branch", { branch_id: targetBranch }, scope);
+    : callIpcResult("discard_what_if_branch", { branch_id: targetBranch }, scope))
+    .catch((reason: unknown) => ({ error: String(reason) }));
   if (error) {
     showToast(error, "ERROR");
     return false;
@@ -298,7 +307,7 @@ export async function cloneWhatIfBranchAction(sourceBranchId: string): Promise<v
   if (!sourceBranchId || sourceBranchId === "main") return;
   const { snapshot: nextSnap, error } = await callIpcResult("clone_what_if_branch", {
     source_branch_id: sourceBranchId,
-  });
+  }, branchScope(wb.SNAP, sourceBranchId));
   if (error) {
     showToast(error, "ERROR");
     return;
@@ -346,7 +355,9 @@ export function focusWhatIfSandboxNode(cleanId: string, branchId: string): void 
 
 export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string): void {
   if (!cleanId) return;
+  const scope = branchScope(wb.SNAP, branchId);
   openActionConfirmModal({
+    scope,
     actionKey: `whatif-delete-node::${branchId}::${cleanId}`,
     tone: "danger",
     title: t("confirm.deleteWhatIfNodeTitle"),
@@ -358,7 +369,7 @@ export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string
       const { error } = await callIpcResult("delete_what_if_node", {
         branch_id: branchId,
         node_id: cleanId,
-      });
+      }, scope);
       if (error) {
         showToast(error, "ERROR");
         return;

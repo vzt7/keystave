@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use anyhow::{bail, Result};
 use keystave_core::{
     local_today, sanitize_project_slug as sanitize_slug, BranchWhatIfRequest, BranchWhatIfResponse,
-    EdgeRelation, NodeEdit, NodeMaturity, UpsertCaseRequest, UpsertNodeInput,
+    EdgeRelation, NodeEdit, NodeMaturity, UpsertCaseRequest, UpsertCaseResponse, UpsertNodeInput,
+    WhatIfTarget,
 };
 
 use super::{WorkbenchController, WorkbenchHudSnapshot};
@@ -12,6 +13,7 @@ use crate::scene_view::FrameTelemetry;
 /// Optional multi-edge and semantic tag metadata attached when writing a What-If sandbox step.
 #[derive(Debug, Default, Clone)]
 pub struct WhatIfStepExtras {
+    pub generation_id: Option<String>,
     pub require_existing: bool,
     pub maturity: Option<NodeMaturity>,
     pub previous_target_node_id: Option<String>,
@@ -289,30 +291,30 @@ impl WorkbenchController {
     }
 
     /// IPC 14B: Promotes a `what-if/<slug>` sandbox branch into the mainline `.md` file and returns to `main`.
-    pub fn promote_what_if_branch(
+    pub fn promote_what_if_branch<'a>(
         &mut self,
-        branch_id: &str,
+        target: impl Into<WhatIfTarget<'a>>,
         case_id: Option<String>,
     ) -> Result<WorkbenchHudSnapshot> {
+        let target = target.into();
+        let branch_id = target.branch_id;
         let normalized_branch = if branch_id.starts_with("what-if/") || branch_id == "main" {
             branch_id.to_string()
         } else {
             format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
         };
-        let target_case = case_id
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                self.current_scene
-                    .nodes
-                    .iter()
-                    .find(|n| n.branch_id == normalized_branch)
-                    .map(|n| n.case_id.clone())
-            })
-            .unwrap_or_else(|| self.implicit_target_case());
-
+        // An omitted target resolves from the branch file in the promotion
+        // transaction, even when the overlay is hidden or another case is open.
+        let target_case = case_id.unwrap_or_default();
         let vault = self.require_vault_mut()?;
-        let upsert =
-            vault.promote_what_if_branch(&normalized_branch, &target_case, "what-if:promote")?;
+        let upsert = vault.promote_what_if_branch(
+            WhatIfTarget {
+                branch_id: &normalized_branch,
+                ..target
+            },
+            &target_case,
+            "what-if:promote",
+        )?;
         let next_scene = vault.compute_layout(true, true)?;
         self.active_file_path = upsert.file_path;
         self.active_branch_id = "main".to_string();
@@ -325,7 +327,12 @@ impl WorkbenchController {
     }
 
     /// IPC 14C: Discards a `what-if/<slug>` sandbox branch from SQLite without modifying mainline `.md` files.
-    pub fn discard_what_if_branch(&mut self, branch_id: &str) -> Result<WorkbenchHudSnapshot> {
+    pub fn discard_what_if_branch<'a>(
+        &mut self,
+        target: impl Into<WhatIfTarget<'a>>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let target = target.into();
+        let branch_id = target.branch_id;
         let normalized_branch = if branch_id.starts_with("what-if/") || branch_id == "main" {
             branch_id.to_string()
         } else {
@@ -333,7 +340,10 @@ impl WorkbenchController {
         };
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        vault.discard_what_if_branch(&normalized_branch)?;
+        vault.discard_what_if_branch(WhatIfTarget {
+            branch_id: &normalized_branch,
+            ..target
+        })?;
         let next_scene = vault.compute_layout(show_overlay, true)?;
         if self.active_branch_id == normalized_branch {
             self.active_branch_id = "main".to_string();
@@ -343,6 +353,55 @@ impl WorkbenchController {
         self.revisions.files += 1;
         self.revisions.mutations += 1;
         self.snapshot_state()
+    }
+
+    /// Assistant steps share a single write batch, mutation and scene refresh.
+    pub fn upsert_what_if_steps(
+        &mut self,
+        branch_id: String,
+        generation_id: &str,
+        case_id: Option<String>,
+        mut nodes: Vec<UpsertNodeInput>,
+    ) -> Result<(WorkbenchHudSnapshot, UpsertCaseResponse)> {
+        if !branch_id.starts_with("what-if/") || branch_id != self.active_branch_id {
+            bail!("The active what-if branch changed before the write");
+        }
+        for input in &mut nodes {
+            input.kind = input.kind.trim().to_owned();
+            input.content = input.content.trim().to_owned();
+            if input.content.is_empty() {
+                bail!("An assistant step needs nonempty content");
+            }
+            input.entities = normalize_entity_list(std::mem::take(&mut input.entities));
+            input.sources = normalize_source_list(std::mem::take(&mut input.sources));
+            for targets in [
+                &mut input.causes,
+                &mut input.supports,
+                &mut input.depends_on,
+                &mut input.links,
+                &mut input.falsifies,
+                &mut input.supersedes,
+            ] {
+                *targets = normalize_ref_list(std::mem::take(targets));
+            }
+            input.event_time = input.event_time.take().filter(|s| !s.trim().is_empty());
+        }
+        let vault = self.require_vault_mut()?;
+        let receipt = vault.upsert_what_if_steps(
+            &UpsertCaseRequest {
+                branch_id,
+                case_id: case_id.unwrap_or_default(),
+                nodes,
+                ..Default::default()
+            },
+            generation_id,
+        )?;
+        self.current_scene = vault.compute_layout(true, true)?;
+        self.show_what_if_overlay = true;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        Ok((self.snapshot_state()?, receipt))
     }
 
     /// IPC 14D: Appends or edits an individual deduction node inside a `what-if/<slug>` sandbox branch
@@ -392,6 +451,7 @@ impl WorkbenchController {
         };
         let edit = NodeEdit {
             require_existing: extras.require_existing,
+            expected_branch_generation: extras.generation_id,
             clear_event_time: event_time.as_ref().is_some_and(|s| s.trim().is_empty()),
             replace_entities: extras.entities.is_some(),
             replace_sources: extras.sources.is_some(),
@@ -467,12 +527,14 @@ impl WorkbenchController {
     }
 
     /// IPC 14F: Updates display `title` and/or `hypothesis` metadata on a `what-if/<slug>` branch.
-    pub fn update_what_if_branch_meta(
+    pub fn update_what_if_branch_meta<'a>(
         &mut self,
-        branch_id: &str,
+        target: impl Into<WhatIfTarget<'a>>,
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
+        let target = target.into();
+        let branch_id = target.branch_id;
         let normalized_branch = if branch_id.starts_with("what-if/") || branch_id == "main" {
             branch_id.to_string()
         } else {
@@ -480,7 +542,14 @@ impl WorkbenchController {
         };
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        vault.update_what_if_branch_meta(&normalized_branch, title, hypothesis)?;
+        vault.update_what_if_branch_meta(
+            WhatIfTarget {
+                branch_id: &normalized_branch,
+                ..target
+            },
+            title,
+            hypothesis,
+        )?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
@@ -490,13 +559,15 @@ impl WorkbenchController {
 
     /// IPC 14G: Clones an existing `what-if/<slug>` branch (with all steps, edges, entities, and sources)
     /// into a new isolated `what-if/<copy-slug>` branch and activates it.
-    pub fn clone_what_if_branch(
+    pub fn clone_what_if_branch<'a>(
         &mut self,
-        source_branch_id: &str,
+        target: impl Into<WhatIfTarget<'a>>,
         branch_slug: Option<&str>,
         title: Option<&str>,
         hypothesis: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
+        let target = target.into();
+        let source_branch_id = target.branch_id;
         let raw_src = source_branch_id.trim();
         if raw_src.is_empty() || raw_src == "main" {
             bail!("clone_what_if_branch requires a non-main what-if/* source branch");
@@ -557,8 +628,15 @@ impl WorkbenchController {
         let target_branch_id = format!("what-if/{dst_slug}");
 
         let vault = self.require_vault_mut()?;
-        let _ =
-            vault.clone_what_if_branch(&normalized_src, &target_branch_id, title, hypothesis)?;
+        let _ = vault.clone_what_if_branch(
+            WhatIfTarget {
+                branch_id: &normalized_src,
+                ..target
+            },
+            &target_branch_id,
+            title,
+            hypothesis,
+        )?;
         let next_scene = vault.compute_layout(true, true)?;
         self.active_branch_id = target_branch_id;
         self.show_what_if_overlay = true;
@@ -570,11 +648,13 @@ impl WorkbenchController {
     }
 
     /// IPC 14E: Deletes an individual counterfactual node from a `what-if/<slug>` sandbox branch without touching `.md` files.
-    pub fn delete_what_if_node(
+    pub fn delete_what_if_node<'a>(
         &mut self,
-        branch_id: &str,
+        target: impl Into<WhatIfTarget<'a>>,
         node_id: &str,
     ) -> Result<WorkbenchHudSnapshot> {
+        let target = target.into();
+        let branch_id = target.branch_id;
         let normalized_branch = if branch_id.starts_with("what-if/") {
             branch_id.to_string()
         } else {
@@ -582,7 +662,13 @@ impl WorkbenchController {
         };
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        let _ = vault.delete_what_if_node(&normalized_branch, node_id)?;
+        let _ = vault.delete_what_if_node(
+            WhatIfTarget {
+                branch_id: &normalized_branch,
+                ..target
+            },
+            node_id,
+        )?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;

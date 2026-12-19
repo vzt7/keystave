@@ -154,13 +154,14 @@ impl WorkbenchController {
         node_id: &str,
         branch_id: Option<String>,
         revalidated_at: Option<String>,
+        generation_id: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
         let resolved_branch = branch_id
             .filter(|b| !b.trim().is_empty())
             .unwrap_or_else(|| self.active_branch_id.clone());
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        vault.revalidate(
+        vault.revalidate_at_generation(
             &RevalidateRequest {
                 case_id: case_id.trim().to_string(),
                 branch_id: resolved_branch,
@@ -168,6 +169,7 @@ impl WorkbenchController {
                 revalidated_at,
             },
             "hud-inspect",
+            generation_id,
         )?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
@@ -185,13 +187,14 @@ impl WorkbenchController {
         falsified_by_node_id: Option<String>,
         invalidated_at: Option<String>,
         branch_id: Option<String>,
+        generation_id: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
         let resolved_branch = branch_id
             .filter(|b| !b.trim().is_empty())
             .unwrap_or_else(|| self.active_branch_id.clone());
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
-        vault.invalidate(
+        vault.invalidate_at_generation(
             &InvalidateRequest {
                 case_id: case_id.trim().to_string(),
                 branch_id: resolved_branch,
@@ -200,6 +203,7 @@ impl WorkbenchController {
                 invalidated_at,
             },
             "hud-inspect",
+            generation_id,
         )?;
         self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
@@ -331,6 +335,7 @@ impl WorkbenchController {
         node: UpsertNodeInput,
         section_heading: Option<String>,
         edit: Option<NodeEdit>,
+        generation_id: Option<String>,
     ) -> Result<(WorkbenchHudSnapshot, String)> {
         self.ensure_project_writable()?;
         let resolved_branch = branch_id
@@ -350,9 +355,15 @@ impl WorkbenchController {
             nodes: vec![node],
             ..Default::default()
         };
-        let result = match edit {
-            Some(edit) => vault.edit_node(&request, "hud-inspector", edit)?,
-            None => vault.append_nodes(&request, "hud-inspector")?,
+        let result = match (edit, generation_id) {
+            (Some(mut edit), generation) => {
+                edit.expected_branch_generation = generation;
+                vault.edit_node(&request, "hud-inspector", edit)?
+            }
+            (None, Some(generation)) if resolved_branch != "main" => {
+                vault.append_branch_nodes(&request, "hud-inspector", &generation)?
+            }
+            (None, _) => vault.append_nodes(&request, "hud-inspector")?,
         };
         let id = result
             .upserted_node_ids
@@ -379,6 +390,7 @@ impl WorkbenchController {
         case_id: &str,
         node_id: &str,
         branch_id: Option<String>,
+        generation_id: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
         self.ensure_project_writable()?;
         let resolved_branch = branch_id
@@ -387,7 +399,13 @@ impl WorkbenchController {
         let show_overlay = self.show_what_if_overlay;
         if resolved_branch != "main" {
             let vault = self.require_vault_mut()?;
-            let _ = vault.delete_what_if_node(&resolved_branch, node_id)?;
+            let _ = vault.delete_what_if_node(
+                keystave_core::WhatIfTarget {
+                    branch_id: &resolved_branch,
+                    generation_id,
+                },
+                node_id,
+            )?;
             self.current_scene = vault.compute_layout(show_overlay, true)?;
         } else {
             let vault = self.require_vault_mut()?;

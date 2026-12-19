@@ -61,6 +61,9 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 | PIT-55 | editor | Cross-project undo |
 | PIT-56 | host | Delayed actions follow a project switch |
 | PIT-57 | storage | A partial edit erases hidden fields |
+| PIT-58 | host | A delayed IPC write changes another vault |
+| PIT-59 | editor | Losing a draft during navigation or release |
+| PIT-60 | branches | Reusing the wrong step or branch |
 
 ## Build and HUD shell
 
@@ -282,24 +285,16 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 ## Assistant
 
 ### [PIT-30] Assistant replies show raw Markdown or arrive all at once
-- **Cause**: Unparsed Markdown leaked raw syntax/HTML, and non-streaming calls waited for full completion.
-- **Rule**: Render replies via `renderAgentMarkdown`, stream through `byok_proxy_stream`, and surface provider errors directly ([assistant.md](../modules/assistant.md)).
-- **Guard**: `agentMarkdown.test.ts` and `piLlmStream.test.ts`.
+- Use `renderAgentMarkdown`, stream via `byok_proxy_stream` and surface provider errors. Guards include `agentMarkdown.test.ts` and `piLlmStream.test.ts`.
 
-### [PIT-31] Assistant turns reach the model with no system prompt or tools after a branch switch
-- **Cause**: Replacing a pi-agent-core transcript with `[]` dropped its leading `system` baseline message.
-- **Rule**: Seed every session from `systemBaseline()` (`piAgentRuntime.ts`) and keep `piAiBrowserShim.ts` aligned on upgrades ([assistant.md](../modules/assistant.md)).
-- **Guard**: `piLlmStream.test.ts` fresh branch session test.
+### [PIT-31] A branch switch drops the system prompt or tools
+- Replacing a transcript with `[]` drops its system message. Seed each session with `systemBaseline()` and align `piAiBrowserShim.ts` on upgrades. Guarded by `piLlmStream.test.ts`.
 
-### [PIT-32] The assistant says it changed the vault, but nothing changed (or the wrong branch did)
-- **Cause**: Webview tools answered from snapshots without writing, or wrote mainline `.md` while on `what-if/*`.
-- **Rule**: Route host writes through `agent_tool_call` (`piHostTools.ts`, returning `write_diff` + `mutationId`), convert `what-if/*` upserts into `upsert_what_if_node`, and require `apply: true` on `keystave_invalidate` ([assistant.md](../modules/assistant.md)).
-- **Guard**: `piHostTools.test.ts` and `lib.rs` branch isolation tests.
+### [PIT-32] The assistant reports a failed or misdirected write as successful
+- Require [host receipts](../modules/assistant.md), batch sandbox edits through `upsert_what_if_nodes` and require `apply: true` on `keystave_invalidate`. Guards include `piHostTools.test.ts`, `agentWriteReceipts.test.tsx` and `ipc_contract_tests.rs`.
 
-### [PIT-33] The model answers a canned skill instead of what the user asked
-- **Cause**: Keyword shortcuts intercepted prompts even when a live LLM provider was configured.
-- **Rule**: Apply keyword shortcuts in `answerAgentQuestion` (`agentSkills.ts`) only when `hasLlmProvider()` is false ([assistant.md](../modules/assistant.md)).
-- **Guard**: `piHostTools.test.ts` `hasLlmProvider` check.
+### [PIT-33] A shortcut intercepts a model turn
+- Only use `answerAgentQuestion` keyword shortcuts when `hasLlmProvider()` is false. Guarded by `piHostTools.test.ts`.
 
 ### [PIT-39] A thinking model fails on the request after its first tool call
 - **Cause**: Providers like DeepSeek thinking mode reject tool-call history missing `reasoning_content`, and transient 5xx/429 errors aborted turns immediately.
@@ -354,3 +349,9 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-58] An old IPC write changes another vault
 - Check [the write origin](../standards/ipc-and-mcp-contracts.md#project-write-isolation) before dispatch, even for matching revisions. Guarded by `write_scope_tests.rs` and `ipc.test.tsx`.
+
+### [PIT-59] Losing a draft during navigation or release
+- [Flush before leaving](../modules/workbench-and-editor.md). Fence delayed replies and hold edits during moves and native release. Guarded by `documentSession.test.tsx` and `window_release.rs`.
+
+### [PIT-60] Reusing the wrong step or branch
+- Distinguish [branch generations and step ownership](../modules/timeline-and-what-if.md#4-what-if-dock--scenario-canvas-encoding). Guarded by `what_if_promotion.rs` and `ipc_contract_tests.rs`.

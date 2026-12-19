@@ -983,49 +983,6 @@ export function solveCanonicalSpatialLayoutCore(params: {
     });
   }
 
-  // Dense volumetric projects use a compact three-deck territory scaffold. The
-  // existing order remains the semantic cue, while shell/ring radius growth is
-  // prevented from shrinking the whole project to an unreadable overview.
-  if (mode === "3d" && isVolumetric3DLayoutAlgo(algo) && placedTerritories.length > 16) {
-    const total = placedTerritories.length;
-    const layerCount = Math.min(3, Math.max(1, Math.ceil(Math.cbrt(total))));
-    const cols = Math.max(2, Math.ceil(Math.sqrt(total / layerCount)));
-    const planeCapacity = cols * cols;
-    const colWidths = new Array<number>(cols).fill(0);
-    const rowHeights = new Array<number>(cols).fill(0);
-    for (let idx = 0; idx < total; idx++) {
-      const bnd = placedTerritories[idx]!.bounds;
-      const slot = idx % planeCapacity;
-      colWidths[slot % cols] = Math.max(colWidths[slot % cols]!, bnd.width);
-      rowHeights[Math.floor(slot / cols)] = Math.max(rowHeights[Math.floor(slot / cols)]!, bnd.height);
-    }
-    const colLeftX = new Array<number>(cols).fill(0);
-    const rowTopY = new Array<number>(cols).fill(0);
-    for (let col = 1; col < cols; col++) colLeftX[col] = colLeftX[col - 1]! + colWidths[col - 1]! + interGapX;
-    for (let row = 1; row < cols; row++) rowTopY[row] = rowTopY[row - 1]! + rowHeights[row - 1]! + interGapY;
-    const shears = [
-      { x: 0, y: 0 },
-      { x: Math.round(90 * spacing.xyScale3d), y: Math.round(75 * spacing.xyScale3d) },
-      { x: Math.round(180 * spacing.xyScale3d), y: Math.round(150 * spacing.xyScale3d) },
-    ];
-    for (let idx = 0; idx < total; idx++) {
-      const item = placedTerritories[idx]!;
-      const bnd = item.bounds;
-      const layer = Math.floor(idx / planeCapacity);
-      const slot = idx % planeCapacity;
-      const row = Math.floor(slot / cols);
-      const col = slot % cols;
-      const serpentineCol = row % 2 === 0 ? col : cols - 1 - col;
-      const serpentineRow = layer % 2 === 0 ? row : cols - 1 - row;
-      const shear = shears[layer % shears.length]!;
-      item.originX = Math.round(colLeftX[serpentineCol]! + shear.x + (colWidths[serpentineCol]! - bnd.width) * 0.5 - bnd.localMinX);
-      item.originY = Math.round(rowTopY[serpentineRow]! + shear.y + (rowHeights[serpentineRow]! - bnd.height) * 0.5 - bnd.localMinY);
-      item.originZ = item.vf.kind === "principle"
-        ? Math.round(280 * spacing.zScale3d)
-        : Math.round((layer - (layerCount - 1) * 0.5) * 260 * spacing.zScale3d);
-    }
-  }
-
   // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
   enforceTerritoryAABBNonOverlap(placedTerritories, interGapX, interGapY);
 

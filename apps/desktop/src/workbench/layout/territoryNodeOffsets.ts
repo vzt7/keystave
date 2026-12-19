@@ -979,12 +979,7 @@ export function computeTerritoryNodeOffsets(
     const galaxyStepCapXY = 36 * spacing.xyScale3d;
     const galaxyStepCapZ = 28 * spacing.zScale3d;
 
-    // The deterministic shells already provide the visual placement for dense
-    // territories. Pairwise Coulomb relaxation is reserved for small graphs,
-    // where it improves the constellation without turning a cold layout switch
-    // into an O(N²) stall or pulling nodes back into one opaque cluster.
-    const relaxationIterations = pts3d.length <= 320 ? 20 : 0;
-    for (let iter = 0; iter < relaxationIterations && pts3d.length > 2; iter++) {
+    for (let iter = 0; iter < 20 && pts3d.length > 2; iter++) {
       const fx = new Float64Array(pts3d.length);
       const fy = new Float64Array(pts3d.length);
       const fz = new Float64Array(pts3d.length);
@@ -1371,54 +1366,6 @@ export function computeTerritoryNodeOffsets(
 
   const isVolumetricAlgo = isVolumetric3DLayoutAlgo(algo);
 
-  // Dense volumetric graphs need a readable spatial scaffold before any
-  // aesthetic solver can add detail. Repack the large force/stratified/lattice
-  // results into three staggered decks. This keeps the selected layout's
-  // semantic ordering while preventing a spherical blob or a linear orbit from
-  // projecting into one opaque screen-space pile.
-  const denseVolumetricFallback = isVolumetricAlgo && placedCoords.length >= 256;
-  if (denseVolumetricFallback && algo !== "3d_chronos_helix") {
-    const total = placedCoords.length;
-    const layerCount = Math.min(3, Math.max(1, Math.ceil(Math.cbrt(total))));
-    const cols = Math.max(2, Math.ceil(Math.sqrt(total / layerCount)));
-    const planeCapacity = cols * cols;
-    const stepX = Math.round(270 * spacing.xyScale3d);
-    const stepY = Math.round(220 * spacing.xyScale3d);
-    const stepZ = Math.round(320 * spacing.zScale3d);
-    const shears = [
-      { x: 0, y: 0 },
-      { x: Math.round(90 * spacing.xyScale3d), y: Math.round(75 * spacing.xyScale3d) },
-      { x: Math.round(180 * spacing.xyScale3d), y: Math.round(150 * spacing.xyScale3d) },
-    ];
-    for (let idx = 0; idx < placedCoords.length; idx++) {
-      const layer = Math.floor(idx / planeCapacity);
-      const slot = idx % planeCapacity;
-      const row = Math.floor(slot / cols);
-      const col = slot % cols;
-      const serpentineCol = row % 2 === 0 ? col : cols - 1 - col;
-      const serpentineRow = layer % 2 === 0 ? row : cols - 1 - row;
-      const shear = shears[layer % shears.length]!;
-      const c = placedCoords[idx]!;
-      c.dx = Math.round(baseStartX + serpentineCol * stepX + shear.x);
-      c.dy = Math.round(baseStartY + serpentineRow * stepY + shear.y);
-      c.dz = Math.round((layer - (layerCount - 1) * 0.5) * stepZ);
-    }
-    if (algo === "3d_force_galaxy" && placedCoords.length > 1) {
-      const centerLayer = Math.floor((layerCount - 1) * 0.5);
-      const centerRow = Math.floor((cols - 1) * 0.5);
-      const centerCol = Math.floor((cols - 1) * 0.5);
-      const centerIdx = Math.min(
-        placedCoords.length - 1,
-        centerLayer * planeCapacity + centerRow * cols + centerCol,
-      );
-      const hub = placedCoords[0]!;
-      const center = placedCoords[centerIdx]!;
-      [hub.dx, center.dx] = [center.dx, hub.dx];
-      [hub.dy, center.dy] = [center.dy, hub.dy];
-      [hub.dz, center.dz] = [center.dz, hub.dz];
-    }
-  }
-
   // 4. Local Transpose & Slot-Swap Crossing/Occlusion Minimization Pass (for planar DAG columns, Time columns, Radial arcs, and Matrix rows)
   const allowLocalRefinement =
     !isVolumetricAlgo && shouldRefineIntraTerritoryLayout(placedCoords.length, intraEdges.length);
@@ -1505,27 +1452,21 @@ export function computeTerritoryNodeOffsets(
     }
   }
 
-  // The dense Chronos corridor is built from a staggered lattice with proven
-  // cell steps. Skip the generic sweep for that one case because a 3K-node
-  // territory would otherwise pay a needless cold-switch pass over every pair.
-  const generatedDenseVolumetricCorridor = denseVolumetricFallback;
-  if (!generatedDenseVolumetricCorridor) {
-    enforceMinNodeSeparation(
-      placedCoords,
-      minGapX,
-      minGapY,
-      baseStartX,
-      baseStartY,
-      isVolumetricAlgo
-        ? {
-            volumetric3d: true,
-            minGapZ: Math.round(104 * spacing.zScale3d),
-            minSightlineXY: Math.round(64 * spacing.xyScale3d),
-            minDist3d: Math.round(172 * spacing.xyScale3d),
-          }
-        : undefined,
-    );
-  }
+  enforceMinNodeSeparation(
+    placedCoords,
+    minGapX,
+    minGapY,
+    baseStartX,
+    baseStartY,
+    isVolumetricAlgo
+      ? {
+          volumetric3d: true,
+          minGapZ: Math.round(104 * spacing.zScale3d),
+          minSightlineXY: Math.round(64 * spacing.xyScale3d),
+          minDist3d: Math.round(172 * spacing.xyScale3d),
+        }
+      : undefined,
+  );
 
   for (const c of placedCoords) {
     result.set(c.key, { dx: c.dx, dy: c.dy, dz: c.dz });

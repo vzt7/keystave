@@ -289,33 +289,6 @@ export function drawSandboxNodes3D(
 
     ctx.restore();
   }
-  // Dense 3D rendering intentionally keeps the expensive sculpture/caption
-  // sample bounded. Preserve lightweight affine hit regions for omitted nodes
-  // so a canvas hover can promote that node into the next frame's interaction
-  // sample instead of forcing users to discover it through the sidebar first.
-  if (scene.primarySandboxEntries.length > captionModels.length) {
-    const renderedIds = new Set(captionModels.map(([, item]) => item.cleanId));
-    for (const [, item] of scene.primarySandboxEntries) {
-      if (renderedIds.has(item.cleanId) || !item.isSelectable || item.temporalPresence <= 0.45) {
-        continue;
-      }
-      nextHitBoxes.push({
-        node_id: item.cleanId,
-        branch_id: item.node.branch_id,
-        case_id: item.node.case_id,
-        line_number: item.node.line_number,
-        nodeWx: item.wx,
-        nodeWy: item.wy,
-        nodeWz: item.wz,
-        wx: item.topX - 14,
-        wy: item.topY - 14,
-        ww: 28,
-        wh: 28,
-        isActiveDoc: item.isActiveDoc,
-        isSelectable: item.isSelectable,
-      });
-    }
-  }
   flushGlCaptionBatch();
   wb.renderedNodeHitBoxes = nextHitBoxes;
   wb.renderedSourceChipHitBoxes = nextSourceChipHitBoxes;

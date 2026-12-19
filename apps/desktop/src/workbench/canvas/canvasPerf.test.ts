@@ -135,25 +135,8 @@ import {
 } from "./edgeSplines.ts";
 import { setHeadlessTestSnapshot } from "./headlessSnapshot.ts";
 import {
-  buildDenseEdgeRouteOrderIndices,
-  buildDenseNodeRenderOrderIndices,
-  DENSE_EDGE_ROUTE_BUDGET_2D,
-  DENSE_EDGE_ROUTE_BUDGET_3D,
-  DENSE_EDGE_GRAPH_THRESHOLD_2D,
-  DENSE_EDGE_GRAPH_THRESHOLD_3D,
-  DENSE_EDGE_BUNDLE_MEMBER_BUDGET_3D,
-  DENSE_EDGE_INTERACTION_BUDGET,
-  DENSE_NODE_RENDER_BUDGET_2D,
-  DENSE_NODE_RENDER_BUDGET_3D,
-  DENSE_NODE_GRAPH_THRESHOLD_2D,
-  DENSE_NODE_GRAPH_THRESHOLD_3D,
   resetLodAlphaState,
   resolve2DCardLodTier,
-  resolveDenseEdgeRouteStride2D,
-  resolveDenseEdgeBundleMemberStride3D,
-  resolveDenseEdgeRouteStride3D,
-  resolveDenseNodeRenderStride2D,
-  resolveDenseNodeRenderStride3D,
   resolve3DCaptionLodTier,
   resolveEdgeLodTier,
   resolveTerritoryCaptionLodTier,
@@ -371,8 +354,7 @@ describe("Dense intra-territory layout regression budget", () => {
     const nodesPerTerritory = nodeCount / territoryCount;
     const edgesPerTerritory = edgeCount / territoryCount;
     const candidateWork = nodesPerTerritory * nodesPerTerritory * edgesPerTerritory;
-    const geometryWork = nodesPerTerritory * edgesPerTerritory + edgesPerTerritory * edgesPerTerritory;
-    assert.ok(candidateWork * geometryWork > MAX_INTRA_REFINEMENT_WORK);
+    assert.ok(candidateWork > MAX_INTRA_REFINEMENT_WORK);
     assert.equal(
       shouldRefineIntraTerritoryLayout(nodesPerTerritory, edgesPerTerritory),
       false,
@@ -383,64 +365,30 @@ describe("Dense intra-territory layout regression budget", () => {
     // bounded and remains useful for crossing/occlusion cleanup.
     assert.equal(shouldRefineIntraTerritoryLayout(16, 32), true);
     assert.equal(shouldRefineIntraTerritoryLayout(2, 1), false);
-    assert.equal(resolveDenseEdgeRouteStride2D(24_000, 0.2), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_2D));
-    assert.equal(resolveDenseEdgeRouteStride2D(24_000, 0.92), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_2D));
-    assert.equal(resolveDenseEdgeRouteStride2D(DENSE_EDGE_GRAPH_THRESHOLD_2D - 1, 0.2), 1);
-    assert.equal(DENSE_EDGE_ROUTE_BUDGET_3D, DENSE_EDGE_ROUTE_BUDGET_2D);
-    assert.equal(DENSE_EDGE_GRAPH_THRESHOLD_3D, DENSE_EDGE_GRAPH_THRESHOLD_2D);
-    assert.equal(resolveDenseEdgeRouteStride3D(24_000, 0.2), Math.ceil(24_000 / DENSE_EDGE_ROUTE_BUDGET_3D));
-    assert.equal(resolveDenseEdgeRouteStride3D(DENSE_EDGE_GRAPH_THRESHOLD_3D - 1, 0.2), 1);
-    assert.equal(
-      resolveDenseEdgeBundleMemberStride3D(
-        24_000,
-        24_000,
-        0.92,
-      ),
-      Math.ceil(24_000 / DENSE_EDGE_BUNDLE_MEMBER_BUDGET_3D),
-    );
-    assert.equal(resolveDenseEdgeBundleMemberStride3D(64, 24_000, 0.92), 1);
-    const denseEdgeOrder = buildDenseEdgeRouteOrderIndices(
-      24_000,
-      resolveDenseEdgeRouteStride3D(24_000, 0.2),
-      (idx) => idx === 1 || idx === 23_999,
-    );
-    assert.ok(denseEdgeOrder);
-    assert.ok(denseEdgeOrder!.length <= DENSE_EDGE_INTERACTION_BUDGET);
-    assert.ok(denseEdgeOrder!.includes(1));
-    assert.ok(denseEdgeOrder!.includes(23_999));
-    const workerDenseEdgeOrder = buildDenseEdgeRouteOrderIndices(
-      24_000,
-      resolveDenseEdgeRouteStride3D(24_000, 0.2),
-    );
-    assert.equal(workerDenseEdgeOrder?.length, DENSE_EDGE_ROUTE_BUDGET_3D);
-    const cappedEdgeOrder = buildDenseEdgeRouteOrderIndices(
-      24_000,
-      resolveDenseEdgeRouteStride3D(24_000, 0.2),
-      () => true,
-    );
-    assert.equal(cappedEdgeOrder?.length, DENSE_EDGE_INTERACTION_BUDGET);
-    assert.equal(resolveDenseNodeRenderStride2D(3_000, 0.2), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_2D));
-    assert.equal(resolveDenseNodeRenderStride2D(3_000, 0.92), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_2D));
-    assert.equal(resolveDenseNodeRenderStride2D(DENSE_NODE_GRAPH_THRESHOLD_2D - 1, 0.2), 1);
-    assert.equal(DENSE_NODE_RENDER_BUDGET_3D, DENSE_NODE_RENDER_BUDGET_2D);
-    assert.equal(DENSE_NODE_GRAPH_THRESHOLD_3D, DENSE_NODE_GRAPH_THRESHOLD_2D);
-    assert.equal(resolveDenseNodeRenderStride3D(3_000, 0.2), Math.ceil(3_000 / DENSE_NODE_RENDER_BUDGET_3D));
-    assert.equal(resolveDenseNodeRenderStride3D(DENSE_NODE_GRAPH_THRESHOLD_3D - 1, 0.2), 1);
-    const denseNodeOrder = buildDenseNodeRenderOrderIndices(
-      3_000,
-      resolveDenseNodeRenderStride3D(3_000, 0.2),
-      (idx) => idx === 1 || idx === 2_999,
-    );
-    assert.ok(denseNodeOrder);
-    assert.ok(denseNodeOrder!.length <= DENSE_EDGE_INTERACTION_BUDGET);
-    assert.ok(denseNodeOrder!.includes(1));
-    assert.ok(denseNodeOrder!.includes(2_999));
-    const cappedNodeOrder = buildDenseNodeRenderOrderIndices(
-      3_000,
-      resolveDenseNodeRenderStride3D(3_000, 0.2),
-      () => true,
-    );
-    assert.equal(cappedNodeOrder?.length, DENSE_EDGE_INTERACTION_BUDGET);
+  });
+});
+
+describe("Dense graph completeness", () => {
+  it("keeps every renderable edge and node in 2D, 3D and worker paths", () => {
+    const sources = [
+      ["2D edge router", new URL("./workflow2d/edges2d.ts", import.meta.url)],
+      ["2D node renderer", new URL("./workflow2d/nodeCards2d.ts", import.meta.url)],
+      ["3D edge router", new URL("./sandbox3d/edges3d.ts", import.meta.url)],
+      ["3D node renderer", new URL("./sandbox3d/gpuScene3d.ts", import.meta.url)],
+      ["worker route preparation", new URL("./worker/canvasComputeCore.ts", import.meta.url)],
+    ] as const;
+    for (const [label, url] of sources) {
+      const source = readFileSync(url, "utf8");
+      assert.equal(source.includes("buildDenseEdgeRouteOrderIndices"), false, `${label} must not sample edges`);
+      assert.equal(source.includes("resolveDenseEdgeRouteStride"), false, `${label} must not stride edges`);
+      assert.equal(source.includes("buildDenseNodeRenderOrderIndices"), false, `${label} must not sample nodes`);
+      assert.equal(source.includes("resolveDenseNodeRenderStride"), false, `${label} must not stride nodes`);
+    }
+    const edge3d = readFileSync(new URL("./sandbox3d/edges3d.ts", import.meta.url), "utf8");
+    assert.match(edge3d, /for \(const orderIdx of edgeBundles\[bundleIdx\]!\.members\)/);
+    assert.match(edge3d, /for \(let orderIdx = 0; orderIdx < edgeCount; orderIdx\+\+\)/);
+    const worker = readFileSync(new URL("./worker/canvasComputeCore.ts", import.meta.url), "utf8");
+    assert.match(worker, /for \(let orderIdx = 0; orderIdx < renderableEdges\.length; orderIdx\+\+\)/);
   });
 });
 

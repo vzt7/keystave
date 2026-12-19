@@ -35,11 +35,6 @@ import {
   resolveElevatedArch3DMemoized,
   resolveObstacleAware2DSplineMemoized,
 } from "../edgeSplines.ts";
-import {
-  buildDenseEdgeRouteOrderIndices,
-  resolveDenseEdgeRouteStride2D,
-  resolveDenseEdgeRouteStride3D,
-} from "../lod.ts";
 import { computeEdgeWeightSalience, computeSceneNodeWeights } from "../edgeStyling.ts";
 import {
   cardObstacleBounds2D,
@@ -302,18 +297,6 @@ export function batchPreSolveEdgeRoutes(params: {
 
   const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
   const projectPrefix = `${projectId}::`;
-  // Keep worker pre-solving on the same bounded deterministic sample as the
-  // foreground 2D/3D passes. Unsampled edges are still routed lazily when a
-  // selection, hover, or spotlight asks for them on the main thread.
-  const denseEdgeStride =
-    mode === "3d"
-      ? resolveDenseEdgeRouteStride3D(renderableEdges.length, 1)
-      : resolveDenseEdgeRouteStride2D(renderableEdges.length, 1);
-  const denseRouteOrderIndices = buildDenseEdgeRouteOrderIndices(
-    renderableEdges.length,
-    denseEdgeStride,
-  );
-  const routeOrderCount = denseRouteOrderIndices?.length ?? renderableEdges.length;
 
   if (mode === "2d") {
     let geometryDigest2d = 0x811c9dc5;
@@ -347,8 +330,7 @@ export function batchPreSolveEdgeRoutes(params: {
     const outgoingByPort = new Map<string, Array<{ orderIdx: number; sortCoord: number }>>();
     const incomingByPort = new Map<string, Array<{ orderIdx: number; sortCoord: number }>>();
 
-    for (let routeOrderIdx = 0; routeOrderIdx < routeOrderCount; routeOrderIdx++) {
-      const orderIdx = denseRouteOrderIndices?.[routeOrderIdx] ?? routeOrderIdx;
+    for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
       const e = renderableEdges[orderIdx];
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");
@@ -395,8 +377,7 @@ export function batchPreSolveEdgeRoutes(params: {
     }
 
     const localObstacles: CardObstacleBox2D[] = [];
-    for (let routeOrderIdx = 0; routeOrderIdx < routeOrderCount; routeOrderIdx++) {
-      const orderIdx = denseRouteOrderIndices?.[routeOrderIdx] ?? routeOrderIdx;
+    for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
       const e = renderableEdges[orderIdx];
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");
@@ -495,8 +476,7 @@ export function batchPreSolveEdgeRoutes(params: {
     grid3d.rebuild(obstacles3d, sculptureObstacleBounds3D);
 
     const localObstacles3d: SculptureObstacle3D[] = [];
-    for (let routeOrderIdx = 0; routeOrderIdx < routeOrderCount; routeOrderIdx++) {
-      const orderIdx = denseRouteOrderIndices?.[routeOrderIdx] ?? routeOrderIdx;
+    for (let orderIdx = 0; orderIdx < renderableEdges.length; orderIdx++) {
       const e = renderableEdges[orderIdx];
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");

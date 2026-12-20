@@ -2005,8 +2005,16 @@
   .ks-plugin-dock-filter-group {
     position: relative;
     display: flex;
-    align-items: center;
-    gap: 5px;
+    align-items: stretch;
+    gap: 3px;
+    height: 52px;
+    min-height: 52px;
+    max-height: 52px;
+    box-sizing: border-box;
+    padding: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.048);
+    border-radius: 6px;
+    background: #0D0D12;
     flex-shrink: 0;
     overflow-x: auto;
     scrollbar-width: none;
@@ -2026,8 +2034,9 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 32px;
-    min-height: 32px;
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
     padding: 0 11px;
     font-size: var(--fs-2xs);
     border: 1px solid transparent;

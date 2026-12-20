@@ -379,3 +379,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Cause**: Fixed row caps in `dag_layered` and fixed territory columns made width grow faster than height as nodes and documents were added.
 - **Rule**: Choose DAG rows and project territory columns from the real bounds and a bounded target aspect. Keep causal columns ordered, preserve all node and edge endpoints, and keep AABBs separated. Never use non-uniform camera scaling to hide a layout aspect problem.
 - **Guard**: `layoutPerf.test.ts` checks 24, 48, 120 and 300 node shapes, territory bounds, node separation and edge endpoint coverage.
+
+### [PIT-66] Orbiting the canvas reveals a second backdrop direction
+- **Cause**: A reversed `smoothstep` and forced slope fabricated floor points for upward rays near the horizon.
+- **Rule**: Gate the floor by a downward ray, use ordered `smoothstep`, and blend via `u_volumetricMix` ([canvas-engine.md](../modules/canvas-engine.md)).
+- **Guard**: `canvasSemanticColors.test.ts` rejects reversed smoothstep and forced slope fallback.

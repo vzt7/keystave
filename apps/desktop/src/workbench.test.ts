@@ -13083,10 +13083,22 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
     /\.ks-risk-filter-btn\s*\{([^}]+)\}/,
     ".ks-risk-filter-btn",
   );
-  assert.match(riskFilterButton, /height:\s*32px;/);
-  assert.match(riskFilterButton, /min-height:\s*32px;/);
+  assert.match(riskFilterButton, /height:\s*44px;/);
+  assert.match(riskFilterButton, /min-height:\s*44px;/);
+  assert.match(riskFilterButton, /max-height:\s*44px;/);
   assert.match(riskFilterButton, /border:\s*1px solid transparent;/);
   assert.match(riskFilterButton, /background:\s*transparent;/);
+  const riskFilterGroup = ruleBody(
+    modalsCss,
+    /\.ks-plugin-dock-filter-group\s*\{([^}]+)\}/,
+    ".ks-plugin-dock-filter-group",
+  );
+  assert.match(riskFilterGroup, /height:\s*52px;/);
+  assert.match(riskFilterGroup, /min-height:\s*52px;/);
+  assert.match(riskFilterGroup, /max-height:\s*52px;/);
+  assert.match(riskFilterGroup, /padding:\s*4px;/);
+  assert.match(riskFilterGroup, /align-items:\s*stretch;/);
+  assert.match(riskFilterGroup, /gap:\s*3px;/);
   const riskFilterIcon = ruleBody(
     modalsCss,
     /\.ks-risk-filter-btn \.ks-icon\s*\{([^}]+)\}/,

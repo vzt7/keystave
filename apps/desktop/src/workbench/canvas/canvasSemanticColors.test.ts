@@ -204,6 +204,13 @@ describe("calm canvas background", () => {
     assert.match(shaders.backdrop, /uniform vec3 u_volAccent;/);
     assert.match(shaders.territoryField, /uniform float u_fieldZ;/);
     assert.match(shaders.territoryField, /uniform float u_volumetricMix;/);
+    // Horizon regression: only downward-facing rays may sample the 2.5D floor. An upward ray must
+    // stay on the volumetric path instead of receiving a fabricated floor intersection.
+    assert.match(shaders.backdrop, /float rayPointsToFloor = step\(0\.0001, -raySlope\.z\);/);
+    assert.match(shaders.backdrop, /float floorHorizonMask = 1\.0 - smoothstep\(-0\.24, -0\.04, rd\.z\);/);
+    assert.match(shaders.backdrop, /float floorValid = floorHorizonMask \* rayPointsToFloor \* \(1\.0 - volMix\);/);
+    assert.doesNotMatch(shaders.backdrop, /smoothstep\(-0\.04, -0\.24, rd\.z\)/);
+    assert.doesNotMatch(shaders.backdrop, /safeSlopeZ\s*=\s*min\(raySlope\.z/);
     // Regression guards: never re-introduce equator line, 15-deg spherical wireframe, circular floor rings, or atan(y, x) seam
     assert.doesNotMatch(shaders.backdrop, /\beqLine\b/);
     assert.doesNotMatch(shaders.backdrop, /\blonLine\b|\blatLine\b/);

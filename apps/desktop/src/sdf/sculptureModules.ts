@@ -1,32 +1,32 @@
-// Built-in `sculpture3d` modules (`sdfStudioRenderer.ts` pass 2). Every module draws the same 8
-// silhouette-first semantic forms (`NODE_LAYER_FORM_GLSL`, `docs/standards/frontend-and-canvas.md` §3.2)
-// on its own slimmed coaster pedestal, differing only in pedestal silhouette and PBR material.
+// Built-in `sculpture3d` modules (`sdfStudioRenderer.ts` pass 2). Every module draws the same 8 iconic
+// everyday-object figurines (`NODE_LAYER_FORM_GLSL`, `docs/standards/frontend-and-canvas.md` §3.2) on
+// its own slimmed coaster pedestal, differing only in pedestal silhouette and PBR material.
 // Material zones: `1.0` warm body, `2.0` luminous accent/glass, `3.0` pedestal fittings,
 // `4.0` dark architectural frame/metal, `5.0` matte secondary cowl, `6.0` bright machined trim.
 import { NODE_FORM_ARCHETYPES, NODE_FORM_TOP_Z } from "./nodeForms.ts";
 import type { SdfSculptureModule } from "./styleTypes.ts";
 
 /**
- * The shared semantic forms, inlined once into the node pass before the module chunks. `z = 0` is
- * the node's base; a module's slim pedestal stays below `z = 1.6`, where every form begins.
+ * The shared semantic figurines, inlined once into the node pass before the module chunks. `z = 0` is
+ * the node's base; a module's slim pedestal stays below `z = 1.6`, where every figurine begins.
  * `arch` indexes `NODE_FORM_ARCHETYPES` (`0 fact_ashlar` .. `7 goal_beacon`):
- *   0 evidence  -> low, wide stacked slabs
- *   1 claim     -> round assertion orb
- *   2 question  -> open question-mark hook and detached dot
- *   3 option    -> Y-shaped fork
- *   4 decision  -> bold checkmark
- *   5 outcome   -> target disk with concentric rings
- *   6 principle -> broad capped pillar
- *   7 goal      -> vertical beacon with an up-arrow crown
+ *   0 evidence  -> Stacked archive books / dossier with glowing bookmark
+ *   1 claim     -> Studio lightbulb with threaded metal socket and warm glowing globe
+ *   2 question  -> Sculpted 3D question mark (`?`) with hovering jewel dot
+ *   3 option    -> Forked wayfinding signpost with two staggered angled arrow blades
+ *   4 decision  -> Tilted judge's gavel poised over a circular sound block
+ *   5 outcome   -> Three-pillar hourglass with glowing settled sand cone
+ *   6 principle -> Classical fluted Doric pillar with stepped base and crowned capital
+ *   7 goal      -> Maritime lighthouse with observation gallery, glowing lantern room, and dome
  */
-export const NODE_LAYER_FORM_GLSL = `// Shared silhouette-first semantic forms (frontend-and-canvas.md 3.2)
+export const NODE_LAYER_FORM_GLSL = `// Shared everyday-object figurines (frontend-and-canvas.md 3.2): unmistakable silhouettes in every theme
 const int KS_ARCH_COUNT = ${NODE_FORM_ARCHETYPES.length};
 const float KS_FORM_TOP[${NODE_FORM_ARCHETYPES.length}] = float[${NODE_FORM_ARCHETYPES.length}](${NODE_FORM_ARCHETYPES.map(
   (archetype) => NODE_FORM_TOP_Z[archetype].toFixed(1),
 ).join(", ")});
 
 float sdArrowBlade(vec3 q) {
-  // Kept as a reusable low-detail arrow primitive for custom modules and shader compatibility.
+  // Sleek wayfinding signboard overhanging the post and tapering to a sharp arrow point along +X
   float body = sdRoundBox(q - vec3(4.5, 0.0, 0.0), vec3(6.3, 0.72, 1.45), 0.24);
   float tipPlane = (abs(q.z) + 0.625 * (q.x - 10.8)) * 0.848;
   return max(body, tipPlane);
@@ -45,60 +45,59 @@ float sdTorusArcXZ(vec3 q, float R, float rTube, float aMin, float aMax) {
   return length(vec2(d2, q.y)) - rTube;
 }
 
-// A target is easier to recognize when its disk and rings face the common orbit plane.
-// sdTorus and sdCappedCylinder are Z-axis primitives, so swap Y/Z for a vertical target plane.
-float sdVerticalTorus(vec3 q, vec2 t) {
-  return sdTorus(vec3(q.x, q.z, q.y), t);
-}
-
-float sdVerticalCylinder(vec3 q, float r, float h) {
-  return sdCappedCylinder(vec3(q.x, q.z, q.y), r, h);
-}
-
 vec2 ksLayerForm(vec3 p, int arch, float bob) {
   if (arch == 0) {
-    // 0 · evidence (fact_ashlar, top 9.5): low, wide stacked archive slabs
-    vec3 lowerQ = p - vec3(-0.45, 0.05, 3.05);
-    lowerQ.xy = rot2D(0.10) * lowerQ.xy;
-    float lower = sdRoundBox(lowerQ, vec3(8.8, 5.7, 1.35), 0.28);
-    vec3 upperQ = p - vec3(0.55, -0.10, 6.15);
-    upperQ.xy = rot2D(-0.16) * upperQ.xy;
-    float upper = sdRoundBox(upperQ, vec3(7.65, 5.15, 1.28), 0.26);
-    float spine = sdRoundBox(upperQ - vec3(-6.95, 0.0, 0.0), vec3(0.52, 5.25, 1.38), 0.18);
-    float bookmark = sdRoundBox(upperQ - vec3(5.25, -1.55, 1.48), vec3(0.86, 1.05, 0.22), 0.10);
-    float label = sdRoundBox(upperQ - vec3(-0.8, 0.0, 1.48), vec3(2.6, 1.55, 0.20), 0.10);
+    // 0 · evidence (fact_ashlar, top 9.5): grounded low-profile archive book stack + restrained bookmark
+    vec3 b1p = p - vec3(-0.25, 0.08, 3.25);
+    float book1Cover = sdRoundBox(b1p, vec3(7.9, 5.7, 1.5), 0.38);
+    float book1Pages = sdRoundBox(b1p - vec3(0.4, 0.0, 0.0), vec3(7.75, 5.25, 1.05), 0.22);
+    float book1Spine = sdRoundBox(b1p - vec3(-7.6, 0.0, 0.0), vec3(0.58, 5.75, 1.55), 0.24);
 
-    vec2 res = opMatMin(vec2(lower, 1.0), vec2(upper, 1.0));
-    res = opMatMin(res, vec2(spine, 4.0));
-    res = opMatMin(res, vec2(min(bookmark, label), 2.0));
+    vec3 b2p = p - vec3(0.25, -0.12, 6.75);
+    b2p.xy = rot2D(0.22) * b2p.xy;
+    float book2Cover = sdRoundBox(b2p, vec3(7.1, 5.15, 1.42), 0.38);
+    float book2Pages = sdRoundBox(b2p - vec3(0.38, 0.0, 0.0), vec3(6.95, 4.72, 0.98), 0.2);
+    float book2Spine = sdRoundBox(b2p - vec3(-6.85, 0.0, 0.0), vec3(0.54, 5.2, 1.48), 0.22);
+    float bookmark = sdRoundBox(b2p - vec3(7.1, -1.15, 0.08), vec3(1.4, 1.05, 0.34), 0.18);
+    float topLabel = sdRoundBox(b2p - vec3(-0.65, 0.0, 1.52), vec3(3.2, 1.75, 0.24), 0.12);
+
+    vec2 res = opMatMin(vec2(book1Cover, 1.0), vec2(book2Cover, 1.0));
+    res = opMatMin(res, vec2(min(book1Pages, book2Pages), 5.0));
+    res = opMatMin(res, vec2(min(book1Spine, book2Spine), 4.0));
+    res = opMatMin(res, vec2(min(bookmark, topLabel), 2.0));
     return res;
   }
   if (arch == 1) {
-    // 1 · claim (note_prism, top 12.5): one round assertion orb on a short collar
-    float base = sdCappedCylinder(p - vec3(0.0, 0.0, 2.25), 3.0, 1.05);
-    float collar = sdTorus(p - vec3(0.0, 0.0, 3.65), vec2(2.92, 0.38));
-    float neck = sdCappedCone(p - vec3(0.0, 0.0, 5.65), 2.05, 1.25, 2.25);
-    float orb = sdSphere(p - vec3(0.0, 0.0, 9.08 + bob * 0.10), 3.42);
+    // 1 · claim (note_prism, top 12.5): compact grounded studio lightbulb (threaded socket + warm bulb)
+    float tip = sdCappedCone(p - vec3(0.0, 0.0, 1.85), 0.45, 1.5, 2.35);
+    float screwCore = sdCappedCylinder(p - vec3(0.0, 0.0, 3.25), 2.45, 1.25);
+    float threadA = sdTorus(p - vec3(0.0, 0.0, 2.7), vec2(2.48, 0.34));
+    float threadB = sdTorus(p - vec3(0.0, 0.0, 3.75), vec2(2.55, 0.34));
+    float collar = sdCappedCylinder(p - vec3(0.0, 0.0, 4.85), 2.95, 0.58);
+    float neckCone = sdCappedCone(p - vec3(0.0, 0.0, 6.8), 1.65, 2.55, 3.9);
+    float globe = length(p - vec3(0.0, 0.0, 8.95 + bob * 0.08)) - 3.55;
+    float bulbGlass = opSmoothUnion(neckCone, globe, 1.15);
+    float retentionRing = sdTorus(p - vec3(0.0, 0.0, 5.45), vec2(2.98, 0.32));
 
-    vec2 res = opMatMin(vec2(base, 4.0), vec2(collar, 6.0));
-    res = opMatMin(res, vec2(neck, 1.0));
-    res = opMatMin(res, vec2(orb, 2.0));
+    vec2 res = opMatMin(vec2(min(screwCore, min(threadA, threadB)), 4.0), vec2(min(tip, retentionRing), 6.0));
+    res = opMatMin(res, vec2(collar, 1.0));
+    res = opMatMin(res, vec2(bulbGlass, 2.0));
     return res;
   }
   if (arch == 2) {
-    // 2 · question (idea_capsule, top 14.5): open question-mark hook + detached dot
-    float cradle = sdTorus(p - vec3(0.0, 0.0, 1.75), vec2(2.65, 0.34));
-    float dotOrb = sdSphere(p - vec3(0.0, 0.0, 3.45 + bob * 0.16), 1.42);
-    float rTube = 1.32;
-    vec3 arcP = p - vec3(0.0, 0.0, 10.78);
-    float topArc = sdTorusArcXZ(arcP, 3.15, rTube, -0.35, 2.94);
-    float elbow = sdCapsuleSeg(p, vec3(3.0, 0.0, 9.82), vec3(0.0, 0.0, 8.12), rTube);
-    float stem = sdCapsuleSeg(p, vec3(0.0, 0.0, 8.12), vec3(0.0, 0.0, 6.15), rTube);
+    // 2 · question (idea_capsule, top 14.5): compact branch-cut-free sculpted 3D '?' + jewel dot
+    float cradle = sdTorus(p - vec3(0.0, 0.0, 1.8), vec2(2.65, 0.36));
+    float dotOrb = length(p - vec3(0.0, 0.0, 3.65 + bob * 0.16)) - 1.55;
+    float rTube = 1.14;
+    vec3 arcP = p - vec3(0.0, 0.0, 10.75);
+    float topArc = sdTorusArcXZ(arcP, 2.55, rTube, -0.35, 3.0);
+    float elbow = sdCapsuleSeg(p, vec3(2.4, 0.0, 9.88), vec3(0.0, 0.0, 8.2), rTube);
+    float stem = sdCapsuleSeg(p, vec3(0.0, 0.0, 8.2), vec3(0.0, 0.0, 6.35), rTube);
     float hook = opSmoothUnion(topArc, elbow, 0.48);
     hook = opSmoothUnion(hook, stem, 0.55);
-    vec3 glowArcP = vec3(arcP.x, abs(arcP.y) - 1.05, arcP.z);
-    float faceGlow = sdTorusArcXZ(glowArcP, 3.15, 0.34, 0.15, 2.70);
-    float stemCap = sdCappedCylinder(p - vec3(0.0, 0.0, 6.00), 1.34, 0.3);
+    vec3 glowArcP = vec3(arcP.x, abs(arcP.y) - 0.92, arcP.z);
+    float faceGlow = sdTorusArcXZ(glowArcP, 2.55, 0.34, 0.15, 2.75);
+    float stemCap = sdCappedCylinder(p - vec3(0.0, 0.0, 6.18), 1.28, 0.3);
 
     vec2 res = opMatMin(vec2(cradle, 4.0), vec2(stemCap, 6.0));
     res = opMatMin(res, vec2(hook, 1.0));
@@ -106,77 +105,120 @@ vec2 ksLayerForm(vec3 p, int arch, float bob) {
     return res;
   }
   if (arch == 3) {
-    // 3 · option (option_frame, top 18.5): unmistakable Y-shaped fork
-    float base = sdCappedCylinder(p - vec3(0.0, 0.0, 2.15), 2.2, 0.76);
-    float stem = sdCapsuleSeg(p, vec3(0.0, 0.0, 2.55), vec3(0.0, 0.0, 9.35), 1.08);
-    float forkL = sdCapsuleSeg(p, vec3(0.0, 0.0, 9.35), vec3(-8.3, 0.0, 16.25), 1.18);
-    float forkR = sdCapsuleSeg(p, vec3(0.0, 0.0, 9.35), vec3(8.3, 0.0, 16.25), 1.18);
-    float hub = sdSphere(p - vec3(0.0, 0.0, 9.35), 1.42);
-    float tipL = sdSphere(p - vec3(-8.3, 0.0, 16.25), 1.28);
-    float tipR = sdSphere(p - vec3(8.3, 0.0, 16.25), 1.28);
+    // 3 · option (option_frame, top 18.5): midground forked wayfinding signpost with wide opposing arrows
+    float post = sdCappedCylinder(p - vec3(0.0, 0.0, 9.4), 0.96, 7.9);
+    float finial = length(p - vec3(0.0, 0.0, 17.4)) - 1.1;
+    float baseCollar = sdCappedCylinder(p - vec3(0.0, 0.0, 2.25), 1.95, 0.72);
 
-    vec2 res = opMatMin(vec2(base, 4.0), vec2(min(stem, min(forkL, forkR)), 1.0));
-    res = opMatMin(res, vec2(hub, 6.0));
-    res = opMatMin(res, vec2(min(tipL, tipR), 2.0));
+    vec3 qUp = p - vec3(0.0, 0.0, 13.6);
+    qUp.xy = rot2D(-0.16) * qUp.xy;
+    float bladeUp = sdArrowBlade(qUp);
+    float clampUp = sdCappedCylinder(qUp, 1.38, 1.62);
+    float tipPlaneUp = (abs(qUp.z) + 0.625 * (qUp.x - 10.8)) * 0.848;
+    float tipGlowUp = max(sdRoundBox(qUp - vec3(8.65, 0.0, 0.0), vec3(2.25, 0.82, 1.18), 0.18), tipPlaneUp);
+
+    vec3 qLo = p - vec3(0.0, 0.0, 8.35);
+    qLo.xy = rot2D(0.28) * qLo.xy;
+    qLo.x = -qLo.x;
+    float bladeLo = sdArrowBlade(qLo);
+    float clampLo = sdCappedCylinder(qLo, 1.38, 1.62);
+    float tipPlaneLo = (abs(qLo.z) + 0.625 * (qLo.x - 10.8)) * 0.848;
+    float tipGlowLo = max(sdRoundBox(qLo - vec3(8.65, 0.0, 0.0), vec3(2.25, 0.82, 1.18), 0.18), tipPlaneLo);
+
+    vec2 res = opMatMin(vec2(min(post, baseCollar), 4.0), vec2(min(finial, min(clampUp, clampLo)), 6.0));
+    res = opMatMin(res, vec2(min(bladeUp, bladeLo), 1.0));
+    res = opMatMin(res, vec2(min(tipGlowUp, tipGlowLo), 2.0));
     return res;
   }
   if (arch == 4) {
-    // 4 · decision (decision_stave, top 21.0): bold checkmark over a small base
-    float base = sdCappedCylinder(p - vec3(-1.5, 0.0, 2.85), 5.0, 1.35);
-    float baseRing = sdTorus(p - vec3(-1.5, 0.0, 4.25), vec2(4.45, 0.38));
-    float checkDown = sdCapsuleSeg(p, vec3(-7.2, 0.0, 13.0), vec3(-1.0, 0.0, 6.2), 1.42);
-    float checkUp = sdCapsuleSeg(p, vec3(-1.0, 0.0, 6.2), vec3(9.0, 0.0, 18.2), 1.42);
-    float check = min(checkDown, checkUp);
+    // 4 · decision (decision_stave, top 21.0): midground tilted judge's gavel over a circular sound block
+    float block = sdCappedCylinder(p - vec3(-1.2, 0.0, 2.95), 5.8, 1.4);
+    float impactRing = sdTorus(p - vec3(-1.2, 0.0, 4.4), vec2(4.55, 0.36));
 
-    vec2 res = opMatMin(vec2(base, 5.0), vec2(baseRing, 6.0));
-    res = opMatMin(res, vec2(check, 2.0));
+    vec3 g = p - vec3(-0.15, 0.0, 10.8);
+    g.xy = rot2D(0.24) * g.xy;
+    g.xz = rot2D(-0.62) * g.xz;
+
+    float headCore = sdCappedCylinder(g, 3.25, 4.6);
+    float headBevelA = sdCappedCone(g - vec3(0.0, 0.0, 5.0), 0.62, 3.25, 2.7);
+    float headBevelB = sdCappedCone(g - vec3(0.0, 0.0, -5.0), 0.62, 2.7, 3.25);
+    float headBody = min(headCore, min(headBevelA, headBevelB));
+    float bandA = sdTorus(g - vec3(0.0, 0.0, 3.25), vec2(3.28, 0.38));
+    float bandB = sdTorus(g - vec3(0.0, 0.0, -3.25), vec2(3.28, 0.38));
+    float centerGlow = sdTorus(g, vec2(3.32, 0.48));
+
+    float handleShaft = sdCapsuleSeg(g, vec3(2.4, 0.0, 0.0), vec3(11.9, 0.0, 0.0), 1.12);
+    float pommel = length(g - vec3(12.35, 0.0, 0.0)) - 1.68;
+    float gripCollar = sdCapsuleSeg(g, vec3(3.7, 0.0, 0.0), vec3(4.3, 0.0, 0.0), 1.48);
+
+    vec2 res = opMatMin(vec2(block, 5.0), vec2(headBody, 1.0));
+    res = opMatMin(res, vec2(min(handleShaft, pommel), 4.0));
+    res = opMatMin(res, vec2(min(gripCollar, min(bandA, bandB)), 6.0));
+    res = opMatMin(res, vec2(min(impactRing, centerGlow), 2.0));
     return res;
   }
   if (arch == 5) {
-    // 5 · outcome (outcome_plinth, top 23.5): large target disk with concentric rings
-    float stand = sdCappedCylinder(p - vec3(0.0, 0.0, 4.1), 1.55, 2.6);
-    vec3 targetQ = p - vec3(0.0, 0.0, 18.0);
-    float targetDisk = sdVerticalCylinder(targetQ, 5.15, 0.92);
-    float outerRing = sdVerticalTorus(targetQ, vec2(4.55, 0.54));
-    float innerRing = sdVerticalTorus(targetQ, vec2(2.25, 0.42));
-    float bullseye = sdSphere(targetQ, 1.18);
+    // 5 · outcome (outcome_plinth, top 23.5): midground 3-pillar architectural hourglass with settled sand
+    float botCap = sdCappedCylinder(p - vec3(0.0, 0.0, 2.7), 6.4, 1.05);
+    float topCap = sdCappedCylinder(p - vec3(0.0, 0.0, 22.45), 6.4, 1.05);
+    float botRim = sdTorus(p - vec3(0.0, 0.0, 3.8), vec2(6.05, 0.38));
+    float topRim = sdTorus(p - vec3(0.0, 0.0, 21.35), vec2(6.05, 0.38));
 
-    vec2 res = opMatMin(vec2(stand, 4.0), vec2(targetDisk, 5.0));
-    res = opMatMin(res, vec2(outerRing, 6.0));
-    res = opMatMin(res, vec2(min(innerRing, bullseye), 2.0));
+    float rRod = 5.5;
+    float rod0 = sdCappedCylinder(p - vec3(rRod, 0.0, 12.6), 0.52, 9.05);
+    float rod1 = sdCappedCylinder(p - vec3(-0.5 * rRod, 0.866 * rRod, 12.6), 0.52, 9.05);
+    float rod2 = sdCappedCylinder(p - vec3(-0.5 * rRod, -0.866 * rRod, 12.6), 0.52, 9.05);
+    float rods = min(rod0, min(rod1, rod2));
+
+    float upperGlass = sdCappedCone(p - vec3(0.0, 0.0, 18.8), 2.55, 3.6, 4.55);
+    float upperSand = sdCappedCone(p - vec3(0.0, 0.0, 14.55), 1.85, 0.82, 3.72);
+    float waistRing = sdTorus(p - vec3(0.0, 0.0, 12.6), vec2(1.42, 0.38));
+    float sandStream = sdCappedCylinder(p - vec3(0.0, 0.0, 11.2), 0.62, 1.75);
+    float sandMound = sdCappedCone(p - vec3(0.0, 0.0, 6.9), 3.05, 4.75, 1.08);
+    float sand = opSmoothUnion(min(upperSand, sandStream), sandMound, 0.42);
+
+    vec2 res = opMatMin(vec2(min(botCap, topCap), 1.0), vec2(rods, 4.0));
+    res = opMatMin(res, vec2(min(waistRing, min(botRim, topRim)), 6.0));
+    res = opMatMin(res, vec2(upperGlass, 5.0));
+    res = opMatMin(res, vec2(sand, 2.0));
     return res;
   }
   if (arch == 6) {
-    // 6 · principle (principle_keystone, top 28.0): broad capped pillar
+    // 6 · principle (principle_keystone, top 28.0): towering fluted Doric landmark pillar
     float baseLow = sdRoundBox(p - vec3(0.0, 0.0, 2.7), vec3(6.8, 6.8, 1.1), 0.3);
-    float baseHi = sdRoundBox(p - vec3(0.0, 0.0, 4.45), vec3(5.5, 5.5, 0.8), 0.26);
-    float baseRing = sdTorus(p - vec3(0.0, 0.0, 5.55), vec2(4.35, 0.50));
-    float shaft = sdHexPrism(p - vec3(0.0, 0.0, 14.2), vec2(4.1, 8.55));
-    float neckRing = sdTorus(p - vec3(0.0, 0.0, 22.7), vec2(4.0, 0.44));
-    float cap = sdRoundBox(p - vec3(0.0, 0.0, 26.7), vec3(6.85, 6.85, 1.3), 0.30);
-    float capBand = sdRoundBox(p - vec3(0.0, 0.0, 26.7), vec3(7.05, 7.05, 0.34), 0.18);
+    float baseHi = sdRoundBox(p - vec3(0.0, 0.0, 4.45), vec3(5.6, 5.6, 0.8), 0.26);
+    float torusBase = sdTorus(p - vec3(0.0, 0.0, 5.55), vec2(4.4, 0.52));
 
-    vec2 res = opMatMin(vec2(min(min(baseLow, baseHi), shaft), 1.0), vec2(min(baseRing, neckRing), 6.0));
-    res = opMatMin(res, vec2(cap, 1.0));
-    res = opMatMin(res, vec2(capBand, 2.0));
+    float shaftRaw = sdCappedCone(p - vec3(0.0, 0.0, 13.5), 7.8, 4.35, 3.65);
+    float fluteAng = atan(p.y, p.x);
+    float fluteMask = smoothstep(5.8, 7.2, p.z) * smoothstep(21.4, 19.8, p.z);
+    float shaft = (shaftRaw + 0.24 * cos(fluteAng * 8.0) * fluteMask) * 0.84;
+
+    float neckRing = sdTorus(p - vec3(0.0, 0.0, 21.55), vec2(3.9, 0.42));
+    float echinus = sdCappedCone(p - vec3(0.0, 0.0, 23.4), 1.65, 3.75, 6.2);
+    float abacus = sdRoundBox(p - vec3(0.0, 0.0, 26.45), vec3(7.2, 7.2, 1.48), 0.34);
+    float crownBand = sdRoundBox(p - vec3(0.0, 0.0, 26.45), vec3(7.45, 7.45, 0.4), 0.18);
+
+    vec2 res = opMatMin(vec2(min(min(baseLow, baseHi), min(shaft, min(echinus, abacus))), 1.0), vec2(min(torusBase, neckRing), 6.0));
+    res = opMatMin(res, vec2(crownBand, 2.0));
     return res;
   }
-  // 7 · goal (goal_beacon, top 31.0): vertical beacon ending in an up-arrow crown
-  float foundation = sdOctPrism(p - vec3(0.0, 0.0, 2.85), 6.0, 1.45);
-  float tower = sdCappedCone(p - vec3(0.0, 0.0, 13.15), 9.6, 5.0, 2.9);
-  float gallery = sdCappedCylinder(p - vec3(0.0, 0.0, 22.25), 4.55, 0.62);
-  float galleryRing = sdTorus(p - vec3(0.0, 0.0, 23.0), vec2(4.45, 0.42));
-  float arrowStem = sdCappedCylinder(p - vec3(0.0, 0.0, 26.0), 1.35, 3.1);
-  float arrowL = sdCapsuleSeg(p, vec3(0.0, 0.0, 27.0), vec3(-5.35, 0.0, 30.0), 1.20);
-  float arrowR = sdCapsuleSeg(p, vec3(0.0, 0.0, 27.0), vec3(5.35, 0.0, 30.0), 1.20);
-  float beacon = sdSphere(p - vec3(0.0, 0.0, 30.45 + bob * 0.06), 0.62);
+  // 7 · goal (goal_beacon, top 31.0): commanding skyline maritime lighthouse with gallery, lantern & dome
+  float foundation = sdOctPrism(p - vec3(0.0, 0.0, 3.05), 6.1, 1.5);
+  float tower = sdCappedCone(p - vec3(0.0, 0.0, 12.7), 8.4, 5.2, 3.4);
+  float midBand = sdCappedCone(p - vec3(0.0, 0.0, 12.7), 1.45, 4.6, 4.3);
+  float galleryDeck = sdCappedCylinder(p - vec3(0.0, 0.0, 21.4), 5.35, 0.72);
+  float galleryRail = sdTorus(p - vec3(0.0, 0.0, 22.75), vec2(5.05, 0.38));
+  float lanternCore = sdCappedCylinder(p - vec3(0.0, 0.0, 24.85 + bob * 0.06), 3.1, 2.45);
+  vec2 mp = abs(p.xy);
+  float mullion = sdCappedCylinder(vec3(mp.x - 2.35, mp.y - 2.35, p.z - 24.85), 0.34, 2.55);
+  float cupola = sdCappedCone(p - vec3(0.0, 0.0, 28.45), 1.45, 3.65, 0.9);
+  float finialBall = length(p - vec3(0.0, 0.0, 30.3)) - 0.7;
 
-  vec2 res = opMatMin(vec2(tower, 1.0), vec2(foundation, 4.0));
-  res = opMatMin(res, vec2(gallery, 5.0));
-  res = opMatMin(res, vec2(galleryRing, 6.0));
-  res = opMatMin(res, vec2(arrowStem, 1.0));
-  res = opMatMin(res, vec2(min(arrowL, arrowR), 2.0));
-  res = opMatMin(res, vec2(beacon, 2.0));
+  vec2 res = opMatMin(vec2(tower, 1.0), vec2(min(foundation, min(galleryDeck, mullion)), 4.0));
+  res = opMatMin(res, vec2(min(midBand, cupola), 5.0));
+  res = opMatMin(res, vec2(min(galleryRail, finialBall), 6.0));
+  res = opMatMin(res, vec2(lanternCore, 2.0));
   return res;
 }
 `;

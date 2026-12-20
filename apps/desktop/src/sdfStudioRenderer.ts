@@ -558,23 +558,23 @@ vec3 evalVolumetricStudioSpace(
     if (datumVis > 0.002) {
       datumOccMask = datumVis;
       // Soft architectural stage lighting pool directly under the floating causal constellation
-      float poolGlow = exp(-rNorm * rNorm * 1.50);
-      vec3 stageSurface = mix(floorCol * 1.32, accentCol * 0.25, 0.13);
-      col = mix(col, stageSurface, datumVis * poolGlow * 0.50);
+      float poolGlow = exp(-rNorm * rNorm * 1.55);
+      vec3 stageSurface = mix(floorCol * 1.24, accentCol * 0.22, 0.11);
+      col = mix(col, stageSurface, datumVis * poolGlow * 0.44);
 
-      // Balanced territory ground-projection pads (translucent dark-glass footprints on the datum floor)
+      // Whisper-subtle territory ground-projection pads (recessed dark-glass footprints on the datum floor)
       float insidePadMask = 0.0;
       if (u_slabCount > 0 && dDatumField < 640.0) {
         insidePadMask = smoothstep(10.0, -18.0, dDatumField);
-        vec3 padFill = mix(floorCol * 1.50, accentCol * 0.29, 0.19);
-        col = mix(col, padFill, insidePadMask * datumVis * 0.37);
-        // Grounding shadow halo outside each projected footprint
+        vec3 padFill = mix(floorCol * 1.32, accentCol * 0.20, 0.14);
+        col = mix(col, padFill, insidePadMask * datumVis * 0.25);
+        // Subtle recessed shadow halo outside each projected footprint
         float dOut = max(0.0, dDatumField);
-        float padAO = exp(-dOut / 26.0) * 0.16;
+        float padAO = exp(-dOut / 24.0) * 0.11;
         col *= (1.0 - padAO * datumVis);
-        // Smooth world-unit perimeter hairline (legible without competing with foreground graph)
-        float padRim = exp(-abs(dDatumField) / 3.1) * smoothstep(24.0, 4.0, max(fwidth(fp.x), fwidth(fp.y)));
-        col += mix(accentCol, vec3(0.92, 0.95, 0.99), 0.10) * padRim * 0.115 * datumVis;
+        // Ultra-quiet world-unit perimeter hairline (zero quarter-res stairstepping, never competes with graph)
+        float padRim = exp(-abs(dDatumField) / 2.6) * smoothstep(24.0, 4.0, max(fwidth(fp.x), fwidth(fp.y)));
+        col += accentCol * padRim * 0.062 * datumVis;
       }
 
       // Precision 320u structural bay grid + crisp 1px '+' fiducial ticks (anti-moire faded, no circular rings)
@@ -586,9 +586,9 @@ vec3 evalVolumetricStudioSpace(
         aaLine(bayCell.x, 0.0) * (1.0 - smoothstep(7.5, 10.5, bayCell.y)),
         aaLine(bayCell.y, 0.0) * (1.0 - smoothstep(7.5, 10.5, bayCell.x))
       );
-      float gridPadQuiet = mix(1.0, 0.58, insidePadMask);
-      col += accentCol * bayGrid * 0.086 * bayFade * datumVis * gridPadQuiet;
-      col += mix(accentCol, vec3(0.92, 0.94, 0.98), 0.28) * bayFiducial * 0.21 * bayFade * datumVis;
+      float gridPadQuiet = mix(1.0, 0.62, insidePadMask);
+      col += accentCol * bayGrid * 0.072 * bayFade * datumVis * gridPadQuiet;
+      col += mix(accentCol, vec3(0.92, 0.94, 0.98), 0.26) * bayFiducial * 0.18 * bayFade * datumVis;
 
       // Tactile 80u core studio micro-dots (anisotropic screen-pixel circular dots — zero grazing oval stretch)
       float subStep = 80.0;
@@ -600,7 +600,7 @@ vec3 evalVolumetricStudioSpace(
           vec2(0.5)
         );
         float subDot = 1.0 - smoothstep(0.62, 1.38, length(subCell / subPx));
-        col += accentCol * subDot * 0.13 * subFade * datumVis * gridPadQuiet;
+        col += accentCol * subDot * 0.12 * subFade * datumVis * gridPadQuiet;
       }
     }
   }

@@ -242,6 +242,29 @@ describe("calm canvas background", () => {
     const metroAcc = deriveVolumetricBackdropAccent(byId.get("motherboard")!);
     assert.ok(metroAcc[2] > metroAcc[1], `motherboard stays nocturnal violet (${metroAcc.join(",")})`);
   });
+
+  it("keeps volumetric territory projection pads and datum grids restrained", () => {
+    const shaders = buildSdfFragmentShaders([
+      ...BUILTIN_BACKDROP_MODULES,
+      ...BUILTIN_TERRITORY_MODULES,
+      ...BUILTIN_SCULPTURE_MODULES,
+    ]);
+    const datumStart = shaders.backdrop.indexOf("Recessed world-space architectural datum stage");
+    const datumEnd = shaders.backdrop.indexOf("Sparse crystalline 1px distant micro-pinpoints");
+    assert.ok(datumStart >= 0 && datumEnd > datumStart, "found volumetric datum projection block");
+    const datum = shaders.backdrop.slice(datumStart, datumEnd);
+
+    assert.match(datum, /stageSurface = mix\(floorCol \* 1\.24, accentCol \* 0\.22, 0\.11\);/);
+    assert.match(datum, /col = mix\(col, stageSurface, datumVis \* poolGlow \* 0\.44\);/);
+    assert.match(datum, /padFill = mix\(floorCol \* 1\.32, accentCol \* 0\.20, 0\.14\);/);
+    assert.match(datum, /col = mix\(col, padFill, insidePadMask \* datumVis \* 0\.25\);/);
+    assert.match(datum, /padAO = exp\(-dOut \/ 24\.0\) \* 0\.11;/);
+    assert.match(datum, /col \+= accentCol \* padRim \* 0\.062 \* datumVis;/);
+    assert.match(datum, /gridPadQuiet = mix\(1\.0, 0\.62, insidePadMask\);/);
+    assert.match(datum, /bayGrid \* 0\.072 \* bayFade/);
+    assert.match(datum, /bayFiducial \* 0\.18 \* bayFade/);
+    assert.match(datum, /subDot \* 0\.12 \* subFade/);
+  });
 });
 
 describe("edge status hue", () => {

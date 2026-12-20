@@ -173,6 +173,14 @@ describe("calm canvas background", () => {
     }
   });
 
+  it("keeps the default dotgrid readable through the horizon after the fine grid fades", () => {
+    const dotgrid = BUILTIN_BACKDROP_MODULES.find((module) => module.id === "dotgrid")!;
+    assert.match(dotgrid.chunk.glsl, /float fineFade = ksPatternFade\(wPos, pitch\);/);
+    assert.match(dotgrid.chunk.glsl, /float coarsePitch = 176\.0;/);
+    assert.match(dotgrid.chunk.glsl, /float coarseFade = ksPatternFade\(wPos, coarsePitch\) \* \(1\.0 - fineFade\);/);
+    assert.match(dotgrid.chunk.glsl, /horizonCol \+= KS_PAL\(2\) \* coarseDotMask/);
+  });
+
   it("gives every built-in a near-neutral ground at Studio's lightness, with decks a step above it", () => {
     const studio = builtins.find((theme) => theme.id === "studio")!;
     for (const theme of builtins) {

@@ -1,4 +1,7 @@
-import { attachSlidingTabIndicator } from "#lib/slidingIndicator";
+import {
+  attachSlidingTabIndicator,
+  type SlidingTabIndicatorHandle,
+} from "#lib/slidingIndicator";
 import { Icons } from "../icons.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "../types.ts";
 import {
@@ -266,6 +269,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
   let auditSearchQuery = "";
   let lastAuditProjectId = "";
   let mountedRightDrawerContainer: HTMLElement | null = null;
+  let riskFilterIndicator: SlidingTabIndicatorHandle | null = null;
+  let riskFilterGroupElement: HTMLElement | null = null;
 
   return defineKeystavePlugin({
     manifest: {
@@ -321,6 +326,9 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       auditKpiFilter = "all";
       auditSearchQuery = "";
       lastAuditProjectId = "";
+      riskFilterIndicator?.disconnect();
+      riskFilterIndicator = null;
+      riskFilterGroupElement = null;
 
       const getCurrentThresholds = (): RiskEvaluationThresholds => ({
         criticalThreshold: ctx.settings.get<number>("criticalThreshold", 60),
@@ -514,6 +522,26 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         }
       };
 
+      const syncRiskFilterIndicator = (group: HTMLElement): void => {
+        if (riskFilterGroupElement !== group) {
+          riskFilterIndicator?.disconnect();
+          riskFilterIndicator = null;
+          riskFilterGroupElement = group;
+        }
+        if (!riskFilterIndicator) {
+          riskFilterIndicator = attachSlidingTabIndicator(group, {
+            activeSelector: ".ks-risk-filter-btn.active",
+            axis: "both",
+            scrollActiveIntoView: true,
+            onSync: (activeEl, slider) => {
+              slider.dataset.tone = activeEl?.dataset.tone ?? "all";
+            },
+          });
+          return;
+        }
+        riskFilterIndicator.sync({ instant: false, scrollIntoView: false });
+      };
+
       // 1. Bottom Dock Tab (`risk-radar`)
       ctx.registerBottomDockTab({
         id: "risk-radar",
@@ -601,6 +629,9 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               const countEl = btn.querySelector<HTMLElement>(".ks-risk-filter-count");
               if (countEl) countEl.textContent = String(f.count);
             }
+            // Reposition in the same call stack as the active-state batch. Waiting for the
+            // MutationObserver would leave the old slider behind for one paint and flash.
+            syncRiskFilterIndicator(existingGroup);
             const drawerBtnLabel = container.querySelector<HTMLElement>(
               "#risk-dock-open-drawer-btn .ks-risk-open-drawer-label",
             );
@@ -637,14 +668,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
           const filterGroupEl = container.querySelector<HTMLElement>(".ks-plugin-dock-filter-group");
           if (filterGroupEl) {
-            attachSlidingTabIndicator(filterGroupEl, {
-              activeSelector: ".ks-risk-filter-btn.active",
-              axis: "both",
-              scrollActiveIntoView: true,
-              onSync: (activeEl, slider) => {
-                slider.dataset.tone = activeEl?.dataset.tone ?? "all";
-              },
-            });
+            syncRiskFilterIndicator(filterGroupEl);
           }
 
           container
@@ -1511,6 +1535,9 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       auditSearchQuery = "";
       lastAuditProjectId = "";
       mountedRightDrawerContainer = null;
+      riskFilterIndicator?.disconnect();
+      riskFilterIndicator = null;
+      riskFilterGroupElement = null;
       clearRiskAssessmentMemoCache();
     },
   });

@@ -13114,6 +13114,17 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
     /\.ks-risk-filter-slider\[data-tone|\.ks-risk-filter-btn\.active\[data-tone/,
     "Risk Radar filter tabs must keep active surfaces neutral and carry semantic color on icons",
   );
+  const riskRadarSource = readFileSync(new URL("./plugins/riskRadarPlugin.ts", import.meta.url), "utf8");
+  assert.match(
+    riskRadarSource,
+    /syncRiskFilterIndicator\(existingGroup\);/,
+    "Risk Radar must reposition its slider in the same render pass as active-state updates",
+  );
+  assert.match(
+    riskRadarSource,
+    /riskFilterIndicator\.sync\(\{ instant: false, scrollIntoView: false \}\);/,
+    "Risk Radar filter changes must keep the shared slider transition instead of waiting for MutationObserver",
+  );
   const auditCard = ruleBody(modalsCss, /\.ks-plugin-audit-card\s*\{([^}]+)\}/, ".ks-plugin-audit-card");
   assert.match(auditCard, /background:\s*#0d0d12;/);
   assert.match(auditCard, /border:\s*1px solid #1e1e26;/);

@@ -116,9 +116,24 @@ const DOTGRID_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix,
   horizonCol = KS_PAL(1);
   float pitch = 44.0;
   vec2 cellDist = abs(fract(wPos / pitch + 0.5) - 0.5) * pitch;
-  float px = max(fwidth(wPos.x), 0.5);
-  float dotMask = 1.0 - smoothstep(px * 0.9, px * 1.9, length(cellDist));
-  col += KS_PAL(2) * dotMask * 0.30 * gridFade * ksPatternFade(wPos, pitch);
+  float px = max(max(fwidth(wPos.x), fwidth(wPos.y)), 0.5);
+  float fineFade = ksPatternFade(wPos, pitch);
+  float fineDotMask = 1.0 - smoothstep(px * 0.9, px * 1.9, length(cellDist));
+  col += KS_PAL(2) * fineDotMask * 0.30 * gridFade * fineFade;
+
+  // Keep a readable, still point field through the perspective horizon. The coarse layer only
+  // takes over after the 44u pattern has faded, so zooming out or grazing the floor cannot leave
+  // a black hole while the fine layer remains free of moire.
+  float coarsePitch = 176.0;
+  vec2 coarseCellDist = abs(fract(wPos / coarsePitch + 0.5) - 0.5) * coarsePitch;
+  float coarseFade = ksPatternFade(wPos, coarsePitch) * (1.0 - fineFade);
+  float coarseDotMask = 1.0 - smoothstep(px * 0.9, px * 1.9, length(coarseCellDist));
+  col += KS_PAL(2) * coarseDotMask * 0.13 * gridFade * coarseFade;
+
+  // The horizon blend intentionally darkens the floor, so carry a restrained copy of the coarse
+  // field into the horizon color as well. This keeps the transition continuous instead of leaving
+  // a solid black band when the floor ray turns into the sky ray.
+  horizonCol += KS_PAL(2) * coarseDotMask * 0.10 * coarseFade * islandClearMask;
 }`;
 
 export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [

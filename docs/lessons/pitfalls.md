@@ -382,5 +382,5 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-66] Orbiting the canvas reveals a second backdrop direction
 - **Cause**: A reversed `smoothstep` and forced slope fabricated floor points for upward rays near the horizon.
-- **Rule**: Gate the floor by a downward ray, use ordered `smoothstep`, and blend via `u_volumetricMix` ([canvas-engine.md](../modules/canvas-engine.md)).
+- **Rule**: Gate the floor by a downward ray, use ordered `smoothstep`, blend via `u_volumetricMix`, and keep a coarse dot fallback ([canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `canvasSemanticColors.test.ts` rejects reversed smoothstep and forced slope fallback.

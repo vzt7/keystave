@@ -243,6 +243,31 @@ export class PluginPersistenceStore {
     await Promise.all(Array.from(this.projectSavePromises.values()));
   }
 
+  /** Merges host-only source-index consent through the backend's locked read-modify-write path. */
+  async mergeSemanticSourceIndexConsent(projectRoot: string): Promise<boolean> {
+    if (!this.backend?.mergeSemanticSourceIndexConsent) return false;
+    await this.flushPendingSaves();
+    try {
+      const merged = await this.backend.mergeSemanticSourceIndexConsent(projectRoot);
+      const consent = merged.settings["ext.semantic-recall"]?.indexSourcesConsent ?? {};
+      setNestedValue(
+        this.globalState.settings,
+        "ext.semantic-recall",
+        "indexSourcesConsent",
+        consent,
+      );
+      this.notifyListeners(
+        "ext.semantic-recall",
+        "indexSourcesConsent",
+        consent,
+      );
+      return true;
+    } catch (err) {
+      console.warn("[KeystavePluginHost] Failed merging source-index consent:", err);
+      return false;
+    }
+  }
+
   private notifyListeners(pluginId: string, key: string, value: unknown): void {
     const listeners = this.settingListeners.get(pluginId);
     if (!listeners) return;

@@ -2356,6 +2356,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "rfd",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",
@@ -2364,6 +2365,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "uuid",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -18,6 +18,7 @@ fn main() {
             "agent_session_delete",
             "plugin_state_load",
             "plugin_state_save",
+            "plugin_state_merge_source_index_consent",
             "byok_list_models",
             "byok_test_connection",
             "byok_catalog_models",

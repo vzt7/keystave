@@ -4,7 +4,7 @@
 //!   project settings overrides & project-scoped KV.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const GLOBAL_PLUGIN_STATE_FILE: &str = "plugins.json";
+const GLOBAL_PLUGIN_STATE_LOCK_FILE: &str = "plugins.json.lock";
 pub const PROJECT_PLUGIN_STATE_FILE: &str = ".keystave/plugin-state.json";
 pub const PLUGIN_STORAGE_VERSION: u32 = 1;
 pub const MAX_PLUGIN_STORAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -257,6 +258,10 @@ pub fn project_file_path(project_root: &Path) -> PathBuf {
 }
 
 pub fn load_global(home_dir: &Path) -> Result<GlobalPluginStateFile> {
+    load_global_unlocked(home_dir)
+}
+
+fn load_global_unlocked(home_dir: &Path) -> Result<GlobalPluginStateFile> {
     if keystave_core::is_untrusted_project_ks_home(home_dir, None) {
         return Ok(GlobalPluginStateFile::default());
     }
@@ -274,12 +279,170 @@ pub fn load_global(home_dir: &Path) -> Result<GlobalPluginStateFile> {
 }
 
 pub fn save_global(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()> {
+    let _lock = GlobalPluginStateLock::acquire(home_dir)?;
+    // Consent markers are monotonic host decisions. Preserve markers written by another
+    // process even when this caller is saving an older full-state snapshot for another setting.
+    let mut merged = state.clone();
+    let path = global_file_path(home_dir);
+    if path.is_file() {
+        let current = load_global_unlocked(home_dir)?;
+        merge_source_consent_markers(&current, &mut merged);
+    }
+    save_global_unlocked(home_dir, &merged)
+}
+
+fn save_global_unlocked(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()> {
     if keystave_core::is_untrusted_project_ks_home(home_dir, None) {
         bail!("Refusing to persist global plugin state inside a project directory");
     }
     let normalized = normalize_and_validate_global(state, true)?;
     write_json_atomic(&global_file_path(home_dir), &normalized)
 }
+
+fn merge_source_consent_markers(
+    current: &GlobalPluginStateFile,
+    incoming: &mut GlobalPluginStateFile,
+) {
+    let Some(existing) = current
+        .settings
+        .get(keystave_core::SEMANTIC_RECALL_PLUGIN_ID)
+        .and_then(|settings| settings.get(keystave_core::SOURCE_INDEX_CONSENT_SETTING))
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    let semantic = incoming
+        .settings
+        .entry(keystave_core::SEMANTIC_RECALL_PLUGIN_ID.to_string())
+        .or_default();
+    let marker = semantic
+        .entry(keystave_core::SOURCE_INDEX_CONSENT_SETTING.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !marker.is_object() {
+        *marker = serde_json::json!({});
+    }
+    let target = marker
+        .as_object_mut()
+        .expect("source consent marker is normalized to an object");
+    for (root, granted) in existing {
+        if granted.as_bool() == Some(true) {
+            target.insert(root.clone(), Value::Bool(true));
+        }
+    }
+}
+
+/// Merges the host-only source-index consent marker under a cross-process lock. Generic plugin
+/// saves carry a complete snapshot and can therefore lose a concurrent update. This narrow
+/// read-modify-write path reloads the latest global state while holding the lock first.
+pub fn merge_global_semantic_source_consent(
+    home_dir: &Path,
+    project_root: &Path,
+) -> Result<GlobalPluginStateFile> {
+    let _lock = GlobalPluginStateLock::acquire(home_dir)?;
+    let mut state = load_global_unlocked(home_dir)?;
+    let root_key = keystave_core::canonical_or_logical_path(project_root)
+        .to_string_lossy()
+        .into_owned();
+    let semantic = state
+        .settings
+        .entry(keystave_core::SEMANTIC_RECALL_PLUGIN_ID.to_string())
+        .or_default();
+    let marker = semantic
+        .entry(keystave_core::SOURCE_INDEX_CONSENT_SETTING.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !marker.is_object() {
+        *marker = serde_json::json!({});
+    }
+    marker
+        .as_object_mut()
+        .expect("source consent marker is normalized to an object")
+        .insert(root_key, serde_json::Value::Bool(true));
+    save_global_unlocked(home_dir, &state)?;
+    Ok(state)
+}
+
+struct GlobalPluginStateLock {
+    file: File,
+}
+
+impl GlobalPluginStateLock {
+    fn acquire(home_dir: &Path) -> Result<Self> {
+        if keystave_core::is_untrusted_project_ks_home(home_dir, None) {
+            bail!("Refusing to create global plugin state lock inside a project directory");
+        }
+        fs::create_dir_all(home_dir)?;
+        let path = home_dir.join(GLOBAL_PLUGIN_STATE_LOCK_FILE);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        lock_global_plugin_state_file(&file)?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for GlobalPluginStateLock {
+    fn drop(&mut self) {
+        unlock_global_plugin_state_file(&self.file);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn lock_global_plugin_state_file(file: &File) -> std::io::Result<()> {
+    rustix::fs::flock(file, rustix::fs::FlockOperation::LockExclusive)
+        .map_err(|err| std::io::Error::from_raw_os_error(err.raw_os_error()))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn unlock_global_plugin_state_file(file: &File) {
+    let _ = rustix::fs::flock(file, rustix::fs::FlockOperation::Unlock);
+}
+
+#[cfg(target_os = "windows")]
+fn lock_global_plugin_state_file(file: &File) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        LockFileEx(
+            file.as_raw_handle() as _,
+            LOCKFILE_EXCLUSIVE_LOCK,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        )
+    };
+    if result == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn unlock_global_plugin_state_file(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    unsafe {
+        let _ = UnlockFileEx(file.as_raw_handle() as _, 0, 1, 0, &mut overlapped);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn lock_global_plugin_state_file(_file: &File) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn unlock_global_plugin_state_file(_file: &File) {}
 
 pub fn load_project(project_root: &Path) -> Result<ProjectPluginStateFile> {
     let path = project_file_path(project_root);
@@ -493,5 +656,68 @@ mod tests {
             save_global(&project_ks, &GlobalPluginStateFile::default()).is_err(),
             "save_global must refuse writing inside a project directory"
         );
+    }
+
+    #[test]
+    fn concurrent_source_consent_grants_merge_under_global_lock() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = tmp.path().join("home");
+        let first = tmp.path().join("project-a");
+        let second = tmp.path().join("project-b");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+
+        let home_a = home.clone();
+        let first_a = first.clone();
+        let left =
+            std::thread::spawn(move || merge_global_semantic_source_consent(&home_a, &first_a));
+        let home_b = home.clone();
+        let second_b = second.clone();
+        let right =
+            std::thread::spawn(move || merge_global_semantic_source_consent(&home_b, &second_b));
+        left.join().unwrap().expect("first consent grant");
+        right.join().unwrap().expect("second consent grant");
+
+        let state = load_global(&home).expect("merged global state");
+        let marker = state.settings[keystave_core::SEMANTIC_RECALL_PLUGIN_ID]
+            [keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+            .as_object()
+            .expect("consent marker object");
+        assert_eq!(marker.len(), 2);
+        let first_key = keystave_core::canonical_or_logical_path(&first)
+            .to_string_lossy()
+            .into_owned();
+        let second_key = keystave_core::canonical_or_logical_path(&second)
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(marker.get(&first_key), Some(&json!(true)));
+        assert_eq!(marker.get(&second_key), Some(&json!(true)));
+    }
+
+    #[test]
+    fn stale_global_snapshot_cannot_erase_source_consent_markers() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = tmp.path().join("home");
+        let first = tmp.path().join("project-a");
+        let second = tmp.path().join("project-b");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+
+        merge_global_semantic_source_consent(&home, &first).unwrap();
+        let mut stale = load_global(&home).unwrap();
+        merge_global_semantic_source_consent(&home, &second).unwrap();
+        stale
+            .settings
+            .entry("ext.risk-radar".to_string())
+            .or_default()
+            .insert("threshold".to_string(), json!(4));
+        save_global(&home, &stale).unwrap();
+
+        let state = load_global(&home).unwrap();
+        let marker = state.settings[keystave_core::SEMANTIC_RECALL_PLUGIN_ID]
+            [keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+            .as_object()
+            .expect("consent marker object");
+        assert_eq!(marker.len(), 2);
     }
 }

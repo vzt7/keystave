@@ -171,6 +171,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             agent_session_delete,
             plugin_state_load,
             plugin_state_save,
+            plugin_state_merge_source_index_consent,
             byok_list_models,
             byok_test_connection,
             byok_catalog_models,
@@ -1046,6 +1047,42 @@ async fn plugin_state_save(
     }
 }
 
+/// Atomically merges the host-only source-index consent marker into the latest global plugin
+/// state. The project root is checked against the active project before the cross-process locked
+/// read-modify-write so a stale confirmation cannot grant another project.
+#[tauri::command]
+async fn plugin_state_merge_source_index_consent(
+    state: State<'_, ShellState>,
+    project_root: String,
+) -> Result<plugin_storage::GlobalPluginStateFile, String> {
+    let (home_dir, active_root) = state
+        .bridge
+        .with_controller(|wb| {
+            Ok((
+                wb.home_dir.clone(),
+                wb.active_project_root().map(std::path::Path::to_path_buf),
+            ))
+        })
+        .map_err(|e| format!("{e:#}"))?;
+    let active_root = active_root.ok_or_else(|| "No active project".to_string())?;
+    let requested_root =
+        std::fs::canonicalize(&project_root).map_err(|e| format!("Invalid project root: {e}"))?;
+    let active_root = std::fs::canonicalize(active_root)
+        .map_err(|e| format!("Invalid active project root: {e}"))?;
+    if requested_root != active_root {
+        return Err("Project changed before source-index consent was saved".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if keystave_core::is_untrusted_project_ks_home(&home_dir, Some(&active_root)) {
+            anyhow::bail!("Refusing to persist global plugin state inside a project directory");
+        }
+        plugin_storage::merge_global_semantic_source_consent(&home_dir, &active_root)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
 /// Stops the stream started with `request_id` at its next event (the agent run was aborted).
 #[tauri::command]
 fn byok_proxy_cancel(state: State<'_, ShellState>, request_id: String) -> bool {
@@ -1589,6 +1626,7 @@ mod tests {
                 agent_session_delete,
                 plugin_state_load,
                 plugin_state_save,
+                plugin_state_merge_source_index_consent,
                 byok_list_models,
                 byok_test_connection,
                 byok_catalog_models,
@@ -2424,6 +2462,24 @@ mod tests {
         assert_eq!(
             loaded.project.settings["ext.risk-radar"]["criticalThreshold"],
             json!(50)
+        );
+
+        let merged_consent = get_ipc_response(
+            &main,
+            invoke(
+                "plugin_state_merge_source_index_consent",
+                json!({ "projectRoot": project_root }),
+            ),
+        )
+        .expect("source index consent merge")
+        .deserialize::<plugin_storage::GlobalPluginStateFile>()
+        .expect("merged global state");
+        let consent_key = project_root.to_string_lossy().to_string();
+        assert_eq!(
+            merged_consent.settings[keystave_core::SEMANTIC_RECALL_PLUGIN_ID]
+                [keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+                .get(&consent_key),
+            Some(&json!(true))
         );
 
         let wrong_proj = get_ipc_response(

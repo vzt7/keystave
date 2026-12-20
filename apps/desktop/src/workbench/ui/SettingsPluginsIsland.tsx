@@ -183,7 +183,10 @@ export function SettingsPluginsIsland({
           confirmLabel: zh ? "确认并启用" : "Confirm and enable",
           cancelLabel: zh ? "暂不启用" : "Keep disabled",
           onConfirm: async () => {
-            if (!wb.pluginHost || !grantSemanticSourceIndexConsent(wb.pluginHost, scope.project_root)) {
+            if (
+              !wb.pluginHost ||
+              !(await grantSemanticSourceIndexConsent(wb.pluginHost, scope.project_root))
+            ) {
               return;
             }
             // Persist the host-only consent before the project override. Rust gates the latter
@@ -488,6 +491,9 @@ export function SettingsPluginsIsland({
                       def.id,
                       field.key,
                       field.default,
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
+                        ? { scope: "project" }
+                        : undefined,
                     );
                     const curVal =
                       def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"

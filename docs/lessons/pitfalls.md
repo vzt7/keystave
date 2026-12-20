@@ -387,5 +387,5 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-67] Source sync races across processes or trusts a planted project opt-in
 - **Cause**: Processes could race on one source cache, and a planted project setting could enable transmission.
-- **Rule**: Hold `.keystave/source-vectors.sqlite.lock` across sync. Require host-global consent before `indexSources` takes effect.
-- **Guard**: `semantic_sources.rs` covers consent and separate-handle serialization.
+- **Rule**: Hold `.keystave/source-vectors.sqlite.lock` across sync. Require host-global consent before `indexSources` takes effect, and merge consent under `plugins.json.lock`.
+- **Guard**: `semantic_sources.rs`, `plugin_storage.rs` and the Settings UI cover consent, locked merges and separate-handle serialization.

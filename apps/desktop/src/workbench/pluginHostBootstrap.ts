@@ -35,6 +35,7 @@ import {
   callIpcResult,
   isNativeTauriWindow,
   loadPluginHostState,
+  mergeSemanticSourceIndexConsent,
   savePluginHostState,
 } from "./core/ipc.ts";
 import {
@@ -115,6 +116,7 @@ export function createTauriPluginPersistenceBackend(): PluginPersistenceBackend 
   return {
     load: (projectId) => loadPluginHostState(projectId),
     saveGlobal: (state) => savePluginHostState("global", state),
+    mergeSemanticSourceIndexConsent,
     saveProject: (projectId, state, projectRoot) =>
       savePluginHostState("project", state, projectId, projectRoot),
   };

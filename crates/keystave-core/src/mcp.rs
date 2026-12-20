@@ -1103,6 +1103,18 @@ fn source_hits_for_recall(
     .collect()
 }
 
+/// Keep source hits conditional on the graph recall succeeding for the same project. Source
+/// search is independent and happens first, so callers must merge it only after `recall` returns.
+fn merge_source_hits_after_recall<T, E>(
+    source_hits: &mut Vec<SourceRecallHit>,
+    project_source_hits: Vec<SourceRecallHit>,
+    recall: std::result::Result<T, E>,
+) -> Option<T> {
+    let recalled = recall.ok()?;
+    source_hits.extend(project_source_hits);
+    Some(recalled)
+}
+
 fn recall_across_projects(
     ks_home: &Path,
     current_vault_root: &Path,
@@ -1226,10 +1238,13 @@ fn recall_across_projects(
                     }),
             );
         }
-        let Ok(mut sub) = proj_vault.recall(&proj_req) else {
+        let Some(mut sub) = merge_source_hits_after_recall(
+            &mut source_hits,
+            project_source_hits,
+            proj_vault.recall(&proj_req),
+        ) else {
             continue;
         };
-        source_hits.extend(project_source_hits);
         let pid = proj.project_id.clone();
         searched_projects.push(pid.clone());
         for p in &mut sub.matched_principles {
@@ -1987,5 +2002,33 @@ mod workspace_resolution_tests {
             None,
             "KEYSTAVE_HOME pointing inside the vault itself is still rejected"
         );
+    }
+
+    #[test]
+    fn source_hits_are_not_merged_when_project_recall_fails() {
+        let mut source_hits = vec![SourceRecallHit {
+            project_id: Some("healthy".to_string()),
+            rel_path: "sources/healthy.md".to_string(),
+            line_start: 1,
+            line_end: 2,
+            score: 0.9,
+        }];
+        let failed_project_hits = vec![SourceRecallHit {
+            project_id: Some("broken".to_string()),
+            rel_path: "sources/broken.md".to_string(),
+            line_start: 1,
+            line_end: 2,
+            score: 0.99,
+        }];
+
+        let recalled = merge_source_hits_after_recall::<(), anyhow::Error>(
+            &mut source_hits,
+            failed_project_hits,
+            Err(anyhow::anyhow!("simulated project recall failure")),
+        );
+
+        assert!(recalled.is_none());
+        assert_eq!(source_hits.len(), 1);
+        assert_eq!(source_hits[0].project_id.as_deref(), Some("healthy"));
     }
 }

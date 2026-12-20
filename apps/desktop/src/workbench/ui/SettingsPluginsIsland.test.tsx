@@ -353,12 +353,38 @@ test("project source indexing requires host consent and remembers it outside pro
     ["baseUrl", "http://127.0.0.1:11434"],
     ["model", "bge-m3"],
     ["autoIndex", true],
-    ["indexSources", false],
+    // A legacy global value must not make the project checkbox appear enabled.
+    ["indexSources", true],
+    ["project:indexSources", false],
     ["indexSourcesConsent", {}],
   ]);
-  const setPluginSetting = vi.fn((_pid: string, key: string, value: unknown) => {
-    settingsMap.set(key, value);
-    return value;
+  const getPluginSetting = vi.fn(
+    (
+      _pid: string,
+      key: string,
+      defVal: unknown,
+      options?: { scope?: "global" | "project" },
+    ) => {
+      const scopedKey =
+        key === "indexSources" && options?.scope === "project" ? "project:indexSources" : key;
+      return settingsMap.get(scopedKey) ?? defVal;
+    },
+  );
+  const setPluginSetting = vi.fn(
+    (
+      _pid: string,
+      key: string,
+      value: unknown,
+      options?: { scope?: "global" | "project" },
+    ) => {
+      const scopedKey =
+        key === "indexSources" && options?.scope === "project" ? "project:indexSources" : key;
+      settingsMap.set(scopedKey, value);
+    },
+  );
+  const mergeSemanticSourceIndexConsent = vi.fn(async (projectRoot: string) => {
+    settingsMap.set("indexSourcesConsent", { [projectRoot]: true });
+    return true;
   });
   const records = [
     {
@@ -378,10 +404,10 @@ test("project source indexing requires host consent and remembers it outside pro
   wb.pluginHost = {
     getInstalledPlugins: () => records,
     getPlugin: (pid: string) => records.find((r) => r.definition.manifest.id === pid),
-    getPluginSetting: (_pid: string, key: string, defVal: unknown) =>
-      settingsMap.get(key) ?? defVal,
+    getPluginSetting,
     setPluginEnabled: vi.fn(async () => true),
     setPluginSetting,
+    mergeSemanticSourceIndexConsent,
     flushPersistence: vi.fn(async () => {}),
     resetPluginSettings: vi.fn(),
     reloadPlugin: vi.fn(async () => true),
@@ -412,12 +438,7 @@ test("project source indexing requires host consent and remembers it outside pro
   expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).not.toBeNull();
   fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
   await waitFor(() => {
-    expect(setPluginSetting).toHaveBeenCalledWith(
-      SEMANTIC_RECALL_PLUGIN_ID,
-      "indexSourcesConsent",
-      { "/tmp/project-1": true },
-      { scope: "global" },
-    );
+    expect(mergeSemanticSourceIndexConsent).toHaveBeenCalledWith("/tmp/project-1");
     expect(setPluginSetting).toHaveBeenCalledWith(
       SEMANTIC_RECALL_PLUGIN_ID,
       "indexSources",

@@ -201,6 +201,28 @@ export async function savePluginHostState(
   });
 }
 
+export async function mergeSemanticSourceIndexConsent(
+  projectRoot: string,
+): Promise<PersistedGlobalPluginStore> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) throw new Error("Source-index consent requires the native host");
+  const raw = (await tauriInvoke("plugin_state_merge_source_index_consent", {
+    projectRoot,
+  })) as {
+    version?: number;
+    enabled_map?: Record<string, boolean>;
+    settings?: Record<string, Record<string, unknown>>;
+    kv?: Record<string, Record<string, unknown>>;
+  };
+  if (!raw || typeof raw !== "object") throw new Error("Invalid merged plugin state");
+  return {
+    version: typeof raw.version === "number" ? raw.version : 1,
+    enabledMap: { ...(raw.enabled_map ?? {}) },
+    settings: { ...(raw.settings ?? {}) },
+    kv: { ...(raw.kv ?? {}) },
+  };
+}
+
 export async function probeAgentEnvironment(): Promise<AgentEnvironmentProbe | null> {
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) return null;

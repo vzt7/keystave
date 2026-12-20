@@ -463,6 +463,12 @@ export class KeystavePluginHost {
     await this.persistence.flushPendingSaves();
   }
 
+  async mergeSemanticSourceIndexConsent(projectRoot: string): Promise<boolean> {
+    const merged = await this.persistence.mergeSemanticSourceIndexConsent(projectRoot);
+    if (merged) this.onSettingsMutated();
+    return merged;
+  }
+
   /** Restarts a plugin, e.g. to retry after `error` or `circuit-broken`. */
   async reloadPlugin(pluginId: string): Promise<boolean> {
     const rec = this.plugins.get(pluginId);

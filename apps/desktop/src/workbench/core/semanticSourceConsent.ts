@@ -21,12 +21,15 @@ export function hasSemanticSourceIndexConsent(
 }
 
 /** Records consent in global host plugin state before a project opt-in is persisted. */
-export function grantSemanticSourceIndexConsent(
+export async function grantSemanticSourceIndexConsent(
   host: KeystavePluginHost | null,
   projectRoot: string | null | undefined,
-): boolean {
+): Promise<boolean> {
   const root = projectRoot?.trim();
   if (!host || !root) return false;
+  if (typeof host.mergeSemanticSourceIndexConsent === "function") {
+    return host.mergeSemanticSourceIndexConsent(root);
+  }
   const raw = host.getPluginSetting<Record<string, unknown>>(
     SEMANTIC_RECALL_PLUGIN_ID,
     SEMANTIC_SOURCE_INDEX_CONSENT_KEY,

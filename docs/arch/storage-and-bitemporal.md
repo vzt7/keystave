@@ -14,6 +14,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 ├── projects.json                    # Registered projects (project_id, path, name, mode, description)
 ├── tray-config.json                 # MCP project scope, active project, tray display settings (0600)
 ├── plugins.json                     # Global plugin flags, settings & KV (plugin_storage.rs)
+├── plugins.json.lock                # Cross-process lock for global plugin state merges
 ├── config.toml                      # Non-secret global preferences: router routing & api_key_env, permissions, default_theme (0600)
 ├── secrets.enc                      # AES-256-GCM host secrets (BYOK keys, embedding_api_key & MCP HTTP bearer token; master key in macOS Keychain / Windows DPAPI / Linux Secret Service; 0600 secrets.toml fallback when no OS keyring is available; legacy config.toml keys auto-migrate & scrub)
 ├── modes/*.yml                      # Global user mode library (schemas-and-modes.md §2)
@@ -46,7 +47,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 - **Logical `rel_path` & internal `project_id`**: Projects receive stable internal IDs while UI always shows human names ([PIT-05](../lessons/pitfalls.md)). IPC paths use logical prefixes (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`, `what-if/<slug>.md`) and reject `..` traversal or `.keystave` access under `sources/`.
 - **Optional source chunk vectors**: The project-local `<project_dir>/.keystave/plugin-state.json` setting `ext.semantic-recall.indexSources` defaults to `false` and may request `.keystave/source-vectors.sqlite`. The request becomes effective only after an explicit first-use confirmation. That host-only consent marker is keyed by the canonical project root in global `~/.keystave/plugins.json`, so a crafted project plugin-state file cannot enable source transmission by itself. Each row stores a deterministic chunk identity, logical `rel_path`, one-based inclusive `line_start` and `line_end`, content hash, and embedding identity.
   Source text stays in the Markdown or text file and is reread through the document API when a citation is displayed. Search verifies the stored chunk hash against the current file before returning a citation, so watcher lag cannot expose stale line ranges.
-  Source syncs are serialized in-process and across processes by `.keystave/source-vectors.sqlite.lock` across scan, embedding, write and prune. The source cache is rebuilt independently and never changes graph-node vectors. Turning the opt-in off stops source sync and search while leaving the ignored derived file available for a later re-enable.
+  Source syncs are serialized in-process and across processes by `.keystave/source-vectors.sqlite.lock` across scan, embedding, write and prune. Consent merges use the host-global `plugins.json.lock` so simultaneous first-use confirmations preserve each project marker. The source cache is rebuilt independently and never changes graph-node vectors. Turning the opt-in off stops source sync and search while leaving the ignored derived file available for a later re-enable.
 
 ## 2. SQLite Schema Contract (`.keystave/graph.sqlite`)
 

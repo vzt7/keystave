@@ -920,15 +920,15 @@ vec2 projectWorldToCanvas(vec3 w) {
 }
 
 void main() {
-  float pad = 54.0;
-  vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, -22.0);
-  vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, -22.0);
-  vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, -22.0);
-  vec3 c3 = vec3(a_bounds.x - pad, a_bounds.w + pad, -22.0);
-  vec3 c4 = vec3(a_bounds.x - pad, a_bounds.y - pad, 16.0);
-  vec3 c5 = vec3(a_bounds.z + pad, a_bounds.y - pad, 16.0);
-  vec3 c6 = vec3(a_bounds.z + pad, a_bounds.w + pad, 16.0);
-  vec3 c7 = vec3(a_bounds.x - pad, a_bounds.w + pad, 16.0);
+  float pad = 32.0;
+  vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, -12.0);
+  vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, -12.0);
+  vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, -12.0);
+  vec3 c3 = vec3(a_bounds.x - pad, a_bounds.w + pad, -12.0);
+  vec3 c4 = vec3(a_bounds.x - pad, a_bounds.y - pad, 8.0);
+  vec3 c5 = vec3(a_bounds.z + pad, a_bounds.y - pad, 8.0);
+  vec3 c6 = vec3(a_bounds.z + pad, a_bounds.w + pad, 8.0);
+  vec3 c7 = vec3(a_bounds.x - pad, a_bounds.w + pad, 8.0);
 
   vec2 p0 = projectWorldToCanvas(c0);
   vec2 p1 = projectWorldToCanvas(c1);
@@ -1059,15 +1059,15 @@ void main() {
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
   float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
 
-  // Sleek 9px bevelled architectural plinth instead of a heavy 22px slab
+  // Shallow 4px architectural plinth in 2.5D, with a restrained footprint instead of a projected slab
   vec3 pTop = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
-  vec3 pBot = pPlane + raySlope * ((-9.0 - pPlane.z) / slopeZ);
-  vec3 pShadow = pPlane + raySlope * ((-16.0 - pPlane.z) / slopeZ);
+  vec3 pBot = pPlane + raySlope * ((-4.0 - pPlane.z) / slopeZ);
+  vec3 pShadow = pPlane + raySlope * ((-8.0 - pPlane.z) / slopeZ);
 
   float cornerR = 18.0;
   float dTop = sdRoundBox2D(pTop.xy - center, halfSize, cornerR);
-  float dBot = sdRoundBox2D(pBot.xy - center, halfSize + vec2(4.0), cornerR + 3.0);
-  float dShadow = sdRoundBox2D(pShadow.xy - center - vec2(5.0, 8.0), halfSize + vec2(5.0), cornerR + 6.0);
+  float dBot = sdRoundBox2D(pBot.xy - center, halfSize + vec2(2.0), cornerR + 1.5);
+  float dShadow = sdRoundBox2D(pShadow.xy - center - vec2(2.0, 4.0), halfSize + vec2(3.0), cornerR + 3.0);
 
   float fwTop = clamp(fwidth(dTop), 0.5, 2.5);
   float fwBot = clamp(fwidth(dBot), 0.5, 2.5);
@@ -1075,7 +1075,7 @@ void main() {
   float sideMask = (1.0 - smoothstep(-fwBot * 0.5, fwBot * 0.5, dBot)) * (1.0 - topMask);
   float slabMask = clamp(topMask + sideMask, 0.0, 1.0);
 
-  float shadowAlpha = (1.0 - smoothstep(-4.0, 22.0, dShadow)) * (0.12 + focusAlpha * 0.10) * (1.0 - slabMask);
+  float shadowAlpha = (1.0 - smoothstep(-2.0, 14.0, dShadow)) * (0.045 + focusAlpha * 0.05) * (1.0 - slabMask);
   if (slabMask < 0.003 && shadowAlpha < 0.003) {
     discard;
   }
@@ -1085,7 +1085,7 @@ void main() {
   float nodeAO = clamp(aoGi.a, 0.0, 0.48);
   vec3 nodeGI = aoGi.rgb;
 
-  // True 3D directional lighting for the 9px bevelled sidewall & top chamfer matching sculpture Lkey / Lrim
+  // True 3D directional lighting for the shallow bevelled sidewall & top chamfer matching sculpture Lkey / Lrim
   vec2 wallGrad = gradRoundBox2D(pBot.xy - center, halfSize + vec2(4.0), cornerR + 3.0);
   vec3 sideNormal = normalize(vec3(wallGrad * 0.90, 0.435));
   vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
@@ -1130,16 +1130,16 @@ void main() {
     curOut = mix(prevOut, curOut, localMix);
   }
 
-  // Apply restrained studio skylight gradient on dark top deck so foreground sculptures & wires pop clearly
+  // Keep the 2.5D deck wash quiet so territory surfaces support the graph without becoming panels
   vec2 normLocal = clamp((pTop.xy - center) / max(halfSize, vec2(1.0)), vec2(-1.0), vec2(1.0));
   float deckKeySheen = clamp(0.5 - 0.32 * normLocal.x - 0.36 * normLocal.y, 0.0, 1.0);
   vec3 deckLiftTint = isPrinciple > 0.5 ? curStyle.topPrinciple : curStyle.top;
-  curOut.rgb += deckLiftTint * (0.26 + 0.34 * deckKeySheen + 0.20 * focusAlpha) * topMask * (1.0 - nodeAO * 0.85);
+  curOut.rgb += deckLiftTint * (0.16 + 0.22 * deckKeySheen + 0.12 * focusAlpha) * topMask * (1.0 - nodeAO * 0.85);
   curOut.rgb *= mix(1.0, sideLight, sideMask);
   vec3 chamferTint = isPrinciple > 0.5 ? curStyle.rimPrinciple : curStyle.rim;
-  curOut.rgb += chamferTint * outerChamfer * sideKey * (0.14 + focusAlpha * 0.20);
+  curOut.rgb += chamferTint * outerChamfer * sideKey * (0.08 + focusAlpha * 0.12);
   float innerBevel = smoothstep(-26.0, -1.0, dTop) * topMask;
-  curOut.rgb += chamferTint * innerBevel * (0.015 + focusAlpha * 0.022);
+  curOut.rgb += chamferTint * innerBevel * (0.008 + focusAlpha * 0.012);
   if (isDimmed < 0.5) {
     vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.55)) * (0.045 + focusAlpha * 0.065);
     curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.58);

@@ -142,6 +142,26 @@ describe("territory decks", () => {
       assert.ok(module.style.deckOpacity >= 0.4, `${module.id} deckOpacity ${module.style.deckOpacity}`);
     }
   });
+
+  it("keeps 2.5D territory plinths shallow and quiet", () => {
+    for (const module of BUILTIN_TERRITORY_MODULES) {
+      assert.ok(module.style.patternWeight <= 0.3, `${module.id} patternWeight ${module.style.patternWeight}`);
+    }
+    const shaders = buildSdfFragmentShaders([
+      ...BUILTIN_BACKDROP_MODULES,
+      ...BUILTIN_TERRITORY_MODULES,
+      ...BUILTIN_SCULPTURE_MODULES,
+    ]);
+    const rendererSource = fs.readFileSync(new URL("../../sdfStudioRenderer.ts", import.meta.url), "utf8");
+    assert.match(rendererSource, /float pad = 32\.0;/);
+    assert.match(rendererSource, /\(\-4\.0 - pPlane\.z\)/);
+    assert.match(rendererSource, /\(\-8\.0 - pPlane\.z\)/);
+    assert.match(shaders.slab, /\(0\.045 \+ focusAlpha \* 0\.05\)/);
+    assert.match(shaders.slab, /baseDeckOpacity \* 0\.62/);
+    assert.match(shaders.slab, /\(0\.44 \+ focusAlpha \* 0\.18\)/);
+    assert.match(shaders.slab, /deckLiftTint \* \(0\.16 \+ 0\.22 \* deckKeySheen \+ 0\.12 \* focusAlpha\)/);
+    assert.doesNotMatch(rendererSource, /float pad = 54\.0/);
+  });
 });
 
 describe("calm canvas background", () => {

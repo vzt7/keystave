@@ -48,7 +48,14 @@ function loft(
   slot: MeshMaterialSlot,
   sides: number,
   rings: Array<[z: number, r: number]>,
-  options: { baseAngleRad?: number; floatWeight?: number; capTop?: boolean; ox?: number; oy?: number } = {},
+  options: {
+    baseAngleRad?: number;
+    floatWeight?: number;
+    capTop?: boolean;
+    ox?: number;
+    oy?: number;
+    offsets?: ReadonlyArray<readonly [ox: number, oy: number]>;
+  } = {},
 ): PrebuiltLoftedPart3D {
   return {
     slot,
@@ -57,30 +64,36 @@ function loft(
     floatWeight: options.floatWeight ?? 0,
     rotWeight: 0,
     capTop: options.capTop ?? true,
-    rings: rings.map(([z, r]) => ({
-      z,
-      r,
-      ...(options.ox !== undefined ? { ox: options.ox } : {}),
-      ...(options.oy !== undefined ? { oy: options.oy } : {}),
-    })),
+    rings: rings.map(([z, r], index) => {
+      const offset = options.offsets?.[index];
+      const ox = offset?.[0] ?? options.ox;
+      const oy = offset?.[1] ?? options.oy;
+      return {
+        z,
+        r,
+        ...(ox !== undefined ? { ox } : {}),
+        ...(oy !== undefined ? { oy } : {}),
+      };
+    }),
   };
 }
 
-/** The slim round coaster every fallback figurine stands on (the SDF pedestals vary by theme). */
+/** The slim round coaster every fallback form stands on (the SDF pedestals vary by theme). */
 const FALLBACK_PEDESTAL = loft("plinth", 12, [
   [0, 7.0],
   [1.4, 7.0],
 ]);
 
 /**
- * The everyday-object figurines of `docs/standards/frontend-and-canvas.md` §3.2 as lofted regular
+ * The silhouette-first forms of `docs/standards/frontend-and-canvas.md` §3.2 as lofted regular
  * polygons, sized to match the 3-tier architectural skyline (`NODE_LAYER_FORM_GLSL`). `crown` parts
- * take the status or semantic class color.
+ * take the status or semantic class color. Slanted ring offsets keep the fork, checkmark and arrow
+ * silhouettes readable in the Canvas2D fallback too.
  */
 export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset>> = {
   fact_ashlar: {
     id: "fact_ashlar",
-    label: "Archive book stack",
+    label: "Evidence stack",
     parts: [
       FALLBACK_PEDESTAL,
       loft("body", 4, [[1.4, 9.8], [5.0, 9.8]], { baseAngleRad: QUARTER_TURN }),
@@ -90,7 +103,7 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
   },
   note_prism: {
     id: "note_prism",
-    label: "Studio lightbulb",
+    label: "Assertion orb",
     parts: [
       FALLBACK_PEDESTAL,
       loft("frame", 10, [[1.4, 2.6], [5.2, 2.9]]),
@@ -101,7 +114,7 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
   },
   idea_capsule: {
     id: "idea_capsule",
-    label: "Sculpted question mark",
+    label: "Question hook",
     parts: [
       FALLBACK_PEDESTAL,
       loft("crown", 12, [[2.0, 0], [3.6, 1.6], [5.2, 0]], { floatWeight: 0.2, capTop: false }),
@@ -112,40 +125,61 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
   },
   option_frame: {
     id: "option_frame",
-    label: "Forked signpost",
+    label: "Y fork",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("frame", 8, [[1.4, 1.2], [17.6, 1.2]]),
-      loft("body", 4, [[7.0, 3.8], [9.8, 3.8]], { baseAngleRad: QUARTER_TURN, ox: -2.8 }),
-      loft("body", 4, [[12.2, 3.8], [15.0, 3.8]], { baseAngleRad: QUARTER_TURN, ox: 2.8 }),
-      loft("crown", 8, [[17.2, 1.4], [18.5, 0]], { capTop: false }),
+      loft("frame", 8, [[1.4, 1.2], [9.35, 1.2]]),
+      loft("body", 8, [[9.35, 1.35], [16.25, 1.35]], {
+        offsets: [
+          [0, 0],
+          [-8.3, 0],
+        ],
+      }),
+      loft("body", 8, [[9.35, 1.35], [16.25, 1.35]], {
+        offsets: [
+          [0, 0],
+          [8.3, 0],
+        ],
+      }),
+      loft("crown", 8, [[16.25, 1.28], [18.5, 1.28]], { offsets: [[-8.3, 0], [-8.3, 0]] }),
+      loft("crown", 8, [[16.25, 1.28], [18.5, 1.28]], { offsets: [[8.3, 0], [8.3, 0]] }),
     ],
   },
   decision_stave: {
     id: "decision_stave",
-    label: "Judge gavel",
+    label: "Checkmark",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("cowl", 12, [[1.4, 5.8], [4.4, 5.8]]),
-      loft("body", 10, [[6.8, 3.6], [14.4, 3.6]]),
-      loft("crown", 10, [[10.0, 3.9], [11.2, 3.9]], { capTop: false }),
-      loft("frame", 8, [[13.2, 1.3], [19.6, 1.3], [21.0, 1.7]], { ox: 3.6 }),
+      loft("cowl", 12, [[1.4, 5.2], [4.4, 5.2]]),
+      loft("crown", 10, [[4.8, 1.45], [12.8, 1.45]], {
+        offsets: [
+          [0, 0],
+          [-7.2, 0],
+        ],
+      }),
+      loft("crown", 10, [[4.8, 1.45], [19.2, 1.45]], {
+        offsets: [
+          [0, 0],
+          [9.0, 0],
+        ],
+      }),
+      loft("crown", 10, [[19.2, 1.7], [21.0, 1.7]], { offsets: [[9.0, 0], [10.4, 0]] }),
     ],
   },
   outcome_plinth: {
     id: "outcome_plinth",
-    label: "Architectural hourglass",
+    label: "Target disk",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 12, [[1.4, 6.4], [3.8, 6.4]]),
-      loft("crown", 12, [[3.8, 4.6], [12.6, 1.0]]),
-      loft("cowl", 12, [[12.6, 1.0], [21.4, 4.6]]),
-      loft("body", 12, [[21.4, 6.4], [23.5, 6.4]]),
+      loft("frame", 8, [[1.4, 1.8], [21.2, 1.8]]),
+      loft("body", 12, [[21.2, 5.15], [22.15, 5.15]]),
+      loft("crown", 12, [[22.0, 5.65], [22.55, 5.65]]),
+      loft("cowl", 12, [[22.45, 2.45], [23.5, 2.45]]),
     ],
   },
   principle_keystone: {
     id: "principle_keystone",
-    label: "Classical Doric pillar",
+    label: "Capped pillar",
     parts: [
       FALLBACK_PEDESTAL,
       loft("body", 4, [[1.4, 9.4], [5.2, 7.9]], { baseAngleRad: QUARTER_TURN }),
@@ -156,14 +190,16 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
   },
   goal_beacon: {
     id: "goal_beacon",
-    label: "Maritime lighthouse",
+    label: "Up-arrow beacon",
     parts: [
       FALLBACK_PEDESTAL,
       loft("frame", 8, [[1.4, 6.1], [4.6, 6.1]]),
-      loft("body", 10, [[4.6, 5.2], [20.9, 3.4]]),
-      loft("frame", 12, [[20.9, 5.35], [22.5, 5.35]]),
-      loft("crown", 10, [[22.5, 3.1], [27.3, 3.1]]),
-      loft("cowl", 10, [[27.3, 3.65], [29.8, 0.9], [31.0, 0]], { capTop: false }),
+      loft("body", 10, [[4.6, 5.2], [21.7, 3.2]]),
+      loft("frame", 12, [[21.7, 4.55], [23.0, 4.55]]),
+      loft("crown", 10, [[23.0, 1.35], [27.0, 1.35]]),
+      loft("crown", 10, [[26.6, 1.2], [30.0, 1.2]], { offsets: [[0, 0], [-5.35, 0]] }),
+      loft("crown", 10, [[26.6, 1.2], [30.0, 1.2]], { offsets: [[0, 0], [5.35, 0]] }),
+      loft("cowl", 10, [[30.0, 0.8], [31.0, 0.8]]),
     ],
   },
 };

@@ -5,23 +5,27 @@
 
 import type { NodeClass } from "../types.ts";
 
-/** The eight shared 3D everyday-object figurines (1-to-1 with the 8 semantic `NodeClass` categories); index is shader `arch`. */
+/**
+ * The eight shared silhouette-first node forms (1-to-1 with the 8 semantic `NodeClass` categories).
+ * Each form has one dominant outline that remains readable at a glance. Detail materials are a
+ * secondary cue and never carry the class meaning on their own. The index is the shader `arch`.
+ */
 export const NODE_FORM_ARCHETYPES = [
-  /** `evidence` (and `unclassified` fallback): staggered hardcover archive book stack with glowing bookmark. */
+  /** `evidence` (and `unclassified` fallback): low, wide stacked archive slabs. */
   "fact_ashlar",
-  /** `claim`: studio lightbulb with threaded metal socket and warm glowing globe. */
+  /** `claim`: one round assertion orb on a short collar. */
   "note_prism",
-  /** `question`: sculpted 3D question mark (`?`) with hovering jewel dot. */
+  /** `question`: open question-mark hook with a detached dot. */
   "idea_capsule",
-  /** `option`: forked wayfinding signpost with two staggered angled arrow blades. */
+  /** `option`: unmistakable Y-shaped fork. */
   "option_frame",
-  /** `decision`: tilted judge's gavel poised over a circular sound block. */
+  /** `decision`: bold checkmark over a small base. */
   "decision_stave",
-  /** `outcome`: three-pillar architectural hourglass with glowing settled sand cone. */
+  /** `outcome`: large target disk with concentric rings. */
   "outcome_plinth",
-  /** `principle`: classical fluted Doric pillar with stepped plinth and crowned capital. */
+  /** `principle`: broad capped pillar with a flat crown. */
   "principle_keystone",
-  /** `goal`: maritime lighthouse with cantilevered gallery, glowing lantern room, and dome. */
+  /** `goal`: vertical beacon ending in an up-arrow crown. */
   "goal_beacon",
 ] as const;
 

@@ -1354,7 +1354,7 @@ describe("SDF renderer cap removal, texture passes & sculpture LOD (T1.7, T1.8)"
     assert.doesNotMatch(shaders.slab, /u_nodePosType\s*\[/);
     assert.doesNotMatch(shaders.slab, /u_nodeColorFocus\s*\[/);
     assert.match(shaders.node, /v_screenRadius < 1\.5/);
-    assert.match(shaders.node, /v_screenRadius < 4\.0/);
+    assert.match(shaders.node, /v_screenRadius < 8\.0/);
     assert.match(shaders.node, /int maxSteps = clamp\(int\(v_screenRadius \* 2\.25\), 10, 40\);/);
     assert.match(shaders.node, /agxToneMap/);
     assert.match(shaders.node, /evalStudioEnv/);

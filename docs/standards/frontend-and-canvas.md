@@ -64,20 +64,20 @@ Color resolution ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/
 
 ### 3.2 Node Forms
 
-[`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts) maps `mesh_shape` / `NodeClass` across a strictly ascending 3-tier architectural skyline (mirrored between WebGL2 SDF and Canvas 2D). Resting healthy figurines stay mostly theme PBR material; only alerts and focused/hovered items ignite emissive radiance and bloom:
+[`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts) maps `mesh_shape` / `NodeClass` across a strictly ascending 3-tier architectural skyline (mirrored between WebGL2 SDF and Canvas 2D). The identity cue is the dominant silhouette, while a small accent zone and theme material provide secondary depth. This keeps the eight classes recognizable when a node is small, dimmed or seen from another orbit angle. Resting healthy forms stay mostly theme PBR material; only alerts and focused/hovered items ignite emissive radiance and bloom:
 
 | Tier | Class | `mesh_shape` | Figurine Archetype |
 | :--- | :--- | :--- | :--- |
-| Foundation | `evidence` (`unclassified`) | `fact_ashlar` | Staggered archive book stack |
-| Foundation | `claim` | `note_prism` | Studio lightbulb |
-| Foundation | `question` | `idea_capsule` | Sculpted 3D question mark |
-| Midground | `option` | `option_frame` | Forked wayfinding signpost |
-| Midground | `decision` | `decision_stave` | Tilted judge's gavel |
-| Midground | `outcome` | `outcome_plinth` | Three-pillar hourglass |
-| Landmark | `principle` | `principle_keystone` | Fluted Doric pillar |
-| Landmark | `goal` | `goal_beacon` | Maritime lighthouse |
+| Foundation | `evidence` (`unclassified`) | `fact_ashlar` | Low stacked slabs |
+| Foundation | `claim` | `note_prism` | Round assertion orb |
+| Foundation | `question` | `idea_capsule` | Open question-mark hook + dot |
+| Midground | `option` | `option_frame` | Y-shaped fork |
+| Midground | `decision` | `decision_stave` | Bold checkmark |
+| Midground | `outcome` | `outcome_plinth` | Target disk + rings |
+| Landmark | `principle` | `principle_keystone` | Broad capped pillar |
+| Landmark | `goal` | `goal_beacon` | Up-arrow beacon |
 
-- **Status & tiny-LOD forms**: `stale` adds a base ring; `falsified` cleaves the upper figurine along a tilted rose-lit plane and desaturates the body. Below pixel-radius thresholds, sculptures fall back to flat class glyphs and then points.
+- **Status & tiny-LOD forms**: `stale` adds a base ring; `falsified` cleaves the upper form along a tilted rose-lit plane and desaturates the body. Between `1.5px` and `8px` screen radius, sculptures use the same bold class silhouette as a flat glyph, then fall back to points. The glyph threshold is intentionally earlier than full geometric detail so class recognition survives zooming out.
 - Node and edge status colors use the selected [timeline slice](../modules/timeline-and-what-if.md). The live point uses indexed status.
 
 ### 3.3 Edge Relations, Status Hue & Document Bundling

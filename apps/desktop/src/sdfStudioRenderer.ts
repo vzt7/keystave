@@ -661,12 +661,18 @@ void main() {
   vec3 pPlane = u_lookAt + uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis);
   vec3 rd = normalize(raySlope);
+  float volMix = clamp(u_volumetricMix, 0.0, 1.0);
 
   // Intersect ray with the Unified 3D World Stage Plane (Z = -22.0) in 2.5D tabletop mode,
   // and blend smoothly into a 360-degree celestial sky dome when u_volumetricMix > 0 or near horizon.
-  float floorValid = smoothstep(-0.04, -0.24, rd.z) * (1.0 - clamp(u_volumetricMix, 0.0, 1.0) * 0.88);
-  float safeSlopeZ = min(raySlope.z, -0.18);
-  vec3 pFloor = pPlane + raySlope * clamp((-22.0 - pPlane.z) / safeSlopeZ, -3600.0, 4800.0);
+  // Keep the floor and volumetric studio paths mutually exclusive at the horizon. The old reversed
+  // smoothstep plus a forced negative slope fabricated a floor point for upward-facing rays, so a
+  // rotating camera could sample a second, oppositely moving floor pattern under the sky layer.
+  float rayPointsToFloor = step(0.0001, -raySlope.z);
+  float floorHorizonMask = 1.0 - smoothstep(-0.24, -0.04, rd.z);
+  float floorValid = floorHorizonMask * rayPointsToFloor * (1.0 - volMix);
+  float floorSlopeZ = mix(-0.18, raySlope.z, rayPointsToFloor);
+  vec3 pFloor = pPlane + raySlope * clamp((-22.0 - pPlane.z) / floorSlopeZ, -3600.0, 4800.0);
   vec2 wPosSky = u_lookAt.xy + rd.xy / max(abs(rd.z) + 0.38, 0.38) * 1450.0;
   vec2 wPos = mix(wPosSky, pFloor.xy, floorValid);
 
@@ -691,7 +697,6 @@ void main() {
   }
 
   // Camera depth for smooth 3D aerial perspective horizon blend
-  float volMix = clamp(u_volumetricMix, 0.0, 1.0);
   vec3 col = vec3(0.0);
   if (volMix < 0.995) {
     vec3 dFromLook = pFloor - u_lookAt;
@@ -1417,13 +1422,13 @@ float sdGlyphBox(vec2 p, vec2 b) {
 
 float ksLayerGlyph(vec2 g, int arch) {
   if (arch == 0) {
-    // 0 · evidence: stacked archive books
+    // 0 · evidence: low stacked archive slabs
     float b1 = sdGlyphBox(g - vec2(-0.06, -0.32), vec2(0.86, 0.26)) - 0.06;
     float b2 = sdGlyphBox(g - vec2(0.06, 0.18), vec2(0.76, 0.24)) - 0.06;
     return min(b1, b2);
   }
   if (arch == 1) {
-    // 1 · claim: lightbulb globe + screw base
+    // 1 · claim: round assertion orb
     float bulb = length(g - vec2(0.0, 0.24)) - 0.56;
     float sock = sdGlyphBox(g - vec2(0.0, -0.52), vec2(0.28, 0.26)) - 0.05;
     return min(bulb, sock);
@@ -1436,36 +1441,43 @@ float ksLayerGlyph(vec2 g, int arch) {
     return min(cut, dotG);
   }
   if (arch == 3) {
-    // 3 · option: forked signpost
-    float pole = sdGlyphBox(g, vec2(0.14, 0.86)) - 0.04;
-    float armR = sdGlyphBox(g - vec2(0.32, 0.36), vec2(0.54, 0.18)) - 0.04;
-    float armL = sdGlyphBox(g - vec2(-0.32, -0.14), vec2(0.54, 0.18)) - 0.04;
-    return min(pole, min(armR, armL));
+    // 3 · option: strong Y-shaped fork
+    float stem = sdGlyphBox(g - vec2(0.0, -0.30), vec2(0.12, 0.56)) - 0.04;
+    vec2 armR = rot2D(0.72) * (g - vec2(0.28, 0.38));
+    vec2 armL = rot2D(-0.72) * (g - vec2(-0.28, 0.38));
+    float branchR = sdGlyphBox(armR, vec2(0.48, 0.12)) - 0.04;
+    float branchL = sdGlyphBox(armL, vec2(0.48, 0.12)) - 0.04;
+    return min(stem, min(branchR, branchL));
   }
   if (arch == 4) {
-    // 4 · decision: tilted gavel
-    vec2 rg = rot2D(-0.55) * g;
-    float head = sdGlyphBox(rg - vec2(-0.22, 0.0), vec2(0.28, 0.56)) - 0.06;
-    float shaft = sdGlyphBox(rg - vec2(0.36, 0.0), vec2(0.54, 0.14)) - 0.04;
-    return min(head, shaft);
+    // 4 · decision: unmistakable checkmark
+    vec2 down = rot2D(-0.72) * (g - vec2(-0.28, -0.02));
+    vec2 up = rot2D(0.62) * (g - vec2(0.16, 0.16));
+    float checkDown = sdGlyphBox(down, vec2(0.42, 0.12)) - 0.04;
+    float checkUp = sdGlyphBox(up, vec2(0.60, 0.12)) - 0.04;
+    return min(checkDown, checkUp);
   }
   if (arch == 5) {
-    // 5 · outcome: hourglass X-frame
-    float caps = sdGlyphBox(vec2(g.x, abs(g.y) - 0.72), vec2(0.68, 0.14)) - 0.04;
-    float waist = max(abs(g.y) - 0.68, (abs(g.x) - abs(g.y) * 0.82 - 0.12) * 0.78);
-    return min(caps, waist);
+    // 5 · outcome: target ring and center
+    float outer = abs(length(g) - 0.56) - 0.12;
+    float inner = abs(length(g) - 0.28) - 0.08;
+    float center = length(g) - 0.12;
+    return min(outer, min(inner, center));
   }
   if (arch == 6) {
-    // 6 · principle: classical Doric pillar
+    // 6 · principle: broad capped pillar
     float cap = sdGlyphBox(g - vec2(0.0, 0.66), vec2(0.78, 0.18)) - 0.05;
     float col = sdGlyphBox(g - vec2(0.0, -0.04), vec2(0.36, 0.62)) - 0.05;
     float base = sdGlyphBox(g - vec2(0.0, -0.72), vec2(0.72, 0.16)) - 0.05;
     return min(col, min(cap, base));
   }
-  // 7 · goal: lighthouse tower + lantern beacon
-  float tower = max(sdGlyphBox(g - vec2(0.0, -0.18), vec2(0.56, 0.68)), (abs(g.x) + g.y * 0.24 - 0.36) * 0.96);
-  float lantern = length(g - vec2(0.0, 0.62)) - 0.3;
-  return min(tower, lantern);
+  // 7 · goal: vertical beacon with up-arrow crown
+  float tower = sdGlyphBox(g - vec2(0.0, -0.24), vec2(0.16, 0.56)) - 0.04;
+  vec2 arrowR = rot2D(0.72) * (g - vec2(0.27, 0.38));
+  vec2 arrowL = rot2D(-0.72) * (g - vec2(-0.27, 0.38));
+  float wingR = sdGlyphBox(arrowR, vec2(0.44, 0.12)) - 0.04;
+  float wingL = sdGlyphBox(arrowL, vec2(0.44, 0.12)) - 0.04;
+  return min(tower, min(wingR, wingL));
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {
@@ -1666,7 +1678,7 @@ void main() {
     bodyAlbedo = mix(bodyAlbedo, vec3(bodyLuma) * 0.78, 0.70);
   }
 
-  // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & layer glyph impostor (< 4.0px)
+  // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & layer glyph impostor (< 8.0px)
   if (v_screenRadius < 1.5) {
     float dPx = length((v_canvasWorld - v_impostorCenterCW) * u_zoom);
     float ptMask = 1.0 - smoothstep(0.35, 1.45, dPx);
@@ -1684,8 +1696,8 @@ void main() {
     return;
   }
 
-  if (v_screenRadius < 4.0) {
-    // Layer glyph impostor (1.5 to 4px): the form's silhouette, lit by the status color, with a crack
+  if (v_screenRadius < 8.0) {
+    // Layer glyph impostor (1.5 to 8px): the form's silhouette, lit by the status color, with a crack
     // through a falsified node
     vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
     vec2 g = vec2(deltaPx.x, -deltaPx.y) / max(v_screenRadius, 1.0);

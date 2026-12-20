@@ -95,7 +95,7 @@ Defined in [`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStylin
 
 - **Resting restraint & focus ignition**: In default `focus_reactive` mode, resting positive mainline wires render as calm neutral hairlines with zero idle bloom/particles, igniting into semantic endpoint gradients and optical pulses when hovered, selected, spotlit, or energized by a causal wave.
 - **Dash priority & status hue hold**: Negative dashes > what-if dashes > `depends_on` dots (`packet` streams packets only when highlighted). When only one endpoint of a positive edge is `stale` or `falsified`, status hue stays confined to the nearest 30% of the wire.
-- **Cross-document bundling (`edgeBundling.ts`, `edgeBundleBadges.ts`)**: Multiple positive mainline edges between document pairs share a centroid trunk with a borderless count pill; focusing either endpoint or hovering the badge fans individual routes back out (`full` edge intensity disables bundling). Both bundle badges and highlighted relation labels draw as borderless theme-matched knockout pills with overlap culling.
+- **Cross-document bundling (`edgeBundling.ts`, `edgeBundleBadges.ts`)**: Multiple positive mainline edges between document pairs share a centroid trunk with a borderless count pill; focusing either endpoint or hovering the badge fans individual routes back out (`full` edge intensity disables bundling). Compact scenes with at most 200 renderable edges keep resting wires and endpoint fades slightly brighter so the complete topology remains readable. Both bundle badges and highlighted relation labels draw as borderless theme-matched knockout pills with overlap culling.
 
 ### 3.4 Plugin Marks & View Token Parity
 

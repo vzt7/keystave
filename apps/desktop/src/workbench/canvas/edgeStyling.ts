@@ -328,6 +328,8 @@ export interface CanvasEdgeHighlightProfileInput {
   relation?: string;
   sourceNodeWeight?: number;
   targetNodeWeight?: number;
+  /** Total renderable scene edge count used for compact-scene readability tuning. */
+  sceneEdgeCount?: number;
   prevHighlight?: number;
   prevParticle?: number;
 }
@@ -592,6 +594,8 @@ export function evaluateCanvasEdgeHighlightProfile(
   const isDirectHovered =
     !input.isDimmedOtherDoc && (input.isSourceHovered || input.isTargetHovered);
   const isBundleHovered = !input.isDimmedOtherDoc && Boolean(input.isBundleHovered);
+  const isCompactScene =
+    Number.isFinite(input.sceneEdgeCount) && (input.sceneEdgeCount as number) <= 200;
   const bothInSpotlight = input.sourceInSpotlight && input.targetInSpotlight;
   const anyInSpotlight = input.sourceInSpotlight || input.targetInSpotlight;
 
@@ -713,7 +717,9 @@ export function evaluateCanvasEdgeHighlightProfile(
       ? 0.24
       : isDashedRest
         ? 0.52
-        : 0.42;
+        : isCompactScene
+          ? 0.50
+          : 0.42;
   const peakEdgeAlpha = input.isDimmedOtherDoc
     ? is3d || input.bothOtherDoc
       ? 0.14
@@ -724,7 +730,9 @@ export function evaluateCanvasEdgeHighlightProfile(
       ? 0.12
       : input.hasSelection || input.hasActiveSpotlight
         ? 0.16
-        : 0.34) * (isQuietLink && !input.isDimmedOtherDoc ? 0.62 : 1);
+        : isCompactScene
+          ? 0.42
+          : 0.34) * (isQuietLink && !input.isDimmedOtherDoc ? 0.62 : 1);
 
   const effectiveSourceEmph = input.isDimmedOtherDoc
     ? 0.0

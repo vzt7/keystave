@@ -422,6 +422,7 @@ export function routeSandboxEdges3D(
       relation: e.relation,
       sourceNodeWeight: s.nodeWeight,
       targetNodeWeight: tNode.nodeWeight,
+      sceneEdgeCount: edgeCount,
       prevHighlight,
       prevParticle,
     });

@@ -349,6 +349,20 @@ describe("edge status hue", () => {
       restingCauses.fadeProfile.startAlpha >= 0.34,
       `resting edge stays cleanly legible over dark backdrop (got ${restingCauses.fadeProfile.startAlpha})`,
     );
+    const compactRestingCauses = evaluateCanvasEdgeHighlightProfile(
+      profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES", sceneEdgeCount: 24 }),
+    );
+    const regularRestingCauses = evaluateCanvasEdgeHighlightProfile(
+      profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES", sceneEdgeCount: 201 }),
+    );
+    assert.ok(
+      compactRestingCauses.peakEdgeAlpha > regularRestingCauses.peakEdgeAlpha,
+      "compact scenes keep resting causal edges more legible",
+    );
+    assert.ok(
+      compactRestingCauses.unhighlightedEdgeAlpha > regularRestingCauses.unhighlightedEdgeAlpha,
+      "compact scenes keep endpoint fades more legible",
+    );
     const restingFalsifies = evaluateCanvasEdgeHighlightProfile(
       profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "FALSIFIES" }),
     );

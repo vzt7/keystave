@@ -595,7 +595,7 @@ export function evaluateCanvasEdgeHighlightProfile(
     !input.isDimmedOtherDoc && (input.isSourceHovered || input.isTargetHovered);
   const isBundleHovered = !input.isDimmedOtherDoc && Boolean(input.isBundleHovered);
   const isCompactScene =
-    Number.isFinite(input.sceneEdgeCount) && (input.sceneEdgeCount as number) <= 200;
+    Number.isFinite(input.sceneEdgeCount) && (input.sceneEdgeCount as number) <= 256;
   const bothInSpotlight = input.sourceInSpotlight && input.targetInSpotlight;
   const anyInSpotlight = input.sourceInSpotlight || input.targetInSpotlight;
 
@@ -608,7 +608,7 @@ export function evaluateCanvasEdgeHighlightProfile(
   const edgeTemporalPresence =
     Math.min(input.sourceTemporalPresence, input.targetTemporalPresence) *
     input.edgeBranchAlpha *
-    (0.36 + 0.64 * edgeIncidentSpotMix);
+    ((isCompactScene ? 0.56 : 0.36) + 0.64 * edgeIncidentSpotMix);
   const edgeSlicePulse =
     Math.max(input.sourceTemporalPulse, input.targetTemporalPulse) * edgeIncidentSpotMix;
 

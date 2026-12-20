@@ -54,6 +54,24 @@ const reusableSpringState: ZoomDampingSpringState = {
   pivotAroundAnchor: true,
 };
 
+/**
+ * The GL scene transition has two render targets and one Canvas2D overlay. Keep the overlay
+ * layers in the same source-over proportions as the FBO dissolve, and clear it only before the
+ * outgoing layer. Canvas2D fallback owns a separate temporary canvas, so the transition pass
+ * applies its own alpha there.
+ */
+export function resolveTransitionOverlayLayers(alpha: number, directGl: boolean): {
+  fromAlpha: number;
+  toAlpha: number;
+  clearFrom: boolean;
+  clearTo: boolean;
+} {
+  const clamped = Math.max(0, Math.min(1, alpha));
+  return directGl
+    ? { fromAlpha: 1 - clamped, toAlpha: clamped, clearFrom: true, clearTo: false }
+    : { fromAlpha: 1, toAlpha: 1, clearFrom: true, clearTo: true };
+}
+
 /** Clears cached canvas hit-test arrays (used between frames and when suspending the built-in canvas). */
 export function clearRenderedCanvasHitBoxes() {
   wb.renderedNodeHitBoxes.length = 0;
@@ -456,11 +474,17 @@ export function startCanvasFrameLoop(
       layerZoom: number,
       layerRig: KeystaveCameraRig3D,
       layerTheme: FrameTheme = frameTheme,
+      overlay: { alpha?: number; clear?: boolean } = {},
     ) => {
-      const savedPanX = wb.panX;
-      const savedPanY = wb.panY;
-      const savedZoom = wb.zoom;
-      const savedRig = wb.activeSandboxCameraRig;
+      // Rendering a morph layer temporarily swaps the world transform. Keep the full layer
+      // camera bundle intact so an exception or a second FBO pass cannot leak its pose forward.
+      const savedLayerCameraState = {
+        panX: wb.panX,
+        panY: wb.panY,
+        zoom: wb.zoom,
+        rig: wb.activeSandboxCameraRig,
+        dimensionMorphFrame: wb.dimensionMorphFrame,
+      };
       wb.panX = layerPanX;
       wb.panY = layerPanY;
       wb.zoom = layerZoom;
@@ -479,8 +503,13 @@ export function startCanvasFrameLoop(
       }
       try {
         targetCtx.save();
+        if (overlay.alpha !== undefined) {
+          targetCtx.globalAlpha = Math.max(0, Math.min(1, overlay.alpha));
+        }
         targetCtx.scale(dpr, dpr);
-        drawScreenBackdrop(targetCtx, w, h, layerTheme, mode, animTick);
+        drawScreenBackdrop(targetCtx, w, h, layerTheme, mode, animTick, {
+          clearOverlay: overlay.clear,
+        });
         markFramePhase("gpuBase");
         targetCtx.save();
         targetCtx.translate(layerPanX, layerPanY);
@@ -514,11 +543,11 @@ export function startCanvasFrameLoop(
         if (glFor2dHdr) {
           sharedCanvasHdrBloomPass.abortIfActive(glFor2dHdr);
         }
-        wb.panX = savedPanX;
-        wb.panY = savedPanY;
-        wb.zoom = savedZoom;
-        wb.activeSandboxCameraRig = savedRig;
-        wb.dimensionMorphFrame = null;
+        wb.panX = savedLayerCameraState.panX;
+        wb.panY = savedLayerCameraState.panY;
+        wb.zoom = savedLayerCameraState.zoom;
+        wb.activeSandboxCameraRig = savedLayerCameraState.rig;
+        wb.dimensionMorphFrame = savedLayerCameraState.dimensionMorphFrame;
       }
     };
 
@@ -527,6 +556,7 @@ export function startCanvasFrameLoop(
       targetCtx: CanvasRenderingContext2D,
       mode: "2d" | "3d",
       layerTheme: FrameTheme = frameTheme,
+      overlay: { alpha?: number; clear?: boolean } = {},
     ) => {
       if (mode === wb.activeViewMode || !morphPlan) {
         renderModeLayerToCtx(
@@ -537,6 +567,7 @@ export function startCanvasFrameLoop(
           wb.zoom,
           wb.activeSandboxCameraRig,
           layerTheme,
+          overlay,
         );
       } else if (mode === "3d" && morphCamera) {
         renderModeLayerToCtx(
@@ -547,6 +578,7 @@ export function startCanvasFrameLoop(
           morphPlan.zoom,
           morphCamera.rig,
           layerTheme,
+          overlay,
         );
       } else {
         renderModeLayerToCtx(
@@ -557,6 +589,7 @@ export function startCanvasFrameLoop(
           morphPlan.zoom,
           wb.activeSandboxCameraRig,
           layerTheme,
+          overlay,
         );
       }
     };
@@ -576,19 +609,39 @@ export function startCanvasFrameLoop(
     } else if (isDimensionMorphing) {
       // Dissolve with subtle 2D <-> 3D extrusion perspective warp: outgoing and incoming scenes render into FBOs
       const extrusionDir = dimTransition.toMode === "3d" ? 1.0 : -1.0;
+      const transitionUsesGl = Boolean(glRuntime?.isGlActive());
+      const overlayLayers = resolveTransitionOverlayLayers(dimTransition.toAlpha, transitionUsesGl);
       sharedCanvasTransitionPass.renderCrossDissolveTransition({
         ctx: ctx!,
         pixelWidth: pxW,
         pixelHeight: pxH,
         alpha: dimTransition.toAlpha,
         perspectiveWarp: extrusionDir,
-        renderFrom: (targetCtx) => renderTransitionLayer(targetCtx, dimTransition.fromMode),
-        renderTo: (targetCtx) => renderTransitionLayer(targetCtx, dimTransition.toMode),
+        renderFrom: (targetCtx) =>
+          renderTransitionLayer(
+            targetCtx,
+            dimTransition.fromMode,
+            frameTheme,
+            transitionUsesGl
+              ? { alpha: overlayLayers.fromAlpha, clear: overlayLayers.clearFrom }
+              : undefined,
+          ),
+        renderTo: (targetCtx) =>
+          renderTransitionLayer(
+            targetCtx,
+            dimTransition.toMode,
+            frameTheme,
+            transitionUsesGl
+              ? { alpha: overlayLayers.toAlpha, clear: overlayLayers.clearTo }
+              : undefined,
+          ),
       });
     } else if (glRuntime?.isGlActive() && isThemeCrossDissolveActive(frameTheme)) {
       const fromTheme = resolveFrameTheme(frameTheme.previous.id, frameTheme.previous.id, 1.0);
       const toTheme = resolveFrameTheme(frameTheme.theme.id, frameTheme.theme.id, 1.0);
       const smoothMix = frameTheme.mix * frameTheme.mix * (3 - 2 * frameTheme.mix);
+      const transitionUsesGl = Boolean(glRuntime?.isGlActive());
+      const overlayLayers = resolveTransitionOverlayLayers(smoothMix, transitionUsesGl);
       sharedCanvasTransitionPass.renderCrossDissolveTransition({
         ctx: ctx!,
         pixelWidth: pxW,
@@ -603,6 +656,9 @@ export function startCanvasFrameLoop(
             wb.zoom,
             wb.activeSandboxCameraRig,
             fromTheme,
+            transitionUsesGl
+              ? { alpha: overlayLayers.fromAlpha, clear: overlayLayers.clearFrom }
+              : undefined,
           ),
         renderTo: (targetCtx) =>
           renderModeLayerToCtx(
@@ -613,6 +669,9 @@ export function startCanvasFrameLoop(
             wb.zoom,
             wb.activeSandboxCameraRig,
             toTheme,
+            transitionUsesGl
+              ? { alpha: overlayLayers.toAlpha, clear: overlayLayers.clearTo }
+              : undefined,
           ),
       });
     } else {

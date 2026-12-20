@@ -64,12 +64,20 @@ export function resolve3DCaptionLodTier(
  * - Highlighted (`smoothHighlight > 0.22`), selected, or hovered edges always return `"full"`.
  * - `zoom >= 0.68`: `"full"` (ribbon + aura + core + chevron + particles).
  * - `0.35 <= zoom < 0.68`: `"reduced"` (no aura/ribbon; particles only on highlighted edges).
- * - `zoom < 0.35`: `"minimal"` (core wire only, solid stroke, lower alpha for non-highlighted).
+ * - `zoom < 0.35`: `"minimal"` for large scenes, or `"reduced"` for compact scenes up to 256
+ *   edges so fit-to-view projects retain readable bundle structure.
  */
-export function resolveEdgeLodTier(zoom: number, isHighlighted = false): CanvasLodTier {
+export function resolveEdgeLodTier(
+  zoom: number,
+  isHighlighted = false,
+  sceneEdgeCount = Number.POSITIVE_INFINITY,
+): CanvasLodTier {
   if (isHighlighted) return "full";
   if (zoom >= 0.68) return "full";
   if (zoom >= 0.35) return "reduced";
+  // Keep compact projects structurally legible at fit-to-view zoom. Large scenes retain the
+  // minimal wire tier so this exception has a bounded cost.
+  if (sceneEdgeCount <= 256) return "reduced";
   return "minimal";
 }
 

@@ -353,7 +353,14 @@ describe("edge status hue", () => {
       profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES", sceneEdgeCount: 24 }),
     );
     const regularRestingCauses = evaluateCanvasEdgeHighlightProfile(
-      profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES", sceneEdgeCount: 201 }),
+      profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES", sceneEdgeCount: 257 }),
+    );
+    const compactBoundary = evaluateCanvasEdgeHighlightProfile(
+      profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES", sceneEdgeCount: 256 }),
+    );
+    assert.ok(
+      compactBoundary.peakEdgeAlpha > regularRestingCauses.peakEdgeAlpha,
+      "the compact readability lift includes the 256-edge boundary",
     );
     assert.ok(
       compactRestingCauses.peakEdgeAlpha > regularRestingCauses.peakEdgeAlpha,

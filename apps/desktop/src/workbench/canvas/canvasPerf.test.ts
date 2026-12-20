@@ -122,7 +122,11 @@ import {
   EDGE_STRIP_FRAGMENT_SHADER,
 } from "./gl/shaders/edge.frag.glsl.ts";
 import { edgeParticlePhaseAt } from "./edgeStyling.ts";
-import { clearRenderedCanvasHitBoxes, startCanvasFrameLoop } from "./frameLoop.ts";
+import {
+  clearRenderedCanvasHitBoxes,
+  resolveTransitionOverlayLayers,
+  startCanvasFrameLoop,
+} from "./frameLoop.ts";
 import { prewarmInactiveViewDimension } from "./dimensionPrewarm.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
@@ -159,6 +163,7 @@ import {
 import { sdfStyleInputs, stepFrameTheme } from "./theme/frameTheme.ts";
 import { listCanvasThemes } from "./theme/themeRegistry.ts";
 import {
+  FULL_SCENE_RENDER_LIMIT,
   computeVisibleCanvasRect3D,
   computeVisibleGroundQuad3D,
   computeVisibleWorldRect2D,
@@ -226,7 +231,7 @@ describe("Canvas performance profiler & scenarios (T0.2 / T0.3)", () => {
       markFramePhase("route", clock + 6);
       markFramePhase("edges", clock + 9);
       markFramePhase("nodes", clock + 14);
-      setFrameSceneCounts(120, 240, 1000, 2000);
+      setFrameSceneCounts(120, 240, 1000, 2000, 3, 9);
       endFrame(clock + 15);
       clock += 16.6;
     }
@@ -238,6 +243,8 @@ describe("Canvas performance profiler & scenarios (T0.2 / T0.3)", () => {
     assert.equal(report.phases.route.p50, 3);
     assert.equal(report.phases.nodes.p50, 5);
     assert.equal(report.visibleNodes, 120);
+    assert.equal(report.bundleCount, 3);
+    assert.equal(report.bundleMemberCount, 9);
     assert.equal(report.totalNodes, 1000);
     assert.equal(report.longTaskCount, 0);
 
@@ -698,6 +705,7 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
 
 describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
   it("culls 2D boxes, screen-crossing Bezier edges, and 3D near-horizon nodes while keeping selected/expanding nodes", () => {
+    assert.equal(FULL_SCENE_RENDER_LIMIT, 256);
     const rect2d = computeVisibleWorldRect2D(1280, 800, 0, 0, 1.0, 100);
     assert.equal(rect2d.minX, -100);
     assert.equal(rect2d.minY, -100);
@@ -1003,6 +1011,7 @@ describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
     assert.equal(resolveEdgeLodTier(0.8, false), "full");
     assert.equal(resolveEdgeLodTier(0.5, false), "reduced");
     assert.equal(resolveEdgeLodTier(0.2, false), "minimal");
+    assert.equal(resolveEdgeLodTier(0.2, false, 200), "reduced");
     assert.equal(resolveEdgeLodTier(0.2, true), "full");
 
     assert.equal(resolveTerritoryCaptionLodTier(0.7, false), "full");
@@ -3312,6 +3321,35 @@ describe("3D caption decorators (canvas-semantics §4)", () => {
 });
 
 describe("Morph and theme transitions through FBOs (T2.7)", () => {
+  it("keeps the single GL overlay in the same dissolve order as the two scene FBOs", () => {
+    assert.deepEqual(resolveTransitionOverlayLayers(0.35, true), {
+      fromAlpha: 0.65,
+      toAlpha: 0.35,
+      clearFrom: true,
+      clearTo: false,
+    });
+    assert.deepEqual(resolveTransitionOverlayLayers(-1, true), {
+      fromAlpha: 1,
+      toAlpha: 0,
+      clearFrom: true,
+      clearTo: false,
+    });
+    assert.deepEqual(resolveTransitionOverlayLayers(2, true), {
+      fromAlpha: 0,
+      toAlpha: 1,
+      clearFrom: true,
+      clearTo: false,
+    });
+    // Canvas2D transition compositing owns a temporary destination canvas and applies alpha
+    // when it draws that image. Its callbacks keep their normal opaque backdrop semantics.
+    assert.deepEqual(resolveTransitionOverlayLayers(0.35, false), {
+      fromAlpha: 1,
+      toAlpha: 1,
+      clearFrom: true,
+      clearTo: true,
+    });
+  });
+
   it("renders 2D <-> 3D morphs and theme cross-dissolves into two WebGL2 FBOs and composites without offscreenTransitionCanvas", () => {
     const nodes = [];
     for (let i = 0; i < 6; i += 1) {

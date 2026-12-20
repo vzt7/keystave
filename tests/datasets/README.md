@@ -18,6 +18,7 @@ Run these commands from the repository root with Rust, Python 3, Node.js 24+ and
 pnpm install --frozen-lockfile
 pnpm exec playwright install --only-shell chromium   # once, add --with-deps on Linux
 pnpm test:projects                                   # 16 templates + archive + 1K canvas
+pnpm test:projects:medium --keep                     # seeded 120-node / 135-edge 2D + 3D probe with orbit screenshots
 pnpm test:projects --stress                          # also 1K and dense 3K in the browser
 KS_PERF_HARD_BUDGET=1 pnpm test:projects --stress    # enforce dense 3K interaction P95 <= 16.6ms
 pnpm test:projects:scale                             # Rust host smoke for all five large scales
@@ -36,6 +37,8 @@ The [scenarios](../project-e2e/scenarios.mjs) start at first launch and import [
 Each run prints an offline HTML gallery and JSON results path. Failures record the scenario, recent commands, completed scenarios and a screenshot when the page is available. Ordinary runs leave reports under `target/project-e2e/` and remove their temporary projects. Linux CI archives the report for seven days. Chromium uses the 2D fallback at 1440 × 900 for deterministic checks. Use the desktop for WebGL2, native picker, tray and platform-specific T2 smoke.
 
 `--stress` adds generated 1K and dense 3K projects to the browser walkthrough. The dense 3K fixture has 24K edges. `pnpm test:projects:scale` runs the Rust host smoke for 1K, 3K, dense 3K, 10K and 30K nodes. The largest fixture has 60K edges across 360 case files. The browser runner checks a full snapshot, a four-scroll interaction, scope search for the last case file and a restart. Its HTML table records import and focus times plus frame P50/P95. These are local comparison measurements, while the native WebGL gate remains separate.
+
+`pnpm test:projects:medium --keep` seeds `proj-stress-mesh` into an isolated project before opening it, so folder detection exercises the `existing_project` path instead of importing the raw fixture as notes. It checks the source totals (120 case nodes and 135 edges), the renderable scene after intentional folded-history filtering (111 nodes and 107 edges), two active edge bundles with four routed members, both 2D and 3D complete-frame counts, and a real 3D orbit. Screenshots and the JSON report stay under `demo-projects/ks-medium-probe-*/report/`; run `pnpm projects:open` only for a retained batch. Set `KS_MEDIUM_WEBGL=1` to run the same probe with Chromium SwiftShader WebGL instead of the deterministic 2D fallback.
 
 With `--keep`, each batch under `demo-projects/ks-projects-*/` contains sibling `projects/`, `ks-home/` and `report/` directories. The [desktop launcher](../project-e2e/open.mjs) pins this home and uses the normal project switcher. Project edits persist. [WebView preferences](../../docs/arch/system-and-host.md#2-host-layout--run-modes) reset when the window is destroyed. Reruns leave prior batches in place. Each report includes the specific `--run` argument for reopening its own batch.
 

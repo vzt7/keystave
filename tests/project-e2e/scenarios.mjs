@@ -10,6 +10,24 @@ const followUp = "确认试办时段为周五 19:30 至 21:00，首场限 18 人
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
 const docTitle = (rel) => '#active-tab-filename[title$="/' + rel + '"]';
 
+/**
+ * Resolves the folder-detection state before opening a test project.
+ * Raw dataset fixtures are notes folders until seed-mock-data.py initializes them.
+ */
+export function detectStateForDirectory(dir) {
+  const ksDir = path.join(dir, ".keystave");
+  if (
+    fs.existsSync(path.join(ksDir, "project.json")) &&
+    fs.existsSync(path.join(ksDir, "cases")) &&
+    fs.existsSync(path.join(ksDir, "principles"))
+  ) {
+    return "existing_project";
+  }
+  const sourcesDir = path.join(dir, "sources");
+  if (fs.existsSync(sourcesDir) && fs.readdirSync(sourcesDir).length > 0) return "existing_notes";
+  return "empty_dir";
+}
+
 export async function openFolder(app, dir, kind, first = false) {
   const { page } = app;
   if (first) {
@@ -20,7 +38,23 @@ export async function openFolder(app, dir, kind, first = false) {
   }
   app.pick(dir);
   await page.locator("#new-proj-repick-btn").click();
-  await page.locator('#new-proj-detect-banner[data-detect-state="' + kind + '"]').waitFor();
+  const expected = kind === "auto" ? detectStateForDirectory(dir) : kind;
+  const banner = page.locator("#new-proj-detect-banner");
+  try {
+    await banner.waitFor({ state: "visible" });
+  } catch (error) {
+    const state = await banner.getAttribute("data-detect-state").catch(() => null);
+    const pathText = await page.locator("#new-proj-path-display").textContent().catch(() => null);
+    throw new Error(
+      `Project directory inspection did not render a detection banner for ${dir} ` +
+        `(expected ${expected}, actual ${state ?? "none"}, path ${pathText ?? "unknown"}): ${error.message}`,
+    );
+  }
+  const actual = await banner.getAttribute("data-detect-state");
+  if (actual !== expected) {
+    throw new Error(`Project directory detection mismatch for ${dir}: expected ${expected}, got ${actual}`);
+  }
+  return actual;
 }
 
 export async function submit({ page, host, calls, errors }, dir) {

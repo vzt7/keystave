@@ -32,6 +32,9 @@ export const DEFAULT_3D_CANVAS_CULL_PAD = 196;
 /** Default 3D ground-plane padding (`120 * maxScale3d` sculpture elevation + caption height, canvas.md §9.4). */
 export const DEFAULT_3D_GROUND_CULL_PAD = Math.ceil(120 * 1.35 + 64);
 
+/** Small scenes stay fully rendered while users inspect them or orbit the camera. */
+export const FULL_SCENE_RENDER_LIMIT = 256;
+
 /** Minimum perspective divisor `wClip` before the horizon cut (PIT-16). */
 export const HORIZON_MIN_WCLIP_3D = 0.42;
 

@@ -77,5 +77,7 @@ export function render2DWorkflowScene(
     edgeRoutes.preparedEdges2d.length,
     scene.filteredScene2d.renderableNodes.length,
     scene.filteredScene2d.renderableEdges.length,
+    scene.sceneStatic.edgeBundles.length,
+    scene.sceneStatic.edgeBundles.reduce((sum, bundle) => sum + bundle.members.length, 0),
   );
 }

@@ -77,6 +77,7 @@ import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { cardObstacleBounds2D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import {
+  FULL_SCENE_RENDER_LIMIT,
   computeVisibleWorldRect2D,
   isBezierControlPolygonVisible,
   isEdgeSpanRoughlyVisible,
@@ -130,6 +131,7 @@ export function routeWorkflowEdges2D(
   const { edgeSourceNodeIdx, edgeTargetNodeIdx, mappedNodes } = sceneStatic.activeModeStatic;
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
+  const renderCompleteScene = edgeCount <= FULL_SCENE_RENDER_LIMIT;
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   const viewCenterWx = (viewRect2d.minX + viewRect2d.maxX) * 0.5;
   const viewCenterWy = (viewRect2d.minY + viewRect2d.maxY) * 0.5;
@@ -425,7 +427,7 @@ export function routeWorkflowEdges2D(
       isBundleHovered ||
       (Boolean(spotlightSet) && (s.inSpotlight || tNode.inSpotlight)) ||
       (prevHighlight !== undefined && prevHighlight > 0.56);
-    if (!preForceKeep) {
+    if (!renderCompleteScene && !preForceKeep) {
       const prevOffsets = anim2d.offsets;
       const isVisible = prevOffsets
         ? isBezierControlPolygonVisible(
@@ -867,6 +869,7 @@ export function routeWorkflowEdges2D(
     }
 
     if (
+      !renderCompleteScene &&
       !isEdgeHighlighted &&
       !isBezierControlPolygonVisible(
         sx,
@@ -958,7 +961,9 @@ export function drawWorkflowEdges2D(
   edgeRoutes: WorkflowEdgeRoutes2D,
 ) {
   const { preparedEdges2d } = edgeRoutes;
-  const showBundleBadges = resolveEdgeLodTier(wb.zoom) !== "minimal";
+  const staticEdges = edgeRoutes.sceneStatic.staticEdges;
+  const sceneEdgeCount = staticEdges.length;
+  const showBundleBadges = resolveEdgeLodTier(wb.zoom, false, sceneEdgeCount) !== "minimal";
   if (!showBundleBadges && wb.hoveredEdgeBundleKey !== null) {
     wb.hoveredEdgeBundleKey = null;
   }
@@ -967,7 +972,6 @@ export function drawWorkflowEdges2D(
     ? layoutEdgeBundleBadges(ctx, edgeRoutes.bundleBadges, wb.zoom)
     : [];
   const { edgeSourceNodeIdx, edgeTargetNodeIdx } = edgeRoutes.sceneStatic.activeModeStatic;
-  const staticEdges = edgeRoutes.sceneStatic.staticEdges;
   wb.renderedEdgeBundleBadgeHitBoxes = showBundleBadges
     ? buildEdgeBundleBadgeHitBoxes(
         laidOutBadges,
@@ -1012,7 +1016,7 @@ export function drawWorkflowEdges2D(
       orderIdx,
     } = item;
     const { smoothHighlight, edgeTemporalPresence, fadeProfile } = edgeProfile;
-    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted, sceneEdgeCount);
     if (
       edgeLodTier === "minimal" ||
       smoothHighlight <= EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD ||
@@ -1137,7 +1141,7 @@ export function drawWorkflowEdges2D(
           : 0;
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
-      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12);
+      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12, sceneEdgeCount);
       const rawEdgeColors = resolveEdgeEndpointColors({
         mainlineAccentHex,
         isDimmed: touchesOtherDoc,
@@ -1317,7 +1321,7 @@ export function drawWorkflowEdges2D(
     } = item;
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
     const { edgeStyle } = frame;
-    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted, sceneEdgeCount);
 
     const neutralWireHex = lerpHexColor(
       frame.theme.tokens["ink.muted"],

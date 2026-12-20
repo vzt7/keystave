@@ -76,7 +76,11 @@ import { sculptureObstacleBounds3D, UniformSpatialGrid } from "../spatialGrid.ts
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { EdgeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
-import { isBezierControlPolygonVisible, isEdgeSpanRoughlyVisible } from "../viewCulling.ts";
+import {
+  FULL_SCENE_RENDER_LIMIT,
+  isBezierControlPolygonVisible,
+  isEdgeSpanRoughlyVisible,
+} from "../viewCulling.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
 const obstacleGrid3d = new UniformSpatialGrid<SculptureObstacle3D>();
@@ -192,6 +196,7 @@ export function routeSandboxEdges3D(
   const { edgeSourceNodeIdx, edgeTargetNodeIdx } = sceneStatic.activeModeStatic;
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
+  const renderCompleteScene = edgeCount <= FULL_SCENE_RENDER_LIMIT;
   const { canvasRect3d } = gpuPass;
   const viewCenterCx = (canvasRect3d.minX + canvasRect3d.maxX) * 0.5;
   const viewCenterCy = (canvasRect3d.minY + canvasRect3d.maxY) * 0.5;
@@ -371,7 +376,7 @@ export function routeSandboxEdges3D(
       isBundleHovered ||
       (Boolean(spotlightSet) && (s.inSpotlight || tNode.inSpotlight)) ||
       (prevHighlight !== undefined && prevHighlight > 0.56);
-    if (!preForceKeep) {
+    if (!renderCompleteScene && !preForceKeep) {
       const spanDist = Math.hypot(tNode.roofX - s.roofX, tNode.roofY - s.roofY);
       const archMargin = Math.max(128, spanDist * 0.42);
       if (
@@ -694,6 +699,7 @@ export function routeSandboxEdges3D(
     item.roofSpline = roofSpline;
 
     if (
+      !renderCompleteScene &&
       !isEdgeHighlighted &&
       !isBezierControlPolygonVisible(
         s.roofX,
@@ -795,7 +801,8 @@ export function drawSandboxEdges3D(
   edgeRoutes: SandboxEdgeRoutes3D,
 ) {
   const { preparedEdges3d } = edgeRoutes;
-  const showBundleBadges = resolveEdgeLodTier(wb.zoom) !== "minimal";
+  const sceneEdgeCount = scene.sceneStatic.staticEdges.length;
+  const showBundleBadges = resolveEdgeLodTier(wb.zoom, false, sceneEdgeCount) !== "minimal";
   if (!showBundleBadges && wb.hoveredEdgeBundleKey !== null) {
     wb.hoveredEdgeBundleKey = null;
   }
@@ -844,7 +851,7 @@ export function drawSandboxEdges3D(
       bundleMix,
     } = item;
     const { smoothHighlight, edgeTemporalPresence, fadeProfile } = edgeProfile;
-    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted, sceneEdgeCount);
     if (
       edgeLodTier === "minimal" ||
       smoothHighlight <= EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD ||
@@ -945,7 +952,7 @@ export function drawSandboxEdges3D(
           : 0;
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
-      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12);
+      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12, sceneEdgeCount);
       const rawEdgeColors = resolveEdgeEndpointColors({
         mainlineAccentHex,
         isDimmed: isEdgeOutsideActiveFile,
@@ -1136,7 +1143,7 @@ export function drawSandboxEdges3D(
     } = item;
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
     const { edgeStyle } = frame;
-    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted, sceneEdgeCount);
 
     const neutralWireHex = lerpHexColor(
       frame.theme.tokens["ink.muted"],

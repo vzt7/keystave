@@ -19,6 +19,7 @@ import { computeNodeAnimPhase } from "../drawPrimitives.ts";
 import { type FrameTheme, sdfStyleInputs } from "../theme/frameTheme.ts";
 import {
   computeVisibleCanvasRect3D,
+  FULL_SCENE_RENDER_LIMIT,
   is3DNodeVisible,
   shouldKeepNodeUnculled,
 } from "../viewCulling.ts";
@@ -42,6 +43,7 @@ export function renderSandboxGpuBase3D(
   const canvasRect3d = computeVisibleCanvasRect3D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   // Filter visible 3D node models first, then depth-sort only the visible subset
   const sortedModels = primarySandboxEntries;
+  const renderCompleteScene = primarySandboxEntries.length <= FULL_SCENE_RENDER_LIMIT;
   const visibleModels = primarySandboxEntries
     .filter(([, item]) => {
       if (item.temporalPresence < 0.012) {
@@ -56,7 +58,7 @@ export function renderSandboxGpuBase3D(
         expandMix: item.expandMix,
         isActivelyDragged: activelyDraggedNodeId === cleanId,
       });
-      return is3DNodeVisible(rig, item, canvasRect3d, undefined, forceKeep);
+      return renderCompleteScene || is3DNodeVisible(rig, item, canvasRect3d, undefined, forceKeep);
     })
     .sort((a, b) => b[1].depth - a[1].depth);
 

@@ -132,5 +132,7 @@ export function render3DIsometricSandboxScene(
     edgeRoutes.preparedEdges3d.length,
     scene.filteredScene3d.renderableNodes.length,
     scene.filteredScene3d.renderableEdges.length,
+    scene.sceneStatic.edgeBundles.length,
+    scene.sceneStatic.edgeBundles.reduce((sum, bundle) => sum + bundle.members.length, 0),
   );
 }

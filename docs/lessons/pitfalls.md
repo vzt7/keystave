@@ -128,8 +128,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `workbench.test.ts` "canvas toolbar drops badges, then labels, …" and "expanded drawer leaves the canvas room for its toolbar beside the pinned sidebar".
 
 ### [PIT-46] Dragging the timeline, canvas, resize grips or sliders selects text across the HUD
-- **Cause**: A `mousedown` without `preventDefault()` lets WebKit start a DOM range selection once the pointer crosses into `.drawer-full-body`, and a `window` `blur` mid-drag skips `mouseup`, leaving drag classes stuck.
-- **Rule**: Every custom drag (`timelineControls.ts`, `pointerDrag.ts`, `leftSidebar.ts`, `documentDrawer.ts`, `boardViewPlugin.ts`) uses pointer events instead of HTML5 `draggable="true"` (which Tauri's native `DragDrop` handler intercepts on WKWebView), locks `body` with its drag class (`ks-timeline-dragging`, `ks-canvas-dragging`, `ks-drawer-resizing`, `ks-board-dragging`), and clears it on `mouseup`/`pointerup`, `Escape`, and `window` `blur` ([workbench-and-editor.md](../modules/workbench-and-editor.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md), [canvas-engine.md](../modules/canvas-engine.md)).
+- **Cause**: A drag without `preventDefault()` starts text selection, and a window blur can skip cleanup.
+- **Rule**: Custom drags use pointer events, lock the body with a scoped drag class, and clear it on pointer-up, `Escape`, and blur ([workbench-and-editor.md](../modules/workbench-and-editor.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md), [canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `workbench.test.ts` and `drawerInput.test.tsx` PIT-46 tests.
 
 ### [PIT-47] Clicking inside a popover or droplist closes its parent dock
@@ -148,8 +148,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `createProjectModal.test.tsx` tab switch/remount assertions and `workbench.test.ts` PIT-50 CSS/TSX assertions.
 
 ### [PIT-51] Scrollbars float inward instead of hugging container edges
-- **Cause**: Declaring standard `scrollbar-width: thin` or `scrollbar-color` alongside `*::-webkit-scrollbar*` disables `::-webkit-scrollbar` pseudo-element styling in modern WebKit (Safari/WKWebView 26.2+) and Chromium (121+), causing native OS `thin` overlay scrollbars to render inset from container edges; additionally, `canvas`-mode `.drawer-head`/`.drawer-full-body` matched `var(--drawer-w)` without subtracting `.ks-editor-pane`'s `1px` `border-left` (clipping 1px on the right), `.ap-conv-menu` placed horizontal container padding outside `.ap-conv-list`, and `.ap-hijack-prompt-pre`/`.ks-update-notes` repeated bare `scrollbar-width: thin`.
-- **Rule**: Keep unlayered `4px` `*::-webkit-scrollbar*` rules in `tokens.css` and gate `scrollbar-width: thin` / `scrollbar-color` inside `@supports not selector(::-webkit-scrollbar)` (Firefox fallback only); never emit bare `scrollbar-width: thin` or `scrollbar-color` in any stylesheet, always pair `scrollbar-width: none` with `::-webkit-scrollbar { display: none; }`, keep `.drawer-head`/`.drawer-full-body` at `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px); max-width: none;`, and put horizontal padding inside scroll viewports rather than outer container wrappers ([DESIGN.md](../../DESIGN.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Cause**: Standard scrollbar properties can disable WebKit pseudo-element styling and inset the native overlay scrollbar. A one-pixel drawer border also exposed a right-edge clip.
+- **Rule**: Keep WebKit rules unlayered, gate Firefox properties behind feature detection, pair hidden scrollbars with the pseudo-element rule, and size drawer bodies around the border ([DESIGN.md](../../DESIGN.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `workbench.test.ts` PIT-51 CSS guards and `reactHouseRules.test.ts`.
 
 ## Drawer and editor
@@ -178,8 +178,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `canvasPerf.test.ts` PIT-44 test; `workbench.test.ts` cached bounds check.
 
 ### [PIT-52] Right drawer flashes or restarts from `0px` when switching top stage tabs (`Canvas | Chat`)
-- **Cause**: `preview` mode collapsed `.ks-graph-pane` (`flex: 0 0 0px; width: 0`) and flipped `.ks-editor-pane` to `flex: 1` (`flex-basis: 0%`) with `margin-left: var(--sidebar-width)` and a separate `transition` omitting `opacity`, while `canvas` mode returned to `flex: 0 0 var(--drawer-w)` (`flex-basis`) and capped `drawer-head`/`drawer-full-body` at `max-width: calc(var(--drawer-w) - 1px)`. Stage switches reset `flex-basis`, snapped `margin-left`/inner width, or jumped `opacity`, restarting from `0px`; `setStageMode` omitted `wb.drawerTransitionHoldUntilMs`, bubbled `transitionend` cleared it, and `#stage-mode-segmented` was missing from `DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT`.
-- **Rule**: Keep `.ks-graph-pane` `flex: 1 1 0%` (fading only `opacity` in `preview`) and `.ks-editor-pane` right-anchored (`flex: 0 0 auto; margin-left: 0;`) with one `width`/`border-color`/`opacity` transition (`calc(100% - var(--sidebar-width))` in pinned `preview`; `var(--drawer-w)` or `0px` in `canvas`). Size `.drawer-head`/`.drawer-full-body` to `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px); max-width: none;`, arm `wb.drawerTransitionHoldUntilMs` on stage switches (`ev.target === pane` in `transitionend`), pause settled `preview` renders (`frameLoop.ts`), skip `fitCanvasToolbar` in `preview`, and exempt `#stage-mode-segmented` ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Cause**: Stage switches reset flex sizing, margins, opacity, or transition holds, restarting the drawer from zero and repainting a stale width.
+- **Rule**: Keep the graph flexed, anchor the drawer on the right, use one width/border/opacity transition, arm the transition hold, and exempt the stage selector ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `workbench.test.ts` PIT-52 test; `canvasPerf.test.ts` stage transition hold & `transitionend` test.
 
 ## Canvas rendering and interaction
@@ -364,3 +364,13 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 ### [PIT-62] Dense graph completeness
 - **Rule**: Dense views retain every node, edge and bundle member. LOD may reduce detail, never route or draw a graph sample.
 - **Guard**: `canvasPerf`, `layoutPerf`.
+
+### [PIT-63] The backdrop or captions jump during a camera/view transition
+- **Cause**: The WebGL scene transition renders two FBOs while both layers share one Canvas2D overlay. Clearing the overlay for the incoming layer removed the outgoing captions and edge marks before the scene dissolve was composited.
+- **Rule**: In direct WebGL mode, clear the overlay once before the outgoing layer, draw both overlay layers with the same source-over alphas as the FBO transition, and restore temporary layer camera state before the next frame. Canvas2D fallback keeps its existing temporary-canvas alpha path.
+- **Guard**: `canvasPerf.test.ts` transition overlay parity test.
+
+### [PIT-64] A small graph loses nodes or edges while orbiting
+- **Cause**: View-frustum culling was allowed to drop a node or route while a fitted camera was settling at a new yaw or pitch. The resulting frame looked like a data omission even though the graph snapshot was complete.
+- **Rule**: Scenes up to 256 renderable nodes or edges stay fully routed and drawn during camera changes. Larger scenes may cull outside the viewport, while never sampling the graph input.
+- **Guard**: `tests/project-e2e/medium.mjs` requires complete 2D and 3D frame counts before and after a real 3D orbit.

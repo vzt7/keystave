@@ -35,6 +35,7 @@ import type { FrameTheme } from "../theme/frameTheme.ts";
 import { lerpHexColor } from "../theme/themeColor.ts";
 import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
 import {
+  FULL_SCENE_RENDER_LIMIT,
   computeVisibleWorldRect2D,
   isRectOverlapping,
   shouldKeepNodeUnculled,
@@ -124,6 +125,7 @@ export function drawWorkflowNodeCards2D(
       };
     },
   );
+  const renderCompleteScene = orderedWorkflowEntries.length <= FULL_SCENE_RENDER_LIMIT;
 
   const glRuntime = getActiveCanvasGlRuntime();
   const gl = glRuntime?.getGlContext() ?? null;
@@ -202,7 +204,7 @@ export function drawWorkflowNodeCards2D(
     const hitMaxX = Math.max(item.wx + CARD_W, worldBoxX + worldCardW);
     const hitMaxY = Math.max(item.wy + CARD_H, worldBoxY + worldCardH);
 
-    if (!forceKeep && !isRectOverlapping(hitMinX, hitMinY, hitMaxX, hitMaxY, viewRect2d)) {
+    if (!renderCompleteScene && !forceKeep && !isRectOverlapping(hitMinX, hitMinY, hitMaxX, hitMaxY, viewRect2d)) {
       continue;
     }
     visibleNodeCount++;

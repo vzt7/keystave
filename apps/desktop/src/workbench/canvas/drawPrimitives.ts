@@ -41,6 +41,7 @@ export function drawScreenBackdrop(
   frame: FrameTheme,
   viewMode: "2d" | "3d",
   animTick = 0,
+  options: { clearOverlay?: boolean } = {},
 ) {
   const glRuntime = getActiveCanvasGlRuntime();
   const directGl = sharedSdfStudioRenderer.isDirectScreenMode();
@@ -48,7 +49,12 @@ export function drawScreenBackdrop(
   // When WebGL2 renders directly to `#bitemporal-graph-canvas`, `ctx` is `#ks-canvas-overlay` on top,
   // so it must clear to transparent rather than painting an opaque `canvas.ground` over the GL layer.
   if (directGl) {
-    ctx.clearRect(0, 0, w, h);
+    // A 2D↔3D transition renders both GL layers before compositing them. The overlay is
+    // composited in the same pass, so only the outgoing layer may clear it. Clearing again
+    // for the incoming layer erases the outgoing captions/edges before their alpha is applied.
+    if (options.clearOverlay !== false) {
+      ctx.clearRect(0, 0, w, h);
+    }
     if (viewMode === "2d" && glRuntime?.isGlActive()) {
       const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
       glRuntime.renderBackdrop2DPass(w, h, dpr, wb.panX, wb.panY, wb.zoom, frame);

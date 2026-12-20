@@ -58,6 +58,10 @@ export interface FrameProfilerReport {
   phases: Record<FramePerfPhase, PhasePercentiles>;
   visibleNodes: number;
   visibleEdges: number;
+  /** Number of cross-document edge bundles prepared for the current scene. */
+  bundleCount: number;
+  /** Total members across those bundles. */
+  bundleMemberCount: number;
   totalNodes: number;
   totalEdges: number;
   longTaskCount: number;
@@ -81,6 +85,8 @@ let lastFrameBeginMs = 0;
 
 let lastVisibleNodes = 0;
 let lastVisibleEdges = 0;
+let lastBundleCount = 0;
+let lastBundleMemberCount = 0;
 let lastTotalNodes = 0;
 let lastTotalEdges = 0;
 
@@ -139,6 +145,8 @@ export function resetFrameProfiler(): void {
   lastFrameBeginMs = 0;
   lastVisibleNodes = 0;
   lastVisibleEdges = 0;
+  lastBundleCount = 0;
+  lastBundleMemberCount = 0;
   lastTotalNodes = 0;
   lastTotalEdges = 0;
   longTaskCount = 0;
@@ -184,10 +192,14 @@ export function setFrameSceneCounts(
   visibleEdges: number,
   totalNodes: number,
   totalEdges: number,
+  bundleCount = 0,
+  bundleMemberCount = 0,
 ): void {
   if (!profilerEnabled) return;
   lastVisibleNodes = visibleNodes;
   lastVisibleEdges = visibleEdges;
+  lastBundleCount = bundleCount;
+  lastBundleMemberCount = bundleMemberCount;
   lastTotalNodes = totalNodes;
   lastTotalEdges = totalEdges;
 }
@@ -277,6 +289,8 @@ export function getFrameProfilerReport(): FrameProfilerReport {
     phases,
     visibleNodes: lastVisibleNodes,
     visibleEdges: lastVisibleEdges,
+    bundleCount: lastBundleCount,
+    bundleMemberCount: lastBundleMemberCount,
     totalNodes: lastTotalNodes,
     totalEdges: lastTotalEdges,
     longTaskCount,

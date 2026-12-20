@@ -14732,3 +14732,42 @@ test("Bottom dock What-If buttons use borderless surface-tint hovers and replace
     assert.match(rule, /border-color:\s*transparent;/, `${label} must keep border-color: transparent`);
   }
 });
+
+test("Bottom dock uses neutral tab accents, compact metric chips, and equal timeline/What-If content heights", () => {
+  const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
+
+  const slider = bottomDockCss.match(/\.aeon-dock-tab-slider\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(slider, /background:\s*var\(--surface-hover-pill\);/);
+  assert.match(slider, /border:\s*1px solid var\(--border-hover-pill\);/);
+  assert.doesNotMatch(
+    bottomDockCss,
+    /(?:\.aeon-dock-tab-btn\.active \.ks-svg-icon|#bottom-dock-tab-whatif\.active \.ks-svg-icon)\s*\{[^}]*#(?:10B981|38BDF8)/i,
+    "bottom dock tab icons must not use saturated green or blue accents",
+  );
+
+  const metricPill = bottomDockCss.match(/\.tl-metric-pill\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(metricPill, /display:\s*inline-flex;/);
+  assert.match(metricPill, /min-height:\s*22px;/);
+  assert.match(metricPill, /background:\s*var\(--surface-control\);/);
+  assert.match(metricPill, /border:\s*1px solid var\(--border-control\);/);
+  assert.match(
+    bottomDockCss,
+    /\.tl-metric-pill\.restored-active\s*\{[^}]*background:\s*var\(--surface-active-wash\);[^}]*border-color:\s*var\(--border-active-wash\);/,
+  );
+
+  assert.match(
+    bottomDockCss,
+    /#bottom-dock-panel-whatif\s*\{[^}]*height:\s*66px;[^}]*min-height:\s*66px;[^}]*max-height:\s*66px;/,
+    "What-If panel must match the timeline panel height",
+  );
+  assert.match(
+    bottomDockCss,
+    /#bottom-dock-panel-whatif \.whatif-transport-group,[\s\S]*?#bottom-dock-panel-whatif \.whatif-branches-well\s*\{[^}]*height:\s*52px;[^}]*min-height:\s*52px;[^}]*max-height:\s*52px;/,
+    "What-If controls must match the timeline content well height",
+  );
+  assert.match(
+    bottomDockCss,
+    /#bottom-dock-panel-whatif \.whatif-branch-card\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/,
+    "compact What-If cards must keep the branch actions in the reduced-height well",
+  );
+});

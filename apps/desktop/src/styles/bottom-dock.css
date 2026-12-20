@@ -70,8 +70,8 @@
     bottom: 0;
     width: var(--dock-slider-w, calc(50% - 2px));
     border-radius: 5px;
-    background: #121218;
-    border: 1px solid rgba(255, 255, 255, 0.052);
+    background: var(--surface-hover-pill);
+    border: 1px solid var(--border-hover-pill);
     transform: translate3d(var(--dock-slider-x, 0px), 0, 0);
     transition:
       transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
@@ -114,7 +114,7 @@
     font-weight: 600;
   }
   .aeon-dock-tab-btn.active .ks-svg-icon {
-    color: #10B981;
+    color: var(--text-primary);
   }
   @keyframes ksDockHorizontalSwitchIn {
     from {
@@ -230,15 +230,44 @@
     box-sizing: border-box;
   }
   #bottom-dock-panel-whatif {
-    height: 86px;
-    min-height: 86px;
-    max-height: 86px;
+    height: 66px;
+    min-height: 66px;
+    max-height: 66px;
   }
   #bottom-dock-panel-whatif .whatif-transport-group,
   #bottom-dock-panel-whatif .whatif-branches-well {
-    height: 72px;
-    min-height: 72px;
-    max-height: 72px;
+    height: 52px;
+    min-height: 52px;
+    max-height: 52px;
+  }
+  #bottom-dock-panel-whatif .whatif-branch-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+  }
+  #bottom-dock-panel-whatif .whatif-card-top,
+  #bottom-dock-panel-whatif .whatif-card-hypo,
+  #bottom-dock-panel-whatif .whatif-compare-metrics,
+  #bottom-dock-panel-whatif .whatif-card-footer {
+    min-width: 0;
+  }
+  #bottom-dock-panel-whatif .whatif-card-pivot-tag {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #bottom-dock-panel-whatif .whatif-card-hypo {
+    display: block;
+    -webkit-line-clamp: unset;
+    white-space: nowrap;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+  }
+  #bottom-dock-panel-whatif .whatif-card-footer {
+    justify-content: flex-end;
   }
   .aeon-dock-panel.active {
     display: flex;
@@ -390,18 +419,27 @@
     flex-shrink: 0;
   }
   .tl-metric-pill {
-    padding: 2px 6.5px;
-    border-radius: 4px;
-    background: #111113;
-    border: 1px solid rgba(255, 255, 255, 0.044);
+    display: inline-flex;
+    align-items: center;
+    min-height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: var(--surface-control);
+    border: 1px solid var(--border-control);
     color: var(--text-secondary);
+    line-height: 1;
     white-space: nowrap;
     flex-shrink: 0;
   }
+  .tl-metric-pill strong {
+    color: var(--text-primary);
+    font-weight: 650;
+    margin-inline: 3px 1px;
+  }
   .tl-metric-pill.restored-active {
-    background: #191816;
-    border-color: rgba(255, 255, 255, 0.075);
-    color: #faf9f5;
+    background: var(--surface-active-wash);
+    border-color: var(--border-active-wash);
+    color: var(--text-secondary);
   }
 
   /* Recessed Chronograph Vernier Ruler Well (Zero Gradients, Fixed 52px Height, Multi-LOD & Zoomable) */
@@ -1024,7 +1062,7 @@
 
   /* ── Counterfactual What-If Bottom Dock Panel (#bottom-dock-panel-whatif) — Zero Gradients, Zero Left-Border ── */
   #bottom-dock-tab-whatif.active .ks-svg-icon {
-    color: #38BDF8;
+    color: var(--text-primary);
   }
   .whatif-tab-count {
     font-family: var(--font-mono);
@@ -1034,9 +1072,9 @@
     height: 15px;
     line-height: 15px;
     border-radius: 4px;
-    background: #14141C;
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    color: #7DD3FC;
+    background: var(--surface-control);
+    border: 1px solid var(--border-control);
+    color: var(--text-secondary);
   }
   .whatif-active-branch-pill {
     display: inline-flex;

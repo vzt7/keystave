@@ -206,17 +206,19 @@ export function describeByokConnectionTest(
 
 /**
  * After switching provider presets, drops the preset's guessed models that the provider does not
- * list. Models the user picked are never pruned, and the list never ends up empty.
+ * list. Models the user picked are never pruned. An empty endpoint response keeps an initially
+ * empty selection empty instead of manufacturing a model ID.
  */
 export function reconcileByokModelsWithRemote(
   models: readonly string[],
   activeModel: string,
   remote: readonly string[],
 ): { models: string[]; activeModel: string } {
-  const listed = models.filter((m) => remote.includes(m));
+  const live = remote.map((m) => m.trim()).filter(Boolean);
+  const listed = models.filter((m) => live.includes(m));
   if (listed.length === 0) {
-    const fallback = remote.includes(activeModel) ? activeModel : (remote[0] ?? activeModel);
-    return { models: [fallback], activeModel: fallback };
+    const fallback = live.includes(activeModel) ? activeModel : (live[0] ?? activeModel);
+    return fallback ? { models: [fallback], activeModel: fallback } : { models: [], activeModel: "" };
   }
   return { models: listed, activeModel: listed.includes(activeModel) ? activeModel : listed[0] };
 }

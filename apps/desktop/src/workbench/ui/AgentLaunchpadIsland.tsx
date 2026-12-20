@@ -16,12 +16,11 @@ import {
   copyExternalMcpOnboardPrompt,
   requestEnableLocalModelWithPopover,
 } from "../agent/agentSkills.ts";
-import { resolveOnboardingPresetModel } from "../agent/firstRunOnboardingModel.ts";
 import { openMutationsSidebarPanel } from "../sidebar/leftSidebar.ts";
 import { agentStore } from "../agent/agentStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpcResult } from "../core/ipc.ts";
+import { callIpcResult, getTauriInvoke } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { syncByokEnableToggleUi, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
@@ -95,21 +94,13 @@ function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: st
   if (prov === "openai") {
     return {
       baseUrl: "https://api.openai.com/v1",
-      model: resolveOnboardingPresetModel({
-        id: "openai",
-        provider: prov,
-        catalogProvider: "openai",
-      }),
+      model: "",
     };
   }
   if (prov === "anthropic") {
     return {
       baseUrl: "https://api.anthropic.com",
-      model: resolveOnboardingPresetModel({
-        id: "anthropic",
-        provider: prov,
-        catalogProvider: "anthropic",
-      }),
+      model: "",
     };
   }
   return { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" };
@@ -243,12 +234,45 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     model: string;
     apiKey?: string;
   }) => {
-    const cleanModel = params.model.trim() || "qwen2.5:14b";
     const cleanUrl = params.baseUrl.trim() || "http://127.0.0.1:11434/v1";
     const cleanKey = params.apiKey?.trim() || undefined;
     const detectedEnvVar = !cleanKey
       ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === params.provider && k.present)?.env_var
       : undefined;
+    const isLocal = params.provider === "openai-compatible" &&
+      /(?:127\.0\.0\.1|localhost)/i.test(cleanUrl);
+    let cleanModel = params.model.trim() || (isLocal ? "qwen2.5:14b" : "");
+    if (!isLocal) {
+      const invoke = getTauriInvoke();
+      if (invoke) {
+        try {
+          const listed = await invoke("byok_list_models", {
+            draft: {
+              scope: "global",
+              provider: params.provider,
+              base_url: cleanUrl,
+              api_key: cleanKey,
+              api_key_env: detectedEnvVar,
+            },
+          });
+          const endpointModels = Array.isArray(listed)
+            ? listed.filter((model): model is string => typeof model === "string" && model.trim().length > 0)
+            : [];
+          if (cleanModel && !endpointModels.includes(cleanModel)) {
+            cleanModel = "";
+          } else if (!cleanModel) {
+            cleanModel = endpointModels[0]?.trim() ?? "";
+          }
+        } catch {
+          // The normal error below keeps the launchpad closed until a model is available.
+        }
+      }
+    }
+    if (!cleanModel) {
+      const text = lang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
+      setQuickStatus({ state: "error", text });
+      return;
+    }
     setQuickStatus({ text: t("agent.quickEnabling") });
     const { error } = await callIpcResult("configure_byok_provider", {
       scope: "global",

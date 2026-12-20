@@ -256,7 +256,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const editorial = resolveAsideEditorialCopy(s.step, s.track, effectiveSubtab);
 
   const eff = snap?.byok?.effective_config;
-  const activeModel = (byokReady && eff?.model ? eff.model : s.model.trim()) || "qwen2.5:14b";
+  const activeModel = (byokReady && eff?.model ? eff.model : s.model.trim()) || "";
   const showBuiltinSpec = s.track !== "mcp" || byokReady;
   const showMcpSpec = s.track !== "builtin" || mcpReadyStage;
   const trackModeLabel =
@@ -1029,7 +1029,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             type="text"
                             id="onboarding-byok-model"
                             value={s.model}
-                            placeholder="qwen2.5:14b / deepseek-chat"
+                            placeholder="provider-model-id"
                             spellCheck={false}
                             autoComplete="off"
                             onChange={(ev) => setOnboardingModel(ev.target.value)}

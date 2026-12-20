@@ -331,8 +331,8 @@ export class WorkbenchState {
   activeByokScopeTab: ByokScopeViewId = "global";
   activeProjectByokPolicy: ByokProjectPolicyId = "inherit";
   editingByokEnabled = false;
-  editingByokModels: string[] = ["qwen2.5:14b", "qwen2.5:7b"];
-  editingActiveModel = "qwen2.5:14b";
+  editingByokModels: string[] = [];
+  editingActiveModel = "";
   /** Models the settings form's provider listed (`byok_list_models`), keyed by `byokDraftKey`. */
   byokRemoteModels: { key: string; models: string[] } | null = null;
   /** The models.dev catalog for the form's provider (`byok_catalog_models`), keyed by `byokCatalogKey`. */

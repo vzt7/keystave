@@ -89,6 +89,7 @@ beforeEach(() => {
   (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
     core: {
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "byok_list_models") return ["openai-live-model"];
         if (cmd === "dispatch_ipc") {
           calls.push({
             command: String(args.command ?? ""),
@@ -163,6 +164,7 @@ test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates loc
         (c) =>
           c.command === "configure_byok_provider" &&
           c.payload.provider === "openai" &&
+          c.payload.model === "openai-live-model" &&
           c.payload.api_key === undefined &&
           c.payload.api_key_env === "OPENAI_API_KEY",
       ),

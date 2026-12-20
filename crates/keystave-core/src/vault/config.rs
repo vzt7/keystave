@@ -161,9 +161,6 @@ impl RouterSection {
                 out.push(trimmed.to_string());
             }
         }
-        if out.is_empty() {
-            out.push(default_model());
-        }
         out
     }
 
@@ -217,10 +214,10 @@ fn default_provider() -> String {
     "ollama".to_string()
 }
 fn default_model() -> String {
-    "qwen2.5:14b".to_string()
+    String::new()
 }
 fn default_models() -> Vec<String> {
-    vec!["qwen2.5:14b".to_string(), "qwen2.5:7b".to_string()]
+    Vec::new()
 }
 fn default_base_url() -> String {
     "http://127.0.0.1:11434/v1".to_string()

@@ -1192,7 +1192,7 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
     describeByokConnectionTest({ ok: false, status: 401, latency_ms: 80, message: "bad key" }, "m", "zh"),
     { state: "error", text: "连接失败（HTTP 401）: bad key" },
   );
-  // Switching presets drops guessed models the provider does not serve, never emptying the list.
+  // Switching presets drops guessed models the provider does not serve while retaining explicit selections.
   assert.deepEqual(
     reconcileByokModelsWithRemote(["gpt-4.1", "o4-mini", "gone"], "gone", ["o4-mini", "gpt-4.1"]),
     { models: ["gpt-4.1", "o4-mini"], activeModel: "gpt-4.1" },
@@ -1202,6 +1202,7 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
     activeModel: "llama3",
   });
   assert.deepEqual(reconcileByokModelsWithRemote(["x"], "x", []), { models: ["x"], activeModel: "x" });
+  assert.deepEqual(reconcileByokModelsWithRemote([], "", []), { models: [], activeModel: "" });
 
   // Model picker: the endpoint's list wins and borrows models.dev traits; then models.dev; then bundled.
   const catalog = [

@@ -12,6 +12,14 @@ use super::types::{
 };
 use super::WorkbenchController;
 
+fn is_local_chat_endpoint(provider: &str, base_url: &str) -> bool {
+    let provider = provider.trim().to_ascii_lowercase();
+    provider == "ollama"
+        || provider == "lmstudio"
+        || (provider == "openai-compatible"
+            && (base_url.contains("127.0.0.1") || base_url.contains("localhost")))
+}
+
 impl WorkbenchController {
     /// Sets how far the built-in assistant may act without asking (`[agent] permission` in
     /// `home_dir/config.toml`; one setting for every project).
@@ -210,28 +218,32 @@ impl WorkbenchController {
         } else {
             provider.trim().to_string()
         };
-        let clean_model = if model.trim().is_empty() {
-            models
-                .first()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "qwen2.5:14b".to_string())
+        let clean_url = if base_url.trim().is_empty() {
+            "http://127.0.0.1:11434/v1".to_string()
         } else {
+            base_url.trim().to_string()
+        };
+        let clean_model = if !enabled {
+            String::new()
+        } else if !model.trim().is_empty() {
             model.trim().to_string()
+        } else if let Some(model) = models.iter().map(|s| s.trim()).find(|s| !s.is_empty()) {
+            model.to_string()
+        } else if is_local_chat_endpoint(&clean_provider, &clean_url) {
+            "qwen2.5:14b".to_string()
+        } else {
+            String::new()
         };
         let mut clean_models = Vec::new();
-        clean_models.push(clean_model.clone());
+        if !clean_model.is_empty() {
+            clean_models.push(clean_model.clone());
+        }
         for m in models {
             let trimmed = m.trim();
             if !trimmed.is_empty() && !clean_models.iter().any(|existing| existing == trimmed) {
                 clean_models.push(trimmed.to_string());
             }
         }
-        let clean_url = if base_url.trim().is_empty() {
-            "http://127.0.0.1:11434/v1".to_string()
-        } else {
-            base_url.trim().to_string()
-        };
         let typed_key = api_key.map(str::trim).filter(|k| !k.is_empty());
         let validated_env = api_key_env.map(validate_api_key_env_name).transpose()?;
 

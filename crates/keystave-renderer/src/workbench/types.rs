@@ -88,11 +88,18 @@ pub struct ByokRouterView {
 impl From<&RouterSection> for ByokRouterView {
     fn from(cfg: &RouterSection) -> Self {
         let key = cfg.api_key.trim();
+        let (model, models) = if cfg.enabled {
+            (cfg.model.clone(), cfg.models.clone())
+        } else {
+            // A disabled router may come from an older config that still contains a model.
+            // Keep that stale value out of snapshots and the desktop runtime until re-enabled.
+            (String::new(), Vec::new())
+        };
         Self {
             enabled: cfg.enabled,
             provider: cfg.provider.clone(),
-            model: cfg.model.clone(),
-            models: cfg.models.clone(),
+            model,
+            models,
             base_url: cfg.base_url.clone(),
             api_key_env: cfg.api_key_env.clone(),
             override_global: cfg.override_global,

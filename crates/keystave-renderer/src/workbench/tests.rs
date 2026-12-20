@@ -44,6 +44,18 @@ fn router_view_masks_the_key() {
 }
 
 #[test]
+fn disabled_router_view_clears_legacy_chat_models() {
+    let view = ByokRouterView::from(&RouterSection {
+        enabled: false,
+        model: "legacy-cloud-model".into(),
+        models: vec!["legacy-cloud-model".into()],
+        ..RouterSection::default()
+    });
+    assert!(view.model.is_empty());
+    assert!(view.models.is_empty());
+}
+
+#[test]
 fn stored_key_only_survives_an_unchanged_endpoint() {
     let existing = router("openai", "https://api.openai.com/v1", "sk-keep");
     assert_eq!(

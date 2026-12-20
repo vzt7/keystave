@@ -1,6 +1,5 @@
 // Pure first-run onboarding state, persistence, environment recommendation, and form validation.
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
-import { getCatalogModelsForProvider } from "../../piAiBrowserShim.ts";
 import type { AgentEnvironmentProbe, LangCode, RuntimeSnapshot } from "../core/types.ts";
 
 export const FIRST_RUN_ONBOARDING_STORAGE_KEY = "keystave_first_run_onboarding_v1";
@@ -46,9 +45,9 @@ export interface OnboardingPresetSpec {
   labelEn: string;
   provider: PiProviderKind;
   baseUrl: string;
-  /** Local presets may provide a fallback. Cloud presets resolve this from the bundled catalog. */
+  /** Local presets may provide a fallback. Cloud presets stay empty until their endpoint responds. */
   model?: string;
-  /** Provider key used by the bundled models.dev catalog, when it differs from the runtime kind. */
+  /** Provider key used by catalog search metadata, when it differs from the runtime kind. */
   catalogProvider?: string;
   requiresApiKey: boolean;
 }
@@ -123,19 +122,13 @@ export function resolveOnboardingPresetEnvVar(presetId: OnboardingPresetId): str
 }
 
 /**
- * Returns the current bundled provider catalog for an onboarding preset. The package catalog is
- * refreshed with the desktop dependency, so presets do not pin retired vendor model IDs.
+ * Returns the local fallback model for an onboarding preset. Cloud presets intentionally return
+ * an empty list until their endpoint returns a model ID.
  */
 export function resolveOnboardingPresetModels(
   preset: Pick<OnboardingPresetSpec, "id" | "provider" | "catalogProvider" | "model">,
 ): string[] {
-  const catalogModels = preset.catalogProvider
-    ? getCatalogModelsForProvider(preset.catalogProvider)
-        .map((entry) => entry.id.trim())
-        .filter(Boolean)
-    : [];
   const fallback = preset.model?.trim();
-  if (catalogModels.length > 0) return catalogModels;
   return fallback ? [fallback] : [];
 }
 

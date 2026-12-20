@@ -28,7 +28,6 @@ import {
   resolveDefaultOnboardingMcpClient,
   resolveOnboardingPresetEnvVar,
   resolveOnboardingPresetModel,
-  resolveOnboardingPresetModels,
   resolveRecommendedOnboardingTrack,
   shouldAutoOpenFirstRunOnboarding,
   validateOnboardingBuiltinForm,
@@ -121,7 +120,7 @@ function createInitialState(): FirstRunOnboardingStoreState {
     baseUrl: "http://127.0.0.1:11434/v1",
     apiKey: "",
     apiKeyPlaceholder: DEFAULT_API_KEY_PLACEHOLDER,
-    model: "qwen2.5:14b",
+    model: "",
     agentPermission: "confirm_risky",
     mcpPermission: "allow_writes",
     mcpClient: "prompt",
@@ -229,7 +228,7 @@ export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
   const endpointChanged =
     normalizePiProvider(previous.provider) !== normalizePiProvider(preset.provider) ||
     normalizedEndpoint(previous.baseUrl) !== normalizedEndpoint(nextUrl);
-  const nextModel = probeRt?.models[0] || resolveOnboardingPresetModel(preset);
+  const nextModel = probeRt?.models[0] || (preset.requiresApiKey ? "" : resolveOnboardingPresetModel(preset));
   const fetchedModels = probeRt ? [...probeRt.models] : [];
   const byokStatus: OnboardingStatusState = probeRt
     ? {
@@ -282,7 +281,7 @@ export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void 
       provider: nextProv,
       selectedPreset: "openai",
       baseUrl: "https://api.openai.com/v1",
-      model: resolveOnboardingPresetModel(ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === "openai")!),
+      model: "",
       fetchedModels: [],
       byokStatus: { state: "idle", text: "" },
     });
@@ -291,7 +290,7 @@ export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void 
       provider: nextProv,
       selectedPreset: "anthropic",
       baseUrl: "https://api.anthropic.com",
-      model: resolveOnboardingPresetModel(ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === "anthropic")!),
+      model: "",
       fetchedModels: [],
       byokStatus: { state: "idle", text: "" },
     });
@@ -408,7 +407,12 @@ function syncFormFromSnapshot(snap: RuntimeSnapshot | null | undefined): void {
   if (globalCfg) {
     const provider = normalizePiProvider(globalCfg.provider);
     const url = globalCfg.base_url || "http://127.0.0.1:11434/v1";
-    const model = (globalCfg.model || globalCfg.models?.[0] || "qwen2.5:14b").trim();
+    const localFallback =
+      globalCfg.enabled &&
+      (provider === "openai-compatible" && isLoopbackBaseUrl(url))
+        ? "qwen2.5:14b"
+        : "";
+    const model = (globalCfg.model || globalCfg.models?.[0] || localFallback).trim();
     patch.provider = provider;
     patch.baseUrl = url;
     patch.model = model;
@@ -533,11 +537,8 @@ export async function fetchModelsForOnboarding(options: { preferAvailable?: bool
       },
     })) as string[];
     const fetchedModels = Array.isArray(models) ? models : [];
-    const preset = ONBOARDING_PROVIDER_PRESETS.find((entry) => entry.id === s.selectedPreset);
-    const bundledModels = preset ? resolveOnboardingPresetModels(preset) : [];
-    const shouldPreferAvailable = Boolean(options.preferAvailable && bundledModels.includes(currentModel));
     const nextModel =
-      fetchedModels.length > 0 && (!currentModel || shouldPreferAvailable)
+      fetchedModels.length > 0 && (!currentModel || options.preferAvailable)
         ? fetchedModels[0]!
         : currentModel;
     firstRunOnboardingStore.setState({
@@ -622,11 +623,29 @@ export async function testConnectionForOnboarding(): Promise<void> {
 }
 
 export async function saveBuiltinAndAdvance(): Promise<void> {
-  const s = firstRunOnboardingStore.getState();
+  let s = firstRunOnboardingStore.getState();
   if (s.busy) return;
-  const baseUrl = s.baseUrl.trim();
-  const model = s.model.trim();
+  let baseUrl = s.baseUrl.trim();
+  let model = s.model.trim();
   const apiKey = s.apiKey.trim();
+  const preset = ONBOARDING_PROVIDER_PRESETS.find((entry) => entry.id === s.selectedPreset);
+  const hasCredential = Boolean(
+    apiKey ||
+      wb.SNAP?.byok?.global_config?.api_key_set ||
+      wb.SNAP?.byok?.api_key_env_present ||
+      wb.agentEnvProbe?.env_keys?.some((entry) => entry.provider === s.provider && entry.present),
+  );
+  if (preset?.requiresApiKey && hasCredential) {
+    await fetchModelsForOnboarding({ preferAvailable: true });
+    s = firstRunOnboardingStore.getState();
+    baseUrl = s.baseUrl.trim();
+    model = s.model.trim();
+    if (!model || !s.fetchedModels.includes(model)) {
+      const msg = wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
+      firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: msg } });
+      return;
+    }
+  }
   const hasStoredApiKey = Boolean(wb.SNAP?.byok?.global_config?.api_key_set);
   const hasEnvApiKey = Boolean(
     wb.agentEnvProbe?.env_keys?.some((k) => k.provider === s.provider && k.present) ||

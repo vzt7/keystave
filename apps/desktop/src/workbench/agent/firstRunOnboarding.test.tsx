@@ -405,7 +405,7 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
   ).toBe(true);
 });
 
-test("cloud onboarding presets resolve model IDs from the bundled current catalog", () => {
+test("cloud onboarding presets stay blank until their endpoint returns a model", () => {
   for (const preset of [
     { id: "deepseek", provider: "openai-compatible", catalogProvider: "deepseek" },
     { id: "openrouter", provider: "openai-compatible", catalogProvider: "openrouter" },
@@ -413,9 +413,7 @@ test("cloud onboarding presets resolve model IDs from the bundled current catalo
     { id: "anthropic", provider: "anthropic", catalogProvider: "anthropic" },
   ] as const) {
     const models = resolveOnboardingPresetModels(preset);
-    expect(models.length).toBeGreaterThan(0);
-    expect(models).not.toContain("gpt-4.1");
-    expect(models).not.toContain("claude-sonnet-4-20250514");
+    expect(models).toEqual([]);
   }
   expect(
     resolveOnboardingPresetModels({ id: "lmstudio", provider: "openai-compatible", model: "local-model" }),
@@ -540,13 +538,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   // Select DeepSeek preset -> updates live topology readout & blocks save without API key.
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
   expect(byId<HTMLInputElement>("onboarding-byok-baseurl").value).toBe("https://api.deepseek.com/v1");
-  expect(byId("onboarding-topo-builtin-meta").textContent).toBe(
-    resolveOnboardingPresetModels({
-      id: "deepseek",
-      provider: "openai-compatible",
-      catalogProvider: "deepseek",
-    })[0],
-  );
+  expect(byId("onboarding-topo-builtin-meta").textContent).toBe("");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(byId("onboarding-byok-status").getAttribute("data-state")).toBe("error");
@@ -584,11 +576,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
     enabled: true,
     override_global: false,
     provider: "openai-compatible",
-    model: resolveOnboardingPresetModels({
-      id: "deepseek",
-      provider: "openai-compatible",
-      catalogProvider: "deepseek",
-    })[0],
+    model: "deepseek-chat",
     base_url: "https://api.deepseek.com/v1",
     api_key: "sk-deepseek-secret-1234",
   });

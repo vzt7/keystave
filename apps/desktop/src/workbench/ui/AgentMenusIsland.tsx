@@ -120,7 +120,7 @@ export function AgentMenusIsland({
   const switcherModels = effByok
     ? Array.isArray(effByok.models) && effByok.models.length > 0
       ? effByok.models
-      : [effByok.model || "qwen2.5:14b"]
+      : effByok.model ? [effByok.model] : []
     : [];
 
   useMenuHoverPill(

@@ -42,8 +42,8 @@ function makeSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot
       global_config: {
         enabled: false,
         provider: "openai-compatible",
-        model: "qwen2.5:14b",
-        models: ["qwen2.5:14b", "deepseek-chat"],
+        model: "",
+        models: [],
         base_url: "http://127.0.0.1:11434/v1",
         api_key_env: "",
         api_key_set: false,
@@ -54,8 +54,8 @@ function makeSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot
       project_config: {
         enabled: false,
         provider: "openai-compatible",
-        model: "qwen2.5:14b",
-        models: ["qwen2.5:14b"],
+        model: "",
+        models: [],
         base_url: "http://127.0.0.1:11434/v1",
         api_key_env: "",
         api_key_set: false,
@@ -66,8 +66,8 @@ function makeSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot
       effective_config: {
         enabled: false,
         provider: "openai-compatible",
-        model: "qwen2.5:14b",
-        models: ["qwen2.5:14b", "deepseek-chat"],
+        model: "",
+        models: [],
         base_url: "http://127.0.0.1:11434/v1",
         api_key_env: "",
         api_key_set: false,
@@ -162,7 +162,7 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
   expect(document.getElementById("byok-provider-preset-cards")?.getAttribute("data-active-provider-preset")).toBe(
     "openai-compatible",
   );
-  expect(document.querySelectorAll("#byok-models-chip-list [data-byok-model-chip]").length).toBe(2);
+  expect(document.querySelectorAll("#byok-models-chip-list [data-byok-model-chip]").length).toBe(0);
 
   // Switch provider preset to OpenAI -> slider attr, baseUrl, and models update
   fireEvent.click(document.querySelector('[data-provider-preset="openai"]')!);
@@ -175,12 +175,16 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
 
   // Add a custom model via input + Add button
   fireEvent.change(document.getElementById("settings-byok-model-input")!, {
-    target: { value: "gpt-4.1-nano" },
+    target: { value: "retired-cloud-model" },
   });
   fireEvent.click(document.getElementById("byok-add-model-btn")!);
-  expect(document.querySelector('[data-byok-model-chip="gpt-4.1-nano"]')?.classList.contains("active")).toBe(
+  expect(document.querySelector('[data-byok-model-chip="retired-cloud-model"]')?.classList.contains("active")).toBe(
     true,
   );
+  fireEvent.click(document.getElementById("byok-fetch-models-btn")!);
+  await waitFor(() => {
+    expect(document.querySelector('[data-byok-model-chip="gpt-4.1"]')).not.toBeNull();
+  });
 
   // Enter an ephemeral API key, click Save, verify loading state while IPC is pending and toast on resolve
   let resolveSave!: (val: unknown) => void;
@@ -231,7 +235,7 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
     enabled: true,
     override_global: false,
     provider: "openai",
-    model: "gpt-4.1-nano",
+    model: "gpt-4.1",
     base_url: "https://api.openai.com/v1",
     api_key: "sk-ephemeral-test-secret",
   });
@@ -337,6 +341,10 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
 
   // Entering a valid env var name clears the inline error and dispatches `api_key_env` with no `api_key`.
   fireEvent.change(envInput, { target: { value: "MY_CUSTOM_OPENAI_KEY" } });
+  fireEvent.click(document.getElementById("byok-fetch-models-btn")!);
+  await waitFor(() => {
+    expect(document.querySelector('[data-byok-model-chip="gpt-4.1"]')).not.toBeNull();
+  });
   fireEvent.click(saveBtn);
   await waitFor(() => {
     expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
@@ -443,7 +451,7 @@ test("SettingsByokIsland master toggle on Project Inherit preserves Global api_k
     scope: "global",
     enabled: false,
     provider: "openai",
-    model: "gpt-4.1",
+    model: "",
     base_url: "https://api.openai.com/v1",
     api_key_env: "OPENAI_API_KEY",
   });

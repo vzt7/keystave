@@ -389,6 +389,10 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Rule**: `enabled: false` resolves to the offline planner and never selects the provider relay. Retain endpoint settings for re-enabling.
 - **Guard**: `piHostTools.test.ts` covers the disabled-provider gate.
 
-### [PIT-69] A new cloud setup uses a retired model ID
-- **Rule**: New cloud presets use the current provider catalog or endpoint list. Preserve an explicit saved model until the user changes it.
-- **Guard**: First-run and BYOK tests cover catalog selection and endpoint refresh.
+### [PIT-69] New cloud setup uses retired IDs
+- **Rule**: Cloud presets use current endpoint/catalog IDs; preserve explicit saved models.
+- **Guard**: First-run/BYOK tests.
+
+### [PIT-70] Disabled BYOK keeps a model
+- **Rule**: Disabled writes empty `model` and `models`; cloud models come from the endpoint.
+- **Guard**: Router/runtime tests.

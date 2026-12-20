@@ -5,6 +5,15 @@ use std::net::TcpListener;
 use keystave_core::{RouterSection, StructurerRouter, Vault};
 
 #[test]
+fn disabled_router_has_no_chat_model_default() {
+    let router = RouterSection::default();
+    assert!(!router.enabled);
+    assert!(router.model.is_empty());
+    assert!(router.models.is_empty());
+    assert!(router.normalized_models().is_empty());
+}
+
+#[test]
 fn capture_rejects_sandbox_before_contacting_a_provider() {
     let tmp = tempfile::tempdir().unwrap();
     let mut vault = Vault::init_bare(tmp.path()).unwrap();
@@ -99,6 +108,7 @@ fn incompatible_local_providers_never_receive_capture_requests() {
 fn credentials_do_not_enable_a_provider_and_local_models_can_run_keyless() {
     let mut cfg = RouterSection {
         api_key_env: "PATH".into(),
+        model: "local-model".into(),
         ..Default::default()
     };
     assert!(!cfg.is_configured());

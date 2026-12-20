@@ -303,7 +303,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
     state.apiKeyEnv.trim() === (activeScopeCfg.api_key_env || "").trim();
 
   const masterToggleEnabled = showInheritCard ? Boolean(globalCfg.enabled) : state.enabled;
-  const displayModels = state.models.length > 0 ? state.models : [state.activeModel || "qwen2.5:14b"];
+  const displayModels = state.models.length > 0 ? state.models : state.activeModel ? [state.activeModel] : [];
   const activeModel = displayModels.includes(state.activeModel)
     ? state.activeModel
     : displayModels[0];
@@ -835,8 +835,8 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                   }
                   placeholder={
                     zh
-                      ? "搜索或输入模型 ID，如 qwen2.5:14b / deepseek-chat"
-                      : "Search or type model ID, e.g. qwen2.5:14b / deepseek-chat"
+                      ? "搜索或输入服务商返回的模型 ID"
+                      : "Search or type a model ID returned by the provider"
                   }
                   value={state.modelInput}
                   autoComplete="off"

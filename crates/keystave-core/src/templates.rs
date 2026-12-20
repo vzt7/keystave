@@ -34,8 +34,8 @@ default_camera = "2.5d"
 [router]
 enabled = false
 provider = "ollama"
-model = "qwen2.5:14b"
-models = ["qwen2.5:14b", "qwen2.5:7b"]
+model = ""
+models = []
 base_url = "http://127.0.0.1:11434/v1"
 "#;
 

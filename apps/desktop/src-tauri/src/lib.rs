@@ -1440,7 +1440,7 @@ impl TauriHostBridge {
                 let override_global = p.override_global.unwrap_or(false);
                 let enabled = p.enabled.unwrap_or(true);
                 let provider = p.provider.as_deref().unwrap_or("ollama");
-                let model = p.model.as_deref().unwrap_or("qwen2.5:14b");
+                let model = p.model.as_deref().unwrap_or("");
                 let models = p.models.unwrap_or_else(|| vec![model.to_string()]);
                 let base_url = p.base_url.as_deref().unwrap_or("http://127.0.0.1:11434/v1");
                 let snap = wb.configure_byok_provider(
@@ -4086,7 +4086,7 @@ kinds:
                     "scope": "global",
                     "enabled": true,
                     "provider": "ollama",
-                    "model": "qwen2.5:14b",
+                    "model": "",
                     "base_url": "http://127.0.0.1:11434/v1"
                 }),
                 Some(rev0),

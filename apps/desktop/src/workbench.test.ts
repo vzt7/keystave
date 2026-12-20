@@ -13077,13 +13077,14 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
     /\.ks-risk-filter-count\s*\{([^}]+)\}/,
     ".ks-risk-filter-count",
   );
-  assert.match(riskFilterCount, /border-radius:\s*4px;/);
+  assert.match(riskFilterCount, /border-radius:\s*0;/);
   const riskFilterButton = ruleBody(
     modalsCss,
     /\.ks-risk-filter-btn\s*\{([^}]+)\}/,
     ".ks-risk-filter-btn",
   );
-  assert.match(riskFilterButton, /height:\s*24px;/);
+  assert.match(riskFilterButton, /height:\s*32px;/);
+  assert.match(riskFilterButton, /min-height:\s*32px;/);
   assert.match(riskFilterButton, /border:\s*1px solid transparent;/);
   assert.match(riskFilterButton, /background:\s*transparent;/);
   const riskFilterIcon = ruleBody(
@@ -13092,6 +13093,10 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
     ".ks-risk-filter-btn .ks-icon",
   );
   assert.match(riskFilterIcon, /color:\s*var\(--risk-filter-icon,\s*var\(--text-secondary\)\);/);
+  assert.match(riskFilterCount, /padding:\s*0;/);
+  assert.match(riskFilterCount, /border:\s*0;/);
+  assert.match(riskFilterCount, /background:\s*transparent;/);
+  assert.match(riskFilterCount, /box-shadow:\s*none;/);
   assert.doesNotMatch(
     modalsCss.slice(modalsCss.indexOf(".ks-plugin-dock-bar"), modalsCss.indexOf(".ks-plugin-drawer-wrap")),
     /\.ks-risk-filter-slider\[data-tone|\.ks-risk-filter-btn\.active\[data-tone/,

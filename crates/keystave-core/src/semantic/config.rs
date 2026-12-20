@@ -191,7 +191,19 @@ impl Default for SemanticRecallConfig {
 
 impl SemanticRecallConfig {
     pub fn model_key(&self) -> String {
-        format!("{}::{}", self.provider.as_str(), self.model.trim())
+        // The same model name can expose different embedding spaces behind different
+        // OpenAI-compatible gateways or Ollama hosts. Include the normalized endpoint so a
+        // provider switch cannot silently compare query vectors from one endpoint with document
+        // vectors produced by another.
+        let endpoint = self
+            .normalized_base_url()
+            .unwrap_or_else(|_| self.base_url.trim().to_string());
+        format!(
+            "{}::{}::{}",
+            self.provider.as_str(),
+            endpoint,
+            self.model.trim()
+        )
     }
 
     pub fn normalized_base_url(&self) -> Result<String> {

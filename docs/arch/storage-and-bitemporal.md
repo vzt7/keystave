@@ -26,7 +26,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
     ├── project.json                 # ProjectSummary (project_id, name, mode, description, format version)
     ├── config.toml                  # Non-secret per-project BYOK routing overrides
     ├── graph.sqlite                 # Derived graph, FTS5 and branch projections plus local history and commit marker
-    ├── vectors.sqlite               # Optional derived semantic vector cache (WAL, L2-normalized f16 blobs keyed by node_id/branch_id/text_hash; created only when ext.semantic-recall is enabled, rebuildable)
+    ├── vectors.sqlite               # Optional derived semantic vector cache (WAL, L2-normalized f16 blobs keyed by node_id/branch_id/text_hash plus provider/normalized endpoint/model identity; created only when ext.semantic-recall is enabled, rebuildable)
     ├── cases/*.md                   # Tier 2 (`cases/`): structured bi-temporal causal nodes rendered on the canvas
     ├── principles/*.md              # Tier 3 (`principles/`): cross-case principles, lore, or guidelines
     ├── what-if/*.md                 # Counterfactual what-if/<slug> incremental delta files (parent: main), replayed into SQLite

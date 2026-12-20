@@ -128,6 +128,15 @@ fn concept_vector(text: &str, dims: usize) -> Vec<f32> {
     v
 }
 
+fn alternate_concept_vector(text: &str, dims: usize) -> Vec<f32> {
+    let base = concept_vector(text, dims);
+    let mut rotated = vec![0.0f32; dims];
+    for (idx, value) in base.into_iter().enumerate() {
+        rotated[(idx + 1) % dims] = value;
+    }
+    rotated
+}
+
 fn handle_mock_http_connection(
     stream: &mut std::net::TcpStream,
     mode: &str,
@@ -195,7 +204,7 @@ fn handle_mock_http_connection(
     let dims = if model.contains("6d") { 6 } else { 4 };
 
     match (mode, path) {
-        ("ollama", "/api/embed") => {
+        ("ollama" | "ollama_alt", "/api/embed") => {
             let inputs: Vec<String> = req_val
                 .get("input")
                 .and_then(Value::as_array)
@@ -208,7 +217,16 @@ fn handle_mock_http_connection(
                 .unwrap_or_default();
             embed_requests.fetch_add(1, Ordering::Relaxed);
             embedded_texts.fetch_add(inputs.len(), Ordering::Relaxed);
-            let embs: Vec<Vec<f32>> = inputs.iter().map(|t| concept_vector(t, dims)).collect();
+            let embs: Vec<Vec<f32>> = inputs
+                .iter()
+                .map(|t| {
+                    if mode == "ollama_alt" {
+                        alternate_concept_vector(t, dims)
+                    } else {
+                        concept_vector(t, dims)
+                    }
+                })
+                .collect();
             write_http_json(stream, 200, &json!({ "model": model, "embeddings": embs }));
         }
         ("ollama_legacy", "/api/embed") => {
@@ -395,6 +413,103 @@ fn mcp_prefetch_shares_query_embeddings_but_keeps_project_results_separate() {
     }
     assert_eq!(server.embed_requests.load(Ordering::Relaxed), 2);
     assert_eq!(server.embedded_texts.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn same_model_different_endpoint_reembeds_and_retrieves_in_new_embedding_space() {
+    let server_a = MockEmbedServer::start("ollama", None);
+    let server_b = MockEmbedServer::start("ollama_alt", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-endpoint".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-endpoint".to_string(),
+                    kind: "fact".to_string(),
+                    content: "冷启动延迟监控".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    write_plugins_json(
+        &home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": server_a.base_url(),
+            "model": "bge-m3",
+            "minScore": 0.48,
+            "autoIndex": false
+        }),
+    );
+    let first = sync_project_vectors(&root, &home, None, false, None).unwrap();
+    assert_eq!(first.embedded_now, 1);
+    let conn = rusqlite::Connection::open(vectors_db_path(&root)).unwrap();
+    let first_key: String = conn
+        .query_row(
+            "SELECT model_key FROM node_vectors WHERE node_id = 'f-endpoint'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+
+    write_plugins_json(
+        &home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": server_b.base_url(),
+            "model": "bge-m3",
+            "minScore": 0.48,
+            "autoIndex": false
+        }),
+    );
+    let second = sync_project_vectors(&root, &home, None, false, None).unwrap();
+    assert_eq!(
+        second.embedded_now, 1,
+        "changing only the endpoint must invalidate same-name model rows"
+    );
+    assert_eq!(server_b.embedded_texts.load(Ordering::Relaxed), 1);
+    let second_key: String = conn
+        .query_row(
+            "SELECT model_key FROM node_vectors WHERE node_id = 'f-endpoint'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_ne!(first_key, second_key);
+    assert!(second_key.contains(&server_b.base_url()));
+
+    let provider = SemanticSeedProvider::for_project_if_enabled(&root, &home).unwrap();
+    let recall = vault
+        .recall_with_providers(
+            &RecallRequest {
+                query: Some("冷启动延迟".to_string()),
+                hop_depth: 0,
+                ..Default::default()
+            },
+            &[&provider],
+        )
+        .unwrap();
+    assert_eq!(
+        recall
+            .nodes
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-endpoint"],
+        "query and document vectors must come from the new endpoint"
+    );
 }
 
 #[test]
@@ -1752,16 +1867,9 @@ fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
     assert_eq!(s4.indexed_nodes, 2);
 
     // Simulate the Ollama tag `"bge-m3"` silently switching from 4d -> 6d in place by updating
-    // `node_vectors` rows' `model_key` on disk to match `"ollama:bge-m3-6d"` while keeping 4d blobs,
-    // then querying and syncing incrementally against `model = "bge-m3-6d"` (which returns 6d)!
-    {
-        let conn = rusqlite::Connection::open(vectors_db_path(&proj_dim)).unwrap();
-        conn.execute(
-            "UPDATE node_vectors SET model_key = 'ollama::bge-m3-6d'",
-            [],
-        )
-        .unwrap();
-    }
+    // `node_vectors` rows' `model_key` on disk to match the new endpoint-aware identity while
+    // keeping 4d blobs, then querying and syncing incrementally against `model = "bge-m3-6d"`
+    // (which returns 6d)!
     write_plugins_json(
         &ks_home,
         true,
@@ -1773,6 +1881,15 @@ fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
             "autoIndex": true
         }),
     );
+    let drift_model_key = load_semantic_config(&ks_home, Some(&proj_dim)).model_key();
+    {
+        let conn = rusqlite::Connection::open(vectors_db_path(&proj_dim)).unwrap();
+        conn.execute(
+            "UPDATE node_vectors SET model_key = ?1",
+            rusqlite::params![drift_model_key],
+        )
+        .unwrap();
+    }
     // 1. Recall detects `m.dims (4) != q_dims (6)` and requests `needs_force_rebuild = true`
     let (_, needs_bg, needs_force) = search_semantic_seeds_detailed(
         &proj_dim,

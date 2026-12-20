@@ -567,14 +567,14 @@ vec3 evalVolumetricStudioSpace(
       if (u_slabCount > 0 && dDatumField < 640.0) {
         insidePadMask = smoothstep(10.0, -18.0, dDatumField);
         vec3 padFill = mix(floorCol * 1.32, accentCol * 0.20, 0.14);
-        col = mix(col, padFill, insidePadMask * datumVis * 0.25);
+        col = mix(col, padFill, insidePadMask * datumVis * 0.31);
         // Subtle recessed shadow halo outside each projected footprint
         float dOut = max(0.0, dDatumField);
-        float padAO = exp(-dOut / 24.0) * 0.11;
+        float padAO = exp(-dOut / 24.0) * 0.13;
         col *= (1.0 - padAO * datumVis);
         // Ultra-quiet world-unit perimeter hairline (zero quarter-res stairstepping, never competes with graph)
         float padRim = exp(-abs(dDatumField) / 2.6) * smoothstep(24.0, 4.0, max(fwidth(fp.x), fwidth(fp.y)));
-        col += accentCol * padRim * 0.062 * datumVis;
+        col += accentCol * padRim * 0.072 * datumVis;
       }
 
       // Precision 320u structural bay grid + crisp 1px '+' fiducial ticks (anti-moire faded, no circular rings)

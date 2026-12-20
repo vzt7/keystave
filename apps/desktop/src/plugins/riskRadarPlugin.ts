@@ -618,7 +618,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                   .map(
                     (f) => `
                   <button type="button" role="tab" aria-selected="${activeRiskFilter === f.id ? "true" : "false"}" class="ks-btn ks-risk-filter-btn ${activeRiskFilter === f.id ? "active" : ""}" data-risk-dock-filter="${f.id}" data-tone="${f.id}">
-                    <span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="${f.id}"></span>
                     <span class="ks-icon">${f.icon}</span>
                     <span class="ks-risk-filter-label">${lang === "zh" ? f.zh : f.en}</span>
                     <span class="ks-risk-filter-count">${f.count}</span>

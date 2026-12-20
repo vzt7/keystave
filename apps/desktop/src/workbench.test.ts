@@ -13078,6 +13078,25 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
     ".ks-risk-filter-count",
   );
   assert.match(riskFilterCount, /border-radius:\s*4px;/);
+  const riskFilterButton = ruleBody(
+    modalsCss,
+    /\.ks-risk-filter-btn\s*\{([^}]+)\}/,
+    ".ks-risk-filter-btn",
+  );
+  assert.match(riskFilterButton, /height:\s*24px;/);
+  assert.match(riskFilterButton, /border:\s*1px solid transparent;/);
+  assert.match(riskFilterButton, /background:\s*transparent;/);
+  const riskFilterIcon = ruleBody(
+    modalsCss,
+    /\.ks-risk-filter-btn \.ks-icon\s*\{([^}]+)\}/,
+    ".ks-risk-filter-btn .ks-icon",
+  );
+  assert.match(riskFilterIcon, /color:\s*var\(--risk-filter-icon,\s*var\(--text-secondary\)\);/);
+  assert.doesNotMatch(
+    modalsCss.slice(modalsCss.indexOf(".ks-plugin-dock-bar"), modalsCss.indexOf(".ks-plugin-drawer-wrap")),
+    /\.ks-risk-filter-slider\[data-tone|\.ks-risk-filter-btn\.active\[data-tone/,
+    "Risk Radar filter tabs must keep active surfaces neutral and carry semantic color on icons",
+  );
   const auditCard = ruleBody(modalsCss, /\.ks-plugin-audit-card\s*\{([^}]+)\}/, ".ks-plugin-audit-card");
   assert.match(auditCard, /background:\s*#0d0d12;/);
   assert.match(auditCard, /border:\s*1px solid #1e1e26;/);

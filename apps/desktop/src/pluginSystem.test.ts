@@ -2704,6 +2704,15 @@ test("Risk Radar UX: consolidated right-drawer search, hover pre-highlight, inli
     "Bottom dock panel must render filter buttons with count badges and open-drawer action",
   );
   assert.strictEqual(
+    renderedDockHtml.includes("ks-plugin-status-dot"),
+    false,
+    "Risk Radar filter tabs must fold status color into the icon instead of rendering standalone dots",
+  );
+  assert.ok(
+    renderedDockHtml.includes('class="ks-icon"') && renderedDockHtml.includes('data-tone="falsified"'),
+    "Risk Radar filter tabs must retain semantic tone metadata for icon coloring",
+  );
+  assert.strictEqual(
     renderedDockHtml.includes("ks-risk-dock-node-card"),
     false,
     "Bottom dock Layer 2 must not render horizontal audit item preview cards (kept exclusively in right drawer)",

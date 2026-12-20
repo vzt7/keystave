@@ -93,11 +93,21 @@ fn resolve_matching_byok_router_meta(
         (read_non_secret_router_toml(ks_home), None, true)
     };
 
-    // Never reuse non-OpenAI-compatible credentials (e.g. Anthropic `x-api-key`) or keys belonging
-    // to a different vendor origin!
-    if router.provider.trim().eq_ignore_ascii_case("anthropic") {
+    // Never reuse keys for a protocol the capture client does not support.
+    let provider = router.provider.trim().to_ascii_lowercase();
+    if !matches!(
+        provider.as_str(),
+        "openai"
+            | "openai-compatible"
+            | "ollama"
+            | "lmstudio"
+            | "magpie"
+            | "deepseek"
+            | "openrouter"
+    ) {
         return None;
     }
+    // Never reuse keys belonging to a different vendor origin.
     let router_origin = parse_http_url_origin(&router.base_url)?;
     if router_origin != embed_origin {
         return None;

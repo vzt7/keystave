@@ -4,7 +4,7 @@
 // - Temporary dataset vault seeding (`createSeededTempVault`)
 // - Headless Rust IPC bridge (`HeadlessWorkbenchHost` driving `agent_ipc_stdio`)
 // - File-backed session store & host-side BYOK relay closure (API keys stay out of runtime config)
-// - Local OpenAI & Anthropic SSE mock server helpers (for `T1` deterministic tests)
+// - Local OpenAI-compatible SSE mock server helpers (for `T1` deterministic tests)
 // - On-demand `agent_ipc_stdio` & `keystave` CLI binary discovery
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -272,12 +272,8 @@ export interface HostRelayCredentials {
 
 export function buildProviderEndpointUrl(api: PiLlmApi, baseUrl: string): string {
   const base = baseUrl.trim().replace(/\/+$/, "");
-  if (api === "openai_chat") {
-    return `${base}/chat/completions`;
-  }
-  if (base.endsWith("/messages")) return base;
-  if (base.endsWith("/v1")) return `${base}/messages`;
-  return `${base}/v1/messages`;
+  void api;
+  return `${base}/chat/completions`;
 }
 
 export function createHostRelay(getCreds: () => HostRelayCredentials) {
@@ -293,12 +289,7 @@ export function createHostRelay(getCreds: () => HostRelayCredentials) {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     };
-    if (api === "anthropic_messages") {
-      if (apiKey) headers["x-api-key"] = apiKey;
-      headers["anthropic-version"] = "2023-06-01";
-    } else if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`;
-    }
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
     const resp = await fetch(url, {
       method: "POST",
@@ -578,7 +569,7 @@ export class HeadlessWorkbenchHost {
   }
 }
 
-// ── Mock OpenAI & Anthropic SSE Server Helpers (T1 Deterministic) ──
+// ── Mock OpenAI-compatible SSE Server Helpers (T1 Deterministic) ──
 
 export interface RecordedLlmRequest {
   method: string;
@@ -677,107 +668,6 @@ export function openAiSseChunks(opts: {
     );
   }
   events.push("data: [DONE]\n\n");
-  return events;
-}
-
-export function anthropicSseChunks(opts: {
-  thinking?: string;
-  text?: string;
-  toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
-}): string[] {
-  const events: string[] = [];
-  events.push(
-    `event: message_start\ndata: ${JSON.stringify({
-      type: "message_start",
-      message: { id: "msg_mock", role: "assistant", usage: { input_tokens: 110, output_tokens: 1 } },
-    })}\n\n`,
-  );
-  let blockIdx = 0;
-  if (opts.thinking) {
-    events.push(
-      `event: content_block_start\ndata: ${JSON.stringify({
-        type: "content_block_start",
-        index: blockIdx,
-        content_block: { type: "thinking", thinking: "" },
-      })}\n\n`,
-    );
-    events.push(
-      `event: content_block_delta\ndata: ${JSON.stringify({
-        type: "content_block_delta",
-        index: blockIdx,
-        delta: { type: "thinking_delta", thinking: opts.thinking },
-      })}\n\n`,
-    );
-    events.push(
-      `event: content_block_stop\ndata: ${JSON.stringify({
-        type: "content_block_stop",
-        index: blockIdx,
-      })}\n\n`,
-    );
-    blockIdx += 1;
-  }
-  if (opts.text) {
-    events.push(
-      `event: content_block_start\ndata: ${JSON.stringify({
-        type: "content_block_start",
-        index: blockIdx,
-        content_block: { type: "text", text: "" },
-      })}\n\n`,
-    );
-    events.push(
-      `event: content_block_delta\ndata: ${JSON.stringify({
-        type: "content_block_delta",
-        index: blockIdx,
-        delta: { type: "text_delta", text: opts.text },
-      })}\n\n`,
-    );
-    events.push(
-      `event: content_block_stop\ndata: ${JSON.stringify({
-        type: "content_block_stop",
-        index: blockIdx,
-      })}\n\n`,
-    );
-    blockIdx += 1;
-  }
-  if (opts.toolCalls && opts.toolCalls.length > 0) {
-    for (const tc of opts.toolCalls) {
-      const rawJson = JSON.stringify(tc.args);
-      const half = Math.max(1, Math.floor(rawJson.length / 2));
-      events.push(
-        `event: content_block_start\ndata: ${JSON.stringify({
-          type: "content_block_start",
-          index: blockIdx,
-          content_block: { type: "tool_use", id: tc.id, name: tc.name, input: {} },
-        })}\n\n`,
-      );
-      for (const slice of [rawJson.slice(0, half), rawJson.slice(half)]) {
-        if (!slice) continue;
-        events.push(
-          `event: content_block_delta\ndata: ${JSON.stringify({
-            type: "content_block_delta",
-            index: blockIdx,
-            delta: { type: "input_json_delta", partial_json: slice },
-          })}\n\n`,
-        );
-      }
-      events.push(
-        `event: content_block_stop\ndata: ${JSON.stringify({
-          type: "content_block_stop",
-          index: blockIdx,
-        })}\n\n`,
-      );
-      blockIdx += 1;
-    }
-  }
-  const stopReason = opts.toolCalls && opts.toolCalls.length > 0 ? "tool_use" : "end_turn";
-  events.push(
-    `event: message_delta\ndata: ${JSON.stringify({
-      type: "message_delta",
-      delta: { stop_reason: stopReason },
-      usage: { output_tokens: 52 },
-    })}\n\n`,
-  );
-  events.push(`event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`);
   return events;
 }
 

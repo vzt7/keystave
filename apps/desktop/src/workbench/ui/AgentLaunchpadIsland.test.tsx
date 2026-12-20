@@ -55,7 +55,7 @@ function makeSnap(): RuntimeSnapshot {
     },
     system_tray: {
       mcp_call_count: 3,
-      last_mcp_agent: "mcp:claude-code",
+      last_mcp_agent: "mcp:cursor",
     },
   } as unknown as RuntimeSnapshot;
 }

@@ -2200,10 +2200,7 @@ mod tests {
             .expect("AgentEnvironmentProbe");
         assert!(
             env_probe.local_runtimes.iter().any(|r| r.id == "ollama")
-                && env_probe
-                    .external_clients
-                    .iter()
-                    .any(|c| c.id == "claude_code"),
+                && env_probe.external_clients.iter().any(|c| c.id == "cursor"),
             "unexpected probe: {env_probe:?}"
         );
 

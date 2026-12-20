@@ -168,7 +168,7 @@ beforeEach(() => {
     env_keys: [],
     keystave_cli_installed: true,
     external_clients: [
-      { id: "claude_code", label: "Claude Code", installed: true },
+      { id: "windsurf", label: "Windsurf", installed: true },
       { id: "cursor", label: "Cursor", installed: false },
     ],
   };
@@ -370,7 +370,7 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
       local_runtimes: [{ id: "ollama", label: "Ollama", base_url: "http://127.0.0.1:11434/v1", reachable: true, models: ["qwen2.5:14b"] }],
       env_keys: [],
       keystave_cli_installed: true,
-      external_clients: [{ id: "claude_code", label: "Claude Code", installed: true }],
+      external_clients: [{ id: "windsurf", label: "Windsurf", installed: true }],
     }),
   ).toBe("both");
   expect(
@@ -379,7 +379,7 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
       env_keys: [],
       keystave_cli_installed: true,
       external_clients: [
-        { id: "claude_code", label: "Claude Code", installed: false },
+        { id: "windsurf", label: "Windsurf", installed: false },
         { id: "cursor", label: "Cursor", installed: true },
       ],
     }),
@@ -410,7 +410,6 @@ test("cloud onboarding presets stay blank until their endpoint returns a model",
     { id: "deepseek", provider: "openai-compatible", catalogProvider: "deepseek" },
     { id: "openrouter", provider: "openai-compatible", catalogProvider: "openrouter" },
     { id: "openai", provider: "openai", catalogProvider: "openai" },
-    { id: "anthropic", provider: "anthropic", catalogProvider: "anthropic" },
   ] as const) {
     const models = resolveOnboardingPresetModels(preset);
     expect(models).toEqual([]);
@@ -454,7 +453,7 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   const envStrip = byId("onboarding-env-strip");
   expect(mcpCard.contains(envStrip)).toBe(true);
   expect(aside.contains(envStrip)).toBe(false);
-  expect(envStrip.textContent).toContain("Claude Code");
+  expect(envStrip.textContent).toContain("Windsurf");
   expect(envStrip.textContent).not.toContain("Ollama");
 
   // Left-rail summary hides inactive track rows and removes decorative dot clutter & shortcut hint copy.
@@ -468,7 +467,7 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   ).toBe(0);
   expect(document.querySelectorAll('.ks-onb-spec-icon[data-slot="icon"]').length).toBeGreaterThanOrEqual(5);
   expect(document.querySelectorAll('.ks-onb-pillar-icon[data-slot="icon"]').length).toBe(3);
-  expect(envStrip.querySelectorAll('[data-agent-brand-logo="claude_code"] svg').length).toBe(1);
+  expect(envStrip.querySelectorAll('[data-agent-brand-logo="windsurf"] svg').length).toBe(1);
 
   // Skip via topbar skip button -> triggers exit dissolve immediately, then hides after 200ms.
   fireEvent.click(byId("onboarding-skip-btn"));
@@ -615,7 +614,7 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   await vi.waitFor(() => {
     expect(
       document
-        .querySelector<HTMLElement>('[data-onboarding-mcp-client="claude_code"]')
+        .querySelector<HTMLElement>('[data-onboarding-mcp-client="windsurf"]')
         ?.getAttribute("data-cli-installed"),
     ).toBe("true");
   });
@@ -769,14 +768,12 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   mockProbe = {
     ...mockProbe,
     external_clients: [
-      { id: "claude_code", label: "Claude Code", installed: true },
+      { id: "windsurf", label: "Windsurf", installed: true },
       { id: "cursor", label: "Cursor", installed: true },
       { id: "vscode", label: "VS Code", installed: true },
-      { id: "windsurf", label: "Windsurf", installed: true },
       { id: "antigravity", label: "Antigravity", installed: true },
       { id: "gemini_cli", label: "Gemini CLI", installed: true },
       { id: "zed", label: "Zed", installed: false },
-      { id: "claude_desktop", label: "Claude Desktop", installed: false },
     ],
   };
 
@@ -790,7 +787,7 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   });
 
   const envStrip = byId("onboarding-env-strip");
-  for (const id of ["claude_code", "cursor", "vscode", "windsurf", "antigravity", "gemini_cli"]) {
+  for (const id of ["windsurf", "cursor", "vscode", "antigravity", "gemini_cli", "zed"]) {
     expect(envStrip.querySelector(`[data-agent-brand-logo="${id}"] svg`)).not.toBeNull();
   }
   expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("6");
@@ -820,15 +817,12 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="zed"]')!);
   expect(byId("onboarding-mcp-code").textContent).toContain('"context_servers"');
 
-  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="claude_desktop"]')!);
-  expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
-
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="antigravity"]')!);
   expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
 });
 
-test("all 15 agent brand logos render valid SVG geometry without Cherry Studio or Goose and with unique defs IDs", async () => {
-  expect(ONBOARDING_MCP_CLIENTS).toHaveLength(15);
+test("all supported agent brand logos render valid SVG geometry without Cherry Studio or Goose and with unique defs IDs", async () => {
+  expect(ONBOARDING_MCP_CLIENTS).toHaveLength(13);
   expect(ONBOARDING_MCP_CLIENTS.some((c) => (c.id as string) === "cherry_studio" || (c.id as string) === "goose")).toBe(
     false,
   );
@@ -884,7 +878,7 @@ test("all 15 agent brand logos render valid SVG geometry without Cherry Studio o
 
 test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuinely configured & live MCP clients", async () => {
   expect(matchLiveMcpAgentToClientId("mcp:cursor")).toBe("cursor");
-  expect(matchLiveMcpAgentToClientId("Claude Code")).toBe("claude_code");
+  expect(matchLiveMcpAgentToClientId("Windsurf")).toBe("windsurf");
   expect(matchLiveMcpAgentToClientId("antigravity")).toBe("antigravity");
   expect(matchLiveMcpAgentToClientId("mcp:onboarding-check")).toBeNull();
   expect(matchLiveMcpAgentToClientId("keystave-tray")).toBeNull();
@@ -896,7 +890,7 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
         env_keys: [],
         keystave_cli_installed: true,
         external_clients: [
-          { id: "claude_code", label: "Claude Code", installed: true, configured: false },
+          { id: "windsurf", label: "Windsurf", installed: true, configured: false },
           { id: "antigravity", label: "Antigravity", installed: true, configured: true },
         ],
       },
@@ -916,11 +910,11 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
     resolveReadyHeroTargets({
       track: "mcp",
       copiedMcpClient: "windsurf",
-      configuredClientIds: ["antigravity", "claude_code"],
+      configuredClientIds: ["antigravity", "windsurf"],
     }),
   ).toEqual([
     { kind: "client", id: "antigravity" },
-    { kind: "client", id: "claude_code" },
+    { kind: "client", id: "windsurf" },
   ]);
 
   expect(
@@ -943,11 +937,11 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
     resolveReadyHeroTargets({
       track: "both",
       copiedMcpClient: null,
-      configuredClientIds: ["claude_code", "cursor", "codex"],
+      configuredClientIds: ["windsurf", "cursor", "codex"],
     }),
   ).toEqual([
     { kind: "builtin", id: "builtin" },
-    { kind: "client", id: "claude_code" },
+    { kind: "client", id: "windsurf" },
     { kind: "client", id: "cursor" },
   ]);
 
@@ -967,7 +961,7 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
   mockProbe = {
     ...mockProbe,
     external_clients: [
-      { id: "claude_code", label: "Claude Code", installed: true, configured: false },
+      { id: "windsurf", label: "Windsurf", installed: true, configured: false },
       { id: "cursor", label: "Cursor", installed: false, configured: false },
       { id: "codex", label: "Codex", installed: true, configured: true },
       { id: "antigravity", label: "Antigravity", installed: true, configured: true },
@@ -1015,7 +1009,7 @@ test("Step 2 built-in presets and Step 3 builtin hero unify on ModelProviderLogo
   fireEvent.click(byId("onboarding-step1-next-btn"));
 
   const presetsRoot = byId("onboarding-provider-presets");
-  for (const presetId of ["ollama", "lmstudio", "deepseek", "openrouter", "openai", "anthropic"]) {
+  for (const presetId of ["ollama", "lmstudio", "deepseek", "openrouter", "openai"]) {
     const btn = presetsRoot.querySelector<HTMLElement>(`[data-onboarding-preset="${presetId}"]`);
     expect(btn, `missing preset button for ${presetId}`).not.toBeNull();
     expect(

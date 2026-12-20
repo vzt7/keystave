@@ -10,7 +10,7 @@ members = [
 [workspace.package]
 version = "0.1.2"
 edition = "2021"
-license = "AGPL-3.0-only"
+license-file = "LICENSE"
 authors = ["vzt7 <vzt7.zed@gmail.com>"]
 homepage = "https://keystave.app"
 repository = "https://github.com/vzt7/keystave"

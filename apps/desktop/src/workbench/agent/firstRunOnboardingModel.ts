@@ -11,8 +11,6 @@ export type OnboardingAgentTrack = "builtin" | "mcp" | "both";
 export type OnboardingConfigureSubtab = "builtin" | "mcp";
 export type OnboardingMcpClientId =
   | "prompt"
-  | "claude_code"
-  | "claude_desktop"
   | "cursor"
   | "codex"
   | "windsurf"
@@ -30,8 +28,7 @@ export type OnboardingPresetId =
   | "lmstudio"
   | "deepseek"
   | "openrouter"
-  | "openai"
-  | "anthropic";
+  | "openai";
 
 export interface FirstRunOnboardingPersistedRecord {
   status: FirstRunOnboardingPersistStatus;
@@ -99,22 +96,12 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     catalogProvider: "openai",
     requiresApiKey: true,
   },
-  {
-    id: "anthropic",
-    labelZh: "Anthropic",
-    labelEn: "Anthropic",
-    provider: "anthropic",
-    baseUrl: "https://api.anthropic.com",
-    catalogProvider: "anthropic",
-    requiresApiKey: true,
-  },
 ];
 
 const ONBOARDING_PRESET_ENV_VARS: Partial<Record<OnboardingPresetId, string>> = {
   deepseek: "DEEPSEEK_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
   openai: "OPENAI_API_KEY",
-  anthropic: "ANTHROPIC_API_KEY",
 };
 
 export function resolveOnboardingPresetEnvVar(presetId: OnboardingPresetId): string | null {
@@ -153,20 +140,6 @@ export const ONBOARDING_MCP_CLIENTS: readonly OnboardingMcpClientSpec[] = [
     labelEn: "Quick Prompt",
     hintZh: "发给任意 AI Agent，自动完成 MCP 接入",
     hintEn: "Send to any AI Agent to configure Keystave MCP automatically",
-  },
-  {
-    id: "claude_code",
-    labelZh: "Claude Code",
-    labelEn: "Claude Code",
-    hintZh: "终端运行以接入 Claude Code",
-    hintEn: "Run in terminal to connect Claude Code",
-  },
-  {
-    id: "claude_desktop",
-    labelZh: "Claude Desktop",
-    labelEn: "Claude Desktop",
-    hintZh: "粘贴到 claude_desktop_config.json",
-    hintEn: "Paste into claude_desktop_config.json",
   },
   {
     id: "cursor",
@@ -435,13 +408,11 @@ export function matchLiveMcpAgentToClientId(
     raw === "onboarding-check" ||
     raw === "keystave-tray" ||
     raw === "tray" ||
-    raw === "mcp-cc"
+    raw === "mcp-client"
   ) {
     return null;
   }
   const normalized = raw.replace(/[_\s]+/g, "-");
-  if (normalized.includes("claude-code")) return "claude_code";
-  if (normalized.includes("claude-desktop") || normalized === "claude") return "claude_desktop";
   if (normalized.includes("cursor")) return "cursor";
   if (normalized.includes("codex")) return "codex";
   if (normalized.includes("windsurf")) return "windsurf";

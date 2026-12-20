@@ -21,7 +21,7 @@ import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySetting
 import { useHudStore } from "./useHudStore.ts";
 
 interface McpClientRowSpec {
-  kind: "prompt" | "claude_code" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
+  kind: "prompt" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
   name?: string;
   shortName?: string;
   nameKey?: string;
@@ -35,12 +35,6 @@ const MCP_CLIENT_ROWS: readonly McpClientRowSpec[] = [
     name: "Prompt",
     hintKey: "settings.mcpHintPrompt",
     copyLabelKey: "agent.copyPrompt",
-  },
-  {
-    kind: "claude_code",
-    name: "Claude Code",
-    hintKey: "settings.mcpHintClaude",
-    copyLabelKey: "agent.copyCmd",
   },
   {
     kind: "cursor",

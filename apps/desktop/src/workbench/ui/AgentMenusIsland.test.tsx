@@ -67,7 +67,7 @@ function makeSnap(): RuntimeSnapshot {
           mutation_id: "mut-ext-1",
           case_id: "c1",
           file_path: "cases/c1.md",
-          source_channel: "mcp:claude-code",
+          source_channel: "mcp:cursor",
           summary: "Upsert #d-7 into cases/c1.md",
           created_at: "2026-04-01T14:22:10Z",
           previous_markdown: "",
@@ -76,7 +76,7 @@ function makeSnap(): RuntimeSnapshot {
     },
     system_tray: {
       mcp_call_count: 2,
-      last_mcp_agent: "mcp:claude-code",
+      last_mcp_agent: "mcp:cursor",
     },
     byok: {
       byok_configured: true,
@@ -404,9 +404,9 @@ test("streaming and trace rendering omit internal embedded-pi fallback labels an
   const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
   let placeholderDuringStream: { providerUsed?: string; modelUsed?: string } | undefined;
   piAgentRuntime.setEndpointConfig({
-    provider: "anthropic",
-    modelId: "claude-3-7-sonnet-latest",
-    baseUrl: "https://api.anthropic.com",
+    provider: "openai",
+    modelId: "gpt-4o-mini",
+    baseUrl: "https://api.openai.com/v1",
     apiKeySet: true,
   });
   piAgentRuntime.hasLlmProvider = () => true;
@@ -422,8 +422,8 @@ test("streaming and trace rendering omit internal embedded-pi fallback labels an
       thinkingText: "",
       traces: [],
       toolDetails: [],
-      providerUsed: "anthropic",
-      modelUsed: "claude-3-7-sonnet-latest",
+      providerUsed: "openai",
+      modelUsed: "gpt-4o-mini",
       totalDurationMs: 24,
       sessionBranchKey: "proj-act::main",
       messageCount: 2,
@@ -433,8 +433,8 @@ test("streaming and trace rendering omit internal embedded-pi fallback labels an
   try {
     await runBatchSourceExtractionViaAgent({ sourcePaths: ["sources/note-01.md"] });
     expect(placeholderDuringStream).toEqual({
-      providerUsed: "anthropic",
-      modelUsed: "claude-3-7-sonnet-latest",
+      providerUsed: "openai",
+      modelUsed: "gpt-4o-mini",
     });
   } finally {
     piAgentRuntime.hasLlmProvider = origHasProvider;
@@ -1122,7 +1122,6 @@ test("model pill and switcher render model-maker brand logos with unique defs ID
         model: "google/gemini-2.5-pro",
         models: [
           "google/gemini-2.5-pro",
-          "anthropic/claude-sonnet-4",
           "openai/gpt-4.1",
           "deepseek/deepseek-r1",
           "custom-routed-model",
@@ -1144,14 +1143,12 @@ test("model pill and switcher render model-maker brand logos with unique defs ID
   const items = [...switcher.querySelectorAll<HTMLElement>(".ap-model-switcher-item")];
   expect(items.map((el) => el.getAttribute("data-model-brand"))).toEqual([
     "gemini",
-    "anthropic",
     "openai",
     "deepseek",
     "openrouter",
   ]);
   expect(items.map((el) => el.querySelector(".ap-ms-provider")?.textContent)).toEqual([
     "Gemini",
-    "Anthropic",
     "OpenAI",
     "DeepSeek",
     "OpenRouter",

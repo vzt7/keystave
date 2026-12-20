@@ -5,7 +5,6 @@ import type { BrandLogoId } from "../ui/brandLogos.generated.ts";
 export type ModelProviderBrandId = Extract<
   BrandLogoId,
   | "openai"
-  | "anthropic"
   | "deepseek"
   | "openrouter"
   | "ollama"
@@ -69,7 +68,6 @@ export interface ResolveModelBrandInput {
 
 const BRAND_LABELS: Record<ModelProviderBrandId, string> = {
   openai: "OpenAI",
-  anthropic: "Anthropic",
   deepseek: "DeepSeek",
   openrouter: "OpenRouter",
   ollama: "Ollama",
@@ -126,7 +124,6 @@ const LEAF_MODEL_RULES: ReadonlyArray<readonly [RegExp, ModelProviderBrandId]> =
   [/^(?:deepseek|r1-distill)(?:$|[-_.:/])/, "deepseek"],
   // NVIDIA Nemotron precedes Llama so `llama-3.1-nemotron-70b` maps to NVIDIA.
   [/(?:^|[-_.:/])nemotron(?:$|[-_.:/])/, "nvidia"],
-  [/^claude(?:[0-9]|$|[-_.:/])/, "anthropic"],
   [/^(?:(?:gpt|chatgpt|codex|davinci|text-davinci)(?:[0-9]|$|[-_.:/])|o[1-9](?:$|[-_.:/]))/, "openai"],
   [/^gemini(?:[0-9]|$|[-_.:/])/, "gemini"],
   [/^gemma(?:[0-9]|$|[-_.:/])/, "gemma"],
@@ -154,11 +151,9 @@ const LEAF_MODEL_RULES: ReadonlyArray<readonly [RegExp, ModelProviderBrandId]> =
   [/^nova-(?:micro|lite|pro|premier|canvas|reel)/, "bedrock"],
 ];
 
-/** Vendor/namespace prefixes appearing in gateway model IDs (`anthropic/claude-*`, `us.meta.llama*`, etc.). */
+/** Vendor/namespace prefixes appearing in gateway model IDs (`us.meta.llama*`, etc.). */
 const NAMESPACE_BRAND_MAP: Readonly<Record<string, ModelProviderBrandId>> = {
   openai: "openai",
-  anthropic: "anthropic",
-  claude: "anthropic",
   deepseek: "deepseek",
   "deepseek-ai": "deepseek",
   google: "gemini",
@@ -213,7 +208,6 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1", "0.0.0
 
 const HOST_RULES: ReadonlyArray<readonly [RegExp, ModelProviderBrandId]> = [
   [/(?:^|\.)openai\.com$/, "openai"],
-  [/(?:^|\.)anthropic\.com$/, "anthropic"],
   [/(?:^|\.)deepseek\.com$/, "deepseek"],
   [/(?:^|\.)openrouter\.ai$/, "openrouter"],
   [/^generativelanguage\.googleapis\.com$/, "gemini"],
@@ -279,14 +273,14 @@ function resolveBrandFromModelId(rawModel: string | null | undefined): ModelProv
   const cleanLeaf = leaf.replace(/@.*$/, "");
 
   // 1. Leaf model-family patterns take top priority (so `nvidia/llama-3.1-nemotron-70b` -> NVIDIA,
-  //    `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` -> DeepSeek, `anthropic/claude-sonnet-4` -> Anthropic).
+  //    `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B` -> DeepSeek).
   for (const [pattern, brand] of LEAF_MODEL_RULES) {
     if (pattern.test(cleanLeaf)) {
       return brand;
     }
   }
 
-  // 2. Fall back to vendor namespace segments (e.g. `bytedance/seed-1.6` or `us.anthropic.custom-v1`).
+  // 2. Fall back to vendor namespace segments (e.g. `bytedance/seed-1.6`).
   if (dotVendor && NAMESPACE_BRAND_MAP[dotVendor]) {
     return NAMESPACE_BRAND_MAP[dotVendor];
   }
@@ -338,8 +332,6 @@ function resolveBrandFromProvider(provider: string | null | undefined): ModelPro
   switch (norm) {
     case "openai":
       return "openai";
-    case "anthropic":
-      return "anthropic";
     case "deepseek":
       return "deepseek";
     case "openrouter":
@@ -359,9 +351,9 @@ export function getModelProviderBrandLabel(brandId: ModelProviderBrandId): strin
 
 /**
  * Resolves the brand logo & label for a configured model endpoint:
- * 1. Model maker from `model` (e.g. `anthropic/claude-sonnet-4` -> Anthropic, `qwen2.5:14b` -> Qwen)
+ * 1. Model maker from `model` (e.g. `qwen2.5:14b` -> Qwen)
  * 2. Endpoint host/port from `baseUrl` (e.g. `127.0.0.1:11434` -> Ollama, `openrouter.ai` -> OpenRouter)
- * 3. Protocol/provider fallback (`openai` / `anthropic` / legacy preset IDs)
+ * 3. Protocol/provider fallback (`openai` / legacy preset IDs)
  * Returns `null` when unknown (UI falls back to the generic chip icon).
  */
 export function resolveModelProviderBrand(

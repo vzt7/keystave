@@ -29,7 +29,7 @@ import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 interface ToolTabSpec {
-  kind: "prompt" | "claude_code" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
+  kind: "prompt" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
   tabLabelKey?: string;
   tabLabelStatic?: string;
   panelTitleKey?: string;
@@ -45,13 +45,6 @@ const TOOL_TABS: ToolTabSpec[] = [
     panelTitleKey: "agent.toolPromptTitle",
     hintKey: "agent.toolPromptHint",
     copyLabelKey: "agent.copyPrompt",
-  },
-  {
-    kind: "claude_code",
-    tabLabelStatic: "Claude Code",
-    panelTitleStatic: "Claude Code",
-    hintKey: "agent.toolClaudeHint",
-    copyLabelKey: "agent.copyCmd",
   },
   {
     kind: "cursor",
@@ -94,12 +87,6 @@ function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: st
   if (prov === "openai") {
     return {
       baseUrl: "https://api.openai.com/v1",
-      model: "",
-    };
-  }
-  if (prov === "anthropic") {
-    return {
-      baseUrl: "https://api.anthropic.com",
       model: "",
     };
   }
@@ -428,7 +415,6 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       [
                         ["openai-compatible", "settings.providerCompatTitle"],
                         ["openai", "settings.providerOpenaiTitle"],
-                        ["anthropic", "settings.providerAnthropicTitle"],
                       ] as const
                     ).map(([prov, labelKey]) => (
                       <button

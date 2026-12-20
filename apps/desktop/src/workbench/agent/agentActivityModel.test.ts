@@ -13,9 +13,9 @@ import {
 } from "./agentActivityModel.ts";
 
 test("classifyActivitySource separates external MCP, built-in assistant, and local edits", () => {
-  assert.deepEqual(classifyActivitySource("mcp:claude-code"), {
+  assert.deepEqual(classifyActivitySource("mcp:cursor"), {
     kind: "external",
-    clientName: "claude-code",
+    clientName: "cursor",
   });
   assert.deepEqual(classifyActivitySource("mcp-cc"), {
     kind: "external",
@@ -138,7 +138,7 @@ test("extractActivityFocusNodeId handles valid and missing inputs", () => {
 
 test("resolveActivityChannelIcon maps external MCP, built-in agent, editor, what-if, cmd-k, and fallback channels", () => {
   assert.equal(resolveActivityChannelIcon("mcp"), "plug");
-  assert.equal(resolveActivityChannelIcon("mcp:claude-code"), "plug");
+  assert.equal(resolveActivityChannelIcon("mcp:cursor"), "plug");
   assert.equal(resolveActivityChannelIcon("agent"), "robot");
   assert.equal(resolveActivityChannelIcon("agent-assistant"), "robot");
   assert.equal(resolveActivityChannelIcon("source-distiller"), "robot");

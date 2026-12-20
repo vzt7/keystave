@@ -12,7 +12,6 @@ import type {
 import type { ByokApiKeyMode, ByokProbeStatus } from "./byokModel.ts";
 
 export function normalizePiProvider(raw: string | undefined): PiProviderKind {
-  if (raw === "anthropic") return "anthropic";
   if (raw === "openai") return "openai";
   return "openai-compatible";
 }

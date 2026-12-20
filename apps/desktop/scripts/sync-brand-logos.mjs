@@ -24,7 +24,6 @@ const outputPath = path.join(appDir, "src/workbench/ui/brandLogos.generated.ts")
 const LOBE_MANIFEST = {
   // ── LLM Model Makers & Providers ───────────────────────────────────────────
   openai: { lobe: "openai", color: "#ECECF1" },
-  anthropic: { lobe: "claude-color" },
   deepseek: { lobe: "deepseek-color" },
   openrouter: { lobe: "openrouter-color" },
   ollama: { lobe: "ollama", color: "#ECECF1" },
@@ -75,7 +74,6 @@ const LOBE_MANIFEST = {
   ai21: { lobe: "ai21", color: "#E91E63" },
 
   // ── External MCP Clients (LobeHub-backed; shared brands reuse aliases below) ─
-  claude_code: { lobe: "claudecode-color" },
   cursor: { lobe: "cursor", color: "#EDECEC" },
   codex: { lobe: "codex-color" },
   windsurf: { lobe: "windsurf", color: "#58E6D9" },

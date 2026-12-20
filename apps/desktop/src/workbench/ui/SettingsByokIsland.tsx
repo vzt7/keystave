@@ -570,7 +570,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           >
             <option value="openai-compatible">{t("settings.providerCompatTitle")}</option>
             <option value="openai">OpenAI</option>
-            <option value="anthropic">Anthropic</option>
           </select>
 
           {/* Row 1: Provider */}
@@ -608,17 +607,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                 onClick={() => selectByokProviderPreset("openai")}
               >
                 <span className="ks-provider-preset-name">{t("settings.providerOpenaiTitle")}</span>
-              </button>
-              <button
-                type="button"
-                className={`ks-provider-preset-btn${state.provider === "anthropic" ? " active" : ""}`}
-                role="tab"
-                aria-selected={state.provider === "anthropic" ? "true" : "false"}
-                data-provider-preset="anthropic"
-                title={t("settings.providerAnthropicSub")}
-                onClick={() => selectByokProviderPreset("anthropic")}
-              >
-                <span className="ks-provider-preset-name">{t("settings.providerAnthropicTitle")}</span>
               </button>
             </div>
           </div>

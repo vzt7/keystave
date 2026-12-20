@@ -36,53 +36,33 @@ const MAX_REQUEST_ID_CHARS: usize = 64;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_ERROR_CHARS: usize = 240;
-const ANTHROPIC_VERSION: &str = "2023-06-01";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LlmApi {
     OpenAiChat,
-    AnthropicMessages,
 }
 
 impl LlmApi {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "openai_chat" => Some(Self::OpenAiChat),
-            "anthropic_messages" => Some(Self::AnthropicMessages),
             _ => None,
         }
     }
 
     pub fn endpoint_url(self, base_url: &str) -> String {
         let base = base_url.trim().trim_end_matches('/');
-        match self {
-            Self::OpenAiChat => format!("{base}/chat/completions"),
-            Self::AnthropicMessages if base.ends_with("/messages") => base.to_string(),
-            Self::AnthropicMessages if base.ends_with("/v1") => format!("{base}/messages"),
-            Self::AnthropicMessages => format!("{base}/v1/messages"),
-        }
+        format!("{base}/chat/completions")
     }
 
-    /// The provider's model listing: OpenAI-style `GET {base}/models`, Anthropic `GET /v1/models`.
+    /// The provider's OpenAI-compatible model listing at `GET {base}/models`.
     pub fn models_url(self, base_url: &str) -> String {
         let base = base_url.trim().trim_end_matches('/');
-        match self {
-            Self::OpenAiChat => format!("{base}/models"),
-            Self::AnthropicMessages => {
-                let base = base.strip_suffix("/messages").unwrap_or(base);
-                let base = base.strip_suffix("/v1").unwrap_or(base);
-                format!("{base}/v1/models?limit=1000")
-            }
-        }
+        format!("{base}/models")
     }
 
-    /// The wire protocol a configured provider speaks (`anthropic`, else OpenAI chat).
-    pub fn for_provider(provider: &str) -> Self {
-        if provider.trim().eq_ignore_ascii_case("anthropic") {
-            Self::AnthropicMessages
-        } else {
-            Self::OpenAiChat
-        }
+    /// The wire protocol used by supported providers.
+    pub fn for_provider(_provider: &str) -> Self {
+        Self::OpenAiChat
     }
 }
 
@@ -300,10 +280,6 @@ fn authorized<B>(
             request.header("Authorization", &format!("Bearer {key}"))
         }
         (LlmApi::OpenAiChat, None) => request,
-        (LlmApi::AnthropicMessages, Some(key)) => request
-            .header("x-api-key", key)
-            .header("anthropic-version", ANTHROPIC_VERSION),
-        (LlmApi::AnthropicMessages, None) => bail!("Anthropic requires an API key"),
     })
 }
 
@@ -321,9 +297,6 @@ fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String> 
 fn probe_body(api: LlmApi, provider: &str, model: &str) -> Value {
     let messages = json!([{ "role": "user", "content": "ping" }]);
     match api {
-        LlmApi::AnthropicMessages => {
-            json!({ "model": model, "max_tokens": 8, "messages": messages })
-        }
         LlmApi::OpenAiChat if provider.trim().eq_ignore_ascii_case("openai") => {
             json!({ "model": model, "max_completion_tokens": 16, "messages": messages })
         }
@@ -331,8 +304,8 @@ fn probe_body(api: LlmApi, provider: &str, model: &str) -> Value {
     }
 }
 
-/// Model ids from `{ data: [...] }` (OpenAI, Anthropic, most gateways), `{ models: [...] }` or a
-/// bare array, where each entry is an id string or an object with `id` (or Ollama's `name`).
+/// Model ids from `{ data: [...] }`, `{ models: [...] }` or a bare array, where each entry is an
+/// id string or an object with `id` (or Ollama's `name`).
 fn parse_model_ids(body: &Value) -> Vec<String> {
     let entries = body
         .get("data")
@@ -585,20 +558,6 @@ struct ExternalClientSpec {
 
 const EXTERNAL_CLIENT_SPECS: &[ExternalClientSpec] = &[
     ExternalClientSpec {
-        id: "claude_code",
-        label: "Claude Code",
-        bins: &["claude"],
-        mac_apps: &[],
-        win_exes: &[],
-    },
-    ExternalClientSpec {
-        id: "claude_desktop",
-        label: "Claude Desktop",
-        bins: &[],
-        mac_apps: &["Claude.app"],
-        win_exes: &["Claude\\Claude.exe"],
-    },
-    ExternalClientSpec {
         id: "cursor",
         label: "Cursor",
         bins: &["cursor"],
@@ -701,28 +660,6 @@ fn client_mcp_config_paths(
 ) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     match id {
-        "claude_code" => {
-            if let Some(h) = home {
-                paths.push(h.join(".claude.json"));
-                paths.push(h.join(".claude").join("settings.json"));
-                paths.push(h.join(".claude").join("mcp.json"));
-            }
-        }
-        "claude_desktop" => {
-            if let Some(s) = app_support {
-                paths.push(s.join("Claude").join("claude_desktop_config.json"));
-            }
-            if let Some(a) = appdata {
-                paths.push(a.join("Claude").join("claude_desktop_config.json"));
-            }
-            if let Some(h) = home {
-                paths.push(
-                    h.join(".config")
-                        .join("Claude")
-                        .join("claude_desktop_config.json"),
-                );
-            }
-        }
         "cursor" => {
             if let Some(h) = home {
                 paths.push(h.join(".cursor").join("mcp.json"));
@@ -1158,7 +1095,6 @@ pub fn probe_agent_environment() -> AgentEnvironmentProbe {
     ];
     let env_keys = [
         ("openai", "OPENAI_API_KEY"),
-        ("anthropic", "ANTHROPIC_API_KEY"),
         ("openai-compatible", "DEEPSEEK_API_KEY"),
         ("openai-compatible", "OPENROUTER_API_KEY"),
     ]
@@ -1213,14 +1149,6 @@ mod tests {
             LlmApi::OpenAiChat.endpoint_url("http://127.0.0.1:11434/v1/"),
             "http://127.0.0.1:11434/v1/chat/completions"
         );
-        assert_eq!(
-            LlmApi::AnthropicMessages.endpoint_url("https://api.anthropic.com"),
-            "https://api.anthropic.com/v1/messages"
-        );
-        assert_eq!(
-            LlmApi::AnthropicMessages.endpoint_url("https://api.anthropic.com/v1"),
-            "https://api.anthropic.com/v1/messages"
-        );
         assert_eq!(LlmApi::parse("openai_chat"), Some(LlmApi::OpenAiChat));
         assert_eq!(LlmApi::parse("https://evil.example"), None);
     }
@@ -1269,20 +1197,6 @@ mod tests {
         server.join().expect("server");
         assert_eq!(outcome.status, 401);
         assert_eq!(outcome.body.expect("body")["error"]["message"], "bad key");
-
-        let (port, server) = serve_once("200 OK", r#"{"content":[{"type":"text","text":"ok"}]}"#);
-        let outcome = relay_stream(
-            &draft("anthropic", port, "sk-ant"),
-            LlmApi::AnthropicMessages,
-            &json!({ "model": "m" }),
-            &AtomicBool::new(false),
-            |_| panic!("a JSON answer is not streamed"),
-        )
-        .expect("relay");
-        let raw_request = server.join().expect("server").to_ascii_lowercase();
-        assert!(raw_request.starts_with("post /v1/messages "));
-        assert!(raw_request.contains("x-api-key: sk-ant"));
-        assert_eq!(outcome.body.expect("body")["content"][0]["text"], "ok");
     }
 
     #[test]
@@ -1352,17 +1266,6 @@ mod tests {
             LlmApi::OpenAiChat.models_url("https://api.deepseek.com/v1/"),
             "https://api.deepseek.com/v1/models"
         );
-        for base in [
-            "https://api.anthropic.com",
-            "https://api.anthropic.com/v1",
-            "https://api.anthropic.com/v1/messages",
-        ] {
-            assert_eq!(
-                LlmApi::AnthropicMessages.models_url(base),
-                "https://api.anthropic.com/v1/models?limit=1000"
-            );
-        }
-        assert_eq!(LlmApi::for_provider("Anthropic"), LlmApi::AnthropicMessages);
         assert_eq!(
             LlmApi::for_provider("openai-compatible"),
             LlmApi::OpenAiChat
@@ -1654,33 +1557,29 @@ mod tests {
         std::fs::create_dir_all(&bin_dir).expect("bin dir");
         std::fs::create_dir_all(&app_dir).expect("app dir");
 
-        for bin in ["claude", "agy", "gemini"] {
+        for bin in ["agy", "gemini"] {
             std::fs::write(bin_dir.join(bin), b"#!/bin/sh\n").expect("write bin");
         }
         #[cfg(target_os = "macos")]
         {
             std::fs::create_dir_all(app_dir.join("Cursor.app")).expect("Cursor.app");
-            std::fs::create_dir_all(app_dir.join("Claude.app")).expect("Claude.app");
         }
         #[cfg(target_os = "windows")]
         {
             std::fs::create_dir_all(app_dir.join("cursor")).expect("cursor dir");
             std::fs::write(app_dir.join("cursor\\Cursor.exe"), b"").expect("Cursor.exe");
-            std::fs::create_dir_all(app_dir.join("Claude")).expect("Claude dir");
-            std::fs::write(app_dir.join("Claude\\Claude.exe"), b"").expect("Claude.exe");
         }
 
         let probed = probe_external_clients_in_dirs(&[bin_dir], &[app_dir]);
         let _ = std::fs::remove_dir_all(&root);
 
-        assert_eq!(probed.len(), 14);
+        assert_eq!(probed.len(), 12);
         let by_id: HashMap<&str, bool> = probed
             .iter()
             .map(|c| (c.id.as_str(), c.installed))
             .collect();
         assert_eq!(by_id.get("cherry_studio"), None);
         assert_eq!(by_id.get("goose"), None);
-        assert_eq!(by_id.get("claude_code"), Some(&true));
         assert_eq!(by_id.get("antigravity"), Some(&true));
         assert_eq!(by_id.get("gemini_cli"), Some(&true));
         assert_eq!(by_id.get("windsurf"), Some(&false));
@@ -1688,7 +1587,6 @@ mod tests {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             assert_eq!(by_id.get("cursor"), Some(&true));
-            assert_eq!(by_id.get("claude_desktop"), Some(&true));
         }
     }
 
@@ -1713,13 +1611,6 @@ mod tests {
             r#"{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }"#,
         )
         .expect("cursor mcp.json");
-
-        // Claude Code: folder path in `projects` contains "keystave", but NO mcpServers -> must stay false!
-        std::fs::write(
-            home.join(".claude.json"),
-            r#"{ "projects": { "/Users/dev/Workspace/keystave": { "mcpServers": {} } } }"#,
-        )
-        .expect(".claude.json");
 
         // Codex TOML: connected
         std::fs::create_dir_all(home.join(".codex")).expect("codex dir");
@@ -1770,7 +1661,6 @@ mod tests {
             .map(|c| (c.id.as_str(), c.configured))
             .collect();
         assert_eq!(configured_by_id.get("cursor"), Some(&true));
-        assert_eq!(configured_by_id.get("claude_code"), Some(&false));
         assert_eq!(configured_by_id.get("codex"), Some(&true));
         assert_eq!(configured_by_id.get("zed"), Some(&true));
         assert_eq!(configured_by_id.get("antigravity"), Some(&false));

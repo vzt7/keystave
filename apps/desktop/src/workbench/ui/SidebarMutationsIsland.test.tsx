@@ -259,7 +259,7 @@ test("SidebarMutationsIsland supports MCP filtering, undone badges, node locate,
     mutation_id: "mut-ext-1",
     case_id: "case-1",
     file_path: "cases/case-1.md",
-    source_channel: "mcp:claude-code",
+    source_channel: "mcp:cursor",
     summary: "Upsert node #n-1",
     undone: false,
     created_at: "2026-11-13 09:00:00",
@@ -287,7 +287,7 @@ test("SidebarMutationsIsland supports MCP filtering, undone badges, node locate,
   expect(extCardMetaChildren.map((el) => el.className)).toEqual(["mut-channel", "mut-time"]);
   expect(
     document.querySelector('.mutation-card[data-mut-id="mut-ext-1"] .mut-channel')?.textContent,
-  ).toBe("mcp:claude-code");
+  ).toBe("mcp:cursor");
   expect(
     document.querySelector('.mutation-card[data-mut-id="mut-ext-1"] .mut-channel svg[data-mgc="mgc_plug_line"]'),
   ).not.toBeNull();

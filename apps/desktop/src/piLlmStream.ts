@@ -1,7 +1,7 @@
 // Provider stream decoding for `KeystavePiAgentRuntime`.
 //
 // The host relay (or a direct keyless `fetch`) hands over one SSE `data:` payload at a time;
-// the decoders turn OpenAI chat-completion chunks and Anthropic message events into
+// the decoder turns OpenAI-compatible chat-completion chunks into
 // `@earendil-works/pi-ai` assistant events, so `pi-agent-core` sees real incremental
 // `text_delta` / `thinking_delta` / `toolcall_delta` updates. A provider that ignores
 // `stream: true` answers with one JSON body, which `onJson` decodes through the same builder.
@@ -354,80 +354,6 @@ export function createOpenAiChatDecoder(builder: AssistantStreamBuilder): Provid
     },
     finish() {
       splitter.flush();
-      builder.finish(reason);
-    },
-  };
-}
-
-const ANTHROPIC_STOP: Record<string, StreamStopReason> = { max_tokens: "length", tool_use: "toolUse" };
-
-/** Anthropic `/v1/messages` server-sent events. */
-export function createAnthropicDecoder(builder: AssistantStreamBuilder): ProviderStreamDecoder {
-  let reason: StreamStopReason = "stop";
-
-  const applyUsage = (usage: any) => {
-    if (!usage) return;
-    builder.setUsage({
-      input: usage.input_tokens,
-      output: usage.output_tokens,
-      cacheRead: usage.cache_read_input_tokens,
-      cacheWrite: usage.cache_creation_input_tokens,
-    });
-  };
-
-  const startBlock = (index: number, block: any) => {
-    if (block?.type === "text") builder.appendText(block.text ?? "");
-    else if (block?.type === "thinking") builder.appendThinking(block.thinking ?? "");
-    else if (block?.type === "tool_use") {
-      const key = String(index);
-      builder.startToolCall(key, block.id || `toolu_${Date.now()}_${key}`, block.name ?? "");
-      if (block.input && Object.keys(block.input).length > 0) {
-        builder.appendToolArguments(key, JSON.stringify(block.input));
-      }
-    }
-  };
-
-  const applyEvent = (ev: any) => {
-    switch (ev?.type) {
-      case "message_start":
-        applyUsage(ev.message?.usage);
-        break;
-      case "content_block_start":
-        startBlock(ev.index, ev.content_block);
-        break;
-      case "content_block_delta": {
-        const d = ev.delta ?? {};
-        if (d.type === "text_delta") builder.appendText(d.text ?? "");
-        else if (d.type === "thinking_delta") builder.appendThinking(d.thinking ?? "");
-        else if (d.type === "input_json_delta") builder.appendToolArguments(String(ev.index), d.partial_json ?? "");
-        break;
-      }
-      case "message_delta":
-        if (typeof ev.delta?.stop_reason === "string") reason = ANTHROPIC_STOP[ev.delta.stop_reason] ?? "stop";
-        applyUsage(ev.usage);
-        break;
-      case "error":
-        builder.fail(errorText(ev.error) || "Anthropic stream error");
-        break;
-    }
-  };
-
-  return {
-    onData(data) {
-      const ev = parseJsonObject(data);
-      if (ev) applyEvent(ev);
-    },
-    onJson(body) {
-      const msg = body as any;
-      if (!Array.isArray(msg?.content)) {
-        builder.fail(errorText(msg) || "Anthropic returned no content");
-        return;
-      }
-      applyUsage(msg.usage);
-      msg.content.forEach((block: any, index: number) => startBlock(index, block));
-      if (typeof msg.stop_reason === "string") reason = ANTHROPIC_STOP[msg.stop_reason] ?? "stop";
-    },
-    finish() {
       builder.finish(reason);
     },
   };

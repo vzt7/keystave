@@ -52,7 +52,7 @@ export function createInitialSystemTrayRuntimeState(
     trayMenuShowStatus: false,
     mcpCallCount: 1,
     lastMcpTool: "keystave_upsert",
-    lastMcpAgent: "mcp-cc",
+    lastMcpAgent: "mcp-client",
   };
 }
 
@@ -192,7 +192,6 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
         : `Configure Keystave as a stdio MCP server in your MCP settings (name: "keystave", command: "keystave", args: ["mcp"]) and confirm once it is set up.`;
     case "cursor":
     case "pi":
-    case "claude_desktop":
     case "windsurf":
     case "antigravity":
     case "trae":
@@ -216,9 +215,10 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
       return `dsh mcp add keystave -- keystave mcp${shellSuffix}`;
     case "opencode":
       return `opencode mcp add keystave -- keystave mcp${shellSuffix}`;
-    case "claude_code":
     default:
-      return `claude mcp add keystave -- keystave mcp${shellSuffix}`;
+      return hasExplicitVault
+        ? `Configure Keystave as a stdio MCP server in your MCP settings (name: "keystave", command: "keystave", args: ["mcp", "--vault", ${JSON.stringify(cleanPath)}]) and confirm once it is set up.`
+        : `Configure Keystave as a stdio MCP server in your MCP settings (name: "keystave", command: "keystave", args: ["mcp"]) and confirm once it is set up.`;
   }
 }
 

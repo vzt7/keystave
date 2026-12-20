@@ -2524,7 +2524,7 @@ mod tests {
             .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
-                    "agent_name": "mcp:claude-code",
+                    "agent_name": "mcp:cursor",
                     "rpc": {
                         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                         "params": { "_meta": mcp_meta(), "name": "keystave_upsert", "arguments": {
@@ -3112,22 +3112,19 @@ mod tests {
                 json!({
                     "scope": "project",
                     "override_global": true,
-                    "provider": "anthropic",
-                    "model": "claude-3-7-sonnet-latest",
-                    "base_url": "https://api.anthropic.com",
-                    "api_key_env": "ANTHROPIC_API_KEY"
+                    "provider": "openai",
+                    "model": "gpt-4o-mini",
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "OPENAI_API_KEY"
                 }),
             )
             .expect("ipc 20 configure_byok_provider project override");
         assert_eq!(r20["byok"]["project_override_enabled"], true);
-        assert_eq!(r20["byok"]["effective_config"]["provider"], "anthropic");
-        assert_eq!(
-            r20["byok"]["effective_config"]["model"],
-            "claude-3-7-sonnet-latest"
-        );
+        assert_eq!(r20["byok"]["effective_config"]["provider"], "openai");
+        assert_eq!(r20["byok"]["effective_config"]["model"], "gpt-4o-mini");
         assert_eq!(
             r20["byok"]["effective_config"]["api_key_env"],
-            "ANTHROPIC_API_KEY"
+            "OPENAI_API_KEY"
         );
         assert_eq!(r20["byok"]["global_config"]["model"], "gpt-4o-mini");
         assert_eq!(
@@ -3157,7 +3154,7 @@ mod tests {
             .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
-                    "agent_name": "mcp:claude-code",
+                    "agent_name": "mcp:cursor",
                     "rpc": {
                         "jsonrpc": "2.0",
                         "id": 101,
@@ -4451,7 +4448,7 @@ kinds:
             .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
-                    "agent_name": "mcp:claude-code",
+                    "agent_name": "mcp:cursor",
                     "rpc": {
                         "jsonrpc": "2.0",
                         "id": 1,
@@ -4477,7 +4474,7 @@ kinds:
             .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
-                    "agent_name": "mcp:claude-code",
+                    "agent_name": "mcp:cursor",
                     "rpc": { "jsonrpc": "2.0", "method": "notifications/initialized" }
                 }),
             )
@@ -4531,7 +4528,7 @@ kinds:
             .dispatch_current(
                 "dispatch_builtin_mcp_rpc",
                 json!({
-                    "agent_name": "mcp:claude-code",
+                    "agent_name": "mcp:cursor",
                     "rpc": {
                         "jsonrpc": "2.0",
                         "id": 4,

@@ -36,7 +36,7 @@ fn router_view_masks_the_key() {
     // An `api_key_env` variable that is set makes a key available without storing it.
     let env_only = RouterSection {
         api_key_env: "PATH".into(),
-        ..router("anthropic", "https://api.anthropic.com", "")
+        ..router("openai", "https://api.openai.com/v1", "")
     };
     let env_view = ByokRouterView::from(&env_only);
     assert!(!env_view.api_key_set && env_view.api_key_available);
@@ -67,7 +67,12 @@ fn stored_key_only_survives_an_unchanged_endpoint() {
         ""
     );
     assert_eq!(
-        retained_api_key(&existing, "anthropic", "https://api.openai.com/v1", None),
+        retained_api_key(
+            &existing,
+            "openai-compatible",
+            "https://api.openai.com/v1",
+            None
+        ),
         ""
     );
     // The settings UI normalizes gateway ids (ollama, magpie, ...) to `openai-compatible`.
@@ -135,14 +140,14 @@ fn draft_config_only_reuses_the_stored_key_for_its_endpoint() {
     let typed = wb
         .draft_router_config(
             "global",
-            "anthropic",
-            "https://api.anthropic.com",
+            "openai-compatible",
+            "https://api.openai.com/v1",
             Some("sk-typed"),
             None,
         )
         .expect("draft typed");
     assert_eq!(typed.api_key, "sk-typed");
-    assert_eq!(typed.provider, "anthropic");
+    assert_eq!(typed.provider, "openai-compatible");
 
     // Explicit env var in draft clears the stored key and rejects raw secret strings.
     let via_env = wb
@@ -224,7 +229,6 @@ fn unsupported_capture_endpoints_skip_keyring_without_affecting_chat_or_manual_p
 
     for (provider, url) in [
         ("openai-compatible", "http://192.0.2.1:11434/v1"),
-        ("anthropic", "http://127.0.0.1:11434/v1"),
         ("ollama", "http://localhost/v1"),
     ] {
         wb.vault
@@ -508,10 +512,10 @@ fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
         "project",
         true,
         true,
-        "anthropic",
-        "claude-sonnet-4-20250514",
-        vec!["claude-sonnet-4-20250514".into()],
-        "https://api.anthropic.com",
+        "openai",
+        "gpt-4o-mini",
+        vec!["gpt-4o-mini".into()],
+        "https://api.openai.com/v1",
         Some("sk-proj-secret-7777"),
         None,
     )
@@ -534,18 +538,12 @@ fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
             && !proj_dir.join(".keystave/secrets.toml").exists(),
         "project .keystave/ must never host a secret store file"
     );
-    assert!(proj_cfg_after_override.contains("claude-sonnet-4-20250514"));
+    assert!(proj_cfg_after_override.contains("gpt-4o-mini"));
     assert_eq!(wb.effective_router_config().api_key, "sk-proj-secret-7777");
     assert_eq!(
-        wb.draft_router_config(
-            "project",
-            "anthropic",
-            "https://api.anthropic.com",
-            None,
-            None
-        )
-        .expect("draft project")
-        .api_key,
+        wb.draft_router_config("project", "openai", "https://api.openai.com/v1", None, None)
+            .expect("draft project")
+            .api_key,
         "sk-proj-secret-7777"
     );
 

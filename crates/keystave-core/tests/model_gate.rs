@@ -88,7 +88,7 @@ fn incompatible_local_providers_never_receive_capture_requests() {
     let mut vault = Vault::init_bare(tmp.path()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    for provider in ["Anthropic", "embedded-pi", "unknown"] {
+    for provider in ["unsupported-provider", "embedded-pi", "unknown"] {
         vault
             .set_project_router_override(RouterSection {
                 enabled: true,

@@ -248,7 +248,7 @@
   /* ── Canvas theme gallery & customize panel (`workbench/settings/themeSettings.ts`) ── */
   .ks-theme-gallery {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: clamp(7px, 0.7vw, 10px);
   }
   .ks-theme-gallery-custom {
@@ -1042,7 +1042,7 @@
   .ks-byok-provider-cards {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
     width: clamp(264px, 30vw, 400px);
     flex-shrink: 0;
@@ -1060,7 +1060,7 @@
     top: 3px;
     bottom: 3px;
     left: 3px;
-    width: calc((100% - 14px) / 3);
+    width: calc((100% - 10px) / 2);
     border-radius: 6px;
     background: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.07);
@@ -1072,9 +1072,6 @@
   }
   .ks-byok-provider-cards[data-active-provider-preset="openai"] .ks-byok-provider-slider {
     transform: translate3d(calc(100% + 4px), 0, 0);
-  }
-  .ks-byok-provider-cards[data-active-provider-preset="anthropic"] .ks-byok-provider-slider {
-    transform: translate3d(calc(200% + 8px), 0, 0);
   }
   .ks-provider-preset-btn {
     position: relative;

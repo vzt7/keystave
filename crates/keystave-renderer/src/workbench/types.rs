@@ -128,7 +128,6 @@ pub struct ByokConfigSnapshot {
 /// gateway (ollama, magpie, lmstudio, ...), so ids are compared by protocol, not spelling.
 pub(super) fn provider_protocol(provider: &str) -> &'static str {
     match provider.trim().to_ascii_lowercase().as_str() {
-        "anthropic" => "anthropic",
         "openai" => "openai",
         _ => "openai-compatible",
     }

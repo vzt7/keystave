@@ -306,7 +306,7 @@ export function buildModeKickoffInterviewPrompt(
   ].join("\n");
 }
 
-/** Ready-to-paste prompt for external MCP agents (Claude Code / Cursor / Codex / OpenCode / Pi). */
+/** Ready-to-paste prompt for external MCP agents (Cursor / Codex / OpenCode / Pi). */
 export function buildExternalMcpOnboardPrompt(input: {
   projectId: string;
   projectName: string;

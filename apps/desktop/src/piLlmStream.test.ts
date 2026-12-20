@@ -9,7 +9,6 @@ import {
 } from "./piAgentRuntime.ts";
 import {
   AssistantStreamBuilder,
-  createAnthropicDecoder,
   createOpenAiChatDecoder,
   createSseParser,
   describeHttpError,
@@ -121,56 +120,6 @@ test("provider errors and empty replies end the stream with an error", async () 
   const empty = await openAi([delta({ content: "" }, "stop")]);
   assert.equal(empty.final.stopReason, "error");
   assert.match(empty.final.errorMessage, /empty reply/);
-});
-
-test("Anthropic message events stream thinking, text and tool input", async () => {
-  const stream = new AssistantMessageEventStream();
-  const decoder = createAnthropicDecoder(
-    new AssistantStreamBuilder(stream, { api: "anthropic-messages", provider: "anthropic", model: "claude-test" }),
-  );
-  const events = [
-    { type: "message_start", message: { usage: { input_tokens: 20, output_tokens: 1, cache_read_input_tokens: 4 } } },
-    { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
-    { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "查因果" } },
-    { type: "content_block_stop", index: 0 },
-    { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
-    { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "先召回" } },
-    { type: "content_block_stop", index: 1 },
-    { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "toolu_1", name: "keystave_recall", input: {} } },
-    { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"entity":' } },
-    { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '"@W"}' } },
-    { type: "content_block_stop", index: 2 },
-    { type: "ping" },
-    { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 9 } },
-    { type: "message_stop" },
-  ];
-  for (const ev of events) decoder.onData(JSON.stringify(ev));
-  decoder.finish();
-  const { final } = await drain(stream);
-  assert.equal(final.stopReason, "toolUse");
-  assert.deepEqual(final.content, [
-    { type: "thinking", thinking: "查因果" },
-    { type: "text", text: "先召回" },
-    { type: "toolCall", id: "toolu_1", name: "keystave_recall", arguments: { entity: "@W" } },
-  ]);
-  assert.equal(final.usage.input, 20);
-  assert.equal(final.usage.output, 9);
-  assert.equal(final.usage.cacheRead, 4);
-});
-
-test("a non-streamed Anthropic response and a stream error event decode too", async () => {
-  const stream = new AssistantMessageEventStream();
-  const decoder = createAnthropicDecoder(new AssistantStreamBuilder(stream, TARGET));
-  decoder.onJson({ content: [{ type: "text", text: "完成" }], stop_reason: "end_turn", usage: { input_tokens: 2, output_tokens: 1 } });
-  decoder.finish();
-  assert.deepEqual((await drain(stream)).final.content, [{ type: "text", text: "完成" }]);
-
-  const failing = new AssistantMessageEventStream();
-  const failingDecoder = createAnthropicDecoder(new AssistantStreamBuilder(failing, TARGET));
-  failingDecoder.onData(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }));
-  failingDecoder.finish();
-  const failed = await drain(failing);
-  assert.equal(failed.final.errorMessage, "Overloaded");
 });
 
 test("the SSE parser splits data payloads across chunk boundaries", () => {

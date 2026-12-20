@@ -26,7 +26,7 @@ export function syncMcpConnectionSnippetsDom(
   bumpAgentLaunchpadRev();
   const hijackView = document.getElementById("agent-byok-hijack-view");
   if (hijackView && isReactOwned(hijackView)) return;
-  const kinds = ["prompt", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
+  const kinds = ["prompt", "cursor", "dsh", "opencode", "codex", "pi"] as const;
   for (const kind of kinds) {
     const snippet = buildMcpClientSnippet(kind);
     const hijackCode = document.querySelector<HTMLElement>(
@@ -54,7 +54,7 @@ export function syncSystemTrayAndLightweightUi() {
     wb.SNAP.system_tray?.tray_icon_status_mode ?? wb.systemTrayUiState.trayIconStatusMode ?? "none";
   const menuShowStatus =
     wb.SNAP.system_tray?.tray_menu_show_status ?? wb.systemTrayUiState.trayMenuShowStatus ?? false;
-  const lastAgent = wb.SNAP.system_tray?.last_mcp_agent ?? wb.systemTrayUiState.lastMcpAgent ?? "mcp-cc";
+  const lastAgent = wb.SNAP.system_tray?.last_mcp_agent ?? wb.systemTrayUiState.lastMcpAgent ?? "mcp-client";
   const lastTool =
     wb.SNAP.system_tray?.last_mcp_tool ?? wb.systemTrayUiState.lastMcpTool ?? "keystave_upsert";
   const stdioCmd =

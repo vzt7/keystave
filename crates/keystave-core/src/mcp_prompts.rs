@@ -1,5 +1,5 @@
 //! Built-in MCP Prompts (`prompts/list`, `prompts/get`) exposing Keystave's high-frequency
-//! workflows directly to external MCP clients (e.g. Claude Code, Cursor, VS Code, Windsurf,
+//! workflows directly to external MCP clients (e.g. Cursor, VS Code, Windsurf,
 //! Zed, OpenCode).
 //!
 //! Each prompt keeps 0-2 optional string arguments for maximum cross-client compatibility and

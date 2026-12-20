@@ -11,15 +11,6 @@ test("prioritizes model maker over gateway/proxy baseUrl and provider protocol",
   const cases: Array<[Parameters<typeof resolveModelProviderBrand>[0], ModelProviderBrandId, string]> = [
     [
       {
-        model: "anthropic/claude-sonnet-4",
-        baseUrl: "https://openrouter.ai/api/v1",
-        provider: "openai-compatible",
-      },
-      "anthropic",
-      "Anthropic",
-    ],
-    [
-      {
         model: "openai/gpt-4.1",
         baseUrl: "https://openrouter.ai/api/v1",
         provider: "openai-compatible",
@@ -80,15 +71,6 @@ test("prioritizes model maker over gateway/proxy baseUrl and provider protocol",
       },
       "nvidia",
       "NVIDIA",
-    ],
-    [
-      {
-        model: "us.anthropic.claude-sonnet-4-20250514-v1:0",
-        baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
-        provider: "openai-compatible",
-      },
-      "anthropic",
-      "Anthropic",
     ],
     [
       {
@@ -221,14 +203,6 @@ test("falls back to baseUrl host/port, then provider protocol, then null for unk
       provider: "openai-compatible",
     }),
     { id: "alibaba", label: "Alibaba Cloud" },
-  );
-  assert.deepEqual(
-    resolveModelProviderBrand({
-      model: "custom-model",
-      baseUrl: "https://corp-gateway.example/v1",
-      provider: "anthropic",
-    }),
-    { id: "anthropic", label: "Anthropic" },
   );
   assert.deepEqual(
     resolveModelProviderBrand({

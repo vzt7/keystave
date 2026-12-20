@@ -170,7 +170,7 @@ fn m3_exit_gate_2_dual_end_live_growth_under_100ms() {
                     is_folded: Some(false),
                     recorded_at: Some("2026-10-15".to_string()),
                     invalidated_at: None,
-                    content: "外部 Claude Code 通过 MCP 实时写入的新决策节点".to_string(),
+                    content: "外部 MCP 客户端通过实时写入的新决策节点".to_string(),
                     causes: vec![],
                     supports: vec![],
                     depends_on: vec![],

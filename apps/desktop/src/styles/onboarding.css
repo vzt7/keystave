@@ -1351,7 +1351,7 @@
 .ks-onb-provider-seg {
   position: relative;
   display: inline-grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   height: 24px;
   padding: 2px;
@@ -1366,7 +1366,7 @@
   top: 2px;
   bottom: 2px;
   left: 2px;
-  width: calc((100% - 8px) / 3);
+  width: calc((100% - 6px) / 2);
   border-radius: 4px;
   background: #16161b;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1377,10 +1377,6 @@
 
 .ks-onb-provider-seg[data-active-onb-provider="openai"] .ks-onb-provider-slider {
   transform: translate3d(calc(100% + 2px), 0, 0);
-}
-
-.ks-onb-provider-seg[data-active-onb-provider="anthropic"] .ks-onb-provider-slider {
-  transform: translate3d(calc(200% + 4px), 0, 0);
 }
 
 .ks-onb-provider-btn {

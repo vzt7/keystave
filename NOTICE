@@ -1,11 +1,11 @@
 Keystave
 Copyright (c) 2026 vzt7 <vzt7.zed@gmail.com>
 
-This project is dual-licensed under the GNU Affero General Public License v3.0
-only (AGPL-3.0-only) and a commercial license. See LICENSE and README.md for
-details. The "Keystave" name, logo, and brand assets under assets/brand/ and
-apps/desktop/src-tauri/icons/ are trademarks of the author and are not covered
-by the open-source code license.
+Keystave first-party code, documentation, tests, configuration, and release
+files are licensed under the MIT + NO CLAUDE License (MITNC-1.0) in LICENSE.
+The "Keystave" name, logo, and brand assets under assets/brand/ and
+apps/desktop/src-tauri/icons/ are trademarks of the author and are not granted
+for reuse by the code license.
 
 ================================================================================
 Third-Party Notices

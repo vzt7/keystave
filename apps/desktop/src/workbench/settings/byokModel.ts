@@ -13,7 +13,8 @@ export function isValidByokEnvVarName(raw: string): boolean {
 
 /** Suggested standard env variable name for a provider preset. */
 export function defaultEnvVarForProvider(provider: string): string {
-  return provider.trim().toLowerCase() === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+  void provider;
+  return "OPENAI_API_KEY";
 }
 
 export interface SecretStorageLabel {

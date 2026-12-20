@@ -945,7 +945,7 @@ mod tests {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "initialize",
-                "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "claude-code", "version": "1.0" } }
+                "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "cursor", "version": "1.0" } }
             }),
         );
         assert_eq!(s1, 200);

@@ -48,7 +48,6 @@ function wait(ms: number): Promise<void> {
 export function formatFriendlyProviderName(provRaw: string | undefined, lang = wb.currentLang): string {
   const prov = normalizePiProvider(provRaw);
   if (prov === "openai") return "OpenAI";
-  if (prov === "anthropic") return "Anthropic";
   return lang === "zh" ? "OpenAI 兼容服务" : "OpenAI-Compatible";
 }
 
@@ -455,9 +454,6 @@ export function selectByokProviderPreset(provRaw: string): void {
   if (prov === "openai") {
     nextModels = [];
     nextBaseUrl = "https://api.openai.com/v1";
-  } else if (prov === "anthropic") {
-    nextModels = [];
-    nextBaseUrl = "https://api.anthropic.com";
   } else {
     nextModels = resolveOnboardingPresetModels({
       id: "ollama",
@@ -474,7 +470,7 @@ export function selectByokProviderPreset(provRaw: string): void {
   const curEnv = cur.apiKeyEnv.trim();
   const nextEnv =
     cur.apiKeyMode === "env" &&
-    (!curEnv || curEnv === "OPENAI_API_KEY" || curEnv === "ANTHROPIC_API_KEY")
+    (!curEnv || curEnv === "OPENAI_API_KEY")
       ? defaultEnvVarForProvider(prov)
       : cur.apiKeyEnv;
   byokSettingsStore.setState({

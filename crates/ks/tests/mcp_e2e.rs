@@ -36,7 +36,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     assert!(init_out.status.success());
     swap_tutorial_for_sample(&vault_path);
 
-    // 2. Spawn `ks mcp --vault <vault>` over stdio and simulate Claude Code (`cc`) E2E session
+    // 2. Spawn `ks mcp --vault <vault>` over stdio and simulate a Cursor E2E session
     let mut child = Command::new(ks_bin)
         .env("KEYSTAVE_HOME", &ks_home)
         .arg("mcp")
@@ -62,7 +62,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
             "method": "tools/list",
             "params": {}
         }),
-        // Step C: User tells Claude Code about 老张 proposing a partnership with oral 15% equity promise;
+        // Step C: User tells the external agent about 老张 proposing a partnership with oral 15% equity promise;
         // Agent calls `keystave_recall` and gets `2025-w-partnership` + `#prin-001` & `#prin-002`!
         json!({
             "jsonrpc": "2.0",
@@ -131,7 +131,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     // Every 2026-07-28 request carries its protocol version and client capabilities.
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "test" },
+        "io.modelcontextprotocol/clientInfo": { "name": "cursor", "version": "test" },
         "io.modelcontextprotocol/clientCapabilities": {}
     });
     let handshake = json!({ "jsonrpc": "2.0", "id": 99, "method": "initialize", "params": { "protocolVersion": "2025-11-25" } });
@@ -248,7 +248,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
 
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "test" },
+        "io.modelcontextprotocol/clientInfo": { "name": "cursor", "version": "test" },
         "io.modelcontextprotocol/clientCapabilities": {}
     });
 
@@ -508,7 +508,7 @@ fn test_legacy_handshake_stdio_client_prompts_and_empty_workspace_resilience() {
     {
         let stdin = empty_child.stdin.as_mut().unwrap();
         for msg in [
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "claude-code", "version": "1.0" } } }),
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "cursor", "version": "1.0" } } }),
             json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
             json!({ "jsonrpc": "2.0", "id": 2, "method": "prompts/list", "params": {} }),
             json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "keystave_overview", "arguments": {} } }),

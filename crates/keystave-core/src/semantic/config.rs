@@ -673,7 +673,7 @@ mod tests {
             parse_http_url_origin("HTTPS://API.OPENAI.COM:443/v1/chat")
         );
         assert_ne!(
-            parse_http_url_origin("https://api.anthropic.com/v1"),
+            parse_http_url_origin("https://api.deepseek.com/v1"),
             parse_http_url_origin("https://api.openai.com/v1")
         );
         assert!(check_transport_security(

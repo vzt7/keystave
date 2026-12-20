@@ -343,7 +343,6 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     'id="agent-copy-onboard-prompt-btn"',
     'id="agent-hijack-open-byok-btn"',
     'kind: "prompt"',
-    'kind: "claude_code"',
     'kind: "cursor"',
     'kind: "dsh"',
     'kind: "opencode"',
@@ -383,7 +382,6 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(settingsDialogMarkup.includes('data-byok-storage="direct-config-toml-multi-model"'));
   assert.ok(byokIslandMarkup.includes('data-provider-preset="openai-compatible"'));
   assert.ok(byokIslandMarkup.includes('data-provider-preset="openai"'));
-  assert.ok(byokIslandMarkup.includes('data-provider-preset="anthropic"'));
   assert.ok(settingsDialogMarkup.includes('settings.tabWorkspace'));
   assert.ok(settingsDialogMarkup.includes('settings.tabMcp'));
   assert.ok(settingsDialogMarkup.includes('settings.tabByok'));
@@ -428,10 +426,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     WORKBENCH_CSS,
     /\.ks-byok-provider-cards\[data-active-provider-preset="openai"\]\s+\.ks-byok-provider-slider\s*\{[^}]*translate3d\(calc\(100% \+ 4px\), 0, 0\)/,
   );
-  assert.match(
-    WORKBENCH_CSS,
-    /\.ks-byok-provider-cards\[data-active-provider-preset="anthropic"\]\s+\.ks-byok-provider-slider\s*\{[^}]*translate3d\(calc\(200% \+ 8px\), 0, 0\)/,
-  );
+  assert.match(WORKBENCH_CSS, /\.ks-byok-provider-cards\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
   assert.equal(html.includes("ks-settings-diag"), false);
   // No left-edge highlight bars: markup never sets `border-left` inline, and the only thick
   // `border-left` rule in the stylesheet is the CodeMirror caret.
@@ -699,13 +694,13 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
 
   // 4. Verify BYOK endpoint switching (global vs project override) & pi-web-ui component rendering
   runtime.setEndpointConfig({
-    provider: "anthropic",
-    modelId: "claude-3-7-sonnet-latest",
-    baseUrl: "https://api.anthropic.com",
-    apiKeyEnv: "ANTHROPIC_API_KEY",
+    provider: "openai",
+    modelId: "gpt-4o-mini",
+    baseUrl: "https://api.openai.com/v1",
+    apiKeyEnv: "OPENAI_API_KEY",
     scope: "project",
   });
-  assert.equal(runtime.getEndpointConfig().provider, "anthropic");
+  assert.equal(runtime.getEndpointConfig().provider, "openai");
   assert.equal(runtime.getEndpointConfig().scope, "project");
 
   const { renderPiThinkingBlockHtml, renderPiToolTraceBlockHtml } = await import("./index.ts");
@@ -763,12 +758,12 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
       traces: diagTurn.traces,
       traceSummary: "召回 4 个节点",
       traceMs: 420,
-      providerUsed: "anthropic",
-      modelUsed: "claude-3-7-sonnet-latest",
+      providerUsed: "openai",
+      modelUsed: "gpt-4o-mini",
     },
     esc,
   );
-  assert.ok(realByokTraceHtml.includes("anthropic / claude-3-7-sonnet-latest"));
+  assert.ok(realByokTraceHtml.includes("openai / gpt-4o-mini"));
   assert.ok(realByokTraceHtml.includes("420ms"));
 
   const modelOnlyTraceHtml = renderPiToolTraceBlockHtml(
@@ -1254,13 +1249,11 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
   );
   assert.equal(describeByokHostError("HTTP 401: bad key", "Could not list models", "en"), "Could not list models: HTTP 401: bad key");
 
-  // 3. Verify `@earendil-works/pi-ai` (`models.dev` catalog) supports the 3 providers (`openai-compatible`, `openai`, `anthropic`)
+  // 3. Verify `@earendil-works/pi-ai` (`models.dev` catalog) supports the supported provider presets.
   const compatCatalog = getCatalogModelsForProvider("openai-compatible");
   const openaiCatalog = getCatalogModelsForProvider("openai");
-  const anthropicCatalog = getCatalogModelsForProvider("anthropic");
   assert.ok(compatCatalog.length >= 6);
   assert.ok(openaiCatalog.every((m) => m.provider === "openai"));
-  assert.ok(anthropicCatalog.every((m) => m.provider === "anthropic"));
 
   // 4. Verify `shadcn/ui` Editorial Obsidian primitives (`SHADCN_EDITORIAL_OBSIDIAN_TOKENS` & `renderShadcnBadgeHtml`)
   const { SHADCN_EDITORIAL_OBSIDIAN_TOKENS, renderShadcnBadgeHtml } = await import("./index.ts");
@@ -1269,12 +1262,12 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
   assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--border"], "#1f1f27");
   assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--primary"], "#faf9f5");
   const badgeHtml = renderShadcnBadgeHtml({
-    labelHtml: "<span>claude-sonnet-4-20250514 · 主模型</span>",
+    labelHtml: "<span>gpt-4o-mini · 主模型</span>",
     tone: "emerald",
     active: true,
     dot: true,
     className: "ks-model-chip",
-    attrs: 'data-switch-model="claude-sonnet-4-20250514"',
+    attrs: 'data-switch-model="gpt-4o-mini"',
   });
   assert.ok(badgeHtml.includes('data-slot="badge"'));
   assert.ok(badgeHtml.includes('data-slot="badge-dot"'));
@@ -3851,7 +3844,7 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
         mutation_id: "mut-2",
         case_id: "2025-w-partnership",
         file_path: "cases/2025-w-partnership.md",
-        source_channel: "mcp:claude-code",
+        source_channel: "mcp:cursor",
         created_at: "2026-06-18",
         summary: "Write #2 (#d-102)",
         previous_markdown: beforeMd,
@@ -5261,11 +5254,11 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   trayState = stepSystemTrayRuntimeState(trayState, {
     type: "record_mcp_call",
     tool: "keystave_invalidate",
-    agent: "mcp:claude-code",
+    agent: "mcp:cursor",
   });
   assert.equal(trayState.mcpCallCount, 2);
   assert.equal(trayState.lastMcpTool, "keystave_invalidate");
-  assert.equal(trayState.lastMcpAgent, "mcp:claude-code");
+  assert.equal(trayState.lastMcpAgent, "mcp:cursor");
 
   trayState = stepSystemTrayRuntimeState(trayState, {
     type: "switch_project",
@@ -8517,7 +8510,7 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
     "utf8",
   );
   assert.equal(INDEX_HTML.includes('data-tool-tab="prompt"'), false);
-  for (const kind of ["prompt", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"]) {
+  for (const kind of ["prompt", "cursor", "dsh", "opencode", "codex", "pi"]) {
     assert.ok(launchpadMarkup.includes(`kind: "${kind}"`), `missing tool tab ${kind}`);
   }
 
@@ -8553,10 +8546,6 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
 
   // 5b. Zero-flag global workspace snippet by default & optional explicit vault path support
   assert.equal(
-    buildMcpClientSnippet("claude_code"),
-    "claude mcp add keystave -- keystave mcp",
-  );
-  assert.equal(
     buildMcpClientSnippet("cursor"),
     '{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }',
   );
@@ -8572,10 +8561,6 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
     buildMcpClientSnippet("prompt", "/Users/alice/KeystaveVault").includes(
       'args: ["mcp", "--vault", "/Users/alice/KeystaveVault"]',
     ),
-  );
-  assert.equal(
-    buildMcpClientSnippet("claude_code", "/Users/alice/My Vault"),
-    'claude mcp add keystave -- keystave mcp --vault "/Users/alice/My Vault"',
   );
   assert.ok(
     buildMcpClientSnippet("cursor", "/Users/alice/KeystaveVault").includes(

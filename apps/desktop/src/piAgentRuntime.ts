@@ -15,7 +15,6 @@ import {
 } from "../node_modules/@earendil-works/pi-ai/dist/utils/transcript.js";
 import {
   AssistantStreamBuilder,
-  createAnthropicDecoder,
   createOpenAiChatDecoder,
   describeHttpError,
   fetchLlmStream,
@@ -223,7 +222,7 @@ export interface PiToolConfirmation {
 
 export type PiConfirmHandler = (request: PiToolConfirmation) => Promise<boolean>;
 
-export type PiLlmApi = "openai_chat" | "anthropic_messages";
+export type PiLlmApi = "openai_chat";
 
 /** One saved conversation of a branch, newest first in a listing. */
 export interface PiConversationSummary {
@@ -356,7 +355,6 @@ export interface PiToolTraceEntry {
 export type PiProviderKind =
   | "openai-compatible"
   | "openai"
-  | "anthropic"
   | "embedded-pi"
   | "ollama"
   | "magpie"
@@ -561,7 +559,7 @@ function replayableMessages(messages: any[] | undefined): any[] {
  *    document tools and the user actions; `docs/modules/assistant.md` §5 lists them).
  * 2. Tree-structured branch sessions (`branchSessionTree`) that automatically fork/restore conversation
  *    state when switching between `main` and `what-if/*` branches.
- * 3. Dual-mode `StreamFn`: streams OpenAI-compatible / Anthropic SSE through the host relay
+ * 3. `StreamFn`: streams OpenAI-compatible SSE through the host relay
  *    (`piLlmStream.ts` decodes it into pi-ai events), or runs the deterministic local
  *    Bi-Temporal Causal planner when no provider is configured.
  */
@@ -1993,7 +1991,7 @@ export class KeystavePiAgentRuntime {
     };
   }
 
-  // ── Pi Stream Function: Live Ollama/OpenAI/Anthropic Tool Calling + Embedded Bi-Temporal Engine ──
+  // ── Pi Stream Function: Live OpenAI-compatible Tool Calling + Embedded Bi-Temporal Engine ──
 
   private streamResponse(sessionKey: string, model: any, transcript: any, options: any): AssistantMessageEventStream {
     const stream = new AssistantMessageEventStream();
@@ -2049,19 +2047,16 @@ export class KeystavePiAgentRuntime {
 
   /**
    * The wire API of the configured endpoint, or `null` when the embedded planner answers instead
-   * (no endpoint, `embedded-pi`, or Anthropic without a key the host relay could attach).
+   * (no endpoint or `embedded-pi`).
    */
   private resolveProviderApi(): PiLlmApi | null {
-    const { enabled, provider, baseUrl, apiKeySet } = this.endpointConfig;
+    const { enabled, provider, baseUrl } = this.endpointConfig;
     // The settings bridge keeps the endpoint details around while BYOK is disabled so the
     // form can render them.  Those details must not make the runtime report a live provider or
     // route a programmatic turn through fetch.  Older test/in-process callers omit `enabled`,
     // so only an explicit `false` disables the provider.
     if (enabled === false) return null;
     if (provider === "embedded-pi" || !baseUrl) return null;
-    if (provider === "anthropic") {
-      return apiKeySet && this.adapter.relayLlmStream ? "anthropic_messages" : null;
-    }
     return this.adapter.relayLlmStream || typeof fetch === "function" ? "openai_chat" : null;
   }
 
@@ -2090,10 +2085,7 @@ export class KeystavePiAgentRuntime {
     // Only a failure before anything streamed is retried: a repeat would duplicate shown output.
     builder.retryEarlyFailure = (message) =>
       attempt <= this.retryDelaysMs.length && isTransientProviderError(message);
-    const body =
-      api === "anthropic_messages"
-        ? this.buildAnthropicRequest(context, modelId)
-        : this.buildOpenAiChatRequest(context, modelId);
+    const body = this.buildOpenAiChatRequest(context, modelId);
     for (; ; attempt++) {
       await this.sendProviderRequest(api, body, builder, signal, turn?.relayScope);
       if (builder.takeHeldFailure() === null) return;
@@ -2112,8 +2104,7 @@ export class KeystavePiAgentRuntime {
     signal: AbortSignal | undefined,
     scope: PiRelayScope | undefined,
   ): Promise<void> {
-    const decoder =
-      api === "anthropic_messages" ? createAnthropicDecoder(builder) : createOpenAiChatDecoder(builder);
+    const decoder = createOpenAiChatDecoder(builder);
     try {
       // Recheck every attempt, including compaction and retries after an asynchronous wait.
       const live = this.adapter.getVaultContext();
@@ -2219,64 +2210,6 @@ export class KeystavePiAgentRuntime {
     }
 
     return { model: modelId, messages, tools, stream: true };
-  }
-
-  private buildAnthropicRequest(context: any, modelId = this.endpointConfig.modelId): Record<string, unknown> {
-    const tools =
-      Array.isArray(context.tools) && context.tools.length > 0
-        ? context.tools.map((t: any) => ({
-            name: t.name,
-            description: t.description,
-            input_schema: t.parameters,
-          }))
-        : undefined;
-
-    const messages: any[] = [];
-    for (const m of replayableMessages(context.messages)) {
-      if (m.role === "toolResult") {
-        const textOut = Array.isArray(m.content)
-          ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
-          : String(m.content ?? "");
-        messages.push({
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: m.toolCallId ?? "toolu_0",
-              content: textOut,
-            },
-          ],
-        });
-      } else if (m.role === "assistant" && Array.isArray(m.content)) {
-        // Thinking blocks are dropped: replaying them needs the signature, and the request never
-        // enables extended thinking. Anthropic rejects empty text blocks.
-        const blocks = m.content.flatMap((c: any) =>
-          c.type === "toolCall"
-            ? [{ type: "tool_use", id: c.id, name: c.name, input: c.arguments ?? {} }]
-            : c.type === "text" && c.text
-              ? [{ type: "text", text: c.text }]
-              : [],
-        );
-        if (blocks.length > 0) messages.push({ role: "assistant", content: blocks });
-      } else {
-        const text =
-          typeof m.content === "string"
-            ? m.content
-            : Array.isArray(m.content)
-              ? m.content.map((c: any) => c.text ?? "").join("\n")
-              : "";
-        messages.push({ role: "user", content: text });
-      }
-    }
-
-    return {
-      model: modelId,
-      max_tokens: 4096,
-      system: context.systemPrompt,
-      messages,
-      tools,
-      stream: true,
-    };
   }
 
   /**

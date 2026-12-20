@@ -62,7 +62,7 @@ test("relayLlmStream settles cleanly even when done arrives before invoke resolv
     () => "llm-fast-1",
   );
 
-  const pending = relay("anthropic_messages", { model: "claude" }, () => {}, undefined, scope);
+  const pending = relay("openai_chat", { model: "gpt-test" }, () => {}, undefined, scope);
   assert.ok(channelRef.current);
   channelRef.current.onmessage({ kind: "done", outcome: { status: 401, body: { error: "bad key" } } });
 

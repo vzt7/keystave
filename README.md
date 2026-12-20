@@ -6,7 +6,7 @@
   <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/github/v/release/vzt7/keystave?style=flat-square&label=Release&color=27272a" alt="Release" /></a>
   <a href="https://github.com/vzt7/keystave/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vzt7/keystave/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
   <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-27272a?style=flat-square" alt="Platform: macOS | Windows | Linux" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-27272a?style=flat-square" alt="License: AGPL-3.0-only" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-27272a?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
 ---
@@ -15,7 +15,7 @@ Mount any local notes folder in place and let your AI agent organize facts, reas
 
 ## Highlights
 
-- **Built-in Chat & External MCP**: Talk in **Chat** using local Ollama / LM Studio or your own API key, or connect **Claude Code, Cursor, Codex CLI, OpenCode, DSH, or Pi** via MCP. Close the window anytime to keep the MCP daemon running in the system tray.
+- **Built-in Chat & External MCP**: Talk in **Chat** using local Ollama / LM Studio or your own API key, or connect **Cursor, Codex CLI, OpenCode, DSH, or Pi** via MCP. Close the window anytime to keep the MCP daemon running in the system tray.
 - **Zero-Copy Import**: Point Keystave at any local folder or Git repo—your original files stay untouched as `sources/`, while the Agent extracts structured causal nodes into `.keystave/cases/` with `@source` line citations after your approval.
 - **Non-Destructive Invalidation & Time Travel**: When a premise fails, mark it `falsified` to flag downstream dependents `stale` without overwriting history. Scrub the timeline to inspect what was known on any past date, with full undo.
 - **Parallel What-If Sandbox**: Fork any decision into an isolated `what-if/*` branch without touching mainline Markdown, then promote or discard with one click.
@@ -39,7 +39,7 @@ Choose any existing notes folder or create a new directory. Keystave mounts it z
 
 Enable either path—or both—in **First-Run Setup**, **Chat**, or **Settings**:
 
-- **Built-in Agent**: Activate detected Ollama / LM Studio in one click, or pick `OpenAI-Compat`, `OpenAI`, or `Anthropic` and either reference an environment variable (`api_key_env`) or paste your API key (encrypted locally in `~/.keystave/secrets.enc` via OS Keychain / Windows DPAPI / Linux Secret Service, with `0600` `secrets.toml` fallback in headless environments).
+- **Built-in Agent**: Activate detected Ollama / LM Studio in one click, or pick `OpenAI-Compat` or `OpenAI` and either reference an environment variable (`api_key_env`) or paste your API key (encrypted locally in `~/.keystave/secrets.enc` via OS Keychain / Windows DPAPI / Linux Secret Service, with `0600` `secrets.toml` fallback in headless environments).
 - **External Agent (MCP)**: Copy the config snippet for your client and follow live writes in **Activity**.
 
 ### 3. Build & Maintain Your Graph
@@ -119,9 +119,6 @@ To try the [project templates and import walkthrough](tests/datasets/README.md#r
 
 ## License
 
-Keystave is dual-licensed:
+Keystave first-party code, documentation, tests, configuration, and release files are licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). The license uses the custom SPDX identifier `LicenseRef-MITNC-1.0` and includes its excluded-party, notice, flow-down, and trademark-independent terms. Third-party dependencies remain under their respective licenses listed in [`NOTICE`](NOTICE).
 
-- **Open Source**: [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](LICENSE) — free to use, modify, and self-host under AGPL-3.0-only. Your local Markdown notes and data remain 100% yours.
-- **Commercial License**: For closed-source integration, proprietary redistribution, or enterprise deployments without AGPL-3.0-only obligations, contact [vzt7.zed@gmail.com](mailto:vzt7.zed@gmail.com).
-
-The **Keystave** name, logo, and brand assets are trademarks of the author and are not covered by the open-source code license.
+The **Keystave** name, logo, and brand assets are trademarks of the author and are not granted for reuse by the code license.

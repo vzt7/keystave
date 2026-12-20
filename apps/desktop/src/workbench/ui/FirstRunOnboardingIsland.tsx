@@ -62,7 +62,6 @@ const PRESET_BUTTONS: ReadonlyArray<{ id: OnboardingPresetId; label: string }> =
   { id: "deepseek", label: "DeepSeek" },
   { id: "openrouter", label: "OpenRouter" },
   { id: "openai", label: "OpenAI" },
-  { id: "anthropic", label: "Anthropic" },
 ];
 
 const AGENT_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: boolean }> = [
@@ -990,7 +989,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             [
                               { id: "openai-compatible", labelKey: "settings.providerCompatTitle" },
                               { id: "openai", labelKey: "settings.providerOpenaiTitle" },
-                              { id: "anthropic", labelKey: "settings.providerAnthropicTitle" },
                             ] as const
                           ).map((prot) => (
                             <button

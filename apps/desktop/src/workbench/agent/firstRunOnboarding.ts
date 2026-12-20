@@ -168,7 +168,6 @@ function inferPresetFromEndpoint(prov: PiProviderKind, baseUrl: string): Onboard
     if (normalizedUrl === presetUrl) return preset.id;
   }
   if (prov === "openai") return "openai";
-  if (prov === "anthropic") return "anthropic";
   return null;
 }
 
@@ -281,15 +280,6 @@ export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void 
       provider: nextProv,
       selectedPreset: "openai",
       baseUrl: "https://api.openai.com/v1",
-      model: "",
-      fetchedModels: [],
-      byokStatus: { state: "idle", text: "" },
-    });
-  } else if (nextProv === "anthropic") {
-    firstRunOnboardingStore.setState({
-      provider: nextProv,
-      selectedPreset: "anthropic",
-      baseUrl: "https://api.anthropic.com",
       model: "",
       fetchedModels: [],
       byokStatus: { state: "idle", text: "" },

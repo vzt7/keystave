@@ -1136,10 +1136,10 @@ fn p0_anti_exfiltration_and_same_origin_byok_reuse() {
     assert!(!rejected_env.ok);
     assert!(rejected_env.message.contains("Unsaved api_key_env"));
 
-    // 3. P0-2 BYOK reuse: Anthropic provider or different-origin OpenAI BYOK must NEVER leak to embedding endpoint
+    // 3. P0-2 BYOK reuse: unsupported providers or different-origin OpenAI BYOK must NEVER leak to embedding endpoint
     let mut global_router = keystave_core::RouterSection {
         enabled: true,
-        provider: "anthropic".to_string(),
+        provider: "unsupported-provider".to_string(),
         base_url: byok_server.base_url(),
         api_key: "sk-byok-same-origin".to_string(),
         ..Default::default()
@@ -1162,10 +1162,10 @@ fn p0_anti_exfiltration_and_same_origin_byok_reuse() {
             "autoIndex": true
         }),
     );
-    let anthropic_probe = test_semantic_connection(&ks_home, Some(&proj_root), None, None);
+    let unsupported_probe = test_semantic_connection(&ks_home, Some(&proj_root), None, None);
     assert!(
-        !anthropic_probe.ok,
-        "Anthropic BYOK key must never be sent to OpenAI-compatible embeddings"
+        !unsupported_probe.ok,
+        "Unsupported BYOK keys must never be sent to OpenAI-compatible embeddings"
     );
     assert!(byok_server
         .seen_auth_headers

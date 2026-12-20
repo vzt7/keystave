@@ -42,7 +42,7 @@ beforeEach(() => {
           mutation_id: "mut-42",
           case_id: "c1",
           file_path: "cases/c1.md",
-          source_channel: "mcp-claude",
+          source_channel: "mcp-cursor",
           summary: "Upsert #d-1 in cases/c1.md",
           created_at: "2026-04-01T10:20:30Z",
           previous_markdown: "# Case 1\n- [decision] #d-1 Original line\n",
@@ -71,7 +71,7 @@ test("DocMutationDiffIsland opens line diff, routes revert to ActionConfirmDialo
 
   const docView = document.querySelector<HTMLElement>(".drawer-view-doc")!;
   expect(docView.getAttribute("data-diff-open")).toBe("true");
-  expect(document.getElementById("diff-mut-channel")?.textContent).toBe("mcp-claude");
+  expect(document.getElementById("diff-mut-channel")?.textContent).toBe("mcp-cursor");
   expect(document.getElementById("diff-mut-stats")?.textContent).toBe("+1 / -1");
   expect(document.querySelectorAll("#doc-mutation-diff-body .diff-line-add").length).toBe(1);
   expect(document.querySelectorAll("#doc-mutation-diff-body .diff-line-del").length).toBe(1);

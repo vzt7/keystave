@@ -13,7 +13,7 @@
 //!   persisted secrets and `api_key_env` are ONLY attached when `(provider, normalized_base_url)`
 //!   matches the persisted config (anti-exfiltration).
 //! - `reuse_byok_key` respects `<project>/.keystave/config.toml` `override_global`, refuses
-//!   non-OpenAI-compatible providers (e.g. `anthropic`), and requires an exact scheme+host+port
+//!   non-OpenAI-compatible providers, and requires an exact scheme+host+port
 //!   origin match between BYOK `base_url` and the embedding `base_url`.
 //! - Never follows HTTP redirects (`max_redirects(0)`), never sends Authorization to `ollama`,
 //!   and refuses plaintext `http://` with an API key to non-loopback hosts.

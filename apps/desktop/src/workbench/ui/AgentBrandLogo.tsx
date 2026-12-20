@@ -12,8 +12,6 @@ import {
 const URL_REF_ATTRS = new Set(["fill", "stroke", "mask", "clipPath", "filter"]);
 
 const AGENT_CLIENT_TO_BRAND_ID: Readonly<Record<string, BrandLogoId>> = {
-  claude_code: "claude_code",
-  claude_desktop: "anthropic",
   cursor: "cursor",
   codex: "codex",
   windsurf: "windsurf",

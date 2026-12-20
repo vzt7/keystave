@@ -86,12 +86,11 @@ fn resolve(catalog: &Value, provider: &str, base_url: &str) -> CatalogResult {
     }
 }
 
-/// The models.dev provider behind the form: the official OpenAI / Anthropic entries, or for an
+/// The models.dev provider behind the form: the official OpenAI entry, or for an
 /// OpenAI-compatible endpoint the provider whose `api` URL has the same host as `base_url`.
 fn match_provider(catalog: &Value, provider: &str, base_url: &str) -> Option<String> {
     let official = match provider.trim().to_ascii_lowercase().as_str() {
         "openai" => Some("openai"),
-        "anthropic" => Some("anthropic"),
         _ => None,
     };
     if let Some(id) = official {
@@ -170,7 +169,6 @@ mod tests {
                     "release_date": "2026-05-01", "limit": { "context": 400000 } },
                 "embed": { "id": "embed", "modalities": { "input": ["text"], "output": ["embedding"] } }
             }},
-            "anthropic": { "name": "Anthropic", "models": {} },
             "deepseek": { "name": "DeepSeek", "api": "https://api.deepseek.com", "models": {
                 "deepseek-chat": { "id": "deepseek-chat", "name": "DeepSeek Chat" }
             }},

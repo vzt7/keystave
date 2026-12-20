@@ -6,6 +6,7 @@ import {
   shouldEvaluateIntraTerritoryGeometry,
   shouldRefineIntraTerritoryLayout,
 } from "./layoutCost.ts";
+import { CARD_HEIGHT_2D, CARD_WIDTH_2D, resolveBalancedGridShape } from "./layoutGeometry.ts";
 import { solveCanonicalSpatialLayoutCore } from "./projectLayout.ts";
 import { computeTerritoryNodeOffsets } from "./territoryNodeOffsets.ts";
 
@@ -86,6 +87,105 @@ function denseProject() {
     }
   }
   return { files, nodes, edges };
+}
+
+function mediumProject(territoryCount = 3, nodesPerTerritory = 40) {
+  const source = denseProject();
+  const files = [
+    ...source.files.slice(0, territoryCount),
+    { id: "dense-principles", rel_path: "principles/core.md", title: "Dense principles", kind: "principle" },
+  ];
+  const allowedCases = new Set(files.map((file) => file.id));
+  const nodes = source.nodes.filter(
+    (node) => allowedCases.has(node.case_id) && Number(node.node_id.split("-").at(-1)) < nodesPerTerritory,
+  );
+  for (let index = 0; index < 3; index += 1) {
+    nodes.push({
+      node_id: `dense-principle-${index}`,
+      branch_id: "main",
+      case_id: "dense-principles",
+      track: "principles",
+      kind: "principle",
+      class: "principle",
+      rank: 6,
+      status: "active",
+      mesh_shape: "rounded",
+      event_time: "2026-01-01",
+      recorded_at: "2026-01-01",
+      invalidated_at: null,
+      content: `dense principle ${index}`,
+      line_number: index + 1,
+      pos_2d: { x: 0, y: 0, z: 0 },
+      pos_2_5d: { x: 0, y: 0, z: 0 },
+      pos_3d: { x: 0, y: 0, z: 0 },
+    });
+  }
+  const nodeIds = new Set(nodes.map((node) => node.node_id));
+  const edges = source.edges.filter(
+    (edge) => nodeIds.has(edge.source_id) && nodeIds.has(edge.target_id),
+  );
+  if (territoryCount > 1) {
+    edges.push(
+      {
+        source_id: "dense-0-0",
+        target_id: "dense-1-0",
+        branch_id: "main",
+        polarity: "positive",
+        relation: "SUPPORTS",
+      },
+      {
+        source_id: "dense-1-1",
+        target_id: "dense-0-1",
+        branch_id: "main",
+        polarity: "positive",
+        relation: "LINKS",
+      },
+    );
+  }
+  return { files, nodes, edges };
+}
+
+function projectBounds(solved: ReturnType<typeof solveCanonicalSpatialLayoutCore>) {
+  const minX = Math.min(
+    ...solved.placedTerritories.map((item) => item.originX + item.bounds.localMinX),
+  );
+  const maxX = Math.max(
+    ...solved.placedTerritories.map((item) => item.originX + item.bounds.localMaxX),
+  );
+  const minY = Math.min(
+    ...solved.placedTerritories.map((item) => item.originY + item.bounds.localMinY),
+  );
+  const maxY = Math.max(
+    ...solved.placedTerritories.map((item) => item.originY + item.bounds.localMaxY),
+  );
+  return { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
+}
+
+function assertNoOverlapping2dNodes(
+  solved: ReturnType<typeof solveCanonicalSpatialLayoutCore>,
+  nodes: NodeSpatialLayout[],
+) {
+  const origins = new Map(solved.placedTerritories.map((item) => [item.id, item]));
+  const boxes = nodes.map((node) => {
+    const territory = origins.get(node.case_id);
+    const offset = solved.nodeOffsets.get(`${node.node_id}::${node.branch_id}`);
+    assert.ok(territory && offset, `missing placement for ${node.node_id}`);
+    return {
+      id: node.node_id,
+      left: territory!.originX + offset!.dx,
+      top: territory!.originY + offset!.dy,
+      right: territory!.originX + offset!.dx + CARD_WIDTH_2D,
+      bottom: territory!.originY + offset!.dy + CARD_HEIGHT_2D,
+    };
+  });
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const a = boxes[i];
+      const b = boxes[j];
+      const overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      assert.equal(overlaps, false, `nodes overlap: ${a.id} and ${b.id}`);
+    }
+  }
 }
 
 test("dense territories bypass quadratic transpose refinement", () => {
@@ -199,6 +299,90 @@ test("dense 3K/24K canonical solve stays on the deterministic base path", () => 
   assert.equal(first.placedTerritories.length, 40);
   const repeat = solve();
   assert.deepEqual([...first.nodeOffsets.entries()], [...repeat.nodeOffsets.entries()]);
+});
+
+test("adaptive DAG packing keeps medium projects balanced and complete", () => {
+  for (const nodeCount of [24, 48, 120, 300]) {
+    const shape = resolveBalancedGridShape(nodeCount, 286, 122, 1.5);
+    assert.ok(shape.aspectRatio <= 2.0, `grid became too wide at ${nodeCount} nodes: ${shape.aspectRatio}`);
+    assert.ok(shape.aspectRatio >= 0.9, `grid became too tall at ${nodeCount} nodes: ${shape.aspectRatio}`);
+  }
+
+  const { files, nodes, edges } = mediumProject();
+  const solved = solveCanonicalSpatialLayoutCore({
+    mode: "2d",
+    algo: "dag_layered",
+    files,
+    rawSceneNodes: nodes,
+    rawSceneEdges: edges,
+    paddingPreset: "standard",
+    activeBranchId: "main",
+    includeAllWhatIfBranches: false,
+  });
+  const bounds = projectBounds(solved);
+  const aspect = bounds.width / Math.max(1, bounds.height);
+  assert.ok(aspect <= 2.4, `DAG project is still too flat: ${aspect.toFixed(2)}`);
+  assert.ok(aspect >= 0.7, `DAG project is unexpectedly tall: ${aspect.toFixed(2)}`);
+  assert.equal(solved.nodeOffsets.size, nodes.length, "DAG layout dropped nodes");
+  assertNoOverlapping2dNodes(solved, nodes);
+
+  const nodeIds = new Set(nodes.map((node) => node.node_id));
+  for (const edge of edges) {
+    assert.ok(nodeIds.has(edge.source_id), `missing edge source ${edge.source_id}`);
+    assert.ok(nodeIds.has(edge.target_id), `missing edge target ${edge.target_id}`);
+    assert.ok(solved.nodeOffsets.has(`${edge.source_id}::main`), `unplaced edge source ${edge.source_id}`);
+    assert.ok(solved.nodeOffsets.has(`${edge.target_id}::main`), `unplaced edge target ${edge.target_id}`);
+  }
+
+  const solved3d = solveCanonicalSpatialLayoutCore({
+    mode: "3d",
+    algo: "dag_layered",
+    files,
+    rawSceneNodes: nodes,
+    rawSceneEdges: edges,
+    paddingPreset: "standard",
+    activeBranchId: "main",
+    includeAllWhatIfBranches: false,
+  });
+  const bounds3d = projectBounds(solved3d);
+  const aspect3d = bounds3d.width / Math.max(1, bounds3d.height);
+  assert.ok(aspect3d <= 2.8, `3D DAG project is still too flat: ${aspect3d.toFixed(2)}`);
+  assert.ok(solved3d.nodeOffsets.size === nodes.length, "3D DAG layout dropped nodes");
+
+  const chronological = solveCanonicalSpatialLayoutCore({
+    mode: "2d",
+    algo: "chronological",
+    files,
+    rawSceneNodes: nodes,
+    rawSceneEdges: edges,
+    paddingPreset: "standard",
+    activeBranchId: "main",
+    includeAllWhatIfBranches: false,
+  });
+  const chronologicalBounds = projectBounds(chronological);
+  const chronologicalAspect = chronologicalBounds.width / Math.max(1, chronologicalBounds.height);
+  assert.ok(
+    chronologicalAspect <= 2.4,
+    `chronological project is still too flat: ${chronologicalAspect.toFixed(2)}`,
+  );
+  assert.equal(chronological.nodeOffsets.size, nodes.length, "chronological layout dropped nodes");
+  assertNoOverlapping2dNodes(chronological, nodes);
+
+  const compact = solveCanonicalSpatialLayoutCore({
+    mode: "2d",
+    algo: "compact_matrix",
+    files,
+    rawSceneNodes: nodes,
+    rawSceneEdges: edges,
+    paddingPreset: "standard",
+    activeBranchId: "main",
+    includeAllWhatIfBranches: false,
+  });
+  const compactBounds = projectBounds(compact);
+  const compactAspect = compactBounds.width / Math.max(1, compactBounds.height);
+  assert.ok(compactAspect <= 2.4, `compact project is still too flat: ${compactAspect.toFixed(2)}`);
+  assert.equal(compact.nodeOffsets.size, nodes.length, "compact layout dropped nodes");
+  assertNoOverlapping2dNodes(compact, nodes);
 });
 
 test("dense volumetric territory placement retains every territory across 3D layouts", () => {

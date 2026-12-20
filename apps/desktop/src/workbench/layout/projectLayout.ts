@@ -212,6 +212,60 @@ function enforceTerritoryAABBNonOverlap(
   }
 }
 
+type TerritoryGridPlacement = {
+  columns: number;
+  rows: number;
+  colWidths: number[];
+  rowHeights: number[];
+  width: number;
+  height: number;
+  aspectRatio: number;
+};
+
+/** Chooses a deterministic territory grid from the real bounds instead of a fixed column cap. */
+function resolveTerritoryGridPlacement(
+  files: VaultFileEntry[],
+  boundsById: Map<string, TerritoryIntrinsicBounds>,
+  interGapX: number,
+  interGapY: number,
+  targetAspect: number,
+): TerritoryGridPlacement {
+  const count = Math.max(1, files.length);
+  let best: TerritoryGridPlacement | null = null;
+  for (let columns = 1; columns <= count; columns += 1) {
+    const rows = Math.ceil(count / columns);
+    const colWidths = new Array<number>(columns).fill(0);
+    const rowHeights = new Array<number>(rows).fill(0);
+    files.forEach((vf, idx) => {
+      const col = idx % columns;
+      const row = Math.floor(idx / columns);
+      const bnd = boundsById.get(vf.id)!;
+      colWidths[col] = Math.max(colWidths[col]!, bnd.width);
+      rowHeights[row] = Math.max(rowHeights[row]!, bnd.height);
+    });
+    const width = colWidths.reduce((sum, value) => sum + value, 0) + Math.max(0, columns - 1) * interGapX;
+    const height = rowHeights.reduce((sum, value) => sum + value, 0) + Math.max(0, rows - 1) * interGapY;
+    const aspectRatio = width / Math.max(1, height);
+    const aspectError = Math.abs(Math.log(aspectRatio / targetAspect));
+    const score = aspectError + ((columns * rows - count) / count) * 0.03;
+    const bestScore = best
+      ? Math.abs(Math.log(best.aspectRatio / targetAspect)) + ((best.columns * best.rows - count) / count) * 0.03
+      : Number.POSITIVE_INFINITY;
+    if (!best || score < bestScore) {
+      best = { columns, rows, colWidths, rowHeights, width, height, aspectRatio };
+    }
+  }
+  return best ?? {
+    columns: 1,
+    rows: count,
+    colWidths: [boundsById.get(files[0]?.id ?? "")?.width ?? 0],
+    rowHeights: files.map((vf) => boundsById.get(vf.id)?.height ?? 0),
+    width: boundsById.get(files[0]?.id ?? "")?.width ?? 0,
+    height: files.reduce((sum, vf) => sum + (boundsById.get(vf.id)?.height ?? 0), 0),
+    aspectRatio: 1,
+  };
+}
+
 export function computeCanonicalSpatialLayoutCacheKey(params: {
   projectId: string;
   mode: "2d" | "3d";
@@ -405,18 +459,14 @@ export function solveCanonicalSpatialLayoutCore(params: {
     const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
     const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
 
-    const caseCols = Math.min(2, Math.max(1, caseFiles.length));
-    const caseRows = Math.max(1, Math.ceil(caseFiles.length / caseCols));
-    const colWidths = new Array<number>(caseCols).fill(0);
-    const rowHeights = new Array<number>(caseRows).fill(0);
-
-    caseFiles.forEach((vf, idx) => {
-      const col = idx % caseCols;
-      const row = Math.floor(idx / caseCols);
-      const bnd = territoryBounds.get(vf.id)!;
-      colWidths[col] = Math.max(colWidths[col], bnd.width);
-      rowHeights[row] = Math.max(rowHeights[row], bnd.height);
-    });
+    const caseGrid = resolveTerritoryGridPlacement(
+      caseFiles,
+      territoryBounds,
+      interGapX,
+      interGapY,
+      is3d ? 1.45 : 1.65,
+    );
+    const { columns: caseCols, rows: caseRows, colWidths, rowHeights } = caseGrid;
 
     const colLeftX = new Array<number>(caseCols).fill(0);
     for (let c = 1; c < caseCols; c++) {
@@ -493,10 +543,14 @@ export function solveCanonicalSpatialLayoutCore(params: {
     });
 
     // Left -> Right, Top -> Bottom Chronological Territory Stream (never reversing odd rows)
-    const timeCols = Math.min(2, Math.max(1, chronoOrderedFiles.length));
-    const timeRows = Math.max(1, Math.ceil(chronoOrderedFiles.length / timeCols));
-    const colWidths = new Array<number>(timeCols).fill(0);
-    const rowHeights = new Array<number>(timeRows).fill(0);
+    const timeGrid = resolveTerritoryGridPlacement(
+      chronoOrderedFiles,
+      territoryBounds,
+      interGapX,
+      interGapY,
+      is3d ? 1.45 : 1.65,
+    );
+    const { columns: timeCols, rows: timeRows, colWidths, rowHeights } = timeGrid;
     const stepStaggerY = timeCols > 1 ? (is3d ? 46 : 36) : 0;
 
     chronoOrderedFiles.forEach((vf, idx) => {
@@ -945,18 +999,14 @@ export function solveCanonicalSpatialLayoutCore(params: {
     }
   } else {
     // `compact_matrix`: Left -> Right, Top -> Bottom Bento Matrix with balanced column centering
-    const gridCols = populatedFiles.length <= 1 ? 1 : populatedFiles.length <= 5 ? 2 : 3;
-    const gridRows = Math.max(1, Math.ceil(populatedFiles.length / gridCols));
-    const colWidths = new Array<number>(gridCols).fill(0);
-    const rowHeights = new Array<number>(gridRows).fill(0);
-
-    populatedFiles.forEach((vf, idx) => {
-      const col = idx % gridCols;
-      const row = Math.floor(idx / gridCols);
-      const bnd = territoryBounds.get(vf.id)!;
-      colWidths[col] = Math.max(colWidths[col], bnd.width);
-      rowHeights[row] = Math.max(rowHeights[row], bnd.height);
-    });
+    const compactGrid = resolveTerritoryGridPlacement(
+      populatedFiles,
+      territoryBounds,
+      interGapX,
+      interGapY,
+      is3d ? 1.35 : 1.45,
+    );
+    const { columns: gridCols, rows: gridRows, colWidths, rowHeights } = compactGrid;
 
     const colLeftX = new Array<number>(gridCols).fill(0);
     for (let c = 1; c < gridCols; c++) {

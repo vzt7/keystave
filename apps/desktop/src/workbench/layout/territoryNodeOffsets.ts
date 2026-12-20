@@ -19,6 +19,7 @@ import {
   CARD_HEIGHT_2D,
   CARD_WIDTH_2D,
   getLayoutSpacingProfile,
+  resolveBalancedGridShape,
   scaleLayoutStep2D,
 } from "./layoutGeometry.ts";
 
@@ -266,15 +267,31 @@ export function computeTerritoryNodeOffsets(
       }
       const sortedTiers = Array.from(rawCols.keys()).sort((a, b) => a - b);
 
-      // Max rows per column before splitting into an adjacent sub-column so columns stay balanced
-      const maxRowsPerCol =
-        sortedTiers.length === 1 && connectedItems.length >= 3
-          ? 2
-          : connectedItems.length <= 9
-            ? 3
-            : connectedItems.length <= 20
-              ? 4
-              : 5;
+      // Choose the row capacity from the complete territory footprint instead of capping every
+      // large tier at five rows. The old cap made width grow linearly with node count while height
+      // stayed almost fixed. Splitting each causal tier into this many rows preserves left-to-right
+      // causality while keeping the territory close to a readable 1.5:1 world-space aspect.
+      const balancedShape = resolveBalancedGridShape(connectedItems.length, stepX, stepY, 1.5);
+      const maxTierSize = Math.max(1, ...sortedTiers.map((tier) => rawCols.get(tier)!.length));
+      let maxRowsPerCol = Math.max(2, Math.min(maxTierSize, balancedShape.rows));
+      let bestDagScore = Number.POSITIVE_INFINITY;
+      for (let rows = 2; rows <= maxTierSize; rows += 1) {
+        const columns = sortedTiers.reduce(
+          (sum, tier) => sum + Math.ceil(rawCols.get(tier)!.length / rows),
+          0,
+        );
+        const aspect = (columns * stepX) / (rows * stepY);
+        const usedSlots = sortedTiers.reduce(
+          (sum, tier) => sum + Math.ceil(rawCols.get(tier)!.length / rows) * rows,
+          0,
+        );
+        const occupancyPenalty = (usedSlots - connectedItems.length) / connectedItems.length;
+        const score = Math.abs(Math.log(aspect / 1.5)) + occupancyPenalty * 0.03;
+        if (score < bestDagScore) {
+          bestDagScore = score;
+          maxRowsPerCol = rows;
+        }
+      }
 
       const finalColumns: Array<Array<{ n: NodeSpatialLayout; docIdx: number }>> = [];
       for (const tVal of sortedTiers) {

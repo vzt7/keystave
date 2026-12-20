@@ -374,3 +374,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Cause**: View-frustum culling was allowed to drop a node or route while a fitted camera was settling at a new yaw or pitch. The resulting frame looked like a data omission even though the graph snapshot was complete.
 - **Rule**: Scenes up to 256 renderable nodes or edges stay fully routed and drawn during camera changes. Larger scenes may cull outside the viewport, while never sampling the graph input.
 - **Guard**: `tests/project-e2e/medium.mjs` requires complete 2D and 3D frame counts before and after a real 3D orbit.
+
+### [PIT-65] Growing projects become a flat horizontal strip
+- **Cause**: Fixed row caps in `dag_layered` and fixed territory columns made width grow faster than height as nodes and documents were added.
+- **Rule**: Choose DAG rows and project territory columns from the real bounds and a bounded target aspect. Keep causal columns ordered, preserve all node and edge endpoints, and keep AABBs separated. Never use non-uniform camera scaling to hide a layout aspect problem.
+- **Guard**: `layoutPerf.test.ts` checks 24, 48, 120 and 300 node shapes, territory bounds, node separation and edge endpoint coverage.

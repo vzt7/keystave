@@ -68,6 +68,44 @@ export function scaleLayoutStep2D(
   return Math.round(cardSize + baseGap * gapScale2d);
 }
 
+export interface BalancedGridShape {
+  columns: number;
+  rows: number;
+  aspectRatio: number;
+}
+
+/**
+ * Chooses an integer grid shape whose world-space footprint stays close to the requested aspect.
+ * The helper is deliberately independent of canvas state so territory and project packing use the
+ * same deterministic policy. `columns * rows` may exceed `itemCount` by the final partial column.
+ */
+export function resolveBalancedGridShape(
+  itemCount: number,
+  stepX: number,
+  stepY: number,
+  targetAspect = 1.5,
+): BalancedGridShape {
+  const count = Math.max(1, Math.floor(Number.isFinite(itemCount) ? itemCount : 1));
+  const safeStepX = Math.max(1, Number.isFinite(stepX) ? stepX : 1);
+  const safeStepY = Math.max(1, Number.isFinite(stepY) ? stepY : 1);
+  const desiredAspect = Math.max(0.75, Math.min(2.4, Number.isFinite(targetAspect) ? targetAspect : 1.5));
+
+  let best: BalancedGridShape | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let columns = 1; columns <= count; columns += 1) {
+    const rows = Math.ceil(count / columns);
+    const aspectRatio = (columns * safeStepX) / (rows * safeStepY);
+    const aspectError = Math.abs(Math.log(aspectRatio / desiredAspect));
+    const occupancyPenalty = (columns * rows - count) / count;
+    const score = aspectError + occupancyPenalty * 0.03;
+    if (score < bestScore) {
+      best = { columns, rows, aspectRatio };
+      bestScore = score;
+    }
+  }
+  return best ?? { columns: 1, rows: count, aspectRatio: safeStepX / (count * safeStepY) };
+}
+
 export function getTerritoryPaddingConfig(
   mode: "2d" | "3d",
   paddingPreset: TerritoryPaddingMode = wb.activeTerritoryPadding,

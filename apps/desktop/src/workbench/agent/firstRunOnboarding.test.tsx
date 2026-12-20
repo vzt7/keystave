@@ -22,6 +22,7 @@ import {
   readFirstRunOnboardingState,
   resolveConfiguredMcpClientIds,
   resolveDefaultOnboardingMcpClient,
+  resolveOnboardingPresetModels,
   resolveReadyHeroTargets,
   resolveRecommendedOnboardingTrack,
   shouldAutoOpenFirstRunOnboarding,
@@ -404,6 +405,23 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
   ).toBe(true);
 });
 
+test("cloud onboarding presets resolve model IDs from the bundled current catalog", () => {
+  for (const preset of [
+    { id: "deepseek", provider: "openai-compatible", catalogProvider: "deepseek" },
+    { id: "openrouter", provider: "openai-compatible", catalogProvider: "openrouter" },
+    { id: "openai", provider: "openai", catalogProvider: "openai" },
+    { id: "anthropic", provider: "anthropic", catalogProvider: "anthropic" },
+  ] as const) {
+    const models = resolveOnboardingPresetModels(preset);
+    expect(models.length).toBeGreaterThan(0);
+    expect(models).not.toContain("gpt-4.1");
+    expect(models).not.toContain("claude-sonnet-4-20250514");
+  }
+  expect(
+    resolveOnboardingPresetModels({ id: "lmstudio", provider: "openai-compatible", model: "local-model" }),
+  ).toEqual(["local-model"]);
+});
+
 test("auto-opens on fresh install and can be skipped and reopened manually", async () => {
   wireFirstRunOnboarding();
   const snap = makeFreshSnapshot();
@@ -522,7 +540,13 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   // Select DeepSeek preset -> updates live topology readout & blocks save without API key.
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
   expect(byId<HTMLInputElement>("onboarding-byok-baseurl").value).toBe("https://api.deepseek.com/v1");
-  expect(byId("onboarding-topo-builtin-meta").textContent).toBe("deepseek-chat");
+  expect(byId("onboarding-topo-builtin-meta").textContent).toBe(
+    resolveOnboardingPresetModels({
+      id: "deepseek",
+      provider: "openai-compatible",
+      catalogProvider: "deepseek",
+    })[0],
+  );
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(byId("onboarding-byok-status").getAttribute("data-state")).toBe("error");
@@ -560,7 +584,11 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
     enabled: true,
     override_global: false,
     provider: "openai-compatible",
-    model: "deepseek-chat",
+    model: resolveOnboardingPresetModels({
+      id: "deepseek",
+      provider: "openai-compatible",
+      catalogProvider: "deepseek",
+    })[0],
     base_url: "https://api.deepseek.com/v1",
     api_key: "sk-deepseek-secret-1234",
   });
@@ -1025,4 +1053,36 @@ test("Step 2 built-in presets and Step 3 builtin hero unify on ModelProviderLogo
   expect(
     document.querySelector('[data-onboarding-edit-section="builtin"] [data-model-provider-logo="deepseek"] svg'),
   ).not.toBeNull();
+});
+
+test("cloud preset refreshes endpoint models when a saved BYOK credential is already present", async () => {
+  const snap = makeFreshSnapshot();
+  snap.byok!.global_config!.api_key_set = true;
+  snap.byok!.global_config!.provider = "openai-compatible";
+  snap.byok!.global_config!.base_url = "https://api.deepseek.com/v1";
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  wireFirstRunOnboarding();
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+  await vi.waitFor(() => {
+    expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
+  });
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="builtin"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
+
+  await vi.waitFor(() => {
+    expect(byId<HTMLInputElement>("onboarding-byok-model").value).toBe("deepseek-chat");
+  });
+  expect(byId<HTMLInputElement>("onboarding-byok-model").value).not.toBe(
+    resolveOnboardingPresetModels({
+      id: "deepseek",
+      provider: "openai-compatible",
+      catalogProvider: "deepseek",
+    })[0],
+  );
 });

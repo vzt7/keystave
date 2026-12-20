@@ -305,6 +305,20 @@ test("hasLlmProvider tells a configured model from the embedded planner", () => 
   assert.equal(runtime.hasLlmProvider(), true);
 });
 
+test("hasLlmProvider refuses a retained endpoint while BYOK is disabled", () => {
+  const runtime = runtimeOn({});
+  runtime.setEndpointConfig({
+    enabled: false,
+    provider: "openai",
+    baseUrl: "https://llm.example/v1",
+    modelId: "m",
+  });
+  assert.equal(runtime.hasLlmProvider(), false);
+
+  runtime.setEndpointConfig({ enabled: true });
+  assert.equal(runtime.hasLlmProvider(), true);
+});
+
 test("upsert preserves @source citations, normalizes case_id, and generates distinct ids for multiple nodes", async () => {
   const { calls, deps } = fakeHost(
     { active_file_path: "sources/2026-06-17-w-meeting.md" },

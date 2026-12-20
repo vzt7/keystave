@@ -26,6 +26,9 @@ import {
   ONBOARDING_PROVIDER_PRESETS,
   readFirstRunOnboardingState,
   resolveDefaultOnboardingMcpClient,
+  resolveOnboardingPresetEnvVar,
+  resolveOnboardingPresetModel,
+  resolveOnboardingPresetModels,
   resolveRecommendedOnboardingTrack,
   shouldAutoOpenFirstRunOnboarding,
   validateOnboardingBuiltinForm,
@@ -97,6 +100,10 @@ const VALID_AGENT_PERMS = new Set(["read_only", "confirm_writes", "confirm_risky
 const VALID_MCP_PERMS = new Set(["read_only", "confirm_writes", "allow_writes"]);
 const CLOSE_DISSOLVE_MS = 200;
 const DEFAULT_API_KEY_PLACEHOLDER = "sk-...";
+
+function normalizedEndpoint(value: string | undefined): string {
+  return (value ?? "").trim().replace(/\/+$/, "").toLowerCase();
+}
 
 function createInitialState(): FirstRunOnboardingStoreState {
   return {
@@ -218,7 +225,11 @@ export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
     (rt) => rt.id === preset.id && rt.reachable && rt.models.length > 0,
   );
   const nextUrl = probeRt?.base_url || preset.baseUrl;
-  const nextModel = probeRt?.models[0] || preset.model;
+  const previous = firstRunOnboardingStore.getState();
+  const endpointChanged =
+    normalizePiProvider(previous.provider) !== normalizePiProvider(preset.provider) ||
+    normalizedEndpoint(previous.baseUrl) !== normalizedEndpoint(nextUrl);
+  const nextModel = probeRt?.models[0] || resolveOnboardingPresetModel(preset);
   const fetchedModels = probeRt ? [...probeRt.models] : [];
   const byokStatus: OnboardingStatusState = probeRt
     ? {
@@ -235,9 +246,34 @@ export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
     provider: preset.provider,
     baseUrl: nextUrl,
     model: nextModel,
+    apiKey: endpointChanged ? "" : previous.apiKey,
     fetchedModels,
     byokStatus,
   });
+
+  // When a cloud credential is already available, replace the bundled suggestion with the
+  // endpoint's actual model list. Without a credential the user can fetch after entering one.
+  if (!probeRt && preset.requiresApiKey) {
+    const state = firstRunOnboardingStore.getState();
+    const globalConfig = wb.SNAP?.byok?.global_config;
+    const hasStoredCredentialForEndpoint = Boolean(
+      globalConfig &&
+        normalizePiProvider(globalConfig.provider) === state.provider &&
+        normalizedEndpoint(globalConfig.base_url) === normalizedEndpoint(state.baseUrl) &&
+        (globalConfig.api_key_set ||
+          globalConfig.api_key_available ||
+          (globalConfig.api_key_env?.trim() && wb.SNAP?.byok?.api_key_env_present)),
+    );
+    const presetEnvVar = resolveOnboardingPresetEnvVar(preset.id);
+    const hasCredential = Boolean(
+      state.apiKey.trim() ||
+        wb.agentEnvProbe?.env_keys?.some(
+          (key) => key.present && (presetEnvVar ? key.env_var === presetEnvVar : key.provider === state.provider),
+        ) ||
+        hasStoredCredentialForEndpoint,
+    );
+    if (hasCredential) void fetchModelsForOnboarding({ preferAvailable: true });
+  }
 }
 
 export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void {
@@ -246,7 +282,7 @@ export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void 
       provider: nextProv,
       selectedPreset: "openai",
       baseUrl: "https://api.openai.com/v1",
-      model: "gpt-4.1",
+      model: resolveOnboardingPresetModel(ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === "openai")!),
       fetchedModels: [],
       byokStatus: { state: "idle", text: "" },
     });
@@ -255,7 +291,7 @@ export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void 
       provider: nextProv,
       selectedPreset: "anthropic",
       baseUrl: "https://api.anthropic.com",
-      model: "claude-sonnet-4-20250514",
+      model: resolveOnboardingPresetModel(ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === "anthropic")!),
       fetchedModels: [],
       byokStatus: { state: "idle", text: "" },
     });
@@ -445,7 +481,7 @@ export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Pr
   }
 }
 
-export async function fetchModelsForOnboarding(): Promise<void> {
+export async function fetchModelsForOnboarding(options: { preferAvailable?: boolean } = {}): Promise<void> {
   const s = firstRunOnboardingStore.getState();
   if (s.fetchingModels) return;
   const baseUrl = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
@@ -475,7 +511,12 @@ export async function fetchModelsForOnboarding(): Promise<void> {
 
   const detectedEnvVar =
     !apiKey
-      ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
+      ? wb.agentEnvProbe?.env_keys?.find((k) => {
+          const presetEnvVar = s.selectedPreset
+            ? resolveOnboardingPresetEnvVar(s.selectedPreset)
+            : null;
+          return k.present && (presetEnvVar ? k.env_var === presetEnvVar : k.provider === s.provider);
+        })?.env_var
       : undefined;
   firstRunOnboardingStore.setState({
     fetchingModels: true,
@@ -492,7 +533,13 @@ export async function fetchModelsForOnboarding(): Promise<void> {
       },
     })) as string[];
     const fetchedModels = Array.isArray(models) ? models : [];
-    const nextModel = !currentModel && fetchedModels.length > 0 ? fetchedModels[0]! : currentModel;
+    const preset = ONBOARDING_PROVIDER_PRESETS.find((entry) => entry.id === s.selectedPreset);
+    const bundledModels = preset ? resolveOnboardingPresetModels(preset) : [];
+    const shouldPreferAvailable = Boolean(options.preferAvailable && bundledModels.includes(currentModel));
+    const nextModel =
+      fetchedModels.length > 0 && (!currentModel || shouldPreferAvailable)
+        ? fetchedModels[0]!
+        : currentModel;
     firstRunOnboardingStore.setState({
       fetchedModels,
       model: nextModel,

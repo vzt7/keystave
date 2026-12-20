@@ -16,6 +16,7 @@ import {
   copyExternalMcpOnboardPrompt,
   requestEnableLocalModelWithPopover,
 } from "../agent/agentSkills.ts";
+import { resolveOnboardingPresetModel } from "../agent/firstRunOnboardingModel.ts";
 import { openMutationsSidebarPanel } from "../sidebar/leftSidebar.ts";
 import { agentStore } from "../agent/agentStore.ts";
 import { showToast } from "../core/dom.ts";
@@ -92,10 +93,24 @@ const TOOL_TABS: ToolTabSpec[] = [
 
 function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: string } {
   if (prov === "openai") {
-    return { baseUrl: "https://api.openai.com/v1", model: "gpt-4.1" };
+    return {
+      baseUrl: "https://api.openai.com/v1",
+      model: resolveOnboardingPresetModel({
+        id: "openai",
+        provider: prov,
+        catalogProvider: "openai",
+      }),
+    };
   }
   if (prov === "anthropic") {
-    return { baseUrl: "https://api.anthropic.com", model: "claude-sonnet-4-20250514" };
+    return {
+      baseUrl: "https://api.anthropic.com",
+      model: resolveOnboardingPresetModel({
+        id: "anthropic",
+        provider: prov,
+        catalogProvider: "anthropic",
+      }),
+    };
   }
   return { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" };
 }
@@ -438,7 +453,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       <input
                         type="text"
                         id="agent-quick-model-input"
-                        placeholder="qwen2.5:14b / deepseek-chat / gpt-4.1"
+                        placeholder="qwen2.5:14b / provider-model-id"
                         value={model}
                         spellCheck={false}
                         autoComplete="off"

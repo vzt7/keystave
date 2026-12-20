@@ -19,6 +19,7 @@ import {
 import { closeByokModelCombobox } from "./byokModelCombobox.ts";
 import { refreshByokModels } from "./byokProbe.ts";
 import { byokSettingsStore, normalizePiProvider } from "./byokSettingsStore.ts";
+import { resolveOnboardingPresetModels } from "../agent/firstRunOnboardingModel.ts";
 
 export { normalizePiProvider } from "./byokSettingsStore.ts";
 
@@ -427,13 +428,26 @@ export function selectByokProviderPreset(provRaw: string): void {
   let nextModels: string[];
   let nextBaseUrl: string;
   if (prov === "openai") {
-    nextModels = ["gpt-4.1", "gpt-4.1-mini", "o4-mini"];
+    nextModels = resolveOnboardingPresetModels({
+      id: "openai",
+      provider: prov,
+      catalogProvider: "openai",
+    });
     nextBaseUrl = "https://api.openai.com/v1";
   } else if (prov === "anthropic") {
-    nextModels = ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"];
+    nextModels = resolveOnboardingPresetModels({
+      id: "anthropic",
+      provider: prov,
+      catalogProvider: "anthropic",
+    });
     nextBaseUrl = "https://api.anthropic.com";
   } else {
-    nextModels = ["qwen2.5:14b", "deepseek-chat", "gpt-4.1-mini"];
+    nextModels = resolveOnboardingPresetModels({
+      id: "ollama",
+      provider: prov,
+      catalogProvider: "ollama",
+      model: "qwen2.5:14b",
+    });
     nextBaseUrl = "http://127.0.0.1:11434/v1";
   }
   const activeModel = nextModels[0];

@@ -366,26 +366,29 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `canvasPerf`, `layoutPerf`.
 
 ### [PIT-63] The backdrop or captions jump during a camera/view transition
-- **Cause**: Clearing a shared Canvas2D overlay for the incoming FBO removed outgoing captions during the dissolve.
-- **Rule**: In direct WebGL mode, clear once before the outgoing layer, draw both overlay layers with the FBO transition alpha, then restore temporary camera state. Canvas2D keeps its temporary-canvas path.
+- **Rule**: In direct WebGL mode, clear once before the outgoing layer and draw both overlays with transition alpha. Canvas2D keeps its temporary-canvas path.
 - **Guard**: `canvasPerf.test.ts` transition overlay parity test.
 
 ### [PIT-64] A small graph loses nodes or edges while orbiting
-- **Cause**: Frustum culling dropped routes while a fitted camera was settling, making a complete graph look incomplete.
-- **Rule**: Keep scenes up to 256 nodes or edges fully routed during camera changes. Larger scenes may cull outside the viewport without sampling graph input.
+- **Rule**: Keep scenes up to 256 nodes or edges fully routed during camera changes. Larger scenes may cull outside the viewport.
 - **Guard**: `tests/project-e2e/medium.mjs` checks complete 2D and 3D counts before and after orbit.
 
 ### [PIT-65] Growing projects become a flat horizontal strip
-- **Cause**: Fixed DAG rows and territory columns made width grow faster than height.
-- **Rule**: Choose DAG rows and territory columns from real bounds and a bounded aspect. Preserve ordering, endpoints and separated AABBs. Never hide layout problems with non-uniform camera scaling.
+- **Rule**: Choose DAG rows and territory columns from real bounds and a bounded aspect. Preserve ordering, endpoints and separated AABBs. Do not hide layout problems with camera scaling.
 - **Guard**: `layoutPerf.test.ts` checks 24, 48, 120 and 300 node shapes, bounds, separation and edge coverage.
 
 ### [PIT-66] Orbiting the canvas reveals a second backdrop direction
-- **Cause**: Reversed `smoothstep` and forced slope fabricated floor points for upward rays.
 - **Rule**: Gate the floor by a downward ray, use ordered `smoothstep`, blend via `u_volumetricMix`, and keep a coarse dot fallback ([canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `canvasSemanticColors.test.ts` rejects reversed smoothstep and forced slope fallback.
 
 ### [PIT-67] Source sync races across processes or trusts a planted project opt-in
-- **Cause**: Processes could race on one source cache, and a planted project setting could enable transmission.
-- **Rule**: Hold `.keystave/source-vectors.sqlite.lock` across sync. Require host-global consent before `indexSources` takes effect, and merge consent under `plugins.json.lock`.
-- **Guard**: `semantic_sources.rs`, `plugin_storage.rs` and the Settings UI cover consent, locked merges and separate-handle serialization.
+- **Rule**: Hold `.keystave/source-vectors.sqlite.lock` across sync. Require host-global consent for `indexSources`, merged under `plugins.json.lock`.
+- **Guard**: `semantic_sources.rs`, `plugin_storage.rs` and Settings cover consent and locked sync.
+
+### [PIT-68] A disabled BYOK endpoint is still treated as an active provider
+- **Rule**: `enabled: false` resolves to the offline planner and never selects the provider relay. Retain endpoint settings for re-enabling.
+- **Guard**: `piHostTools.test.ts` covers the disabled-provider gate.
+
+### [PIT-69] A new cloud setup uses a retired model ID
+- **Rule**: New cloud presets use the current provider catalog or endpoint list. Preserve an explicit saved model until the user changes it.
+- **Guard**: First-run and BYOK tests cover catalog selection and endpoint refresh.

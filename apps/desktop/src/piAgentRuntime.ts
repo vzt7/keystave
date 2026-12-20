@@ -2052,7 +2052,12 @@ export class KeystavePiAgentRuntime {
    * (no endpoint, `embedded-pi`, or Anthropic without a key the host relay could attach).
    */
   private resolveProviderApi(): PiLlmApi | null {
-    const { provider, baseUrl, apiKeySet } = this.endpointConfig;
+    const { enabled, provider, baseUrl, apiKeySet } = this.endpointConfig;
+    // The settings bridge keeps the endpoint details around while BYOK is disabled so the
+    // form can render them.  Those details must not make the runtime report a live provider or
+    // route a programmatic turn through fetch.  Older test/in-process callers omit `enabled`,
+    // so only an explicit `false` disables the provider.
+    if (enabled === false) return null;
     if (provider === "embedded-pi" || !baseUrl) return null;
     if (provider === "anthropic") {
       return apiKeySet && this.adapter.relayLlmStream ? "anthropic_messages" : null;

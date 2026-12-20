@@ -20,6 +20,9 @@ pub const MAX_SEMANTIC_TOP_K: usize = 32;
 pub const DEFAULT_SEMANTIC_MIN_SCORE: f64 = 0.48;
 pub const MIN_SEMANTIC_MIN_SCORE: f64 = 0.20;
 pub const MAX_SEMANTIC_MIN_SCORE: f64 = 0.90;
+/// Host-only consent marker for project-level `indexSources` opt-in. The marker lives in the
+/// global plugin state and is keyed by the canonical project root, never in project files.
+pub const SOURCE_INDEX_CONSENT_SETTING: &str = "indexSourcesConsent";
 
 /// Ancestor-aware canonicalization: resolves relative paths against the current working directory,
 /// canonicalizes the deepest existing ancestor (handling symlinks such as `/var` -> `/private/var`
@@ -368,9 +371,30 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
                 }
             }
         }
+        if cfg.index_sources && !source_index_consent_granted(ks_home, root) {
+            cfg.index_sources = false;
+        }
     }
 
     cfg
+}
+
+pub fn source_index_consent_granted(ks_home: &Path, project_root: &Path) -> bool {
+    let key = canonical_or_logical_path(project_root)
+        .to_string_lossy()
+        .into_owned();
+    let Ok(raw) = fs::read_to_string(ks_home.join("plugins.json")) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    val.get("settings")
+        .and_then(|settings| settings.get(SEMANTIC_RECALL_PLUGIN_ID))
+        .and_then(|semantic| semantic.get(SOURCE_INDEX_CONSENT_SETTING))
+        .and_then(|consents| consents.get(&key))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// Resilient field-by-field parser so a single malformed value (e.g. a float `topK: 12.5`)

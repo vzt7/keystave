@@ -366,21 +366,26 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `canvasPerf`, `layoutPerf`.
 
 ### [PIT-63] The backdrop or captions jump during a camera/view transition
-- **Cause**: The WebGL scene transition renders two FBOs while both layers share one Canvas2D overlay. Clearing the overlay for the incoming layer removed the outgoing captions and edge marks before the scene dissolve was composited.
-- **Rule**: In direct WebGL mode, clear the overlay once before the outgoing layer, draw both overlay layers with the same source-over alphas as the FBO transition, and restore temporary layer camera state before the next frame. Canvas2D fallback keeps its existing temporary-canvas alpha path.
+- **Cause**: Clearing a shared Canvas2D overlay for the incoming FBO removed outgoing captions during the dissolve.
+- **Rule**: In direct WebGL mode, clear once before the outgoing layer, draw both overlay layers with the FBO transition alpha, then restore temporary camera state. Canvas2D keeps its temporary-canvas path.
 - **Guard**: `canvasPerf.test.ts` transition overlay parity test.
 
 ### [PIT-64] A small graph loses nodes or edges while orbiting
-- **Cause**: View-frustum culling was allowed to drop a node or route while a fitted camera was settling at a new yaw or pitch. The resulting frame looked like a data omission even though the graph snapshot was complete.
-- **Rule**: Scenes up to 256 renderable nodes or edges stay fully routed and drawn during camera changes. Larger scenes may cull outside the viewport, while never sampling the graph input.
-- **Guard**: `tests/project-e2e/medium.mjs` requires complete 2D and 3D frame counts before and after a real 3D orbit.
+- **Cause**: Frustum culling dropped routes while a fitted camera was settling, making a complete graph look incomplete.
+- **Rule**: Keep scenes up to 256 nodes or edges fully routed during camera changes. Larger scenes may cull outside the viewport without sampling graph input.
+- **Guard**: `tests/project-e2e/medium.mjs` checks complete 2D and 3D counts before and after orbit.
 
 ### [PIT-65] Growing projects become a flat horizontal strip
-- **Cause**: Fixed row caps in `dag_layered` and fixed territory columns made width grow faster than height as nodes and documents were added.
-- **Rule**: Choose DAG rows and project territory columns from the real bounds and a bounded target aspect. Keep causal columns ordered, preserve all node and edge endpoints, and keep AABBs separated. Never use non-uniform camera scaling to hide a layout aspect problem.
-- **Guard**: `layoutPerf.test.ts` checks 24, 48, 120 and 300 node shapes, territory bounds, node separation and edge endpoint coverage.
+- **Cause**: Fixed DAG rows and territory columns made width grow faster than height.
+- **Rule**: Choose DAG rows and territory columns from real bounds and a bounded aspect. Preserve ordering, endpoints and separated AABBs. Never hide layout problems with non-uniform camera scaling.
+- **Guard**: `layoutPerf.test.ts` checks 24, 48, 120 and 300 node shapes, bounds, separation and edge coverage.
 
 ### [PIT-66] Orbiting the canvas reveals a second backdrop direction
-- **Cause**: A reversed `smoothstep` and forced slope fabricated floor points for upward rays near the horizon.
+- **Cause**: Reversed `smoothstep` and forced slope fabricated floor points for upward rays.
 - **Rule**: Gate the floor by a downward ray, use ordered `smoothstep`, blend via `u_volumetricMix`, and keep a coarse dot fallback ([canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `canvasSemanticColors.test.ts` rejects reversed smoothstep and forced slope fallback.
+
+### [PIT-67] Source sync races across processes or trusts a planted project opt-in
+- **Cause**: Processes could race on one source cache, and a planted project setting could enable transmission.
+- **Rule**: Hold `.keystave/source-vectors.sqlite.lock` across sync. Require host-global consent before `indexSources` takes effect.
+- **Guard**: `semantic_sources.rs` covers consent and separate-handle serialization.

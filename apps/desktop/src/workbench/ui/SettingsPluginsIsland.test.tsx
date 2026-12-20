@@ -38,6 +38,7 @@ afterEach(() => {
   unmountRoot?.();
   unmountRoot = null;
   wb.pluginHost = null;
+  wb.SNAP = null;
   cleanup();
   document.body.replaceChildren();
 });
@@ -340,4 +341,118 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
   expect(paneEl.querySelector('[data-semantic-recall-controls="true"]')).not.toBeNull();
   expect(paneEl.querySelector(`[data-plugin-reload="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
+});
+
+test("project source indexing requires host consent and remembers it outside project state", async () => {
+  const { createSemanticRecallExtensionPlugin, SEMANTIC_RECALL_PLUGIN_ID } = await import(
+    "../../pluginSystem.ts"
+  );
+  const pluginDef = createSemanticRecallExtensionPlugin();
+  const settingsMap = new Map<string, unknown>([
+    ["provider", "ollama"],
+    ["baseUrl", "http://127.0.0.1:11434"],
+    ["model", "bge-m3"],
+    ["autoIndex", true],
+    ["indexSources", false],
+    ["indexSourcesConsent", {}],
+  ]);
+  const setPluginSetting = vi.fn((_pid: string, key: string, value: unknown) => {
+    settingsMap.set(key, value);
+    return value;
+  });
+  const records = [
+    {
+      trustTier: "official",
+      enabled: true,
+      active: false,
+      state: "dormant",
+      error: null as string | null,
+      definition: pluginDef,
+    },
+  ];
+  wb.SNAP = {
+    active_project_id: "project-1",
+    active_project_root: "/tmp/project-1",
+    active_branch_id: "main",
+  } as NonNullable<typeof wb.SNAP>;
+  wb.pluginHost = {
+    getInstalledPlugins: () => records,
+    getPlugin: (pid: string) => records.find((r) => r.definition.manifest.id === pid),
+    getPluginSetting: (_pid: string, key: string, defVal: unknown) =>
+      settingsMap.get(key) ?? defVal,
+    setPluginEnabled: vi.fn(async () => true),
+    setPluginSetting,
+    flushPersistence: vi.fn(async () => {}),
+    resetPluginSettings: vi.fn(),
+    reloadPlugin: vi.fn(async () => true),
+  } as unknown as typeof wb.pluginHost;
+
+  const root = renderRootSync(
+    rootEl,
+    <>
+      <SettingsPluginsIsland />
+      <ActionConfirmDialog />
+    </>,
+  );
+  unmountRoot = () => root.unmount();
+
+  const sourceToggle = paneEl.querySelector<HTMLInputElement>(
+    `[data-plugin-setting-plugin="${SEMANTIC_RECALL_PLUGIN_ID}"][data-plugin-setting-key="indexSources"]`,
+  )!;
+  expect(sourceToggle.checked).toBe(false);
+  fireEvent.click(sourceToggle);
+  expect(setPluginSetting).not.toHaveBeenCalled();
+  expect(portal.querySelector("#ks-action-confirm-modal")).not.toBeNull();
+
+  fireEvent.click(document.getElementById("cancel-action-confirm-modal-btn")!);
+  expect(setPluginSetting).not.toHaveBeenCalled();
+  expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).toBeNull();
+
+  fireEvent.click(sourceToggle);
+  expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).not.toBeNull();
+  fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
+  await waitFor(() => {
+    expect(setPluginSetting).toHaveBeenCalledWith(
+      SEMANTIC_RECALL_PLUGIN_ID,
+      "indexSourcesConsent",
+      { "/tmp/project-1": true },
+      { scope: "global" },
+    );
+    expect(setPluginSetting).toHaveBeenCalledWith(
+      SEMANTIC_RECALL_PLUGIN_ID,
+      "indexSources",
+      true,
+      { scope: "project" },
+    );
+  });
+  expect(portal.querySelector("#ks-action-confirm-modal")).toBeNull();
+
+  act(() => {
+    renderSettingsPluginsManager();
+  });
+  expect(
+    paneEl.querySelector<HTMLInputElement>(
+      `[data-plugin-setting-plugin="${SEMANTIC_RECALL_PLUGIN_ID}"][data-plugin-setting-key="indexSources"]`,
+    )?.checked,
+  ).toBe(true);
+  fireEvent.click(
+    paneEl.querySelector<HTMLInputElement>(
+      `[data-plugin-setting-plugin="${SEMANTIC_RECALL_PLUGIN_ID}"][data-plugin-setting-key="indexSources"]`,
+    )!,
+  );
+  act(() => {
+    renderSettingsPluginsManager();
+  });
+  fireEvent.click(
+    paneEl.querySelector<HTMLInputElement>(
+      `[data-plugin-setting-plugin="${SEMANTIC_RECALL_PLUGIN_ID}"][data-plugin-setting-key="indexSources"]`,
+    )!,
+  );
+  expect(portal.querySelector("#ks-action-confirm-modal")).toBeNull();
+  expect(setPluginSetting).toHaveBeenCalledWith(
+    SEMANTIC_RECALL_PLUGIN_ID,
+    "indexSources",
+    true,
+    { scope: "project" },
+  );
 });

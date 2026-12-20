@@ -13,8 +13,9 @@ use crate::error::{KeystaveError, Result};
 use super::clip_text;
 use super::codec::normalize_unit_f32;
 use super::config::{
-    check_transport_security, is_loopback_http_url, load_semantic_config, SemanticConfigOverride,
-    SemanticProviderKind, SemanticRecallConfig,
+    check_transport_security, is_loopback_http_url, load_semantic_config,
+    source_index_consent_granted, SemanticConfigOverride, SemanticProviderKind,
+    SemanticRecallConfig,
 };
 use super::credentials::resolve_authorized_api_key;
 
@@ -48,6 +49,9 @@ impl EmbeddingClient {
         if let Some(ov) = override_cfg {
             config.apply_override(ov);
             config.enabled = saved.enabled;
+        }
+        if config.index_sources && !source_index_consent_granted(ks_home, project_root) {
+            config.index_sources = false;
         }
         let normalized_url = config.normalized_base_url()?;
         let (api_key, _) = resolve_authorized_api_key(

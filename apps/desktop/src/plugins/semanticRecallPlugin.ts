@@ -9,6 +9,7 @@ import {
 } from "./pluginContracts.ts";
 
 export const SEMANTIC_RECALL_PLUGIN_ID = "ext.semantic-recall";
+export const SEMANTIC_SOURCE_INDEX_CONSENT_KEY = "indexSourcesConsent";
 export const SEMANTIC_DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 export const SEMANTIC_DEFAULT_OLLAMA_MODEL = "bge-m3";
 export const SEMANTIC_DEFAULT_OPENAI_URL = "https://api.openai.com/v1";
@@ -218,7 +219,15 @@ export function createSemanticRecallExtensionPlugin(
           topK: ctx.settings.get<number>("topK", 12),
           minScore: ctx.settings.get<number>("minScore", 0.48),
           autoIndex: ctx.settings.get<boolean>("autoIndex", true),
-          indexSources: ctx.settings.get<boolean>("indexSources", false, { scope: "project" }),
+          indexSources:
+            Boolean(ctx.settings.get<boolean>("indexSources", false, { scope: "project" })) &&
+            Boolean(
+              ctx.settings.get<Record<string, unknown>>(
+                SEMANTIC_SOURCE_INDEX_CONSENT_KEY,
+                {},
+                { scope: "global" },
+              )?.[ctx.getSnapshot()?.active_project_root ?? ""] === true,
+            ),
         });
 
       ctx.registerRecallSeedProvider({

@@ -6,11 +6,20 @@
 //! to display a result.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use rustix::fs::{flock, FlockOperation};
+#[cfg(target_os = "windows")]
+use std::os::windows::io::AsRawHandle;
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::Storage::FileSystem::{LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK};
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::System::IO::OVERLAPPED;
 
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -30,6 +39,7 @@ const SOURCE_VECTORS_DB_VERSION: i32 = 1;
 const SOURCE_CHUNK_MAX_CHARS: usize = 1_800;
 const SOURCE_CHUNK_OVERLAP_LINES: usize = 5;
 const EMBED_BATCH_SIZE: usize = 32;
+const SOURCE_SYNC_LOCK_FILE: &str = "source-vectors.sqlite.lock";
 
 fn source_sync_lock() -> &'static Mutex<()> {
     // Keep the scan, embedding and prune phases of a source sync together. Without one
@@ -39,6 +49,77 @@ fn source_sync_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(Mutex::default)
 }
+
+struct SourceSyncFileLock {
+    file: File,
+}
+
+impl SourceSyncFileLock {
+    fn acquire(project_root: &Path) -> Result<Self> {
+        let lock_path = project_root.join(".keystave").join(SOURCE_SYNC_LOCK_FILE);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_path)?;
+        lock_source_sync_file(&file)?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for SourceSyncFileLock {
+    fn drop(&mut self) {
+        unlock_source_sync_file(&self.file);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn lock_source_sync_file(file: &File) -> std::io::Result<()> {
+    flock(file, FlockOperation::LockExclusive)
+        .map_err(|err| std::io::Error::from_raw_os_error(err.raw_os_error()))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn unlock_source_sync_file(file: &File) {
+    let _ = flock(file, FlockOperation::Unlock);
+}
+
+#[cfg(target_os = "windows")]
+fn lock_source_sync_file(file: &File) -> std::io::Result<()> {
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        LockFileEx(
+            file.as_raw_handle() as _,
+            LOCKFILE_EXCLUSIVE_LOCK,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        )
+    };
+    if result == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn unlock_source_sync_file(file: &File) {
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    unsafe {
+        let _ = UnlockFileEx(file.as_raw_handle() as _, 0, 1, 0, &mut overlapped);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn lock_source_sync_file(_file: &File) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn unlock_source_sync_file(_file: &File) {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SourceChunk {
@@ -341,7 +422,10 @@ pub fn sync_source_vectors(
     force_rebuild: bool,
     cancel_flag: Option<&AtomicBool>,
 ) -> Result<SourceSyncStats> {
-    if !index_enabled {
+    if !index_enabled
+        || super::config::is_untrusted_project_ks_home(ks_home, Some(project_root))
+        || !super::config::source_index_consent_granted(ks_home, project_root)
+    {
         return Ok(SourceSyncStats::default());
     }
     let _sync_guard = source_sync_lock()
@@ -357,6 +441,9 @@ pub fn sync_source_vectors(
             "Project was written by a newer version of Keystave and is read-only".to_string(),
         ));
     }
+    // The process-local guard above coalesces callers in one process. Keep the same critical
+    // section across independent Keystave processes with an advisory lock beside the derived DB.
+    let _file_lock = SourceSyncFileLock::acquire(project_root)?;
     let cancelled = || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed));
     let (total_files, chunks) = collect_source_chunks(project_root)?;
     let total_chunks = chunks.len();
@@ -432,7 +519,11 @@ pub fn search_source_vectors(
     min_score_override: Option<f64>,
     override_cfg: Option<&SemanticConfigOverride>,
 ) -> Result<Vec<SourceVectorHit>> {
-    if !index_enabled || query.trim().is_empty() {
+    if !index_enabled
+        || super::config::is_untrusted_project_ks_home(ks_home, Some(project_root))
+        || !super::config::source_index_consent_granted(ks_home, project_root)
+        || query.trim().is_empty()
+    {
         return Ok(Vec::new());
     }
     let Some(index) = SourceVectorIndex::read_only(project_root)? else {
@@ -543,5 +634,35 @@ mod tests {
             assert!(pair[1].line_start > pair[0].line_start);
         }
         assert_eq!(chunks.last().unwrap().line_end, 80);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn source_sync_file_lock_serializes_separate_handles() {
+        use std::sync::mpsc;
+        use std::thread;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("project");
+        fs::create_dir_all(root.join(".keystave")).unwrap();
+        let first = SourceSyncFileLock::acquire(&root).unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let child_root = root.clone();
+        let child = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let _second = SourceSyncFileLock::acquire(&child_root).unwrap();
+            done_tx.send(()).unwrap();
+        });
+
+        started_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("lock waiter started");
+        assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(first);
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("lock waiter acquired after release");
+        child.join().unwrap();
     }
 }

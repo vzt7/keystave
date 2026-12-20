@@ -167,6 +167,15 @@ fn opt_in_project_sources(root: &Path) {
     .unwrap();
 }
 
+fn grant_source_index_consent(home: &Path, root: &Path) {
+    let path = home.join("plugins.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let key = root.canonicalize().unwrap().to_string_lossy().to_string();
+    state["settings"][SEMANTIC_RECALL_PLUGIN_ID][keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+        [key] = json!(true);
+    fs::write(path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+}
+
 #[test]
 fn source_index_is_project_opt_in_and_preserves_path_and_line_citations() {
     let server = MockSourceEmbedServer::start(0);
@@ -192,6 +201,12 @@ fn source_index_is_project_opt_in_and_preserves_path_and_line_citations() {
 
     opt_in_project_sources(&root);
     register_project_in_home(&home, &root).unwrap();
+    let cfg = load_semantic_config(&home, Some(&root));
+    assert!(!cfg.index_sources, "project opt-in needs host consent");
+    let blocked = sync_source_vectors(&root, &home, true, None, false, None).unwrap();
+    assert_eq!(blocked.total_files, 0, "direct API must honor host consent");
+    assert!(!source_vectors_db_path(&root).exists());
+    grant_source_index_consent(&home, &root);
     let cfg = load_semantic_config(&home, Some(&root));
     assert!(cfg.index_sources);
     let stats = sync_source_vectors(&root, &home, cfg.index_sources, None, false, None).unwrap();
@@ -241,6 +256,7 @@ fn source_index_reuses_unchanged_chunks_prunes_deleted_files_and_invalidates_end
     let _vault = keystave_core::Vault::init_bare(&root).unwrap();
     write_global_plugins(&home, &server_a.base_url());
     opt_in_project_sources(&root);
+    grant_source_index_consent(&home, &root);
     fs::write(root.join("notes.md"), "security review\nline two").unwrap();
 
     let cfg = load_semantic_config(&home, Some(&root));
@@ -263,6 +279,7 @@ fn source_index_reuses_unchanged_chunks_prunes_deleted_files_and_invalidates_end
     // The same model behind another endpoint is a different embedding space, so source rows are
     // re-embedded instead of being reused by text hash alone.
     write_global_plugins(&home, &server_b.base_url());
+    grant_source_index_consent(&home, &root);
     let cfg_b = load_semantic_config(&home, Some(&root));
     let switched =
         sync_source_vectors(&root, &home, cfg_b.index_sources, None, false, None).unwrap();
@@ -299,6 +316,7 @@ fn cross_project_source_hits_keep_project_ids_and_global_score_order() {
         let summary = register_project_in_home(&home, &root).unwrap();
         project_ids.push(summary.project_id);
         opt_in_project_sources(&root);
+        grant_source_index_consent(&home, &root);
         fs::write(root.join("notes.md"), text).unwrap();
         sync_source_vectors(&root, &home, true, None, false, None).unwrap();
     }

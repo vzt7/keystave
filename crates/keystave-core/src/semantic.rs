@@ -46,10 +46,11 @@ pub use client::{test_semantic_connection, SemanticTestResult};
 pub use config::{
     canonical_http_origin, canonical_or_logical_path, is_loopback_http_url,
     is_untrusted_project_ks_home, load_semantic_config, normalize_base_url, parse_http_url_origin,
-    SemanticConfigOverride, SemanticProviderKind, SemanticRecallConfig, DEFAULT_OLLAMA_BASE_URL,
-    DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OPENAI_EMBED_BASE_URL, DEFAULT_OPENAI_EMBED_MODEL,
-    DEFAULT_SEMANTIC_MIN_SCORE, DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K,
-    MIN_SEMANTIC_MIN_SCORE, SEMANTIC_RECALL_PLUGIN_ID,
+    source_index_consent_granted, SemanticConfigOverride, SemanticProviderKind,
+    SemanticRecallConfig, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_EMBED_MODEL,
+    DEFAULT_OPENAI_EMBED_BASE_URL, DEFAULT_OPENAI_EMBED_MODEL, DEFAULT_SEMANTIC_MIN_SCORE,
+    DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE,
+    SEMANTIC_RECALL_PLUGIN_ID, SOURCE_INDEX_CONSENT_SETTING,
 };
 pub use index::{vectors_db_path, VECTORS_DB_FILE};
 pub use provider::{prefetch_mcp_recall_seeds, PrecomputedSemanticRecall, SemanticSeedProvider};

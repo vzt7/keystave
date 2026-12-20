@@ -12,6 +12,11 @@ import {
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
+import { projectScope } from "../core/projectScope.ts";
+import {
+  grantSemanticSourceIndexConsent,
+  hasSemanticSourceIndexConsent,
+} from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import {
   pluginsSettingsStore,
@@ -147,7 +152,48 @@ export function SettingsPluginsIsland({
         return true;
       }
       if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "indexSources") {
-        wb.pluginHost.setPluginSetting(pid, key, value, { scope: "project" });
+        const enable = Boolean(value);
+        if (!enable) {
+          wb.pluginHost.setPluginSetting(pid, key, false, { scope: "project" });
+          renderSettingsPluginsManager();
+          return true;
+        }
+        const scope = projectScope(wb.SNAP);
+        if (!scope.project_id || !scope.project_root) {
+          showToast(
+            zh ? "请先打开项目，再启用 sources/ 自由笔记索引" : "Open a project before enabling the sources/ chunk index",
+            "ERROR",
+          );
+          return false;
+        }
+        if (hasSemanticSourceIndexConsent(wb.pluginHost, scope.project_root)) {
+          wb.pluginHost.setPluginSetting(pid, key, true, { scope: "project" });
+          renderSettingsPluginsManager();
+          return true;
+        }
+        openActionConfirmModal({
+          scope,
+          actionKey: `semantic-source-index-consent::${scope.project_id}`,
+          tone: "warning",
+          title: zh ? "确认索引 sources/ 自由笔记" : "Confirm sources/ note indexing",
+          description: zh
+            ? "开启后，sources/ 下的笔记内容会发送到当前 Embedding 接口生成向量。项目本地只保存向量缓存，召回结果保留文件路径和行号。"
+            : "When enabled, note text under sources/ is sent to the configured Embedding endpoint to create vectors. The local project index keeps vectors only, and recall results retain file paths and line ranges.",
+          targetBadge: "sources/",
+          confirmLabel: zh ? "确认并启用" : "Confirm and enable",
+          cancelLabel: zh ? "暂不启用" : "Keep disabled",
+          onConfirm: async () => {
+            if (!wb.pluginHost || !grantSemanticSourceIndexConsent(wb.pluginHost, scope.project_root)) {
+              return;
+            }
+            // Persist the host-only consent before the project override. Rust gates the latter
+            // on the global marker, so this ordering avoids a scheduler race during first enable.
+            await wb.pluginHost.flushPersistence?.();
+            wb.pluginHost.setPluginSetting(pid, key, true, { scope: "project" });
+            await wb.pluginHost.flushPersistence?.();
+            renderSettingsPluginsManager();
+          },
+        });
       } else {
         wb.pluginHost.setPluginSetting(pid, key, value);
       }
@@ -438,11 +484,19 @@ export function SettingsPluginsIsland({
                       return null;
                     }
                     const fLabel = resolveLocalizedText(field.label, lang);
-                    const curVal = wb.pluginHost!.getPluginSetting(
+                    const rawCurVal = wb.pluginHost!.getPluginSetting(
                       def.id,
                       field.key,
                       field.default,
                     );
+                    const curVal =
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
+                        ? Boolean(rawCurVal) &&
+                          hasSemanticSourceIndexConsent(
+                            wb.pluginHost,
+                            wb.SNAP?.active_project_root,
+                          )
+                        : rawCurVal;
                     if (field.type === "boolean") {
                       return (
                         <label key={field.key} className="ks-plugin-setting-item">

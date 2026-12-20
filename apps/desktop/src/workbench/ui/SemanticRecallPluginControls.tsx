@@ -13,6 +13,7 @@ import type {
   SemanticRecallTestResult,
 } from "../core/ipcContracts.ts";
 import { projectScope } from "../core/projectScope.ts";
+import { hasSemanticSourceIndexConsent } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import { renderSettingsPluginsManager } from "../settings/pluginManager.ts";
 import { useHudStore } from "./useHudStore.ts";
@@ -73,9 +74,12 @@ function readCurrentSemanticSettings() {
     topK: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 12),
     minScore: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "minScore", 0.48),
     autoIndex: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "autoIndex", true),
-    indexSources: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "indexSources", false, {
-      scope: "project",
-    }),
+    indexSources:
+      Boolean(
+        host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "indexSources", false, {
+          scope: "project",
+        }),
+      ) && hasSemanticSourceIndexConsent(host, wb.SNAP?.active_project_root),
   });
 }
 

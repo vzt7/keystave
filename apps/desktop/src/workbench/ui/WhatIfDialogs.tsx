@@ -252,11 +252,11 @@ export function CreateWhatIfDialog() {
       <DialogContent
         id="create-whatif-modal"
         data-whatif-dialog="true"
-        className="sm:max-w-lg"
+        className="min-w-0 max-h-[calc(100dvh-2rem)] overflow-x-hidden overflow-y-auto sm:max-w-lg"
       >
         <form
           id="create-whatif-form"
-          className="flex flex-col gap-3.5"
+          className="flex min-w-0 w-full flex-col gap-3.5"
           onSubmit={(ev) => {
             void handleSubmit(ev);
           }}

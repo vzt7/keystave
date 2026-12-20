@@ -241,20 +241,35 @@
     max-height: 52px;
   }
   #bottom-dock-panel-whatif .whatif-branch-card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    display: flex;
+    flex-direction: row;
     align-items: center;
+    justify-content: flex-start;
     gap: 8px;
     padding: 4px 10px;
   }
-  #bottom-dock-panel-whatif .whatif-card-top,
-  #bottom-dock-panel-whatif .whatif-card-hypo,
-  #bottom-dock-panel-whatif .whatif-compare-metrics,
-  #bottom-dock-panel-whatif .whatif-card-footer {
+  #bottom-dock-panel-whatif .whatif-card-top {
+    flex: 1 1 220px;
     min-width: 0;
+    overflow: hidden;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  #bottom-dock-panel-whatif .whatif-card-hypo,
+  #bottom-dock-panel-whatif .whatif-compare-metrics {
+    flex: 1 1 180px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  #bottom-dock-panel-whatif .whatif-card-footer {
+    flex: 0 0 auto;
+    min-width: 0;
+    justify-content: flex-end;
   }
   #bottom-dock-panel-whatif .whatif-card-pivot-tag {
+    flex: 0 1 180px;
     min-width: 0;
+    max-width: 180px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -266,8 +281,17 @@
     line-height: 1.2;
     text-overflow: ellipsis;
   }
-  #bottom-dock-panel-whatif .whatif-card-footer {
-    justify-content: flex-end;
+  #bottom-dock-panel-whatif .whatif-card-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #bottom-dock-panel-whatif .whatif-branch-card:hover {
+    background: var(--surface-hover-pill);
+  }
+  #bottom-dock-panel-whatif .whatif-branch-card.active {
+    background: var(--surface-active-wash);
   }
   .aeon-dock-panel.active {
     display: flex;

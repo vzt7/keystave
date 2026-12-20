@@ -1916,7 +1916,7 @@
   }
   .aeon-dock-tab-btn.ks-plugin-dock-tab.active .ks-svg-icon,
   .aeon-dock-tab-btn.ks-plugin-dock-tab.active .ks-icon {
-    color: #F59E0B;
+    color: var(--text-primary);
   }
   .aeon-dock-tab-badge {
     font-family: var(--font-mono);

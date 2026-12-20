@@ -181,6 +181,10 @@ test("CreateWhatIfDialog preselects pivot, updates live slug preview, and dispat
   const modal = portal.querySelector<HTMLElement>("#create-whatif-modal");
   expect(modal).not.toBeNull();
   expect(modal?.dataset.whatifDialog).toBe("true");
+  expect(modal?.className).toContain("min-w-0");
+  expect(modal?.className).toContain("max-h-[calc(100dvh-2rem)]");
+  expect(modal?.className).toContain("overflow-x-hidden");
+  expect(document.getElementById("create-whatif-form")?.className).toContain("min-w-0");
   expect(isModalOpen()).toBe(true);
 
   const slugInput = document.getElementById("whatif-slug-input") as HTMLInputElement;

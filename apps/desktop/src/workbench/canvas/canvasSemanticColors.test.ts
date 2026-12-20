@@ -277,9 +277,9 @@ describe("calm canvas background", () => {
     assert.match(datum, /stageSurface = mix\(floorCol \* 1\.24, accentCol \* 0\.22, 0\.11\);/);
     assert.match(datum, /col = mix\(col, stageSurface, datumVis \* poolGlow \* 0\.44\);/);
     assert.match(datum, /padFill = mix\(floorCol \* 1\.32, accentCol \* 0\.20, 0\.14\);/);
-    assert.match(datum, /col = mix\(col, padFill, insidePadMask \* datumVis \* 0\.31\);/);
+    assert.match(datum, /col = mix\(col, padFill, insidePadMask \* datumVis \* 0\.36\);/);
     assert.match(datum, /padAO = exp\(-dOut \/ 24\.0\) \* 0\.13;/);
-    assert.match(datum, /col \+= accentCol \* padRim \* 0\.072 \* datumVis;/);
+    assert.match(datum, /col \+= accentCol \* padRim \* 0\.084 \* datumVis;/);
     assert.match(datum, /gridPadQuiet = mix\(1\.0, 0\.62, insidePadMask\);/);
     assert.match(datum, /bayGrid \* 0\.072 \* bayFade/);
     assert.match(datum, /bayFiducial \* 0\.18 \* bayFade/);

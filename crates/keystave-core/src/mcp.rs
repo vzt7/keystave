@@ -1182,12 +1182,13 @@ fn recall_across_projects(
         proj_vault.sync_all()?;
         let mut proj_req = req.clone();
         proj_req.external_seeds.clear();
+        let mut project_source_hits = Vec::new();
         if let Some(pre) = precomputed_semantic {
             if let Some(seeds) = pre.seeds_for_root(&proj_root) {
                 proj_req.external_seeds = seeds.to_vec();
             }
             if let Some(hits) = pre.source_hits_for_root(&proj_root) {
-                source_hits.extend(hits.iter().cloned().map(|mut hit| {
+                project_source_hits.extend(hits.iter().cloned().map(|mut hit| {
                     hit.project_id = Some(proj.project_id.clone());
                     hit
                 }));
@@ -1216,7 +1217,7 @@ fn recall_across_projects(
                     );
                 }
             }
-            source_hits.extend(
+            project_source_hits.extend(
                 source_hits_for_recall(&proj_root, &sem_home, &proj_req)
                     .into_iter()
                     .map(|mut hit| {
@@ -1228,6 +1229,7 @@ fn recall_across_projects(
         let Ok(mut sub) = proj_vault.recall(&proj_req) else {
             continue;
         };
+        source_hits.extend(project_source_hits);
         let pid = proj.project_id.clone();
         searched_projects.push(pid.clone());
         for p in &mut sub.matched_principles {
@@ -1300,6 +1302,16 @@ fn recall_across_projects(
                 ))
         });
     }
+
+    source_hits.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.project_id.cmp(&b.project_id))
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
+            .then_with(|| a.line_start.cmp(&b.line_start))
+            .then_with(|| a.line_end.cmp(&b.line_end))
+    });
+    source_hits.truncate(crate::MAX_SEMANTIC_TOP_K);
 
     let vault_hints = if nodes.is_empty()
         && (merged_hint_total_cases > 0 || merged_hint_total_active_nodes > 0)
@@ -1411,6 +1423,10 @@ fn execute_single_vault_tool(
             let source_hits = if let Some(pre) = precomputed_semantic {
                 pre.source_hits_for_root(vault.root())
                     .map_or_else(Vec::new, |hits| hits.to_vec())
+            } else if effective_channel == "agent" {
+                // The built-in assistant may be running under WorkbenchController's mutex.
+                // Tauri attaches source hits from its lock-free prefetch after the tool returns.
+                Vec::new()
             } else if let Some(sem_home) = explicit_semantic_ks_home
                 .map(Path::to_path_buf)
                 .or_else(|| resolve_trusted_semantic_ks_home(vault.root()))
@@ -1537,9 +1553,9 @@ pub fn dispatch_tool_call_with_channel(
     dispatch_tool_call_with_channel_and_semantic(vault, tool_name, args, channel, None, None)
 }
 
-/// Dispatches an MCP tool call with an explicit trusted `ks_home` for semantic recall
-/// (useful for parallel tests that isolate global `plugins.json` / secrets without mutating
-/// process-global `KEYSTAVE_HOME`).
+/// Dispatches an MCP tool call with an explicit trusted `ks_home` for semantic recall and its
+/// project registry (useful for parallel tests that isolate global `plugins.json` / secrets
+/// without mutating process-global `KEYSTAVE_HOME`).
 pub fn dispatch_tool_call_with_semantic_home(
     vault: &mut Vault,
     tool_name: &str,
@@ -1584,7 +1600,9 @@ fn dispatch_tool_call_with_channel_and_semantic(
         );
     }
 
-    let ks_home = effective_ks_home_for_vault(vault.root());
+    let ks_home = explicit_semantic_ks_home
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| effective_ks_home_for_vault(vault.root()));
     let (mcp_project_scope, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
     let mut current_active_pid = if mcp_project_scope != "all" {
         mcp_project_scope.clone()

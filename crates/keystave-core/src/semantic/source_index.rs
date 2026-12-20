@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
@@ -29,6 +30,15 @@ const SOURCE_VECTORS_DB_VERSION: i32 = 1;
 const SOURCE_CHUNK_MAX_CHARS: usize = 1_800;
 const SOURCE_CHUNK_OVERLAP_LINES: usize = 5;
 const EMBED_BATCH_SIZE: usize = 32;
+
+fn source_sync_lock() -> &'static Mutex<()> {
+    // Keep the scan, embedding and prune phases of a source sync together. Without one
+    // process-wide guard, two callers can scan different revisions and let the older caller
+    // prune or overwrite rows written by the newer caller. The desktop scheduler also has an
+    // outer I/O lock, while this guard protects direct library and CLI callers.
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(Mutex::default)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SourceChunk {
@@ -69,12 +79,14 @@ struct StoredSourceVectorMeta {
 }
 
 type SourceVectorMetadata = HashMap<(String, String), StoredSourceVectorMeta>;
+type CurrentSourceChunkMap = HashMap<String, Option<HashMap<(usize, usize), String>>>;
 
 #[derive(Debug)]
 struct SourceVectorCandidate {
     rel_path: String,
     line_start: usize,
     line_end: usize,
+    text_hash: String,
     vector_f16: Vec<u8>,
 }
 
@@ -290,7 +302,7 @@ impl SourceVectorIndex {
 
     fn candidates(&self, model_key: &str, dims: usize) -> Result<Vec<SourceVectorCandidate>> {
         let mut stmt = self.0.prepare_cached(
-            "SELECT rel_path, line_start, line_end, vector_f16
+            "SELECT rel_path, line_start, line_end, text_hash, vector_f16
              FROM source_chunks WHERE model_key = ?1 AND dims = ?2",
         )?;
         let rows = stmt.query_map(params![model_key, dims as i64], |r| {
@@ -298,7 +310,8 @@ impl SourceVectorIndex {
                 rel_path: r.get(0)?,
                 line_start: r.get::<_, usize>(1)?,
                 line_end: r.get::<_, usize>(2)?,
-                vector_f16: r.get(3)?,
+                text_hash: r.get(3)?,
+                vector_f16: r.get(4)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -331,6 +344,9 @@ pub fn sync_source_vectors(
     if !index_enabled {
         return Ok(SourceSyncStats::default());
     }
+    let _sync_guard = source_sync_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
         return Err(KeystaveError::InvalidInput(
             "Semantic recall plugin (ext.semantic-recall) is disabled".to_string(),
@@ -431,32 +447,68 @@ pub fn search_source_vectors(
         return Ok(Vec::new());
     };
     let model_key = client.config().model_key();
-    let mut hits = index
-        .candidates(&model_key, query_vec.len())?
-        .into_iter()
-        .map(|candidate| SourceVectorHit {
-            rel_path: candidate.rel_path,
-            line_start: candidate.line_start,
-            line_end: candidate.line_end,
-            score: dot_unit_f32_f16_le(&query_vec, &candidate.vector_f16),
-        })
-        .filter(|hit| {
-            min_score_override
-                .unwrap_or(client.config().min_score)
-                .clamp(-MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_MIN_SCORE)
-                <= f64::from(hit.score)
-        })
-        .collect::<Vec<_>>();
-    hits.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
-            .then_with(|| a.rel_path.cmp(&b.rel_path))
-            .then_with(|| a.line_start.cmp(&b.line_start))
-    });
     let limit = limit_override
         .unwrap_or(client.config().top_k)
         .clamp(1, MAX_SEMANTIC_TOP_K);
-    hits.truncate(limit);
+    let min_score = min_score_override
+        .unwrap_or(client.config().min_score)
+        .clamp(-MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_MIN_SCORE);
+    let mut candidates = index
+        .candidates(&model_key, query_vec.len())?
+        .into_iter()
+        .map(|candidate| {
+            let score = dot_unit_f32_f16_le(&query_vec, &candidate.vector_f16);
+            (candidate, score)
+        })
+        .filter(|(_, score)| min_score <= f64::from(*score))
+        .collect::<Vec<_>>();
+    candidates.sort_by(|(a, a_score), (b, b_score)| {
+        b_score
+            .total_cmp(a_score)
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
+            .then_with(|| a.line_start.cmp(&b.line_start))
+            .then_with(|| a.line_end.cmp(&b.line_end))
+    });
+
+    // Watcher-triggered sync is asynchronous. Verify the stored chunk hash against the current
+    // source file so changed or deleted notes cannot surface stale line citations in that window.
+    let mut current_chunks = CurrentSourceChunkMap::new();
+    let mut hits = Vec::with_capacity(limit);
+    for (candidate, score) in candidates {
+        if hits.len() >= limit {
+            break;
+        }
+        let chunks = current_chunks
+            .entry(candidate.rel_path.clone())
+            .or_insert_with(|| {
+                let Ok(abs_path) =
+                    Vault::resolve_rel_path_in_root(project_root, &candidate.rel_path)
+                else {
+                    return None;
+                };
+                let Ok(text) = fs::read_to_string(abs_path) else {
+                    return None;
+                };
+                Some(
+                    chunk_source_text(&candidate.rel_path, &text)
+                        .into_iter()
+                        .map(|chunk| ((chunk.line_start, chunk.line_end), chunk.text_hash))
+                        .collect(),
+                )
+            });
+        if chunks
+            .as_ref()
+            .and_then(|map| map.get(&(candidate.line_start, candidate.line_end)))
+            .is_some_and(|text_hash| text_hash == &candidate.text_hash)
+        {
+            hits.push(SourceVectorHit {
+                rel_path: candidate.rel_path,
+                line_start: candidate.line_start,
+                line_end: candidate.line_end,
+                score,
+            });
+        }
+    }
     Ok(hits)
 }
 

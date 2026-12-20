@@ -747,6 +747,16 @@ impl TauriHostBridge {
             } else {
                 None
             };
+        let agent_source_hits = if command == "agent_tool_call" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            prefetch_agent_source_hits(&ctx, &payload)
+        } else {
+            None
+        };
         let mut wb = self
             .controller
             .lock()
@@ -772,6 +782,9 @@ impl TauriHostBridge {
         let project_changed = self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();
         drop(wb);
+        if let (Ok(ref mut value), Some(source_hits)) = (&mut outcome, agent_source_hits) {
+            attach_agent_source_hits(value, source_hits);
+        }
         if project_changed || after_revisions.scene != before_revisions.scene {
             self.maybe_schedule_auto_semantic_sync();
         }
@@ -2008,6 +2021,64 @@ fn check_write_context(
             Ok(())
         }
         _ => bail!("Write cancelled because the active project or branch changed"),
+    }
+}
+
+fn prefetch_agent_source_hits(
+    ctx: &BridgeReadContext,
+    payload: &Value,
+) -> Option<Vec<keystave_core::SourceRecallHit>> {
+    if payload.get("tool").and_then(Value::as_str) != Some("keystave_recall") {
+        return None;
+    }
+    let root = ctx.active_project_root.as_deref()?;
+    let project_root_matches = payload
+        .get("project_root")
+        .and_then(Value::as_str)
+        .is_some_and(|raw| {
+            root.canonicalize()
+                .is_ok_and(|path| path.to_string_lossy() == raw)
+        });
+    if payload.get("project_id").and_then(Value::as_str) != Some(ctx.active_project_id.as_str())
+        || !project_root_matches
+    {
+        return None;
+    }
+    let args = payload
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let req: RecallRequest = serde_json::from_value(args).ok()?;
+    let cfg = load_semantic_config(&ctx.home_dir, Some(root));
+    if !cfg.index_sources {
+        return None;
+    }
+    let query = std::iter::once(req.query.as_deref().unwrap_or(""))
+        .chain(req.queries.iter().map(String::as_str))
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(
+        keystave_core::search_source_vectors(root, &ctx.home_dir, true, &query, None, None, None)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|hit| keystave_core::SourceRecallHit {
+                project_id: Some(ctx.active_project_id.clone()),
+                rel_path: hit.rel_path,
+                line_start: hit.line_start,
+                line_end: hit.line_end,
+                score: hit.score,
+            })
+            .collect(),
+    )
+}
+
+fn attach_agent_source_hits(value: &mut Value, source_hits: Vec<keystave_core::SourceRecallHit>) {
+    if let Some(result) = value.get_mut("result").and_then(Value::as_object_mut) {
+        result.insert(
+            "source_hits".to_string(),
+            serde_json::to_value(source_hits).unwrap_or_else(|_| json!([])),
+        );
     }
 }
 

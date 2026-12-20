@@ -11,8 +11,8 @@ use keystave_core::semantic::{
     load_semantic_config, search_source_vectors, source_vectors_db_path, sync_source_vectors,
 };
 use keystave_core::{
-    dispatch_tool_call_with_semantic_home, register_project_in_home, sync_project_vectors, Vault,
-    SEMANTIC_RECALL_PLUGIN_ID,
+    dispatch_tool_call_with_semantic_home, register_project_in_home, sync_project_vectors,
+    write_mcp_tray_config_in_home, Vault, SEMANTIC_RECALL_PLUGIN_ID,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -113,7 +113,10 @@ fn handle_connection(stream: &mut TcpStream, axis: usize, embedded_texts: &Atomi
         .map(|text| {
             let lower = text.to_ascii_lowercase();
             let mut vector = vec![0.0f32; 4];
-            if lower.contains("security") || lower.contains("安全") {
+            if lower.contains("security plan") {
+                vector[axis.min(3)] = 1.0;
+                vector[(axis + 1) % 4] = 0.75;
+            } else if lower.contains("security") || lower.contains("安全") {
                 vector[axis.min(3)] = 1.0;
             } else {
                 vector[(axis + 1) % 4] = 1.0;
@@ -247,6 +250,16 @@ fn source_index_reuses_unchanged_chunks_prunes_deleted_files_and_invalidates_end
     assert_eq!(second.embedded_now, 0);
     assert_eq!(server_a.embedded_texts.load(Ordering::Relaxed), 1);
 
+    // A watcher/scheduler may lag behind an external edit. Search must not return a stale
+    // citation while the old vector row is still present.
+    fs::write(root.join("notes.md"), "planning review\nline two").unwrap();
+    assert!(
+        search_source_vectors(&root, &home, true, "security", None, Some(0.2), None)
+            .unwrap()
+            .is_empty()
+    );
+    fs::write(root.join("notes.md"), "security review\nline two").unwrap();
+
     // The same model behind another endpoint is a different embedding space, so source rows are
     // re-embedded instead of being reused by text hash alone.
     write_global_plugins(&home, &server_b.base_url());
@@ -257,6 +270,11 @@ fn source_index_reuses_unchanged_chunks_prunes_deleted_files_and_invalidates_end
     assert_eq!(server_b.embedded_texts.load(Ordering::Relaxed), 1);
 
     fs::remove_file(root.join("notes.md")).unwrap();
+    assert!(
+        search_source_vectors(&root, &home, true, "security", None, Some(0.2), None)
+            .unwrap()
+            .is_empty()
+    );
     let pruned = sync_source_vectors(&root, &home, cfg_b.index_sources, None, false, None).unwrap();
     assert_eq!(pruned.total_files, 0);
     assert_eq!(pruned.deleted_stale, 1);
@@ -265,4 +283,50 @@ fn source_index_reuses_unchanged_chunks_prunes_deleted_files_and_invalidates_end
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn cross_project_source_hits_keep_project_ids_and_global_score_order() {
+    let server = MockSourceEmbedServer::start(0);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    write_global_plugins(&home, &server.base_url());
+
+    let mut project_ids = Vec::new();
+    for (name, text) in [("alpha", "security review"), ("beta", "security plan")] {
+        let root = tmp.path().join(name);
+        let _vault = Vault::init_bare(&root).unwrap();
+        let summary = register_project_in_home(&home, &root).unwrap();
+        project_ids.push(summary.project_id);
+        opt_in_project_sources(&root);
+        fs::write(root.join("notes.md"), text).unwrap();
+        sync_source_vectors(&root, &home, true, None, false, None).unwrap();
+    }
+    write_mcp_tray_config_in_home(&home, "all", Some(&project_ids[0]), "default", true).unwrap();
+
+    let mut vault = Vault::open(tmp.path().join("alpha")).unwrap();
+    let response = dispatch_tool_call_with_semantic_home(
+        &mut vault,
+        "keystave_recall",
+        json!({"cross_project": true, "query": "security"}),
+        "mcp",
+        Some(&home),
+    )
+    .unwrap();
+    let hits = response["source_hits"].as_array().unwrap();
+    assert_eq!(
+        hits.len(),
+        2,
+        "ids: {project_ids:?}, registry: {}, response: {response}",
+        fs::read_to_string(home.join("projects.json")).unwrap_or_default()
+    );
+    assert!(hits.iter().all(|hit| {
+        hit["project_id"]
+            .as_str()
+            .is_some_and(|id| project_ids.iter().any(|expected| expected == id))
+    }));
+    assert!(hits[0]["score"].as_f64().unwrap() > hits[1]["score"].as_f64().unwrap());
+    for pair in hits.windows(2) {
+        assert!(pair[0]["score"].as_f64().unwrap() >= pair[1]["score"].as_f64().unwrap());
+    }
 }

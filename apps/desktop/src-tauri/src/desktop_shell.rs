@@ -1024,12 +1024,22 @@ async fn plugin_state_save(
             )?;
             let parsed: plugin_storage::ProjectPluginStateFile = serde_json::from_value(data)
                 .map_err(|e| format!("invalid project plugin state: {e}"))?;
-            tauri::async_runtime::spawn_blocking(move || {
-                plugin_storage::save_project(&root, &parsed)
+            let home_dir = state
+                .bridge
+                .with_controller(|wb| Ok(wb.home_dir.clone()))
+                .map_err(|e| format!("{e:#}"))?;
+            let semantic_indexing_changed = tauri::async_runtime::spawn_blocking(move || {
+                let previous = keystave_core::load_semantic_config(&home_dir, Some(&root));
+                plugin_storage::save_project(&root, &parsed)?;
+                let next = keystave_core::load_semantic_config(&home_dir, Some(&root));
+                Ok::<_, anyhow::Error>(previous.index_sources != next.index_sources)
             })
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("{e:#}"))?;
+            if semantic_indexing_changed {
+                state.bridge.notify_plugin_state_saved();
+            }
             Ok(())
         }
         other => Err(format!("invalid plugin storage scope '{other}'")),

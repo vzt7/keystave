@@ -3,8 +3,9 @@
 // `temporary` drawer open (docs/modules/workbench-and-editor.md §4).
 import type { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, type RenderResult } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { HUD_PORTAL_ID } from "#lib/portal";
+import { notifyToastProviderMounted, toastManager } from "../../lib/toast.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import {
   setActiveEditorDomainMode,
@@ -25,6 +26,7 @@ import {
 import { SettingsByokIsland } from "../ui/SettingsByokIsland.tsx";
 import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
 import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
+import { saveMarkdownNow } from "./editorCore.ts";
 
 // CodeMirror maps `Mod` to Cmd on macOS and to Ctrl elsewhere; the window handler accepts both.
 const MOD_KEY: KeyboardEventInit = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -111,6 +113,8 @@ beforeEach(() => {
   };
   wb.SNAP = {
     active_project_id: "p",
+    active_project_root: "/p",
+    active_branch_id: "main",
     active_file_path: "sources/a.md",
     projects: [],
     scene: { nodes: [] },
@@ -416,4 +420,142 @@ test("CodeMirror Live-Preview @entity pills embed entity avatars and refresh liv
     setActiveEditorProjectId("");
     resetEntityAvatarStoreForTest();
   }
+});
+
+async function withMockSaveIpc(
+  handler: (payload: Record<string, unknown>) => Promise<unknown>,
+  fn: (ctx: {
+    toastAddSpy: ReturnType<typeof vi.spyOn>;
+    savedPayloads: Array<Record<string, unknown>>;
+  }) => Promise<void>,
+): Promise<void> {
+  const prevTauri = (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+  const prevLoaded = wb.lastLoadedFullContent;
+  const prevFrontmatter = wb.currentRawFrontmatterBlock;
+  const savedPayloads: Array<Record<string, unknown>> = [];
+  const unmountToast = notifyToastProviderMounted();
+  const toastAddSpy = vi.spyOn(toastManager, "add");
+  (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (_cmd: string, args: { command?: string; payload?: Record<string, unknown> }) => {
+        if (args.command === "save_markdown_file") {
+          const payload = args.payload ?? {};
+          savedPayloads.push(payload);
+          return handler(payload);
+        }
+        return { snapshot_omitted: true };
+      },
+    },
+  };
+  try {
+    await fn({ toastAddSpy, savedPayloads });
+  } finally {
+    if (prevTauri === undefined) {
+      delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    } else {
+      (window as unknown as { __TAURI__: unknown }).__TAURI__ = prevTauri;
+    }
+    wb.lastLoadedFullContent = prevLoaded;
+    wb.currentRawFrontmatterBlock = prevFrontmatter;
+    toastAddSpy.mockRestore();
+    unmountToast();
+  }
+}
+
+test("saveMarkdownNow succeeds silently and surfaces error toasts when IPC fails", async () => {
+  wb.lastLoadedFullContent = "original body";
+  await withMockSaveIpc(
+    async () => ({ snapshot_omitted: true }),
+    async ({ toastAddSpy, savedPayloads }) => {
+      const ok = await saveMarkdownNow("sources/a.md", "updated body");
+      expect(ok).toBe(true);
+      expect(savedPayloads).toMatchObject([{ rel_path: "sources/a.md", content: "updated body" }]);
+      expect(wb.lastLoadedFullContent).toBe("updated body");
+      expect(toastAddSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  wb.lastLoadedFullContent = "original body";
+  await withMockSaveIpc(
+    async () => ({ snapshot_omitted: true, error: "disk read-only" }),
+    async ({ toastAddSpy }) => {
+      const ok = await saveMarkdownNow("sources/a.md", "failed body");
+      expect(ok).toBe(false);
+      expect(wb.lastLoadedFullContent).toBe("original body");
+      expect(toastAddSpy).toHaveBeenCalledTimes(1);
+      expect(toastAddSpy.mock.calls[0]?.[0]).toMatchObject({
+        id: "ks-save-markdown-error",
+        type: "error",
+        data: { badge: "ERROR" },
+      });
+      expect(String(toastAddSpy.mock.calls[0]?.[0]?.title)).toContain("disk read-only");
+    },
+  );
+
+  wb.lastLoadedFullContent = "original body";
+  await withMockSaveIpc(
+    async () => {
+      throw new Error("IPC bridge offline");
+    },
+    async ({ toastAddSpy }) => {
+      const ok = await saveMarkdownNow("sources/a.md", "rejected body");
+      expect(ok).toBe(false);
+      expect(wb.lastLoadedFullContent).toBe("original body");
+      expect(toastAddSpy).toHaveBeenCalledTimes(1);
+      expect(toastAddSpy.mock.calls[0]?.[0]).toMatchObject({
+        id: "ks-save-markdown-error",
+        type: "error",
+        data: { badge: "ERROR" },
+      });
+      expect(String(toastAddSpy.mock.calls[0]?.[0]?.title)).toContain("IPC bridge offline");
+    },
+  );
+});
+
+test("Mod-s clears pending debounce and only toasts SYNC when save succeeds", async () => {
+  await withMockSaveIpc(
+    async () => ({ snapshot_omitted: true }),
+    async ({ toastAddSpy, savedPayloads }) => {
+      wb.currentRawFrontmatterBlock = "";
+      typeInFocusedEditor("hello world");
+      expect(wb.saveDebounceTimer).not.toBeNull();
+
+      pressInEditor("s", MOD_KEY);
+      expect(wb.saveDebounceTimer).toBeNull();
+
+      await vi.waitFor(() => {
+        expect(toastAddSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(savedPayloads).toMatchObject([{ rel_path: "sources/a.md", content: "hello world" }]);
+      expect(toastAddSpy.mock.calls[0]?.[0]).toMatchObject({
+        type: "success",
+        title: "Saved sources/a.md",
+        data: { badge: "SYNC" },
+      });
+    },
+  );
+
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
+
+  await withMockSaveIpc(
+    async () => ({ snapshot_omitted: true, error: "permission denied" }),
+    async ({ toastAddSpy }) => {
+      wb.currentRawFrontmatterBlock = "";
+      typeInFocusedEditor("blocked edit");
+      expect(wb.saveDebounceTimer).not.toBeNull();
+
+      pressInEditor("s", MOD_KEY);
+      expect(wb.saveDebounceTimer).toBeNull();
+
+      await vi.waitFor(() => {
+        expect(toastAddSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(toastAddSpy.mock.calls[0]?.[0]).toMatchObject({
+        id: "ks-save-markdown-error",
+        type: "error",
+        data: { badge: "ERROR" },
+      });
+      expect(String(toastAddSpy.mock.calls[0]?.[0]?.title)).toContain("permission denied");
+    },
+  );
 });

@@ -456,7 +456,7 @@ export {
   resolveNodeLinkedSources,
   type LinkedSourceChipSpec,
 } from "./workbench/editor/citationModel.ts";
-export { jumpToEditorLine, setSaveStatus } from "./workbench/editor/editorCore.ts";
+export { jumpToEditorLine } from "./workbench/editor/editorCore.ts";
 export {
   closeSourceExtractConfirmPopover,
   copyBatchSourceExtractMcpPrompt,

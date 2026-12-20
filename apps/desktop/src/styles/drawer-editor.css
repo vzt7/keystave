@@ -1717,3 +1717,23 @@
     max-width: none;
     padding: 12px 28px 16px 28px;
   }
+  /* Empty-state new-conversation sheet stays a centered reading column with single-column
+   * hairline rows (`agent.css`) rather than a multi-column grid that splits borders and orphans rows. */
+  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-empty {
+    gap: 20px;
+    padding: 16px 0;
+  }
+  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-empty-title {
+    font-size: 22px;
+    letter-spacing: -0.35px;
+    line-height: 1.32;
+  }
+  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-onboard-title {
+    font-size: 21px;
+    letter-spacing: -0.3px;
+    line-height: 1.35;
+  }
+  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-suggest {
+    padding: 13px 10px;
+    gap: 11px;
+  }

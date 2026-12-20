@@ -1,7 +1,6 @@
-// CodeMirror woven-line highlight, save status badge, save and jump-to-line.
+// CodeMirror woven-line highlight, save and jump-to-line.
 import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
-import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 
 export const setNewlyWovenLinesEffect = StateEffect.define<number[]>();
@@ -34,43 +33,6 @@ export const newlyWovenLinesField = StateField.define<DecorationSet>({
 });
 
 export { saveMarkdownNow } from "./documentSession.ts";
-
-let saveSpinStopTimer: ReturnType<typeof setTimeout> | null = null;
-
-export function setSaveStatus(text: string, state?: "synced" | "syncing" | "editing") {
-  const resolvedState: "synced" | "syncing" | "editing" =
-    state ??
-    (text === t("top.syncing") || text.toLowerCase().includes("syncing") || text.includes("同步中")
-      ? "syncing"
-      : text === t("top.editing") || text.toLowerCase().includes("editing") || text.includes("编辑中")
-        ? "editing"
-        : "synced");
-  const badgeEl = document.getElementById("save-status-badge");
-  if (badgeEl) {
-    badgeEl.setAttribute("data-sync-state", resolvedState);
-    if (resolvedState === "syncing" || resolvedState === "editing") {
-      if (saveSpinStopTimer) {
-        clearTimeout(saveSpinStopTimer);
-        saveSpinStopTimer = null;
-      }
-      badgeEl.setAttribute("data-sync-spinning", "true");
-    } else if (badgeEl.getAttribute("data-sync-spinning") === "true") {
-      if (saveSpinStopTimer) {
-        clearTimeout(saveSpinStopTimer);
-      }
-      saveSpinStopTimer = setTimeout(() => {
-        badgeEl.removeAttribute("data-sync-spinning");
-        saveSpinStopTimer = null;
-      }, 650);
-    }
-  }
-  const textEl = document.getElementById("save-status-text");
-  if (textEl) {
-    textEl.textContent = text;
-  } else if (badgeEl) {
-    badgeEl.textContent = text;
-  }
-}
 
 export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusEditor = false) {
   if (!wb.editorView) return;

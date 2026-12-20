@@ -16,13 +16,12 @@ import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
 import { installWorkbenchHooks } from "../core/hooks.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { entityAvatarStore, getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
 import { setOptimisticHighlightedEntity, sidebarStore } from "../sidebar/sidebarStore.ts";
-import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./editorCore.ts";
+import { newlyWovenLinesField, saveMarkdownNow } from "./editorCore.ts";
 import { prepareEditorNavigation, scheduleEditorSave } from "./documentSession.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
@@ -319,7 +318,6 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
             wb.currentRawFrontmatterBlock,
             update.state.doc.toString(),
           );
-          setSaveStatus(t("top.editing"), "editing");
           scheduleEditorSave(fileToSave, fullMd);
         }
       }),

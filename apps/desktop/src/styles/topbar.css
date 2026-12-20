@@ -266,47 +266,6 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
-  @keyframes ksSyncSpin {
-    from {
-      transform: rotate(0deg);
-    }
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  .save-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: #a09d96;
-    font-size: var(--fs-2xs);
-    font-family: var(--font-mono);
-    padding: 3.5px 8px;
-    border-radius: 6px;
-    background: transparent;
-    border: 1px solid transparent;
-    max-width: 168px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .save-badge .save-status-icon {
-    color: currentColor;
-    vertical-align: -1.5px;
-    flex-shrink: 0;
-    transform-origin: 50% 50%;
-    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease;
-  }
-  .save-badge[data-sync-state="editing"] .save-status-icon {
-    color: #f59e0b;
-    animation: ksSyncSpin 1.35s linear infinite;
-  }
-  .save-badge[data-sync-state="syncing"] .save-status-icon,
-  .save-badge[data-sync-spinning="true"] .save-status-icon {
-    color: #faf9f5;
-    animation: ksSyncSpin 0.65s linear infinite;
-  }
   .ks-icon-only-btn {
     width: 26px;
     height: 26px;

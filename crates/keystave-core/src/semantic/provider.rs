@@ -8,18 +8,22 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 
 use crate::error::Result;
-use crate::graph::{ExternalRecallSeed, RecallRequest, RecallSeedProvider, MAIN_BRANCH};
+use crate::graph::{
+    ExternalRecallSeed, RecallRequest, RecallSeedProvider, SourceRecallHit, MAIN_BRANCH,
+};
 use crate::projects;
 
 use super::config::{canonical_or_logical_path, load_semantic_config, SEMANTIC_RECALL_PLUGIN_ID};
 use super::scheduler::schedule_cli_background_sync;
 use super::search::{collect_query_phrases, search_semantic_seeds_detailed, SemanticQueryVecCache};
+use super::source_index::search_source_vectors;
 
 /// Precomputed semantic seeds collected off the `WorkbenchController` mutex before handling
 /// `POST /api/mcp` `keystave_recall` requests, preventing network I/O from stalling desktop IPC.
 #[derive(Debug, Clone, Default)]
 pub struct PrecomputedSemanticRecall {
     seeds_by_root: HashMap<PathBuf, Vec<ExternalRecallSeed>>,
+    source_hits_by_root: HashMap<PathBuf, Vec<SourceRecallHit>>,
 }
 
 impl PrecomputedSemanticRecall {
@@ -33,8 +37,18 @@ impl PrecomputedSemanticRecall {
             .insert(canonical_or_logical_path(root), seeds);
     }
 
+    pub fn source_hits_for_root(&self, root: &Path) -> Option<&[SourceRecallHit]> {
+        let key = canonical_or_logical_path(root);
+        self.source_hits_by_root.get(&key).map(Vec::as_slice)
+    }
+
+    pub fn insert_source_hits(&mut self, root: &Path, hits: Vec<SourceRecallHit>) {
+        self.source_hits_by_root
+            .insert(canonical_or_logical_path(root), hits);
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.seeds_by_root.is_empty()
+        self.seeds_by_root.is_empty() && self.source_hits_by_root.is_empty()
     }
 }
 
@@ -163,7 +177,7 @@ pub fn prefetch_mcp_recall_seeds(
         if !projects::is_initialized_vault_dir(&root) {
             continue;
         }
-        match search_semantic_seeds_detailed(
+        let (seeds, needs_bg, needs_force) = search_semantic_seeds_detailed(
             &root,
             ks_home,
             &req,
@@ -171,17 +185,35 @@ pub fn prefetch_mcp_recall_seeds(
             None,
             None,
             Some(&mut query_cache),
-        ) {
-            Ok((seeds, needs_bg, needs_force)) => {
-                precomputed.insert(&root, seeds);
-                if needs_bg {
-                    needs_bg_roots.push((canonical_or_logical_path(&root), needs_force));
-                }
-            }
-            Err(_) => {
-                // Fail-open: record empty entry so locked MCP dispatch doesn't retry HTTP!
-                precomputed.insert(&root, Vec::new());
-            }
+        )
+        .unwrap_or_default();
+        precomputed.insert(&root, seeds);
+        let cfg = load_semantic_config(ks_home, Some(&root));
+        let source_query = collect_query_phrases(&req).join(" ");
+        let source_hits = if cfg.index_sources {
+            search_source_vectors(&root, ks_home, true, &source_query, None, None, None)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        precomputed.insert_source_hits(
+            &root,
+            source_hits
+                .into_iter()
+                .map(|hit| SourceRecallHit {
+                    project_id: None,
+                    rel_path: hit.rel_path,
+                    line_start: hit.line_start,
+                    line_end: hit.line_end,
+                    score: hit.score,
+                })
+                .collect(),
+        );
+        if needs_bg {
+            needs_bg_roots.push((canonical_or_logical_path(&root), needs_force));
+        }
+        if cfg.index_sources && !super::source_index::source_vectors_db_path(&root).is_file() {
+            needs_bg_roots.push((canonical_or_logical_path(&root), false));
         }
     }
 

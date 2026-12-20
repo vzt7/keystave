@@ -187,6 +187,18 @@ pub struct RelatedCaseSummary {
     pub summary: String,
 }
 
+/// A citation into a free-form `sources/` document returned by the optional semantic source
+/// index. The path is logical and the line range is one-based and inclusive.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SourceRecallHit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub rel_path: String,
+    pub line_start: usize,
+    pub line_end: usize,
+    pub score: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +210,10 @@ pub struct RecallResponse {
     pub nodes: Vec<RecalledNode>,
     pub edges: Vec<RecalledEdge>,
     pub related_cases: Vec<RelatedCaseSummary>,
+    /// Ranked source-document chunks. This remains separate from graph nodes and is empty unless
+    /// the active project explicitly opts into the source chunk index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_hits: Vec<SourceRecallHit>,
     /// Compact catalog fallback returned when a scoped/query recall matches zero case nodes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault_hints: Option<RecallVaultHints>,

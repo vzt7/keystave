@@ -23,6 +23,8 @@ pub struct SemanticSyncStats {
     pub deleted_stale: usize,
     pub dims: usize,
     pub cancelled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<super::source_index::SourceSyncStats>,
 }
 
 /// Incrementally (or fully, when `force_rebuild = true`) embeds dirty nodes for `project_root`
@@ -113,6 +115,18 @@ pub fn sync_project_vectors(
     } else {
         index.prune(&existing, &desired_keys)?
     };
+    let source = if client.config().index_sources && !cancelled {
+        Some(super::source_index::sync_source_vectors(
+            project_root,
+            ks_home,
+            true,
+            override_cfg,
+            force_rebuild,
+            cancel_flag,
+        )?)
+    } else {
+        None
+    };
     Ok(SemanticSyncStats {
         total_nodes,
         indexed_nodes: skipped.len() + embedded_now,
@@ -120,5 +134,6 @@ pub fn sync_project_vectors(
         deleted_stale,
         dims,
         cancelled,
+        source,
     })
 }

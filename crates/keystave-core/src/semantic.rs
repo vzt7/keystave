@@ -2,7 +2,8 @@
 //!
 //! Provides local Ollama (`/api/embed`) and OpenAI-compatible (`/v1/embeddings`) vector
 //! embedding, incremental `.keystave/vectors.sqlite` storage (pre-normalized IEEE-754 `f16`
-//! blobs), zero-duplication `what-if/*` branch delta overlays, and a [`crate::graph::RecallSeedProvider`]
+//! blobs), an opt-in independent `.keystave/source-vectors.sqlite` chunk index,
+//! zero-duplication `what-if/*` branch delta overlays, and a [`crate::graph::RecallSeedProvider`]
 //! implementation shared across the desktop host and headless MCP (`stdio` & HTTP).
 //!
 //! Security & design invariants:
@@ -27,6 +28,7 @@ mod index;
 mod provider;
 mod scheduler;
 mod search;
+mod source_index;
 mod sync;
 
 use std::path::Path;
@@ -55,6 +57,10 @@ pub(crate) use scheduler::schedule_cli_background_sync;
 pub use search::{
     search_semantic_seeds, search_semantic_seeds_detailed, search_semantic_seeds_with_query_cache,
     SemanticQueryVecCache,
+};
+pub use source_index::{
+    chunk_source_text, search_source_vectors, source_vectors_db_path, sync_source_vectors,
+    SourceChunk, SourceSyncStats, SourceVectorHit, SOURCE_VECTORS_DB_FILE,
 };
 pub use sync::{sync_project_vectors, SemanticSyncStats};
 

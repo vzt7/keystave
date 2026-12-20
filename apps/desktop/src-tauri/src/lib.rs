@@ -1903,7 +1903,32 @@ impl TauriHostBridge {
                 }
                 let res = (|| -> Result<Value> {
                     let req: RecallRequest = serde_json::from_value(arguments)?;
-                    let recall = db.recall(&req)?;
+                    let mut recall = db.recall(&req)?;
+                    let cfg = load_semantic_config(&ctx.home_dir, Some(root));
+                    let source_query = std::iter::once(req.query.as_deref().unwrap_or(""))
+                        .chain(req.queries.iter().map(String::as_str))
+                        .filter(|part| !part.trim().is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    recall.source_hits = keystave_core::search_source_vectors(
+                        root,
+                        &ctx.home_dir,
+                        cfg.index_sources,
+                        &source_query,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|hit| keystave_core::SourceRecallHit {
+                        project_id: Some(ctx.active_project_id.clone()),
+                        rel_path: hit.rel_path,
+                        line_start: hit.line_start,
+                        line_end: hit.line_end,
+                        score: hit.score,
+                    })
+                    .collect();
                     Ok(json!({
                         "snapshot_omitted": true,
                         "revisions": ctx.revisions,

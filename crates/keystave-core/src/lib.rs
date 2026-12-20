@@ -51,8 +51,8 @@ pub use graph::{
     MutationFileSnapshot, MutationRecord, OverviewResponse, ProjectRevision, ProjectSummary,
     RecallRequest, RecallResponse, RecallSeedProvider, RecallVaultHints, RecalledEdge,
     RecalledNode, RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SchemaFinding,
-    SourceFileSummary, SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail,
-    MAIN_BRANCH,
+    SourceFileSummary, SourceInventorySummary, SourceRecallHit, UnclassifiedKindUse,
+    WhatIfBranchDetail, MAIN_BRANCH,
 };
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,
@@ -94,13 +94,15 @@ pub use semantic::{
     canonical_http_origin, canonical_or_logical_path, inspect_semantic_status,
     is_loopback_http_url, is_untrusted_project_ks_home, load_semantic_config, normalize_base_url,
     parse_http_url_origin, prefetch_mcp_recall_seeds, search_semantic_seeds,
-    search_semantic_seeds_detailed, search_semantic_seeds_with_query_cache, sync_project_vectors,
-    test_semantic_connection, vectors_db_path, PrecomputedSemanticRecall, SemanticConfigOverride,
-    SemanticProviderKind, SemanticQueryVecCache, SemanticRecallConfig, SemanticRecallStatus,
-    SemanticSeedProvider, SemanticSyncStats, SemanticTestResult, DEFAULT_OLLAMA_BASE_URL,
-    DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OPENAI_EMBED_BASE_URL, DEFAULT_OPENAI_EMBED_MODEL,
-    DEFAULT_SEMANTIC_MIN_SCORE, DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K,
-    MIN_SEMANTIC_MIN_SCORE, SEMANTIC_RECALL_PLUGIN_ID, VECTORS_DB_FILE,
+    search_semantic_seeds_detailed, search_semantic_seeds_with_query_cache, search_source_vectors,
+    source_vectors_db_path, sync_project_vectors, sync_source_vectors, test_semantic_connection,
+    vectors_db_path, PrecomputedSemanticRecall, SemanticConfigOverride, SemanticProviderKind,
+    SemanticQueryVecCache, SemanticRecallConfig, SemanticRecallStatus, SemanticSeedProvider,
+    SemanticSyncStats, SemanticTestResult, SourceChunk, SourceSyncStats, SourceVectorHit,
+    DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OPENAI_EMBED_BASE_URL,
+    DEFAULT_OPENAI_EMBED_MODEL, DEFAULT_SEMANTIC_MIN_SCORE, DEFAULT_SEMANTIC_TOP_K,
+    MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE, SEMANTIC_RECALL_PLUGIN_ID,
+    VECTORS_DB_FILE,
 };
 pub use vault::{
     scan_source_tree, validate_api_key_env_name, AgentSection, DistillPrincipleResponse,

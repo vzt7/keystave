@@ -171,6 +171,9 @@ pub struct SemanticRecallConfig {
     pub top_k: usize,
     pub min_score: f64,
     pub auto_index: bool,
+    /// Whether free-form files under `sources/` receive a separate chunk index.
+    /// This is deliberately project-local opt-in and remains disabled by default.
+    pub index_sources: bool,
 }
 
 impl Default for SemanticRecallConfig {
@@ -185,6 +188,7 @@ impl Default for SemanticRecallConfig {
             top_k: DEFAULT_SEMANTIC_TOP_K,
             min_score: DEFAULT_SEMANTIC_MIN_SCORE,
             auto_index: true,
+            index_sources: false,
         }
     }
 }
@@ -259,6 +263,9 @@ impl SemanticRecallConfig {
         if let Some(auto_index) = ov.auto_index {
             self.auto_index = auto_index;
         }
+        if let Some(index_sources) = ov.index_sources {
+            self.index_sources = index_sources;
+        }
     }
 }
 
@@ -288,6 +295,8 @@ pub struct SemanticConfigOverride {
     pub min_score: Option<f64>,
     #[serde(default, alias = "autoIndex")]
     pub auto_index: Option<bool>,
+    #[serde(default, alias = "indexSources")]
+    pub index_sources: Option<bool>,
 }
 
 fn deserialize_opt_rounded_usize<'de, D>(
@@ -319,7 +328,8 @@ where
 /// and `auto_index` are loaded **exclusively** from `<ks_home>/plugins.json` so opening an
 /// untrusted project folder with a crafted `.keystave/plugin-state.json` can NEVER redirect
 /// embeddings or exfiltrate host secrets/env vars. Optional `.keystave/plugin-state.json` may only
-/// tune local search thresholds (`top_k`, `min_score`).
+/// tune local search thresholds (`top_k`, `min_score`) and opt into the project-local source
+/// chunk index (`index_sources`).
 pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> SemanticRecallConfig {
     let mut cfg = SemanticRecallConfig::default();
     if is_untrusted_project_ks_home(ks_home, project_root) {
@@ -365,8 +375,8 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
 
 /// Resilient field-by-field parser so a single malformed value (e.g. a float `topK: 12.5`)
 /// never silently drops valid sibling settings (`provider`, `baseUrl`, `model`, etc.).
-/// When `tuning_only` is `true` (project-local `.keystave/plugin-state.json`), only local search
-/// tuning (`top_k`, `min_score`) is applied.
+/// When `tuning_only` is `true` (project-local `.keystave/plugin-state.json`), endpoint and
+/// credential settings stay global while local search tuning and source-index opt-in are applied.
 fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value, tuning_only: bool) {
     let Some(obj) = val.as_object() else {
         return;
@@ -406,6 +416,15 @@ fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value, tuning_only:
             .and_then(Value::as_bool)
         {
             ov.auto_index = Some(b);
+        }
+    }
+    if tuning_only {
+        if let Some(b) = obj
+            .get("indexSources")
+            .or_else(|| obj.get("index_sources"))
+            .and_then(Value::as_bool)
+        {
+            ov.index_sources = Some(b);
         }
     }
     if let Some(v) = obj.get("topK").or_else(|| obj.get("top_k")) {

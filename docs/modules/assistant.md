@@ -42,7 +42,7 @@ Registered in [`piAgentRuntime.ts`](../../apps/desktop/src/piAgentRuntime.ts), [
 
 | Tool | Risk | Behavior |
 | :--- | :--- | :--- |
-| `keystave_recall` | `read` | Hybrid BM25/trigram/CJK + bilingual `queries[]` + optional `recall.seedProvider` plugin seeds (including opt-in `ext.semantic-recall` via Ollama or OpenAI-compatible embeddings) + 2-hop graph recall scoped to active branch & scrubber, with zero-hit `vault_hints` fallback. |
+| `keystave_recall` | `read` | Hybrid BM25/trigram/CJK + bilingual `queries[]` + optional `recall.seedProvider` plugin seeds (including opt-in `ext.semantic-recall` via Ollama or OpenAI-compatible embeddings) + 2-hop graph recall scoped to active branch & scrubber. A project with `indexSources` enabled also receives independent `source_hits` carrying logical paths and one-based inclusive line ranges. Zero graph hits retain the `vault_hints` fallback. |
 | `keystave_overview` / `keystave_list_sources` / `keystave_read_document` | `read` | Project overview + source inventory, `sources/` extraction status, and document Markdown. |
 | `keystave_edit_document` | `write` | Exact-text replacement on free-form `sources/*` only. Core checks the full original text again under the write lock and rolls back if logging the edit fails. |
 | `keystave_upsert` | `write` | Structured node upsert or raw dump structuring; routes full multi-edge, `@entity`, `@time`, and `@source` metadata to `upsert_what_if_nodes` on `what-if/*`. |

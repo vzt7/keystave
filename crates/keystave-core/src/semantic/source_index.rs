@@ -1,0 +1,495 @@
+//! Optional project-local vector cache for free-form `sources/` documents.
+//!
+//! Source chunks intentionally live in a separate SQLite file from the graph node vectors.
+//! A source row stores only the embedding and stable citation metadata. The source text remains
+//! in the project's source file and is read through the normal document API when a caller needs
+//! to display a result.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{KeystaveError, Result};
+use crate::vault::{scan_source_tree, Vault};
+
+use super::client::EmbeddingClient;
+use super::codec::{dot_unit_f32_f16_le, encode_unit_f16_le};
+use super::config::{SemanticConfigOverride, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K};
+use super::{clip_text, MAX_EMBED_TEXT_CHARS};
+
+/// The source index is deliberately separate from graph vectors so enabling it cannot alter
+/// graph recall or graph-cache migration behavior.
+pub const SOURCE_VECTORS_DB_FILE: &str = "source-vectors.sqlite";
+const SOURCE_VECTORS_DB_VERSION: i32 = 1;
+const SOURCE_CHUNK_MAX_CHARS: usize = 1_800;
+const SOURCE_CHUNK_OVERLAP_LINES: usize = 5;
+const EMBED_BATCH_SIZE: usize = 32;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SourceChunk {
+    pub rel_path: String,
+    pub chunk_id: String,
+    pub line_start: usize,
+    pub line_end: usize,
+    pub text: String,
+    pub text_hash: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SourceSyncStats {
+    pub total_files: usize,
+    pub total_chunks: usize,
+    pub indexed_chunks: usize,
+    pub embedded_now: usize,
+    pub deleted_stale: usize,
+    pub cancelled: bool,
+}
+
+/// A source hit keeps the logical path and 1-based inclusive line range required to cite the
+/// original source file. The snippet is intentionally omitted because source text can change
+/// between indexing and recall and should be read from disk at citation time.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SourceVectorHit {
+    pub rel_path: String,
+    pub line_start: usize,
+    pub line_end: usize,
+    pub score: f32,
+}
+
+#[derive(Debug, Clone)]
+struct StoredSourceVectorMeta {
+    model_key: String,
+    text_hash: String,
+    dims: usize,
+}
+
+type SourceVectorMetadata = HashMap<(String, String), StoredSourceVectorMeta>;
+
+#[derive(Debug)]
+struct SourceVectorCandidate {
+    rel_path: String,
+    line_start: usize,
+    line_end: usize,
+    vector_f16: Vec<u8>,
+}
+
+/// Deterministically chunks source text into line-addressable windows. Every chunk has a stable
+/// id within a file and a content hash, allowing sync to skip unchanged rows while preserving
+/// path and line references in recall responses.
+pub fn chunk_source_text(rel_path: &str, text: &str) -> Vec<SourceChunk> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() {
+        return Vec::new();
+    }
+
+    let mut chunks = Vec::new();
+    let mut start = 0usize;
+    while start < lines.len() {
+        let mut end = start;
+        let mut chars = 0usize;
+        while end < lines.len() {
+            let line_len = lines[end].chars().count();
+            let separator = usize::from(end > start);
+            if end > start && chars + separator + line_len > SOURCE_CHUNK_MAX_CHARS {
+                break;
+            }
+            chars += separator + line_len;
+            end += 1;
+            // A single very long line is retained as one chunk rather than dropped.
+            if chars >= SOURCE_CHUNK_MAX_CHARS {
+                break;
+            }
+        }
+        if end == start {
+            end += 1;
+        }
+        let chunk_text = lines[start..end].join("\n");
+        if !chunk_text.trim().is_empty() {
+            let line_start = start + 1;
+            let line_end = end;
+            chunks.push(SourceChunk {
+                rel_path: rel_path.to_string(),
+                chunk_id: format!("{line_start}-{line_end}"),
+                line_start,
+                line_end,
+                text_hash: blake3::hash(chunk_text.as_bytes()).to_hex().to_string(),
+                text: chunk_text,
+            });
+        }
+        if end >= lines.len() {
+            break;
+        }
+        let overlap = SOURCE_CHUNK_OVERLAP_LINES.min(end.saturating_sub(start + 1));
+        start = end.saturating_sub(overlap);
+    }
+    chunks
+}
+
+pub fn source_vectors_db_path(project_root: &Path) -> PathBuf {
+    project_root.join(".keystave").join(SOURCE_VECTORS_DB_FILE)
+}
+
+struct SourceVectorIndex(Connection);
+
+impl SourceVectorIndex {
+    fn open(project_root: &Path) -> Result<Self> {
+        let ks_dir = project_root.join(".keystave");
+        fs::create_dir_all(&ks_dir)?;
+        let conn = Connection::open(ks_dir.join(SOURCE_VECTORS_DB_FILE))?;
+        conn.busy_timeout(Duration::from_millis(5_000))?;
+        let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if uv > SOURCE_VECTORS_DB_VERSION {
+            return Err(KeystaveError::InvalidInput(format!(
+                "source-vectors.sqlite uses newer schema version {uv} (max supported {SOURCE_VECTORS_DB_VERSION})"
+            )));
+        }
+        conn.execute_batch(
+            r#"
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        CREATE TABLE IF NOT EXISTS source_chunks (
+            rel_path    TEXT NOT NULL,
+            chunk_id    TEXT NOT NULL,
+            line_start  INTEGER NOT NULL,
+            line_end    INTEGER NOT NULL,
+            model_key   TEXT NOT NULL,
+            text_hash   TEXT NOT NULL,
+            dims        INTEGER NOT NULL,
+            vector_f16  BLOB NOT NULL,
+            updated_at  INTEGER NOT NULL,
+            PRIMARY KEY (rel_path, chunk_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_source_chunks_model
+            ON source_chunks(model_key, dims);
+        PRAGMA user_version = 1;
+        "#,
+        )?;
+        Ok(Self(conn))
+    }
+
+    fn read_only(project_root: &Path) -> Result<Option<Self>> {
+        let path = source_vectors_db_path(project_root);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch("PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;")?;
+        let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if uv != SOURCE_VECTORS_DB_VERSION {
+            return Ok(None);
+        }
+        Ok(Some(Self(conn)))
+    }
+
+    fn metadata(&self) -> Result<SourceVectorMetadata> {
+        let mut map = HashMap::new();
+        let mut stmt = self.0.prepare_cached(
+            "SELECT rel_path, chunk_id, model_key, text_hash, dims FROM source_chunks",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, usize>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (rel_path, chunk_id, model_key, text_hash, dims) = row?;
+            map.insert(
+                (rel_path, chunk_id),
+                StoredSourceVectorMeta {
+                    model_key,
+                    text_hash,
+                    dims,
+                },
+            );
+        }
+        Ok(map)
+    }
+
+    fn write_batch(
+        &mut self,
+        model_key: &str,
+        chunks: &[SourceChunk],
+        vectors: &[Vec<f32>],
+    ) -> Result<()> {
+        if chunks.len() != vectors.len() {
+            return Err(KeystaveError::InvalidInput(
+                "Embedding batch size mismatch for source chunks".into(),
+            ));
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT OR REPLACE INTO source_chunks (
+                    rel_path, chunk_id, line_start, line_end, model_key, text_hash,
+                    dims, vector_f16, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?;
+            for (chunk, unit_vec) in chunks.iter().zip(vectors) {
+                stmt.execute(params![
+                    chunk.rel_path,
+                    chunk.chunk_id,
+                    chunk.line_start as i64,
+                    chunk.line_end as i64,
+                    model_key,
+                    chunk.text_hash,
+                    unit_vec.len() as i64,
+                    encode_unit_f16_le(unit_vec),
+                    now,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn prune(
+        &mut self,
+        existing: &SourceVectorMetadata,
+        desired: &HashSet<(String, String)>,
+    ) -> Result<usize> {
+        let mut stale = existing
+            .keys()
+            .filter(|key| !desired.contains(*key))
+            .peekable();
+        if stale.peek().is_none() {
+            return Ok(0);
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut deleted = 0;
+        {
+            let mut stmt = tx.prepare_cached(
+                "DELETE FROM source_chunks WHERE rel_path = ?1 AND chunk_id = ?2",
+            )?;
+            for (rel_path, chunk_id) in stale {
+                deleted += stmt.execute(params![rel_path, chunk_id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    fn candidates(&self, model_key: &str, dims: usize) -> Result<Vec<SourceVectorCandidate>> {
+        let mut stmt = self.0.prepare_cached(
+            "SELECT rel_path, line_start, line_end, vector_f16
+             FROM source_chunks WHERE model_key = ?1 AND dims = ?2",
+        )?;
+        let rows = stmt.query_map(params![model_key, dims as i64], |r| {
+            Ok(SourceVectorCandidate {
+                rel_path: r.get(0)?,
+                line_start: r.get::<_, usize>(1)?,
+                line_end: r.get::<_, usize>(2)?,
+                vector_f16: r.get(3)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+}
+
+fn collect_source_chunks(project_root: &Path) -> Result<(usize, Vec<SourceChunk>)> {
+    let scan = scan_source_tree(project_root)?;
+    let total_files = scan.files.len();
+    let mut chunks = Vec::new();
+    for rel_path in scan.files {
+        let abs_path = Vault::resolve_rel_path_in_root(project_root, &rel_path)?;
+        let text = fs::read_to_string(abs_path)?;
+        chunks.extend(chunk_source_text(&rel_path, &text));
+    }
+    Ok((total_files, chunks))
+}
+
+/// Syncs the opt-in `sources/` chunk index. The caller supplies the project-level opt-in so a
+/// project setting can disable this independent cache without changing graph semantic recall.
+pub fn sync_source_vectors(
+    project_root: &Path,
+    ks_home: &Path,
+    index_enabled: bool,
+    override_cfg: Option<&SemanticConfigOverride>,
+    force_rebuild: bool,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<SourceSyncStats> {
+    if !index_enabled {
+        return Ok(SourceSyncStats::default());
+    }
+    let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
+        return Err(KeystaveError::InvalidInput(
+            "Semantic recall plugin (ext.semantic-recall) is disabled".to_string(),
+        ));
+    };
+    if super::documents::project_read_only(project_root)? {
+        return Err(KeystaveError::InvalidInput(
+            "Project was written by a newer version of Keystave and is read-only".to_string(),
+        ));
+    }
+    let cancelled = || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed));
+    let (total_files, chunks) = collect_source_chunks(project_root)?;
+    let total_chunks = chunks.len();
+    if cancelled() {
+        return Ok(SourceSyncStats {
+            total_files,
+            total_chunks,
+            cancelled: true,
+            ..Default::default()
+        });
+    }
+
+    let mut index = SourceVectorIndex::open(project_root)?;
+    let model_key = client.config().model_key();
+    let existing = index.metadata()?;
+    let desired_keys: HashSet<_> = chunks
+        .iter()
+        .map(|c| (c.rel_path.clone(), c.chunk_id.clone()))
+        .collect();
+    let mut pending = if force_rebuild {
+        chunks
+    } else {
+        chunks
+            .into_iter()
+            .filter(|chunk| {
+                !existing
+                    .get(&(chunk.rel_path.clone(), chunk.chunk_id.clone()))
+                    .is_some_and(|meta| {
+                        meta.model_key == model_key
+                            && meta.text_hash == chunk.text_hash
+                            && meta.dims > 0
+                    })
+            })
+            .collect()
+    };
+    let skipped = total_chunks.saturating_sub(pending.len());
+    let mut embedded_now = 0;
+    while !pending.is_empty() && !cancelled() {
+        let take = pending.len().min(EMBED_BATCH_SIZE);
+        let batch: Vec<_> = pending.drain(..take).collect();
+        let texts = batch.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
+        let vectors = client.embed_for_sync(&texts)?;
+        if cancelled() {
+            break;
+        }
+        index.write_batch(&model_key, &batch, &vectors)?;
+        embedded_now += batch.len();
+    }
+    let cancelled = cancelled();
+    let deleted_stale = if cancelled {
+        0
+    } else {
+        index.prune(&existing, &desired_keys)?
+    };
+    Ok(SourceSyncStats {
+        total_files,
+        total_chunks,
+        indexed_chunks: skipped + embedded_now,
+        embedded_now,
+        deleted_stale,
+        cancelled,
+    })
+}
+
+/// Searches the opt-in source chunk index and returns stable path/line citations. Source text is
+/// never returned from SQLite, so callers can reread the current file before displaying a hit.
+pub fn search_source_vectors(
+    project_root: &Path,
+    ks_home: &Path,
+    index_enabled: bool,
+    query: &str,
+    limit_override: Option<usize>,
+    min_score_override: Option<f64>,
+    override_cfg: Option<&SemanticConfigOverride>,
+) -> Result<Vec<SourceVectorHit>> {
+    if !index_enabled || query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(index) = SourceVectorIndex::read_only(project_root)? else {
+        return Ok(Vec::new());
+    };
+    let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
+        return Ok(Vec::new());
+    };
+    let query = clip_text(query.trim(), MAX_EMBED_TEXT_CHARS);
+    let vectors = client.embed_for_recall(&[query])?;
+    let Some(query_vec) = vectors.into_iter().next() else {
+        return Ok(Vec::new());
+    };
+    let model_key = client.config().model_key();
+    let mut hits = index
+        .candidates(&model_key, query_vec.len())?
+        .into_iter()
+        .map(|candidate| SourceVectorHit {
+            rel_path: candidate.rel_path,
+            line_start: candidate.line_start,
+            line_end: candidate.line_end,
+            score: dot_unit_f32_f16_le(&query_vec, &candidate.vector_f16),
+        })
+        .filter(|hit| {
+            min_score_override
+                .unwrap_or(client.config().min_score)
+                .clamp(-MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_MIN_SCORE)
+                <= f64::from(hit.score)
+        })
+        .collect::<Vec<_>>();
+    hits.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
+            .then_with(|| a.line_start.cmp(&b.line_start))
+    });
+    let limit = limit_override
+        .unwrap_or(client.config().top_k)
+        .clamp(1, MAX_SEMANTIC_TOP_K);
+    hits.truncate(limit);
+    Ok(hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_keep_one_based_line_ranges_and_hashes() {
+        let chunks = chunk_source_text("sources/notes.md", "alpha\nbeta\ngamma");
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].line_start, 1);
+        assert_eq!(chunks[0].line_end, 3);
+        assert_eq!(chunks[0].rel_path, "sources/notes.md");
+        assert_eq!(
+            chunks[0].text_hash,
+            blake3::hash(chunks[0].text.as_bytes()).to_hex().to_string()
+        );
+    }
+
+    #[test]
+    fn long_sources_split_with_bounded_overlap() {
+        let text = (0..80)
+            .map(|i| format!("line-{i}-{}", "x".repeat(80)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let chunks = chunk_source_text("sources/long.txt", &text);
+        assert!(chunks.len() > 1);
+        assert_eq!(chunks[0].line_start, 1);
+        for pair in chunks.windows(2) {
+            assert!(pair[1].line_start <= pair[0].line_end);
+            assert!(pair[1].line_start > pair[0].line_start);
+        }
+        assert_eq!(chunks.last().unwrap().line_end, 80);
+    }
+}

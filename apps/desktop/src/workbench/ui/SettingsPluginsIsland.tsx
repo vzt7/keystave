@@ -146,7 +146,11 @@ export function SettingsPluginsIsland({
         renderSettingsPluginsManager();
         return true;
       }
-      wb.pluginHost.setPluginSetting(pid, key, value);
+      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "indexSources") {
+        wb.pluginHost.setPluginSetting(pid, key, value, { scope: "project" });
+      } else {
+        wb.pluginHost.setPluginSetting(pid, key, value);
+      }
       renderSettingsPluginsManager();
       return true;
     },

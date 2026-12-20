@@ -6,6 +6,9 @@ graph.sqlite-wal
 vectors.sqlite
 vectors.sqlite-shm
 vectors.sqlite-wal
+source-vectors.sqlite
+source-vectors.sqlite-shm
+source-vectors.sqlite-wal
 *.lock
 config.toml
 secrets.enc

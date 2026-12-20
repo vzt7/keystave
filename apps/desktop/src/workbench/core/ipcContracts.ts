@@ -59,6 +59,16 @@ export interface SemanticSyncStats {
   deleted_stale: number;
   dims: number;
   cancelled: boolean;
+  source?: SemanticSourceSyncStats;
+}
+
+export interface SemanticSourceSyncStats {
+  total_files: number;
+  total_chunks: number;
+  indexed_chunks: number;
+  embedded_now: number;
+  deleted_stale: number;
+  cancelled: boolean;
 }
 
 interface FieldTypes {

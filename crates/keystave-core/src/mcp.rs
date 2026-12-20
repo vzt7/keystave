@@ -25,7 +25,7 @@ use crate::mcp_confirm::{
 };
 use crate::{
     BranchWhatIfRequest, InvalidateRequest, ProjectSummary, RecallRequest, RecallResponse,
-    UpsertCaseRequest, Vault,
+    SourceRecallHit, UpsertCaseRequest, Vault,
 };
 
 // Public aliases for clients using the former MCP paths. All callers share
@@ -1052,6 +1052,57 @@ pub fn resolve_trusted_semantic_ks_home(vault_root: &Path) -> Option<PathBuf> {
     )
 }
 
+fn source_recall_query(req: &RecallRequest) -> String {
+    let mut parts = Vec::new();
+    if let Some(query) = req
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(query.to_string());
+    }
+    parts.extend(
+        req.queries
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    );
+    parts.join(" ")
+}
+
+fn source_hits_for_recall(
+    root: &Path,
+    ks_home: &Path,
+    req: &RecallRequest,
+) -> Vec<SourceRecallHit> {
+    let cfg = crate::load_semantic_config(ks_home, Some(root));
+    if !cfg.index_sources {
+        return Vec::new();
+    }
+    crate::semantic::search_source_vectors(
+        root,
+        ks_home,
+        true,
+        &source_recall_query(req),
+        None,
+        None,
+        None,
+    )
+    .unwrap_or_default()
+    .into_iter()
+    .map(|hit| SourceRecallHit {
+        project_id: None,
+        rel_path: hit.rel_path,
+        line_start: hit.line_start,
+        line_end: hit.line_end,
+        score: hit.score,
+    })
+    .collect()
+}
+
 fn recall_across_projects(
     ks_home: &Path,
     current_vault_root: &Path,
@@ -1108,6 +1159,7 @@ fn recall_across_projects(
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut related_cases = Vec::new();
+    let mut source_hits = Vec::new();
     let mut per_project_hint_cases: Vec<Vec<crate::RelatedCaseSummary>> = Vec::new();
     let mut merged_hint_entities: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut merged_hint_tags = std::collections::BTreeSet::new();
@@ -1134,6 +1186,12 @@ fn recall_across_projects(
             if let Some(seeds) = pre.seeds_for_root(&proj_root) {
                 proj_req.external_seeds = seeds.to_vec();
             }
+            if let Some(hits) = pre.source_hits_for_root(&proj_root) {
+                source_hits.extend(hits.iter().cloned().map(|mut hit| {
+                    hit.project_id = Some(proj.project_id.clone());
+                    hit
+                }));
+            }
         } else if let Some(sem_home) = explicit_semantic_ks_home
             .map(Path::to_path_buf)
             .or_else(|| resolve_trusted_semantic_ks_home(&proj_root))
@@ -1158,6 +1216,14 @@ fn recall_across_projects(
                     );
                 }
             }
+            source_hits.extend(
+                source_hits_for_recall(&proj_root, &sem_home, &proj_req)
+                    .into_iter()
+                    .map(|mut hit| {
+                        hit.project_id = Some(proj.project_id.clone());
+                        hit
+                    }),
+            );
         }
         let Ok(mut sub) = proj_vault.recall(&proj_req) else {
             continue;
@@ -1293,6 +1359,7 @@ fn recall_across_projects(
         nodes,
         edges,
         related_cases,
+        source_hits,
         vault_hints,
     })
 }
@@ -1341,9 +1408,24 @@ fn execute_single_vault_tool(
             } else {
                 vault.recall(&req)?
             };
+            let source_hits = if let Some(pre) = precomputed_semantic {
+                pre.source_hits_for_root(vault.root())
+                    .map_or_else(Vec::new, |hits| hits.to_vec())
+            } else if let Some(sem_home) = explicit_semantic_ks_home
+                .map(Path::to_path_buf)
+                .or_else(|| resolve_trusted_semantic_ks_home(vault.root()))
+            {
+                source_hits_for_recall(vault.root(), &sem_home, &req)
+            } else {
+                Vec::new()
+            };
+            res.source_hits = source_hits;
             if let Some((_, ref active_pid, _)) = project_context {
                 res.project_id = Some(active_pid.clone());
                 res.searched_projects = vec![active_pid.clone()];
+                for hit in &mut res.source_hits {
+                    hit.project_id = Some(active_pid.clone());
+                }
             }
             Ok(serde_json::to_value(res)?)
         }
@@ -1653,7 +1735,7 @@ pub fn mcp_tool_definitions() -> Value {
         {
             "name": "keystave_recall",
             "title": "Recall vault context",
-            "description": "Call before acting on a task that touches what the vault records (a design change, a choice between options, a recurring failure, an earlier decision). Returns ranked matching nodes with their causal neighbours, @entity trajectories and principles, each with its status (active, stale, falsified): follow the principles and do not retry falsified approaches. Pass 2-4 concise bilingual or synonym keywords in `queries` when notes may use different wording or language; if `nodes` is empty, inspect `vault_hints` (`cases`, `top_entities`, `available_tags`) and pivot with `case_ids` or `entities`. Recalls one project, or several with project_id: 'all', cross_project: true or project_ids: [...].",
+            "description": "Call before acting on a task that touches what the vault records (a design change, a choice between options, a recurring failure, an earlier decision). Returns ranked matching nodes with their causal neighbours, @entity trajectories and principles, each with its status (active, stale, falsified): follow the principles and do not retry falsified approaches. Projects with `ext.semantic-recall.indexSources` enabled also return independent `source_hits` with logical paths and one-based line ranges. Pass 2-4 concise bilingual or synonym keywords in `queries` when notes may use different wording or language; if `nodes` is empty, inspect `vault_hints` (`cases`, `top_entities`, `available_tags`) and pivot with `case_ids` or `entities`. Recalls one project, or several with project_id: 'all', cross_project: true or project_ids: [...].",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",

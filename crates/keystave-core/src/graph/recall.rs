@@ -1300,6 +1300,7 @@ impl GraphDb {
             nodes: recalled_nodes,
             edges: recalled_edges,
             related_cases,
+            source_hits: Vec::new(),
             vault_hints,
         })
     }

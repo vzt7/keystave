@@ -23,6 +23,7 @@ export interface SemanticRecallPluginSettings {
   topK: number;
   minScore: number;
   autoIndex: boolean;
+  indexSources: boolean;
 }
 
 export interface SemanticSeedsHostRequest {
@@ -48,6 +49,7 @@ export interface SemanticSeedsHostRequest {
     top_k: number;
     min_score: number;
     auto_index: boolean;
+    index_sources: boolean;
   };
 }
 
@@ -77,6 +79,7 @@ export function normalizeSemanticRecallSettings(
     ? Math.max(0.2, Math.min(0.9, Math.round(rawMinScore * 100) / 100))
     : 0.48;
   const autoIndex = raw.autoIndex === undefined ? true : Boolean(raw.autoIndex);
+  const indexSources = raw.indexSources === undefined ? false : Boolean(raw.indexSources);
   return {
     provider,
     baseUrl,
@@ -86,6 +89,7 @@ export function normalizeSemanticRecallSettings(
     topK,
     minScore,
     autoIndex,
+    indexSources,
   };
 }
 
@@ -103,6 +107,7 @@ export function toSemanticSettingsOverride(
     top_k: settings.topK,
     min_score: settings.minScore,
     auto_index: settings.autoIndex,
+    index_sources: settings.indexSources,
   };
 }
 
@@ -115,8 +120,8 @@ export function createSemanticRecallExtensionPlugin(
       name: { zh: "语义向量召回", en: "Semantic Recall" },
       version: "0.1.0",
       description: {
-        zh: "基于本地 Ollama 或 OpenAI 兼容 Embedding 接口计算节点向量并缓存到 .keystave/vectors.sqlite，与词法 FTS5 通过 RRF 融合召回跨语种、同义词与语义相关节点（内置助手与外部 MCP 共享）。",
-        en: "Computes node embeddings via local Ollama or OpenAI-compatible /v1/embeddings into .keystave/vectors.sqlite and fuses semantic seeds with FTS5 lexical recall via RRF across both the built-in assistant and external MCP.",
+        zh: "基于本地 Ollama 或 OpenAI 兼容 Embedding 接口计算节点向量并缓存到 .keystave/vectors.sqlite。可按项目选择把 sources/ 自由笔记切成独立 chunk 索引并返回文件路径与行号引用。",
+        en: "Computes node embeddings via local Ollama or OpenAI-compatible /v1/embeddings into .keystave/vectors.sqlite. Projects can opt into a separate sources/ chunk index with file and line citations.",
       },
       author: "Keystave",
       trustTier: "official",
@@ -194,6 +199,12 @@ export function createSemanticRecallExtensionPlugin(
           type: "boolean",
           default: true,
         },
+        {
+          key: "indexSources",
+          label: { zh: "索引 sources 自由笔记", en: "Index sources notes" },
+          type: "boolean",
+          default: false,
+        },
       ],
     },
     activate(ctx) {
@@ -207,6 +218,7 @@ export function createSemanticRecallExtensionPlugin(
           topK: ctx.settings.get<number>("topK", 12),
           minScore: ctx.settings.get<number>("minScore", 0.48),
           autoIndex: ctx.settings.get<boolean>("autoIndex", true),
+          indexSources: ctx.settings.get<boolean>("indexSources", false, { scope: "project" }),
         });
 
       ctx.registerRecallSeedProvider({

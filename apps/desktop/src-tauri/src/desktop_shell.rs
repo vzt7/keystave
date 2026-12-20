@@ -997,7 +997,8 @@ async fn plugin_state_save(
                         || prev.model.trim() != next.model.trim()
                         || prev.reuse_byok_key != next.reuse_byok_key
                         || prev.api_key_env.trim() != next.api_key_env.trim()
-                        || prev.auto_index != next.auto_index;
+                        || prev.auto_index != next.auto_index
+                        || prev.index_sources != next.index_sources;
                     Ok(changed)
                 })
                 .await

@@ -73,6 +73,9 @@ function readCurrentSemanticSettings() {
     topK: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 12),
     minScore: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "minScore", 0.48),
     autoIndex: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "autoIndex", true),
+    indexSources: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "indexSources", false, {
+      scope: "project",
+    }),
   });
 }
 
@@ -101,6 +104,13 @@ export function SemanticRecallPluginControls({
   const settings = readCurrentSemanticSettings();
   const isOpenAi = settings.provider === "openai_compat";
   const isLocalOllama = !isOpenAi && isLoopbackUrl(settings.baseUrl);
+  const sourcePrivacyNote = settings.indexSources
+    ? zh
+      ? "已开启 sources/ 自由笔记索引，笔记内容会发送至同一 Embedding 接口，引用保留文件路径和行号。"
+      : "The sources/ chunk index is enabled. Note text is sent to the same Embedding endpoint, with file and line citations retained."
+    : zh
+      ? "sources/ 自由笔记索引默认关闭"
+      : "The sources/ chunk index is off by default";
   const activeProjectId = useHudStore((s) => s.snapshot?.active_project_id ?? "");
   const sceneRev = useHudStore((s) => s.snapshot?.revisions?.scene ?? 0);
 
@@ -352,6 +362,8 @@ export function SemanticRecallPluginControls({
             : zh
               ? `远程 Ollama 服务：节点标题、标签与正文会发送至 ${settings.baseUrl} 以计算向量，向量保存在本地 .keystave/vectors.sqlite。`
               : `Remote Ollama host: node titles, tags, and text will be sent to ${settings.baseUrl} to compute local vectors in .keystave/vectors.sqlite.`}
+        <br />
+        {sourcePrivacyNote}
       </div>
 
       {isOpenAi ? (

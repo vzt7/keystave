@@ -29,7 +29,7 @@ pub use types::{
     MutationFileSnapshot, MutationRecord, OverviewResponse, ProjectSummary, RecallRequest,
     RecallResponse, RecallVaultHints, RecalledEdge, RecalledNode, RelatedCaseSummary,
     RevalidateRequest, RevalidateResponse, SchemaFinding, SourceFileSummary,
-    SourceInventorySummary, SourceMove, UnclassifiedKindUse, WhatIfBranchDetail,
+    SourceInventorySummary, SourceMove, SourceRecallHit, UnclassifiedKindUse, WhatIfBranchDetail,
 };
 
 pub const MAIN_BRANCH: &str = "main";

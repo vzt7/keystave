@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -148,7 +148,7 @@ function resolveAsideEditorialCopy(
   currentStep: OnboardingStep,
   track: OnboardingAgentTrack,
   effectiveSubtab: OnboardingConfigureSubtab,
-): { kickerKey: string; headlineKey: string; copyKey: string } {
+): { kickerKey: string; headlineKey: string; copyKey?: string } {
   if (currentStep === "mode") {
     return {
       kickerKey: "onboarding.asideKickerMode",
@@ -160,7 +160,6 @@ function resolveAsideEditorialCopy(
     return {
       kickerKey: "onboarding.asideKickerReady",
       headlineKey: "onboarding.asideHeadlineReady",
-      copyKey: "onboarding.asideCopyReady",
     };
   }
   if (track === "both") {
@@ -182,6 +181,41 @@ function resolveAsideEditorialCopy(
     headlineKey: "onboarding.asideHeadlineBuiltin",
     copyKey: "onboarding.asideCopyBuiltin",
   };
+}
+
+const SUMMARY_SECTIONS = {
+  builtin: { subtab: "builtin", title: "onboarding.summaryBuiltinTitle" },
+  "agent-perm": { subtab: "builtin", title: "onboarding.summaryAgentPermTitle" },
+  mcp: { subtab: "mcp", title: "onboarding.summaryMcpTitle" },
+  "mcp-perm": { subtab: "mcp", title: "onboarding.summaryMcpPermTitle" },
+} as const;
+
+function SummaryRow({ section, icon, detail }: {
+  section: keyof typeof SUMMARY_SECTIONS;
+  icon: ReactNode;
+  detail: string;
+}) {
+  const { subtab, title } = SUMMARY_SECTIONS[section];
+  return (
+    <button
+      type="button"
+      className="ks-onb-summary-row"
+      data-onboarding-edit-section={section}
+      onClick={(ev) => {
+        ev.stopPropagation();
+        editOnboardingSection(subtab);
+      }}
+    >
+      <span className="ks-onb-summary-left">
+        {icon}
+        <span className="ks-onb-summary-title">{t(title)}</span>
+      </span>
+      <span className="ks-onb-summary-right">
+        <span className="ks-onb-summary-detail">{detail}</span>
+        <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
+      </span>
+    </button>
+  );
 }
 
 export function FirstRunOnboardingIsland({ container }: { container?: HTMLElement | null }) {
@@ -273,8 +307,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
 
   const eff = snap?.byok?.effective_config;
   const activeModel = s.step === "ready" && byokReady && eff?.model ? eff.model : s.model.trim();
-  const showBuiltinSpec = s.track !== "mcp" || byokReady;
-  const showMcpSpec = s.track !== "builtin" || mcpServiceReady || s.copiedMcpClient !== null;
+  const hasBuiltin = s.track !== "mcp";
+  const hasMcp = s.track !== "builtin";
+  const showBuiltinSpec = hasBuiltin || (s.step !== "ready" && byokReady);
+  const showMcpSpec = hasMcp || (s.step !== "ready" && (mcpServiceReady || s.copiedMcpClient !== null));
   const trackModeLabel =
     s.track === "mcp"
       ? t("onboarding.topoModeMcp")
@@ -386,7 +422,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           model: eff.model,
         })
       : t("onboarding.summaryBuiltinUnset");
-  const permSummaryDetail = permissionDisplayLabel("agent", snap?.agent_permission ?? s.agentPermission);
   const discoveredClientsLabel = configuredClientList
     .slice(0, 3)
     .map((id) => clientDisplayLabel(id, lang))
@@ -566,9 +601,11 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <h2 className="ks-onb-aside-headline" id="onboarding-aside-headline">
               {t(editorial.headlineKey)}
             </h2>
-            <p className="ks-onb-aside-copy" id="onboarding-aside-copy">
-              {t(editorial.copyKey)}
-            </p>
+            {editorial.copyKey && (
+              <p className="ks-onb-aside-copy" id="onboarding-aside-copy">
+                {t(editorial.copyKey)}
+              </p>
+            )}
           </div>
 
           <div
@@ -578,7 +615,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             data-byok-verified={verified ? "true" : "false"}
             data-mcp-ready={mcpReadyStage ? "true" : "false"}
           >
-            <div className="ks-onb-visual-caption">{t("onboarding.topoTitle")}</div>
+            {s.step !== "ready" && <div className="ks-onb-visual-caption">{t("onboarding.topoTitle")}</div>}
             <div className="ks-onb-spec-list">
               <div className="ks-onb-spec-row" data-spec-row="mode">
                 <span className="ks-onb-spec-key">
@@ -607,7 +644,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   {clientDisplayLabel(s.mcpClient, lang)}
                 </span>
               </div>
-              <div className="ks-onb-spec-row" data-spec-row="perm">
+              <div className="ks-onb-spec-row" data-spec-row="perm" hidden={s.step === "ready"}>
                 <span className="ks-onb-spec-key">
                   <Icon name="shieldCheck" className="ks-onb-spec-icon" />
                   <span>{t("onboarding.topoPermLabel")}</span>
@@ -1411,87 +1448,42 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     builtinBrandId={builtinBrand?.id ?? null}
                   />
                   <h2 className="ks-onb-title">{t("onboarding.readyTitle")}</h2>
-                  <p className="ks-onb-subtitle">{t("onboarding.readySubtitle")}</p>
+                  <p className="ks-onb-subtitle" id="onboarding-ready-project-hint">{readyProjectHint}</p>
                 </div>
 
                 <div className="ks-onb-summary-list ks-onb-stagger-2" id="onboarding-summary-list">
-                  <button
-                    type="button"
-                    className="ks-onb-summary-row"
-                    data-onboarding-edit-section="builtin"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      editOnboardingSection("builtin");
-                    }}
-                  >
-                    <div className="ks-onb-summary-left">
-                      {builtinBrand ? (
-                        <ModelProviderLogo
-                          brandId={builtinBrand.id}
-                          className="ks-onb-brand-logo"
-                        />
-                      ) : (
-                        <Icon
-                          name="robot"
-                          className={`ks-onb-summary-icon${verified ? " is-ready" : ""}`}
-                        />
-                      )}
-                      <span className="ks-onb-summary-title">
-                        {t("onboarding.summaryBuiltinTitle")}
-                      </span>
-                    </div>
-                    <div className="ks-onb-summary-right">
-                      <span className="ks-onb-summary-detail">{builtinSummaryDetail}</span>
-                      <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className="ks-onb-summary-row"
-                    data-onboarding-edit-section="agent-perm"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      editOnboardingSection("builtin");
-                    }}
-                  >
-                    <div className="ks-onb-summary-left">
-                      <Icon name="shieldCheck" className="ks-onb-summary-icon is-accent" />
-                      <span className="ks-onb-summary-title">
-                        {t("onboarding.summaryAgentPermTitle")}
-                      </span>
-                    </div>
-                    <div className="ks-onb-summary-right">
-                      <span className="ks-onb-summary-detail">{permSummaryDetail}</span>
-                      <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className="ks-onb-summary-row"
-                    data-onboarding-edit-section="mcp"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      editOnboardingSection("mcp");
-                    }}
-                  >
-                    <div className="ks-onb-summary-left">
-                      <Icon
-                        name="plug"
-                        className={`ks-onb-summary-icon${mcpReadySummary ? " is-ready" : ""}`}
+                  {hasBuiltin && (
+                    <>
+                      <SummaryRow
+                        section="builtin"
+                        icon={builtinBrand ? (
+                          <ModelProviderLogo brandId={builtinBrand.id} className="ks-onb-brand-logo" />
+                        ) : (
+                          <Icon name="robot" className={`ks-onb-summary-icon${verified ? " is-ready" : ""}`} />
+                        )}
+                        detail={builtinSummaryDetail}
                       />
-                      <span className="ks-onb-summary-title">
-                        {t("onboarding.summaryMcpTitle")}
-                      </span>
-                    </div>
-                    <div className="ks-onb-summary-right">
-                      <span className="ks-onb-summary-detail">{mcpSummaryDetail}</span>
-                      <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
-                    </div>
-                  </button>
-                </div>
-
-                <div className="ks-onb-ready-hint ks-onb-stagger-3" id="onboarding-ready-project-hint">
-                  {readyProjectHint}
+                      <SummaryRow
+                        section="agent-perm"
+                        icon={<Icon name="shieldCheck" className="ks-onb-summary-icon is-accent" />}
+                        detail={permissionDisplayLabel("agent", snap?.agent_permission ?? s.agentPermission)}
+                      />
+                    </>
+                  )}
+                  {hasMcp && (
+                    <>
+                      <SummaryRow
+                        section="mcp"
+                        icon={<Icon name="plug" className={`ks-onb-summary-icon${mcpReadySummary ? " is-ready" : ""}`} />}
+                        detail={mcpSummaryDetail}
+                      />
+                      <SummaryRow
+                        section="mcp-perm"
+                        icon={<Icon name="shieldCheck" className="ks-onb-summary-icon is-accent" />}
+                        detail={permissionDisplayLabel("mcp", snap?.mcp_permission ?? s.mcpPermission)}
+                      />
+                    </>
+                  )}
                 </div>
 
                 <div className="ks-onb-footer ks-onb-stagger-3">
@@ -1520,7 +1512,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       >
                         <span id="onboarding-finish-label">
                           {hasActiveProject
-                            ? t("onboarding.finishEnterChatBtn")
+                            ? t("onboarding.finishCurrentProjectBtn")
                             : t("onboarding.finishBtn")}
                         </span>
                         {hasActiveProject ? (

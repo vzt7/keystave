@@ -153,10 +153,19 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-function mcpSummaryDetail() {
+function summarySections() {
+  return Array.from(byId("onboarding-summary-list").querySelectorAll<HTMLElement>("[data-onboarding-edit-section]"))
+    .map((row) => row.dataset.onboardingEditSection);
+}
+
+function summaryDetail(section: string) {
   return byId("onboarding-summary-list").querySelector(
-    '[data-onboarding-edit-section="mcp"] .ks-onb-summary-detail',
+    `[data-onboarding-edit-section="${section}"] .ks-onb-summary-detail`,
   )?.textContent;
+}
+
+function mcpSummaryDetail() {
+  return summaryDetail("mcp");
 }
 
 function readyWaveLinked() {
@@ -631,6 +640,8 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   expect(byId("onboarding-step-counter").textContent).toBe("03 / 03");
   expect(byId("onboarding-visual-stage").getAttribute("data-byok-ready")).toBe("true");
   expect(readyWaveLinked()).toBe("false");
+  expect(summarySections()).toEqual(["builtin", "agent-perm"]);
+  expect(summaryDetail("agent-perm")).toBe("写入前确认");
   expect(byId("onboarding-summary-list").textContent).toContain("连接未验证（deepseek-chat）");
 
   const byokCall = ipcCalls.find((c) => c.command === "configure_byok_provider");
@@ -653,7 +664,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   fireEvent.click(byId("onboarding-lang-toggle-btn"));
   expect(wb.currentLang).toBe("en");
   expect(byId("onboarding-lang-toggle-btn").textContent).toBe("中文");
-  expect(byId("onboarding-aside-headline").textContent).toBe("Your personal causal memory is ready");
+  expect(byId("onboarding-aside-headline").textContent).toBe("Setup summary");
   expect(byId("onboarding-summary-list").textContent).toContain("Connection unverified (deepseek-chat)");
 
   // Finish & open project button persists completed (without secrets) and closes immediately to open modal.
@@ -773,6 +784,19 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   });
   expect(mcpSummaryDetail()).toBe("已复制 Cursor 配置，等待客户端接通");
   expect(readyWaveLinked()).toBe("false");
+  expect(summarySections()).toEqual(["builtin", "agent-perm", "mcp", "mcp-perm"]);
+  expect(summaryDetail("agent-perm")).toBe("高危操作确认");
+  expect(summaryDetail("mcp-perm")).toBe("写入前确认");
+
+  fireEvent.click(document.querySelector('[data-onboarding-edit-section="mcp-perm"]')!);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ track: "both", step: "configure", subtab: "mcp" });
+  fireEvent.click(document.querySelector('[data-onboarding-mcp-perm="allow_writes"]')!);
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+  expect(summaryDetail("mcp-perm")).toBe("允许写入");
+  expect(summaryDetail("agent-perm")).toBe("高危操作确认");
+  fireEvent.click(document.querySelector('[data-onboarding-edit-section="agent-perm"]')!);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ track: "both", step: "configure", subtab: "builtin" });
 });
 
 test("the saved title and MCP status stay separate from write permissions in both languages", () => {
@@ -784,14 +808,53 @@ test("the saved title and MCP status stay separate from write permissions in bot
   const title = () => document.querySelector('[data-onboarding-panel="ready"] .ks-onb-title')?.textContent;
   expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
   expect(title()).toBe("配置已保存");
+  expect(summarySections()).toEqual(["mcp", "mcp-perm"]);
+  expect(byId("onboarding-aside-headline").textContent).toBe("配置摘要");
+  expect(document.getElementById("onboarding-aside-copy")).toBeNull();
+  expect(document.querySelector(".ks-onb-visual-caption")).toBeNull();
+  expect(document.querySelector<HTMLElement>('[data-spec-row="perm"]')?.hidden).toBe(true);
+  expect(byId("onboarding-ready-project-hint").textContent).toBe("选择或新建本地项目文件夹，原有笔记会保留。");
+  expect(byId("onboarding-finish-open-project-btn").textContent).toBe("选择项目文件夹…");
   expect(mcpSummaryDetail()).toBe("内置 MCP 服务待命，尚未接入外部客户端");
   expect(readyWaveLinked()).toBe("false");
-  expect(byId("onboarding-topo-perm-meta").textContent).toBe("写入前确认");
+  expect(summaryDetail("mcp-perm")).toBe("写入前确认");
 
   fireEvent.click(byId("onboarding-lang-toggle-btn"));
   expect(title()).toBe("Settings saved");
   expect(mcpSummaryDetail()).toBe("Built-in MCP on standby. No external client connected.");
-  expect(byId("onboarding-topo-perm-meta").textContent).toBe("Confirm Writes");
+  expect(summaryDetail("mcp-perm")).toBe("Confirm Writes");
+  expect(byId("onboarding-ready-project-hint").textContent).toBe("Choose or create a local project folder. Existing notes stay intact.");
+  fireEvent.click(document.querySelector('[data-onboarding-edit-section="mcp"]')!);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ track: "mcp", step: "configure", subtab: "mcp" });
+  expect(document.querySelector<HTMLElement>('[data-spec-row="perm"]')?.hidden).toBe(false);
+});
+
+test("MCP-only setup ignores an existing built-in model and points back to the active project", () => {
+  const snap = makeFreshSnapshot({
+    has_active_project: true,
+    active_project_id: "notes",
+    projects: [{
+      project_id: "notes", name: "研究笔记", mode: "universal_core", description: "",
+      case_count: 0, node_count: 0, edge_count: 0,
+    }],
+  });
+  snap.byok!.byok_configured = true;
+  snap.byok!.global_config.enabled = true;
+  snap.byok!.effective_config.enabled = true;
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  wireFirstRunOnboarding({ onSwitchLanguage: applyLanguage });
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  expect(summarySections()).toEqual(["mcp", "mcp-perm"]);
+  expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')?.hidden).toBe(true);
+  expect(byId("onboarding-ready-project-hint").textContent).toBe("继续在「研究笔记」中整理文档。");
+  expect(byId("onboarding-finish-label").textContent).toBe("打开当前项目");
+  expect(byId("onboarding-finish-open-project-btn").hidden).toBe(true);
+  fireEvent.click(byId("onboarding-lang-toggle-btn"));
+  expect(byId("onboarding-ready-project-hint").textContent).toBe("Continue working in 研究笔记.");
+  expect(byId("onboarding-finish-label").textContent).toBe("Open current project");
 });
 
 test.each(["denied", "missing"])("a %s clipboard leaves the snippet selectable without reporting a copy", async (mode) => {
@@ -916,10 +979,16 @@ test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3
     expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
   });
 
-  // Clicking the MCP ledger row in Step 3 jumps back to Step 2 MCP subtab and upgrades track to "both".
-  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-edit-section="mcp"]')!);
+  // The built-in summary never adds MCP. Changing tracks is explicit in Step 1.
+  expect(summarySections()).toEqual(["builtin", "agent-perm"]);
+  fireEvent.click(document.querySelector('[data-onboarding-edit-section="agent-perm"]')!);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", track: "builtin", subtab: "builtin" });
+  fireEvent.click(document.querySelector('[data-onboarding-step-nav="mode"]')!);
+  fireEvent.click(document.querySelector('[data-onboarding-track="both"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(document.querySelector('[data-onboarding-subtab="mcp"]')!);
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
-  expect(overlay.getAttribute("data-onboarding-dir")).toBe("backward");
+  expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
   expect(overlay.getAttribute("data-onboarding-active-track")).toBe("both");
   expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("mcp");
   expect(byId("onboarding-mcp-panel").hidden).toBe(false);

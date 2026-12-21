@@ -297,16 +297,11 @@ export function setOnboardingSubtab(nextSubtab: OnboardingConfigureSubtab): void
   firstRunOnboardingStore.setState({ ...invalidatePending(), subtab: nextSubtab });
 }
 
-/** Jumps back from Step 3 summary to edit a specific engine subtab, upgrading single-track selections if needed. */
+/** Editing the summary keeps the selected track. Only Step 1 changes it. */
 export function editOnboardingSection(targetSubtab: OnboardingConfigureSubtab): void {
-  const prev = firstRunOnboardingStore.getState();
-  const needsUpgrade =
-    (prev.track === "builtin" && targetSubtab === "mcp") ||
-    (prev.track === "mcp" && targetSubtab === "builtin");
-  firstRunOnboardingStore.setState({
-    ...(needsUpgrade ? { track: "both" as const, trackManuallyChosen: true } : {}),
-    subtab: targetSubtab,
-  });
+  const { step, track } = firstRunOnboardingStore.getState();
+  if (step !== "ready" || (track !== "both" && track !== targetSubtab)) return;
+  firstRunOnboardingStore.setState({ subtab: targetSubtab });
   transitionOnboardingStep("configure");
 }
 

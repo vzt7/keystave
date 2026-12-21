@@ -28,7 +28,8 @@ export type OnboardingPresetId =
   | "lmstudio"
   | "deepseek"
   | "openrouter"
-  | "openai";
+  | "openai"
+  | "custom";
 
 export interface FirstRunOnboardingPersistedRecord {
   status: FirstRunOnboardingPersistStatus;
@@ -46,28 +47,29 @@ export interface OnboardingPresetSpec {
   model?: string;
   /** Provider key used by catalog search metadata, when it differs from the runtime kind. */
   catalogProvider?: string;
-  requiresApiKey: boolean;
+  /** Named cloud presets verify model IDs against the endpoint before saving. */
+  requiresModelList: boolean;
 }
 
 export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
   {
     id: "ollama",
-    labelZh: "Ollama 本地",
-    labelEn: "Ollama Local",
+    labelZh: "Ollama",
+    labelEn: "Ollama",
     provider: "openai-compatible",
     baseUrl: "http://127.0.0.1:11434/v1",
     model: "qwen2.5:14b",
     catalogProvider: "ollama",
-    requiresApiKey: false,
+    requiresModelList: false,
   },
   {
     id: "lmstudio",
-    labelZh: "LM Studio 本地",
-    labelEn: "LM Studio Local",
+    labelZh: "LM Studio",
+    labelEn: "LM Studio",
     provider: "openai-compatible",
     baseUrl: "http://127.0.0.1:1234/v1",
     model: "local-model",
-    requiresApiKey: false,
+    requiresModelList: false,
   },
   {
     id: "deepseek",
@@ -76,7 +78,7 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     provider: "openai-compatible",
     baseUrl: "https://api.deepseek.com/v1",
     catalogProvider: "deepseek",
-    requiresApiKey: true,
+    requiresModelList: true,
   },
   {
     id: "openrouter",
@@ -85,7 +87,7 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     provider: "openai-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
     catalogProvider: "openrouter",
-    requiresApiKey: true,
+    requiresModelList: true,
   },
   {
     id: "openai",
@@ -94,7 +96,15 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     provider: "openai",
     baseUrl: "https://api.openai.com/v1",
     catalogProvider: "openai",
-    requiresApiKey: true,
+    requiresModelList: true,
+  },
+  {
+    id: "custom",
+    labelZh: "Custom Provider",
+    labelEn: "Custom Provider",
+    provider: "openai-compatible",
+    baseUrl: "",
+    requiresModelList: false,
   },
 ];
 
@@ -350,6 +360,20 @@ export interface ValidateOnboardingBuiltinInput {
   lang: LangCode;
 }
 
+export function onboardingEndpointError(baseUrl: string, lang: LangCode): string | null {
+  const url = baseUrl.trim();
+  if (/^https?:\/\/\S+$/i.test(url)) {
+    try {
+      if (new URL(url).hostname) return null;
+    } catch {
+      // Show the same inline message for a malformed host or port.
+    }
+  }
+  return lang === "zh"
+    ? "请填写以 http:// 或 https:// 开头的接口地址"
+    : "Enter a Base URL starting with http:// or https://";
+}
+
 /** Validates built-in Agent endpoint fields before calling `configure_byok_provider`. */
 export function validateOnboardingBuiltinForm(
   input: ValidateOnboardingBuiltinInput,
@@ -358,14 +382,8 @@ export function validateOnboardingBuiltinForm(
   const model = input.model.trim();
   const zh = input.lang === "zh";
 
-  if (!/^https?:\/\/\S+/i.test(url)) {
-    return {
-      ok: false,
-      message: zh
-        ? "请填写以 http:// 或 https:// 开头的接口地址"
-        : "Enter a Base URL starting with http:// or https://",
-    };
-  }
+  const urlError = onboardingEndpointError(url, input.lang);
+  if (urlError) return { ok: false, message: urlError };
   if (!model) {
     return {
       ok: false,
@@ -449,6 +467,46 @@ export function resolveConfiguredMcpClientIds(input: {
   }
   push(matchLiveMcpAgentToClientId(input.liveMcpAgent));
   return result;
+}
+
+export type OnboardingMcpExternalState = "pending" | "copied" | "configured" | "connected";
+
+export interface OnboardingMcpExternalStatus {
+  state: OnboardingMcpExternalState;
+  clientId: OnboardingMcpClientId | null;
+  clientIds: OnboardingMcpClientId[];
+}
+
+/** Distinguishes copied setup text, detected config files, and real external MCP traffic. */
+export function resolveOnboardingMcpExternalStatus(input: {
+  probe?: AgentEnvironmentProbe | null;
+  copiedMcpClient: OnboardingMcpClientId | null;
+  liveMcpAgent?: string | null;
+}): OnboardingMcpExternalStatus {
+  const configuredClientIds = resolveConfiguredMcpClientIds({ probe: input.probe });
+  const liveClientId = matchLiveMcpAgentToClientId(input.liveMcpAgent);
+  if (liveClientId) {
+    return {
+      state: "connected",
+      clientId: liveClientId,
+      clientIds: [liveClientId, ...configuredClientIds.filter((id) => id !== liveClientId)],
+    };
+  }
+  if (configuredClientIds.length > 0) {
+    return {
+      state: "configured",
+      clientId: configuredClientIds[0]!,
+      clientIds: configuredClientIds,
+    };
+  }
+  if (input.copiedMcpClient) {
+    return {
+      state: "copied",
+      clientId: input.copiedMcpClient,
+      clientIds: [],
+    };
+  }
+  return { state: "pending", clientId: null, clientIds: [] };
 }
 
 /** Resolves 1–3 honest right-side ecosystem tiles (only truly connected/configured or explicitly copied). */

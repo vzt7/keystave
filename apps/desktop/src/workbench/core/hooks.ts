@@ -51,7 +51,7 @@ export interface WorkbenchHooks {
   /** Dismisses the first-run guided Agent onboarding overlay as skipped if open. */
   dismissFirstRunOnboarding(): boolean;
   /** Refreshes dynamic text/state inside the first-run onboarding overlay (e.g. on language switch). */
-  renderFirstRunOnboardingUi(): void;
+  renderFirstRunOnboardingUi(options?: { syncGlobalByok?: boolean }): void;
 }
 
 export const hooks: WorkbenchHooks = {

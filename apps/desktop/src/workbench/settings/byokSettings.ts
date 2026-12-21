@@ -3,6 +3,7 @@ import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { agentStore, bumpAgentModelSwitcherRev, setAgentModelSwitcherOpen } from "../agent/agentStore.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -657,6 +658,7 @@ export async function saveByokSettings(): Promise<void> {
         api_key,
         api_key_env,
       });
+      if (!error) hooks.renderFirstRunOnboardingUi({ syncGlobalByok: true });
       await wait(MIN_SAVE_BUSY_MS - (performance.now() - started));
       syncByokSettingsAndRuntimeUi(true);
       if (error) {

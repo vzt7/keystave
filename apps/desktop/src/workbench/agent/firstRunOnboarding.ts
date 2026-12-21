@@ -23,6 +23,7 @@ import { pickBestLocalRuntime } from "./agentOnboardingModel.ts";
 import { renderAgentPanel } from "./agentRender.ts";
 import {
   isLoopbackBaseUrl,
+  onboardingEndpointError,
   ONBOARDING_PROVIDER_PRESETS,
   readFirstRunOnboardingState,
   resolveDefaultOnboardingMcpClient,
@@ -70,10 +71,9 @@ export interface FirstRunOnboardingStoreState {
   trackManuallyChosen: boolean;
   subtab: OnboardingConfigureSubtab;
   provider: PiProviderKind;
-  selectedPreset: OnboardingPresetId | null;
+  selectedPreset: OnboardingPresetId;
   baseUrl: string;
   apiKey: string;
-  apiKeyPlaceholder: string;
   model: string;
   agentPermission: string;
   mcpPermission: string;
@@ -100,10 +100,6 @@ const VALID_MCP_PERMS = new Set(["read_only", "confirm_writes", "allow_writes"])
 const CLOSE_DISSOLVE_MS = 200;
 const DEFAULT_API_KEY_PLACEHOLDER = "sk-...";
 
-function normalizedEndpoint(value: string | undefined): string {
-  return (value ?? "").trim().replace(/\/+$/, "").toLowerCase();
-}
-
 function createInitialState(): FirstRunOnboardingStoreState {
   return {
     isOpen: false,
@@ -119,7 +115,6 @@ function createInitialState(): FirstRunOnboardingStoreState {
     selectedPreset: "ollama",
     baseUrl: "http://127.0.0.1:11434/v1",
     apiKey: "",
-    apiKeyPlaceholder: DEFAULT_API_KEY_PLACEHOLDER,
     model: "",
     agentPermission: "confirm_risky",
     mcpPermission: "confirm_writes",
@@ -149,6 +144,7 @@ let hasEvaluatedAutoOpen = false;
 let copyFlashTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let probeInFlight = false;
+let byokDraftRevision = 0;
 
 export function normalizeOnboardingAgentPermission(raw: string | undefined): string {
   const clean = raw?.trim() ?? "";
@@ -160,27 +156,77 @@ export function normalizeOnboardingMcpPermission(raw: string | undefined): strin
   return VALID_MCP_PERMS.has(clean) ? clean : "confirm_writes";
 }
 
-function inferPresetFromEndpoint(prov: PiProviderKind, baseUrl: string): OnboardingPresetId | null {
-  const normalizedUrl = baseUrl.trim().replace(/\/+$/, "").toLowerCase();
-  for (const preset of ONBOARDING_PROVIDER_PRESETS) {
-    if (preset.provider !== prov) continue;
-    const presetUrl = preset.baseUrl.replace(/\/+$/, "").toLowerCase();
-    if (normalizedUrl === presetUrl) return preset.id;
-  }
-  if (prov === "openai") return "openai";
-  return null;
+function inferPresetFromEndpoint(provider: PiProviderKind, baseUrl: string): OnboardingPresetId {
+  const url = baseUrl.trim().replace(/\/+$/, "");
+  return ONBOARDING_PROVIDER_PRESETS.find((p) => p.provider === provider && p.baseUrl === url)?.id ?? "custom";
 }
 
-export function transitionOnboardingStep(nextStep: OnboardingStep): void {
+/** Match the host's exact endpoint check. Sharing a protocol does not imply sharing a key. */
+function matchingGlobalByok(s: FirstRunOnboardingStoreState) {
+  const cfg = wb.SNAP?.byok?.global_config;
+  return cfg && normalizePiProvider(cfg.provider) === s.provider && cfg.base_url.trim() === s.baseUrl.trim()
+    ? cfg
+    : undefined;
+}
+
+export function onboardingCredentials(s: FirstRunOnboardingStoreState) {
+  const saved = matchingGlobalByok(s);
+  const hasStoredApiKey = Boolean(saved?.api_key_set);
+  const savedEnv = saved?.api_key_env?.trim();
+  const env = savedEnv || resolveOnboardingPresetEnvVar(s.selectedPreset) || undefined;
+  const hasEnvApiKey = Boolean(
+    (savedEnv && (saved?.api_key_available || wb.SNAP?.byok?.api_key_env_present)) ||
+      (env && wb.agentEnvProbe?.env_keys?.some((key) => key.present && key.env_var === env)),
+  );
+  return {
+    hasStoredApiKey,
+    hasEnvApiKey,
+    hasCredential: Boolean(s.apiKey.trim() || hasStoredApiKey || hasEnvApiKey),
+    envVar: !s.apiKey.trim() && !hasStoredApiKey && hasEnvApiKey ? env : undefined,
+    placeholder: saved
+      ? resolveByokApiKeyPlaceholder(saved, wb.currentLang, DEFAULT_API_KEY_PLACEHOLDER)
+      : DEFAULT_API_KEY_PLACEHOLDER,
+  };
+}
+
+/** Invalidate pending model lists and connection checks when their draft is replaced. */
+function resetEndpointState() {
+  byokDraftRevision++;
+  return {
+    apiKey: "",
+    apiKeyVisible: false,
+    fetchingModels: false,
+    testingConnection: false,
+    fetchedModels: [],
+    byokStatus: { state: "idle" as const, text: "" },
+  };
+}
+
+export interface OnboardingStepTransitionOptions {
+  allowForward?: boolean;
+}
+
+export function transitionOnboardingStep(
+  nextStep: OnboardingStep,
+  options: OnboardingStepTransitionOptions = {},
+): boolean {
   const prev = firstRunOnboardingStore.getState();
   const prevIdx = ONBOARDING_STEP_ORDER.indexOf(prev.step);
   const nextIdx = ONBOARDING_STEP_ORDER.indexOf(nextStep);
+  if (prevIdx < 0 || nextIdx < 0) return false;
+  if (nextIdx > prevIdx && !options.allowForward) return false;
   const stepDirection =
     nextIdx >= 0 && prevIdx >= 0 && nextIdx < prevIdx ? "backward" : "forward";
   firstRunOnboardingStore.setState({ step: nextStep, stepDirection });
   if (nextStep === "ready") {
     void refreshProbeForOnboarding({ silent: true });
   }
+  return true;
+}
+
+/** Advances only through an explicit primary action. Header step tabs use the guarded transition. */
+export function advanceOnboardingStep(nextStep: OnboardingStep): boolean {
+  return transitionOnboardingStep(nextStep, { allowForward: true });
 }
 
 export function selectOnboardingTrack(
@@ -194,7 +240,7 @@ export function selectOnboardingTrack(
     subtab,
   });
   if (advanceToConfigure) {
-    transitionOnboardingStep("configure");
+    advanceOnboardingStep("configure");
   }
 }
 
@@ -219,108 +265,61 @@ export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
   const preset = ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === presetId);
   if (!preset) return;
 
-  const probeRt = wb.agentEnvProbe?.local_runtimes?.find(
+  const previous = firstRunOnboardingStore.getState();
+  if (presetId === "custom" && previous.selectedPreset === "custom") return;
+
+  const local = wb.agentEnvProbe?.local_runtimes?.find(
     (rt) => rt.id === preset.id && rt.reachable && rt.models.length > 0,
   );
-  const nextUrl = probeRt?.base_url || preset.baseUrl;
-  const previous = firstRunOnboardingStore.getState();
-  const endpointChanged =
-    normalizePiProvider(previous.provider) !== normalizePiProvider(preset.provider) ||
-    normalizedEndpoint(previous.baseUrl) !== normalizedEndpoint(nextUrl);
-  const nextModel = probeRt?.models[0] || (preset.requiresApiKey ? "" : resolveOnboardingPresetModel(preset));
-  const fetchedModels = probeRt ? [...probeRt.models] : [];
-  const byokStatus: OnboardingStatusState = probeRt
-    ? {
-        state: "ok",
-        text: tf("onboarding.localAppliedStatus", {
-          runtime: probeRt.label,
-          model: nextModel,
-        }),
-      }
-    : { state: "idle", text: "" };
+  const baseUrl = local?.base_url || preset.baseUrl;
+  const model = local?.models[0] || resolveOnboardingPresetModel(preset);
+  const sameEndpoint = previous.provider === preset.provider && previous.baseUrl.trim() === baseUrl;
 
   firstRunOnboardingStore.setState({
+    ...resetEndpointState(),
     selectedPreset: preset.id,
     provider: preset.provider,
-    baseUrl: nextUrl,
-    model: nextModel,
-    apiKey: endpointChanged ? "" : previous.apiKey,
-    fetchedModels,
-    byokStatus,
+    baseUrl,
+    model,
+    apiKey: sameEndpoint ? previous.apiKey : "",
+    fetchedModels: local ? [...local.models] : [],
+    byokStatus: local
+      ? { state: "ok", text: tf("onboarding.localAppliedStatus", { runtime: local.label, model }) }
+      : { state: "idle", text: "" },
   });
 
-  // When a cloud credential is already available, replace the bundled suggestion with the
-  // endpoint's actual model list. Without a credential the user can fetch after entering one.
-  if (!probeRt && preset.requiresApiKey) {
-    const state = firstRunOnboardingStore.getState();
-    const globalConfig = wb.SNAP?.byok?.global_config;
-    const hasStoredCredentialForEndpoint = Boolean(
-      globalConfig &&
-        normalizePiProvider(globalConfig.provider) === state.provider &&
-        normalizedEndpoint(globalConfig.base_url) === normalizedEndpoint(state.baseUrl) &&
-        (globalConfig.api_key_set ||
-          globalConfig.api_key_available ||
-          (globalConfig.api_key_env?.trim() && wb.SNAP?.byok?.api_key_env_present)),
-    );
-    const presetEnvVar = resolveOnboardingPresetEnvVar(preset.id);
-    const hasCredential = Boolean(
-      state.apiKey.trim() ||
-        wb.agentEnvProbe?.env_keys?.some(
-          (key) => key.present && (presetEnvVar ? key.env_var === presetEnvVar : key.provider === state.provider),
-        ) ||
-        hasStoredCredentialForEndpoint,
-    );
-    if (hasCredential) void fetchModelsForOnboarding({ preferAvailable: true });
+  if (preset.requiresModelList && onboardingCredentials(firstRunOnboardingStore.getState()).hasCredential) {
+    void fetchModelsForOnboarding({ preferAvailable: true });
   }
 }
 
 export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void {
-  if (nextProv === "openai") {
+  const prev = firstRunOnboardingStore.getState();
+  if (prev.provider === nextProv) return;
+  if (prev.selectedPreset === "custom") {
     firstRunOnboardingStore.setState({
+      ...resetEndpointState(),
       provider: nextProv,
-      selectedPreset: "openai",
-      baseUrl: "https://api.openai.com/v1",
-      model: "",
-      fetchedModels: [],
-      byokStatus: { state: "idle", text: "" },
+      selectedPreset: inferPresetFromEndpoint(nextProv, prev.baseUrl),
     });
-  } else {
-    firstRunOnboardingStore.setState({
-      provider: nextProv,
-      selectedPreset: "ollama",
-      baseUrl: "http://127.0.0.1:11434/v1",
-      model: "qwen2.5:14b",
-      fetchedModels: [],
-      byokStatus: { state: "idle", text: "" },
-    });
+    return;
   }
+  applyOnboardingPreset(nextProv === "openai" ? "openai" : "ollama");
 }
 
 export function applyOnboardingLocalRuntime(): void {
   const local = pickBestLocalRuntime(wb.agentEnvProbe);
-  if (!local) return;
-  firstRunOnboardingStore.setState({
-    provider: "openai-compatible",
-    selectedPreset: local.runtimeId === "lmstudio" ? "lmstudio" : "ollama",
-    fetchedModels: [...local.models],
-    baseUrl: local.baseUrl,
-    model: local.model,
-    byokStatus: {
-      state: "ok",
-      text: tf("onboarding.localAppliedStatus", {
-        runtime: local.runtimeLabel,
-        model: local.model,
-      }),
-    },
-  });
+  if (local) applyOnboardingPreset(local.runtimeId === "lmstudio" ? "lmstudio" : "ollama");
 }
 
 export function setOnboardingBaseUrl(nextBaseUrl: string): void {
   const prev = firstRunOnboardingStore.getState();
+  const selectedPreset = inferPresetFromEndpoint(prev.provider, nextBaseUrl);
   firstRunOnboardingStore.setState({
+    ...(prev.baseUrl.trim() === nextBaseUrl.trim() ? {} : resetEndpointState()),
     baseUrl: nextBaseUrl,
-    selectedPreset: inferPresetFromEndpoint(prev.provider, nextBaseUrl),
-    byokStatus: prev.byokStatus.state === "error" ? { state: "idle", text: "" } : prev.byokStatus,
+    selectedPreset,
+    model: selectedPreset === "custom" && prev.selectedPreset !== "custom" ? "" : prev.model,
   });
 }
 
@@ -370,7 +369,7 @@ export function switchOnboardingLanguage(): void {
 }
 
 export function openFullByokSettingsFromOnboarding(): void {
-  closeFirstRunOnboarding("skipped", { immediate: true });
+  firstRunOnboardingStore.setState({ apiKeyVisible: false });
   deps.onOpenFullByokSettings?.();
 }
 
@@ -387,44 +386,31 @@ export function finishOnboardingOpenProject(): void {
   deps.onOpenCreateProject?.();
 }
 
-function syncFormFromSnapshot(snap: RuntimeSnapshot | null | undefined): void {
-  if (!snap) return;
-  const patch: Partial<FirstRunOnboardingStoreState> = {
-    agentPermission: normalizeOnboardingAgentPermission(snap.agent_permission),
-    mcpPermission: normalizeOnboardingMcpPermission(snap.mcp_permission),
-  };
-  const globalCfg = snap.byok?.global_config;
-  if (globalCfg) {
-    const provider = normalizePiProvider(globalCfg.provider);
-    const url = globalCfg.base_url || "http://127.0.0.1:11434/v1";
-    const localFallback =
-      globalCfg.enabled &&
-      (provider === "openai-compatible" && isLoopbackBaseUrl(url))
-        ? "qwen2.5:14b"
-        : "";
-    const model = (globalCfg.model || globalCfg.models?.[0] || localFallback).trim();
-    patch.provider = provider;
-    patch.baseUrl = url;
-    patch.model = model;
-    patch.selectedPreset = inferPresetFromEndpoint(provider, url);
-    patch.apiKey = "";
-    patch.apiKeyPlaceholder = resolveByokApiKeyPlaceholder(
-      globalCfg,
-      wb.currentLang,
-      DEFAULT_API_KEY_PLACEHOLDER,
-    );
-  }
-  firstRunOnboardingStore.setState(patch);
+function syncGlobalByokDraft(): void {
+  const cfg = wb.SNAP?.byok?.global_config;
+  if (!cfg) return;
+  const provider = normalizePiProvider(cfg.provider);
+  const baseUrl = cfg.base_url || "http://127.0.0.1:11434/v1";
+  const selectedPreset = inferPresetFromEndpoint(provider, baseUrl);
+  const preset = ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === selectedPreset);
+  firstRunOnboardingStore.setState({
+    ...resetEndpointState(),
+    provider,
+    baseUrl,
+    selectedPreset,
+    model: (cfg.model || cfg.models?.[0] || (cfg.enabled ? preset?.model : "") || "").trim(),
+    fetchedModels: cfg.enabled ? [...(cfg.models ?? [])] : [],
+  });
 }
 
 /** Triggers a reactive re-render of `<FirstRunOnboardingIsland />` after external state/language changes. */
-export function renderFirstRunOnboardingUi(): void {
-  const snap = wb.SNAP;
-  const globalCfg = snap?.byok?.global_config;
+export function renderFirstRunOnboardingUi(options?: { syncGlobalByok?: boolean }): void {
+  const s = firstRunOnboardingStore.getState();
+  if (options?.syncGlobalByok) {
+    if (s.isOpen && s.step === "configure") syncGlobalByokDraft();
+    return;
+  }
   firstRunOnboardingStore.setState((prev) => ({
-    apiKeyPlaceholder: globalCfg
-      ? resolveByokApiKeyPlaceholder(globalCfg, wb.currentLang, DEFAULT_API_KEY_PLACEHOLDER)
-      : prev.apiKeyPlaceholder,
     renderTick: prev.renderTick + 1,
   }));
 }
@@ -455,14 +441,15 @@ export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Pr
     if (
       local &&
       prev.step === "mode" &&
+      prev.selectedPreset !== "custom" &&
+      !prev.apiKey &&
+      !wb.SNAP?.byok?.byok_configured &&
       prev.fetchedModels.length === 0 &&
       isLoopbackBaseUrl(prev.baseUrl)
     ) {
       patch.fetchedModels = [...local.models];
       patch.baseUrl = local.baseUrl;
-      if (!wb.SNAP?.byok?.byok_configured) {
-        patch.model = local.model;
-      }
+      patch.model = local.model;
       patch.selectedPreset = local.runtimeId === "lmstudio" ? "lmstudio" : "ollama";
     }
     firstRunOnboardingStore.setState(patch);
@@ -478,7 +465,13 @@ export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Pr
 export async function fetchModelsForOnboarding(options: { preferAvailable?: boolean } = {}): Promise<void> {
   const s = firstRunOnboardingStore.getState();
   if (s.fetchingModels) return;
-  const baseUrl = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
+  const revision = byokDraftRevision;
+  const baseUrl = s.baseUrl.trim();
+  const urlError = onboardingEndpointError(baseUrl, wb.currentLang);
+  if (urlError) {
+    firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: urlError } });
+    return;
+  }
   const apiKey = s.apiKey.trim() || undefined;
   const currentModel = s.model.trim();
   const invoke = getTauriInvoke();
@@ -503,15 +496,7 @@ export async function fetchModelsForOnboarding(options: { preferAvailable?: bool
     return;
   }
 
-  const detectedEnvVar =
-    !apiKey
-      ? wb.agentEnvProbe?.env_keys?.find((k) => {
-          const presetEnvVar = s.selectedPreset
-            ? resolveOnboardingPresetEnvVar(s.selectedPreset)
-            : null;
-          return k.present && (presetEnvVar ? k.env_var === presetEnvVar : k.provider === s.provider);
-        })?.env_var
-      : undefined;
+  const { envVar } = onboardingCredentials(s);
   firstRunOnboardingStore.setState({
     fetchingModels: true,
     byokStatus: { state: "pending", text: t("onboarding.fetchingModels") },
@@ -523,41 +508,41 @@ export async function fetchModelsForOnboarding(options: { preferAvailable?: bool
         provider: s.provider,
         base_url: baseUrl,
         api_key: apiKey || undefined,
-        api_key_env: detectedEnvVar,
+        api_key_env: envVar,
       },
     })) as string[];
+    if (revision !== byokDraftRevision) return;
     const fetchedModels = Array.isArray(models) ? models : [];
+    const selectedModel = firstRunOnboardingStore.getState().model.trim();
     const nextModel =
-      fetchedModels.length > 0 && (!currentModel || options.preferAvailable)
+      fetchedModels.length > 0 && (!selectedModel || (options.preferAvailable && !fetchedModels.includes(selectedModel)))
         ? fetchedModels[0]!
-        : currentModel;
+        : selectedModel;
     firstRunOnboardingStore.setState({
       fetchedModels,
       model: nextModel,
       byokStatus: describeByokModelList(fetchedModels, nextModel, wb.currentLang),
     });
   } catch (err) {
+    if (revision !== byokDraftRevision) return;
     const msg = err instanceof Error ? err.message : String(err);
     const prefix = wb.currentLang === "zh" ? "获取模型列表失败" : "Could not list models";
     firstRunOnboardingStore.setState({
       byokStatus: { state: "error", text: describeByokHostError(msg, prefix, wb.currentLang) },
     });
   } finally {
-    firstRunOnboardingStore.setState({ fetchingModels: false });
+    if (revision === byokDraftRevision) firstRunOnboardingStore.setState({ fetchingModels: false });
   }
 }
 
 export async function testConnectionForOnboarding(): Promise<void> {
   const s = firstRunOnboardingStore.getState();
   if (s.testingConnection) return;
+  const revision = byokDraftRevision;
   const baseUrl = s.baseUrl.trim();
   const model = s.model.trim();
   const apiKey = s.apiKey.trim();
-  const hasStoredApiKey = Boolean(wb.SNAP?.byok?.global_config?.api_key_set);
-  const hasEnvApiKey = Boolean(
-    wb.agentEnvProbe?.env_keys?.some((k) => k.provider === s.provider && k.present) ||
-      wb.SNAP?.byok?.api_key_env_present,
-  );
+  const { hasStoredApiKey, hasEnvApiKey, envVar } = onboardingCredentials(s);
   const validation = validateOnboardingBuiltinForm({
     provider: s.provider,
     baseUrl,
@@ -580,9 +565,6 @@ export async function testConnectionForOnboarding(): Promise<void> {
     return;
   }
 
-  const detectedEnvVar = !apiKey
-    ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
-    : undefined;
   firstRunOnboardingStore.setState({
     testingConnection: true,
     byokStatus: { state: "pending", text: tf("onboarding.testingConnection", { model }) },
@@ -594,41 +576,40 @@ export async function testConnectionForOnboarding(): Promise<void> {
         provider: s.provider,
         base_url: baseUrl,
         api_key: apiKey || undefined,
-        api_key_env: detectedEnvVar,
+        api_key_env: envVar,
       },
       model,
     })) as ByokConnectionTestResult;
+    if (revision !== byokDraftRevision) return;
     firstRunOnboardingStore.setState({
       byokStatus: describeByokConnectionTest(result, model, wb.currentLang),
     });
   } catch (err) {
+    if (revision !== byokDraftRevision) return;
     const msg = err instanceof Error ? err.message : String(err);
     const prefix = wb.currentLang === "zh" ? "连接失败" : "Connection failed";
     firstRunOnboardingStore.setState({
       byokStatus: { state: "error", text: describeByokHostError(msg, prefix, wb.currentLang) },
     });
   } finally {
-    firstRunOnboardingStore.setState({ testingConnection: false });
+    if (revision === byokDraftRevision) firstRunOnboardingStore.setState({ testingConnection: false });
   }
 }
 
 export async function saveBuiltinAndAdvance(): Promise<void> {
   let s = firstRunOnboardingStore.getState();
   if (s.busy) return;
-  let baseUrl = s.baseUrl.trim();
+  const baseUrl = s.baseUrl.trim();
   let model = s.model.trim();
   const apiKey = s.apiKey.trim();
   const preset = ONBOARDING_PROVIDER_PRESETS.find((entry) => entry.id === s.selectedPreset);
-  const hasCredential = Boolean(
-    apiKey ||
-      wb.SNAP?.byok?.global_config?.api_key_set ||
-      wb.SNAP?.byok?.api_key_env_present ||
-      wb.agentEnvProbe?.env_keys?.some((entry) => entry.provider === s.provider && entry.present),
-  );
-  if (preset?.requiresApiKey && hasCredential) {
+  const { hasCredential, hasStoredApiKey, hasEnvApiKey, envVar } = onboardingCredentials(s);
+  if (preset?.requiresModelList && hasCredential) {
+    const revision = byokDraftRevision;
     await fetchModelsForOnboarding({ preferAvailable: true });
+    if (revision !== byokDraftRevision) return;
     s = firstRunOnboardingStore.getState();
-    baseUrl = s.baseUrl.trim();
+    if (s.apiKey.trim() !== apiKey || s.byokStatus.state === "error") return;
     model = s.model.trim();
     if (!model || !s.fetchedModels.includes(model)) {
       const msg = wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
@@ -636,11 +617,6 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
       return;
     }
   }
-  const hasStoredApiKey = Boolean(wb.SNAP?.byok?.global_config?.api_key_set);
-  const hasEnvApiKey = Boolean(
-    wb.agentEnvProbe?.env_keys?.some((k) => k.provider === s.provider && k.present) ||
-      wb.SNAP?.byok?.api_key_env_present,
-  );
 
   const validation = validateOnboardingBuiltinForm({
     provider: s.provider,
@@ -662,10 +638,10 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
   });
 
   try {
-    const detectedEnvVar = !apiKey
-      ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
-      : undefined;
-    const models = Array.from(new Set([model, ...s.fetchedModels.slice(0, 6)]));
+    // Continuing after an advanced save must not truncate its model list to six suggestions.
+    const saved = matchingGlobalByok(s);
+    const alternatives = saved?.enabled && saved.models?.length ? saved.models : s.fetchedModels.slice(0, 6);
+    const models = Array.from(new Set([model, ...alternatives]));
     const byokRes = await callIpcResult("configure_byok_provider", {
       scope: "global",
       enabled: true,
@@ -675,7 +651,7 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
       models,
       base_url: baseUrl,
       api_key: apiKey || undefined,
-      api_key_env: detectedEnvVar,
+      api_key_env: envVar,
     });
     if (byokRes.error) {
       firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: byokRes.error } });
@@ -705,7 +681,7 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
     if (firstRunOnboardingStore.getState().track === "both") {
       firstRunOnboardingStore.setState({ subtab: "mcp" });
     } else {
-      transitionOnboardingStep("ready");
+      advanceOnboardingStep("ready");
       return;
     }
   } finally {
@@ -726,7 +702,7 @@ export async function saveMcpAndAdvance(): Promise<void> {
         return;
       }
     }
-    transitionOnboardingStep("ready");
+    advanceOnboardingStep("ready");
   } finally {
     firstRunOnboardingStore.setState((prev) => ({ busy: false, renderTick: prev.renderTick + 1 }));
   }
@@ -787,6 +763,8 @@ export function openFirstRunOnboarding(opts?: OpenFirstRunOnboardingOptions): vo
     isOpen: true,
     visible: true,
     closing: false,
+    agentPermission: normalizeOnboardingAgentPermission(wb.SNAP?.agent_permission),
+    mcpPermission: normalizeOnboardingMcpPermission(wb.SNAP?.mcp_permission),
     apiKeyVisible: false,
     fetchingModels: false,
     testingConnection: false,
@@ -801,9 +779,13 @@ export function openFirstRunOnboarding(opts?: OpenFirstRunOnboardingOptions): vo
     patch.subtab = "mcp";
     patch.trackManuallyChosen = false;
     patch.mcpClientManuallyChosen = false;
+    patch.byokStatus = { state: "idle", text: "" };
+    patch.mcpStatus = { state: "idle", text: "" };
+    patch.copiedMcpClient = null;
+    patch.copyFlashing = false;
   }
   firstRunOnboardingStore.setState(patch);
-  syncFormFromSnapshot(wb.SNAP);
+  syncGlobalByokDraft();
   void refreshProbeForOnboarding();
 }
 
@@ -817,6 +799,7 @@ export function closeFirstRunOnboarding(
     closeTimer = null;
   }
   const currentTrack = firstRunOnboardingStore.getState().track;
+  byokDraftRevision++;
   if (persistStatus) {
     writeFirstRunOnboardingState(persistStatus, currentTrack);
   }

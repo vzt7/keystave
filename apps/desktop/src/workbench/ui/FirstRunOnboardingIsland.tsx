@@ -5,6 +5,7 @@ import { Icon } from "#components/icon";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { pickBestLocalRuntime } from "../agent/agentOnboardingModel.ts";
 import {
+  advanceOnboardingStep,
   applyOnboardingLocalRuntime,
   applyOnboardingPreset,
   applyOnboardingProviderProtocol,
@@ -17,6 +18,7 @@ import {
   firstRunOnboardingStore,
   ONBOARDING_STEP_ORDER,
   ONBOARDING_TRACK_ORDER,
+  onboardingCredentials,
   openFullByokSettingsFromOnboarding,
   refreshProbeForOnboarding,
   runMcpSelfCheck,
@@ -37,13 +39,14 @@ import {
 } from "../agent/firstRunOnboarding.ts";
 import {
   isLoopbackBaseUrl,
+  resolveOnboardingMcpExternalStatus,
   ONBOARDING_MCP_CLIENTS,
-  resolveConfiguredMcpClientIds,
+  ONBOARDING_PROVIDER_PRESETS,
+  resolveOnboardingPresetEnvVar,
   resolveReadyHeroTargets,
   type OnboardingAgentTrack,
   type OnboardingConfigureSubtab,
   type OnboardingMcpClientId,
-  type OnboardingPresetId,
   type OnboardingStep,
 } from "../agent/firstRunOnboardingModel.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -55,14 +58,13 @@ import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { AgentBrandLogo, ModelProviderLogo } from "./AgentBrandLogo.tsx";
 import { OnboardingReadyHero } from "./OnboardingReadyHero.tsx";
 import { useHudStore } from "./useHudStore.ts";
+import { useOnboardingTrackMotion } from "./useOnboardingTrackMotion.ts";
 
-const PRESET_BUTTONS: ReadonlyArray<{ id: OnboardingPresetId; label: string }> = [
-  { id: "ollama", label: "Ollama" },
-  { id: "lmstudio", label: "LM Studio" },
-  { id: "deepseek", label: "DeepSeek" },
-  { id: "openrouter", label: "OpenRouter" },
-  { id: "openai", label: "OpenAI" },
-];
+const TRACKS = {
+  mcp: { icon: "plug", title: "onboarding.trackMcpTitle", desc: "onboarding.trackMcpDesc" },
+  builtin: { icon: "robot", title: "onboarding.trackBuiltinTitle", desc: "onboarding.trackBuiltinDesc" },
+  both: { icon: "vault", title: "onboarding.trackBothTitle", desc: "onboarding.trackBothDesc" },
+} as const;
 
 const AGENT_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: boolean }> = [
   { id: "read_only", labelKey: "onboarding.permReadOnly" },
@@ -207,6 +209,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     s.track === "mcp" ? "mcp" : s.track === "builtin" ? "builtin" : s.subtab;
   const overlayShown = s.isOpen || s.closing;
   const isReadyStepShown = overlayShown && s.step === "ready";
+  const trackCanvas = useOnboardingTrackMotion(
+    s.isOpen && s.step === "mode",
+    ONBOARDING_TRACK_ORDER.indexOf(s.track),
+  );
 
   useEffect(() => {
     if (!isReadyStepShown || typeof window === "undefined") return;
@@ -250,14 +256,13 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     s.track === "mcp" ? "mcp" : s.track === "builtin" ? "builtin" : s.subtab;
 
   const byokReady = Boolean(snap?.byok && isByokReady(snap.byok));
-  const mcpReadyStage = s.mcpStatus.state === "ok" || s.copiedMcpClient !== null;
-  const mcpReadySummary = mcpReadyStage || s.track !== "builtin";
+  const mcpServiceReady = s.mcpStatus.state === "ok";
   const editorial = resolveAsideEditorialCopy(s.step, s.track, effectiveSubtab);
 
   const eff = snap?.byok?.effective_config;
   const activeModel = (byokReady && eff?.model ? eff.model : s.model.trim()) || "";
   const showBuiltinSpec = s.track !== "mcp" || byokReady;
-  const showMcpSpec = s.track !== "builtin" || mcpReadyStage;
+  const showMcpSpec = s.track !== "builtin" || mcpServiceReady || s.copiedMcpClient !== null;
   const trackModeLabel =
     s.track === "mcp"
       ? t("onboarding.topoModeMcp")
@@ -277,10 +282,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const presentKeys = (probe?.env_keys ?? []).filter((k) => k.present);
   const installedClis = (probe?.external_clients ?? []).filter((c) => c.installed);
   const installedIds = new Set(installedClis.map((c) => c.id));
-  const configuredClientList = resolveConfiguredMcpClientIds({
+  const externalMcpStatus = resolveOnboardingMcpExternalStatus({
     probe,
+    copiedMcpClient: s.copiedMcpClient,
     liveMcpAgent: snap?.system_tray?.last_mcp_agent,
   });
+  const configuredClientList = externalMcpStatus.clientIds;
   const configuredIds = new Set<string>(configuredClientList);
   const visibleDetectedClis = installedClis.slice(0, 10);
   const overflowDetectedCount = Math.max(0, installedClis.length - visibleDetectedClis.length);
@@ -299,27 +306,32 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     track: s.track,
     copiedMcpClient: s.copiedMcpClient,
     configuredClientIds: configuredClientList,
-    liveMcpAgent: snap?.system_tray?.last_mcp_agent,
   });
+  const readyHeroLinked =
+    (s.track === "mcp" || byokReady) &&
+    (s.track === "builtin" || externalMcpStatus.state === "connected");
+  const mcpExternalReady =
+    externalMcpStatus.state === "configured" || externalMcpStatus.state === "connected";
+  const mcpReadyStage = mcpServiceReady;
+  const mcpReadySummary = mcpExternalReady;
 
-  const builtinTrackHint = local
-    ? tf("onboarding.trackHintBuiltinLocal", {
-        runtime: local.runtimeLabel,
-        model: local.model,
-      })
-    : presentKeys[0]
-      ? tf("onboarding.trackHintBuiltinEnv", { env: presentKeys[0].env_var })
-      : "";
-  const bothTrackHint =
-    (local || presentKeys.length > 0) && installedClis.length > 0
+  const trackHints = {
+    mcp: "",
+    builtin: local
+      ? tf("onboarding.trackHintBuiltinLocal", { runtime: local.runtimeLabel, model: local.model })
+      : presentKeys[0]
+        ? tf("onboarding.trackHintBuiltinEnv", { env: presentKeys[0].env_var })
+        : "",
+    both: (local || presentKeys.length > 0) && installedClis.length > 0
       ? t("onboarding.trackHintBoth")
-      : "";
+      : "",
+  };
 
-  const envKeyHit = probe?.env_keys?.find((k) => k.provider === s.provider && k.present);
+  const { envVar, placeholder } = onboardingCredentials(s);
   const apiKeyHintText = isLoopbackBaseUrl(s.baseUrl.trim())
     ? t("onboarding.apiKeyLocalHint")
-    : envKeyHit
-      ? tf("onboarding.apiKeyEnvHint", { env: envKeyHit.env_var })
+    : envVar
+      ? tf("onboarding.apiKeyEnvHint", { env: envVar })
       : "";
 
   const cfgTitle =
@@ -358,24 +370,24 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
         })
       : t("onboarding.summaryBuiltinUnset");
   const permSummaryDetail = permissionDisplayLabel("agent", s.agentPermission);
-  const mcpPermLabel = permissionDisplayLabel("mcp", s.mcpPermission);
-  const connectedClientsLabel = configuredClientList
+  const discoveredClientsLabel = configuredClientList
     .slice(0, 3)
     .map((id) => clientDisplayLabel(id, lang))
     .join(lang === "zh" ? "、" : ", ");
   const mcpSummaryDetail =
-    configuredClientList.length > 0
+    externalMcpStatus.state === "connected" && externalMcpStatus.clientId
       ? tf("onboarding.summaryMcpConnected", {
-          clients: connectedClientsLabel,
-          perm: mcpPermLabel,
+          clients: clientDisplayLabel(externalMcpStatus.clientId, lang),
         })
-      : s.mcpStatus.state === "ok"
-        ? tf("onboarding.summaryMcpChecked", { perm: mcpPermLabel })
-        : s.copiedMcpClient
-          ? `${tf("onboarding.summaryMcpConfigured", {
-              client: clientDisplayLabel(s.copiedMcpClient, lang),
-            })}${lang === "zh" ? `（${mcpPermLabel}）` : ` (${mcpPermLabel})`}`
-          : tf("onboarding.summaryMcpStandby", { perm: mcpPermLabel });
+      : externalMcpStatus.state === "configured"
+        ? tf("onboarding.summaryMcpDetected", { clients: discoveredClientsLabel })
+        : externalMcpStatus.state === "copied" && externalMcpStatus.clientId
+          ? tf("onboarding.summaryMcpConfigured", {
+              client: clientDisplayLabel(externalMcpStatus.clientId, lang),
+            })
+          : mcpServiceReady
+            ? t("onboarding.summaryMcpServiceChecked")
+            : t("onboarding.summaryMcpStandby");
 
   const hasActiveProject = snap?.has_active_project === true;
   const activeProject =
@@ -392,24 +404,23 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     const inField = Boolean(target?.closest?.("input, textarea, select"));
 
     if (s.step === "mode" && !inField) {
-      if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
+      const forward = ev.key === "ArrowDown" || ev.key === "ArrowRight";
+      const backward = ev.key === "ArrowUp" || ev.key === "ArrowLeft";
+      if (forward || backward) {
         ev.preventDefault();
-        const nextIdx = (ONBOARDING_TRACK_ORDER.indexOf(s.track) + 1) % ONBOARDING_TRACK_ORDER.length;
-        selectOnboardingTrack(ONBOARDING_TRACK_ORDER[nextIdx]!);
-        return;
-      }
-      if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        const nextIdx =
-          (ONBOARDING_TRACK_ORDER.indexOf(s.track) - 1 + ONBOARDING_TRACK_ORDER.length) %
-          ONBOARDING_TRACK_ORDER.length;
-        selectOnboardingTrack(ONBOARDING_TRACK_ORDER[nextIdx]!);
+        const count = ONBOARDING_TRACK_ORDER.length;
+        const index = (ONBOARDING_TRACK_ORDER.indexOf(s.track) + (forward ? 1 : -1) + count) % count;
+        const next = ONBOARDING_TRACK_ORDER[index]!;
+        selectOnboardingTrack(next);
+        target?.closest(".ks-onb-track-list")
+          ?.querySelector<HTMLButtonElement>(`[data-onboarding-track="${next}"]`)
+          ?.focus();
         return;
       }
       if (ev.key === "Enter" && ((ev.metaKey || ev.ctrlKey) || !target?.closest?.("button"))) {
         ev.preventDefault();
         setOnboardingSubtab(s.track === "mcp" ? "mcp" : "builtin");
-        transitionOnboardingStep("configure");
+        advanceOnboardingStep("configure");
         return;
       }
     }
@@ -437,6 +448,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
       data-onboarding-step={s.step}
       data-onboarding-active-track={s.track}
       data-onboarding-active-subtab={effectiveSubtab}
+      data-mcp-external-state={externalMcpStatus.state}
       hidden={!s.visible}
       role="region"
       aria-labelledby="onboarding-heading"
@@ -465,6 +477,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           ).map((item, idx) => {
             const isActive = s.step === item.step;
             const isDone = idx < activeStepIdx;
+            const canNavigate = idx <= activeStepIdx;
             return (
               <button
                 key={item.step}
@@ -472,10 +485,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 className={`ks-onb-step-btn${isActive ? " active" : ""}${isDone ? " is-done" : ""}`}
                 role="tab"
                 aria-selected={isActive ? "true" : "false"}
+                aria-disabled={canNavigate ? "false" : "true"}
+                disabled={!canNavigate}
                 data-onboarding-step-nav={item.step}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  if (item.step !== s.step) transitionOnboardingStep(item.step);
+                  if (canNavigate && item.step !== s.step) transitionOnboardingStep(item.step);
                 }}
               >
                 {isDone ? (
@@ -628,153 +643,84 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   <p className="ks-onb-subtitle">{t("onboarding.modeSubtitle")}</p>
                 </div>
 
-                <div
-                  className="ks-onb-track-list ks-onb-stagger-2"
-                  role="radiogroup"
-                  aria-label="Agent Setup Track"
-                >
-                  <button
-                    type="button"
-                    className={`ks-onb-track-card${s.track === "mcp" ? " active" : ""}`}
-                    role="radio"
-                    aria-checked={s.track === "mcp" ? "true" : "false"}
-                    data-onboarding-track="mcp"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("mcp");
-                    }}
-                    onDoubleClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("mcp", true);
-                    }}
-                  >
-                    <span className="ks-onb-track-icon" aria-hidden="true">
-                      <Icon name="plug" />
-                    </span>
-                    <div className="ks-onb-track-body">
-                      <div className="ks-onb-track-title-row">
-                        <span className="ks-onb-track-title">{t("onboarding.trackMcpTitle")}</span>
-                      </div>
-                      <div className="ks-onb-track-desc">{t("onboarding.trackMcpDesc")}</div>
-                      <div
-                        className="ks-onb-env-strip"
-                        id="onboarding-env-strip"
-                        data-probing={s.probing && installedClis.length === 0 ? "true" : undefined}
-                        hidden={!s.probing && installedClis.length === 0}
-                      >
-                        {s.probing && installedClis.length === 0 ? (
-                          <span>{t("onboarding.envScanning")}</span>
-                        ) : installedClis.length > 0 ? (
-                          <>
-                            <div className="ks-onb-env-head">
-                              <span className="ks-onb-env-label">
-                                {t("onboarding.envDetectedPrefix")}
+                <div className="ks-onb-stagger-2">
+                  <div className="ks-onb-track-list" role="radiogroup" aria-labelledby="onboarding-heading">
+                    {ONBOARDING_TRACK_ORDER.map((track) => {
+                      const { icon, title, desc } = TRACKS[track];
+                      const selected = s.track === track;
+                      return (
+                        <button
+                          key={track}
+                          type="button"
+                          className="ks-onb-track-card"
+                          role="radio"
+                          aria-checked={selected}
+                          tabIndex={selected ? 0 : -1}
+                          data-onboarding-track={track}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            selectOnboardingTrack(track);
+                          }}
+                          onDoubleClick={(ev) => {
+                            ev.stopPropagation();
+                            selectOnboardingTrack(track, true);
+                          }}
+                        >
+                          <span className="ks-onb-track-icon" aria-hidden="true">
+                            <Icon name={icon} />
+                          </span>
+                          <span className="ks-onb-track-body">
+                            <span className="ks-onb-track-title">{t(title)}</span>
+                            <span className="ks-onb-track-desc">{t(desc)}</span>
+                            {trackHints[track] && (
+                              <span className="ks-onb-track-hint" id={`onboarding-track-${track}-hint`}>
+                                <Icon name={track === "builtin" ? "bolt" : "sparkles"} />
+                                {trackHints[track]}
                               </span>
-                              <span className="ks-onb-env-count">{installedClis.length}</span>
-                            </div>
-                            <div className="ks-onb-env-chips">
-                              {visibleDetectedClis.map((cli) => (
-                                <span
-                                  key={cli.id}
-                                  className="ks-onb-env-chip"
-                                  data-ks-tooltip={cli.label}
-                                  data-ks-tooltip-mode="overflow"
-                                  data-ks-tooltip-mono="true"
-                                >
-                                  <AgentBrandLogo clientId={cli.id} className="ks-onb-brand-logo" />
-                                  <span>{cli.label}</span>
-                                </span>
-                              ))}
-                              {overflowDetectedCount > 0 ? (
-                                <span className="ks-onb-env-chip ks-onb-env-more">
-                                  <span>{`+${overflowDetectedCount}`}</span>
-                                </span>
-                              ) : null}
-                            </div>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-                    <span className="ks-onb-track-radio" aria-hidden="true">
-                      <i className="ks-onb-track-radio-core" />
-                    </span>
-                  </button>
+                            )}
+                          </span>
+                          <span className="ks-onb-track-radio" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                    <canvas ref={trackCanvas} className="ks-onb-track-fx" aria-hidden="true" />
+                  </div>
 
-                  <button
-                    type="button"
-                    className={`ks-onb-track-card${s.track === "builtin" ? " active" : ""}`}
-                    role="radio"
-                    aria-checked={s.track === "builtin" ? "true" : "false"}
-                    data-onboarding-track="builtin"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("builtin");
-                    }}
-                    onDoubleClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("builtin", true);
-                    }}
+                  <div
+                    className="ks-onb-env-strip"
+                    id="onboarding-env-strip"
+                    data-probing={s.probing && installedClis.length === 0 ? "true" : undefined}
+                    hidden={!s.probing && installedClis.length === 0}
                   >
-                    <span className="ks-onb-track-icon" aria-hidden="true">
-                      <Icon name="robot" />
-                    </span>
-                    <div className="ks-onb-track-body">
-                      <div className="ks-onb-track-title-row">
-                        <span className="ks-onb-track-title">
-                          {t("onboarding.trackBuiltinTitle")}
+                    {s.probing && installedClis.length === 0 ? (
+                      <span>{t("onboarding.envScanning")}</span>
+                    ) : installedClis.length > 0 ? (
+                      <>
+                        <span className="ks-onb-env-count">
+                          {installedClis.length === 1
+                            ? t("onboarding.envDetectedOne")
+                            : tf("onboarding.envDetectedMany", { count: installedClis.length })}
                         </span>
-                      </div>
-                      <div className="ks-onb-track-desc">{t("onboarding.trackBuiltinDesc")}</div>
-                      <div className="ks-onb-track-hint" id="onboarding-track-builtin-hint">
-                        {builtinTrackHint ? (
-                          <>
-                            <Icon name="bolt" className="ks-onb-track-hint-icon is-ready" />
-                            <span>{builtinTrackHint}</span>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-                    <span className="ks-onb-track-radio" aria-hidden="true">
-                      <i className="ks-onb-track-radio-core" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`ks-onb-track-card${s.track === "both" ? " active" : ""}`}
-                    role="radio"
-                    aria-checked={s.track === "both" ? "true" : "false"}
-                    data-onboarding-track="both"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("both");
-                    }}
-                    onDoubleClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("both", true);
-                    }}
-                  >
-                    <span className="ks-onb-track-icon" aria-hidden="true">
-                      <Icon name="vault" />
-                    </span>
-                    <div className="ks-onb-track-body">
-                      <div className="ks-onb-track-title-row">
-                        <span className="ks-onb-track-title">{t("onboarding.trackBothTitle")}</span>
-                      </div>
-                      <div className="ks-onb-track-desc">{t("onboarding.trackBothDesc")}</div>
-                      <div className="ks-onb-track-hint" id="onboarding-track-both-hint">
-                        {bothTrackHint ? (
-                          <>
-                            <Icon name="sparkles" className="ks-onb-track-hint-icon is-accent" />
-                            <span>{bothTrackHint}</span>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-                    <span className="ks-onb-track-radio" aria-hidden="true">
-                      <i className="ks-onb-track-radio-core" />
-                    </span>
-                  </button>
+                        <div className="ks-onb-env-chips">
+                          {visibleDetectedClis.map((cli) => (
+                            <span
+                              key={cli.id}
+                              className="ks-onb-env-chip"
+                              data-ks-tooltip={cli.label}
+                              data-ks-tooltip-mode="overflow"
+                              data-ks-tooltip-mono="true"
+                            >
+                              <AgentBrandLogo clientId={cli.id} className="ks-onb-brand-logo" />
+                              <span>{cli.label}</span>
+                            </span>
+                          ))}
+                          {overflowDetectedCount > 0 && (
+                            <span className="ks-onb-env-chip ks-onb-env-more">+{overflowDetectedCount}</span>
+                          )}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="ks-onb-footer ks-onb-stagger-3">
@@ -798,7 +744,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         onClick={(ev) => {
                           ev.stopPropagation();
                           setOnboardingSubtab(s.track === "mcp" ? "mcp" : "builtin");
-                          transitionOnboardingStep("configure");
+                          advanceOnboardingStep("configure");
                         }}
                       >
                         <span>{t("onboarding.nextBtn")}</span>
@@ -921,10 +867,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     className="ks-onb-presets"
                     id="onboarding-provider-presets"
                     role="group"
-                    aria-label="Provider Presets"
+                    aria-label={t("onboarding.presetsLabel")}
                   >
                     <span ref={presetSliderRef} className="ks-onb-preset-slider" data-slot="tab-slider" aria-hidden="true" />
-                    {PRESET_BUTTONS.map((preset) => {
+                    {ONBOARDING_PROVIDER_PRESETS.map((preset) => {
                       const isLocalPreset = preset.id === "ollama" || preset.id === "lmstudio";
                       const localReachable =
                         isLocalPreset &&
@@ -933,16 +879,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             (rt) => rt.id === preset.id && rt.reachable && rt.models.length > 0,
                           ),
                         );
-                      const envPresetReady =
-                        !isLocalPreset &&
-                        Boolean(
-                          probe?.env_keys?.some(
-                            (k) =>
-                              k.present &&
-                              (k.provider === preset.id ||
-                                k.env_var.toUpperCase().includes(preset.id.toUpperCase())),
-                          ),
-                        );
+                      const presetEnv = resolveOnboardingPresetEnvVar(preset.id);
+                      const envPresetReady = presetEnv && presentKeys.some((k) => k.env_var === presetEnv);
                       const presetReady = localReachable || envPresetReady;
 
                       return (
@@ -953,6 +891,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             s.selectedPreset === preset.id ? " active" : ""
                           }`}
                           data-onboarding-preset={preset.id}
+                          aria-pressed={s.selectedPreset === preset.id}
                           data-preset-ready={presetReady ? "true" : "false"}
                           title={presetReady ? t("onboarding.presetDetectedTip") : undefined}
                           onClick={(ev) => {
@@ -960,11 +899,14 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             applyOnboardingPreset(preset.id);
                           }}
                         >
-                          <ModelProviderLogo
-                            brandId={preset.id}
-                            className="ks-onb-brand-logo"
-                          />
-                          <span className="ks-onb-preset-name">{preset.label}</span>
+                          {preset.id === "custom" ? (
+                            <Icon name="plus" className="ks-onb-brand-logo" />
+                          ) : (
+                            <ModelProviderLogo brandId={preset.id} className="ks-onb-brand-logo" />
+                          )}
+                          <span className="ks-onb-preset-name">
+                            {lang === "zh" ? preset.labelZh : preset.labelEn}
+                          </span>
                           {presetReady ? (
                             <Icon name="check" className="ks-onb-preset-ready-icon" />
                           ) : null}
@@ -1012,7 +954,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         type="text"
                         id="onboarding-byok-baseurl"
                         value={s.baseUrl}
-                        placeholder="https://api.openai.com/v1"
+                        placeholder={s.selectedPreset === "custom" ? "https://api.example.com/v1" : "https://api.openai.com/v1"}
                         spellCheck={false}
                         autoComplete="off"
                         onChange={(ev) => setOnboardingBaseUrl(ev.target.value)}
@@ -1058,7 +1000,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             type={s.apiKeyVisible ? "text" : "password"}
                             id="onboarding-byok-apikey"
                             value={s.apiKey}
-                            placeholder={s.apiKeyPlaceholder}
+                            placeholder={placeholder}
                             autoComplete="off"
                             onChange={(ev) => setOnboardingApiKey(ev.target.value)}
                           />
@@ -1084,7 +1026,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         <span
                           className="ks-onb-field-hint"
                           id="onboarding-apikey-hint"
-                          data-tone={envKeyHit ? "ready" : "muted"}
+                          data-tone={envVar ? "ready" : "muted"}
                         >
                           {apiKeyHintText}
                         </span>
@@ -1136,6 +1078,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         type="button"
                         className="ks-modal-cancel-btn"
                         id="onboarding-open-full-byok-btn"
+                        disabled={s.busy}
+                        aria-haspopup="dialog"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           openFullByokSettingsFromOnboarding();
@@ -1437,6 +1381,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
               <div className="ks-onb-panel-inner">
                 <div className="ks-onb-head ks-onb-stagger-1">
                   <OnboardingReadyHero
+                    active={isReadyStepShown}
+                    linked={readyHeroLinked}
                     targets={readyHeroTargets}
                     builtinBrandId={builtinBrand?.id ?? null}
                   />

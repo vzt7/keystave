@@ -1,0 +1,178 @@
+import { useLayoutEffect, useRef } from "react";
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp = (t: number) => Math.max(0, Math.min(1, t));
+
+function smooth(t: number) {
+  const u = clamp(t);
+  return u * u * (3 - 2 * u);
+}
+
+// Scatter a jittered grid once per selection, so individual dots follow smooth paths.
+function scatter(x: number, y: number) {
+  const dots = [];
+  const jitter = () => 2 * Math.random() - 1;
+  for (let row = -7; row <= 7; row++) {
+    for (let col = -3; col <= 3; col++) {
+      if ((row / 7.9) ** 2 + (col / 3.85) ** 2 > 1.14) continue;
+      const along = (row + jitter() * 0.32) / 7.7;
+      const across = (col + jitter() * 0.27) / 3.35;
+      const strength = clamp(1 - 0.5 * along ** 2 - 0.6 * across ** 2);
+      const phase = Math.random() * Math.PI * 2;
+      const drift = jitter();
+      const hue = Math.random();
+      dots.push({
+        x: x + across * 2.6,
+        y: y + along * 2.6,
+        vx: 0,
+        vy: 0,
+        alpha: 0,
+        along,
+        across,
+        phase,
+        drift,
+        offset: jitter(),
+        lag: clamp(0.5 - 0.48 * along + 0.072 * drift),
+        radius: 0.36 + strength * 0.48 + Math.random() * 0.53,
+        opacity: 0.23 + strength * 0.5 + Math.random() * 0.23,
+        highlight: hue > 0.9 ? "#ffeac4" : hue > 0.61 ? "#ffdb92" : null,
+      });
+    }
+  }
+  return dots;
+}
+
+type Flight = { dots: ReturnType<typeof scatter>; cores: number[] };
+
+/** The DOM owns the selected radio at rest. Only paint the narrow strip during a change. */
+export function useOnboardingTrackMotion(visible: boolean, selected: number) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const previous = useRef<number | null>(null);
+  const flight = useRef<Flight | null>(null);
+
+  useLayoutEffect(() => {
+    const old = previous.current;
+    previous.current = visible ? selected : null;
+    const continuing = flight.current;
+    flight.current = null;
+    const canvas = ref.current;
+    const list = canvas?.parentElement;
+    if (!visible || old === null || old === selected || !canvas || !list || document.hidden) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const box = canvas.getBoundingClientRect();
+    if (reduced.matches || !box.width || !box.height) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const centers = Array.from(list.querySelectorAll(".ks-onb-track-radio"), (radio) => {
+      const rect = radio.getBoundingClientRect();
+      return { x: rect.left - box.left + rect.width / 2, y: rect.top - box.top + rect.height / 2 };
+    });
+    const from = centers[old];
+    const to = centers[selected];
+    if (!from || !to) return;
+    const distance = to.y - from.y;
+    const duration = 462 + Math.min(195, Math.abs(distance) * 0.55);
+    const arc = Math.abs(old - selected) > 1 ? 10 : 1.2;
+    const accent = getComputedStyle(canvas).color;
+    const scale = Math.max(2, Math.min(3, window.devicePixelRatio));
+    canvas.width = Math.round(box.width * scale);
+    canvas.height = Math.round(box.height * scale);
+    ctx.setTransform(canvas.width / box.width, 0, 0, canvas.height / box.height, 0, 0);
+
+    // A rapid change starts at the previous frame, including each dot's velocity.
+    const dots = continuing?.dots ?? scatter(from.x, from.y);
+    const origins = dots.map(({ x, y, vx, vy, alpha }) => ({ x, y, vx, vy, alpha }));
+    const initial = continuing?.cores ?? centers.map((_, i) => Number(i === old));
+    const cores = [...initial];
+    const phase = Math.random() * Math.PI * 2;
+    let frame = 0;
+    const start = performance.now();
+    let last = start;
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      list.removeAttribute("data-moving");
+      reduced.removeEventListener("change", finish);
+      document.removeEventListener("visibilitychange", finish);
+      resize.disconnect();
+    };
+    const finish = () => {
+      flight.current = null;
+      stop();
+    };
+    const initialHeight = canvas.clientHeight;
+    const resize = new ResizeObserver(() => {
+      if (canvas.clientHeight !== initialHeight) finish();
+    });
+    const circle = (x: number, y: number, radius: number, alpha: number, color = accent) => {
+      if (alpha < 0.006) return;
+      ctx.fillStyle = color;
+      ctx.globalAlpha = Math.min(1, alpha);
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+      ctx.fill();
+    };
+    const draw = (now: number) => {
+      now = Math.max(now, start);
+      const t = clamp((now - start) / duration);
+      if (t === 1) return finish();
+      const dt = Math.max(4, now - last);
+      const carry = (now - start) * Math.exp(-12 * t) * (1 - t);
+      ctx.clearRect(0, 0, box.width, box.height);
+      const release = 1 - smooth(t / 0.235);
+      const settle = smooth((t - 0.737) / 0.232) + 0.07 * Math.sin(Math.PI * clamp((t - 0.865) / 0.135));
+      centers.forEach(({ x, y }, i) => {
+        const size = initial[i] * release + (i === selected ? settle : 0);
+        cores[i] = size;
+        circle(x, y, 7 * size, 0.074 * size);
+        circle(x, y, 3.75 * size, 1.3 * size);
+      });
+      dots.forEach((dot, i) => {
+        const a = origins[i];
+        const delay = 0.265 * dot.lag * (continuing ? 0.36 : 1);
+        const end = 0.73 + 0.265 * dot.lag + 0.009 * dot.offset;
+        const u = clamp((t - delay) / (end - delay));
+        const spread = Math.sin(Math.PI * u) ** 1.13;
+        const sway = Math.sin(phase + t * 5.9 + 2.65 * dot.along);
+        const side =
+          arc + 12.2 * dot.across + 4.8 * sway + 2.7 * Math.sin(dot.phase + t * 5.1) + 1.8 * dot.drift;
+        const lift = 2.8 * dot.offset + 1.9 * Math.sin(t * 6.1 + dot.phase);
+        const x = mix(a.x, to.x, smooth(u)) + spread * side + a.vx * carry;
+        const y = mix(a.y, to.y, smooth(u)) + Math.sign(distance) * spread * lift + a.vy * carry;
+        const fade = smooth(u / 0.157) * smooth((1 - u) / 0.146);
+        const light = dot.opacity * (0.89 + 0.11 * Math.sin(dot.phase + 7.1 * t));
+        dot.alpha = mix(a.alpha, fade * light, continuing ? smooth(t / 0.23) : 1);
+        if (now > last) {
+          dot.vx = mix(dot.vx, (x - dot.x) / dt, 0.77);
+          dot.vy = mix(dot.vy, (y - dot.y) / dt, 0.77);
+        }
+        dot.x = x;
+        dot.y = y;
+        const radius = dot.radius * (0.76 + 0.29 * spread);
+        if (dot.highlight) circle(x, y, radius * 2.7, dot.alpha * 0.09, dot.highlight);
+        circle(x, y, radius, dot.alpha, dot.highlight ?? accent);
+      });
+      // The last particles settle into a faint expanding ring.
+      if (t > 0.686) {
+        const u = (t - 0.686) / 0.314;
+        ctx.globalAlpha = 0.41 * Math.sin(Math.PI * u) * (1 - u);
+        ctx.strokeStyle = accent;
+        ctx.beginPath();
+        ctx.arc(to.x, to.y, 16 - 8 * (1 - u) ** 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      last = now;
+      frame = requestAnimationFrame(draw);
+    };
+
+    flight.current = { dots, cores };
+    list.setAttribute("data-moving", "");
+    resize.observe(canvas);
+    reduced.addEventListener("change", finish);
+    document.addEventListener("visibilitychange", finish);
+    draw(start);
+    return stop;
+  }, [visible, selected]);
+
+  return ref;
+}

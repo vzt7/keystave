@@ -132,15 +132,6 @@
   }
 }
 
-@keyframes ksOnbReadySoftFade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 @keyframes ksOnbSpin {
   to {
     transform: rotate(360deg);
@@ -464,6 +455,16 @@
   color: #c8c8d4;
 }
 
+.ks-onb-step-btn:disabled {
+  color: #454552;
+  cursor: default;
+  opacity: 0.7;
+}
+
+.ks-onb-step-btn:disabled:hover {
+  color: #454552;
+}
+
 .ks-onb-step-btn.active {
   color: #faf9f5;
   font-weight: 600;
@@ -712,73 +713,42 @@
 }
 
 .ks-onb-env-strip {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  margin-top: 18px;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 11.5px;
-  color: #787886;
-  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 12px;
+  color: #8e8e9e;
+  line-height: 1.7;
 }
 
 .ks-onb-env-strip[hidden] {
   display: none !important;
 }
 
-.ks-onb-env-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: #787886;
-}
-
-.ks-onb-env-count {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: #9696a6;
-}
-
 .ks-onb-env-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  width: 100%;
+  min-width: 0;
+  gap: 8px 15px;
 }
 
 .ks-onb-env-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
   max-width: 100%;
   min-width: 0;
   white-space: nowrap;
-  padding: 0 9px 0 7px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  background: #0e0e13;
-  color: #cfcfe0;
-  font-family: var(--font-sans);
-  font-size: 11.5px;
+  color: #a6a6b5;
   font-weight: 500;
   animation: ksOnbChipIn var(--onb-motion-fast) var(--ease-spring) both;
 }
 
-.ks-onb-track-card.active .ks-onb-env-chip {
-  border-color: rgba(255, 255, 255, 0.1);
-  background: #191920;
-  color: #ececf4;
-}
-
-.ks-onb-env-chip.ks-onb-env-more {
-  padding: 0 8px;
+.ks-onb-env-more {
   font-family: var(--font-mono);
-  font-size: 10.5px;
   color: #8b8b9c;
 }
 
@@ -913,83 +883,106 @@
   line-height: 1.58;
 }
 
-/* ── Step 1: Monochrome Editorial Track Cards ── */
+/* ── Step 1: Shared track list ── */
 .ks-onb-track-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  --track-accent: #ffb22e;
+  --track-tint: rgba(255, 178, 46, 0.08);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-auto-rows: 1fr;
+  min-height: 282px;
+  padding: 5px;
+  border: 1px solid #25252b;
+  border-radius: 16px;
+  background: #0f0f12;
 }
 
 .ks-onb-track-card {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: 16px;
+  align-items: center;
+  gap: 12px;
   width: 100%;
-  padding: 18px 20px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.055);
+  min-width: 0;
+  padding: 16px 17px 16px 12px;
+  border-radius: 11px;
+  border: 1px solid transparent;
   background: transparent;
-  color: #b8b8c6;
+  color: #d1d1db;
   text-align: left;
   cursor: pointer;
   font-family: var(--font-sans);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0);
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease,
-    box-shadow 0.15s ease;
+    background-color var(--dur-hover-pill) ease,
+    color var(--dur-interactive) ease;
 }
 
-.ks-onb-track-card:hover {
-  background: rgba(255, 255, 255, 0.022);
-  border-color: rgba(255, 255, 255, 0.09);
+/* Fade the lifted surface independently of the hover tint. Keep all text in place. */
+.ks-onb-track-card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1px;
+  border: 1px solid #303036;
+  border-radius: inherit;
+  background: #1b1b20;
+  box-shadow: 0 2px 6px rgba(5, 5, 6, 0.26);
+  opacity: 0;
+  transform: scale(0.994);
+  transition:
+    opacity var(--onb-motion-fast) ease,
+    transform var(--onb-motion-dur) var(--ease-spatial),
+    background-color var(--dur-hover-pill) ease;
 }
 
-.ks-onb-track-card.active {
-  background: #131317;
-  border-color: rgba(255, 255, 255, 0.105);
+.ks-onb-track-card[aria-checked="true"] {
   color: #faf9f5;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+.ks-onb-track-card[aria-checked="true"]::before {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ks-onb-track-card + .ks-onb-track-card::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 60px;
+  right: 17px;
+  height: 1px;
+  background: #202025;
+  opacity: 0;
+  transition: opacity var(--dur-hover-pill) ease;
+}
+
+.ks-onb-track-card[aria-checked="false"]:not(:hover) + .ks-onb-track-card[aria-checked="false"]:not(:hover)::after {
+  opacity: 1;
 }
 
 .ks-onb-track-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  margin-top: 1px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: #101014;
-  color: #7a7a86;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  color: #94949e;
   flex-shrink: 0;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
+    background-color var(--dur-hover-pill) ease,
+    color var(--dur-hover-pill) ease,
+    transform var(--dur-tab-slider) var(--ease-spatial);
 }
 
 .ks-onb-track-icon svg {
-  width: 18px;
-  height: 18px;
-  transition: filter 0.15s ease;
+  width: 21px;
+  height: 21px;
 }
 
-.ks-onb-track-card:hover .ks-onb-track-icon {
-  border-color: rgba(255, 255, 255, 0.1);
-  color: #c4c4d0;
-}
-
-.ks-onb-track-card.active .ks-onb-track-icon {
-  background: #1d1d23;
-  border-color: rgba(255, 255, 255, 0.095);
-  color: #f59e0b;
-}
-
-.ks-onb-track-card.active .ks-onb-track-icon svg {
-  filter: drop-shadow(0 0 5px rgba(245, 158, 11, 0.32));
+.ks-onb-track-card[aria-checked="true"] .ks-onb-track-icon {
+  background-color: var(--track-tint);
+  color: var(--track-accent);
 }
 
 .ks-onb-track-body {
@@ -998,35 +991,29 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-}
-
-.ks-onb-track-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .ks-onb-track-title {
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
-  color: #dcdce6;
-  transition: color 0.15s ease;
+  line-height: 1.4;
 }
 
-.ks-onb-track-card.active .ks-onb-track-title {
-  color: #faf9f5;
+.ks-onb-track-desc,
+.ks-onb-track-hint {
+  color: #8e8e9e;
+  transition: color var(--dur-hover-pill) ease;
 }
 
 .ks-onb-track-desc {
-  font-size: 13px;
-  color: #7c7c8a;
-  line-height: 1.58;
-  transition: color 0.15s ease;
+  font-size: 12.8px;
+  line-height: 1.62;
+  text-wrap: balance;
 }
 
-.ks-onb-track-card.active .ks-onb-track-desc {
-  color: #9e9eac;
+.ks-onb-track-card[aria-checked="true"] :is(.ks-onb-track-desc, .ks-onb-track-hint) {
+  color: #aaaab9;
 }
 
 .ks-onb-track-hint {
@@ -1035,63 +1022,80 @@
   gap: 5px;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #747484;
   line-height: 1.4;
   margin-top: 2px;
 }
 
-.ks-onb-track-card.active .ks-onb-track-hint {
-  color: #9e9eac;
-}
-
-.ks-onb-track-hint:empty {
-  display: none;
-}
-
-.ks-onb-track-hint-icon svg {
+.ks-onb-track-hint svg {
   width: 11.5px;
   height: 11.5px;
 }
 
-.ks-onb-track-hint-icon.is-ready,
-.ks-onb-track-hint-icon.is-accent {
-  color: #a4a4b4;
-}
-
-.ks-onb-track-card.active .ks-onb-track-hint-icon.is-ready,
-.ks-onb-track-card.active .ks-onb-track-hint-icon.is-accent {
-  color: #d0d0de;
-}
-
 .ks-onb-track-radio {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: var(--surface-well);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  border: 1px solid #43434b;
+  display: inline-grid;
+  place-items: center;
   flex-shrink: 0;
-  margin-top: 3px;
-  transition: border-color 0.15s ease;
+  transition:
+    background-color var(--dur-hover-pill) ease,
+    border-color var(--dur-hover-pill) ease;
 }
 
-.ks-onb-track-card.active .ks-onb-track-radio {
-  border-color: #f59e0b;
+.ks-onb-track-card[aria-checked="true"] .ks-onb-track-radio {
+  border-color: var(--track-accent);
+  background-color: var(--track-tint);
 }
 
-.ks-onb-track-radio-core {
-  width: 6.5px;
-  height: 6.5px;
+.ks-onb-track-card[aria-checked="true"] .ks-onb-track-radio::before {
+  content: "";
+  width: 7.5px;
+  height: 7.5px;
   border-radius: 50%;
-  background: #f59e0b;
-  transform: scale(0);
-  transition: transform 0.2s var(--ease-spring);
+  background: var(--track-accent);
+  box-shadow: 0 0 7px rgba(255, 178, 46, 0.23);
 }
 
-.ks-onb-track-card.active .ks-onb-track-radio-core {
-  transform: scale(1);
+.ks-onb-track-fx {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 64px;
+  height: 100%;
+  visibility: hidden;
+  pointer-events: none;
+  color: var(--track-accent);
+}
+
+.ks-onb-track-list[data-moving] .ks-onb-track-fx {
+  visibility: visible;
+}
+
+.ks-onb-track-list[data-moving] .ks-onb-track-radio::before {
+  visibility: hidden;
+}
+
+.ks-onb-track-card[aria-checked="false"]:hover {
+  background-color: rgba(255, 255, 255, 0.035);
+  color: #ececf1;
+}
+
+.ks-onb-track-card[aria-checked="true"]:hover::before {
+  background-color: #1e1e24;
+}
+
+.ks-onb-track-card[aria-checked="false"]:hover .ks-onb-track-icon {
+  color: #d1d1db;
+}
+
+.ks-onb-track-card:hover .ks-onb-track-icon {
+  transform: scale(1.04);
+}
+
+.ks-onb-track-card[aria-checked="false"]:hover .ks-onb-track-radio {
+  border-color: #a6a6b5;
 }
 
 /* ── Step 2: Configure Subtabs, Local Banner & Single-Screen Form ── */
@@ -1259,7 +1263,11 @@
   height: 12px;
 }
 
-/* ── Sleek Single-Row Provider Preset Strip ── */
+/* Provider presets stay together even when the spec rail leaves little room. */
+#onboarding-builtin-panel {
+  container-type: inline-size;
+}
+
 .ks-onb-presets {
   position: relative;
   display: flex;
@@ -1306,6 +1314,38 @@
     background-color 0.14s ease,
     border-color 0.14s ease,
     color 0.14s ease;
+}
+
+@container (max-width: 749px) {
+  #onboarding-provider-presets {
+    display: grid;
+    grid-template-columns: repeat(6, auto);
+  }
+
+  #onboarding-provider-presets .ks-onb-preset-btn {
+    justify-content: center;
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+
+/* Leave room for detected-provider checkmarks next to the longer Custom Provider label. */
+@container (min-width: 610px) and (max-width: 649px) {
+  #onboarding-provider-presets:has([data-preset-ready="true"]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (width < 610px) {
+  #onboarding-provider-presets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 409px) {
+  #onboarding-provider-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .ks-onb-preset-btn:hover {
@@ -1974,33 +2014,18 @@
   cursor: not-allowed;
 }
 
-/* ── Step 3: Frameless Twin-Squircle Logo Pairing (Plan B) ── */
+/* ── Step 3: Logo pairing and connection wave ── */
 .ks-onb-ready-hero {
-  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 16px;
   padding: 8px 0;
   margin-bottom: 12px;
   width: fit-content;
-  isolation: isolate;
+  max-width: 100%;
   user-select: none;
 }
 
-.ks-onb-ready-aura {
-  position: absolute;
-  left: 86px;
-  top: 50%;
-  width: 380px;
-  height: 240px;
-  transform: translate(-50%, -50%);
-  overflow: visible;
-  pointer-events: none;
-}
-
 .ks-onb-ready-brand-tile {
-  position: relative;
-  z-index: 1;
   width: 58px;
   height: 58px;
   display: inline-flex;
@@ -2017,22 +2042,13 @@
 }
 
 .ks-onb-ready-link {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 2px;
-  flex-shrink: 0;
-}
-
-.ks-onb-ready-link svg {
   display: block;
+  width: 117px;
+  min-width: 0;
+  height: 48px;
 }
 
 .ks-onb-ready-targets {
-  position: relative;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -2091,16 +2107,8 @@
   height: 30px;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-aura {
-  animation: ksOnbReadySoftFade 1.05s ease 60ms both;
-}
-
 .ks-onb-panel:not([hidden]) .ks-onb-ready-brand-tile {
   animation: ksOnbReadyLeftIn 0.8s var(--onb-ease-spatial) 50ms both;
-}
-
-.ks-onb-panel:not([hidden]) .ks-onb-ready-link {
-  animation: ksOnbReadySoftFade 0.9s ease 220ms both;
 }
 
 .ks-onb-panel:not([hidden]) .ks-onb-ready-target-tile {
@@ -2236,6 +2244,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  #ks-first-run-onboarding .ks-onb-track-card:hover .ks-onb-track-icon {
+    transform: none;
+  }
+
+  #ks-first-run-onboarding .ks-onb-track-card,
+  #ks-first-run-onboarding .ks-onb-track-card::before,
+  #ks-first-run-onboarding .ks-onb-track-card::after,
+  #ks-first-run-onboarding :is(.ks-onb-track-icon, .ks-onb-track-desc, .ks-onb-track-hint, .ks-onb-track-radio),
   #ks-first-run-onboarding .ks-onb-step-slider,
   #ks-first-run-onboarding .ks-onb-subtab-slider,
   #ks-first-run-onboarding .ks-onb-provider-slider,
@@ -2251,9 +2267,7 @@
   #ks-first-run-onboarding .ks-onb-code-hint,
   #ks-first-run-onboarding .ks-onb-mcp-mode-tag,
   #ks-first-run-onboarding .ks-onb-perm-desc,
-  #ks-first-run-onboarding .ks-onb-ready-aura,
   #ks-first-run-onboarding .ks-onb-ready-brand-tile,
-  #ks-first-run-onboarding .ks-onb-ready-link,
   #ks-first-run-onboarding .ks-onb-ready-target-tile {
     animation: none;
   }

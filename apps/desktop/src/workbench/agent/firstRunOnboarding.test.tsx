@@ -1,14 +1,18 @@
 // First-run guided Agent setup model & React Island flow tests (`#ks-first-run-onboarding`).
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { AgentEnvironmentProbe, RuntimeSnapshot } from "../core/types.ts";
 import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
 import { applyLanguage } from "../language.ts";
+import { saveByokSettings } from "../settings/byokSettings.ts";
+import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
 import { FirstRunOnboardingIsland } from "../ui/FirstRunOnboardingIsland.tsx";
 import {
   dismissFirstRunOnboarding,
+  firstRunOnboardingStore,
   maybeAutoOpenFirstRunOnboarding,
   openFirstRunOnboarding,
   renderFirstRunOnboardingUi,
@@ -22,6 +26,7 @@ import {
   readFirstRunOnboardingState,
   resolveConfiguredMcpClientIds,
   resolveDefaultOnboardingMcpClient,
+  resolveOnboardingMcpExternalStatus,
   resolveOnboardingPresetModels,
   resolveReadyHeroTargets,
   resolveRecommendedOnboardingTrack,
@@ -145,6 +150,16 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+function mcpSummaryDetail() {
+  return byId("onboarding-summary-list").querySelector(
+    '[data-onboarding-edit-section="mcp"] .ks-onb-summary-detail',
+  )?.textContent;
+}
+
+function readyWaveLinked() {
+  return document.querySelector("canvas.ks-onb-ready-link")?.getAttribute("data-linked");
+}
+
 const ipcCalls: DispatchCall[] = [];
 let mockProbe: AgentEnvironmentProbe = {
   local_runtimes: [],
@@ -198,9 +213,11 @@ beforeEach(() => {
           return mockProbe;
         }
         if (cmd === "byok_list_models") {
+          ipcCalls.push({ command: cmd, payload: args });
           return ["deepseek-chat", "deepseek-reasoner"];
         }
         if (cmd === "byok_test_connection") {
+          ipcCalls.push({ command: cmd, payload: args });
           return { ok: true, status: 200, latency_ms: 42, message: "ok" };
         }
         if (cmd === "dispatch_ipc") {
@@ -434,6 +451,10 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   expect(overlay.getAttribute("data-open")).toBe("true");
   expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
   expect(byId("onboarding-step-counter").textContent).toBe("01 / 03");
+  expect(document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="configure"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="ready"]')?.disabled).toBe(true);
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-step-nav="ready"]')!);
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("mode");
 
   await vi.waitFor(() => {
     expect(byId("onboarding-env-strip").hidden).toBe(false);
@@ -448,12 +469,12 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   ).toBe("true");
   expect(document.querySelectorAll("[data-onboarding-recommended-badge]").length).toBe(0);
 
-  // External CLI probe strip lives inside the External Agent card (not the left rail) and lists external clients only.
-  const mcpCard = document.querySelector<HTMLElement>('[data-onboarding-track="mcp"]')!;
-  const aside = document.querySelector<HTMLElement>(".ks-onb-aside")!;
+  // Detected clients are shared context, outside the clickable choices.
+  const group = document.querySelector<HTMLElement>(".ks-onb-track-list")!;
   const envStrip = byId("onboarding-env-strip");
-  expect(mcpCard.contains(envStrip)).toBe(true);
-  expect(aside.contains(envStrip)).toBe(false);
+  expect(group.nextElementSibling).toBe(envStrip);
+  expect(group.querySelectorAll('[role="radio"]')).toHaveLength(3);
+  expect(envStrip.textContent).toContain("已检测到 1 个外部客户端");
   expect(envStrip.textContent).toContain("Windsurf");
   expect(envStrip.textContent).not.toContain("Ollama");
 
@@ -504,6 +525,25 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   expect(overlay.hasAttribute("data-closing")).toBe(false);
   await new Promise((r) => setTimeout(r, 230));
   expect(overlay.hidden).toBe(false);
+});
+
+test("future onboarding steps stay locked while skip remains available", () => {
+  wireFirstRunOnboarding();
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  const overlay = byId("ks-first-run-onboarding");
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+  const readyNav = document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="ready"]')!;
+  expect(readyNav.disabled).toBe(true);
+  fireEvent.click(readyNav);
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+
+  fireEvent.click(byId("onboarding-step2-skip-btn"));
+  expect(overlay.getAttribute("data-open")).toBe("false");
+  expect(readFirstRunOnboardingState()?.status).toBe("skipped");
 });
 
 test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK save, and step 3 finish", async () => {
@@ -569,6 +609,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   });
   expect(byId("onboarding-step-counter").textContent).toBe("03 / 03");
   expect(byId("onboarding-visual-stage").getAttribute("data-byok-ready")).toBe("true");
+  expect(readyWaveLinked()).toBe("true");
 
   const byokCall = ipcCalls.find((c) => c.command === "configure_byok_provider");
   expect(byokCall?.payload).toMatchObject({
@@ -661,6 +702,87 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   expect(ipcCalls.find((c) => c.command === "set_mcp_permission")?.payload).toEqual({
     level: "confirm_writes",
   });
+  expect(mcpSummaryDetail()).toBe("已复制 Cursor 配置，等待客户端接通");
+  expect(readyWaveLinked()).toBe("false");
+});
+
+test("the saved title and MCP status stay separate from write permissions in both languages", () => {
+  wireFirstRunOnboarding({ onSwitchLanguage: applyLanguage });
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+
+  const title = () => document.querySelector('[data-onboarding-panel="ready"] .ks-onb-title')?.textContent;
+  expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
+  expect(title()).toBe("配置已保存");
+  expect(mcpSummaryDetail()).toBe("内置 MCP 服务待命，尚未接入外部客户端");
+  expect(readyWaveLinked()).toBe("false");
+  expect(byId("onboarding-topo-perm-meta").textContent).toBe("写入前确认");
+
+  fireEvent.click(byId("onboarding-lang-toggle-btn"));
+  expect(title()).toBe("Settings saved");
+  expect(mcpSummaryDetail()).toBe("Built-in MCP on standby. No external client connected.");
+  expect(byId("onboarding-topo-perm-meta").textContent).toBe("Confirm Writes");
+});
+
+test("built-in MCP self-check does not claim an external client is connected", async () => {
+  wireFirstRunOnboarding();
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(byId("onboarding-mcp-selfcheck-btn"));
+  await vi.waitFor(() => {
+    expect(byId("onboarding-mcp-status").getAttribute("data-state")).toBe("ok");
+  });
+  expect(byId("ks-first-run-onboarding").getAttribute("data-mcp-external-state")).toBe("pending");
+
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => {
+    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
+  });
+  expect(mcpSummaryDetail()).toBe("内置 MCP 服务自检通过，外部客户端尚未接通");
+  expect(readyWaveLinked()).toBe("false");
+});
+
+test("the ready wave keeps moving after entry and stops on reduced motion or step exit", () => {
+  wireFirstRunOnboarding();
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  const canvas = document.querySelector<HTMLCanvasElement>("canvas.ks-onb-ready-link")!;
+  const clearRect = vi.fn();
+  const ctx = { clearRect, setTransform: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn() };
+  const context = vi.spyOn(canvas, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const media = vi.spyOn(window, "matchMedia").mockReturnValue(reduced);
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  try {
+    fireEvent.click(byId("onboarding-step2-primary-btn"));
+    vi.advanceTimersByTime(1600);
+    clearRect.mockClear();
+    vi.advanceTimersByTime(100);
+    expect(clearRect).toHaveBeenCalled();
+
+    Object.defineProperty(reduced, "matches", { configurable: true, value: true });
+    reduced.dispatchEvent(new Event("change"));
+    clearRect.mockClear();
+    vi.advanceTimersByTime(100);
+    expect(clearRect).not.toHaveBeenCalled();
+
+    Object.defineProperty(reduced, "matches", { configurable: true, value: false });
+    reduced.dispatchEvent(new Event("change"));
+    vi.advanceTimersByTime(100);
+    expect(clearRect).toHaveBeenCalled();
+    fireEvent.click(byId("onboarding-step3-back-btn"));
+    clearRect.mockClear();
+    vi.advanceTimersByTime(100);
+    expect(clearRect).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    media.mockRestore();
+    context.mockRestore();
+  }
 });
 
 test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3 ledger quick-edit", async () => {
@@ -730,6 +852,60 @@ test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3
   expect(byId("onboarding-builtin-panel").hidden).toBe(false);
 });
 
+test("track particles retarget on keyboard input, respect reduced motion and stop on double-click", () => {
+  wireFirstRunOnboarding();
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  const group = document.querySelector<HTMLElement>(".ks-onb-track-list")!;
+  const canvas = group.querySelector("canvas")!;
+  const choices = group.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  const ctx = { clearRect: vi.fn(), setTransform: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(), stroke: vi.fn() };
+  const bounds = vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 64, 282));
+  const context = vi.spyOn(canvas, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  const rings = Array.from(group.querySelectorAll(".ks-onb-track-radio"), (ring, i) =>
+    vi.spyOn(ring, "getBoundingClientRect").mockReturnValue(new DOMRect(24, 37 + 90 * i, 17, 17)),
+  );
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const media = vi.spyOn(window, "matchMedia").mockReturnValue(reduced);
+  const preference = vi.spyOn(reduced, "matches", "get").mockReturnValue(false);
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  try {
+    fireEvent.click(choices[0]);
+    expect(context).not.toHaveBeenCalled();
+    fireEvent.click(choices[1]);
+    vi.advanceTimersByTime(240);
+    expect(group.hasAttribute("data-moving")).toBe(true);
+    const last = ctx.arc.mock.calls.at(-1)!;
+    ctx.arc.mockClear();
+    fireEvent.keyDown(choices[1], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(choices[2]);
+    expect(choices[2].getAttribute("aria-checked")).toBe("true");
+    expect(ctx.arc.mock.calls.at(-1)?.slice(0, 2)).toEqual(last.slice(0, 2));
+    vi.advanceTimersByTime(800);
+    expect(group.hasAttribute("data-moving")).toBe(false);
+
+    fireEvent.click(choices[0]);
+    preference.mockReturnValue(true);
+    reduced.dispatchEvent(new Event("change"));
+    expect(group.hasAttribute("data-moving")).toBe(false);
+    fireEvent.click(choices[1]);
+    expect(group.hasAttribute("data-moving")).toBe(false);
+    expect(choices[1].getAttribute("aria-checked")).toBe("true");
+
+    preference.mockReturnValue(false);
+    fireEvent.click(choices[2]);
+    expect(group.hasAttribute("data-moving")).toBe(true);
+    fireEvent.doubleClick(choices[2]);
+    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("configure");
+    expect(group.hasAttribute("data-moving")).toBe(false);
+    ctx.clearRect.mockClear();
+    vi.advanceTimersByTime(800);
+    expect(ctx.clearRect).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    for (const spy of [bounds, context, ...rings, preference, media]) spy.mockRestore();
+  }
+});
+
 test("default MCP track advances directly to Step 2 MCP panel without extra selection", async () => {
   wireFirstRunOnboarding();
   act(() => {
@@ -794,7 +970,7 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   for (const id of ["windsurf", "cursor", "vscode", "antigravity", "gemini_cli"]) {
     expect(envStrip.querySelector(`[data-agent-brand-logo="${id}"] svg`)).not.toBeNull();
   }
-  expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("5");
+  expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("已检测到 5 个外部客户端");
 
   // Step 2 prioritizes Prompt first, then installed mainstream clients, mounts gliding pill slider, keeps logos on every tab, and hosts self-check inside code box footer.
   fireEvent.click(byId("onboarding-step1-next-btn"));
@@ -860,7 +1036,8 @@ test("all supported agent brand logos render valid SVG geometry without Cherry S
   expect(promptSvg.querySelectorAll("path").length).toBe(3);
   expect(promptSvg.querySelectorAll("linearGradient[id]").length).toBe(2);
 
-  // Step 1 chips, Step 2 tabs, and Step 3 ready hero mount simultaneously; gradient/mask/filter IDs must never collide.
+  expect(byId("onboarding-env-strip").querySelector(".ks-onb-env-more")?.textContent).toBe("+2");
+  // Step 1 clients, Step 2 tabs, and Step 3 ready hero mount simultaneously; gradient/mask/filter IDs must never collide.
   // Installed-only tools (without `configured: true`) keep Step 3 on the single `prompt` fallback tile.
   const readyHeroLogos = document.querySelectorAll(
     ".ks-onb-ready-hero [data-agent-brand-logo] svg",
@@ -886,6 +1063,40 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
   expect(matchLiveMcpAgentToClientId("antigravity")).toBe("antigravity");
   expect(matchLiveMcpAgentToClientId("mcp:onboarding-check")).toBeNull();
   expect(matchLiveMcpAgentToClientId("keystave-tray")).toBeNull();
+
+  expect(
+    resolveOnboardingMcpExternalStatus({
+      probe: { local_runtimes: [], env_keys: [], keystave_cli_installed: true, external_clients: [] },
+      copiedMcpClient: null,
+      liveMcpAgent: null,
+    }),
+  ).toEqual({ state: "pending", clientId: null, clientIds: [] });
+  expect(
+    resolveOnboardingMcpExternalStatus({
+      probe: { local_runtimes: [], env_keys: [], keystave_cli_installed: true, external_clients: [] },
+      copiedMcpClient: "cursor",
+      liveMcpAgent: null,
+    }),
+  ).toEqual({ state: "copied", clientId: "cursor", clientIds: [] });
+  expect(
+    resolveOnboardingMcpExternalStatus({
+      probe: {
+        local_runtimes: [],
+        env_keys: [],
+        keystave_cli_installed: true,
+        external_clients: [{ id: "cursor", label: "Cursor", installed: true, configured: true }],
+      },
+      copiedMcpClient: null,
+      liveMcpAgent: null,
+    }),
+  ).toEqual({ state: "configured", clientId: "cursor", clientIds: ["cursor"] });
+  expect(
+    resolveOnboardingMcpExternalStatus({
+      probe: { local_runtimes: [], env_keys: [], keystave_cli_installed: true, external_clients: [] },
+      copiedMcpClient: null,
+      liveMcpAgent: "mcp:cursor",
+    }),
+  ).toEqual({ state: "connected", clientId: "cursor", clientIds: ["cursor"] });
 
   expect(
     resolveConfiguredMcpClientIds({
@@ -986,17 +1197,127 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
     '.ks-onb-ready-hero[data-ready-hero="twin-squircle-pairing"]',
   )!;
   expect((hero.textContent ?? "").trim()).toBe("");
-  expect(hero.querySelectorAll(".ks-onb-ready-aura radialGradient[id]").length).toBe(1);
   expect(hero.querySelectorAll(".ks-onb-ready-brand-tile svg").length).toBe(1);
-  expect(hero.querySelectorAll(".ks-onb-ready-link svg path").length).toBe(2);
+  expect(readyWaveLinked()).toBe("false");
   const targets = [...hero.querySelectorAll<HTMLElement>("[data-ready-target]")].map((el) =>
     el.getAttribute("data-ready-target"),
   );
   expect(targets).toEqual(["codex", "antigravity"]);
 
-  const summaryText = byId("onboarding-summary-list").textContent ?? "";
-  expect(summaryText).toContain("已检测到接入 Codex、Antigravity（写入前确认）");
-  expect(summaryText).not.toMatch(/（[^）]*（|\([^)]*\(/);
+  expect(mcpSummaryDetail()).toBe("已发现 Codex、Antigravity 的配置，尚未确认活动连接");
+
+  // A real client call while this step is open updates the wave and puts that client first.
+  act(() => {
+    const snap = makeFreshSnapshot();
+    snap.system_tray!.last_mcp_agent = "mcp:cursor";
+    wb.SNAP = snap;
+    hudStore.getState().setSnapshot(snap);
+  });
+  expect(mcpSummaryDetail()).toBe("最近已接通 Cursor");
+  expect(readyWaveLinked()).toBe("true");
+  expect(hero.querySelector("[data-ready-target]")?.getAttribute("data-ready-target")).toBe("cursor");
+});
+
+async function openBuiltinStep() {
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().probing).toBe(false));
+  fireEvent.click(document.querySelector('[data-onboarding-track="builtin"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+}
+
+test("advanced settings keep Step 2 open and refresh only the provider draft on a global save", async () => {
+  const onOpenFullByokSettings = vi.fn();
+  wireFirstRunOnboarding({ onOpenFullByokSettings });
+  await openBuiltinStep();
+  fireEvent.click(document.querySelector('[data-onboarding-agent-perm="confirm_writes"]')!);
+  fireEvent.click(document.querySelector('[data-onboarding-preset="openai"]')!);
+  fireEvent.change(byId("onboarding-byok-apikey"), { target: { value: "draft-key" } });
+  fireEvent.click(byId("onboarding-apikey-toggle-btn"));
+  fireEvent.click(byId("onboarding-open-full-byok-btn"));
+  expect(onOpenFullByokSettings).toHaveBeenCalledOnce();
+  act(() => renderFirstRunOnboardingUi());
+  expect(firstRunOnboardingStore.getState()).toMatchObject({
+    isOpen: true, step: "configure", selectedPreset: "openai", apiKey: "draft-key", apiKeyVisible: false,
+  });
+  expect(readFirstRunOnboardingState()).toBeNull();
+
+  const render = vi.spyOn(hooks, "renderFirstRunOnboardingUi").mockImplementation(renderFirstRunOnboardingUi);
+  try {
+    const models = ["local-chat", "a", "b", "c", "d", "e", "f"];
+    byokSettingsStore.setState({
+      scopeTab: "global", provider: "openai-compatible", baseUrl: "http://localhost:8989/v1",
+      modelInput: "local-chat", models, apiKeyMode: "key", apiKey: "saved-key",
+    });
+    await act(async () => { await saveByokSettings(); });
+    expect(firstRunOnboardingStore.getState()).toMatchObject({
+      isOpen: true, step: "configure", track: "builtin", agentPermission: "confirm_writes",
+      selectedPreset: "custom", baseUrl: "http://localhost:8989/v1", model: "local-chat", apiKey: "",
+    });
+    expect(byId<HTMLInputElement>("onboarding-byok-apikey").placeholder).toContain("已保存");
+    expect(readFirstRunOnboardingState()).toBeNull();
+    fireEvent.click(byId("onboarding-step2-primary-btn"));
+    await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+    const saves = ipcCalls.filter((call) => call.command === "configure_byok_provider");
+    expect(saves.at(-1)?.payload.models).toEqual(models);
+    expect(saves.at(-1)?.payload.api_key).toBeUndefined();
+  } finally {
+    render.mockRestore();
+    resetByokSettingsStoreForTest();
+  }
+});
+
+test("Custom Provider starts blank, isolates credentials, and saves a typed ID without listing models", async () => {
+  mockProbe.env_keys = [{ provider: "openai-compatible", env_var: "DEEPSEEK_API_KEY", present: true }];
+  wb.SNAP!.byok!.global_config.api_key_set = true;
+  await openBuiltinStep();
+  const key = byId<HTMLInputElement>("onboarding-byok-apikey");
+  const custom = document.querySelector('[data-onboarding-preset="custom"]')!;
+  fireEvent.change(key, { target: { value: "old-key" } });
+  fireEvent.click(custom);
+  expect(custom.textContent).toBe("Custom Provider");
+  expect(custom.getAttribute("aria-pressed")).toBe("true");
+  expect(firstRunOnboardingStore.getState()).toMatchObject({
+    provider: "openai-compatible", baseUrl: "", model: "", fetchedModels: [], apiKey: "",
+  });
+  expect(key.placeholder).not.toContain("已保存");
+  expect(byId("onboarding-apikey-hint").textContent).toBe("");
+  fireEvent.click(byId("onboarding-fetch-models-btn"));
+  expect(byId("onboarding-byok-status").getAttribute("data-state")).toBe("error");
+  fireEvent.change(byId("onboarding-byok-baseurl"), { target: { value: "https://api.example.com/v1" } });
+  fireEvent.change(byId("onboarding-byok-model"), { target: { value: "my-chat" } });
+  fireEvent.click(byId("onboarding-test-connection-btn"));
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  expect(byId("onboarding-byok-status").textContent).toContain("API Key");
+  expect(ipcCalls).toHaveLength(0);
+  fireEvent.change(key, { target: { value: "custom-key" } });
+  fireEvent.click(custom);
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+  expect(ipcCalls.map((c) => c.command)).toEqual(["configure_byok_provider"]);
+  expect(ipcCalls[0]?.payload).toMatchObject({
+    provider: "openai-compatible", base_url: "https://api.example.com/v1", model: "my-chat",
+    api_key: "custom-key", models: ["my-chat"],
+  });
+  expect(ipcCalls[0]?.payload.api_key_env).toBeUndefined();
+  expect(key.value).toBe("");
+});
+
+test("a pending preset fetch cannot replace a custom draft or pass its env key on to it", async () => {
+  mockProbe.env_keys = [{ provider: "openai-compatible", env_var: "DEEPSEEK_API_KEY", present: true }];
+  await openBuiltinStep();
+  fireEvent.click(document.querySelector('[data-onboarding-preset="deepseek"]')!);
+  expect(ipcCalls[0]?.payload.draft).toMatchObject({ api_key_env: "DEEPSEEK_API_KEY" });
+  fireEvent.click(document.querySelector('[data-onboarding-preset="custom"]')!);
+  fireEvent.change(byId("onboarding-byok-baseurl"), { target: { value: "http://localhost:9999/v1" } });
+  fireEvent.change(byId("onboarding-byok-model"), { target: { value: "my-local" } });
+  fireEvent.click(byId("onboarding-test-connection-btn"));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().testingConnection).toBe(false));
+  expect(ipcCalls[1]?.payload.draft).toMatchObject({
+    base_url: "http://localhost:9999/v1", api_key_env: undefined,
+  });
+  expect(firstRunOnboardingStore.getState()).toMatchObject({
+    selectedPreset: "custom", model: "my-local", fetchedModels: [], fetchingModels: false,
+  });
 });
 
 test("Step 2 built-in presets and Step 3 builtin hero unify on ModelProviderLogo from the brand registry", async () => {

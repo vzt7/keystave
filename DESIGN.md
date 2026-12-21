@@ -98,6 +98,10 @@ Dialog inputs and textareas sit in recessed `--surface-well` / `--border-well` c
 2. Collapse vertical space via a single-child CSS grid (`grid-template-rows: 0fr ⇄ 1fr` + opacity, `min-height: 0; overflow: hidden`).
 3. `#ks-editor-pane` is the sole width transition (`0px ⇄ var(--drawer-w) ⇄ preview`, staying right-anchored with `flex: 0 0 auto` and `margin-left: 0`); its `.drawer-head` and `.drawer-full-body` use `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px);` (accounting for the `1px` `border-left`) so prose never re-wraps mid-transition, stage switches never flash or leave gaps, and right-edge scrollbars stay unclipped ([PIT-06](docs/lessons/pitfalls.md), [PIT-51](docs/lessons/pitfalls.md), [PIT-52](docs/lessons/pitfalls.md)).
 
+The first onboarding step groups the three choices in one list with detected external clients below. Hover fades the background, icon and ring without moving text. Selection fades the raised surface between rows and [scatters the radio dot](apps/desktop/src/workbench/ui/useOnboardingTrackMotion.ts) into particles that converge on the new selection. Quick changes redirect the moving particles. Reduced motion switches rows immediately.
+
+The onboarding summary uses a [dot wave](apps/desktop/src/workbench/ui/onboardingWave.ts) between the logos. A single sweep settles into a slow ripple. The wave is continuous and mint when the [selected setup is ready](docs/modules/assistant.md). Otherwise it is gray with a gap in the middle. Leaving the summary or hiding the document stops playback. Reduced motion shows a still frame.
+
 ### Shadow transitions
 
 Fading shadows must declare the exact same shadow list (count, order, `inset` positions) in both states with alpha `0` at rest; never transition to/from `box-shadow: none` when an `inset` entry is present ([PIT-07](docs/lessons/pitfalls.md)).

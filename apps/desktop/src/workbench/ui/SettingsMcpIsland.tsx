@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
@@ -18,6 +18,7 @@ import { closeSettingsModal } from "../settings/settingsModal.ts";
 import { enterLightweightMode, syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
 import { buildMcpClientSnippet, stepSystemTrayRuntimeState } from "../tray/trayModel.ts";
 import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySettingsStore.ts";
+import { useMcpCopy } from "./useMcpCopy.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 interface McpClientRowSpec {
@@ -94,8 +95,7 @@ export function SettingsMcpIsland({
   const hudLang = useHudStore((s) => s.lang);
   useStore(traySettingsStore, (s) => s.revision);
   const [activeClient, setActiveClient] = useState<McpClientRowSpec["kind"]>("prompt");
-  const [copiedKind, setCopiedKind] = useState<McpClientRowSpec["kind"] | null>(null);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { copy, copiedKind, fallback } = useMcpCopy(activeClient);
   const mcpTabsRef = useRef<HTMLDivElement | null>(null);
   const snap = storeSnap ?? wb.SNAP;
 
@@ -107,14 +107,6 @@ export function SettingsMcpIsland({
     },
     [activeClient, hudLang],
   );
-
-  useEffect(() => {
-    return () => {
-      if (copiedTimerRef.current !== null) {
-        clearTimeout(copiedTimerRef.current);
-      }
-    };
-  }, []);
 
   const targetEl = inline
     ? null
@@ -214,26 +206,7 @@ export function SettingsMcpIsland({
     bumpTraySettingsRevision();
   };
 
-  const handleCopyMcp = async (kind: McpClientRowSpec["kind"]) => {
-    const snippet = buildMcpClientSnippet(kind);
-    try {
-      await navigator.clipboard?.writeText(snippet);
-    } catch {
-      // Clipboard may be unavailable in headless environments
-    }
-    setCopiedKind(kind);
-    if (copiedTimerRef.current !== null) {
-      clearTimeout(copiedTimerRef.current);
-    }
-    copiedTimerRef.current = setTimeout(() => {
-      copiedTimerRef.current = null;
-      setCopiedKind((prev) => (prev === kind ? null : prev));
-    }, 1400);
-    showToast(
-      kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"),
-      kind === "prompt" ? "PROMPT" : "MCP",
-    );
-  };
+  const handleCopyMcp = (kind: McpClientRowSpec["kind"]) => copy(kind, buildMcpClientSnippet(kind));
 
   const content = (
     <>
@@ -410,6 +383,7 @@ export function SettingsMcpIsland({
             );
           })}
         </div>
+        {fallback}
       </div>
 
       <div className="ks-settings-group" id="settings-tray-display-group">

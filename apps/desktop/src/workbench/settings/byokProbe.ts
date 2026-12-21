@@ -38,9 +38,26 @@ interface ByokCatalogResult {
 /** A click that finishes faster than this still shows its busy state, so it never looks ignored. */
 const MIN_BUSY_MS = 450;
 
-/** Bumped on every request, so a slow answer for an older form state is dropped. */
+// Fetch and test own their busy flags independently. Only the latest action owns the status line.
 let probeSeq = 0;
+let listSeq = 0;
+let testSeq = 0;
 let catalogSeq = 0;
+
+export function invalidateByokProbe(clearModels = true) {
+  ++probeSeq;
+  ++testSeq;
+  if (clearModels) {
+    ++catalogSeq;
+    ++listSeq;
+    wb.byokRemoteModels = null;
+  }
+  byokSettingsStore.setState({
+    probeStatus: { state: "idle", text: "" },
+    testingConnection: false,
+    ...(clearModels ? { fetchingModels: false } : {}),
+  });
+}
 
 function readByokDraft(): { draft: ByokDraft; invalidEnv: boolean } {
   const s = byokSettingsStore.getState();
@@ -124,7 +141,7 @@ async function refreshByokCatalog(draft: ByokDraft, auto: boolean): Promise<void
 }
 
 /** Fetches the endpoint's model list (and the models.dev catalog) for the model picker. */
-export async function refreshByokModels(options: RefreshByokModelsOptions = {}): Promise<void> {
+export async function refreshByokModels(options: RefreshByokModelsOptions = {}): Promise<string[] | undefined> {
   const { draft, invalidEnv } = readByokDraft();
   const manual = Boolean(options.explicit);
   void refreshByokCatalog(draft, Boolean(options.auto));
@@ -147,17 +164,19 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
     return;
   }
   const seq = ++probeSeq;
+  const request = ++listSeq;
   const started = performance.now();
   byokSettingsStore.setState({ fetchingModels: true });
   setProbeStatus({ state: "pending", text: t("settings.byokFetchingModels") });
   try {
     const models = (await invoke("byok_list_models", { draft })) as string[];
     if (manual) await wait(MIN_BUSY_MS - (performance.now() - started));
-    if (seq !== probeSeq) return;
+    if (request !== listSeq) return;
     wb.byokRemoteModels = { key, models };
-    let activeModel = byokSettingsStore.getState().activeModel;
-    if (options.prunePresetModels) {
-      const curr = byokSettingsStore.getState();
+    if (seq !== probeSeq) return;
+    const curr = byokSettingsStore.getState();
+    let activeModel = curr.activeModel;
+    if (options.prunePresetModels || (manual && !curr.modelInput.trim() && !activeModel)) {
       const next = reconcileByokModelsWithRemote(curr.models, curr.activeModel, models);
       wb.editingByokModels = next.models;
       wb.editingActiveModel = next.activeModel;
@@ -169,6 +188,7 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
       });
     }
     setProbeStatus(describeByokModelList(models, activeModel, wb.currentLang));
+    return models;
   } catch (err) {
     if (manual) await wait(MIN_BUSY_MS - (performance.now() - started));
     if (seq !== probeSeq) return;
@@ -176,7 +196,7 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
     const prefix = wb.currentLang === "zh" ? "获取模型列表失败" : "Could not list models";
     reportFailure(describeByokHostError(errorText(err), prefix, wb.currentLang), manual);
   } finally {
-    if (seq === probeSeq) byokSettingsStore.setState({ fetchingModels: false });
+    if (request === listSeq) byokSettingsStore.setState({ fetchingModels: false });
     bumpCatalogRev();
   }
 }
@@ -201,6 +221,7 @@ export async function testByokConnection(): Promise<void> {
     return;
   }
   const seq = ++probeSeq;
+  const request = ++testSeq;
   const started = performance.now();
   byokSettingsStore.setState({ testingConnection: true });
   setProbeStatus({
@@ -220,6 +241,6 @@ export async function testByokConnection(): Promise<void> {
     const prefix = wb.currentLang === "zh" ? "连接失败" : "Connection failed";
     reportFailure(describeByokHostError(errorText(err), prefix, wb.currentLang), true);
   } finally {
-    byokSettingsStore.setState({ testingConnection: false });
+    if (request === testSeq) byokSettingsStore.setState({ testingConnection: false });
   }
 }

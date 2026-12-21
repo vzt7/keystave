@@ -182,3 +182,16 @@ test("SettingsMcpIsland Base UI Selects update MCP permission and auto-follow se
     expect(wb.autoFollowExternalAgent).toBe(false);
   });
 });
+
+test("MCP copy rejection clears any success feedback and exposes the exact snippet", async () => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const button = paneEl.querySelector<HTMLButtonElement>('[data-copy-mcp="prompt"]')!;
+  fireEvent.click(button);
+  await waitFor(() => expect(button.classList.contains("is-copied")).toBe(true));
+  fireEvent.click(button);
+  await waitFor(() => {
+    expect(button.classList.contains("is-copied")).toBe(false);
+    expect(paneEl.querySelector<HTMLTextAreaElement>("textarea[readonly]")?.value).toBe(writeText.mock.calls[1][0]);
+  });
+});

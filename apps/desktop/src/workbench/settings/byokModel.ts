@@ -120,6 +120,19 @@ export interface ByokReadinessInput {
   effective_config: { enabled?: boolean };
 }
 
+export function isLocalChatEndpoint(provider: string | undefined, baseUrl: string | undefined): boolean {
+  const normalized = provider?.trim().toLowerCase();
+  if (normalized === "ollama" || normalized === "lmstudio") return true;
+  if (normalized !== "openai-compatible" || !baseUrl) return false;
+  try {
+    const url = new URL(baseUrl);
+    return ["http:", "https:"].includes(url.protocol) &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Whether the built-in model is usable; drives `data-byok-ready` on the agent panel and its triggers. */
 export function isByokReady(byok: ByokReadinessInput): boolean {
   return Boolean(byok.byok_configured ?? byok.effective_config.enabled);

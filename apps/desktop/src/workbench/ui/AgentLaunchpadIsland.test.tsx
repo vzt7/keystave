@@ -177,3 +177,58 @@ test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates loc
     expect(wb.sidebarPinnedOpen).toBe(true);
   act(() => bumpAgentLaunchpadRev());
 });
+
+test("quick setup drops typed keys across endpoints and never saves a stale or duplicate activation", async () => {
+  wb.SNAP = makeSnap();
+  hudStore.getState().setSnapshot(wb.SNAP);
+  render(<AgentLaunchpadIsland />);
+  const apiKey = document.getElementById("agent-quick-apikey-input") as HTMLInputElement;
+  const url = document.getElementById("agent-quick-baseurl-input") as HTMLInputElement;
+  const enable = document.getElementById("agent-quick-enable-btn") as HTMLButtonElement;
+  const drafts: unknown[] = [];
+  let finish!: (models: string[]) => void;
+  const tauri = (window as unknown as { __TAURI__: { core: {
+    invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+  } } }).__TAURI__;
+  const original = tauri.core.invoke;
+  tauri.core.invoke = (cmd, args) => {
+    if (cmd !== "byok_list_models") return original(cmd, args);
+    drafts.push(args.draft);
+    return new Promise(resolve => { finish = resolve; });
+  };
+  fireEvent.change(apiKey, { target: { value: "first-key" } });
+  fireEvent.click(document.querySelector('[data-quick-provider="openai"]')!);
+  expect(apiKey.value).toBe("");
+  fireEvent.change(apiKey, { target: { value: "second-key" } });
+  fireEvent.change(url, { target: { value: "https://example.invalid/v1" } });
+  expect(apiKey.value).toBe("");
+  fireEvent.click(enable);
+  fireEvent.click(enable);
+  expect(enable.disabled).toBe(true);
+  expect(drafts).toHaveLength(1);
+  expect(drafts[0]).toMatchObject({ base_url: "https://example.invalid/v1", api_key: undefined, api_key_env: undefined });
+  fireEvent.click(document.querySelector('[data-quick-provider="openai-compatible"]')!);
+  await act(async () => finish(["old-model"]));
+  expect(calls.some(c => c.command === "configure_byok_provider")).toBe(false);
+  expect(enable.disabled).toBe(false);
+});
+
+test("launchpad provides selectable text when clipboard support is missing", async () => {
+  wb.SNAP = makeSnap();
+  hudStore.getState().setSnapshot(wb.SNAP);
+  render(<AgentLaunchpadIsland />);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  try {
+    fireEvent.click(document.querySelector('[data-copy-mcp="prompt"]')!);
+    const area = await waitFor(() => {
+      const el = document.querySelector<HTMLTextAreaElement>("#agent-launchpad-mcp-card textarea");
+      expect(el?.readOnly).toBe(true);
+      return el!;
+    });
+    expect(area.value).toBe(document.getElementById("ap-hijack-prompt-snippet")?.textContent);
+    fireEvent.click(document.querySelector('[data-tool-tab="cursor"]')!);
+    expect(area.isConnected).toBe(false);
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard");
+  }
+});

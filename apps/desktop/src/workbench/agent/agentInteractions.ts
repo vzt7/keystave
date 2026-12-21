@@ -252,19 +252,4 @@ export function initAgentPanelInteractions() {
   window.addEventListener("click", () => {
     closeComposerModelSwitcherPopover();
   });
-
-  // Hijack View → Agent Integrations (MCP & Prompt) 1-Click Copy (Settings MCP & BYOK tabs are React-owned)
-  document.querySelectorAll<HTMLElement>("[data-copy-mcp]").forEach((btn) => {
-    if (isReactOwned(btn)) return;
-    btn.onclick = async () => {
-      const kind = btn.dataset.copyMcp ?? "prompt";
-      const snippet = buildMcpClientSnippet(kind);
-      try {
-        await navigator.clipboard?.writeText(snippet);
-      } catch {
-        // Clipboard may be unavailable in headless environments
-      }
-      showToast(kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"), kind === "prompt" ? "PROMPT" : "MCP");
-    };
-  });
 }

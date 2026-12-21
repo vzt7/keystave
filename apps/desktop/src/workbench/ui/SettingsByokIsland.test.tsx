@@ -181,10 +181,14 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
   expect(document.querySelector('[data-byok-model-chip="retired-cloud-model"]')?.classList.contains("active")).toBe(
     true,
   );
-  fireEvent.click(document.getElementById("byok-fetch-models-btn")!);
-  await waitFor(() => {
-    expect(document.querySelector('[data-byok-model-chip="gpt-4.1"]')).not.toBeNull();
-  });
+  // A late preset response and Save must both preserve the manually chosen ID.
+  const model = document.getElementById("settings-byok-model-input") as HTMLInputElement;
+  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
+  await waitFor(() => expect(document.getElementById("byok-probe-status")?.dataset.state).toBe("error"));
+  expect(model.value).toBe("retired-cloud-model");
+  expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
+  fireEvent.change(model, { target: { value: "gpt-4.1" } });
+  fireEvent.click(document.getElementById("byok-add-model-btn")!);
 
   // Enter an ephemeral API key, click Save, verify loading state while IPC is pending and toast on resolve
   let resolveSave!: (val: unknown) => void;
@@ -216,6 +220,8 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
   expect(saveBtn.querySelector(".ks-byok-save-icon")).not.toBeNull();
   expect(document.getElementById("settings-byok-save-label")?.textContent).toBe("保存设置");
 
+  // Changing a credential invalidates the previous list, so wait for validation first.
+  await waitFor(() => expect(resolveSave).toBeTypeOf("function"));
   await act(async () => {
     resolveSave({ snapshot_omitted: true, result: null, error: null });
   });
@@ -236,6 +242,7 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
     override_global: false,
     provider: "openai",
     model: "gpt-4.1",
+    models: ["gpt-4.1"],
     base_url: "https://api.openai.com/v1",
     api_key: "sk-ephemeral-test-secret",
   });
@@ -456,4 +463,57 @@ test("SettingsByokIsland master toggle on Project Inherit preserves Global api_k
     api_key_env: "OPENAI_API_KEY",
   });
   expect(toggleCall?.payload.api_key).toBeUndefined();
+});
+
+test("switching providers or editing a URL clears the typed key, model list and old test status", async () => {
+  render(<SettingsByokIsland />);
+  const key = document.getElementById("settings-byok-apikey-input") as HTMLInputElement;
+  const url = document.getElementById("settings-byok-baseurl-input")!;
+  fireEvent.change(key, { target: { value: "test-key" } });
+  fireEvent.click(document.querySelector('[data-provider-preset="openai"]')!);
+  expect(key.value).toBe("");
+  await waitFor(() => expect(byokSettingsStore.getState().fetchingModels).toBe(false));
+  fireEvent.change(key, { target: { value: "different-key" } });
+  fireEvent.change(url, { target: { value: "https://example.invalid/v1" } });
+  expect(key.value).toBe("");
+  expect(byokSettingsStore.getState().models).toEqual([]);
+  expect(wb.byokRemoteModels).toBeNull();
+  fireEvent.blur(url);
+  await waitFor(() => expect(byokSettingsStore.getState().fetchingModels).toBe(false));
+  const lists = calls.filter(c => c.command === "byok_list_models");
+  expect(lists).toHaveLength(2);
+  expect(lists.map(c => (c.payload.draft as Record<string, unknown>).api_key)).toEqual([undefined, undefined]);
+  expect(lists[1].payload.draft).toMatchObject({ base_url: "https://example.invalid/v1", api_key_env: "" });
+});
+
+test("overlapping fetch and connection test release their own buttons and edits expire results", async () => {
+  render(<SettingsByokIsland />);
+  const state = byokSettingsStore.getState;
+  const key = document.getElementById("settings-byok-apikey-input")!;
+  const model = document.getElementById("settings-byok-model-input")!;
+  const testBtn = document.getElementById("byok-test-connection-btn")!;
+  let finish!: (models: string[]) => void;
+  const tauri = (window as unknown as { __TAURI__: { core: {
+    invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+  } } }).__TAURI__;
+  const original = tauri.core.invoke;
+  tauri.core.invoke = (cmd, args) => cmd === "byok_list_models"
+    ? new Promise(resolve => { finish = resolve; }) : original(cmd, args);
+  fireEvent.change(model, { target: { value: "example-model" } });
+  fireEvent.change(key, { target: { value: "test-key" } });
+  fireEvent.blur(key);
+  fireEvent.click(testBtn);
+  expect(state().fetchingModels && state().testingConnection).toBe(true);
+  await waitFor(() => expect(state().probeStatus.state).toBe("ok"));
+  const status = state().probeStatus;
+  await act(async () => finish(["another-model"]));
+  expect(state().fetchingModels || state().testingConnection).toBe(false);
+  expect(state().probeStatus).toEqual(status);
+  fireEvent.change(model, { target: { value: "edited-model" } });
+  expect(state().probeStatus.state).toBe("idle");
+  fireEvent.click(testBtn);
+  fireEvent.change(key, { target: { value: "edited-key" } });
+  expect(state().testingConnection).toBe(false);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)); });
+  expect(state().probeStatus.state).toBe("idle");
 });

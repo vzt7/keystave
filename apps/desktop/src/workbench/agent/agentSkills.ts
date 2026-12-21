@@ -729,22 +729,16 @@ export function requestAgentTurnWithPopover(
   });
 }
 
-export async function copyExternalMcpOnboardPrompt(): Promise<void> {
-  if (!wb.SNAP) return;
+export function externalMcpOnboardPrompt(): string {
+  if (!wb.SNAP) return "";
   const onboard = resolveProjectOnboardingState(wb.SNAP);
-  const prompt = buildExternalMcpOnboardPrompt({
+  return buildExternalMcpOnboardPrompt({
     projectId: onboard.projectId,
     projectName: onboard.projectName,
     unextractedCount: onboard.unextractedSources || onboard.totalSources,
     selectedSources: [...wb.selectedOnboardingSources],
     lang: wb.currentLang,
   });
-  try {
-    await navigator.clipboard?.writeText(prompt);
-  } catch {
-    // Clipboard may be unavailable in headless environments
-  }
-  showToast(t("agent.copiedOnboardPrompt"), "MCP");
 }
 
 export interface RunOnboardingScanPlanOptions {

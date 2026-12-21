@@ -14,12 +14,13 @@ import {
   byokDraftKey,
   defaultEnvVarForProvider,
   isByokReady,
+  isLocalChatEndpoint,
   isValidByokEnvVarName,
   resolveByokApiKeyPlaceholder,
   type ByokApiKeyMode,
 } from "./byokModel.ts";
 import { closeByokModelCombobox } from "./byokModelCombobox.ts";
-import { refreshByokModels } from "./byokProbe.ts";
+import { invalidateByokProbe, refreshByokModels } from "./byokProbe.ts";
 import { byokSettingsStore, normalizePiProvider } from "./byokSettingsStore.ts";
 import { resolveOnboardingPresetModels } from "../agent/firstRunOnboardingModel.ts";
 
@@ -30,13 +31,6 @@ let lastByokFormSignature = "";
 /** A save that finishes faster than this holds its spinner briefly so it never flickers. */
 const MIN_SAVE_BUSY_MS = 380;
 const LOCAL_DEFAULT_CHAT_MODEL = "qwen2.5:14b";
-
-function isLocalChatEndpoint(provider: string | undefined, baseUrl: string | undefined): boolean {
-  const normalized = (provider ?? "").trim().toLowerCase();
-  const url = (baseUrl ?? "").trim().toLowerCase();
-  return normalized === "ollama" || normalized === "lmstudio" ||
-    (normalized === "openai-compatible" && (url.includes("127.0.0.1") || url.includes("localhost")));
-}
 
 function fallbackChatModel(enabled: boolean | undefined, provider: string | undefined, baseUrl: string | undefined): string {
   return enabled && isLocalChatEndpoint(provider, baseUrl) ? LOCAL_DEFAULT_CHAT_MODEL : "";
@@ -76,6 +70,7 @@ function syncModalScopeViewAttr(scope: ByokScopeViewId) {
 }
 
 export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
+  invalidateByokProbe();
   const prov = normalizePiProvider(cfg.provider);
   const enabled = Boolean(cfg.enabled);
   wb.editingByokEnabled = enabled;
@@ -111,6 +106,7 @@ export function syncByokEnableToggleUi() {
 }
 
 export function clearByokEphemeralApiKey(): void {
+  invalidateByokProbe();
   closeByokModelCombobox();
   if (byokSettingsStore.getState().apiKey) {
     byokSettingsStore.setState({ apiKey: "" });
@@ -255,9 +251,12 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (!forceForm && sig === lastByokFormSignature) {
     // Still refresh placeholder language if language changed without changing backend snapshot.
     const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;
+    const form = byokSettingsStore.getState();
+    const sameEndpoint = normalizePiProvider(targetCfg.provider) === form.provider &&
+      targetCfg.base_url?.trim() === form.baseUrl.trim();
     byokSettingsStore.setState({
       apiKeyPlaceholder: resolveByokApiKeyPlaceholder(
-        targetCfg,
+        sameEndpoint ? targetCfg : {},
         wb.currentLang,
         defaultApiKeyPlaceholder(wb.currentLang),
       ),
@@ -282,6 +281,7 @@ export function resetByokSyncStateForTest(): void {
 
 export async function toggleByokEnabled(): Promise<void> {
   const s = byokSettingsStore.getState();
+  if (s.saving) return;
   const nextEnabled = !s.enabled;
   const isProjCustom = s.scopeTab === "project" && s.projectPolicy === "custom";
   const isProjInherit = s.scopeTab === "project" && s.projectPolicy === "inherit";
@@ -332,6 +332,8 @@ export async function toggleByokEnabled(): Promise<void> {
 
   const provider = normalizePiProvider(s.provider);
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
+  // Enabling a cloud draft writes the same configuration as Save. Validate its model there too.
+  if (nextEnabled && !isLocalChatEndpoint(provider, base_url)) return saveByokSettings();
   const model = s.modelInput.trim() || s.activeModel || fallbackChatModel(nextEnabled, provider, base_url);
   if (nextEnabled && !model) {
     showToast(wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first", "BYOK");
@@ -415,6 +417,7 @@ export function selectByokProjectPolicy(nextPolicy: ByokProjectPolicyId): void {
   closeByokModelCombobox();
   wb.activeByokScopeTab = "project";
   wb.activeProjectByokPolicy = nextPolicy;
+  invalidateByokProbe();
   syncModalScopeViewAttr("project");
   byokSettingsStore.setState({
     scopeTab: "project",
@@ -465,19 +468,17 @@ export function selectByokProviderPreset(provRaw: string): void {
     nextBaseUrl = "http://127.0.0.1:11434/v1";
   }
   const activeModel = nextModels[0] ?? "";
+  const cur = byokSettingsStore.getState();
+  if (cur.provider === prov && cur.baseUrl.trim() === nextBaseUrl) return;
   wb.editingByokModels = nextModels;
   wb.editingActiveModel = activeModel;
-  const cur = byokSettingsStore.getState();
-  const curEnv = cur.apiKeyEnv.trim();
-  const nextEnv =
-    cur.apiKeyMode === "env" &&
-    (!curEnv || curEnv === "OPENAI_API_KEY")
-      ? defaultEnvVarForProvider(prov)
-      : cur.apiKeyEnv;
+  invalidateByokProbe();
   byokSettingsStore.setState({
     provider: prov,
     baseUrl: nextBaseUrl,
-    apiKeyEnv: nextEnv,
+    apiKey: "",
+    apiKeyPlaceholder: defaultApiKeyPlaceholder(),
+    apiKeyEnv: cur.apiKeyMode === "env" && prov === "openai" ? defaultEnvVarForProvider(prov) : "",
     models: nextModels,
     activeModel,
     modelInput: activeModel,
@@ -486,7 +487,18 @@ export function selectByokProviderPreset(provRaw: string): void {
 }
 
 export function setByokBaseUrl(baseUrl: string): void {
-  byokSettingsStore.setState({ baseUrl });
+  const current = byokSettingsStore.getState();
+  if (current.baseUrl.trim() === baseUrl.trim()) {
+    byokSettingsStore.setState({ baseUrl });
+    return;
+  }
+  invalidateByokProbe();
+  wb.editingByokModels = [];
+  wb.editingActiveModel = "";
+  byokSettingsStore.setState({
+    baseUrl, apiKey: "", apiKeyEnv: "", apiKeyPlaceholder: defaultApiKeyPlaceholder(),
+    models: [], activeModel: "", modelInput: "",
+  });
 }
 
 export function commitByokBaseUrl(): void {
@@ -495,6 +507,8 @@ export function commitByokBaseUrl(): void {
 
 export function setByokApiKeyMode(mode: ByokApiKeyMode): void {
   const s = byokSettingsStore.getState();
+  if (mode === s.apiKeyMode) return;
+  invalidateByokProbe();
   if (mode === "env") {
     const suggested = s.apiKeyEnv.trim() || defaultEnvVarForProvider(s.provider);
     byokSettingsStore.setState({ apiKeyMode: "env", apiKey: "", apiKeyEnv: suggested });
@@ -504,6 +518,7 @@ export function setByokApiKeyMode(mode: ByokApiKeyMode): void {
 }
 
 export function setByokApiKey(apiKey: string): void {
+  invalidateByokProbe();
   byokSettingsStore.setState({ apiKey });
 }
 
@@ -512,6 +527,7 @@ export function commitByokApiKey(): void {
 }
 
 export function setByokApiKeyEnv(apiKeyEnv: string): void {
+  invalidateByokProbe();
   byokSettingsStore.setState({ apiKeyEnv });
 }
 
@@ -523,12 +539,14 @@ export function commitByokApiKeyEnv(): void {
 }
 
 export function setByokModelInput(modelInput: string): void {
+  if (byokSettingsStore.getState().modelInput !== modelInput) invalidateByokProbe(false);
   byokSettingsStore.setState({ modelInput });
 }
 
 export function addByokModel(rawModelId: string): void {
   const cleaned = rawModelId.trim();
   if (!cleaned) return;
+  invalidateByokProbe(false);
   const curr = byokSettingsStore.getState();
   const nextModels = curr.models.includes(cleaned) ? [...curr.models] : [...curr.models, cleaned];
   wb.editingByokModels = nextModels;
@@ -544,6 +562,7 @@ export function addByokModel(rawModelId: string): void {
 export function selectByokActiveModel(modelId: string): void {
   const cleaned = modelId.trim();
   if (!cleaned) return;
+  invalidateByokProbe(false);
   wb.editingActiveModel = cleaned;
   byokSettingsStore.setState({
     activeModel: cleaned,
@@ -552,6 +571,7 @@ export function selectByokActiveModel(modelId: string): void {
 }
 
 export function removeByokModel(modelId: string): void {
+  invalidateByokProbe(false);
   const curr = byokSettingsStore.getState();
   let nextModels = curr.models.filter((m) => m !== modelId);
   if (nextModels.length === 0) {
@@ -574,13 +594,20 @@ export function removeByokModel(modelId: string): void {
 }
 
 export async function saveByokSettings(): Promise<void> {
-  let s = byokSettingsStore.getState();
+  const s = byokSettingsStore.getState();
   if (s.saving) return;
 
   const provider = normalizePiProvider(s.provider);
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-  let typedModel = s.modelInput.trim() || s.activeModel || fallbackChatModel(true, s.provider, base_url);
+  const typedModel = s.modelInput.trim() || s.activeModel || fallbackChatModel(true, s.provider, base_url);
 
+  if (!typedModel) {
+    const msg = wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
+    byokSettingsStore.setState({ probeStatus: { state: "error", text: msg } });
+    showToast(msg, "BYOK", { id: "byok-save", type: "error" });
+    return;
+  }
+  let nextModels = s.models.includes(typedModel) ? [...s.models] : [typedModel, ...s.models];
   // Cloud models are accepted only when the current endpoint advertises them. The catalog is a
   // search aid, while the endpoint list is the source of truth for what gets saved.
   if (!isLocalChatEndpoint(provider, base_url)) {
@@ -589,27 +616,27 @@ export async function saveByokSettings(): Promise<void> {
       provider,
       base_url,
     );
-    const listed = wb.byokRemoteModels?.key === endpointKey ? wb.byokRemoteModels.models : null;
-    if (!listed || !listed.includes(typedModel)) {
-      await refreshByokModels({ explicit: true, prunePresetModels: true });
-      s = byokSettingsStore.getState();
-      typedModel = s.modelInput.trim() || s.activeModel;
+    let listed = wb.byokRemoteModels?.key === endpointKey ? wb.byokRemoteModels.models : undefined;
+    if (!listed?.includes(typedModel)) {
+      // Keep the exact user selection. A changed form, closed dialog or superseding probe
+      // invalidates the pending validation, so it can never save a different draft.
+      byokSettingsStore.setState({ saving: true });
+      try {
+        listed = await refreshByokModels({ explicit: true });
+      } finally {
+        byokSettingsStore.setState({ saving: false });
+      }
+      if (!listed || wb.byokRemoteModels?.models !== listed) return;
     }
-    const refreshed = wb.byokRemoteModels?.key === endpointKey ? wb.byokRemoteModels.models : [];
-    if (!typedModel || !refreshed.includes(typedModel)) {
-      const msg = wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
+    if (!listed.includes(typedModel)) {
+      const msg = t("settings.byokUnlistedModel");
       byokSettingsStore.setState({ probeStatus: { state: "error", text: msg } });
       showToast(msg, "BYOK", { id: "byok-save", type: "error" });
       return;
     }
+    const available = new Set(listed);
+    nextModels = nextModels.filter(model => available.has(model));
   }
-  if (!typedModel) {
-    const msg = wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
-    byokSettingsStore.setState({ probeStatus: { state: "error", text: msg } });
-    showToast(msg, "BYOK", { id: "byok-save", type: "error" });
-    return;
-  }
-  const nextModels = s.models.includes(typedModel) ? [...s.models] : [typedModel, ...s.models];
   const isEditingForm = s.scopeTab === "global" || s.projectPolicy === "custom";
   const isEnvMode = isEditingForm && s.apiKeyMode === "env";
   // Empty keeps the stored key (the host drops it if provider / base URL changed).

@@ -710,6 +710,7 @@ export const I18N_ZH: Record<string, string> = {
   "settings.providerOpenaiSub": "GPT-4.1、o3、o4-mini",
   "settings.providerOpenaiCompat": "OpenAI 兼容",
   "settings.providerOpenai": "OpenAI",
+  "settings.byokUnlistedModel": "服务商未返回该模型，请重新选择",
   "settings.byokModel": "模型",
   "settings.byokAddModelBtn": "添加",
   "settings.byokFetchModelsBtn": "获取模型",

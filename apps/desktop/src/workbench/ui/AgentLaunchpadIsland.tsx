@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -13,19 +13,22 @@ import { renderAgentPanel } from "../agent/agentRender.ts";
 import {
   closeAgentQuickConfirmPopover,
   confirmAgentQuickConfirmPopover,
-  copyExternalMcpOnboardPrompt,
+  externalMcpOnboardPrompt,
   requestEnableLocalModelWithPopover,
 } from "../agent/agentSkills.ts";
 import { openMutationsSidebarPanel } from "../sidebar/leftSidebar.ts";
 import { agentStore } from "../agent/agentStore.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, getTauriInvoke } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import { isLocalChatEndpoint } from "../settings/byokModel.ts";
 import { syncByokEnableToggleUi, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
+import { useMcpCopy } from "./useMcpCopy.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 interface ToolTabSpec {
@@ -182,6 +185,9 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:11434/v1");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("qwen2.5:14b");
+  const [quickPhase, setQuickPhase] = useState<"idle" | "listing" | "saving">("idle");
+  const quickRequest = useRef(0);
+  const settingsOpen = useStore(dialogStore, (s) => s.settings.open);
   const [quickStatus, setQuickStatus] = useState<{ state?: "ok" | "error"; text: string }>({
     text: "",
   });
@@ -190,6 +196,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   const toolTabsRef = useRef<HTMLDivElement | null>(null);
 
   const snap = storeSnap ?? wb.SNAP;
+  const { copy, fallback } = useMcpCopy(JSON.stringify([snap?.active_project_id, snap?.active_project_root, activeToolTab]));
   const probe = wb.agentEnvProbe;
   const lang = hudLang ?? wb.currentLang;
 
@@ -204,7 +211,22 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     [activeToolTab, lang],
   );
 
+  const cancelQuick = () => {
+    ++quickRequest.current;
+    setQuickPhase("idle");
+    setQuickStatus({ text: "" });
+  };
+
+  useLayoutEffect(() => {
+    cancelQuick();
+    setApiKey("");
+    return () => { ++quickRequest.current; };
+  }, [snap?.active_project_id, snap?.active_project_root, settingsOpen]);
+
   const selectQuickProvider = (prov: PiProviderKind) => {
+    if (prov === quickProvider && defaultPresetValues(prov).baseUrl === baseUrl.trim()) return;
+    cancelQuick();
+    setApiKey("");
     setQuickProvider(prov);
     const defaults = defaultPresetValues(prov);
     setBaseUrl(defaults.baseUrl);
@@ -221,81 +243,74 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     model: string;
     apiKey?: string;
   }) => {
+    if (quickPhase !== "idle" || settingsOpen) return;
+    const request = ++quickRequest.current;
     const cleanUrl = params.baseUrl.trim() || "http://127.0.0.1:11434/v1";
     const cleanKey = params.apiKey?.trim() || undefined;
-    const detectedEnvVar = !cleanKey
+    // A detected provider credential belongs to the preset, never an arbitrary edited URL.
+    const detectedEnvVar = !cleanKey && cleanUrl === defaultPresetValues(params.provider).baseUrl
       ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === params.provider && k.present)?.env_var
       : undefined;
-    const isLocal = params.provider === "openai-compatible" &&
-      /(?:127\.0\.0\.1|localhost)/i.test(cleanUrl);
+    const isLocal = isLocalChatEndpoint(params.provider, cleanUrl);
     let cleanModel = params.model.trim() || (isLocal ? "qwen2.5:14b" : "");
-    if (!isLocal) {
-      const invoke = getTauriInvoke();
-      if (invoke) {
-        try {
-          const listed = await invoke("byok_list_models", {
-            draft: {
-              scope: "global",
-              provider: params.provider,
-              base_url: cleanUrl,
-              api_key: cleanKey,
-              api_key_env: detectedEnvVar,
-            },
-          });
-          const endpointModels = Array.isArray(listed)
-            ? listed.filter((model): model is string => typeof model === "string" && model.trim().length > 0)
-            : [];
-          if (cleanModel && !endpointModels.includes(cleanModel)) {
-            cleanModel = "";
-          } else if (!cleanModel) {
-            cleanModel = endpointModels[0]?.trim() ?? "";
-          }
-        } catch {
-          // The normal error below keeps the launchpad closed until a model is available.
-        }
-      }
-    }
-    if (!cleanModel) {
-      const text = lang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
-      setQuickStatus({ state: "error", text });
-      return;
-    }
-    setQuickStatus({ text: t("agent.quickEnabling") });
-    const { error } = await callIpcResult("configure_byok_provider", {
-      scope: "global",
-      enabled: true,
-      override_global: false,
+    const config = {
+      scope: "global" as const,
       provider: params.provider,
-      model: cleanModel,
-      models: [cleanModel],
       base_url: cleanUrl,
       api_key: cleanKey,
       api_key_env: detectedEnvVar,
-    });
-    if (error) {
-      setQuickStatus({ state: "error", text: error });
-      showToast(error, "AGENT");
-      return;
+    };
+    try {
+      if (!isLocal) {
+        setQuickPhase("listing");
+        setQuickStatus({ text: t("settings.byokFetchingModels") });
+        const invoke = getTauriInvoke();
+        const listed = await invoke?.("byok_list_models", { draft: config });
+        if (request !== quickRequest.current) return;
+        const models: string[] = Array.isArray(listed)
+          ? listed.filter((id) => typeof id === "string" && id.trim())
+          : [];
+        if (cleanModel && !models.includes(cleanModel)) {
+          setQuickStatus({ state: "error", text: t("settings.byokUnlistedModel") });
+          return;
+        }
+        cleanModel ||= models[0]?.trim() ?? "";
+      }
+      if (!cleanModel) {
+        const text = lang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
+        setQuickStatus({ state: "error", text });
+        return;
+      }
+      setQuickPhase("saving");
+      setQuickStatus({ text: t("agent.quickEnabling") });
+      const { error } = await callIpcResult("configure_byok_provider", {
+        ...config,
+        enabled: true,
+        override_global: false,
+        model: cleanModel,
+        models: [cleanModel],
+      });
+      if (request !== quickRequest.current) return;
+      if (error) {
+        setQuickStatus({ state: "error", text: error });
+        showToast(error, "AGENT");
+        return;
+      }
+      setApiKey("");
+      setQuickStatus({ state: "ok", text: "" });
+      syncByokSettingsAndRuntimeUi(true);
+      renderAgentPanel();
+      showToast(t("agent.quickEnabledToast"), "AGENT");
+    } catch (error) {
+      if (request === quickRequest.current) {
+        setQuickStatus({ state: "error", text: error instanceof Error ? error.message : String(error) });
+      }
+    } finally {
+      if (request === quickRequest.current) setQuickPhase("idle");
     }
-    setApiKey("");
-    setQuickStatus({ state: "ok", text: "" });
-    syncByokSettingsAndRuntimeUi(true);
-    renderAgentPanel();
-    showToast(t("agent.quickEnabledToast"), "AGENT");
   };
 
-  const handleCopySnippet = async (kind: ToolTabSpec["kind"]) => {
-    const snippet = buildMcpClientSnippet(kind);
-    try {
-      await navigator.clipboard?.writeText(snippet);
-    } catch {
-      // Clipboard may be unavailable in headless environments
-    }
-    showToast(
-      kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"),
-      kind === "prompt" ? "PROMPT" : "MCP",
-    );
-  };
+  const handleCopySnippet = (kind: ToolTabSpec["kind"]) => copy(kind, buildMcpClientSnippet(kind));
 
   const targetEl =
     container ??
@@ -368,6 +383,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                           type="button"
                           className="ks-btn cmdk-trigger"
                           data-quick-local-enable="true"
+                          disabled={quickPhase !== "idle"}
                           data-local-runtime={localRuntime.runtimeLabel}
                           data-local-base-url={localRuntime.baseUrl}
                           data-local-model={localRuntime.model}
@@ -422,6 +438,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                         type="button"
                         className={`ap-quick-provider-btn${quickProvider === prov ? " active" : ""}`}
                         data-quick-provider={prov}
+                        disabled={quickPhase === "saving"}
                         role="tab"
                         aria-selected={quickProvider === prov ? "true" : "false"}
                         onClick={(ev) => {
@@ -444,7 +461,15 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                         value={baseUrl}
                         spellCheck={false}
                         autoComplete="off"
-                        onChange={(ev) => setBaseUrl(ev.target.value)}
+                        readOnly={quickPhase === "saving"}
+                        onChange={(ev) => {
+                          cancelQuick();
+                          if (ev.target.value.trim() !== baseUrl.trim()) {
+                            setApiKey("");
+                            setModel("");
+                          }
+                          setBaseUrl(ev.target.value);
+                        }}
                       />
                     </label>
                     <label className="ap-quick-field">
@@ -455,7 +480,11 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                         placeholder="sk-..."
                         value={apiKey}
                         autoComplete="off"
-                        onChange={(ev) => setApiKey(ev.target.value)}
+                        readOnly={quickPhase === "saving"}
+                        onChange={(ev) => {
+                          cancelQuick();
+                          setApiKey(ev.target.value);
+                        }}
                       />
                     </label>
                     <label className="ap-quick-field">
@@ -467,7 +496,11 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                         value={model}
                         spellCheck={false}
                         autoComplete="off"
-                        onChange={(ev) => setModel(ev.target.value)}
+                        readOnly={quickPhase === "saving"}
+                        onChange={(ev) => {
+                          cancelQuick();
+                          setModel(ev.target.value);
+                        }}
                       />
                     </label>
                   </div>
@@ -487,6 +520,8 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       type="button"
                       className="ks-modal-submit-btn ap-quick-enable-btn"
                       id="agent-quick-enable-btn"
+                      disabled={quickPhase !== "idle"}
+                      aria-busy={quickPhase !== "idle"}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         void activateBuiltInQuick({
@@ -503,6 +538,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       type="button"
                       className="ks-btn"
                       id="agent-hijack-open-byok-btn"
+                      disabled={quickPhase === "saving"}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         openSettingsModalAtTab("byok");
@@ -624,7 +660,8 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       id="agent-copy-onboard-prompt-btn"
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        void copyExternalMcpOnboardPrompt();
+                        const prompt = externalMcpOnboardPrompt();
+                        if (prompt) void copy("onboard", prompt);
                       }}
                     >
                       <span>{t("agent.copyOnboardPrompt")}</span>
@@ -641,6 +678,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       <span>{t("agent.openActivityConsole")}</span>
                     </button>
                   </div>
+                  {fallback}
                 </div>
               </div>
             </div>,

@@ -711,6 +711,7 @@ export const I18N_EN: Record<string, string> = {
   "settings.providerOpenaiSub": "GPT-4.1, o3, o4-mini",
   "settings.providerOpenaiCompat": "OpenAI-Compat",
   "settings.providerOpenai": "OpenAI",
+  "settings.byokUnlistedModel": "The provider did not list this model. Choose another model.",
   "settings.byokModel": "Models",
   "settings.byokAddModelBtn": "Add",
   "settings.byokFetchModelsBtn": "Fetch",

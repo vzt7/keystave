@@ -596,3 +596,67 @@ test("single shared hover pill glides continuously across the divider between pr
   fireEvent.mouseLeave(selectPortal);
   expect(sharedPill.style.opacity).toBe("0");
 });
+
+test("folder checks retire the previous target immediately, preserve manual fields and ignore stale results", async () => {
+  let picked: string | null = "/A";
+  const pending = new Map<string, (result: unknown) => void>();
+  const writes: string[] = [];
+  const invoke = async (cmd: string, args: { command: string; payload: { path: string } }) => {
+    if (cmd === "pick_project_directory") return picked;
+    if (args.command === "inspect_project_directory") {
+      return new Promise(resolve => pending.set(args.payload.path, resolve));
+    }
+    if (args.command === "open_or_init_project_directory") writes.push(args.payload.path);
+    return { snapshot_omitted: true, error: null };
+  };
+  Object.assign(window, { __TAURI_INTERNALS__: { invoke }, __TAURI__: { core: { invoke } } });
+  act(() => openCreateProjectModal());
+  const submit = document.getElementById("create-project-submit-btn") as HTMLButtonElement;
+  const path = () => document.getElementById("new-proj-path-display")?.textContent;
+  const name = document.getElementById("new-proj-name") as HTMLInputElement;
+  const desc = document.getElementById("new-proj-desc") as HTMLTextAreaElement;
+  const pick = async (value: string | null) => {
+    picked = value;
+    await act(async () => { fireEvent.click(document.getElementById("new-proj-repick-btn")!); });
+  };
+  const finish = async (dir: string, error: string | null = null) => {
+    await act(async () => {
+      pending.get(dir)!({
+        snapshot_omitted: true, error,
+        result: { path: dir, suggested_name: dir.slice(1), exists: true, is_dir: true, existing_source_count: 0 },
+      });
+    });
+  };
+  fireEvent.change(desc, { target: { value: "My notes" } });
+  await pick("/A");
+  await finish("/A");
+  expect(name.value).toBe("A");
+  fireEvent.change(name, { target: { value: "Custom" } });
+  await pick("/A");
+  await finish("/A");
+  await pick(null);
+  expect(submit.disabled).toBe(false);
+  expect(name.value).toBe("Custom");
+  expect(desc.value).toBe("My notes");
+
+  await pick("/B");
+  expect(path()).toBe("/B");
+  expect(submit.disabled).toBe(true);
+  fireEvent.submit(document.getElementById("create-project-form")!);
+  expect(writes).toEqual([]);
+  await pick("/C");
+  await finish("/C");
+  await finish("/B");
+  expect(path()).toBe("/C");
+  expect(submit.disabled).toBe(false);
+  expect(name.value).toBe("Custom");
+  expect(desc.value).toBe("My notes");
+  await pick("/bad");
+  await finish("/bad", "Unavailable");
+  expect(submit.disabled).toBe(true);
+  await pick("/late");
+  act(() => { closeAllKsModals(); openCreateProjectModal(); });
+  await finish("/late");
+  expect(path()).not.toBe("/late");
+  expect((document.getElementById("create-project-submit-btn") as HTMLButtonElement).disabled).toBe(true);
+});

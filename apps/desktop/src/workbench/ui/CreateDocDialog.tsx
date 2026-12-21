@@ -47,16 +47,25 @@ function nextSourceCount(snap: RuntimeSnapshot | null): number {
   );
 }
 
+interface NoteDraft {
+  title: string;
+  slug: string;
+  body: string;
+  slugManuallyEdited: boolean;
+}
+
 export function CreateDocDialog() {
   const dialog = useStore(dialogStore, (s) => s.createDoc);
   const storeSnap = useHudStore((s) => s.snapshot);
   const lang = useHudStore((s) => s.lang);
   const snap = storeSnap ?? wb.SNAP;
 
-  const [title, setTitle] = useState("");
-  const [slug, setSlug] = useState("");
-  const [body, setBody] = useState("");
-  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
+  // Unfinished notes stay in memory in this window, isolated by project, branch and folder.
+  const drafts = useRef(new Map<string, NoteDraft>());
+  const draftKey = JSON.stringify([dialog.scope, dialog.parentDir]);
+  const [form, setForm] = useState<NoteDraft>({ title: "", slug: "", body: "", slugManuallyEdited: false });
+  const { title, slug, body, slugManuallyEdited } = form;
+  const [restored, setRestored] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
@@ -64,14 +73,13 @@ export function CreateDocDialog() {
     if (!dialog.open) return;
     const activeSnap = storeSnap ?? wb.SNAP;
     const defaults = createDocDefaults(lang, localDateString(), nextSourceCount(activeSnap));
-    setTitle(defaults.title);
-    setSlug(defaults.slug);
-    setBody("");
-    setSlugManuallyEdited(false);
+    const draft = drafts.current.get(draftKey);
+    setForm(draft ?? { title: defaults.title, slug: defaults.slug, body: "", slugManuallyEdited: false });
+    setRestored(Boolean(draft));
     setSubmitting(false);
     const raf = requestAnimationFrame(() => {
       titleInputRef.current?.focus();
-      titleInputRef.current?.select();
+      if (!draft) titleInputRef.current?.select();
     });
     return () => cancelAnimationFrame(raf);
   }, [dialog.open, dialog.seq]);
@@ -84,8 +92,14 @@ export function CreateDocDialog() {
   const pathPrefix = vaultPathLabel(projLabel, `${prefix}/`);
   const pathPreview = vaultPathLabel(projLabel, `${prefix}/${sanitizedSlug}.md`);
 
+  const edit = (patch: Partial<NoteDraft>) => {
+    const next = { ...form, ...patch };
+    drafts.current.set(draftKey, next);
+    setForm(next);
+  };
+
   const handleTitleChange = (nextTitle: string) => {
-    setTitle(nextTitle);
+    let nextSlug = slug;
     if (!slugManuallyEdited) {
       const asciiWords = nextTitle
         .trim()
@@ -93,11 +107,12 @@ export function CreateDocDialog() {
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "");
       if (asciiWords.length >= 3) {
-        setSlug(asciiWords.slice(0, 40));
+        nextSlug = asciiWords.slice(0, 40);
       } else {
-        setSlug(`${localDateString()}-doc-${nextSourceCount(snap)}`);
+        nextSlug = `${localDateString()}-doc-${nextSourceCount(snap)}`;
       }
     }
+    edit({ title: nextTitle, slug: nextSlug });
   };
 
   const handleClose = () => {
@@ -125,14 +140,15 @@ export function CreateDocDialog() {
         showToast(error, "ERROR");
         return;
       }
-      if (dialogStore.getState().createDoc.seq !== dialog.seq) return;
+      if (drafts.current.get(draftKey) === form) drafts.current.delete(draftKey);
+      if (dialogStore.getState().createDoc !== dialog) return;
       wb.pendingCreateDocParentDir = "";
       dialogStore.getState().closeCreateDoc();
       expandRightDrawer({ view: "doc" });
       const relOut = parentDir ? `sources/${parentDir}/${resolvedSlug}.md` : `sources/${resolvedSlug}.md`;
       showToast(vaultPathLabel(projLabel, relOut), "NEW DOC");
     } finally {
-      setSubmitting(false);
+      if (dialogStore.getState().createDoc.seq === dialog.seq) setSubmitting(false);
     }
   };
 
@@ -157,6 +173,27 @@ export function CreateDocDialog() {
               {t("modal.sourceHint")}
             </DialogDescription>
           </DialogHeader>
+          {restored && (
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span role="status">{t("modal.docDraftKept")}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                id="discard-doc-draft-btn"
+                disabled={submitting}
+                onClick={() => {
+                  drafts.current.delete(draftKey);
+                  const defaults = createDocDefaults(lang, localDateString(), nextSourceCount(snap));
+                  setForm({ title: defaults.title, slug: defaults.slug, body: "", slugManuallyEdited: false });
+                  setRestored(false);
+                  titleInputRef.current?.focus();
+                  titleInputRef.current?.select();
+                }}
+              >
+                {t("modal.discardDocDraft")}
+              </Button>
+            </div>
+          )}
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             <span>{t("modal.docTitleLabel")}</span>
@@ -164,6 +201,7 @@ export function CreateDocDialog() {
               ref={titleInputRef}
               id="new-doc-title"
               type="text"
+              readOnly={submitting}
               value={title}
               onChange={(ev) => handleTitleChange(ev.target.value)}
               placeholder={t("modal.docTitlePlaceholder")}
@@ -193,11 +231,9 @@ export function CreateDocDialog() {
                 type="text"
                 className="h-full min-w-0 flex-1 bg-transparent px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground"
                 placeholder="meeting-notes"
+                readOnly={submitting}
                 value={slug}
-                onChange={(ev) => {
-                  setSlugManuallyEdited(true);
-                  setSlug(ev.target.value);
-                }}
+                onChange={(ev) => edit({ slugManuallyEdited: true, slug: ev.target.value })}
                 required
               />
               <span className="shrink-0 border-r-0 px-2 font-mono text-xs text-muted-foreground">
@@ -211,8 +247,9 @@ export function CreateDocDialog() {
             <Textarea
               id="new-doc-body"
               rows={3}
+              readOnly={submitting}
               value={body}
-              onChange={(ev) => setBody(ev.target.value)}
+              onChange={(ev) => edit({ body: ev.target.value })}
               placeholder={t("modal.docSourceBodyPlaceholder")}
             />
           </label>

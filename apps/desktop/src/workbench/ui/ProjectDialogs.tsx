@@ -72,6 +72,8 @@ export function CreateProjectDialog() {
   const lang = useHudStore((s) => s.lang);
   const snap = storeSnap ?? wb.SNAP;
   const inspection = dialog.inspection;
+  const folderPath = dialog.checkingPath ?? inspection?.path;
+  const edited = useRef({ name: false, description: false });
 
   const [activeThemeTab, setActiveThemeTab] = useState<ProjectThemeTabId>("universal");
   const [selectedMode, setSelectedMode] = useState<string>("universal_core");
@@ -101,6 +103,7 @@ export function CreateProjectDialog() {
   const showInitFields = !isExistingProject;
 
   const detectBanner = useMemo(() => {
+    if (dialog.checkingPath) return { state: "checking", text: t("modal.projChecking") };
     if (!inspection) return null;
     if (registeredReachable) {
       return {
@@ -124,11 +127,12 @@ export function CreateProjectDialog() {
       state: "empty_dir" as const,
       text: t("modal.projDetectEmptyDir"),
     };
-  }, [inspection, registeredReachable, lang]);
+  }, [inspection, dialog.checkingPath, registeredReachable, lang]);
 
   // Reset modal form state whenever opened freshly
   useEffect(() => {
     if (!dialog.open) return;
+    edited.current = { name: false, description: false };
     wb.createProjFieldsManuallyEdited = false;
     const defaultPreset = resolveProjectModePreset("universal_core");
     setActiveThemeTab(defaultPreset.themeTab);
@@ -166,17 +170,18 @@ export function CreateProjectDialog() {
   // Synchronize default name/description when inspection, mode preset, or language changes
   useEffect(() => {
     if (!dialog.open) return;
-    if (wb.createProjFieldsManuallyEdited) return;
+    if (dialog.checkingPath) return;
     const sampleName = lang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
     const sampleDesc = lang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
-    setName(inspection?.suggested_name || sampleName);
-    setDescription(sampleDesc);
-  }, [dialog.open, inspection, preset, lang]);
+    if (!edited.current.name) setName(inspection?.suggested_name || sampleName);
+    if (!edited.current.description) setDescription(sampleDesc);
+  }, [dialog.open, dialog.checkingPath, inspection, preset, lang]);
 
   // Focus appropriate control after a directory inspection arrives
   useEffect(() => {
     if (!dialog.open || !inspection) return;
     const raf = requestAnimationFrame(() => {
+      if (document.activeElement?.closest("#new-proj-init-fields")) return;
       if (isExistingProject) {
         submitBtnRef.current?.focus();
       } else {
@@ -224,12 +229,12 @@ export function CreateProjectDialog() {
   };
 
   const handlePickFolder = () => {
-    void pickDirectoryForCreateProjectModal();
+    if (!submitting) void pickDirectoryForCreateProjectModal();
   };
 
   const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
-    if (submitting) return;
+    if (submitting || dialog.checkingPath || dialogStore.getState().createProject !== dialog) return;
     if (isNativeTauriWindow() && !inspection) {
       showToast(t("modal.projPickRequiredToast"), "INFO");
       repickBtnRef.current?.focus();
@@ -300,7 +305,7 @@ export function CreateProjectDialog() {
   const examplePrefix = lang === "zh" ? "例如：" : "e.g. ";
   const namePlaceholder = `${examplePrefix}${lang === "zh" ? preset.sampleNameZh : preset.sampleNameEn}`;
   const descPlaceholder = `${examplePrefix}${lang === "zh" ? preset.sampleDescZh : preset.sampleDescEn}`;
-  const submitDisabled = submitting || (isNativeTauriWindow() && !inspection);
+  const submitDisabled = submitting || Boolean(dialog.checkingPath) || (isNativeTauriWindow() && !inspection);
 
   return (
     <Dialog
@@ -344,7 +349,7 @@ export function CreateProjectDialog() {
 
           <div
             id="new-proj-folder-bar"
-            data-empty={inspection ? "false" : "true"}
+            data-empty={folderPath ? "false" : "true"}
             data-detect-state={detectBanner?.state}
             onClick={(ev) => {
               if (inspection) return;
@@ -359,14 +364,15 @@ export function CreateProjectDialog() {
             <div className="ks-proj-folder-meta">
               <code
                 id="new-proj-path-display"
-                data-empty={inspection ? "false" : "true"}
-                title={inspection?.path}
+                data-empty={folderPath ? "false" : "true"}
+                title={folderPath}
                 className="ks-proj-folder-path"
               >
-                {inspection ? inspection.path : t("modal.projFolderEmptyHint")}
+                {folderPath ?? t("modal.projFolderEmptyHint")}
               </code>
               <div
                 id="new-proj-detect-banner"
+                role="status"
                 hidden={!detectBanner}
                 data-detect-state={detectBanner?.state}
                 className="ks-proj-detect-inline"
@@ -378,6 +384,7 @@ export function CreateProjectDialog() {
             <button
               ref={repickBtnRef}
               id="new-proj-repick-btn"
+              disabled={submitting}
               type="button"
               className="ks-btn"
               onClick={(ev) => {
@@ -386,7 +393,7 @@ export function CreateProjectDialog() {
               }}
             >
               <span id="new-proj-repick-label">
-                {inspection ? t("modal.projRepickBtn") : t("modal.projPickBtn")}
+                {folderPath ? t("modal.projRepickBtn") : t("modal.projPickBtn")}
               </span>
             </button>
           </div>
@@ -405,6 +412,7 @@ export function CreateProjectDialog() {
                   required={showInitFields}
                   onChange={(ev) => {
                     wb.createProjFieldsManuallyEdited = true;
+                    edited.current.name = true;
                     setName(ev.target.value);
                   }}
                 />
@@ -421,6 +429,7 @@ export function CreateProjectDialog() {
                   placeholder={descPlaceholder}
                   onChange={(ev) => {
                     wb.createProjFieldsManuallyEdited = true;
+                    edited.current.description = true;
                     setDescription(ev.target.value);
                   }}
                 />

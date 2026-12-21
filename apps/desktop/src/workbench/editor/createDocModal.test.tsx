@@ -158,3 +158,32 @@ test("changing projects with a document draft never sends its content to the new
   expect(body.value).toBe("Unpublished notes");
   expect(isModalOpen()).toBe(true);
 });
+
+test("dismissed notes keep their title, explicit filename and body in the original folder only", async () => {
+  const open = (folder: string) => act(() => openCreateDocumentDialog(folder));
+  const body = () => byId<HTMLTextAreaElement>("new-doc-body").value;
+  open("notes");
+  fireEvent.change(byId("new-doc-title"), { target: { value: "My draft" } });
+  fireEvent.change(byId("new-doc-slug"), { target: { value: "manual" } });
+  fireEvent.change(byId("new-doc-body"), { target: { value: "Unfinished" } });
+  fireEvent.click(byId("cancel-doc-modal-btn"));
+  open("other");
+  expect(body()).toBe("");
+  const project = wb.SNAP!;
+  wb.SNAP = { ...project, active_project_root: "/Elsewhere" };
+  open("notes");
+  expect(body()).toBe("");
+  wb.SNAP = project;
+  open("notes");
+  expect(body()).toBe("Unfinished");
+  expect(byId<HTMLInputElement>("new-doc-title").value).toBe("My draft");
+  fireEvent.change(byId("new-doc-title"), { target: { value: "Renamed" } });
+  expect(byId<HTMLInputElement>("new-doc-slug").value).toBe("manual");
+  fireEvent.click(byId("discard-doc-draft-btn"));
+  expect(body()).toBe("");
+  expect(calls).toHaveLength(0);
+
+  await submitDocument("complete", "notes");
+  open("notes");
+  expect(body()).toBe("");
+});

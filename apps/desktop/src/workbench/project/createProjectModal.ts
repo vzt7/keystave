@@ -49,21 +49,43 @@ export function applyInspectionToCreateProjectModal(
   inspection: ProjectDirectoryInspection,
 ): void {
   wb.pendingProjectDirectoryInspection = inspection;
-  wb.createProjFieldsManuallyEdited = false;
   dialogStore.getState().setCreateProjectInspection(inspection);
 }
 
-export async function pickDirectoryForCreateProjectModal(): Promise<void> {
-  const picked = await pickProjectDirectory();
-  if (!picked) return;
+let pickerRequest = 0;
 
-  const { error, result } = await callIpcResult("inspect_project_directory", { path: picked });
-  if (error || !result || typeof result !== "object") {
-    showToast(error || "Failed to inspect project directory", "ERROR");
+export async function pickDirectoryForCreateProjectModal(): Promise<void> {
+  const { createProject, setCreateProjectInspection } = dialogStore.getState();
+  if (!createProject.open) return;
+  const request = ++pickerRequest;
+  const stillOpen = () => {
+    const current = dialogStore.getState().createProject;
+    return current.open && current.seq === createProject.seq && request === pickerRequest;
+  };
+
+  let picked: string | null;
+  try {
+    picked = await pickProjectDirectory();
+  } catch (error) {
+    if (stillOpen()) showToast(String(error), "ERROR");
     return;
   }
+  if (!picked || !stillOpen()) return;
 
-  applyInspectionToCreateProjectModal(result);
+  // Cancelling the picker keeps the current choice. Accepting a path immediately retires it.
+  wb.pendingProjectDirectoryInspection = null;
+  setCreateProjectInspection(null, picked);
+  const pending = dialogStore.getState().createProject;
+  try {
+    const { error, result } = await callIpcResult("inspect_project_directory", { path: picked });
+    if (dialogStore.getState().createProject !== pending) return;
+    if (error || !result?.path) throw new Error(error || t("modal.projInspectFailed"));
+    applyInspectionToCreateProjectModal(result);
+  } catch (error) {
+    if (dialogStore.getState().createProject !== pending) return;
+    setCreateProjectInspection(null);
+    showToast(error instanceof Error ? error.message : String(error), "ERROR");
+  }
 }
 
 export function openRelocateProjectModal(projectId: string): void {

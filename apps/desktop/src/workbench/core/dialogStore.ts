@@ -59,6 +59,7 @@ export interface WhatIfStepDialogState {
 export interface CreateProjectDialogState {
   open: boolean;
   inspection: ProjectDirectoryInspection | null;
+  checkingPath: string | null;
   seq: number;
 }
 
@@ -157,7 +158,7 @@ export interface DialogStoreState {
   closeWhatIfStep(): void;
 
   openCreateProject(): void;
-  setCreateProjectInspection(inspection: ProjectDirectoryInspection | null): void;
+  setCreateProjectInspection(inspection: ProjectDirectoryInspection | null, checkingPath?: string | null): void;
   closeCreateProject(): void;
 
   openRelocateProject(projectId: string): void;
@@ -212,6 +213,7 @@ const INITIAL_WHATIF_STEP: WhatIfStepDialogState = {
 const INITIAL_CREATE_PROJECT: CreateProjectDialogState = {
   open: false,
   inspection: null,
+  checkingPath: null,
   seq: 0,
 };
 const INITIAL_RELOCATE_PROJECT: RelocateProjectDialogState = {
@@ -356,22 +358,24 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       createProject: {
         open: true,
         inspection: null,
+        checkingPath: null,
         seq: prev.createProject.seq + 1,
       },
     })),
 
-  setCreateProjectInspection: (inspection) =>
+  setCreateProjectInspection: (inspection, checkingPath = null) =>
     set((prev) => ({
       createProject: {
         ...prev.createProject,
         inspection,
+        checkingPath,
       },
     })),
 
   closeCreateProject: () =>
     set((prev) =>
       prev.createProject.open || prev.createProject.inspection !== null
-        ? { createProject: { ...prev.createProject, open: false, inspection: null } }
+        ? { createProject: { ...prev.createProject, open: false, inspection: null, checkingPath: null } }
         : prev,
     ),
 
@@ -526,7 +530,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       editWhatIfMeta: { ...s.editWhatIfMeta, open: false },
       whatIfConfirm: { ...s.whatIfConfirm, open: false },
       whatIfStep: { ...s.whatIfStep, open: false },
-      createProject: { ...s.createProject, open: false, inspection: null },
+      createProject: { ...s.createProject, open: false, inspection: null, checkingPath: null },
       relocateProject: { ...s.relocateProject, open: false, projectId: null },
       nodeInspector: {
         ...s.nodeInspector,

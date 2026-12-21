@@ -41,7 +41,8 @@ export async function openFolder(app, dir, kind, first = false) {
   const expected = kind === "auto" ? detectStateForDirectory(dir) : kind;
   const banner = page.locator("#new-proj-detect-banner");
   try {
-    await banner.waitFor({ state: "visible" });
+    // The banner is visible while the host is still inspecting the selected directory.
+    await page.locator('#new-proj-detect-banner:not([data-detect-state="checking"])').waitFor({ state: "visible" });
   } catch (error) {
     const state = await banner.getAttribute("data-detect-state").catch(() => null);
     const pathText = await page.locator("#new-proj-path-display").textContent().catch(() => null);

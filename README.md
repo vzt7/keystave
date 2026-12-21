@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/keystave-banner.svg" alt="KEYSTAVE — Agent-first personal causal memory" width="100%" />
+  <img src="assets/brand/keystave-banner.svg" alt="Keystave" width="100%" />
 </p>
 
 <p align="center">
@@ -9,95 +9,54 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-27272a?style=flat-square" alt="License: MITNC-1.0" /></a>
 </p>
 
----
+# Keystave
 
-Mount any local notes folder in place and let your AI agent organize facts, reasoning, and decisions into a live bi-temporal causal graph.
+**An agent-first notes app that keeps your files local and connects evidence to decisions.**
 
-## Highlights
+Keystave turns a folder of notes into a searchable map you can revisit over time. Follow the reasoning behind a decision, test an alternative in a `what-if` branch, and keep your original files as plain Markdown.
 
-- **Built-in Chat & External MCP**: Talk in **Chat** using local Ollama / LM Studio or your own API key, or connect **Cursor, Codex CLI, OpenCode, DSH, or Pi** via MCP. Close the window anytime to keep the MCP daemon running in the system tray.
-- **Zero-Copy Import**: Point Keystave at any local folder or Git repo—your original files stay untouched as `sources/`, while the Agent extracts structured causal nodes into `.keystave/cases/` with `@source` line citations after your approval.
-- **Non-Destructive Invalidation & Time Travel**: When a premise fails, mark it `falsified` to flag downstream dependents `stale` without overwriting history. Scrub the timeline to inspect what was known on any past date, with full undo.
-- **Parallel What-If Sandbox**: Fork any decision into an isolated `what-if/*` branch without touching mainline Markdown, then promote or discard with one click.
-- **2D / 2.5D / 3D Canvas & Plain Markdown**: Switch **Canvas | Chat** or **Agent | Doc** anytime to inspect causal chains across 4 semantic layouts (with 3D forms), 7 domain modes, 5 themes, and a Document Board—or edit the Markdown directly.
+## Start here
 
----
+1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows, or Linux.
+2. **Open a folder** containing your notes, a Git repository, or an empty directory. Keystave leaves your files in place and adds a local `.keystave/` folder for its index and structured views.
+3. **Choose a first action.** Existing notes can be scanned read-only with **Scan All Notes & Propose Plan**. Empty folders can start with **Start 3-Question Kickoff**.
 
-## Quick Start
+After that, use the canvas or Markdown editor to trace evidence, review a timeline, compare alternatives, and undo writes from Mutation History.
 
-### 1. Download & Open a Local Folder
+## What you get
 
-Download from [**Releases**](https://github.com/vzt7/keystave/releases):
+- **Connected decisions**. See the evidence, options, dependencies, and outcomes behind a decision.
+- **Timeline and what-if branches**. Inspect earlier states or explore another path without changing the main notes.
+- **Optional AI assistance**. Use built-in chat or connect an external client through MCP.
 
-- **macOS**: Apple Silicon (`aarch64.dmg`) · Intel (`x64.dmg`)
-- **Windows**: x64 (`x64-setup.exe` / `.msi`) · ARM64 (`arm64-setup.exe`)
-- **Linux**: `.deb` / `.rpm` (`x86_64`, `ARM64`)
+## Your files stay yours
 
-Choose any existing notes folder or create a new directory. Keystave mounts it zero-copy in place (`<project_dir>/.keystave/`) with no account or cloud sync.
+Plain Markdown is the source of truth. Keep using your editor, Git, backups, and existing folder structure. Keystave's local `.keystave/` folder stores the derived graph, structured cases, reusable principles, and an index that can be rebuilt from Markdown.
 
-### 2. Connect Your Agent
+Keystave works without AI. If you connect a local model, an API, or an external client, project content is sent to that model only when you use the connection. API keys stay in the desktop host rather than your project folder or browser storage.
 
-Enable either path—or both—in **First-Run Setup**, **Chat**, or **Settings**:
+<details>
+<summary>AI connections</summary>
 
-- **Built-in Agent**: Activate detected Ollama / LM Studio in one click, or pick `OpenAI-Compat` or `OpenAI` and either reference an environment variable (`api_key_env`) or paste your API key (encrypted locally in `~/.keystave/secrets.enc` via OS Keychain / Windows DPAPI / Linux Secret Service, with `0600` `secrets.toml` fallback in headless environments).
-- **External Agent (MCP)**: Copy the config snippet for your client and follow live writes in **Activity**.
+- **Built-in assistant** with Ollama, LM Studio's local OpenAI-compatible server, or another OpenAI-compatible API
+- **External clients** such as Cursor, Codex CLI, OpenCode, DSH, or Pi through MCP
 
-### 3. Build & Maintain Your Graph
+</details>
 
-- **Existing notes**: Click **Scan All Notes & Propose Plan**—the Agent scans read-only and writes into `.keystave/cases/` only after you confirm.
-- **Empty project**: Click **Start 3-Question Kickoff** to draft your initial causal graph.
-- **Day-to-day**: Log findings, flag contradictions, compare `what-if/*` branches, or distill lessons into `principles/`. Every write is undoable.
+<details>
+<summary>CLI and headless MCP</summary>
 
-### 4. Inspect Anytime
-
-Switch **Canvas | Chat**, toggle **Agent | Doc**, or click any `#node-id`, `@YYYY-MM-DD`, `what-if/<slug>`, or file chip in a reply to jump straight to the spatial canvas or Markdown editor.
-
----
-
-## Plain Markdown Under the Hood
-
-Your Agent maintains plain, Git-friendly Markdown under `.keystave/cases/<slug>.md`:
-
-```markdown
----
-case_id: "search-migration"
-title: "Search Index Migration"
-track: "Core-Platform"
-status: "active"
----
-
-## Benchmark & Decision
-- [fact] #f-101 @2026-04-10 @Search Cold-start latency reached 420ms
-  - @source: sources/bench-notes.md#L4-L12
-- [idea] #n-301 @2026-04-11 @Search (folded, falsified @2026-04-14) External vector daemon is required
-- [note] #i-201 @2026-04-14 @Search Local full-text index reaches 1.8ms recall without extra processes
-  - <- causes: #f-101
-  - ! falsifies: #n-301
-- [decision] #d-401 @2026-04-15 @Search Adopt embedded index as default
-  - <- causes: #i-201
-```
-
-- **Three tiers**: `sources/` (your notes in place), `.keystave/cases/` (causal nodes), `.keystave/principles/` (reusable rules).
-- **Tags**: `[fact]`, `[note]`, `[idea]`, `[question]`, `[option]`, `[decision]`, `[outcome]`, `[goal]`, `[principle]` (plus mode vocabulary tags mapping to 8 semantic classes).
-- **Modifiers**: Maturity (`draft`, `working`, `settled`), view (`folded`), and bi-temporal state (`recorded @date`, `falsified @date`, `stale`, `revalidated @date`).
-- **Links**: Positive (`<- causes`, `<- supports`, `<- depends_on`, `-> links`) and negative (`! falsifies`, `! supersedes`).
-
----
-
-## CLI (Optional)
-
-Grab the standalone `keystave-cli` archive from [**Releases**](https://github.com/vzt7/keystave/releases) and place `keystave` on your `PATH`:
+Download the `keystave-cli` archive from [Releases](https://github.com/vzt7/keystave/releases):
 
 ```bash
-keystave init ./my-vault                                           # Create a new vault
-keystave status --vault ./my-vault                                 # Show vault summary and stale count
-keystave rebuild --vault ./my-vault                                # Rebuild local index from Markdown
-keystave undo --vault ./my-vault                                   # Revert the latest write
-keystave mcp --vault ./my-vault                                    # Serve MCP over stdio
-keystave lint --vault ./my-vault                                   # Run schema & edge lint
+keystave init ./my-vault
+keystave status --vault ./my-vault
+keystave rebuild --vault ./my-vault
+keystave undo --vault ./my-vault
+keystave mcp --vault ./my-vault
 ```
 
-Without `--vault`, commands resolve `$KEYSTAVE_VAULT`, then `./.keystave/`, then the active project in `~/.keystave/projects.json`.
+</details>
 
 <details>
 <summary>Build from source</summary>
@@ -106,16 +65,14 @@ Requires **Rust** (stable), **Node.js 24+**, and **pnpm**:
 
 ```bash
 pnpm install
-pnpm dev                    # Launch desktop workbench in development mode
-pnpm tauri:build            # Build native installer bundles
-cargo build --release -p ks # Build standalone keystave CLI
+pnpm dev
+pnpm tauri:build
+cargo build --release -p ks
 ```
 
-To try the [project templates and import walkthrough](tests/datasets/README.md#replaying-the-desktop-import), install the Chromium headless shell, run `pnpm test:projects --keep`, then `pnpm projects:open`. Each run keeps a separate local project registry and screenshot gallery.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and test instructions.
 
 </details>
-
----
 
 ## License
 

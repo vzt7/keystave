@@ -6,7 +6,7 @@ license-file.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Agent-first personal causal memory desktop app with 2D/3D spatial timeline and native MCP support"
+description = "Agent-first notes workspace that keeps project files local and connects evidence to decisions"
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }

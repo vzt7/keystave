@@ -6,7 +6,7 @@ license-file.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Headless Bi-Temporal Case Vault & Causal Memory Engine for Keystave"
+description = "Keystave core for local Markdown graphs, search, timelines, and MCP"
 
 [dependencies]
 anyhow.workspace = true

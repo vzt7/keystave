@@ -34,8 +34,8 @@
     "homepage": "https://keystave.app",
     "license": "LicenseRef-MITNC-1.0",
     "licenseFile": "../../../LICENSE",
-    "shortDescription": "Agent-first personal causal memory",
-    "longDescription": "Keystave is an agent-first personal causal memory app with a 2D/3D spatial timeline, keeping your notes, decisions, and reasoning in plain local Markdown files with built-in chat and native MCP support.",
+    "shortDescription": "Agent-first notes workspace with local files",
+    "longDescription": "An agent-first notes app that keeps project files local, connects evidence to decisions, tracks change over time, and explores what-if scenarios with optional AI assistance.",
     "category": "Productivity",
     "icon": [
       "icons/32x32.png",

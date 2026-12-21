@@ -81,9 +81,11 @@ export interface FirstRunOnboardingStoreState {
   mcpClientManuallyChosen: boolean;
   fetchedModels: string[];
   byokStatus: OnboardingStatusState;
+  connection: "untested" | "verified" | "failed";
   mcpStatus: OnboardingStatusState;
   copiedMcpClient: OnboardingMcpClientId | null;
   copyFlashing: boolean;
+  copyFailed: boolean;
   probing: boolean;
   apiKeyVisible: boolean;
   fetchingModels: boolean;
@@ -122,9 +124,11 @@ function createInitialState(): FirstRunOnboardingStoreState {
     mcpClientManuallyChosen: false,
     fetchedModels: [],
     byokStatus: { state: "idle", text: "" },
+    connection: "untested",
     mcpStatus: { state: "idle", text: "" },
     copiedMcpClient: null,
     copyFlashing: false,
+    copyFailed: false,
     probing: false,
     apiKeyVisible: false,
     fetchingModels: false,
@@ -144,7 +148,8 @@ let hasEvaluatedAutoOpen = false;
 let copyFlashTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let probeInFlight = false;
-let byokDraftRevision = 0;
+let requestRevision = 0;
+let copyRevision = 0;
 
 export function normalizeOnboardingAgentPermission(raw: string | undefined): string {
   const clean = raw?.trim() ?? "";
@@ -189,16 +194,51 @@ export function onboardingCredentials(s: FirstRunOnboardingStoreState) {
   };
 }
 
-/** Invalidate pending model lists and connection checks when their draft is replaced. */
-function resetEndpointState() {
-  byokDraftRevision++;
+/** Allow revisiting MCP only while the built-in draft still matches the host's saved settings. */
+export function isOnboardingBuiltinSaved(s: FirstRunOnboardingStoreState): boolean {
+  const cfg = matchingGlobalByok(s);
+  if (!cfg?.enabled || !s.model.trim() || cfg.model.trim() !== s.model.trim() || s.apiKey.trim()) return false;
+  if (!isLoopbackBaseUrl(s.baseUrl) && !cfg.api_key_available && !cfg.api_key_set) return false;
+  return wb.SNAP?.agent_permission === s.agentPermission;
+}
+
+function resetCopyFeedback() {
+  copyRevision++;
+  if (copyFlashTimer) clearTimeout(copyFlashTimer);
+  copyFlashTimer = null;
+  return { copyFlashing: false, copyFailed: false };
+}
+
+/** A late reply must not resume a save, even after leaving and re-entering the same panel. */
+function invalidatePending() {
+  requestRevision++;
+  const s = firstRunOnboardingStore.getState();
+  const idle = { state: "idle" as const, text: "" };
   return {
-    apiKey: "",
-    apiKeyVisible: false,
+    ...resetCopyFeedback(),
+    busy: false,
     fetchingModels: false,
     testingConnection: false,
-    fetchedModels: [],
+    checkingMcp: false,
+    byokStatus: s.byokStatus.state === "pending" ? idle : s.byokStatus,
+    mcpStatus: s.mcpStatus.state === "pending" ? idle : s.mcpStatus,
+  };
+}
+
+function resetConnection() {
+  return {
+    ...invalidatePending(),
+    connection: "untested" as const,
     byokStatus: { state: "idle" as const, text: "" },
+  };
+}
+
+function resetEndpointState() {
+  return {
+    ...resetConnection(),
+    apiKey: "",
+    apiKeyVisible: false,
+    fetchedModels: [],
   };
 }
 
@@ -215,9 +255,15 @@ export function transitionOnboardingStep(
   const nextIdx = ONBOARDING_STEP_ORDER.indexOf(nextStep);
   if (prevIdx < 0 || nextIdx < 0) return false;
   if (nextIdx > prevIdx && !options.allowForward) return false;
-  const stepDirection =
-    nextIdx >= 0 && prevIdx >= 0 && nextIdx < prevIdx ? "backward" : "forward";
-  firstRunOnboardingStore.setState({ step: nextStep, stepDirection });
+  if (nextStep === "ready") {
+    if (prev.step !== "configure") return false;
+    if (prev.track !== "mcp" && !isOnboardingBuiltinSaved(prev)) return false;
+    if (prev.track !== "builtin" && (prev.subtab !== "mcp" || wb.SNAP?.mcp_permission !== prev.mcpPermission)) {
+      return false;
+    }
+  }
+  const stepDirection = nextIdx < prevIdx ? "backward" : "forward";
+  firstRunOnboardingStore.setState({ ...invalidatePending(), step: nextStep, stepDirection });
   if (nextStep === "ready") {
     void refreshProbeForOnboarding({ silent: true });
   }
@@ -245,7 +291,10 @@ export function selectOnboardingTrack(
 }
 
 export function setOnboardingSubtab(nextSubtab: OnboardingConfigureSubtab): void {
-  firstRunOnboardingStore.setState({ subtab: nextSubtab });
+  const s = firstRunOnboardingStore.getState();
+  if (s.subtab === nextSubtab) return;
+  if (s.track === "both" && nextSubtab === "mcp" && !isOnboardingBuiltinSaved(s)) return;
+  firstRunOnboardingStore.setState({ ...invalidatePending(), subtab: nextSubtab });
 }
 
 /** Jumps back from Step 3 summary to edit a specific engine subtab, upgrading single-track selections if needed. */
@@ -324,19 +373,13 @@ export function setOnboardingBaseUrl(nextBaseUrl: string): void {
 }
 
 export function setOnboardingModel(nextModel: string): void {
-  const prev = firstRunOnboardingStore.getState();
-  firstRunOnboardingStore.setState({
-    model: nextModel,
-    byokStatus: prev.byokStatus.state === "error" ? { state: "idle", text: "" } : prev.byokStatus,
-  });
+  if (firstRunOnboardingStore.getState().model === nextModel) return;
+  firstRunOnboardingStore.setState({ ...resetConnection(), model: nextModel });
 }
 
 export function setOnboardingApiKey(nextApiKey: string): void {
-  const prev = firstRunOnboardingStore.getState();
-  firstRunOnboardingStore.setState({
-    apiKey: nextApiKey,
-    byokStatus: prev.byokStatus.state === "error" ? { state: "idle", text: "" } : prev.byokStatus,
-  });
+  if (firstRunOnboardingStore.getState().apiKey === nextApiKey) return;
+  firstRunOnboardingStore.setState({ ...resetConnection(), apiKey: nextApiKey, fetchedModels: [] });
 }
 
 export function toggleOnboardingApiKeyVisible(): void {
@@ -344,6 +387,7 @@ export function toggleOnboardingApiKeyVisible(): void {
 }
 
 export function setOnboardingAgentPermission(level: string): void {
+  if (firstRunOnboardingStore.getState().busy) return;
   firstRunOnboardingStore.setState({
     agentPermission: normalizeOnboardingAgentPermission(level),
   });
@@ -351,12 +395,14 @@ export function setOnboardingAgentPermission(level: string): void {
 
 export function setOnboardingMcpClient(nextClient: OnboardingMcpClientId): void {
   firstRunOnboardingStore.setState({
+    ...resetCopyFeedback(),
     mcpClient: nextClient,
     mcpClientManuallyChosen: true,
   });
 }
 
 export function setOnboardingMcpPermission(level: string): void {
+  if (firstRunOnboardingStore.getState().busy) return;
   firstRunOnboardingStore.setState({
     mcpPermission: normalizeOnboardingMcpPermission(level),
   });
@@ -369,7 +415,7 @@ export function switchOnboardingLanguage(): void {
 }
 
 export function openFullByokSettingsFromOnboarding(): void {
-  firstRunOnboardingStore.setState({ apiKeyVisible: false });
+  firstRunOnboardingStore.setState({ ...invalidatePending(), apiKeyVisible: false });
   deps.onOpenFullByokSettings?.();
 }
 
@@ -448,6 +494,8 @@ export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Pr
       isLoopbackBaseUrl(prev.baseUrl)
     ) {
       patch.fetchedModels = [...local.models];
+      patch.connection = "untested";
+      patch.byokStatus = { state: "idle", text: "" };
       patch.baseUrl = local.baseUrl;
       patch.model = local.model;
       patch.selectedPreset = local.runtimeId === "lmstudio" ? "lmstudio" : "ollama";
@@ -464,8 +512,8 @@ export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Pr
 
 export async function fetchModelsForOnboarding(options: { preferAvailable?: boolean } = {}): Promise<void> {
   const s = firstRunOnboardingStore.getState();
-  if (s.fetchingModels) return;
-  const revision = byokDraftRevision;
+  if (s.fetchingModels || s.testingConnection || s.busy) return;
+  const revision = requestRevision;
   const baseUrl = s.baseUrl.trim();
   const urlError = onboardingEndpointError(baseUrl, wb.currentLang);
   if (urlError) {
@@ -511,7 +559,7 @@ export async function fetchModelsForOnboarding(options: { preferAvailable?: bool
         api_key_env: envVar,
       },
     })) as string[];
-    if (revision !== byokDraftRevision) return;
+    if (revision !== requestRevision) return;
     const fetchedModels = Array.isArray(models) ? models : [];
     const selectedModel = firstRunOnboardingStore.getState().model.trim();
     const nextModel =
@@ -521,24 +569,25 @@ export async function fetchModelsForOnboarding(options: { preferAvailable?: bool
     firstRunOnboardingStore.setState({
       fetchedModels,
       model: nextModel,
+      connection: nextModel === currentModel ? s.connection : "untested",
       byokStatus: describeByokModelList(fetchedModels, nextModel, wb.currentLang),
     });
   } catch (err) {
-    if (revision !== byokDraftRevision) return;
+    if (revision !== requestRevision) return;
     const msg = err instanceof Error ? err.message : String(err);
     const prefix = wb.currentLang === "zh" ? "获取模型列表失败" : "Could not list models";
     firstRunOnboardingStore.setState({
       byokStatus: { state: "error", text: describeByokHostError(msg, prefix, wb.currentLang) },
     });
   } finally {
-    if (revision === byokDraftRevision) firstRunOnboardingStore.setState({ fetchingModels: false });
+    if (revision === requestRevision) firstRunOnboardingStore.setState({ fetchingModels: false });
   }
 }
 
 export async function testConnectionForOnboarding(): Promise<void> {
   const s = firstRunOnboardingStore.getState();
-  if (s.testingConnection) return;
-  const revision = byokDraftRevision;
+  if (s.testingConnection || s.fetchingModels || s.busy) return;
+  const revision = requestRevision;
   const baseUrl = s.baseUrl.trim();
   const model = s.model.trim();
   const apiKey = s.apiKey.trim();
@@ -567,6 +616,7 @@ export async function testConnectionForOnboarding(): Promise<void> {
 
   firstRunOnboardingStore.setState({
     testingConnection: true,
+    connection: "untested",
     byokStatus: { state: "pending", text: tf("onboarding.testingConnection", { model }) },
   });
   try {
@@ -580,34 +630,37 @@ export async function testConnectionForOnboarding(): Promise<void> {
       },
       model,
     })) as ByokConnectionTestResult;
-    if (revision !== byokDraftRevision) return;
+    if (revision !== requestRevision) return;
     firstRunOnboardingStore.setState({
+      connection: result.ok ? "verified" : "failed",
       byokStatus: describeByokConnectionTest(result, model, wb.currentLang),
     });
   } catch (err) {
-    if (revision !== byokDraftRevision) return;
+    if (revision !== requestRevision) return;
     const msg = err instanceof Error ? err.message : String(err);
     const prefix = wb.currentLang === "zh" ? "连接失败" : "Connection failed";
     firstRunOnboardingStore.setState({
+      connection: "failed",
       byokStatus: { state: "error", text: describeByokHostError(msg, prefix, wb.currentLang) },
     });
   } finally {
-    if (revision === byokDraftRevision) firstRunOnboardingStore.setState({ testingConnection: false });
+    if (revision === requestRevision) firstRunOnboardingStore.setState({ testingConnection: false });
   }
 }
 
 export async function saveBuiltinAndAdvance(): Promise<void> {
   let s = firstRunOnboardingStore.getState();
-  if (s.busy) return;
+  if (!s.isOpen || s.step !== "configure" || s.track === "mcp" || s.subtab !== "builtin") return;
+  if (s.busy || s.fetchingModels || s.testingConnection) return;
+  const revision = requestRevision;
   const baseUrl = s.baseUrl.trim();
   let model = s.model.trim();
   const apiKey = s.apiKey.trim();
   const preset = ONBOARDING_PROVIDER_PRESETS.find((entry) => entry.id === s.selectedPreset);
   const { hasCredential, hasStoredApiKey, hasEnvApiKey, envVar } = onboardingCredentials(s);
   if (preset?.requiresModelList && hasCredential) {
-    const revision = byokDraftRevision;
     await fetchModelsForOnboarding({ preferAvailable: true });
-    if (revision !== byokDraftRevision) return;
+    if (revision !== requestRevision) return;
     s = firstRunOnboardingStore.getState();
     if (s.apiKey.trim() !== apiKey || s.byokStatus.state === "error") return;
     model = s.model.trim();
@@ -653,6 +706,7 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
       api_key: apiKey || undefined,
       api_key_env: envVar,
     });
+    if (revision !== requestRevision) return;
     if (byokRes.error) {
       firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: byokRes.error } });
       showToast(byokRes.error, "AGENT");
@@ -661,9 +715,10 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
 
     firstRunOnboardingStore.setState({ apiKey: "", apiKeyVisible: false });
 
-    const currentPerm = firstRunOnboardingStore.getState().agentPermission;
+    const currentPerm = s.agentPermission;
     if (wb.SNAP?.agent_permission !== currentPerm) {
       const permRes = await callIpcResult("set_agent_permission", { level: currentPerm });
+      if (revision !== requestRevision) return;
       if (permRes.error) {
         firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: permRes.error } });
         showToast(permRes.error, "AGENT");
@@ -671,53 +726,66 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
       }
     }
 
-    firstRunOnboardingStore.setState({
-      byokStatus: { state: "ok", text: t("onboarding.builtinSavedToast") },
-    });
+    if (!isOnboardingBuiltinSaved(firstRunOnboardingStore.getState())) {
+      firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: t("onboarding.saveNotConfirmed") } });
+      return;
+    }
+    firstRunOnboardingStore.setState({ byokStatus: { state: "ok", text: t("onboarding.builtinSavedToast") } });
     syncByokSettingsAndRuntimeUi(true);
     renderAgentPanel();
     showToast(t("onboarding.builtinSavedToast"), "AGENT");
 
-    if (firstRunOnboardingStore.getState().track === "both") {
-      firstRunOnboardingStore.setState({ subtab: "mcp" });
+    if (s.track === "both") {
+      setOnboardingSubtab("mcp");
     } else {
       advanceOnboardingStep("ready");
-      return;
     }
   } finally {
-    firstRunOnboardingStore.setState((prev) => ({ busy: false, renderTick: prev.renderTick + 1 }));
+    if (revision === requestRevision) firstRunOnboardingStore.setState({ busy: false });
   }
 }
 
 export async function saveMcpAndAdvance(): Promise<void> {
   const s = firstRunOnboardingStore.getState();
-  if (s.busy) return;
+  if (!s.isOpen || s.step !== "configure" || s.track === "builtin" || s.subtab !== "mcp" || s.busy) return;
+  if (s.track === "both" && !isOnboardingBuiltinSaved(s)) {
+    setOnboardingSubtab("builtin");
+    firstRunOnboardingStore.setState({ byokStatus: { state: "warn", text: t("onboarding.saveBuiltinFirst") } });
+    return;
+  }
+  const revision = requestRevision;
   firstRunOnboardingStore.setState({ busy: true });
   try {
     if (wb.SNAP?.mcp_permission !== s.mcpPermission) {
       const permRes = await callIpcResult("set_mcp_permission", { level: s.mcpPermission });
+      if (revision !== requestRevision) return;
       if (permRes.error) {
         firstRunOnboardingStore.setState({ mcpStatus: { state: "error", text: permRes.error } });
         showToast(permRes.error, "MCP");
         return;
       }
     }
-    advanceOnboardingStep("ready");
+    if (!advanceOnboardingStep("ready")) {
+      firstRunOnboardingStore.setState({ mcpStatus: { state: "error", text: t("onboarding.saveNotConfirmed") } });
+    }
   } finally {
-    firstRunOnboardingStore.setState((prev) => ({ busy: false, renderTick: prev.renderTick + 1 }));
+    if (revision === requestRevision) firstRunOnboardingStore.setState({ busy: false });
   }
 }
 
 export async function copyOnboardingMcpSnippet(): Promise<void> {
   const client = firstRunOnboardingStore.getState().mcpClient;
   const snippet = buildMcpClientSnippet(client);
+  firstRunOnboardingStore.setState({ ...resetCopyFeedback(), copiedMcpClient: null });
+  const revision = copyRevision;
   try {
-    await navigator.clipboard?.writeText(snippet);
+    await navigator.clipboard.writeText(snippet);
   } catch {
-    // Clipboard may be unavailable in headless environments
+    if (revision === copyRevision) firstRunOnboardingStore.setState({ copyFailed: true });
+    return;
   }
+  if (revision !== copyRevision) return;
   firstRunOnboardingStore.setState({ copiedMcpClient: client, copyFlashing: true });
-  if (copyFlashTimer) clearTimeout(copyFlashTimer);
   copyFlashTimer = setTimeout(() => {
     copyFlashTimer = null;
     firstRunOnboardingStore.setState({ copyFlashing: false });
@@ -727,6 +795,7 @@ export async function copyOnboardingMcpSnippet(): Promise<void> {
 
 export async function runMcpSelfCheck(): Promise<void> {
   if (firstRunOnboardingStore.getState().checkingMcp) return;
+  const revision = requestRevision;
   if (!getTauriInvoke()) {
     firstRunOnboardingStore.setState({
       mcpStatus: { state: "warn", text: t("onboarding.desktopOnlyWarn") },
@@ -742,6 +811,7 @@ export async function runMcpSelfCheck(): Promise<void> {
       agent_name: "mcp:onboarding-check",
       rpc: buildMcpSelfCheckRpc(Date.now()),
     });
+    if (revision !== requestRevision) return;
     const outcome = summarizeMcpSelfCheck(result, error);
     firstRunOnboardingStore.setState({
       mcpStatus: outcome.ok
@@ -749,7 +819,7 @@ export async function runMcpSelfCheck(): Promise<void> {
         : { state: "error", text: tf("onboarding.mcpCheckFailed", { message: outcome.message }) },
     });
   } finally {
-    firstRunOnboardingStore.setState({ checkingMcp: false });
+    if (revision === requestRevision) firstRunOnboardingStore.setState({ checkingMcp: false });
   }
 }
 
@@ -760,15 +830,13 @@ export function openFirstRunOnboarding(opts?: OpenFirstRunOnboardingOptions): vo
     closeTimer = null;
   }
   const patch: Partial<FirstRunOnboardingStoreState> = {
+    ...resetConnection(),
     isOpen: true,
     visible: true,
     closing: false,
     agentPermission: normalizeOnboardingAgentPermission(wb.SNAP?.agent_permission),
     mcpPermission: normalizeOnboardingMcpPermission(wb.SNAP?.mcp_permission),
     apiKeyVisible: false,
-    fetchingModels: false,
-    testingConnection: false,
-    checkingMcp: false,
   };
   if (opts?.resetToFirstStep !== false) {
     patch.step = "mode";
@@ -799,7 +867,7 @@ export function closeFirstRunOnboarding(
     closeTimer = null;
   }
   const currentTrack = firstRunOnboardingStore.getState().track;
-  byokDraftRevision++;
+  const pending = invalidatePending();
   if (persistStatus) {
     writeFirstRunOnboardingState(persistStatus, currentTrack);
   }
@@ -811,27 +879,23 @@ export function closeFirstRunOnboarding(
 
   if (opts?.immediate || reducedMotion) {
     firstRunOnboardingStore.setState({
+      ...pending,
       isOpen: false,
       visible: false,
       closing: false,
       apiKey: "",
       apiKeyVisible: false,
-      fetchingModels: false,
-      testingConnection: false,
-      checkingMcp: false,
     });
     return;
   }
 
   firstRunOnboardingStore.setState({
+    ...pending,
     isOpen: false,
     visible: true,
     closing: true,
     apiKey: "",
     apiKeyVisible: false,
-    fetchingModels: false,
-    testingConnection: false,
-    checkingMcp: false,
   });
   closeTimer = setTimeout(() => {
     closeTimer = null;

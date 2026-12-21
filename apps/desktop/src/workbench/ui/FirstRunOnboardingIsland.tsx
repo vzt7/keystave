@@ -16,6 +16,7 @@ import {
   finishOnboardingEnterWorkbench,
   finishOnboardingOpenProject,
   firstRunOnboardingStore,
+  isOnboardingBuiltinSaved,
   ONBOARDING_STEP_ORDER,
   ONBOARDING_TRACK_ORDER,
   onboardingCredentials,
@@ -193,6 +194,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const sectionRef = useRef<HTMLElement>(null);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
   const mcpTabsRef = useRef<HTMLDivElement>(null);
+  const mcpCodeRef = useRef<HTMLElement>(null);
   const mcpTabSliderRef = useRef<HTMLSpanElement>(null);
   const presetsRef = useRef<HTMLDivElement>(null);
   const presetSliderRef = useRef<HTMLSpanElement>(null);
@@ -226,6 +228,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const builtinVisible = overlayShown && s.step === "configure" && effectiveSubtabPre === "builtin";
   const langForLayout = wb.currentLang ?? hudLang;
 
+  useEffect(() => {
+    if (mcpVisible && s.copyFailed && mcpCodeRef.current) {
+      window.getSelection()?.selectAllChildren(mcpCodeRef.current);
+    }
+  }, [mcpVisible, s.copyFailed]);
+
   useSlidingTabIndicator(
     mcpTabsRef,
     {
@@ -256,11 +264,15 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     s.track === "mcp" ? "mcp" : s.track === "builtin" ? "builtin" : s.subtab;
 
   const byokReady = Boolean(snap?.byok && isByokReady(snap.byok));
+  const builtinSaved = isOnboardingBuiltinSaved(s);
+  const builtinPending = s.busy || s.fetchingModels || s.testingConnection;
+  const connection = builtinSaved && !snap?.byok?.project_override_enabled ? s.connection : "untested";
+  const verified = connection === "verified";
   const mcpServiceReady = s.mcpStatus.state === "ok";
   const editorial = resolveAsideEditorialCopy(s.step, s.track, effectiveSubtab);
 
   const eff = snap?.byok?.effective_config;
-  const activeModel = (byokReady && eff?.model ? eff.model : s.model.trim()) || "";
+  const activeModel = s.step === "ready" && byokReady && eff?.model ? eff.model : s.model.trim();
   const showBuiltinSpec = s.track !== "mcp" || byokReady;
   const showMcpSpec = s.track !== "builtin" || mcpServiceReady || s.copiedMcpClient !== null;
   const trackModeLabel =
@@ -308,7 +320,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     configuredClientIds: configuredClientList,
   });
   const readyHeroLinked =
-    (s.track === "mcp" || byokReady) &&
+    (s.track === "mcp" || (byokReady && verified)) &&
     (s.track === "builtin" || externalMcpStatus.state === "connected");
   const mcpExternalReady =
     externalMcpStatus.state === "configured" || externalMcpStatus.state === "connected";
@@ -362,14 +374,19 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           provider: eff.provider,
         })
       : null;
+  const connectionLabel = verified
+    ? t("onboarding.connectionVerified")
+    : connection === "failed"
+      ? t("onboarding.connectionFailed")
+      : t("onboarding.connectionUntested");
   const builtinSummaryDetail =
     byokReady && eff
       ? tf("onboarding.summaryBuiltinReady", {
-          provider: eff.provider,
+          connection: connectionLabel,
           model: eff.model,
         })
       : t("onboarding.summaryBuiltinUnset");
-  const permSummaryDetail = permissionDisplayLabel("agent", s.agentPermission);
+  const permSummaryDetail = permissionDisplayLabel("agent", snap?.agent_permission ?? s.agentPermission);
   const discoveredClientsLabel = configuredClientList
     .slice(0, 3)
     .map((id) => clientDisplayLabel(id, lang))
@@ -558,6 +575,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             className="ks-onb-visual-stage"
             id="onboarding-visual-stage"
             data-byok-ready={byokReady ? "true" : "false"}
+            data-byok-verified={verified ? "true" : "false"}
             data-mcp-ready={mcpReadyStage ? "true" : "false"}
           >
             <div className="ks-onb-visual-caption">{t("onboarding.topoTitle")}</div>
@@ -795,7 +813,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   >
                     <Icon
                       name="robot"
-                      className={`ks-onb-subtab-icon${byokReady ? " is-ready" : ""}`}
+                      className={`ks-onb-subtab-icon${verified ? " is-ready" : ""}`}
                     />
                     <span>{t("onboarding.subtabBuiltin")}</span>
                   </button>
@@ -805,6 +823,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     role="tab"
                     aria-selected={effectiveSubtab === "mcp" ? "true" : "false"}
                     data-onboarding-subtab="mcp"
+                    disabled={!builtinSaved || builtinPending}
+                    title={builtinSaved ? undefined : t("onboarding.saveBuiltinFirst")}
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setOnboardingSubtab("mcp");
@@ -978,7 +998,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             type="button"
                             className="ks-onb-well-btn"
                             id="onboarding-fetch-models-btn"
-                            disabled={s.fetchingModels}
+                            disabled={builtinPending}
                             aria-busy={s.fetchingModels ? "true" : "false"}
                             onClick={(ev) => {
                               ev.stopPropagation();
@@ -1061,7 +1081,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         type="button"
                         className="ks-btn"
                         id="onboarding-test-connection-btn"
-                        disabled={s.testingConnection}
+                        disabled={builtinPending}
                         aria-busy={s.testingConnection ? "true" : "false"}
                         onClick={(ev) => {
                           ev.stopPropagation();
@@ -1125,6 +1145,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             role="radio"
                             aria-checked={isActive ? "true" : "false"}
                             data-onboarding-agent-perm={perm.id}
+                            disabled={s.busy}
                             onClick={(ev) => {
                               ev.stopPropagation();
                               setOnboardingAgentPermission(perm.id);
@@ -1218,8 +1239,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           key={s.mcpClient}
                           className="ks-onb-code-hint"
                           id="onboarding-mcp-client-hint"
+                          role="status"
+                          data-copy-failed={s.copyFailed}
                         >
-                          {mcpHintTextForClient(s.mcpClient, lang)}
+                          {s.copyFailed ? t("onboarding.copyFailed") : mcpHintTextForClient(s.mcpClient, lang)}
                         </span>
                         <button
                           type="button"
@@ -1241,7 +1264,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           </span>
                         </button>
                       </div>
-                      <code key={s.mcpClient} className="ks-onb-code-snippet" id="onboarding-mcp-code">
+                      <code ref={mcpCodeRef} key={s.mcpClient} className="ks-onb-code-snippet" id="onboarding-mcp-code">
                         {buildMcpClientSnippet(s.mcpClient)}
                       </code>
                       <div className="ks-onb-code-foot">
@@ -1301,6 +1324,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             role="radio"
                             aria-checked={isActive ? "true" : "false"}
                             data-onboarding-mcp-perm={perm.id}
+                            disabled={s.busy}
                             onClick={(ev) => {
                               ev.stopPropagation();
                               setOnboardingMcpPermission(perm.id);
@@ -1355,7 +1379,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         type="button"
                         className="ks-modal-submit-btn"
                         id="onboarding-step2-primary-btn"
-                        disabled={s.busy}
+                        disabled={effectiveSubtab === "builtin" ? builtinPending : s.busy}
                         onClick={(ev) => {
                           ev.stopPropagation();
                           if (effectiveSubtab === "builtin") {
@@ -1409,7 +1433,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       ) : (
                         <Icon
                           name="robot"
-                          className={`ks-onb-summary-icon${byokReady ? " is-ready" : ""}`}
+                          className={`ks-onb-summary-icon${verified ? " is-ready" : ""}`}
                         />
                       )}
                       <span className="ks-onb-summary-title">

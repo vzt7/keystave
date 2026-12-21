@@ -11,12 +11,15 @@ import { saveByokSettings } from "../settings/byokSettings.ts";
 import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
 import { FirstRunOnboardingIsland } from "../ui/FirstRunOnboardingIsland.tsx";
 import {
+  advanceOnboardingStep,
   dismissFirstRunOnboarding,
   firstRunOnboardingStore,
   maybeAutoOpenFirstRunOnboarding,
   openFirstRunOnboarding,
   renderFirstRunOnboardingUi,
   resetFirstRunOnboardingRuntimeForTest,
+  saveMcpAndAdvance,
+  setOnboardingSubtab,
   wireFirstRunOnboarding,
 } from "./firstRunOnboarding.ts";
 import {
@@ -161,6 +164,19 @@ function readyWaveLinked() {
 }
 
 const ipcCalls: DispatchCall[] = [];
+let delayedIpc: { command: string; wait: Promise<void> } | undefined;
+let connectionOk = true;
+
+function pauseIpc(command: string) {
+  let resume!: () => void;
+  const wait = new Promise<void>((resolve) => { resume = resolve; });
+  delayedIpc = { command, wait };
+  return async () => {
+    delayedIpc = undefined;
+    await act(async () => { resume(); });
+  };
+}
+
 let mockProbe: AgentEnvironmentProbe = {
   local_runtimes: [],
   env_keys: [],
@@ -170,6 +186,8 @@ let mockProbe: AgentEnvironmentProbe = {
 
 beforeEach(() => {
   ipcCalls.length = 0;
+  delayedIpc = undefined;
+  connectionOk = true;
   mockProbe = {
     local_runtimes: [
       {
@@ -214,16 +232,19 @@ beforeEach(() => {
         }
         if (cmd === "byok_list_models") {
           ipcCalls.push({ command: cmd, payload: args });
+          if (delayedIpc?.command === cmd) await delayedIpc.wait;
           return ["deepseek-chat", "deepseek-reasoner"];
         }
         if (cmd === "byok_test_connection") {
           ipcCalls.push({ command: cmd, payload: args });
-          return { ok: true, status: 200, latency_ms: 42, message: "ok" };
+          if (delayedIpc?.command === cmd) await delayedIpc.wait;
+          return { ok: connectionOk, status: connectionOk ? 200 : 503, latency_ms: 42, message: connectionOk ? "ok" : "offline" };
         }
         if (cmd === "dispatch_ipc") {
           const command = String(args.command ?? "");
           const payload = (args.payload ?? {}) as Record<string, unknown>;
           ipcCalls.push({ command, payload });
+          if (delayedIpc?.command === command) await delayedIpc.wait;
           if (command === "configure_byok_provider") {
             const nextSnap = makeFreshSnapshot({
               mcp_permission: wb.SNAP?.mcp_permission ?? "confirm_writes",
@@ -609,7 +630,8 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   });
   expect(byId("onboarding-step-counter").textContent).toBe("03 / 03");
   expect(byId("onboarding-visual-stage").getAttribute("data-byok-ready")).toBe("true");
-  expect(readyWaveLinked()).toBe("true");
+  expect(readyWaveLinked()).toBe("false");
+  expect(byId("onboarding-summary-list").textContent).toContain("连接未验证（deepseek-chat）");
 
   const byokCall = ipcCalls.find((c) => c.command === "configure_byok_provider");
   expect(byokCall?.payload).toMatchObject({
@@ -632,6 +654,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   expect(wb.currentLang).toBe("en");
   expect(byId("onboarding-lang-toggle-btn").textContent).toBe("中文");
   expect(byId("onboarding-aside-headline").textContent).toBe("Your personal causal memory is ready");
+  expect(byId("onboarding-summary-list").textContent).toContain("Connection unverified (deepseek-chat)");
 
   // Finish & open project button persists completed (without secrets) and closes immediately to open modal.
   fireEvent.click(byId("onboarding-finish-open-project-btn"));
@@ -639,6 +662,52 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   expect(readFirstRunOnboardingState()?.status).toBe("completed");
   expect(window.localStorage.getItem(FIRST_RUN_ONBOARDING_STORAGE_KEY)).not.toContain("sk-deepseek");
   expect(onOpenCreateProject).toHaveBeenCalledTimes(1);
+});
+
+test("both tracks require a saved built-in draft even via controller calls or keyboard shortcuts", async () => {
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().probing).toBe(false));
+  fireEvent.click(document.querySelector('[data-onboarding-track="both"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  const mcpTab = document.querySelector<HTMLButtonElement>('[data-onboarding-subtab="mcp"]')!;
+  expect(mcpTab.disabled).toBe(true);
+  fireEvent.click(mcpTab);
+  act(() => setOnboardingSubtab("mcp"));
+  await saveMcpAndAdvance();
+  expect(advanceOnboardingStep("ready")).toBe(false);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", subtab: "builtin" });
+  expect(ipcCalls).toEqual([]);
+
+  fireEvent.keyDown(byId("ks-first-run-onboarding"), { key: "Enter", metaKey: true });
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().subtab).toBe("mcp"));
+  fireEvent.click(byId("onboarding-step2-back-btn"));
+  expect(mcpTab.disabled).toBe(false);
+  fireEvent.click(document.querySelector('[data-onboarding-agent-perm="read_only"]')!);
+  expect(mcpTab.disabled).toBe(true);
+  fireEvent.click(document.querySelector('[data-onboarding-agent-perm="confirm_risky"]')!);
+  expect(mcpTab.disabled).toBe(false);
+  fireEvent.change(byId("onboarding-byok-apikey"), { target: { value: "changed" } });
+  expect(mcpTab.disabled).toBe(true);
+  fireEvent.change(byId("onboarding-byok-apikey"), { target: { value: "" } });
+  fireEvent.change(byId("onboarding-byok-model"), { target: { value: "changed" } });
+  expect(mcpTab.disabled).toBe(true);
+  fireEvent.click(byId("onboarding-step2-skip-btn"));
+  expect(readFirstRunOnboardingState()?.status).toBe("skipped");
+  expect(ipcCalls.map(({ command }) => command)).toEqual(["configure_byok_provider"]);
+});
+
+test("both tracks recheck saved permissions before writing MCP settings", async () => {
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  fireEvent.click(document.querySelector('[data-onboarding-track="both"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().subtab).toBe("mcp"));
+  fireEvent.click(document.querySelector('[data-onboarding-mcp-perm="read_only"]')!);
+  wb.SNAP = { ...wb.SNAP!, agent_permission: "read_only" };
+  fireEvent.keyDown(byId("ks-first-run-onboarding"), { key: "Enter", ctrlKey: true });
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", subtab: "builtin" });
+  expect(byId("onboarding-byok-status").textContent).toContain("先保存");
+  expect(ipcCalls.map(({ command }) => command)).toEqual(["configure_byok_provider"]);
 });
 
 test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy, self-check, and MCP permission", async () => {
@@ -723,6 +792,29 @@ test("the saved title and MCP status stay separate from write permissions in bot
   expect(title()).toBe("Settings saved");
   expect(mcpSummaryDetail()).toBe("Built-in MCP on standby. No external client connected.");
   expect(byId("onboarding-topo-perm-meta").textContent).toBe("Confirm Writes");
+});
+
+test.each(["denied", "missing"])("a %s clipboard leaves the snippet selectable without reporting a copy", async (mode) => {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: mode === "missing" ? undefined : { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+  });
+  try {
+    act(() => openFirstRunOnboarding({ source: "manual" }));
+    fireEvent.click(byId("onboarding-step1-next-btn"));
+    fireEvent.click(document.querySelector('[data-onboarding-mcp-client="cursor"]')!);
+    fireEvent.click(byId("onboarding-copy-mcp-btn"));
+    await vi.waitFor(() => expect(byId("onboarding-mcp-client-hint").textContent).toContain("手动复制"));
+    expect(byId("onboarding-copy-mcp-btn").classList.contains("is-copied")).toBe(false);
+    expect(window.getSelection()?.toString()).toBe(byId("onboarding-mcp-code").textContent);
+    expect(firstRunOnboardingStore.getState().copiedMcpClient).toBeNull();
+    fireEvent.click(byId("onboarding-step2-primary-btn"));
+    expect(mcpSummaryDetail()).toBe("内置 MCP 服务待命，尚未接入外部客户端");
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
 
 test("built-in MCP self-check does not claim an external client is connected", async () => {
@@ -1224,6 +1316,87 @@ async function openBuiltinStep() {
   fireEvent.click(document.querySelector('[data-onboarding-track="builtin"]')!);
   fireEvent.click(byId("onboarding-step1-next-btn"));
 }
+
+test.each(["back", "skip"])("a delayed model list cannot save after %s, even on re-entry", async (action) => {
+  await openBuiltinStep();
+  fireEvent.click(document.querySelector('[data-onboarding-preset="deepseek"]')!);
+  fireEvent.change(byId("onboarding-byok-apikey"), { target: { value: "draft" } });
+  const resume = pauseIpc("byok_list_models");
+  const primary = byId<HTMLButtonElement>("onboarding-step2-primary-btn");
+  fireEvent.click(primary);
+  expect(primary.disabled).toBe(true);
+  fireEvent.keyDown(byId("ks-first-run-onboarding"), { key: "Enter", ctrlKey: true });
+  fireEvent.click(byId(`onboarding-step2-${action}-btn`));
+  if (action === "back") fireEvent.click(byId("onboarding-step1-next-btn"));
+  await resume();
+  expect(ipcCalls.map(({ command }) => command)).toEqual(["byok_list_models"]);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({
+    isOpen: action === "back", step: "configure", fetchingModels: false, busy: false,
+    byokStatus: { state: "idle" }, fetchedModels: [],
+  });
+  if (action === "skip") expect(readFirstRunOnboardingState()?.status).toBe("skipped");
+  else expect(primary.disabled).toBe(false);
+});
+
+test("back during a dispatched save prevents follow-up permission writes and navigation", async () => {
+  await openBuiltinStep();
+  fireEvent.click(document.querySelector('[data-onboarding-agent-perm="read_only"]')!);
+  const resume = pauseIpc("configure_byok_provider");
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  fireEvent.click(byId("onboarding-step2-back-btn"));
+  await resume();
+  expect(ipcCalls.map(({ command }) => command)).toEqual(["configure_byok_provider"]);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "mode", busy: false });
+});
+
+test("a late MCP permission reply cannot finish a skipped guide", async () => {
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(document.querySelector('[data-onboarding-mcp-perm="read_only"]')!);
+  const resume = pauseIpc("set_mcp_permission");
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  fireEvent.click(byId("onboarding-step2-skip-btn"));
+  await resume();
+  expect(ipcCalls.map(({ command }) => command)).toEqual(["set_mcp_permission"]);
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", isOpen: false, busy: false });
+  expect(readFirstRunOnboardingState()?.status).toBe("skipped");
+});
+
+test.each(["model", "apikey"])("changing the %s clears successful and in-flight connection checks", async (field) => {
+  await openBuiltinStep();
+  const testBtn = byId("onboarding-test-connection-btn");
+  const input = byId(`onboarding-byok-${field}`);
+  fireEvent.click(testBtn);
+  await vi.waitFor(() => expect(byId("onboarding-byok-status").textContent).toContain("连接成功"));
+  fireEvent.change(input, { target: { value: "changed" } });
+  expect(byId("onboarding-byok-status").textContent).toBe("");
+  const resume = pauseIpc("byok_test_connection");
+  fireEvent.click(testBtn);
+  expect(firstRunOnboardingStore.getState().testingConnection).toBe(true);
+  fireEvent.change(input, { target: { value: "changed-again" } });
+  await resume();
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ connection: "untested", testingConnection: false });
+  expect(byId("onboarding-byok-status").textContent).toBe("");
+});
+
+test.each([
+  ["untested", "连接未验证"],
+  ["failed", "连接测试失败"],
+  ["verified", "连接已验证"],
+] as const)("an undetected local provider can be saved with %s connection status", async (state, label) => {
+  mockProbe.local_runtimes = [];
+  await openBuiltinStep();
+  if (state !== "untested") {
+    connectionOk = state === "verified";
+    fireEvent.click(byId("onboarding-test-connection-btn"));
+    await vi.waitFor(() => expect(firstRunOnboardingStore.getState().connection).toBe(state));
+  }
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+  expect(byId("onboarding-summary-list").textContent).toContain(`${label}（qwen2.5:14b）`);
+  expect(readyWaveLinked()).toBe(state === "verified" ? "true" : "false");
+  expect(ipcCalls.filter(({ command }) => command === "byok_test_connection")).toHaveLength(state === "untested" ? 0 : 1);
+});
 
 test("advanced settings keep Step 2 open and refresh only the provider draft on a global save", async () => {
   const onOpenFullByokSettings = vi.fn();

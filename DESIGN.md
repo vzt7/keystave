@@ -100,7 +100,7 @@ Dialog inputs and textareas sit in recessed `--surface-well` / `--border-well` c
 
 The first onboarding step groups the three choices in one list with detected external clients below. Hover fades the background, icon and ring without moving text. Selection fades the raised surface between rows and [scatters the radio dot](apps/desktop/src/workbench/ui/useOnboardingTrackMotion.ts) into particles that converge on the new selection. Quick changes redirect the moving particles. Reduced motion switches rows immediately.
 
-The onboarding summary uses a [dot wave](apps/desktop/src/workbench/ui/onboardingWave.ts) between the logos. A single sweep settles into a slow ripple. The wave is continuous and mint when the [selected setup is ready](docs/modules/assistant.md). Otherwise it is gray with a gap in the middle. Leaving the summary or hiding the document stops playback. Reduced motion shows a still frame.
+The onboarding summary uses a [dot wave](apps/desktop/src/workbench/ui/onboardingWave.ts) between the logos. A single sweep settles into a slow ripple. The wave is continuous and mint when [all selected connections are verified](docs/modules/assistant.md). Otherwise it is gray with a gap in the middle. Leaving the summary or hiding the document stops playback. Reduced motion shows a still frame.
 
 ### Shadow transitions
 

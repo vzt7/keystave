@@ -681,7 +681,7 @@
 }
 
 [data-spec-row="mode"] .ks-onb-spec-icon,
-.ks-onb-visual-stage[data-byok-ready="true"] [data-spec-row="builtin"] .ks-onb-spec-icon,
+.ks-onb-visual-stage[data-byok-verified="true"] [data-spec-row="builtin"] .ks-onb-spec-icon,
 .ks-onb-visual-stage[data-mcp-ready="true"] [data-spec-row="mcp"] .ks-onb-spec-icon,
 .ks-onboarding-overlay[data-onboarding-step="ready"] [data-spec-row="vault"] .ks-onb-spec-icon {
   color: #dcdce6;
@@ -1152,7 +1152,12 @@
   transition: color 0.16s ease;
 }
 
-.ks-onb-subtab-btn:hover {
+.ks-onb-subtab-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.ks-onb-subtab-btn:hover:not(:disabled) {
   color: #d4d4df;
 }
 
@@ -1919,6 +1924,10 @@
   animation: ksOnbTabContentIn 0.18s var(--onb-ease-spatial) both;
 }
 
+.ks-onb-code-hint[data-copy-failed="true"] {
+  color: #fda4af;
+}
+
 .ks-onb-copy-btn {
   display: inline-flex;
   align-items: center;
@@ -1959,6 +1968,8 @@
 
 .ks-onb-code-snippet {
   display: block;
+  -webkit-user-select: text;
+  user-select: text;
   padding: 14px 16px;
   max-height: 176px;
   overflow-y: auto;

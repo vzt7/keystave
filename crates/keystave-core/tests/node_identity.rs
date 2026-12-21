@@ -119,6 +119,7 @@ fn simultaneous_anonymous_creations_keep_both_nodes_and_return_their_committed_i
 #[test]
 fn external_mcp_mainline_upserts_still_require_a_stable_id() {
     let (tmp, mut vault) = project();
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
     let response = handle_rpc_value(
         &mut vault,
         &json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
@@ -133,6 +134,7 @@ fn external_mcp_mainline_upserts_still_require_a_stable_id() {
 #[test]
 fn cross_case_mcp_rewrite_is_refused_before_writing_but_same_case_rewrite_works() {
     let (tmp, mut vault) = project();
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
     vault.upsert(&fact("alpha", "shared"), "test").unwrap();
     let before = vault.snapshot_hash().unwrap();
     let response = handle_rpc_value(

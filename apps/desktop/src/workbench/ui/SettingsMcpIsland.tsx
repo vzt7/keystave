@@ -124,7 +124,7 @@ export function SettingsMcpIsland({
 
   const mcpScope =
     snap?.system_tray?.mcp_project_scope ?? wb.systemTrayUiState.mcpProjectScope ?? "all";
-  const mcpPermission = snap?.mcp_permission ?? "allow_writes";
+  const mcpPermission = snap?.mcp_permission ?? "confirm_writes";
   const iconStatusMode =
     snap?.system_tray?.tray_icon_status_mode ?? wb.systemTrayUiState.trayIconStatusMode ?? "none";
   const menuShowStatus =

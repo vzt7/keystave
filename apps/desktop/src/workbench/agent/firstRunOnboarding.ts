@@ -122,7 +122,7 @@ function createInitialState(): FirstRunOnboardingStoreState {
     apiKeyPlaceholder: DEFAULT_API_KEY_PLACEHOLDER,
     model: "",
     agentPermission: "confirm_risky",
-    mcpPermission: "allow_writes",
+    mcpPermission: "confirm_writes",
     mcpClient: "prompt",
     mcpClientManuallyChosen: false,
     fetchedModels: [],
@@ -157,7 +157,7 @@ export function normalizeOnboardingAgentPermission(raw: string | undefined): str
 
 export function normalizeOnboardingMcpPermission(raw: string | undefined): string {
   const clean = raw?.trim() ?? "";
-  return VALID_MCP_PERMS.has(clean) ? clean : "allow_writes";
+  return VALID_MCP_PERMS.has(clean) ? clean : "confirm_writes";
 }
 
 function inferPresetFromEndpoint(prov: PiProviderKind, baseUrl: string): OnboardingPresetId | null {

@@ -35,6 +35,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         .expect("Failed to execute ks init");
     assert!(init_out.status.success());
     swap_tutorial_for_sample(&vault_path);
+    keystave_core::Vault::write_mcp_permission_to_ks_dir(&ks_home, "allow_writes").unwrap();
 
     // 2. Spawn `ks mcp --vault <vault>` over stdio and simulate a Cursor E2E session
     let mut child = Command::new(ks_bin)
@@ -245,6 +246,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         .expect("Failed to execute ks init on primary");
     assert!(init_primary.status.success());
     swap_tutorial_for_sample(&primary_path);
+    keystave_core::Vault::write_mcp_permission_to_ks_dir(&ks_home, "allow_writes").unwrap();
 
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",

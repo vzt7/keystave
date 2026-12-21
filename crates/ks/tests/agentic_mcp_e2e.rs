@@ -197,6 +197,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
     let adr_case_path = vault_root.join(".keystave/cases/adr-201-wal-checkpoint-storm.md");
     let original_adr_bytes = fs::read(&adr_case_path).expect("read original adr case");
 
+    keystave_core::Vault::write_mcp_permission_to_ks_dir(&ks_home, "allow_writes").unwrap();
     let mut agent = LiveMcpAgentSession::spawn(&vault_root, &ks_home, json!({}));
 
     // Turn 1: Discover server contract & list tools.
@@ -408,6 +409,7 @@ fn external_mcp_undo_restores_the_targeted_mutation() {
 
     let case_path = vault_root.join(".keystave/cases/getting-started.md");
     let before = fs::read(&case_path).expect("read tutorial case");
+    keystave_core::Vault::write_mcp_permission_to_ks_dir(&ks_home, "allow_writes").unwrap();
     let mut agent = LiveMcpAgentSession::spawn(&vault_root, &ks_home, json!({}));
 
     let write = agent.call_tool(

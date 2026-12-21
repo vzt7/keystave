@@ -12,6 +12,8 @@ const CASE: &str = ".keystave/cases/2025-w-partnership.md";
 fn fresh_vault() -> (TempDir, Vault) {
     let tmp = TempDir::new().expect("tempdir");
     let vault = fixtures::init_with_w_partnership_sample(tmp.path()).expect("init");
+    // Exercise the write guards after permission has been granted.
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
     (tmp, vault)
 }
 

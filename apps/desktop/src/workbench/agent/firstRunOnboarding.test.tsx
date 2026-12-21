@@ -72,7 +72,7 @@ function makeFreshSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSna
     vault_files: [],
     entity_names: [],
     agent_permission: "confirm_risky",
-    mcp_permission: "allow_writes",
+    mcp_permission: "confirm_writes",
     byok: {
       byok_configured: false,
       global_config: {
@@ -209,6 +209,7 @@ beforeEach(() => {
           ipcCalls.push({ command, payload });
           if (command === "configure_byok_provider") {
             const nextSnap = makeFreshSnapshot({
+              mcp_permission: wb.SNAP?.mcp_permission ?? "confirm_writes",
               byok: {
                 byok_configured: Boolean(payload.enabled ?? true),
                 global_config: {
@@ -260,7 +261,7 @@ beforeEach(() => {
           if (command === "set_mcp_permission") {
             const nextSnap = makeFreshSnapshot({
               ...wb.SNAP,
-              mcp_permission: String(payload.level ?? "allow_writes"),
+              mcp_permission: String(payload.level ?? "confirm_writes"),
             });
             wb.SNAP = nextSnap;
             hudStore.getState().setSnapshot(nextSnap);
@@ -606,6 +607,9 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
     value: { writeText },
   });
 
+  const snap = makeFreshSnapshot({ mcp_permission: "allow_writes" });
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
   wireFirstRunOnboarding();
   act(() => {
     openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
@@ -783,26 +787,26 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
 
   await vi.waitFor(() => {
     expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
-    expect(byId("onboarding-env-strip").querySelectorAll("[data-agent-brand-logo]").length).toBe(6);
+    expect(byId("onboarding-env-strip").querySelectorAll("[data-agent-brand-logo]").length).toBe(5);
   });
 
   const envStrip = byId("onboarding-env-strip");
-  for (const id of ["windsurf", "cursor", "vscode", "antigravity", "gemini_cli", "zed"]) {
+  for (const id of ["windsurf", "cursor", "vscode", "antigravity", "gemini_cli"]) {
     expect(envStrip.querySelector(`[data-agent-brand-logo="${id}"] svg`)).not.toBeNull();
   }
-  expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("6");
+  expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("5");
 
   // Step 2 prioritizes Prompt first, then installed mainstream clients, mounts gliding pill slider, keeps logos on every tab, and hosts self-check inside code box footer.
   fireEvent.click(byId("onboarding-step1-next-btn"));
   expect(byId("onboarding-mcp-tabs").querySelector(".ks-onb-mcp-tab-slider")).not.toBeNull();
   expect(byId("onboarding-mcp-permission-row").querySelector(".ks-onb-perm-slider")).not.toBeNull();
-  expect(byId("onboarding-mcp-permission-row").getAttribute("data-active-perm-index")).toBe("2");
+  expect(byId("onboarding-mcp-permission-row").getAttribute("data-active-perm-index")).toBe("1");
   const tabs = [...byId("onboarding-mcp-tabs").querySelectorAll<HTMLElement>("[data-onboarding-mcp-client]")];
   expect(tabs[0]?.getAttribute("data-onboarding-mcp-client")).toBe("prompt");
   expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
   expect(byId("onboarding-mcp-code").textContent).toContain("Configure Keystave as a stdio MCP server");
   expect(byId("onboarding-mcp-code").textContent).not.toContain("keystave_overview");
-  expect(tabs.slice(1, 7).every((el) => el.getAttribute("data-cli-installed") === "true")).toBe(true);
+  expect(tabs.slice(1, 6).every((el) => el.getAttribute("data-cli-installed") === "true")).toBe(true);
   expect(tabs.every((el) => el.querySelector("[data-agent-brand-logo] svg") !== null)).toBe(true);
   const codeBox = document.querySelector<HTMLElement>("#onboarding-mcp-panel .ks-onb-code-box")!;
   const codeFoot = codeBox.querySelector<HTMLElement>(".ks-onb-code-foot")!;
@@ -991,7 +995,7 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
   expect(targets).toEqual(["codex", "antigravity"]);
 
   const summaryText = byId("onboarding-summary-list").textContent ?? "";
-  expect(summaryText).toContain("已检测到接入 Codex、Antigravity（允许写入）");
+  expect(summaryText).toContain("已检测到接入 Codex、Antigravity（写入前确认）");
   expect(summaryText).not.toMatch(/（[^）]*（|\([^)]*\(/);
 });
 

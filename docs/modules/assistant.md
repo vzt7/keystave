@@ -67,6 +67,8 @@ A principle draft locks its fields, source chips and submit action until the wri
 - `confirm_risky` *(default)*: allows `write`, confirms `danger`.
 - `autonomous`: allows all.
 
+The external MCP permission defaults to `confirm_writes` when no explicit `[mcp] permission` is configured. Existing explicit `allow_writes` settings remain unchanged. Clients without MCP elicitation receive a refusal for unconfirmed writes.
+
 Confirmations render an in-feed approval card (`agentConfirm.ts`). Declines or aborts return a non-retriable tool refusal. Before approval, the [gate](../../apps/desktop/src/piAgentRuntime.ts) rejects undeclared upsert fields and binds the destination and node metadata shown in the card. On main, an omitted case uses the case open when the turn began. Without an open case, structured writes require a case ID and plain notes default to `inbox-dump`. Scenario steps use the branch's declared case unless the caller explicitly supplies a matching case.
 
 Immediate scenario creation requires an explicit pivot before approval. A draft may leave the pivot open for the user to choose.

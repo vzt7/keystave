@@ -73,8 +73,8 @@ const AGENT_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: b
 
 const MCP_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: boolean }> = [
   { id: "read_only", labelKey: "onboarding.mcpPermReadOnly" },
-  { id: "confirm_writes", labelKey: "onboarding.mcpPermConfirmWrites" },
-  { id: "allow_writes", labelKey: "onboarding.mcpPermAllowWrites", recommended: true },
+  { id: "confirm_writes", labelKey: "onboarding.mcpPermConfirmWrites", recommended: true },
+  { id: "allow_writes", labelKey: "onboarding.mcpPermAllowWrites" },
 ];
 
 function mcpHintTextForClient(client: OnboardingMcpClientId, lang: "zh" | "en"): string {

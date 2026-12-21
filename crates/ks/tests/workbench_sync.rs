@@ -41,6 +41,7 @@ fn a_watcher_batch_after_an_independent_mcp_commit_refreshes_exactly_once() {
     let root = tmp.path().join("vault");
     let home = tmp.path().join("home");
     let vault = Vault::init_bare(&root).unwrap();
+    Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
     let mut wb = WorkbenchController::new_with_home(home.clone(), Some(vault), 640, 360).unwrap();
     let open = wb.snapshot_state().unwrap().active_file_path;
     let before = wb.revisions();

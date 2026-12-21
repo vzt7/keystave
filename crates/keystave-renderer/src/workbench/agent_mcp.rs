@@ -262,7 +262,7 @@ impl WorkbenchController {
         let opts = McpCallOptions {
             channel: &channel,
             permission: McpPermission::parse(&self.mcp_permission)
-                .unwrap_or(McpPermission::AllowWrites),
+                .unwrap_or(McpPermission::DEFAULT),
             pin_writes_to_vault,
             precomputed_semantic,
         };

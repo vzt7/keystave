@@ -218,7 +218,7 @@ export const I18N_EN: Record<string, string> = {
   "settings.mcpPermissionDesc": "How external agents may change documents over MCP.",
   "settings.mcpPermReadOnly": "Read-only: recall only, never change",
   "settings.mcpPermConfirmWrites": "Ask before every write",
-  "settings.mcpPermAllowWrites": "Allow writes (default, undoable)",
+  "settings.mcpPermAllowWrites": "Allow direct writes (undoable)",
   "settings.agentPermissionLabel": "Agent Permission",
   "settings.agentPermissionDesc": "Control which Agent actions require confirmation.",
   "settings.agentPermReadOnly": "Read-only: look and navigate, never change",

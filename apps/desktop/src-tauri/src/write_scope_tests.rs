@@ -244,6 +244,7 @@ fn mcp_write_requires_a_compatible_project_pin() {
     let b = tmp.path().join("b");
     let bridge = TauriHostBridge::open_or_init(&a, 640, 360).unwrap();
     let send = |cmd: &str, args| bridge.dispatch_ipc_command(cmd, args).unwrap();
+    send("set_mcp_permission", json!({"level":"allow_writes"}));
     let first = snapshot(&bridge);
     let other = send("open_or_init_project_directory", json!({"path":b}));
     send(

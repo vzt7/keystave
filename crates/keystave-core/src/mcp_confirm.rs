@@ -1,9 +1,9 @@
 //! What external agents may change over MCP, and how Keystave asks the user first.
 //!
 //! `[mcp] permission` (primary root `config.toml`) is one of [`MCP_PERMISSION_LEVELS`]:
-//! `read_only` refuses every write, `confirm_writes` asks the user before each write through MCP
-//! elicitation, `allow_writes` (the default) lets writes run (MCP clients usually ask on their own
-//! side; every write is still undoable from `mutation_log`). Reads are never gated.
+//! `read_only` refuses every write, `confirm_writes` (the default) asks the user before each write
+//! through MCP elicitation, and `allow_writes` lets writes run (every write is still undoable from
+//! `mutation_log`). Reads are never gated.
 //!
 //! - **MCP `2026-07-28` (stateless)**: the tool call answers with an `InputRequiredResult`
 //!   holding an `elicitation/create` form and a blake3-MAC signed `requestState`; the client shows
@@ -20,7 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 pub const MCP_PERMISSION_LEVELS: [&str; 3] = ["read_only", "confirm_writes", "allow_writes"];
-pub const DEFAULT_MCP_PERMISSION: &str = "allow_writes";
+pub const DEFAULT_MCP_PERMISSION: &str = McpPermission::DEFAULT.as_str();
 
 /// The key of Keystave's confirmation inside `inputRequests` / `inputResponses`.
 pub const CONFIRM_INPUT_KEY: &str = "keystave_confirm";
@@ -36,6 +36,8 @@ pub enum McpPermission {
 }
 
 impl McpPermission {
+    pub const DEFAULT: Self = Self::ConfirmWrites;
+
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim() {
             "read_only" => Some(Self::ReadOnly),
@@ -45,7 +47,7 @@ impl McpPermission {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::ReadOnly => "read_only",
             Self::ConfirmWrites => "confirm_writes",

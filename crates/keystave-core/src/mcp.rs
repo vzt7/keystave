@@ -196,8 +196,8 @@ pub fn is_jsonrpc_notification_or_response(payload: &Value) -> bool {
 }
 
 /// `[mcp] permission` for an external MCP call: checks any explicit project-level override in
-/// `<vault>/.keystave/config.toml` first, else the app-wide `<ks_home>/config.toml` (`allow_writes`
-/// when unset or unknown).
+/// `<vault>/.keystave/config.toml` first, else the app-wide `<ks_home>/config.toml`
+/// (`confirm_writes` when unset or unknown).
 pub fn mcp_permission_of(vault: &Vault) -> McpPermission {
     if let Some(explicit) =
         Vault::read_explicit_mcp_permission_from_ks_dir(&vault.root().join(".keystave"))
@@ -208,7 +208,7 @@ pub fn mcp_permission_of(vault: &Vault) -> McpPermission {
     }
     let ks_home = effective_ks_home_for_vault(vault.root());
     McpPermission::parse(Vault::read_mcp_permission_from_ks_dir(&ks_home))
-        .unwrap_or(McpPermission::AllowWrites)
+        .unwrap_or(McpPermission::DEFAULT)
 }
 
 /// Runs the Keystave Headless MCP Server over `stdio` (JSON-RPC 2.0 line-delimited) against an
@@ -437,7 +437,7 @@ fn dispatch_stdio_single<R: BufRead, W: Write>(
     let permission = vault
         .as_deref()
         .map(mcp_permission_of)
-        .unwrap_or(McpPermission::AllowWrites);
+        .unwrap_or(McpPermission::DEFAULT);
     let opts = McpCallOptions {
         channel: "mcp",
         permission,

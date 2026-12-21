@@ -199,7 +199,7 @@ export const I18N_ZH: Record<string, string> = {
   "settings.mcpPermissionDesc": "外部 Agent 通过 MCP 修改文档时的规则。",
   "settings.mcpPermReadOnly": "只读：只能检索，不能修改",
   "settings.mcpPermConfirmWrites": "每次写入前确认",
-  "settings.mcpPermAllowWrites": "允许写入（默认，可撤销）",
+  "settings.mcpPermAllowWrites": "允许直接写入（可撤销）",
   "settings.agentPermissionLabel": "Agent 权限",
   "settings.agentPermissionDesc": "决定内置 Agent 执行修改操作前是否需要确认。",
   "settings.agentPermReadOnly": "只读：只查看和导航，不修改",

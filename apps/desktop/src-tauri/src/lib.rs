@@ -2513,7 +2513,7 @@ mod tests {
         let snap = bridge
             .dispatch_ipc_command("snapshot_state", json!({}))
             .expect("snapshot");
-        assert_eq!(snap["mcp_permission"], "allow_writes");
+        assert_eq!(snap["mcp_permission"], "confirm_writes");
         bridge
             .dispatch_ipc_command("set_mcp_permission", json!({ "level": "read_only" }))
             .expect("set");
@@ -3165,15 +3165,16 @@ mod tests {
             )
             .expect("ipc 23 dispatch_builtin_mcp_rpc tools/list");
         assert_eq!(r23_tools["rpc_response"]["id"], 101);
-        assert_eq!(
-            r23_tools["rpc_response"]["result"]["tools"]
-                .as_array()
-                .unwrap()
-                .len(),
-            7
-        );
+        let tools = r23_tools["rpc_response"]["result"]["tools"]
+            .as_array()
+            .unwrap();
+        assert_eq!(tools.len(), 8);
+        assert!(tools.iter().any(|tool| tool["name"] == "keystave_undo"));
         assert_eq!(r23_tools["snapshot"]["system_tray"]["mcp_call_count"], 1);
 
+        bridge
+            .dispatch_ipc_command("set_mcp_permission", json!({ "level": "allow_writes" }))
+            .expect("allow the direct MCP write in this scenario");
         let r23_upsert = bridge
             .dispatch_current(
                 "dispatch_builtin_mcp_rpc",

@@ -153,6 +153,7 @@ fn discovery_tells_agents_when_to_use_each_tool() {
 #[test]
 fn upsert_writes_the_advertised_sources_as_citations() {
     let (tmp, mut vault) = fresh_vault();
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
     fs::write(tmp.path().join("interview.md"), "first\nsecond").unwrap();
     let reply = rpc(
         &mut vault,
@@ -363,8 +364,34 @@ fn read_only_refuses_writes_but_not_reads() {
 }
 
 #[test]
+fn unset_mcp_permission_defaults_to_confirm_writes() {
+    let (tmp, mut vault) = fresh_vault();
+    assert_eq!(
+        Vault::read_mcp_permission_from_root(tmp.path()),
+        "confirm_writes"
+    );
+    let before = fs::read_to_string(tmp.path().join(CASE)).unwrap();
+    let response = rpc(
+        &mut vault,
+        "tools/call",
+        json!({
+            "name": "keystave_upsert",
+            "arguments": upsert_args(),
+            "_meta": meta(json!({ "elicitation": { "form": {} } }))
+        }),
+    );
+    assert_eq!(response["result"]["resultType"], "input_required");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join(CASE)).unwrap(),
+        before,
+        "the default must not execute an external write without confirmation"
+    );
+}
+
+#[test]
 fn undo_restores_a_specific_mutation_and_is_confirmed_like_other_writes() {
     let (tmp, mut vault) = fresh_vault();
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
     let before = fs::read_to_string(tmp.path().join(CASE)).unwrap();
     let write = rpc(
         &mut vault,
@@ -822,6 +849,7 @@ fn stdio_handles_jsonrpc_batches_and_no_vault_gracefully() {
 #[test]
 fn invalid_tool_citations_leave_files_and_history_untouched() {
     let (tmp, mut vault) = fresh_vault();
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
     fs::write(tmp.path().join("interview.md"), "one\ntwo").unwrap();
     let path = tmp.path().join(CASE);
     let before = fs::read(&path).unwrap();

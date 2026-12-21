@@ -545,6 +545,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-agent-session-delete",
     "allow-plugin-state-load",
     "allow-plugin-state-save",
+    "allow-plugin-state-merge-source-index-consent",
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",

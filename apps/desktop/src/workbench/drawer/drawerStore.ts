@@ -34,6 +34,7 @@ export interface SourceExtractPopoverView {
 }
 
 export interface DrawerStoreState {
+  canvasReview: ProjectScope | null;
   mutationDiff: DocMutationDiffView | null;
   docHeaderRev: number;
   docProperties: DocPropertiesView;
@@ -53,6 +54,7 @@ const initialExtractPopover: SourceExtractPopoverView = {
 };
 
 const initialState: DrawerStoreState = {
+  canvasReview: null,
   mutationDiff: null,
   docHeaderRev: 0,
   docProperties: { title: "Keystave", entries: [] },
@@ -60,6 +62,10 @@ const initialState: DrawerStoreState = {
 };
 
 export const drawerStore = createStore<DrawerStoreState>(() => ({ ...initialState }));
+
+export function closeCanvasReview(): void {
+  if (drawerStore.getState().canvasReview) drawerStore.setState({ canvasReview: null });
+}
 
 export function setDocMutationDiffView(view: DocMutationDiffView | null): void {
   drawerStore.setState({ mutationDiff: view });
@@ -79,6 +85,7 @@ export function setSourceExtractPopoverView(view: SourceExtractPopoverView): voi
 
 export function resetDrawerStoreForTest(): void {
   drawerStore.setState({
+    canvasReview: null,
     mutationDiff: null,
     docHeaderRev: 0,
     docProperties: { title: "Keystave", entries: [] },

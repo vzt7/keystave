@@ -4163,18 +4163,6 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
   assert.ok(WORKBENCH_CSS.includes("caret-color: #FAF9F5 !important;"));
   assert.ok(WORKBENCH_CSS.includes("cursor: text !important;"));
 
-  // Sidebar document groups order: cases -> principles -> sources (owned by SidebarDocsIsland.tsx)
-  const sidebarDocsTsx = readFileSync(
-    new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
-    "utf8",
-  );
-  const casesIdx = sidebarDocsTsx.indexOf('t("sidebar.groupCases")');
-  const principlesIdx = sidebarDocsTsx.indexOf('t("sidebar.groupPrinciples")');
-  const sourcesIdx = sidebarDocsTsx.indexOf('t("sidebar.groupSources")');
-  assert.ok(
-    casesIdx > 0 && principlesIdx > casesIdx && sourcesIdx > principlesIdx,
-    "Expected sidebar document groups to be ordered: cases -> principles -> sources",
-  );
 });
 
 test("What-If swimlane title drag, promote/discard confirmation popover, and undo compatibility", async () => {
@@ -8661,7 +8649,9 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
   const initialCollapsed = new Set<"cases" | "principles" | "sources">();
   const afterCollapseSources = toggleSidebarFolderCollapsed(initialCollapsed, "sources");
   const groups = buildSidebarFileTreeGroups(sampleFiles, "proj-atlas", afterCollapseSources);
-  assert.equal(groups.length, 3);
+  assert.deepEqual(groups.map(group => group.labelI18nKey), [
+    "sidebar.groupCases", "sidebar.groupPrinciples", "sidebar.groupSources",
+  ]);
 
   assert.ok(!INDEX_HTML.includes('data-i18n="sidebar.docs"'));
   assert.ok(!INDEX_HTML.includes('class="ks-sidebar-action-dot'));
@@ -8674,7 +8664,7 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
   assert.ok(WORKBENCH_CSS.includes(".tree-vault-root"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pills"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pill"));
-  assert.ok(WORKBENCH_CSS.includes(".tree-scope-dot"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-scope-slider"));
   assert.ok(WORKBENCH_CSS.includes(".is-source-unextracted"));
   assert.ok(WORKBENCH_CSS.includes(".is-source-updated"));
 

@@ -185,7 +185,9 @@ test("SidebarDocsIsland preserves keyed row DOM nodes across optimistic active c
   render(<SidebarDocsIsland />);
 
   const listEl = document.getElementById("vault-file-list")!;
-  expect(document.getElementById("sidebar-doc-count-pill")?.textContent).toBe("4");
+  expect(document.getElementById("sidebar-doc-count-pill")?.textContent).toBe("4 个文件");
+  expect([...document.querySelectorAll(".tree-scope-pill")].map(el => el.textContent))
+    .toEqual(["全部", "笔记", "案例", "原则"]);
 
   const alphaBefore = listEl.querySelector<HTMLElement>(
     '.tree-item[data-rel-path="sources/alpha.md"]',

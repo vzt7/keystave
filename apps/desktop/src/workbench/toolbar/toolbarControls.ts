@@ -267,7 +267,7 @@ export async function focusCanvasScopeDocument(relPath: string, caseId?: string)
 }
 
 export function wireCanvasDocScopeToggle(): void {
-  // Canvas Scope Toggle + Hover Droplist Select (`全部文档` ⇄ `当前文档` + scalable direct doc switcher)
+  // Canvas Scope Toggle + Hover Droplist Select (`画布文档` ⇄ `当前文档` + scalable direct doc switcher)
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
     scopeToggleBtn.onclick = (ev) => {

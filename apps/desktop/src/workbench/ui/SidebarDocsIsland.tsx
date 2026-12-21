@@ -449,10 +449,6 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
       activeSelector: ".tree-scope-pill.active",
       axis: "both",
       scrollActiveIntoView: true,
-      onSync: (activeEl, slider) => {
-        const tier = activeEl?.dataset.folderFilter ?? "all";
-        slider.dataset.tier = tier;
-      },
     },
     [activeFilter, activeDocsViewMode, lang],
   );
@@ -614,7 +610,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                   </button>
                 ) : null}
                 <span className="tree-vault-root-badge" id="sidebar-doc-count-pill">
-                  {snap?.vault_files.length ?? 0}
+                  {tf(snap?.vault_files.length === 1 ? "sidebar.oneFile" : "sidebar.fileCount", { n: snap?.vault_files.length ?? 0 })}
                 </span>
               </span>
             </div>
@@ -627,60 +623,28 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                 aria-label={t("sidebar.localDir")}
               >
                 <span className="ks-tab-slider tree-scope-slider" data-slot="tab-slider" aria-hidden="true" />
-                <button
-                  type="button"
-                  className={`tree-scope-pill${activeFilter === "all" ? " active" : ""}`}
-                  data-folder-filter="all"
-                  aria-pressed={activeFilter === "all" ? "true" : "false"}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    selectDocsFolderFilter("all");
-                  }}
-                >
-                  {t("sidebar.filterAll")}
-                </button>
-                <button
-                  type="button"
-                  className={`tree-scope-pill case-tier${activeFilter === "cases" ? " active" : ""}`}
-                  data-folder-filter="cases"
-                  title={t("sidebar.groupCases")}
-                  aria-pressed={activeFilter === "cases" ? "true" : "false"}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    selectDocsFolderFilter("cases");
-                  }}
-                >
-                  <span className="tree-scope-dot" />
-                  cases/
-                </button>
-                <button
-                  type="button"
-                  className={`tree-scope-pill principle-tier${activeFilter === "principles" ? " active" : ""}`}
-                  data-folder-filter="principles"
-                  title={t("sidebar.groupPrinciples")}
-                  aria-pressed={activeFilter === "principles" ? "true" : "false"}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    selectDocsFolderFilter("principles");
-                  }}
-                >
-                  <span className="tree-scope-dot" />
-                  principles/
-                </button>
-                <button
-                  type="button"
-                  className={`tree-scope-pill source-tier${activeFilter === "sources" ? " active" : ""}`}
-                  data-folder-filter="sources"
-                  title={t("sidebar.groupSources")}
-                  aria-pressed={activeFilter === "sources" ? "true" : "false"}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    selectDocsFolderFilter("sources");
-                  }}
-                >
-                  <span className="tree-scope-dot" />
-                  sources/
-                </button>
+                {([
+                  ["all", "sidebar.filterAll"],
+                  ["sources", "sidebar.filterNotes"],
+                  ["cases", "sidebar.filterCases"],
+                  ["principles", "sidebar.filterPrinciples"],
+                ] as const).map(([tier, label]) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    role="tab"
+                    className={`tree-scope-pill${activeFilter === tier ? " active" : ""}`}
+                    data-folder-filter={tier}
+                    aria-selected={activeFilter === tier}
+                    title={tier === "all" ? undefined : `${tier}/`}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      selectDocsFolderFilter(tier);
+                    }}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
               </div>
             ) : null}
           </div>

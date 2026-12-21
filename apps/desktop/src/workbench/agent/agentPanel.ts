@@ -116,7 +116,7 @@ export function tryFocusAgentComposerOnKey(ev: KeyboardEvent): boolean {
   if (!isAgentPanelVisible() || isBlockingOverlayOpen()) return false;
 
   const panelEl = document.getElementById("agent-panel-view");
-  if (!panelEl || panelEl.getAttribute("data-byok-ready") === "false") {
+  if (!panelEl || panelEl.getAttribute("data-byok-ready") === "false" || panelEl.querySelector("#canvas-note-review:not(:empty)")) {
     return false;
   }
 

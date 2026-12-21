@@ -379,7 +379,7 @@ export function wireOutsideClickDismissal(): void {
       if (isAgentQuickConfirmPopoverOpen()) {
         const popEl = document.getElementById("agent-quick-confirm-popover");
         const clickedQuickTrigger = target?.closest(
-          '[data-quick-local-enable], [data-onboard], [data-chip-kind="confirm_onboard_execute"]',
+          '[data-quick-local-enable], [data-onboard], [data-canvas-preview], [data-chip-kind="confirm_onboard_execute"]',
         );
         if (target && !eventTargetsElement(ev, popEl) && !clickedQuickTrigger) {
           closeAgentQuickConfirmPopover("close");

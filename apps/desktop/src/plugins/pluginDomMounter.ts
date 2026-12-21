@@ -736,6 +736,7 @@ export class PluginDomMounter {
           this.env.activateBottomDockTab(ext.id, true);
         });
       }
+      if (tabBtn.title !== titleText) tabBtn.title = titleText;
       this.insertTabButtonByOrder(tabsEl, tabBtn, orderVal);
       let badgeVal: string | number | null | undefined = null;
       if (ext.badgeCount) {

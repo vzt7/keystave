@@ -34,6 +34,7 @@
     box-shadow: 0 -14px 34px rgba(0, 0, 0, 0.62);
   }
   .aeon-dock-layer-header {
+    container: dock-header / inline-size;
     height: 36px;
     min-height: 36px;
     padding: 0 12px;
@@ -53,7 +54,7 @@
     flex-wrap: nowrap;
     min-width: 0;
     flex: 0 0 auto;
-    max-width: 40%;
+    max-width: calc(100% - 140px);
     overflow-x: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
@@ -125,6 +126,18 @@
       opacity: 1;
       transform: translate3d(0, 0, 0);
     }
+  }
+  .ks-graph-pane:has(#canvas-empty-guide:not(:empty)) #timeline-active-summary {
+    display: none;
+  }
+  .ks-graph-pane:has(#canvas-empty-guide:not(:empty)) :is(#time-scrubber-label, .tl-metric-pill) {
+    background: transparent;
+    border-color: transparent;
+    padding-inline: 3px;
+    min-width: 0;
+    font-family: var(--font-sans);
+    font-weight: 400;
+    color: var(--text-secondary);
   }
   .tl-active-summary-badge {
     display: inline-flex;
@@ -467,6 +480,30 @@
   }
 
   /* Recessed Chronograph Vernier Ruler Well (Zero Gradients, Fixed 52px Height, Multi-LOD & Zoomable) */
+  /* Adapt to the canvas between the two drawers, independently of window width. */
+  @container dock-header (max-width: 820px) {
+    #timeline-active-summary { display: none; }
+    .aeon-dock-tab-btn { padding-inline: 6px; }
+  }
+  @container dock-header (max-width: 680px) {
+    .tl-metric-pill:not(:first-child) { display: none; }
+    .aeon-dock-tabs { gap: 1px; }
+  }
+  @container dock-header (max-width: 515px) {
+    .aeon-dock-tab-btn > span:not(.ks-icon) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    #time-scrubber-label { min-width: 0; padding-inline: 4px; }
+  }
+  @container dock-header (max-width: 355px) {
+    #timeline-metrics-strip { display: none; }
+    .aeon-dock-tabs { max-width: calc(100% - 124px); }
+    .aeon-dock-tab-btn { padding-inline: 4px; }
+  }
   .kinetic-track-wrap {
     flex: 1;
     min-width: 180px;

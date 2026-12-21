@@ -103,20 +103,22 @@
             <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap" data-hover-droplist="true" data-click-action="toggle-scope">
               <button type="button" class="ks-toolbar-trigger-btn" id="scope-toggle-btn" data-canvas-scope="project" data-i18n-title="canvas.scopeToggleTip" title="点击切换范围，悬浮展开选择菜单">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
-                <span class="ks-trigger-label" id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
-                <span class="scope-doc-count" id="scope-doc-count">4</span>
+                <span class="ks-trigger-label" id="scope-toggle-label" data-i18n="canvas.allDocs">画布文档</span>
+                <span class="scope-doc-count" id="scope-doc-count">0</span>
               </button>
               <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">显示范围</div>
+                <div class="ks-scope-note" data-i18n="canvas.scopeNote">画布只显示案例和原则中的节点。</div>
                 <button type="button" class="ks-droplist-item active" data-scope-opt="project">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="canvas.allDocs">全部文档</span></span>
-                  <span class="ks-droplist-tag" id="scope-opt-project-tag">4 Docs</span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="canvas.allDocs">画布文档</span></span>
+                  <span class="ks-droplist-tag" id="scope-opt-project-tag">0 篇</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-scope-opt="file">
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="canvas.currentDoc">当前文档</span></span>
-                  <span class="ks-droplist-tag" id="scope-opt-file-tag">1/4</span>
+                  <span class="ks-droplist-tag" id="scope-opt-file-tag">0</span>
                 </button>
                 <div class="ks-scope-docs-section" id="scope-droplist-docs-section" hidden></div>
+                <div id="scope-note-review" data-react-island="scope-note-review"></div>
               </div>
             </div>
           </div>
@@ -244,6 +246,7 @@
         <div class="graph-canvas-wrap">
           <canvas id="bitemporal-graph-canvas"></canvas>
           <canvas id="ks-canvas-overlay" class="ks-canvas-overlay" aria-hidden="true"></canvas>
+          <div id="canvas-empty-guide" data-react-island="canvas-empty-guide"></div>
           <div class="canvas-zoom-hud" id="canvas-zoom-hud">
             <button type="button" class="canvas-zoom-readout" id="canvas-zoom-label" data-hud-action="reset-view" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">92%</button>
             <span class="canvas-hud-sep" aria-hidden="true"></span>
@@ -262,11 +265,11 @@
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
                 <span class="aeon-dock-tab-slider" data-slot="tab-slider" aria-hidden="true"></span>
-                <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" role="tab" aria-selected="true" data-bottom-dock-tab="timeline">
+                <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" data-i18n-title="timeline.tabTitle" title="时间轴" role="tab" aria-selected="true" data-bottom-dock-tab="timeline">
                   <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
                   <span data-i18n="timeline.tabTitle">时间轴</span>
                 </button>
-                <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" role="tab" aria-selected="false" data-bottom-dock-tab="what-if">
+                <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" data-i18n-title="whatif.tabTitle" title="平行推演" role="tab" aria-selected="false" data-bottom-dock-tab="what-if">
                   <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>
                   <span data-i18n="whatif.tabTitle">平行推演</span>
                   <span class="whatif-tab-count" id="whatif-tab-count-pill">0</span>
@@ -356,6 +359,7 @@
 
           <!-- View B: Docked Agent Panel (Dimmed + Hijack Onboarding when BYOK unconfigured; full Agent when ready) -->
           <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-byok-ready="false">
+            <div id="canvas-note-review" data-react-island="canvas-note-review"></div>
             <div class="ap-conv-bar" id="agent-conversation-bar">
               <button type="button" class="ap-conv-switcher" id="agent-conversations-btn" data-i18n-title="agent.conversations" title="对话记录" aria-haspopup="menu" aria-expanded="false" aria-controls="agent-conversation-menu"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_chats_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 9.5a2 2 0 0 1-2 2H7l-4 3.5V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2Z"/><path d="M18 9h1a2 2 0 0 1 2 2v10l-4-3.5h-6a2 2 0 0 1-2-2v-1"/></svg><span class="ap-conv-current" id="agent-conversation-title">新对话</span><svg class="ks-svg-icon mgc-icon ap-conv-chevron" data-mgc="mgc_down_line" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
               <button type="button" class="ap-conv-new-btn" id="agent-conv-new-btn" title="新对话" data-i18n-title="agent.newConversation"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_circle_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg><span data-i18n="agent.newConversation">新对话</span></button>

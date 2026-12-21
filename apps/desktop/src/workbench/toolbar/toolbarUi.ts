@@ -241,7 +241,7 @@ function buildScopeDocRowElement(
   }
   const countTag = document.createElement("span");
   countTag.className = "ks-scope-doc-count";
-  countTag.textContent = `${count}N`;
+  countTag.textContent = tf(count === 1 ? "canvas.oneNode" : "canvas.nodeCount", { n: count });
   right.appendChild(countTag);
 
   row.append(left, right);

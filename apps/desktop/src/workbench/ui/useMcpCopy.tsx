@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Textarea } from "#components/ui/textarea";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -10,7 +10,7 @@ export function useMcpCopy(scope: string) {
   const request = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setManual("");
     setCopiedKind(null);
     return () => {

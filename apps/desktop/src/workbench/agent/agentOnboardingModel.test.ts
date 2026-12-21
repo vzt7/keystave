@@ -238,6 +238,21 @@ test("two-phase onboarding prompts forbid writes in Phase 1 and require confirma
   assert.ok(planBatchEn.includes("and 6 more (30 total; call `keystave_list_sources`"));
   assert.ok(planBatchEn.includes("existing `cases/*.md`"));
 
+  const subset = {
+    projectName: "Arch",
+    selectedSources: largeBatchEn.slice(1),
+    scopeKind: "pending_batch",
+    lang: "en",
+  } as const;
+  for (const prompt of [
+    buildColdStartScanPlanPrompt({ ...subset, totalSources: 30 }),
+    buildExternalMcpOnboardPrompt({ ...subset, projectId: "arch", unextractedCount: 30 }),
+  ]) {
+    assert.ok(prompt.includes("`sources/doc-30.md`"));
+    assert.ok(!prompt.includes("`sources/doc-1.md`"));
+    assert.ok(!prompt.includes("keystave_list_sources"));
+  }
+
   const execZh = buildColdStartExecutePrompt("zh");
   assert.ok(execZh.includes("已确认"));
   assert.ok(execZh.includes("@source:"));

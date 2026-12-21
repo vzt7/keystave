@@ -162,13 +162,13 @@ function mountScopeToolbarDom() {
     <div id="ks-graph-pane" data-canvas-scope="project">
       <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap">
         <button type="button" class="ks-toolbar-trigger-btn" id="scope-toggle-btn" data-canvas-scope="project">
-          <span class="ks-trigger-label" id="scope-toggle-label">全部文档</span>
+          <span class="ks-trigger-label" id="scope-toggle-label">画布文档</span>
           <span class="scope-doc-count" id="scope-doc-count">0</span>
         </button>
         <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
           <div class="ks-droplist-header">显示范围</div>
           <button type="button" class="ks-droplist-item active" data-scope-opt="project">
-            <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span>全部文档</span></span>
+            <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span>画布文档</span></span>
             <span class="ks-droplist-tag" id="scope-opt-project-tag">0</span>
           </button>
           <button type="button" class="ks-droplist-item" data-scope-opt="file">
@@ -254,10 +254,14 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
 
     const count = (path: string) =>
       document.querySelector(`[data-scope-doc-path="${path}"] .ks-scope-doc-count`)?.textContent;
-    expect(count("principles/open.md")).toBe("0N");
-    expect(count("principles/core.md")).toBe("1N");
-    expect(count("principles/extra.md")).toBe("1N");
-    expect(count("cases/case-a.md")).toBe("2N");
+    expect(count("principles/open.md")).toBe("0 个节点");
+    expect(count("principles/core.md")).toBe("1 个节点");
+    expect(count("principles/extra.md")).toBe("1 个节点");
+    expect(count("cases/case-a.md")).toBe("2 个节点");
+    wb.currentLang = "en";
+    syncUnifiedToolbarDropdownUi();
+    expect(count("principles/core.md")).toBe("1 node");
+    expect(count("cases/case-a.md")).toBe("2 nodes");
   });
 
   it("counts only canvas docs (excludes sources/), localizes tags, and shows focused doc title in file scope", () => {
@@ -266,7 +270,7 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(document.getElementById("scope-doc-count")?.textContent).toBe("3");
     expect(document.getElementById("scope-opt-project-tag")?.textContent).toBe("3 篇");
     expect(document.getElementById("scope-opt-file-tag")?.textContent).toBe("1/3");
-    expect(document.getElementById("scope-toggle-label")?.textContent).toBe("全部文档");
+    expect(document.getElementById("scope-toggle-label")?.textContent).toBe("画布文档");
 
     // Switching to file scope surfaces the active doc title & full path tooltip
     wb.canvasScope = "file";

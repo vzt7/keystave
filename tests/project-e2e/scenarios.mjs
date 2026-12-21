@@ -101,6 +101,18 @@ export async function importNotes(app, dir) {
   assert.equal(snap.overview.total_cases, 0);
   assert.equal(snap.overview.source_inventory.unextracted_sources, 3);
   assert.equal(fs.existsSync(path.join(dir, ".keystave/cases/01-kickoff.md")), false);
+  await page.locator("#stage-toggle-canvas").click();
+  const guide = page.locator("#canvas-empty-guide");
+  await guide.getByRole("button", { name: "查看待整理笔记" }).click();
+  assert.equal(await guide.getByRole("heading").innerText(), "3 篇笔记待整理");
+  const review = page.locator("#canvas-note-review");
+  await review.getByRole("button", { name: "复制 MCP 指令" }).waitFor();
+  assert.equal(await review.locator("input:checked").count(), 3);
+  for (const checkbox of await review.getByRole("checkbox").all()) await checkbox.uncheck();
+  assert.ok(await review.getByRole("button", { name: "复制 MCP 指令" }).isDisabled());
+  await page.locator("#stage-toggle-agent").click();
+  await page.locator("#agent-byok-hijack-view").waitFor();
+  assert.equal(await review.locator("input").count(), 0);
   assert.equal(read(dir, notesFile), original);
   await expand(page, '[data-folder-tier="sources"]', ".tree-folder-left");
   await expand(page, '[data-source-subdir="访谈"]', ".tree-subfolder-left");
@@ -141,7 +153,7 @@ async function checkFileTree(page, snap) {
   for (const [index, file] of docs.entries()) {
     const count = counts.get(file.kind + "/" + file.id) ?? 0;
     assert.equal(rows[file.rel_path], String(count), file.rel_path);
-    if (index < 40) assert.equal(menu[file.rel_path], count + "N", file.rel_path);
+    if (index < 40) assert.equal(menu[file.rel_path], count + " 个节点", file.rel_path);
   }
 }
 
@@ -245,7 +257,7 @@ export async function inspectTemplate(app, dir, { id, mode, expected, sample, st
     const row = page.locator('#scope-droplist-docs-scroll [data-scope-doc-path="' + doc + '"]');
     const lastCount = snap.scene.nodes.filter(n => n.case_id === path.basename(doc, ".md")).length;
     assert.ok(lastCount > 0);
-    assert.equal(await row.locator(".ks-scope-doc-count").innerText(), lastCount + "N");
+    assert.equal(await row.locator(".ks-scope-doc-count").innerText(), lastCount + " 个节点");
     await row.click();
     await page.mouse.move(850, 450);
     await page.locator('#scope-toggle-btn[data-canvas-scope="file"]').waitFor();

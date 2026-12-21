@@ -704,3 +704,158 @@
     transform: translateY(0);
   }
 
+  .ks-scope-note {
+    padding: 0 9px 8px;
+    font-size: var(--fs-2xs);
+    color: var(--text-secondary);
+    white-space: normal;
+  }
+  #canvas-empty-guide {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    --guide-offset: 0px;
+    transform: translateX(calc(var(--guide-offset) / 2));
+    transition: transform var(--dur-tab-slider) var(--ease-spring);
+  }
+  .ks-workspace[data-sidebar-state="pinned"] #canvas-empty-guide {
+    --guide-offset: var(--sidebar-width, 248px);
+  }
+  #canvas-empty-guide:empty,
+  .unified-main-stage[data-stage-mode="preview"] #canvas-empty-guide,
+  #canvas-note-review:empty,
+  #agent-panel-view:has(> #canvas-note-review:not(:empty)) > :not(#canvas-note-review) {
+    display: none !important;
+  }
+  .canvas-guide-content {
+    max-width: min(340px, calc(100% - var(--guide-offset) - 28px));
+    text-align: center;
+    transform: translateY(-19px);
+  }
+  .canvas-guide-wave {
+    display: block;
+    width: min(218px, 100%);
+    max-height: 18vh;
+    margin: 0 auto 12px;
+    fill: #c1baff;
+  }
+  .canvas-guide-wave g {
+    opacity: .55;
+    animation: canvas-guide-glow 5.1s ease-in-out infinite;
+  }
+  @keyframes canvas-guide-glow {
+    0%, 36%, 100% { opacity: .48; transform: translateY(0); }
+    17% { opacity: 1; transform: translateY(-3px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #canvas-empty-guide { transition: none; }
+    .canvas-guide-wave g { animation: none; }
+  }
+  .canvas-guide-content h2,
+  #canvas-note-review h2 {
+    margin: 0;
+    color: var(--text-primary);
+    font: 600 var(--fs-lg)/1.5 var(--font-sans);
+  }
+  .canvas-guide-content p,
+  #canvas-note-review p {
+    margin: 8px 0 20px;
+    color: var(--text-secondary);
+    font: 400 var(--fs-xs)/1.75 var(--font-sans);
+    text-wrap: balance;
+  }
+  .canvas-guide-content button {
+    pointer-events: auto;
+    min-height: 34px;
+  }
+  #canvas-note-review {
+    display: flex;
+    flex-direction: column;
+    padding: 28px 20px;
+    min-height: 0;
+    max-height: 100%;
+    overflow: auto;
+    color: var(--text-primary);
+    font: 400 var(--fs-xs)/1.5 var(--font-sans);
+  }
+  #canvas-note-review h2 {
+    font-size: var(--fs-md);
+  }
+  #canvas-note-review p {
+    margin-bottom: 15px;
+    text-wrap: pretty;
+  }
+  .canvas-review-tools {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .canvas-review-tools > span,
+  .canvas-review-tools button {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    color: #b3aaff;
+    background: var(--surface-control);
+    border: 1px solid var(--border-control);
+  }
+  .canvas-review-tools button,
+  .canvas-review-setup {
+    cursor: pointer;
+    background: transparent;
+    color: var(--text-secondary);
+    border: 1px solid transparent;
+    transition: background var(--dur-interactive) ease;
+  }
+  .canvas-review-files {
+    min-height: 44px;
+    overflow: auto;
+    padding: 4px 0;
+    margin-bottom: 15px;
+    border-block: 1px solid var(--border-control);
+  }
+  .canvas-review-files label {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+    padding: 10px 6px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    transition: background var(--dur-interactive) ease, color var(--dur-interactive) ease;
+  }
+  .canvas-review-tools button:hover,
+  .canvas-review-setup:hover,
+  .canvas-review-files label:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+  .canvas-review-files label:has(:checked) { color: var(--text-primary); }
+  .canvas-review-files input {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: #aaa0fc;
+  }
+  .canvas-review-files span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .canvas-review-files small {
+    margin-left: auto;
+    color: var(--text-secondary);
+    font: 400 var(--fs-2xs)/1 var(--font-mono);
+  }
+  #canvas-note-review .ks-modal-submit-btn { min-height: 34px; }
+  .canvas-review-setup {
+    margin-top: 8px;
+    padding: 8px;
+    border-radius: 7px;
+  }

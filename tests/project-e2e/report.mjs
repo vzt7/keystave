@@ -21,7 +21,7 @@ function section(entry, run) {
     <div class="pair">${figure("archive-editor", "嵌套目录与长文定位")}</div></section>`;
   if (entry.stress) return `${header}
     <p>${expected.total_cases} 个卷宗 · ${entry.stress.nodes} 个案卷节点 · ${expected.total_principles} 条原则 · ${expected.total_edges} 条边 · ${expected.stale_nodes} 个待复核</p>
-    <p>在「全部文档」里搜索 <code>${escape(entry.doc)}</code>，选择最后一个卷宗，对比全景和单卷视图。</p>
+    <p>在「画布文档」里搜索 <code>${escape(entry.doc)}</code>，选择最后一个卷宗，对比全景和单卷视图。</p>
     <div class="pair">${figure(id + "-canvas", "缩放后的项目全景")}${figure(id + "-focus", "搜索末尾卷宗并聚焦")}</div></section>`;
   if (!sample) return `${header}
     <p>导入前只有三份笔记。展开「访谈」，对照读者与店员的时间限制，再打开「夜读会筹备」查看重启后保留的试办时段。</p>

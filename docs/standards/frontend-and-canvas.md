@@ -32,7 +32,7 @@
 ### 2.1 Tailwind v4 Next to Legacy CSS
 
 `pnpm --filter @keystave/desktop run build` compiles `src/styles/index.css` into `dist/workbench-bundle.css`. Unlayered legacy stylesheets naturally outrank layered Tailwind utilities:
-1. **No global Preflight; `.tsx`-only scanning.** `index.css` loads Tailwind with `source(none)` and scans `@source "../**/*.tsx"` (excluding tests). `reactHouseRules.test.ts` fails if any generated utility collides with legacy class names.
+1. **No global Preflight; `.tsx`-only scanning.** `index.css` loads Tailwind with `source(none)` and scans `@source "../**/*.tsx"` (excluding tests). `reactHouseRules.test.ts` checks selectors inside `@layer utilities` for collisions with legacy class names. Nested media and container rules in unlayered HUD styles remain legacy CSS.
 2. **Scoped Preflight.** Reset rules scope strictly under `[data-react-island]` and `#ks-react-portal`, excluding `[data-plugin-host]`.
 3. **Dark-only mapped tokens.** `tokens.css` defines shadcn variables mapped under `@theme inline` in `react-islands.css` with Base UI style `base-nova` and `package.json#imports` aliases (`#components/*`, `#lib/*`, `#hooks/*`).
 

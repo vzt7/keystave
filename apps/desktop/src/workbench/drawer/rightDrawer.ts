@@ -6,6 +6,7 @@ import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { SidebarTabId } from "../core/types.ts";
+import { closeCanvasReview } from "./drawerStore.ts";
 import { applyCanvasDrawerWidth } from "./drawerMetrics.ts";
 import {
   computeDrawerSegSliderStyle,
@@ -136,6 +137,7 @@ export function applyRightDrawerState(
     action,
     explicitMode,
   );
+  if (!wb.rightDrawerState.isOpen || wb.rightDrawerState.stageMode !== "canvas") closeCanvasReview();
   const prevStageMode = wb.activeStageMode;
   const stageModeChanged = prevStageMode !== wb.rightDrawerState.stageMode;
   if (stageModeChanged) {
@@ -284,6 +286,7 @@ export function loadRightDrawerStateFromStorage() {
 }
 
 export function setStageMode(mode: "canvas" | "preview") {
+  if (mode !== "canvas") closeCanvasReview();
   const prevMode = wb.activeStageMode;
   wb.activeStageMode = mode;
   const stageEl = typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
@@ -379,6 +382,7 @@ export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
 }
 
 export function setRightPanelView(view: RightPanelView) {
+  closeCanvasReview();
   const prevView = wb.rightPanelView;
   wb.rightPanelView = view;
   const pane = document.getElementById("ks-editor-pane");

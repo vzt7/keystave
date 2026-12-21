@@ -134,8 +134,10 @@ export type ScanPlanScopeKind = "all" | "selected" | "pending_batch";
 
 const SCAN_PLAN_INLINE_PATH_LIMIT = 24;
 
-function formatInlineSourceList(paths: readonly string[], lang: LangCode): string {
-  const shown = paths.slice(0, SCAN_PLAN_INLINE_PATH_LIMIT).map((p) => `\`${p}\``);
+function formatInlineSourceList(paths: readonly string[], lang: LangCode, pendingCount = paths.length): string {
+  // A list_sources call can reconstruct a full batch, but cannot recover the user's unchecked rows.
+  const limit = paths.length < pendingCount ? paths.length : SCAN_PLAN_INLINE_PATH_LIMIT;
+  const shown = paths.slice(0, limit).map((p) => `\`${p}\``);
   const overflow = paths.length - shown.length;
   if (lang === "zh") {
     const joined = shown.join("、");
@@ -171,7 +173,7 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
     if (input.lang === "zh") {
       const listLine =
         picked.length > 0
-          ? formatInlineSourceList(picked, "zh")
+          ? formatInlineSourceList(picked, "zh", input.totalSources)
           : `请调用 \`keystave_list_sources\`（\`unextracted_only: true\`）获取待提炼文档清单。`;
       return [
         `请对项目「${input.projectName}」中 ${count} 篇待提炼或已更新文档执行只读扫描，先生成分主题梳理计划（暂不写入任何文件）：`,
@@ -188,7 +190,7 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
     }
     const listLine =
       picked.length > 0
-        ? formatInlineSourceList(picked, "en")
+        ? formatInlineSourceList(picked, "en", input.totalSources)
         : `Call \`keystave_list_sources\` (\`unextracted_only: true\`) to retrieve the pending source list.`;
     return [
       `Run a read-only scan of the ${count} pending or updated source document(s) in project "${input.projectName}" and propose a topic-grouped extraction plan (do NOT write any files yet):`,
@@ -323,7 +325,7 @@ export function buildExternalMcpOnboardPrompt(input: {
     const scope =
       picked.length > 0
         ? scopeKind === "pending_batch"
-          ? `重点读取这 ${picked.length} 篇待提炼或已更新文档（${formatInlineSourceList(picked, "zh")}）`
+          ? `重点读取这 ${picked.length} 篇待提炼或已更新文档（${formatInlineSourceList(picked, "zh", input.unextractedCount)}）`
           : `重点读取 ${formatInlineSourceList(picked, "zh")}`
         : `调用 keystave_list_sources(unextracted_only: true) 扫描未提炼的 ${input.unextractedCount} 篇原始文档，并用 keystave_read_document 阅读核心内容`;
     return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 梳理计划」（说明归入已有 cases/*.md 或新建 cases/<slug>.md 的安排），等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
@@ -331,7 +333,7 @@ export function buildExternalMcpOnboardPrompt(input: {
   const scope =
     picked.length > 0
       ? scopeKind === "pending_batch"
-        ? `read these ${picked.length} pending or updated note(s) (${formatInlineSourceList(picked, "en")})`
+        ? `read these ${picked.length} pending or updated note(s) (${formatInlineSourceList(picked, "en", input.unextractedCount)})`
         : `read ${formatInlineSourceList(picked, "en")}`
       : `call keystave_list_sources(unextracted_only: true) to inspect the ${input.unextractedCount} unextracted note(s) and read key files via keystave_read_document`;
   return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan (routing into existing cases/*.md or creating new ones) for my confirmation before calling keystave_upsert with @source citations.`;

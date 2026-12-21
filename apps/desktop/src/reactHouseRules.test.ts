@@ -81,10 +81,13 @@ test("no generated utility shares a name with a class the legacy HUD uses (§3.1
     stdio: "ignore",
   });
   const css = readFileSync(outFile, "utf8");
-  const start = css.indexOf("@layer utilities {");
-  assert.ok(start >= 0, "the build emits a utilities layer");
+  // Nested legacy @media and @container rules have the same indentation as utilities.
   const utilities = new Set(
-    [...css.slice(start).matchAll(/^ {2}\.((?:\\.|[\w-])+)/gm)].map((m) => m[1].replace(/\\(.)/g, "$1")),
+    parseCssRules(outFile, css)
+      .filter((rule) => rule.utility)
+      .flatMap((rule) => splitSelectorList(rule.selector))
+      .flatMap((selector) => [...selector.matchAll(/^\.((?:\\.|[\w-])+)/g)])
+      .map((m) => m[1].replace(/\\(.)/g, "$1")),
   );
   assert.ok(utilities.has("flex"), "utilities are generated from the .tsx sources");
 
@@ -117,6 +120,7 @@ interface CssRule {
   selector: string;
   body: string;
   layered: boolean;
+  utility: boolean;
 }
 
 /** Top-level and at-rule-nested style rules of a stylesheet, with whether an `@layer` encloses them. */
@@ -146,6 +150,7 @@ function parseCssRules(file: string, css: string): CssRule[] {
           selector: frame.selector,
           body: text.slice(frame.bodyStart, i),
           layered: stack.some((f) => f.kind === "layer"),
+          utility: stack.some((f) => f.selector === "@layer utilities"),
         });
       }
       start = i + 1;

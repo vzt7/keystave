@@ -102,6 +102,8 @@ The first onboarding step groups the three choices in one list with detected ext
 
 The onboarding summary uses a [dot wave](apps/desktop/src/workbench/ui/onboardingWave.ts) between the logos. A single sweep settles into a slow ripple. The wave is continuous and mint when [all selected connections are verified](docs/modules/assistant.md). Otherwise it is gray with a gap in the middle. Leaving the summary or hiding the document stops playback. Reduced motion shows a still frame.
 
+The [empty canvas guide](apps/desktop/src/workbench/ui/CanvasEmptyIsland.tsx) centers a lavender dot wave in the visible space between panels. Staggered columns lift by 3px and brighten over a 5.1s loop using CSS transforms and opacity. Reduced motion leaves the dots static.
+
 ### Shadow transitions
 
 Fading shadows must declare the exact same shadow list (count, order, `inset` positions) in both states with alpha `0` at rest; never transition to/from `box-shadow: none` when an `inset` entry is present ([PIT-07](docs/lessons/pitfalls.md)).

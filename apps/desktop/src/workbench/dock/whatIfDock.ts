@@ -386,6 +386,7 @@ export function renderWhatIfBottomDock(_forceRebuild = false): void {
   if (typeof document !== "undefined") {
     const countPill = document.getElementById("whatif-tab-count-pill");
     if (countPill) {
+      if (countPill.hidden !== (details.length === 0)) countPill.hidden = details.length === 0;
       const nextCountText = String(details.length);
       if (countPill.textContent !== nextCountText) {
         countPill.textContent = nextCountText;

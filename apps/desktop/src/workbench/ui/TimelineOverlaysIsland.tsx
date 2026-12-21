@@ -275,8 +275,9 @@ export function TimelineOverlaysIsland({
         ? createPortal(
             <>
               <span className="tl-metric-pill">
-                {t("timeline.vis")} <strong>{visCount}</strong>
-                {unitSuffix}
+                {snap.scene.nodes.length === 0
+                  ? tf("canvas.nodeCount", { n: 0 })
+                  : <>{t("timeline.vis")} <strong>{visCount}</strong>{unitSuffix}</>}
               </span>
               {restoredCount > 0 ? (
                 <span className="tl-metric-pill restored-active">

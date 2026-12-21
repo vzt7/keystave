@@ -661,12 +661,18 @@ void main() {
   vec3 pPlane = u_lookAt + uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis);
   vec3 rd = normalize(raySlope);
+  float volMix = clamp(u_volumetricMix, 0.0, 1.0);
 
   // Intersect ray with the Unified 3D World Stage Plane (Z = -22.0) in 2.5D tabletop mode,
   // and blend smoothly into a 360-degree celestial sky dome when u_volumetricMix > 0 or near horizon.
-  float floorValid = smoothstep(-0.04, -0.24, rd.z) * (1.0 - clamp(u_volumetricMix, 0.0, 1.0) * 0.88);
-  float safeSlopeZ = min(raySlope.z, -0.18);
-  vec3 pFloor = pPlane + raySlope * clamp((-22.0 - pPlane.z) / safeSlopeZ, -3600.0, 4800.0);
+  // Keep the floor and volumetric studio paths mutually exclusive at the horizon. The old reversed
+  // smoothstep plus a forced negative slope fabricated a floor point for upward-facing rays, so a
+  // rotating camera could sample a second, oppositely moving floor pattern under the sky layer.
+  float rayPointsToFloor = step(0.0001, -raySlope.z);
+  float floorHorizonMask = 1.0 - smoothstep(-0.24, -0.04, rd.z);
+  float floorValid = floorHorizonMask * rayPointsToFloor * (1.0 - volMix);
+  float floorSlopeZ = mix(-0.18, raySlope.z, rayPointsToFloor);
+  vec3 pFloor = pPlane + raySlope * clamp((-22.0 - pPlane.z) / floorSlopeZ, -3600.0, 4800.0);
   vec2 wPosSky = u_lookAt.xy + rd.xy / max(abs(rd.z) + 0.38, 0.38) * 1450.0;
   vec2 wPos = mix(wPosSky, pFloor.xy, floorValid);
 
@@ -691,7 +697,6 @@ void main() {
   }
 
   // Camera depth for smooth 3D aerial perspective horizon blend
-  float volMix = clamp(u_volumetricMix, 0.0, 1.0);
   vec3 col = vec3(0.0);
   if (volMix < 0.995) {
     vec3 dFromLook = pFloor - u_lookAt;

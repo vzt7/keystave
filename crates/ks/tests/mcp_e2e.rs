@@ -171,9 +171,9 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         .unwrap_or("")
         .contains("keystave_recall"));
 
-    // Verify Step B: 7 MCP tools exposed (recall, upsert, invalidate, branch_what_if, overview, list_sources, read_document)
+    // Verify Step B: 8 MCP tools exposed, including targeted undo.
     let tools = lines[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 7);
+    assert_eq!(tools.len(), 8);
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     assert!(tool_names.contains(&"keystave_list_sources"));
     assert!(tool_names.contains(&"keystave_read_document"));
@@ -591,7 +591,7 @@ fn test_legacy_handshake_stdio_client_prompts_and_empty_workspace_resilience() {
         .as_str()
         .unwrap()
         .contains("keystave_recall"));
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 8);
     let prompt_body = lines[2]["result"]["messages"][0]["content"]["text"]
         .as_str()
         .unwrap();

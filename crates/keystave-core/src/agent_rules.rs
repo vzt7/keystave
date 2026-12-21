@@ -13,6 +13,7 @@ pub fn agent_contract() -> String {
         "- After deciding: when the user settles a decision or a root cause is confirmed, record it with keystave_upsert: the conclusion as a node, edges to the nodes it rests on (depends_on, supports, causes), the evidence in its content, and notes from the vault's sources/ folder in sources as sources/<file>.md#L<start>-L<end>. Then tell the user what you wrote.",
         "- When disproven: if a test, log or measurement contradicts a recorded node, name the node and the evidence and ask the user. Call keystave_invalidate only after they agree (record the evidence node with keystave_upsert first): it marks every node that depends on it stale.",
         "- Comparing options: when the user weighs two or more options, keystave_branch_what_if explores one in a .keystave/what-if/*.md sandbox without changing mainline Markdown.",
+        "- Undoing a recorded change: only when the user explicitly asks, call keystave_overview to identify the exact mutation_id in recent_mutations, then call keystave_undo with that ID. It restores the prior bytes only when no later edit changed the affected files.",
         "- Skip Keystave when the task has nothing to do with what it records.",
     ]
     .join("\n")

@@ -70,8 +70,6 @@ pnpm tauri:build
 cargo build --release -p ks
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development and test instructions.
-
 </details>
 
 ## License

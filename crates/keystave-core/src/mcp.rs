@@ -1504,6 +1504,16 @@ fn execute_single_vault_tool(
             let res = vault.branch_what_if(&req)?;
             Ok(serde_json::to_value(res)?)
         }
+        "keystave_undo" => {
+            let mutation_id = args
+                .get("mutation_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("keystave_undo requires a non-empty mutation_id"))?;
+            let res = vault.undo_mutation(Some(mutation_id))?;
+            Ok(serde_json::to_value(res)?)
+        }
         "keystave_overview" => {
             let include_findings = args
                 .get("include_findings")
@@ -1900,6 +1910,21 @@ pub fn mcp_tool_definitions() -> Value {
                     "title": { "type": "string" },
                     "hypothesis": { "type": "string" },
                     "nodes": { "type": "array", "items": { "type": "object" } }
+                }
+            }
+        },
+        {
+            "name": "keystave_undo",
+            "title": "Undo a recorded mutation",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+            "description": "Call only when the user explicitly asks to revert a specific recorded mutation. Pass the mutation_id from keystave_overview.recent_mutations. Restores the exact previous file bytes only when no later write changed the affected files; a conflict or already-undone mutation is refused without modifying the vault.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["mutation_id"],
+                "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to undo without switching)" },
+                    "mutation_id": { "type": "string", "description": "Exact mutation ID from keystave_overview.recent_mutations. Required to avoid implicitly undoing an unrelated latest write." }
                 }
             }
         },

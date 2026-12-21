@@ -208,7 +208,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
     assert!(instructions.contains("switch_project: false"));
 
     let tools = agent.rpc("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
 
     // Turn 2: Cross-project entity recall across all workspace projects (`@苏晴` appears in both
     // `ds-venture-bitemporal` and `ds-research-forensics`).
@@ -389,6 +389,56 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
         original_adr_bytes,
         "two undos must restore dataset Markdown 100% byte-for-byte"
     );
+}
+
+#[test]
+fn external_mcp_undo_restores_the_targeted_mutation() {
+    let tmp = TempDir::new().expect("tempdir");
+    let ks_home = tmp.path().join("ks-home");
+    let vault_root = tmp.path().join("vault");
+    let ks_bin = env!("CARGO_BIN_EXE_keystave");
+
+    let init = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
+        .arg("init")
+        .arg(&vault_root)
+        .output()
+        .expect("ks init");
+    assert!(init.status.success());
+
+    let case_path = vault_root.join(".keystave/cases/getting-started.md");
+    let before = fs::read(&case_path).expect("read tutorial case");
+    let mut agent = LiveMcpAgentSession::spawn(&vault_root, &ks_home, json!({}));
+
+    let write = agent.call_tool(
+        "keystave_upsert",
+        json!({
+            "case_id": "getting-started",
+            "nodes": [{
+                "id": "undo-e2e-1",
+                "kind": "note",
+                "content": "外部 MCP 撤销验证"
+            }]
+        }),
+    );
+    assert_eq!(write["result"]["isError"], false, "{write}");
+    let mutation_id = write["result"]["structuredContent"]["mutation_id"]
+        .as_str()
+        .expect("mutation id")
+        .to_string();
+    assert_ne!(fs::read(&case_path).unwrap(), before);
+
+    let undo = agent.call_tool("keystave_undo", json!({ "mutation_id": mutation_id }));
+    assert_eq!(undo["result"]["isError"], false, "{undo}");
+    assert_eq!(
+        undo["result"]["structuredContent"]["mutation_id"],
+        mutation_id
+    );
+    assert_eq!(fs::read(&case_path).unwrap(), before);
+
+    let repeated = agent.call_tool("keystave_undo", json!({ "mutation_id": mutation_id }));
+    assert_eq!(repeated["result"]["isError"], true);
+    agent.close();
 }
 
 #[test]

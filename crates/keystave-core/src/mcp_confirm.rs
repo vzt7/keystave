@@ -240,6 +240,7 @@ fn describe_write(tool: &str, args: &Value) -> String {
             s("case_id")
         ),
         "keystave_branch_what_if" => format!("create the what-if branch {}", s("branch_id")),
+        "keystave_undo" => format!("undo mutation {}", s("mutation_id")),
         other => format!("run {other}"),
     }
 }
@@ -377,6 +378,10 @@ mod tests {
             "boolean"
         );
         assert!(!is_write_tool("keystave_recall"));
-        assert!(is_write_tool("keystave_upsert") && is_write_tool("future_tool"));
+        assert!(is_write_tool("keystave_upsert"));
+        assert!(is_write_tool("keystave_undo"));
+        assert!(is_write_tool("future_tool"));
+        let undo_form = confirm_elicitation("keystave_undo", &json!({ "mutation_id": "mut-42" }));
+        assert!(undo_form["message"].as_str().unwrap().contains("mut-42"));
     }
 }

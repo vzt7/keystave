@@ -89,6 +89,9 @@ fn tools_carry_annotations_so_clients_can_tell_reads_from_writes() {
             "{write}: every write is undoable or sandboxed"
         );
     }
+    let undo = &by_name("keystave_undo")["annotations"];
+    assert_eq!(undo["readOnlyHint"], false);
+    assert_eq!(undo["destructiveHint"], true);
 }
 
 #[test]
@@ -108,6 +111,7 @@ fn discovery_tells_agents_when_to_use_each_tool() {
         "keystave_upsert",
         "keystave_invalidate",
         "keystave_branch_what_if",
+        "keystave_undo",
         "switch_project: false",
         "only after they agree",
     ] {
@@ -287,7 +291,7 @@ fn legacy_handshake_negotiates_versions_and_delivers_instructions_and_prompts() 
         .collect();
     assert_eq!(lines.len(), 5, "notification must produce no stdout line");
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 8);
     assert!(lines[1]["result"].get("resultType").is_none());
     let prompts = lines[2]["result"]["prompts"].as_array().unwrap();
     assert_eq!(prompts.len(), MCP_PROMPT_NAMES.len());
@@ -343,12 +347,97 @@ fn read_only_refuses_writes_but_not_reads() {
     assert_eq!(write["result"]["isError"], true);
     assert!(text(&write).contains("read_only"));
     assert_eq!(fs::read_to_string(tmp.path().join(CASE)).unwrap(), before);
+    let undo = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_undo", "arguments": { "mutation_id": "mut-not-allowed" } }),
+    );
+    assert_eq!(undo["result"]["isError"], true);
+    assert!(text(&undo).contains("read_only"));
     let read = rpc(
         &mut vault,
         "tools/call",
         json!({ "name": "keystave_recall", "arguments": { "query": "失约" } }),
     );
     assert_eq!(read["result"]["isError"], false);
+}
+
+#[test]
+fn undo_restores_a_specific_mutation_and_is_confirmed_like_other_writes() {
+    let (tmp, mut vault) = fresh_vault();
+    let before = fs::read_to_string(tmp.path().join(CASE)).unwrap();
+    let write = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_upsert", "arguments": upsert_args() }),
+    );
+    assert_eq!(write["result"]["isError"], false, "{write}");
+    let mutation_id = write["result"]["structuredContent"]["mutation_id"]
+        .as_str()
+        .expect("upsert mutation id")
+        .to_string();
+    assert_ne!(fs::read_to_string(tmp.path().join(CASE)).unwrap(), before);
+
+    Vault::write_mcp_permission_to_root(tmp.path(), "confirm_writes").unwrap();
+    let elicit = meta(json!({ "elicitation": { "form": {} } }));
+    let call = |extra: Value| {
+        let mut params = json!({
+            "name": "keystave_undo",
+            "arguments": { "mutation_id": mutation_id },
+            "_meta": elicit.clone()
+        });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        params
+    };
+    let asked = rpc(&mut vault, "tools/call", call(json!({})));
+    assert_eq!(asked["result"]["resultType"], "input_required");
+    assert!(
+        asked["result"]["inputRequests"]["keystave_confirm"]["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&mutation_id)
+    );
+    let state = asked["result"]["requestState"]
+        .as_str()
+        .expect("undo request state")
+        .to_string();
+    let declined = rpc(
+        &mut vault,
+        "tools/call",
+        call(json!({
+            "inputResponses": { "keystave_confirm": { "action": "decline" } },
+            "requestState": state
+        })),
+    );
+    assert_eq!(declined["result"]["isError"], true);
+    assert_ne!(fs::read_to_string(tmp.path().join(CASE)).unwrap(), before);
+
+    let accepted = rpc(
+        &mut vault,
+        "tools/call",
+        call(json!({
+            "inputResponses": { "keystave_confirm": { "action": "accept", "content": { "confirm": true } } },
+            "requestState": state
+        })),
+    );
+    assert_eq!(accepted["result"]["isError"], false, "{accepted}");
+    assert_eq!(
+        accepted["result"]["structuredContent"]["mutation_id"],
+        mutation_id
+    );
+    assert_eq!(fs::read_to_string(tmp.path().join(CASE)).unwrap(), before);
+
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
+    let repeated = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_undo", "arguments": { "mutation_id": mutation_id } }),
+    );
+    assert_eq!(repeated["result"]["isError"], true);
+    assert!(text(&repeated).contains("Nothing to undo"));
 }
 
 #[test]

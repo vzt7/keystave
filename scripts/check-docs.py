@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UNROUTED_PREFIXES = ("docs/plans/",)
-ROOT_DOCS = ("AGENTS.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "DESIGN.md", "tests/datasets/README.md")
+ROOT_DOCS = ("AGENTS.md", "README.md", "SECURITY.md", "DESIGN.md", "tests/datasets/README.md")
 MAX_DOC_BYTES = 40_000
 MAX_LINE_CHARS = 800
 

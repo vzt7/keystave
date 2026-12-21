@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { onAgentComposerKeydown, submitAgentPrompt } from "../agent/agentComposer.ts";
 import {
   closeAgentConversationMenu,
+  renderAgentConversationMenu,
   startAgentConversation,
   switchAgentConversation,
 } from "../agent/agentConversations.ts";
@@ -31,6 +32,7 @@ import {
   runOnboardingScanPlan,
 } from "../agent/agentSkills.ts";
 import {
+  agentStore,
   resetAgentStoreForTest,
   setAgentConversationMenuState,
   setAgentModelSwitcherOpen,
@@ -1202,4 +1204,39 @@ test("model pill and switcher render model-maker brand logos with unique defs ID
     hudStore.getState().setSnapshot(offSnap);
   });
   expect(pillIcon.querySelector('[data-mgc="mgc_chip_line"]')).not.toBeNull();
+});
+
+test("drafts, selection, intent and pinned context follow a thread across conversation, branch and project switches", async () => {
+  const input = document.createElement("textarea");
+  input.id = "agent-composer-input";
+  document.body.append(input);
+  const snap = { ...makeSnap(), active_project_id: "drafts", active_project_root: "/one" };
+  wb.SNAP = snap;
+  syncAgentProjectScope();
+  const first = piAgentRuntime.getActiveConversationId("drafts", "main");
+  input.value = "未发送的正文";
+  input.setSelectionRange(2, 4);
+  wb.agentIntentOverride = "ask";
+  wb.agentPinnedContext = [{ kind: "doc", key: "doc:a", label: "a", value: "a", pinned: true, removable: true }];
+  expect(startAgentConversation()).toBe(true);
+  expect(input.value).toBe("");
+  expect(wb.agentPinnedContext).toEqual([]);
+  expect(wb.agentIntentOverride).toBeNull();
+  await renderAgentConversationMenu();
+  expect(agentStore.getState().conversationMenu.items.some(row => row.id === first)).toBe(true);
+  input.value = "second";
+  await switchAgentConversation(first);
+  expect(input.value).toBe("未发送的正文");
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 4]);
+  expect(wb.agentIntentOverride).toBe("ask");
+  expect(wb.agentPinnedContext[0]?.key).toBe("doc:a");
+  for (const change of [{ active_branch_id: "what-if/try" }, { active_project_id: "another" }, { active_project_root: "/two" }]) {
+    wb.SNAP = { ...snap, ...change };
+    syncAgentProjectScope();
+    expect(input.value).toBe("");
+    wb.SNAP = snap;
+    syncAgentProjectScope();
+    expect(input.value).toBe("未发送的正文");
+  }
+  wb.agentIntentOverride = null;
 });

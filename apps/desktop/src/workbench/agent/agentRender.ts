@@ -37,6 +37,7 @@ import {
   findSlashCommand,
 } from "./agentContext.ts";
 import { CONTEXT_CHIP_LIMIT, layoutContextChips } from "./agentContextChipsModel.ts";
+import { bindAgentComposer, resetComposerDraftsForTest } from "./agentComposerDrafts.ts";
 import { feedScrollAfterRender } from "./agentConversationModel.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import {
@@ -95,6 +96,7 @@ export function stashAgentConversationFeed() {
 
 /** Binds a brand-new empty feed to `conversationId` and displays it. */
 export function openFreshAgentConversationFeed(conversationId: string) {
+  bindAgentComposer(conversationId);
   const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
   const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
   const fresh: AgentChatMessage[] = [];
@@ -106,6 +108,7 @@ export function openFreshAgentConversationFeed(conversationId: string) {
 
 /** Shows a conversation just opened: this run's live feed of it, else one rebuilt from its transcript. */
 export function showAgentConversationFeed(conversationId: string, transcript: unknown[]) {
+  bindAgentComposer(conversationId);
   const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
   const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
   const key = agentSessionFeedKey(projectId, branchId, conversationId);
@@ -156,6 +159,7 @@ export function resetAgentSessionFeedsForTest() {
   agentLoadedProjectId = "";
   agentLoadedBranchId = "main";
   sessionFeeds.clear();
+  resetComposerDraftsForTest();
   pendingConfirms.clear();
   pendingStreamPatches.clear();
   conversationBarSignature = "";
@@ -172,9 +176,6 @@ export function syncAgentProjectScope() {
     stashAgentConversationFeed();
     agentLoadedProjectId = wb.SNAP.active_project_id;
     agentLoadedBranchId = activeBranch;
-    wb.agentPinnedContext = [];
-    wb.agentDismissedContext.clear();
-    wb.agentLockedNodeId = null;
     const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     const key = agentSessionFeedKey(wb.SNAP.active_project_id, activeBranch, session.conversationId);
     const existing = sessionFeeds.get(key);
@@ -203,6 +204,7 @@ export function syncAgentProjectScope() {
     bumpAgentFeed();
     if (!earlier) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, session.conversationId, notice.id);
   }
+  bindAgentComposer(piAgentRuntime.getActiveConversationId(agentLoadedProjectId, activeBranch));
 }
 
 /** A branch first opened in this run shows its conversation (saved, or forked from main) above the notice. */
@@ -237,6 +239,7 @@ async function restoreAgentFeed(projectId: string, branchId: string) {
   const convId = piAgentRuntime.getActiveConversationId(projectId, branchId);
   const key = agentSessionFeedKey(projectId, branchId, convId);
   if (piAgentRuntime.getActiveSessionKey() !== key) return;
+  bindAgentComposer(convId);
   // A conversation switch may have finished while the initial restore waited.
   // Read its own transcript, never install the delayed result under this key.
   const transcript = piAgentRuntime.agent.state.messages.filter((m) => m.role !== "system");

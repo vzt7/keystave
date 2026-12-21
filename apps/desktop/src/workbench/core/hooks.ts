@@ -22,6 +22,7 @@ export interface WorkbenchHooks {
   syncWorkspaceUi(): void;
   /** `setRightPanelView("agent")` re-renders the agent panel through this. */
   renderAgentPanel(): void;
+  onAgentDraftRestored(input: HTMLTextAreaElement): void;
   /** Re-renders `#agent-context-bar` when canvas view state changes without creating a module cycle. */
   renderAgentContextBar(): void;
   /** `mountPanels()` renders the React HUD root through this; `main.tsx` installs it. */
@@ -59,6 +60,7 @@ export const hooks: WorkbenchHooks = {
   prepareEditorNavigation: () => undefined,
   syncWorkspaceUi: () => {},
   renderAgentPanel: () => {},
+  onAgentDraftRestored: () => {},
   renderAgentContextBar: () => {},
   mountHudRoot: () => {},
   syncCanvasViewState: () => {},

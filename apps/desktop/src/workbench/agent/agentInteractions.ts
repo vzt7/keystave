@@ -21,6 +21,7 @@ import {
   closeAgentPopover,
   onAgentComposerInput,
   onAgentComposerKeydown,
+  openSlashMenu,
   submitAgentPrompt,
 } from "./agentComposer.ts";
 import { detectAgentIntent } from "./agentContext.ts";
@@ -211,13 +212,7 @@ export function initAgentPanelInteractions() {
     renderAgentIntentHint();
     inp.focus();
   });
-  document.getElementById("agent-slash-btn")?.addEventListener("click", () => {
-    const inp = getAgentComposerInput();
-    if (!inp || inp.disabled) return;
-    inp.value = "/";
-    inp.focus();
-    onAgentComposerInput();
-  });
+  document.getElementById("agent-slash-btn")?.addEventListener("click", openSlashMenu);
   document.getElementById("agent-mention-btn")?.addEventListener("click", () => {
     const inp = getAgentComposerInput();
     if (!inp || inp.disabled) return;

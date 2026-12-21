@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { closeAgentPopover, onAgentComposerInput, onAgentComposerKeydown } from "../agent/agentComposer.ts";
+import { closeAgentPopover, openSlashMenu, onAgentComposerInput, onAgentComposerKeydown } from "../agent/agentComposer.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { renderAgentContextBar, renderAgentIntentHint } from "../agent/agentRender.ts";
 import { resetAgentStoreForTest } from "../agent/agentStore.ts";
@@ -462,6 +462,21 @@ describe("AgentComposerChromeIsland", () => {
         delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
       }
     }
+  });
+
+  it("keeps the draft and caret while browsing commands, ignores IME and prefixes only on confirmation", () => {
+    render(<AgentComposerChromeIsland />);
+    const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+    input.value = "周末安排";
+    input.setSelectionRange(1, 3);
+    act(() => openSlashMenu());
+    act(() => onAgentComposerKeydown(new KeyboardEvent("keydown", { key: "Enter", isComposing: true })));
+    act(() => onAgentComposerKeydown(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(input.value).toBe("周末安排");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 3]);
+    act(() => openSlashMenu());
+    act(() => onAgentComposerKeydown(new KeyboardEvent("keydown", { key: "Enter" })));
+    expect(input.value).toBe("/onboard 周末安排");
   });
 
   it("prefills all built-in / slash commands with a trailing space without running a prompt", async () => {

@@ -17,6 +17,7 @@ import {
   getAgentComposerInput,
   showToast,
 } from "../core/dom.ts";
+import { installWorkbenchHooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -164,7 +165,7 @@ export function onAgentComposerInput() {
   const beforeCaret = value.slice(0, caret);
 
   if (/^\/(?:(?:tool|cmd)(?:\s+[^\s]*)?|[^\s]*)$/.test(beforeCaret)) {
-    openAgentPopover("slash", beforeCaret.slice(1));
+    openAgentPopover("slash", beforeCaret.slice(1), value.slice(caret).trimStart());
     return;
   }
   const mention = beforeCaret.match(/(^|\s)@([^\s@]*)$/);
@@ -196,7 +197,21 @@ export function prefillAgentComposer(
   return true;
 }
 
-export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
+export function openSlashMenu() {
+  const input = getAgentComposerInput();
+  if (!input || input.disabled) return;
+  input.focus({ preventScroll: true });
+  if (!input.value) {
+    input.value = "/";
+    onAgentComposerInput();
+    return;
+  }
+  // Leave the selection and text untouched until a command is chosen.
+  openAgentPopover("slash", "", input.value);
+}
+
+export function buildSlashPopoverItems(query: string, remainder = ""): AgentPopoverItem[] {
+  const choose = (command: string) => prefillAgentComposer(`${command} ${remainder}`);
   const q = query.trimStart().toLowerCase();
   const builtins: AgentPopoverItem[] = AGENT_SLASH_COMMANDS.filter(
     (c) => !q || c.aliases.some((a) => a.toLowerCase().startsWith(q)),
@@ -207,7 +222,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
     label: `/${slashToken(c)}`,
     desc: t(`agent.cmd.${c.id}.desc`),
     apply: () => {
-      prefillAgentComposer(`/${slashToken(c)} `);
+      choose(`/${slashToken(c)}`);
     },
   }));
 
@@ -231,7 +246,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
           label: `/${cleanKey}`,
           desc,
           apply: () => {
-            prefillAgentComposer(`/${cleanKey} `);
+            choose(`/${cleanKey}`);
           },
         });
       }
@@ -259,7 +274,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
             label,
             desc,
             apply: () => {
-              prefillAgentComposer(`${label} `);
+              choose(label);
             },
           });
         }
@@ -286,7 +301,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
             label,
             desc: entry.ext.shortcut ? `${title} (${entry.ext.shortcut})` : title,
             apply: () => {
-              prefillAgentComposer(`${label} `);
+              choose(label);
             },
           });
         }
@@ -377,9 +392,9 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
   return out.slice(0, 8);
 }
 
-function openAgentPopover(mode: "slash" | "mention", query: string) {
+function openAgentPopover(mode: "slash" | "mention", query: string, remainder = "") {
   agentPopoverMode = mode;
-  wb.agentPopoverItems = mode === "slash" ? buildSlashPopoverItems(query) : buildMentionPopoverItems(query);
+  wb.agentPopoverItems = mode === "slash" ? buildSlashPopoverItems(query, remainder) : buildMentionPopoverItems(query);
   agentPopoverIndex = 0;
   renderAgentPopover();
 }
@@ -401,7 +416,17 @@ function renderAgentPopover() {
   });
 }
 
+installWorkbenchHooks({
+  onAgentDraftRestored(input) {
+    closeAgentPopover();
+    autosizeAgentComposer(input);
+    renderAgentIntentHint();
+    renderAgentContextBar(true);
+  },
+});
+
 export function onAgentComposerKeydown(ev: KeyboardEvent) {
+  if (ev.isComposing || ev.keyCode === 229) return;
   if (agentPopoverMode) {
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
@@ -424,7 +449,7 @@ export function onAgentComposerKeydown(ev: KeyboardEvent) {
       return;
     }
   }
-  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+  if (ev.key === "Enter" && !ev.shiftKey) {
     ev.preventDefault();
     if (isActiveAgentSessionBusy()) {
       showToast(t("agent.busy"), "AGENT");

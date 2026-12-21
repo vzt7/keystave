@@ -4,6 +4,7 @@ import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
+import { draftConversationRows, forgetComposerDraft } from "./agentComposerDrafts.ts";
 import { buildConversationMenuItems, type ConversationMenuItem } from "./agentConversationModel.ts";
 import {
   forgetAgentConversationFeed,
@@ -43,8 +44,6 @@ export function startAgentConversation(title?: string): boolean {
   syncAgentProjectScope();
   stashAgentConversationFeed();
   const id = piAgentRuntime.startConversation(s.projectId, s.branchId, title);
-  wb.agentPinnedContext = [];
-  wb.agentDismissedContext.clear();
   openFreshAgentConversationFeed(id);
   closeAgentConversationMenu();
   return true;
@@ -87,6 +86,7 @@ export async function deleteAgentConversation(
     );
     return;
   }
+  forgetComposerDraft(origin, conversationId);
   if (!matchesScope(origin, wb.SNAP)) return;
   forgetAgentConversationFeed(conversationId);
   if (fresh && piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === fresh) {
@@ -166,7 +166,7 @@ export async function renderAgentConversationMenu(): Promise<void> {
   const busyIds = piAgentRuntime.getBusyConversationIds(s.projectId, s.branchId);
   const pendingConfirmIds = getPendingConfirmationConversationIds(s.projectId, s.branchId);
   const items: ConversationMenuItem[] = buildConversationMenuItems(
-    rows,
+    [...rows, ...draftConversationRows(origin)],
     activeId,
     t("agent.conversationUntitled"),
     { busyIds, pendingConfirmIds },

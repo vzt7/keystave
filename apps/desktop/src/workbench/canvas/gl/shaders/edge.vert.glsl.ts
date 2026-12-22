@@ -42,6 +42,11 @@ uniform vec3 u_right;
 uniform vec3 u_down;
 uniform vec3 u_depth;
 uniform vec3 u_neutral;
+uniform highp sampler2D u_endpoints;
+vec4 fetchEndpoint(int index) {
+  int width = textureSize(u_endpoints, 0).x;
+  return texelFetch(u_endpoints, ivec2(index % width, index / width), 0);
+}
 uniform vec3 u_edgeStyle; // nearest depth, depth span, theme line width
 
 vec2 projectRoof(vec3 p) {
@@ -123,8 +128,32 @@ void main() {
   if (a_extraParams.z < 0.0) {
     // Overview strips have no aura, ribbon or particles. Their spare lanes
     // carry the two world controls, base heights and highlight inputs.
-    p0 = projectRoof(a_ctrl01.xyz);
-    p3 = projectRoof(a_ctrl23.xyz);
+    vec3 source = a_ctrl01.xyz;
+    vec3 target = a_ctrl23.xyz;
+    float highlight = a_widths.z;
+    if (a_styleParams.z < 0.0) {
+      vec4 s = fetchEndpoint(int(-1.0 - a_styleParams.z));
+      vec4 d = fetchEndpoint(int(a_styleParams.w));
+      source = s.xyz;
+      target = d.xyz;
+      // Match stepBackgroundProfile3D. CPU keeps the exact double-precision
+      // rank for transparent ordering and interruptions of the transition.
+      float incident = max(s.w, d.w);
+      bool dim = a_ctrl01.x < 0.0;
+      bool quiet = abs(a_ctrl01.x) > 1.5;
+      // The rank already uses this light. Reuse its exact float32 value
+      // so the tint and depth cutoffs agree during a reversal.
+      float base = quiet ? (dim ? 0.14 : 0.24 + 0.12 * highlight) : (dim ? 0.24 : 0.42);
+      float peak = min(1.0, base + highlight * (1.0 - base));
+      float low = min(peak, (dim ? 0.16 : 0.34) * (quiet ? 0.62 : 1.0));
+      vec2 weights = a_ctrl01.yz;
+      vec2 taper = 1.0 - 0.24 * (max(weights.x, weights.y) - weights);
+      fade.xz = max(vec2(low), peak * taper) * (0.36 + 0.64 * incident);
+      fade.y = (fade.x * 0.5 + fade.z * 0.5) * (1.0 - 0.08 * abs(weights.x - weights.y));
+      style.zw = vec2(0.0);
+    }
+    p0 = projectRoof(source);
+    p3 = projectRoof(target);
     p1 = projectRoof(vec3(a_styleParams.xy, a_pulseParams.x));
     p2 = projectRoof(a_pulseParams.yzw);
     // Each tint code has a disjoint [2k, 2k + 1] interval for vertical bend.
@@ -133,10 +162,9 @@ void main() {
     float vertical = tag - float(tintCode * 2);
     p1.y = bendHeight(p1.y, mix(p0.y, p3.y, 0.33), vertical);
     p2.y = bendHeight(p2.y, mix(p0.y, p3.y, 0.67), vertical);
-    vec3 midpoint = 0.5 * (a_ctrl01.xyw + a_ctrl23.xyw);
+    vec3 midpoint = 0.5 * (vec3(source.xy, a_ctrl01.w) + vec3(target.xy, a_ctrl23.w));
     float depth = dot(midpoint - u_focus.xyz, u_depth);
     float farMix = clamp((depth - u_edgeStyle.x) / u_edgeStyle.y, 0.0, 1.0);
-    float highlight = a_widths.z;
     if (tintCode > 0) {
       float chroma = smoothstep(0.24, 0.72, highlight);
       v_startRgb = wireTint(a_startColor.rgb, chroma, ((tintCode - 1) & 1) != 0);

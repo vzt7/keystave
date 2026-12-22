@@ -76,7 +76,7 @@ import {
 } from "../edgeStyling.ts";
 import { resolveEdgeLodTier } from "../lod.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
-import { type GlEdgeInstanceInput, type GlCachedStrip, type GlStillStrip, sharedCanvasEdgePass } from "../gl/edgePass.ts";
+import { type GlEdgeInstanceInput, type GlCachedStrip, type GlStillStrip, measureEdgeStrip, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { batchColorRgb01, getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { sculptureObstacleBounds3D, UniformSpatialGrid } from "../spatialGrid.ts";
@@ -102,12 +102,13 @@ type PreparedEdge3D = {
   world: WorldArch3D;
   projectionDeferred: boolean;
   still?: GlStillStrip;
+  spare?: GlStillStrip;
   replay?: GlCachedStrip;
   /** Same two crowns, trunk and camera. Check solved offsets before reusing controls. */
   sameEndpoints?: boolean;
   solveSlot?: number;
-  /** Only populated for fully dim, unbundled strips during a selection ripple. */
-  dimIntensity?: typeof wb.activeEdgeIntensity;
+  /** Only populated for settled strips while background routing is held. */
+  steadyIntensity?: typeof wb.activeEdgeIntensity;
   e: EdgeCurveLayout;
   s: NonNullable<SandboxScene3D["placedNodesByMappedIdx"][number]>;
   tNode: NonNullable<SandboxScene3D["placedNodesByMappedIdx"][number]>;
@@ -134,6 +135,13 @@ const edgePool3d: PreparedEdge3D[] = [];
 let lastDrawOrder3d: PreparedEdge3D[] = [];
 let lastSolveOrder3d: PreparedEdge3D[] = [];
 let routeFrame3d = 0;
+// In a full view all previous records are retained in draw order. A key
+// survives exactly as long as its dim strip, blend and route stay unchanged.
+let quietOrder = new Uint32Array(0);
+let quietEpoch = 0;
+let quietKind = 0;
+let quietIntensity: typeof wb.activeEdgeIntensity | undefined;
+let previousZoom = 0;
 
 // Reuse is limited to a complete, fully settled set of world-space strips.
 // Projection and depth shading still change on every draw.
@@ -164,13 +172,15 @@ function projectForCpu(item: PreparedEdge3D, project: SandboxScene3D["isoProject
   // different pose from the last successful GL pack.
   item.still = undefined;
   item.replay = undefined;
-  item.dimIntensity = undefined;
+  item.steadyIntensity = undefined;
   item.projectionDeferred = false;
 }
 
 function replayBackgroundStrip(item: PreparedEdge3D, coarse: boolean) {
-  const cached = (item.still ??= {}).cached;
+  const cached = (item.still ??= item.spare ?? {}).cached;
+  item.spare = undefined;
   if (!cached || (!coarse && !cached.length)) return;
+  if (cached.background) cached.background.mode = 0;
   cached.coarse = coarse;
   cached.fadeProfile = item.edgeProfile.fadeProfile;
   cached.widthScale = item.edgeProfile.widthScale;
@@ -303,6 +313,7 @@ export function routeSandboxEdges3D(
     edgePool3d.length = 0;
     lastDrawOrder3d = [];
     lastSolveOrder3d = [];
+    quietEpoch = 0;
   }
   const renderCompleteScene = edgeCount <= FULL_SCENE_RENDER_LIMIT;
   const { canvasRect3d, sdfScene: { denseMotion } } = gpuPass;
@@ -313,6 +324,8 @@ export function routeSandboxEdges3D(
   const sceneSculptureObstacles3D = reusableSceneSculptureObstacles3D;
   let rebuildGrid = lastSceneStatic3d !== sceneStatic;
   const overview = edgeCount >= 2000 && wb.zoom < 0.35 && Boolean(getActiveCanvasGlRuntime()?.getGlContext());
+  const wheelStep = overview && !rebuildGrid && previousZoom !== wb.zoom;
+  previousZoom = wb.zoom;
   const waveActive = hasActiveCausalWave();
   const selectionActive = hasSelection && !scene.territorySpotlightId && !scene.hoveredEntitySpotlightName;
   const replayOverview = overview && !rebuildGrid && wb.canvasScope === "project" &&
@@ -463,11 +476,20 @@ export function routeSandboxEdges3D(
   // The short selection pulse moves crowns and invalidates the global obstacle
   // digest every frame. Reproject all arches, solving foreground routes now and
   // deferring background obstacle searches until those temporary lifts subside.
-  const deferBackground = denseMotion || (edgeCount >= 2000 && waveActive);
+  // At a wheel reversal the velocity crosses the LOD threshold even though
+  // the camera is still moving. Hold existing routes until the first fixed
+  // zoom frame. The current projected length still selects the exact tier.
+  const deferBackground = denseMotion || wheelStep || (edgeCount >= 2000 && waveActive);
   let preparedEdges3d: PreparedEdge3D[] = [];
-  const canReplay = replayOverview && !rebuildGrid && !controlCache3dEmpty && !solveCache3dEmpty &&
-    (denseMotion || fixedProjection);
-  const updatingSelection = canReplay && !denseMotion && waveActive && selectionActive;
+  const canReplay = replayOverview && !controlCache3dEmpty && !solveCache3dEmpty;
+  const updatingSelection = canReplay && fixedProjection && !denseMotion && waveActive && selectionActive;
+  const steadyKind = updatingSelection ? DIM : canReplay && denseMotion && !hasSelection && !waveActive ? LIT : 0;
+  const resumeQuiet = steadyKind !== 0 && quietEpoch === currentFrame - 1 &&
+    quietKind === steadyKind && quietIntensity === wb.activeEdgeIntensity;
+  if (!resumeQuiet) quietEpoch = 0;
+  quietKind = steadyKind;
+  quietIntensity = wb.activeEdgeIntensity;
+  let stableCount = 0;
   let sameSolveSet = lastSolveOrder3d.length > 0;
   let sameVisibleSet = true;
   let needsSolveOrder = false;
@@ -483,18 +505,23 @@ export function routeSandboxEdges3D(
     // Reuse a settled strip independently of moving neighbors. The host
     // still checks exact draw order, membership and depth on every frame.
     const prior = edgePool3d[orderIdx];
-    // A continuous selection ripple holds background routes. When both
-    // endpoints remain dim the animated fields and tier inputs are unchanged.
-    if (updatingSelection && s.wireFlags === DIM && tNode.wireFlags === DIM &&
-        prior && prior.dimIntensity === wb.activeEdgeIntensity && prior.visibleFrame === currentFrame - 1 &&
-        prior.s === s && prior.tNode === tNode) {
+    // A few waking or fading edges must not force every settled arch
+    // through style and bundle resolution at the start of an orbit.
+    if (resumeQuiet && s.wireFlags === steadyKind && tNode.wireFlags === steadyKind &&
+        prior && prior.steadyIntensity === wb.activeEdgeIntensity && prior.visibleFrame === currentFrame - 1 &&
+        prior.s === s && prior.tNode === tNode &&
+        (prior.bundleIdx < 0 || !reusableTrunkChanged[prior.bundleIdx])) {
+      const b = prior.bundleIdx;
+      if (b >= 0) bundleMemberLiftNext3D[b] = Math.max(bundleMemberLiftNext3D[b]!, prior.roofSpline.archLiftZ);
+      if (!fixedProjection) prior.projectionDeferred = true;
+      stableCount++;
       prior.visibleFrame = currentFrame;
       preparedEdges3d.push(prior);
       continue;
     }
     if (canReplay && s.wireFlags && s.wireFlags !== STABLE && s.wireFlags === tNode.wireFlags &&
         prior && prior.s === s && prior.tNode === tNode && prior.visibleFrame === currentFrame - 1 &&
-        prior.still?.cached && (denseMotion || (prior.still.cached.length && !prior.projectionDeferred))) {
+        prior.still?.cached) {
       const a = prior.edgeMeta.anim3d;
       const b = prior.bundleIdx;
       const arch = deferBackground ? a.arch :
@@ -511,6 +538,28 @@ export function routeSandboxEdges3D(
           arch.lateralShift === prior.roofSpline.lateralShift &&
           (b < 0 || (!reusableTrunkChanged[b] && prior.bundleMix === resolveEdgeBundleTargetMix(
             reusableBundleTrunks3D[b]!.strength, false, wb.activeEdgeIntensity)))) {
+        const cached = prior.still.cached;
+        if (!denseMotion && (!fixedProjection || prior.projectionDeferred || !cached.length)) {
+          const roof = prior.roofSpline;
+          roof.startX = s.roofX;
+          roof.startY = s.roofY;
+          roof.endX = tNode.roofX;
+          roof.endY = tNode.roofY;
+          projectArchControls3D(prior.world, isoProject, roof);
+          cached.length = measureEdgeStrip(roof.startX, roof.startY, roof.c1x, roof.c1y,
+            roof.c2x, roof.c2y, roof.endX, roof.endY);
+          prior.projectionDeferred = false;
+        }
+        if (cached.data[22] === 0 && wb.activeEdgeIntensity !== "full" && a.highlight !== undefined) {
+          const bg = cached.background ??= {
+            source: sIdx, target: tIdx,
+            sourceWeight: s.nodeWeight, targetWeight: tNode.nodeWeight,
+            mode: 0,
+          };
+          bg.mode = (dim ? -1 : 1) * (prior.associative ? 2 : 1);
+        } else if (cached.background) {
+          cached.background.mode = 0;
+        }
         if (!settled) {
           canRetain = false;
           const profile = prior.edgeProfile;
@@ -537,10 +586,12 @@ export function routeSandboxEdges3D(
         }
         if (b >= 0) bundleMemberLiftNext3D[b] = Math.max(bundleMemberLiftNext3D[b]!, arch.archLiftZ);
         prior.visibleFrame = currentFrame;
-        if (!fixedProjection) prior.projectionDeferred = true;
+        if (denseMotion && !fixedProjection) prior.projectionDeferred = true;
         prior.replay = prior.still.cached;
         prior.replay.coarse = denseMotion;
-        prior.dimIntensity = updatingSelection && settled && dim && b < 0 ? wb.activeEdgeIntensity : undefined;
+        prior.steadyIntensity = steadyKind === s.wireFlags && settled && cached.background?.mode
+          ? wb.activeEdgeIntensity : undefined;
+        if (prior.steadyIntensity) stableCount++;
         preparedEdges3d.push(prior);
         continue;
       }
@@ -768,13 +819,13 @@ export function routeSandboxEdges3D(
       item.hasSolvedRoute = hasSolvedRoute;
       item.bundleMix = bundleMix;
     }
-    item.dimIntensity = undefined;
+    item.steadyIntensity = undefined;
     item.replay = undefined;
     // During transitions the same world strip can keep animating. Its
     // projected length is valid only for the original camera pose.
     item.sameEndpoints = Boolean(canReplay && s.wireFlags && tNode.wireFlags &&
       !isEdgeHighlighted && !isNeg && !isWhatIf && item.visibleFrame === currentFrame - 1 &&
-      (denseMotion || !item.projectionDeferred) &&
+      (denseMotion || (fixedProjection && !item.projectionDeferred)) &&
       (bundleIdx < 0 || (lastMix === bundleMix && !reusableTrunkChanged[bundleIdx])));
     if (item.sameEndpoints && deferBackground && anim3d.arch &&
         item.roofSpline.archLiftZ === anim3d.arch.archLiftZ &&
@@ -968,6 +1019,11 @@ export function routeSandboxEdges3D(
       preparedEdges3d.push(item);
       continue;
     }
+    if (item.still?.cached) {
+      item.still.spare = item.still.cached;
+      item.still.cached = undefined;
+      item.spare = item.still;
+    }
     item.still = undefined;
     // Bend a resting cross-document arch onto its bundle's trunk; the route caches keep its own arch
     let bundleBlend: ArchBundleBlend3D | undefined;
@@ -1071,6 +1127,19 @@ export function routeSandboxEdges3D(
   }
 
   if (overview) {
+    // Inactive slots are explicitly cleared even if the new set is smaller.
+    // A key is eligible only after the first settled frame was submitted.
+    // Break the GL reuse chain on intensity/interaction changes even if
+    // the same edge id happens to occupy the same sorted slot.
+    if (stableCount && !resumeQuiet) quietOrder = new Uint32Array(preparedEdges3d.length);
+    quietEpoch = stableCount > 0 ? currentFrame : 0;
+    if (stableCount > 0) {
+      if (quietOrder.length < preparedEdges3d.length) quietOrder = new Uint32Array(preparedEdges3d.length);
+      for (let i = 0; i < preparedEdges3d.length; i++) {
+        const item = preparedEdges3d[i]!;
+        quietOrder[i] = item.steadyIntensity ? item.edgeIdx : 0;
+      }
+    }
     // Minimal zoom has neither bundle badges nor their hit boxes.
     reusableBundleBadges3D.length = 0;
     if (canRetain && preparedEdges3d.length === edgeCount) {
@@ -1429,7 +1498,8 @@ export function drawSandboxEdges3D(
       // 20k-element list of short-lived draw objects until the GL pass.
       const still = world && !edgeWave && !isNeg && !isWhatIf && !isEdgeOutsideActiveFile &&
         s.smoothAccent && tNode.smoothAccent && !s.waveSource && (s.wireFlags && tNode.wireFlags)
-        ? (item.still ??= {}) : undefined;
+        ? (item.still ??= item.spare ?? {}) : undefined;
+      if (still) item.spare = undefined;
       if (edgeLodTier === "minimal" && minimalWire) {
         minimalWire.still = still;
         minimalWire.tintCode = tintCode;
@@ -1552,6 +1622,10 @@ export function drawSandboxEdges3D(
           coreWidth: edgeStyle.coreWidth,
           neutralRgb: batchColorRgb01(neutralWireHex),
           staticBatch: batch?.token,
+          endpoints: scene.placedNodesByMappedIdx,
+          steady: !batch && quietEpoch && quietEpoch === routeFrame3d ? {
+            scene: quietOrder, frame: quietEpoch, order: quietOrder,
+          } : undefined,
         } : undefined,
         edges: { length: preparedEdges3d.length, read: readEdge },
       })

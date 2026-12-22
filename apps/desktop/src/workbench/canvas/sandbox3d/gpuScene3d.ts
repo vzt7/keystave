@@ -35,24 +35,6 @@ let previousOrder: VisibleEntry[] = [];
 let previousBatch: SdfNodeSculptureInput[] = [];
 let previousDepths = new Float64Array(0);
 
-// Panning and wheel zoom usually keep the same view-space depths. Check
-// membership in graph order too, since a boundary crossing can swap tied nodes.
-function depthOrder(visible: VisibleEntry[]): VisibleEntry[] {
-  if (visible.length < 512) {
-    if (previousVisible.length) previousVisible = previousOrder = [];
-    return orderByDepth3D(visible);
-  }
-  if (previousVisible.length === visible.length &&
-      visible.every((entry, i) => entry === previousVisible[i] && entry[1].depth === previousDepths[i])) {
-    return previousOrder;
-  }
-  if (previousDepths.length < visible.length) previousDepths = new Float64Array(visible.length);
-  for (let i = 0; i < visible.length; i++) previousDepths[i] = visible[i]![1].depth;
-  previousVisible = visible;
-  previousOrder = orderByDepth3D(visible);
-  return previousOrder;
-}
-
 /** Builds the SDF slab and sculpture inputs, then renders the backdrop and territory slab passes. */
 export function renderSandboxGpuBase3D(
   ctx: CanvasRenderingContext2D,
@@ -73,6 +55,13 @@ export function renderSandboxGpuBase3D(
   // Update instances in graph order while testing visibility, before the
   // depth permutation scatters accesses across the placement cache.
   const visible: VisibleEntry[] = [];
+  // Compare depth and membership in graph order during culling. A newly
+  // visible node can displace an equally deep one, so depth alone is not enough.
+  let sameOrder = previousVisible.length > 0;
+  if (previousDepths.length < primarySandboxEntries.length) {
+    previousDepths = new Float64Array(primarySandboxEntries.length);
+    sameOrder = false;
+  }
   let inputsChanged = false;
   for (let i = 0; i < primarySandboxEntries.length; i++) {
     const pair = primarySandboxEntries[i]!;
@@ -89,6 +78,11 @@ export function renderSandboxGpuBase3D(
       expandMix: item.expandMix,
       isActivelyDragged: activelyDraggedNodeId === cleanId,
     }))) continue;
+    const index = visible.length;
+    if (sameOrder && (previousVisible[index] !== pair || previousDepths[index] !== item.depth)) {
+      sameOrder = false;
+    }
+    if (!sameOrder) previousDepths[index] = item.depth;
     visible.push(pair);
     const branchAlpha = item.branchFocus.alphaMultiplier;
     const inSpotlight = !isOtherDoc && item.inSpotlight && branchAlpha >= 0.55;
@@ -100,28 +94,42 @@ export function renderSandboxGpuBase3D(
       ? resolveNodeClassAccentColor(item.node.class || item.node.kind, frame.theme.tokens["ink.muted"])
       : item.smoothAccent;
     const input = item.gpuInput ??= {
+      slot: item.slot, version: 0,
       wx: 0, wy: 0, wz: 0, archetypeCode: 0, statusRgb: [0, 0, 0],
       isFocused: false, isHovered: false, isStale: false, inSpotlight: false,
       animPhase: computeNodeAnimPhase(cleanId),
     };
     // The archetype and animation seed are fixed for the lifetime of the entry.
+    let changed = false;
     if (item.gpuStatus !== item.effectiveStatus) {
       item.gpuStatus = item.effectiveStatus;
       input.archetypeCode = encodeSculptureCode(item.arch, resolveSculptureStatusForm(item.effectiveStatus));
       input.isStale = item.effectiveStatus === "stale";
-      inputsChanged = true;
+      changed = true;
     }
     if (item.gpuAccent !== accentHex) {
       item.gpuAccent = accentHex;
       input.statusRgb = batchColorRgb01(accentHex);
-      inputsChanged = true;
+      changed = true;
     }
-    if (input.wx === item.wx && input.wy === item.wy && input.wz === item.wz &&
-        input.isFocused === isFocused && input.isHovered === isHovered && input.inSpotlight === inSpotlight &&
-        input.emphasisMix === emphasisMix && input.spotlightMix === spotlightMix &&
-        input.opacity === item.visualOpacity && input.sculptureScale === item.scale3d &&
-        input.isDimmed === isOtherDoc) continue;
+    const usesRestOpacity = !isOtherDoc && item.visualOpacity === scene.restOpacity;
+    // Focus flags and spotlightMix are fallbacks. Canvas instances always have
+    // explicit emphasis and opacity, so only the effective values enter the atlas.
+    if (!changed && input.wx === item.wx && input.wy === item.wy && input.wz === item.wz &&
+        input.baseWz === item.baseWz && input.emphasisMix === emphasisMix &&
+        input.usesRestOpacity === usesRestOpacity && (usesRestOpacity || input.opacity === item.visualOpacity) &&
+        input.sculptureScale === item.scale3d && input.isDimmed === isOtherDoc) {
+      if (input.opacity !== item.visualOpacity) input.opacity = item.visualOpacity;
+      if (input.spotlightMix !== spotlightMix) input.spotlightMix = spotlightMix;
+      if (input.inSpotlight !== inSpotlight) input.inSpotlight = inSpotlight;
+      if (input.isFocused !== isFocused) input.isFocused = isFocused;
+      if (input.isHovered !== isHovered) input.isHovered = isHovered;
+      continue;
+    }
     inputsChanged = true;
+    input.version = (input.version ?? 0) + 1;
+    input.baseWz = item.baseWz;
+    input.usesRestOpacity = usesRestOpacity;
     input.wx = item.wx;
     input.wy = item.wy;
     input.wz = item.wz;
@@ -134,10 +142,15 @@ export function renderSandboxGpuBase3D(
     input.sculptureScale = item.scale3d;
     input.isDimmed = isOtherDoc;
   }
-  const lastOrder = previousOrder;
-  const visibleModels = depthOrder(visible);
+  if (!sameOrder || previousVisible.length !== visible.length) {
+    // Small lists sort in place, so they cannot serve as a graph-order key.
+    previousVisible = visible.length >= 512 ? visible : [];
+    previousOrder = orderByDepth3D(visible);
+    inputsChanged = true;
+  }
+  const visibleModels = previousOrder;
   // The SDF renderer uses array identity as its instance-buffer upload key.
-  if (inputsChanged || visibleModels !== lastOrder) {
+  if (inputsChanged) {
     previousBatch = visibleModels.map(pair => pair[1].gpuInput!);
   }
   const sdfNodes = previousBatch;
@@ -196,6 +209,8 @@ export function renderSandboxGpuBase3D(
     animTick,
     slabs: sdfSlabs,
     nodes: sdfNodes,
+    nodeSlotCount: scene.mappedNodes.length,
+    restOpacity: scene.restOpacity,
   };
 
   // ── Layer 0: Unified 3D World-Space Stage Plane (Z = -22) physically coupled to all Territory Islands & Nodes ──

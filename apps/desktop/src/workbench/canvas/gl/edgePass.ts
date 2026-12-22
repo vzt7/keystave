@@ -13,6 +13,7 @@ import {
   packetStreamAlpha,
   sampleEdgeFadeAlphaAtT,
 } from "../edgeStyling.ts";
+import { WireEndpointTexture, type WireEndpoint } from "./edgeEndpoints.ts";
 import { batchColorRgb01, registerGlContextLifecycleListener } from "./glContext.ts";
 import {
   EDGE_SPRITE_FRAGMENT_SHADER,
@@ -62,12 +63,15 @@ export function encodeCometSpriteExtra(
   return clampedTrail + 4 * (quantizedTargetW + modeBit);
 }
 
-function measureEdgeStrip(e: GlEdgeInstanceInput): number {
-  const chordLen = Math.hypot(e.tx - e.sx, e.ty - e.sy);
+export function measureEdgeStrip(
+  sx: number, sy: number, c1x: number, c1y: number,
+  c2x: number, c2y: number, tx: number, ty: number,
+): number {
+  const chordLen = Math.hypot(tx - sx, ty - sy);
   const ctrlLen =
-    Math.hypot(e.c1x - e.sx, e.c1y - e.sy) +
-    Math.hypot(e.c2x - e.c1x, e.c2y - e.c1y) +
-    Math.hypot(e.tx - e.c2x, e.ty - e.c2y);
+    Math.hypot(c1x - sx, c1y - sy) +
+    Math.hypot(c2x - c1x, c2y - c1y) +
+    Math.hypot(tx - c2x, ty - c2y);
   return Math.max(1, (chordLen + ctrlLen) * 0.5);
 }
 
@@ -79,17 +83,30 @@ export interface GlEdgeCamera {
   neutralRgb?: [number, number, number];
   /** Identity changes if any instance (including order or tier) changes. */
   staticBatch?: object;
+  endpoints?: readonly (WireEndpoint | undefined)[];
+  steady?: { scene: object; frame: number; order: Uint32Array };
 }
 
 /** Owned by one background world arch while its geometry and pigments match. */
 export interface GlStillStrip {
   cached?: GlCachedStrip;
+  /** Invalidated data can be overwritten after the new arch has been packed. */
+  spare?: GlCachedStrip;
 }
 
 export interface GlCachedStrip {
   /** Immutable geometry. The five dynamic style fields below can change in place. */
   packedFrame?: object;
   packedSlot?: number;
+  /** Solid background strips can index the two current crowns and spot mixes.
+   * Sign selects dim/rest and magnitude 2 marks an associative link. */
+  background?: {
+    source: number;
+    target: number;
+    sourceWeight: number;
+    targetWeight: number;
+    mode: number;
+  };
   coarse?: boolean;
   data: Float32Array;
   length: number;
@@ -161,6 +178,7 @@ interface EdgeStripProgramHandles {
   u_down: WebGLUniformLocation | null;
   u_depth: WebGLUniformLocation | null;
   u_edgeStyle: WebGLUniformLocation | null;
+  u_endpoints: WebGLUniformLocation | null;
   u_neutral: WebGLUniformLocation | null;
   vaoByTier: Record<EdgeSegmentTier, WebGLVertexArrayObject>;
   instanceBufferByTier: Record<EdgeSegmentTier, WebGLBuffer>;
@@ -197,6 +215,12 @@ export function buildStripVertices(segments: EdgeSegmentTier): Float32Array {
 
 export class CanvasGlEdgePass {
   private residentBatch?: object;
+  private endpointTexture = new WireEndpointTexture();
+  private usesEndpoints = false;
+  private steady?: GlEdgeCamera["steady"];
+  private steadyZoom = 0;
+  private steadySlots = new Int32Array(0);
+  private steadyIds = new Uint32Array(0);
   private packedFrame: object = {};
   private dirtyStart: Record<EdgeSegmentTier, number> = { 8: Infinity, 16: Infinity, 32: Infinity };
   private boundGl: WebGL2RenderingContext | null = null;
@@ -225,6 +249,9 @@ export class CanvasGlEdgePass {
     this.residentBatch = undefined;
     this.packedFrame = {};
     this.boundGl = null;
+    this.usesEndpoints = false;
+    this.steady = undefined;
+    this.endpointTexture = new WireEndpointTexture();
     this.stripHandles = null;
     this.spriteHandles = null;
   }
@@ -336,6 +363,7 @@ export class CanvasGlEdgePass {
     this.boundGl = gl;
     this.stripHandles = {
       program: stripProg,
+      u_endpoints: gl.getUniformLocation(stripProg, "u_endpoints"),
       u_focus: gl.getUniformLocation(stripProg, "u_focus"),
       u_right: gl.getUniformLocation(stripProg, "u_right"),
       u_down: gl.getUniformLocation(stripProg, "u_down"),
@@ -533,6 +561,10 @@ export class CanvasGlEdgePass {
     const batch = params.camera?.staticBatch;
     const resident = batch !== undefined && this.residentBatch === batch;
     const lastPack = this.packedFrame;
+    const endpoints = params.camera?.endpoints;
+    let indexed = resident && this.usesEndpoints;
+    if (indexed && (!endpoints || !this.endpointTexture.bind(gl, endpoints, true))) return false;
+    let indexAvailable = Boolean(endpoints) && !resident;
     if (!resident) {
       this.packedFrame = {};
       this.dirtyStart[8] = this.dirtyStart[16] = this.dirtyStart[32] = Infinity;
@@ -549,20 +581,76 @@ export class CanvasGlEdgePass {
     const edges = params.edges;
     const read = "read" in edges ? edges.read : (i: number) => edges[i]!;
     const packCount = resident ? 0 : edges.length;
+    const steady = params.camera?.steady;
+    const previous = this.steady;
+    this.steady = undefined;
+    const keep = steady && previous && steady.scene === previous.scene &&
+      steady.frame === previous.frame + 1 && this.steadyZoom === zoom && this.usesEndpoints;
+    const slots = this.steadySlots;
+    const ids = this.steadyIds;
+    if (steady && slots.length < packCount) {
+      this.steadySlots = new Int32Array(packCount);
+      this.steadyIds = new Uint32Array(packCount);
+    }
+    if (keep && endpoints) indexed = this.endpointTexture.bind(gl, endpoints, false);
     for (let i = 0; i < packCount; i++) {
+      // Matching steady ids have identical geometry, style, blend order
+      // and tier. Different foreground tiers can still change their offsets.
+      const id = steady ? steady.order[i]! : 0;
+      if (steady) {
+        const match = keep && indexed && id !== 0 && ids[i] === id;
+        this.steadyIds[i] = id;
+        if (match) {
+          const slot = slots[i]!;
+          const tier = (slot & 31) + 1 as EdgeSegmentTier;
+          if ((slot >>> 5) === this.stripCountByTier[tier]) {
+            this.stripCountByTier[tier]++;
+            this.steadySlots[i] = slot;
+            continue;
+          }
+        }
+      }
       const e = read(i);
       if ("data" in e) {
         // Blend order and zoom-dependent segment tier can still change.
         const tier = resolveEdgeSegmentTier(e.length * zoom, e.coarse);
         const off = this.reserveStrip(gl, tier);
+        if (id) this.steadySlots[i] = off + tier - 1;
         const data = this.stripDataByTier[tier];
         // The same immutable arch in the same tier and slot can keep
         // its geometry. Compare the actual float32 payload, since a fade
         // profile may advance in place. Every instance is still drawn.
         const slot = off * 3 + (tier === 8 ? 0 : tier === 16 ? 1 : 2);
-        const same = e.packedFrame === lastPack && e.packedSlot === slot;
+        let same = e.packedFrame === lastPack && e.packedSlot === slot;
         e.packedFrame = this.packedFrame;
         e.packedSlot = slot;
+        const background = e.background;
+        if (background?.mode && (indexed || indexAvailable)) {
+          if (!indexed) {
+            indexed = this.endpointTexture.bind(gl, endpoints!, false);
+            indexAvailable = false;
+          }
+          if (indexed) {
+            // A negative dash period tags an indexed solid wire. Geometry
+            // and static style survive changes to the node texture.
+            const light = Math.fround(e.smoothHighlight);
+            if (same && data[off + 22] < 0 && data[off] === background.mode &&
+                data[off + 18] === light && data[off + 17] === Math.fround(e.widthScale)) continue;
+            if (off < this.dirtyStart[tier]) this.dirtyStart[tier] = off;
+            if (!same || data[off + 22] >= 0) {
+              data.set(e.data, off);
+              data[off + 1] = background.sourceWeight;
+              data[off + 2] = background.targetWeight;
+              data[off + 22] = -1 - background.source;
+              data[off + 23] = background.target;
+            }
+            data[off] = background.mode;
+            data[off + 17] = e.widthScale;
+            data[off + 18] = light;
+            continue;
+          }
+        }
+        if (same && data[off + 22] < 0) same = false;
         if (same && data[off + 11] === Math.fround(e.fadeProfile.startAlpha) &&
             data[off + 15] === Math.fround(e.fadeProfile.endAlpha) &&
             data[off + 17] === Math.fround(e.widthScale) &&
@@ -581,7 +669,7 @@ export class CanvasGlEdgePass {
       // independently, so fixed-tier strips can skip all four CPU distances.
       let approxLen = 1;
       if (!e.coarse) {
-        approxLen = measureEdgeStrip(e);
+        approxLen = measureEdgeStrip(e.sx, e.sy, e.c1x, e.c1y, e.c2x, e.c2y, e.tx, e.ty);
       }
       const tier = resolveEdgeSegmentTier(approxLen * zoom, e.coarse);
 
@@ -605,12 +693,29 @@ export class CanvasGlEdgePass {
         );
         if (e.still) {
           const end = this.stripCountByTier[tier] * STRIP_FLOATS_PER_INSTANCE;
-          e.still.cached = {
-            data: this.stripDataByTier[tier].slice(end - STRIP_FLOATS_PER_INSTANCE, end),
-            colors: e.colors, length: e.coarse ? 0 : approxLen, fadeProfile: e.fadeProfile,
-            coarse: e.coarse,
-            widthScale: e.widthScale ?? 1, smoothHighlight: e.smoothHighlight,
-          };
+          const cached = e.still.spare ?? e.still.cached;
+          const data = this.stripDataByTier[tier];
+          const from = end - STRIP_FLOATS_PER_INSTANCE;
+          if (cached) {
+            for (let j = 0; j < STRIP_FLOATS_PER_INSTANCE; ++j) cached.data[j] = data[from + j]!;
+            cached.packedFrame = undefined;
+            cached.length = e.coarse ? 0 : approxLen;
+            cached.coarse = e.coarse;
+            cached.colors = e.colors;
+            cached.fadeProfile = e.fadeProfile;
+            cached.widthScale = e.widthScale ?? 1;
+            cached.smoothHighlight = e.smoothHighlight;
+            if (cached.background) cached.background.mode = 0;
+            e.still.spare = undefined;
+            e.still.cached = cached;
+          } else {
+            e.still.cached = {
+              data: data.slice(from, end),
+              colors: e.colors, length: e.coarse ? 0 : approxLen, fadeProfile: e.fadeProfile,
+              coarse: e.coarse,
+              widthScale: e.widthScale ?? 1, smoothHighlight: e.smoothHighlight,
+            };
+          }
         }
         continue;
       }
@@ -873,6 +978,8 @@ export class CanvasGlEdgePass {
     gl.uniform1f(this.stripHandles.u_zoom, params.zoom);
     gl.uniform1f(this.stripHandles.u_time, params.animTick);
     gl.uniform1f(this.stripHandles.u_hdrOutput, hdrFlag);
+    gl.uniform1i(this.stripHandles.u_endpoints, 6);
+    this.usesEndpoints = indexed;
     if (params.camera) {
       const { rig, minDepth, depthSpan, coreWidth } = params.camera;
       const handles = this.stripHandles;
@@ -903,6 +1010,11 @@ export class CanvasGlEdgePass {
     }
 
     this.residentBatch = batch;
+    if (steady && indexed) {
+      if (packCount < this.steadyIds.length) this.steadyIds.fill(0, packCount);
+      this.steady = steady;
+      this.steadyZoom = zoom;
+    }
 
     // Draw instanced particles, chevrons, fork rings, and terminal discs
     if (this.spriteCount > 0) {

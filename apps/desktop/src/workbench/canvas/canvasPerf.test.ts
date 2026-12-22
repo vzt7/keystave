@@ -66,9 +66,11 @@ import {
   encodeCometSpriteExtra,
   evaluateGpuCometParticlePhase,
   resolveEdgeSegmentTier,
+  type GlCachedStrip,
   type GlStillStrip,
   sharedCanvasEdgePass,
 } from "./gl/edgePass.ts";
+import { WireEndpointTexture, type WireEndpoint } from "./gl/edgeEndpoints.ts";
 import {
   computeSwimlaneCaptionLayout3D,
   computeTerritoryCaptionLayout3D,
@@ -1508,10 +1510,15 @@ function createMockWebGL2Context(): WebGL2RenderingContext {
     FLOAT: 0x1406,
     TEXTURE_2D: 0x0de1,
     TEXTURE0: 0x84c0,
+    TEXTURE5: 0x84c5,
+    TEXTURE6: 0x84c6,
+    RGBA32F: 0x8814,
+    UNSIGNED_INT: 0x1405,
     TEXTURE_MIN_FILTER: 0x2801,
     TEXTURE_MAG_FILTER: 0x2800,
     TEXTURE_WRAP_S: 0x2802,
     TEXTURE_WRAP_T: 0x2803,
+    NEAREST: 0x2600,
     LINEAR: 0x2601,
     CLAMP_TO_EDGE: 0x812f,
     FRAMEBUFFER: 0x8d40,
@@ -1554,11 +1561,13 @@ function createMockWebGL2Context(): WebGL2RenderingContext {
     bindVertexArray: () => {},
     enableVertexAttribArray: () => {},
     vertexAttribPointer: () => {},
+    vertexAttribIPointer: () => {},
     vertexAttribDivisor: () => {},
     createTexture: () => ({}),
     bindTexture: () => {},
     texParameteri: () => {},
     texImage2D: () => {},
+    texSubImage2D: () => {},
     createFramebuffer: () => ({}),
     bindFramebuffer: () => {},
     framebufferTexture2D: () => {},
@@ -1745,6 +1754,148 @@ describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback 
 });
 
 describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
+  it("uploads wire endpoints by mapped slot and updates only changed texture rows", () => {
+    const gl = createMockWebGL2Context();
+    const texture = new WireEndpointTexture();
+    const nodes: (WireEndpoint | undefined)[] = [];
+    const node = { wx: 24.7, wy: -16.3, wz: -35.8, scale3d: 1.17, crownTopZ: 29, spotMix: 0.4 };
+    nodes[0] = { ...node };
+    nodes[1025] = node;
+    nodes[2048] = { ...node };
+    const allocations: Float32Array[] = [];
+    const updates: number[][] = [];
+    let unit = 0;
+    gl.activeTexture = (value) => { unit = value; };
+    gl.texImage2D = ((...args: unknown[]) => {
+      assert.equal(unit, gl.TEXTURE6);
+      assert.equal(args[2], gl.RGBA32F);
+      allocations.push((args[8] as Float32Array).slice());
+    }) as typeof gl.texImage2D;
+    gl.texSubImage2D = ((...args: unknown[]) => {
+      assert.equal(unit, gl.TEXTURE6);
+      const offset = args[9] as number;
+      const values = args[8] as Float32Array;
+      updates.push([Number(args[3]), Number(args[5]), offset, values[offset + 7]]);
+    }) as typeof gl.texSubImage2D;
+    assert.ok(texture.bind(gl, nodes, false));
+    assert.equal(unit, gl.TEXTURE0);
+    assert.equal(allocations[0].length, 3 * 1024 * 4);
+    assert.deepEqual(allocations[0].slice(1025 * 4, 1026 * 4), new Float32Array([
+      node.wx, node.wy, node.wz + node.crownTopZ * node.scale3d, node.spotMix,
+    ]));
+    assert.ok(texture.bind(gl, nodes, false));
+    assert.ok(texture.bind(gl, nodes, true));
+    assert.equal(updates.length, 0);
+    node.spotMix = 0.65;
+    assert.ok(texture.bind(gl, nodes, false));
+    assert.deepEqual(updates, [[1, 1, 4096, Math.fround(node.spotMix)]]);
+    nodes[3072] = { ...node };
+    assert.ok(texture.bind(gl, nodes, false));
+    assert.equal(allocations.length, 2);
+    assert.equal(allocations[1].length, 4 * 1024 * 4);
+    assert.equal(allocations[1][1025 * 4 + 3], Math.fround(node.spotMix));
+    assert.equal(unit, gl.TEXTURE0);
+    assert.equal(texture.bind(gl, [], false), false);
+    Object.assign(gl, { createTexture: () => null });
+    assert.equal(new WireEndpointTexture().bind(gl, nodes, false), false);
+  });
+
+  it("retains steady wire slots only across matching frames, order, tier and context", () => {
+    const gl = createMockWebGL2Context();
+    const rig = new KeystaveCameraRig3D({ yaw: 0, pitch: 0.5, lookAtX: 0, lookAtY: 0 });
+    const nodes = Array.from({ length: 4 }, (_, i) => ({
+      wx: i * 50, wy: 32, wz: 25, scale3d: 1, crownTopZ: 22, spotMix: 1,
+    }));
+    const strips: GlCachedStrip[] = [0, 1, 2, 3].map((id) => {
+      const data = new Float32Array(32);
+      data[0] = nodes[id].wx;
+      data[26] = -1;
+      return {
+        data, length: 80, widthScale: 1, smoothHighlight: 0,
+        colors: { startHex: "#334455", midHex: "#334455", endHex: "#334455" },
+        fadeProfile: {
+          startAlpha: 1, midAlpha: 0.8, endAlpha: 1,
+          sourceParticleWeight: 1, targetParticleWeight: 1,
+          fadesTowardSource: false, fadesTowardTarget: false,
+        },
+        background: id ? {
+          source: id, target: 0, sourceWeight: 0.3, targetWeight: 0.2,
+          mode: -1,
+        } : undefined,
+      };
+    });
+    const uploads: { offset: number; values: Float32Array }[] = [];
+    const draws: number[][] = [];
+    let textureUpdates = 0;
+    gl.texSubImage2D = () => { textureUpdates++; };
+    gl.bufferSubData = ((_target: number, offset: number, data: Float32Array) => {
+      uploads.push({ offset, values: data.slice() });
+    }) as typeof gl.bufferSubData;
+    gl.drawArraysInstanced = (mode, _first, count, instances) => {
+      assert.equal(mode, gl.TRIANGLE_STRIP);
+      draws.push([count, instances]);
+    };
+    let scene = {}, frame = 0, zoom = 1;
+    const render = (ids: number[], useEndpoints = true) => {
+      const reads: number[] = [];
+      uploads.length = draws.length = 0;
+      assert.ok(sharedCanvasEdgePass.renderEdges(gl, {
+        mode: "3d", pixelWidth: 800, pixelHeight: 480, dpr: 1, panX: 0, panY: 0, zoom, animTick: 1,
+        camera: {
+          rig, minDepth: -90, depthSpan: 240, coreWidth: 1,
+          endpoints: useEndpoints ? nodes : undefined,
+          steady: { scene, frame: ++frame, order: new Uint32Array(ids) },
+        },
+        edges: { length: ids.length, read(i) { reads.push(i); return strips[ids[i]]; } },
+      }));
+      assert.equal(draws.reduce((sum, draw) => sum + draw[1], 0), ids.length);
+      return reads;
+    };
+    sharedCanvasEdgePass.resetGlHandles();
+    try {
+      assert.deepEqual(render([1, 2, 3]), [0, 1, 2]);
+      assert.equal(uploads[0].values[22], -2);
+      assert.equal(uploads[0].values[23], 0);
+      nodes[2].wz++;
+      assert.deepEqual(render([1, 2, 3]), []);
+      assert.equal(textureUpdates, 1);
+      assert.equal(uploads.length, 0);
+      assert.deepEqual(render([1, 3, 2]), [1, 2]);
+      assert.equal(uploads[0].offset, 32 * Float32Array.BYTES_PER_ELEMENT);
+      assert.equal(uploads[0].values[22], -4);
+      assert.equal(uploads[0].values[32 + 22], -3);
+      assert.deepEqual(render([1, 3]), []);
+      assert.deepEqual(render([1, 3, 2]), [2]); // A removed tail cannot be reused.
+
+      // Zero denotes an animated foreground wire. When its tier changes,
+      // the two unchanged background ids move to different physical slots.
+      assert.deepEqual(render([0, 3, 2]), [0]);
+      strips[0].length = 200;
+      assert.deepEqual(render([0, 3, 2]), [0, 1, 2]);
+      assert.deepEqual(draws, [[18, 2], [34, 1]]);
+      assert.deepEqual(render([0, 3, 2]), [0]);
+      frame++;
+      assert.deepEqual(render([0, 3, 2]), [0, 1, 2]);
+      scene = {};
+      assert.deepEqual(render([0, 3, 2]), [0, 1, 2]);
+      zoom = 0.5;
+      assert.deepEqual(render([0, 3, 2]), [0, 1, 2]);
+      assert.deepEqual(render([0, 3, 2]), [0]);
+
+      sharedCanvasEdgePass.resetGlHandles();
+      assert.deepEqual(render([0, 3, 2]), [0, 1, 2]);
+      assert.equal(uploads[0].values.length, 3 * 32);
+      assert.deepEqual(render([0, 3, 2], false), [0, 1, 2]);
+      // Losing the texture restores absolute geometry and the original dash period.
+      const off = 32 - uploads[0].offset / Float32Array.BYTES_PER_ELEMENT;
+      assert.equal(uploads[0].values[off], nodes[3].wx);
+      assert.equal(uploads[0].values[off + 22], 0);
+      assert.deepEqual(render([0, 3, 2]), [0, 1, 2]);
+    } finally {
+      sharedCanvasEdgePass.resetGlHandles();
+    }
+  });
+
   it("buckets edges into 8 / 16 / 32 segment tiers and matches CPU edgeParticlePhaseAt (PIT-26)", () => {
     assert.equal(resolveEdgeSegmentTier(45), 8);
     assert.equal(resolveEdgeSegmentTier(119.9), 8);

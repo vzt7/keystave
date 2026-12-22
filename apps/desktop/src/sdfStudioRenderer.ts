@@ -14,6 +14,7 @@ import {
   type SdfStyleModuleOf,
   type SdfStyleSlot,
 } from "./sdf/styleTypes.ts";
+import { NODE_INSTANCE_GLSL, SdfNodePlanes } from "./sdf/nodeInstances.ts";
 import { NODE_LAYER_FORM_GLSL } from "./sdf/sculptureModules.ts";
 
 export interface SdfTerritorySlabInput {
@@ -27,6 +28,11 @@ export interface SdfTerritorySlabInput {
 }
 
 export interface SdfNodeSculptureInput {
+  /** Stable placement slot. Omit together with nodeSlotCount for standalone callers. */
+  slot?: number;
+  version?: number;
+  baseWz?: number;
+  usesRestOpacity?: boolean;
   wx: number;
   wy: number;
   wz: number;
@@ -137,6 +143,8 @@ export interface SdfStudioSceneInput {
   animTick: number;
   slabs: SdfTerritorySlabInput[];
   nodes: SdfNodeSculptureInput[];
+  nodeSlotCount?: number;
+  restOpacity?: number;
   /** `0.0` in 2.5D tabletop mode; `1.0` in true volumetric 3D space (fades tabletop slabs & enables 360° sky projection). */
   volumetricMix?: number;
   /** The rig's scene reach (`measureLayoutSceneReach3D`): the backdrop's horizon fog starts beyond it. */
@@ -754,9 +762,7 @@ const AO_SPLAT_VERTEX_SHADER = `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec2 a_corner;
-layout(location = 1) in vec4 a_posType;    // wx, wy, wz, archetypeCode
-layout(location = 2) in vec4 a_colorFocus; // r, g, b, emphasisMix
-layout(location = 3) in vec3 a_extra;      // encodedOpacity, animPhase, sculptureScale
+${NODE_INSTANCE_GLSL}
 
 uniform vec2 u_viewport;
 uniform float u_dpr;
@@ -788,6 +794,9 @@ vec2 projectWorldToCanvas(vec3 w) {
 }
 
 void main() {
+  vec4 a_posType, a_colorFocus;
+  vec3 a_extra;
+  readNode(a_posType, a_colorFocus, a_extra);
   vec3 np = a_posType.xyz;
   float lift = max(0.0, np.z);
   float nodeScale = clamp(a_extra.z > 0.1 ? a_extra.z : 1.0, 0.75, 1.55);
@@ -1170,9 +1179,7 @@ const NODE_VERTEX_SHADER = `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec2 a_corner;
-layout(location = 1) in vec4 a_posType;    // wx, wy, wz, archetypeCode
-layout(location = 2) in vec4 a_colorFocus; // r, g, b, focusFlags
-layout(location = 3) in vec3 a_extra;      // inSpotlight, animPhase, sculptureScale
+${NODE_INSTANCE_GLSL}
 
 uniform vec2 u_viewport;
 uniform float u_dpr;
@@ -1204,6 +1211,9 @@ vec2 projectWorldToCanvas(vec3 w) {
 }
 
 void main() {
+  vec4 a_posType, a_colorFocus;
+  vec3 a_extra;
+  readNode(a_posType, a_colorFocus, a_extra);
   vec3 basePos = a_posType.xyz;
   float nodeScale = clamp(a_extra.z > 0.1 ? a_extra.z : 1.0, 0.75, 1.55);
   float rx = 40.0 * nodeScale;
@@ -2039,6 +2049,8 @@ interface SdfBackdropProgram {
 }
 
 interface SdfAoSplatProgram {
+  u_nodeData: WebGLUniformLocation | null;
+  u_restOpacity: WebGLUniformLocation | null;
   program: WebGLProgram;
   camera: SdfCameraUniformLocations;
 }
@@ -2055,6 +2067,8 @@ interface SdfSlabProgram {
 }
 
 interface SdfNodeProgram {
+  u_nodeData: WebGLUniformLocation | null;
+  u_restOpacity: WebGLUniformLocation | null;
   program: WebGLProgram;
   camera: SdfCameraUniformLocations;
   u_accentMix: WebGLUniformLocation | null;
@@ -2155,7 +2169,10 @@ export class KeystaveSdfStudioRenderer {
   private slabCapacity = 64;
   private nodeCapacity = 256;
   private slabInstanceData = new Float32Array(64 * 6);
-  private nodeInstanceData = new Float32Array(256 * 11);
+  private nodeOrder = new Uint32Array(256);
+  private nodeTexture: WebGLTexture | null = null;
+  private nodePlanes: SdfNodePlanes | null = null;
+  private uploadedOrderCount = 0;
   private lastUploadedSlabsRef: readonly SdfTerritorySlabInput[] | null = null;
   private lastUploadedNodesRef: readonly SdfNodeSculptureInput[] | null = null;
 
@@ -2179,6 +2196,9 @@ export class KeystaveSdfStudioRenderer {
     this.slabInstanceBuffer = null;
     this.nodeVao = null;
     this.nodeInstanceBuffer = null;
+    this.nodeTexture = null;
+    this.nodePlanes = null;
+    this.uploadedOrderCount = 0;
     this.territoryFieldFbo = null;
     this.territoryFieldTex = null;
     this.territoryFieldWidth = 0;
@@ -2243,16 +2263,12 @@ export class KeystaveSdfStudioRenderer {
 
       const nInstBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, nInstBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, this.nodeInstanceData.byteLength, gl.DYNAMIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, this.nodeOrder.byteLength, gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 0);
+      gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 4, 0);
       gl.vertexAttribDivisor(1, 1);
-      gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 16);
-      gl.vertexAttribDivisor(2, 1);
-      gl.enableVertexAttribArray(3);
-      gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 44, 32);
-      gl.vertexAttribDivisor(3, 1);
+      this.nodeTexture = gl.createTexture();
+      if (!this.nodeTexture) return false;
 
       this.nodeVao = nVao;
       this.nodeInstanceBuffer = nInstBuf;
@@ -2378,11 +2394,13 @@ export class KeystaveSdfStudioRenderer {
     if (requiredCount <= this.nodeCapacity) return;
     const nextCap = nextPowerOfTwoCapacity(this.nodeCapacity, requiredCount);
     this.nodeCapacity = nextCap;
-    this.nodeInstanceData = new Float32Array(nextCap * 11);
+    this.nodeOrder = new Uint32Array(nextCap);
+    this.nodePlanes = null;
+    this.uploadedOrderCount = 0;
     this.lastUploadedNodesRef = null;
     if (this.nodeInstanceBuffer) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, this.nodeInstanceData.byteLength, gl.DYNAMIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, this.nodeOrder.byteLength, gl.DYNAMIC_DRAW);
     }
   }
 
@@ -2409,32 +2427,47 @@ export class KeystaveSdfStudioRenderer {
     return slabCount;
   }
 
-  private uploadNodeInstances(gl: WebGL2RenderingContext, nodes: readonly SdfNodeSculptureInput[]): number {
+  private uploadNodeInstances(gl: WebGL2RenderingContext, scene: SdfStudioSceneInput): number {
+    const nodes = scene.nodes;
     const nodeCount = nodes.length;
-    if (nodeCount === 0 || !this.nodeInstanceBuffer) return 0;
-    this.ensureNodeCapacity(gl, nodeCount);
+    if (!nodeCount || !this.nodeInstanceBuffer || !this.nodeTexture) return 0;
+    this.ensureNodeCapacity(gl, Math.max(nodeCount, scene.nodeSlotCount ?? 0));
+    // Rebind for both AO and sculpture passes. Other passes can use the same unit.
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.nodeTexture);
     if (this.lastUploadedNodesRef === nodes) {
+      gl.activeTexture(gl.TEXTURE0);
       return nodeCount;
     }
+    if (!this.nodePlanes) {
+      const planes = this.nodePlanes = new SdfNodePlanes(this.nodeCapacity);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, planes.width, planes.rows * 3,
+        0, gl.RGBA, gl.FLOAT, null);
+    }
+    const planes = this.nodePlanes;
+    let first = nodeCount, last = -1;
     for (let i = 0; i < nodeCount; i++) {
       const n = nodes[i]!;
-      const off = i * 11;
-      const { encodedExtraX } = encodeSdfNodeOpacityAttribute(n);
-      this.nodeInstanceData[off + 0] = n.wx;
-      this.nodeInstanceData[off + 1] = n.wy;
-      this.nodeInstanceData[off + 2] = n.wz;
-      this.nodeInstanceData[off + 3] = n.archetypeCode;
-      this.nodeInstanceData[off + 4] = n.statusRgb[0];
-      this.nodeInstanceData[off + 5] = n.statusRgb[1];
-      this.nodeInstanceData[off + 6] = n.statusRgb[2];
-      this.nodeInstanceData[off + 7] =
-        n.emphasisMix !== undefined ? n.emphasisMix : n.isFocused || n.isHovered ? 1.0 : 0.0;
-      this.nodeInstanceData[off + 8] = encodedExtraX;
-      this.nodeInstanceData[off + 9] = n.animPhase;
-      this.nodeInstanceData[off + 10] = n.sculptureScale ?? 1.0;
+      const slot = n.slot ?? i;
+      if (i >= this.uploadedOrderCount || this.nodeOrder[i] !== slot) {
+        this.nodeOrder[i] = slot;
+        first = Math.min(first, i);
+        last = i;
+      }
+      if (!planes.needsUpdate(slot, n, n.version)) continue;
+      planes.update(slot, n.wx, n.wy, n.baseWz ?? n.wz, n.wz, n.archetypeCode, n.statusRgb, n.animPhase,
+        n.emphasisMix ?? (n.isFocused || n.isHovered ? 1 : 0),
+        n.usesRestOpacity ? 2 : encodeSdfNodeOpacityAttribute(n).encodedExtraX, n.sculptureScale ?? 1);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 11));
+    planes.flush(gl);
+    gl.activeTexture(gl.TEXTURE0);
+    if (last >= first) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, first * 4, this.nodeOrder, first, last - first + 1);
+    }
+    this.uploadedOrderCount = nodeCount;
     this.lastUploadedNodesRef = nodes;
     return nodeCount;
   }
@@ -2611,6 +2644,8 @@ export class KeystaveSdfStudioRenderer {
       },
       aoSplat: {
         program: aoSplatProg,
+        u_nodeData: gl.getUniformLocation(aoSplatProg, "u_nodeData"),
+        u_restOpacity: gl.getUniformLocation(aoSplatProg, "u_restOpacity"),
         camera: cacheCameraUniforms(gl, aoSplatProg),
       },
       slab: {
@@ -2625,6 +2660,8 @@ export class KeystaveSdfStudioRenderer {
       },
       node: {
         program: nodeProg,
+        u_nodeData: gl.getUniformLocation(nodeProg, "u_nodeData"),
+        u_restOpacity: gl.getUniformLocation(nodeProg, "u_restOpacity"),
         camera: cacheCameraUniforms(gl, nodeProg),
         u_accentMix: gl.getUniformLocation(nodeProg, "u_accentMix"),
         u_glyphRadius: gl.getUniformLocation(nodeProg, "u_glyphRadius"),
@@ -2872,7 +2909,7 @@ export class KeystaveSdfStudioRenderer {
     if (!this.ensureAoTarget(gl, scene.pixelWidth, scene.pixelHeight)) return;
     if (!this.aoFbo || !this.nodeVao) return;
 
-    const nodeCount = this.uploadNodeInstances(gl, scene.nodes);
+    const nodeCount = this.uploadNodeInstances(gl, scene);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoFbo);
     gl.viewport(0, 0, this.aoWidth, this.aoHeight);
@@ -2885,6 +2922,8 @@ export class KeystaveSdfStudioRenderer {
       gl.blendFunc(gl.ONE, gl.ONE);
 
       gl.useProgram(programs.aoSplat.program);
+      gl.uniform1i(programs.aoSplat.u_nodeData, 5);
+      gl.uniform1f(programs.aoSplat.u_restOpacity, scene.restOpacity ?? 1);
       this.bindCameraUniforms(gl, programs.aoSplat.camera, scene);
       gl.bindVertexArray(this.nodeVao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
@@ -3027,7 +3066,7 @@ export class KeystaveSdfStudioRenderer {
       return false;
     }
 
-    const nodeCount = this.uploadNodeInstances(gl, scene.nodes);
+    const nodeCount = this.uploadNodeInstances(gl, scene);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
@@ -3036,6 +3075,8 @@ export class KeystaveSdfStudioRenderer {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     gl.useProgram(programs.node.program);
+    gl.uniform1i(programs.node.u_nodeData, 5);
+    gl.uniform1f(programs.node.u_restOpacity, scene.restOpacity ?? 1);
     gl.bindVertexArray(this.nodeVao);
 
     const rawMix = this.styleMix(scene);

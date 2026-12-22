@@ -121,6 +121,10 @@ export function isPointBeyondHorizon3D(
   const dy = wy - rig.lookAtY;
   const dz = wz - rig.lookAtZ;
   const camDepth = dx * rig.depthAxis[0] + dy * rig.depthAxis[1] + dz * rig.depthAxis[2];
+  return isDepthBeyondHorizon3D(rig, camDepth);
+}
+
+function isDepthBeyondHorizon3D(rig: KeystaveCameraRig3D, camDepth: number): boolean {
   const perspStrength = 1.0 - rig.orthoBlend;
   const wClip = 1.0 + (perspStrength * camDepth) / rig.focalDistance;
   return wClip < HORIZON_MIN_WCLIP_3D - 1e-4;
@@ -226,6 +230,8 @@ export function is3DNodeVisible(
     wx: number;
     wy: number;
     wz: number;
+    /** Unclamped camera depth of (wx, wy, wz) from this rig's projectPoint. */
+    depth?: number;
     topX: number;
     topY: number;
     roofX: number;
@@ -240,9 +246,10 @@ export function is3DNodeVisible(
   if (forceKeep || (item.expandMix ?? 0) > 0.01) {
     return true;
   }
-  if (isPointBeyondHorizon3D(rig, item.wx, item.wy, item.wz)) {
-    return false;
-  }
+  const beyondHorizon = item.depth === undefined
+    ? isPointBeyondHorizon3D(rig, item.wx, item.wy, item.wz)
+    : isDepthBeyondHorizon3D(rig, item.depth);
+  if (beyondHorizon) return false;
   const halfW = 76 * Math.max(0.85, item.scale3d);
   const topPad = 48 * Math.max(0.85, item.scale3d);
   const botPad = 56;

@@ -154,6 +154,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     nodeWeight: number;
     scale3d: number;
     arch: ReturnType<typeof selectNodeMeshArchetype>;
+    slot: number;
     gpuInput?: SdfNodeSculptureInput;
     gpuStatus?: string;
     gpuAccent?: string;
@@ -250,6 +251,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     padCfg,
     placedNodesByMappedIdx,
     primarySandboxEntries,
+    restOpacity: 1,
     rig,
     sandboxNodes,
     sceneStatic,
@@ -324,6 +326,7 @@ export function placeSandboxNodes3D(
   updateProjectionVersion(scene.rig);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const domDetailOverlay = isDomNodeDetailOverlayActive();
+  const checkPinned = !domDetailOverlay && wb.pinnedDetailNodeIds.size > 0;
   const frameDt = Math.max(0.004, Math.min(0.05, wb.lastFrameDt || 1 / 60));
   const liftAlpha = 1 - Math.exp(-15.0 * frameDt);
   const emphAlpha = 1 - Math.exp(-15.0 * frameDt);
@@ -417,7 +420,7 @@ export function placeSandboxNodes3D(
     const selectionMember = hasSelection && isNodeSelected(cleanId);
     const isSelected = docScopeState.isSelectable && isReachedAtScrubber && selectionMember;
     const isShiftPinned =
-      docScopeState.isSelectable && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
+      checkPinned && docScopeState.isSelectable && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
 
     if (!animCache.initialized) {
       animCache.lift = wb.nodeHoverLiftMap.get(temporalKey) ?? 0;
@@ -519,8 +522,6 @@ export function placeSandboxNodes3D(
 
     type PlacedEntry3D = NonNullable<(typeof placedNodesByMappedIdx)[number]>;
     let entry = animCache.placedEntry as PlacedEntry3D | undefined;
-    const arch = entry?.arch ?? selectNodeMeshArchetype(n.mesh_shape, n.class || n.rank);
-    const crownTopZ = Math.min(32, (NODE_FORM_TOP_Z[arch] ?? 24) + 1.5);
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
     if (bnd) {
@@ -666,12 +667,19 @@ export function placeSandboxNodes3D(
       branchAlphaMultiplier: branchFocus.alphaMultiplier,
     });
 
+    // The common background fade can be sent once per draw. Group only
+    // exact matches in the GPU pass, so spatial and temporal exceptions stay exact.
+    if (!isDimmedOtherDoc && smoothPresence === 1 && branchFocus.alphaMultiplier === 1 &&
+        visualOpacity < scene.restOpacity) scene.restOpacity = visualOpacity;
     const isSelectable = docScopeState.isSelectable && smoothPresence > 0.45;
     const renderEffectiveStatus = temporalState.heldStatus ?? effectiveStatus;
     let pair = animCache.placedPair as [string, PlacedEntry3D] | undefined;
     if (!entry || !pair) {
+      // Shape and unscaled crown height are fixed for a mapped node's lifetime.
+      const arch = selectNodeMeshArchetype(n.mesh_shape, n.class || n.rank);
       entry = {
         selectionMember,
+        slot: globalIdx,
         projectionVersion: -1,
         baseWz,
         arch,
@@ -682,7 +690,7 @@ export function placeSandboxNodes3D(
         wz,
         nodeWeight,
         scale3d: effectiveScale3d,
-        crownTopZ,
+        crownTopZ: Math.min(32, (NODE_FORM_TOP_Z[arch] ?? 24) + 1.5),
         depth: 0,
         tileX: 0,
         tileY: 0,
@@ -733,11 +741,10 @@ export function placeSandboxNodes3D(
     }
 
     if (entry.projectionVersion !== projectionVersion || entry.wx !== wx || entry.wy !== wy ||
-        entry.wz !== wz || entry.baseWz !== baseWz || entry.scale3d !== effectiveScale3d ||
-        entry.crownTopZ !== crownTopZ) {
+        entry.wz !== wz || entry.baseWz !== baseWz || entry.scale3d !== effectiveScale3d) {
       const topPt = isoProject(wx, wy, wz);
       const tilePt = baseWz === wz ? topPt : isoProject(wx, wy, baseWz);
-      const roofPt = isoProject(wx, wy, wz + crownTopZ * effectiveScale3d);
+      const roofPt = isoProject(wx, wy, wz + entry.crownTopZ * effectiveScale3d);
       entry.sculptureHit = undefined;
       entry.projectionVersion = projectionVersion;
       entry.baseWz = baseWz;
@@ -745,7 +752,6 @@ export function placeSandboxNodes3D(
       entry.wy = wy;
       entry.wz = wz;
       entry.scale3d = effectiveScale3d;
-      entry.crownTopZ = crownTopZ;
       entry.depth = topPt.depth;
       entry.tileX = tilePt.x;
       entry.tileY = tilePt.y;

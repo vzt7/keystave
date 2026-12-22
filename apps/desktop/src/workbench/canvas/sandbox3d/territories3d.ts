@@ -55,6 +55,21 @@ const plaqueOccluderPool: VolumetricCaptionOccluder3D[] = [];
 let plaqueGridValid = false;
 const nearbyOccluders: VolumetricCaptionOccluder3D[] = [];
 
+// Reject obstacles in the empty space between distant plaques before building
+// the exact grid. Wrapping only adds false positives, never removes a match.
+const PLAQUE_CELL = 128;
+const plaqueCells = new Uint8Array(256 * 256);
+function touchesPlaqueCell(x: number, y: number, w: number, h: number): boolean {
+  // A rectangle at most one cell wide and tall visits only its corner cells.
+  // Larger cards and elongated silhouettes always go through the exact test.
+  const x0 = Math.floor(x / PLAQUE_CELL), x1 = Math.floor((x + w) / PLAQUE_CELL);
+  const y0 = Math.floor(y / PLAQUE_CELL), y1 = Math.floor((y + h) / PLAQUE_CELL);
+  if (x1 - x0 > 1 || y1 - y0 > 1) return true;
+  const row0 = (y0 & 255) << 8, row1 = (y1 & 255) << 8;
+  return !!(plaqueCells[row0 | (x0 & 255)] || plaqueCells[row0 | (x1 & 255)] ||
+    plaqueCells[row1 | (x0 & 255)] || plaqueCells[row1 | (x1 & 255)]);
+}
+
 /** Projects and depth-sorts territory islands and records their hit boxes. */
 export function layoutSandboxTerritories3D(
   ctx: CanvasRenderingContext2D,
@@ -273,11 +288,26 @@ export function layoutSandboxTerritories3D(
     let uMinY = Number.POSITIVE_INFINITY;
     let uMaxX = Number.NEGATIVE_INFINITY;
     let uMaxY = Number.NEGATIVE_INFINITY;
+    const indexPlaques = scene.mappedNodes.length >= 512;
+    if (indexPlaques) plaqueCells.fill(0);
     for (const t of preparedTerritories) {
       uMinX = Math.min(uMinX, t.captionLayout.headerWx);
       uMinY = Math.min(uMinY, t.captionLayout.headerWy - 48);
       uMaxX = Math.max(uMaxX, t.captionLayout.headerWx + t.captionLayout.headerWw);
       uMaxY = Math.max(uMaxY, t.captionLayout.headerWy + t.captionLayout.headerWh);
+      if (indexPlaques) {
+        // Cover the whole query below, including upward lift and detail-card padding.
+        const p = t.captionLayout;
+        const x0 = Math.floor((p.headerWx - 2) / PLAQUE_CELL);
+        const y0 = Math.floor((p.headerWy - p.headerWh * 1.35 - 2) / PLAQUE_CELL);
+        const x1 = Math.floor((p.headerWx + p.headerWw + 2) / PLAQUE_CELL);
+        const y1 = Math.floor((p.headerWy + p.headerWh + 2) / PLAQUE_CELL);
+        const rows = Math.min(256, y1 - y0 + 1), cols = Math.min(256, x1 - x0 + 1);
+        for (let y = 0; y < rows; y++) {
+          const row = ((y0 + y) & 255) << 8;
+          for (let x = 0; x < cols; x++) plaqueCells[row | ((x0 + x) & 255)] = 1;
+        }
+      }
     }
 
     // Pan/zoom can move the plaques without changing the obstacles in
@@ -309,7 +339,8 @@ export function layoutSandboxTerritories3D(
     }
     const restPillsVisible = wb.zoom * 10.3 >= 5.0;
     const rectsTouchUnion = (x: number, y: number, w: number, h: number) =>
-      x + w > uMinX && x < uMaxX && y + h > uMinY && y < uMaxY;
+      x + w > uMinX && x < uMaxX && y + h > uMinY && y < uMaxY &&
+      (!indexPlaques || touchesPlaqueCell(x, y, w, h));
 
     for (let i = 0; i < scene.mappedNodes.length; i++) {
       const entry = scene.placedNodesByMappedIdx[i];

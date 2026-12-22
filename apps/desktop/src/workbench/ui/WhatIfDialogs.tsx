@@ -42,6 +42,7 @@ import {
   getResolvedWhatIfDetails,
   getWhatIfBranchVisualToken,
 } from "../dock/whatIfModel.ts";
+import { useDraftDismiss } from "./useDraftDismiss.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 function sanitizeWhatIfSlug(raw: string): string {
@@ -120,6 +121,10 @@ export function CreateWhatIfDialog() {
   const [submitting, setSubmitting] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
+  const { initialDraft, handleClose } = useDraftDismiss("createWhatIf", {
+    pivotNodeId, title, slug, initialRelation, hypothesis, decision,
+  }, submitting, dialogStore.getState().closeCreateWhatIf);
+
   useEffect(() => {
     if (!dialog.open) return;
     const activeSnap = storeSnap ?? wb.SNAP;
@@ -135,14 +140,19 @@ export function CreateWhatIfDialog() {
       targetCleanPivot ? `plan-${targetCleanPivot}` : "scenario",
     );
 
-    setPivotNodeId(targetCleanPivot ? `#${targetCleanPivot}` : "");
+    const pivot = targetCleanPivot ? `#${targetCleanPivot}` : "";
+    initialDraft.current = {
+      pivotNodeId: pivot, title: "", slug: autoSlug, initialRelation: "causes", hypothesis: "", decision: "",
+    };
+    const draft = initialDraft.current;
+    setPivotNodeId(draft.pivotNodeId);
     setPivotSearch("");
-    setTitle("");
-    setSlug(autoSlug);
+    setTitle(draft.title);
+    setSlug(draft.slug);
     setSlugTouched(false);
-    setInitialRelation("causes");
-    setHypothesis("");
-    setDecision("");
+    setInitialRelation(draft.initialRelation);
+    setHypothesis(draft.hypothesis);
+    setDecision(draft.decision);
     setSubmitting(false);
 
     const raf = requestAnimationFrame(() => {
@@ -175,11 +185,6 @@ export function CreateWhatIfDialog() {
   );
   const resolvedPreviewSlug = sanitizeWhatIfSlug(slug) || fallbackAutoSlug;
   const previewBranch = `what-if/${resolvedPreviewSlug}`;
-
-  const handleClose = () => {
-    if (submitting) return;
-    dialogStore.getState().closeCreateWhatIf();
-  };
 
   const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
@@ -553,24 +558,37 @@ export function WhatIfStepDialog() {
     edge: ReturnType<typeof resolveCounterfactualStepRelation> | null;
   } | null>(null);
 
+  const { initialDraft, handleClose } = useDraftDismiss("whatIfStep", {
+    targetNodeId, relation, nodeKind, content, eventDate, entitiesText,
+  }, submitting, dialogStore.getState().closeWhatIfStep);
+
   useEffect(() => {
     if (!dialog.open) return;
     const { editingNode, existingRel, preferredTarget } = contextData;
-    setTargetNodeId(preferredTarget ? `#${preferredTarget}` : "");
-    setRelation(dialog.defaultRelation ?? existingRel?.relation ?? "causes");
     const defaultKind = stepTypeOptions.some((o) => o.value === "outcome")
       ? "outcome"
       : stepTypeOptions[0]?.value ?? "outcome";
-    setNodeKind(editingNode?.kind ?? defaultKind);
-    setContent(editingNode ? editingNode.content : "");
     const date = editingNode?.event_time?.slice(0, 10) ?? "";
     const entities = editingNode
       ? (editingNode.entities ?? collectNodeCardEntities(snap?.scene?.entity_ribbons, cleanEditId))
         .map((name) => /[\s,，、]/.test(name) ? `@[${name}]` : name).join(", ")
       : "";
     initial.current = { date, entities, edge: existingRel, content: editingNode?.content, kind: editingNode?.kind };
-    setEventDate(date);
-    setEntitiesText(entities);
+    initialDraft.current = {
+      targetNodeId: preferredTarget ? `#${preferredTarget}` : "",
+      relation: dialog.defaultRelation ?? existingRel?.relation ?? "causes",
+      nodeKind: editingNode?.kind ?? defaultKind,
+      content: editingNode?.content ?? "",
+      eventDate: date,
+      entitiesText: entities,
+    };
+    const draft = initialDraft.current;
+    setTargetNodeId(draft.targetNodeId);
+    setRelation(draft.relation);
+    setNodeKind(draft.nodeKind);
+    setContent(draft.content);
+    setEventDate(draft.eventDate);
+    setEntitiesText(draft.entitiesText);
     setSubmitting(false);
 
     const raf = requestAnimationFrame(() => {
@@ -592,11 +610,6 @@ export function WhatIfStepDialog() {
     stepTypeOptions.find((o) => o.value === nodeKind)?.label ??
     nodeKind ??
     t("whatif.typeOutcome");
-
-  const handleClose = () => {
-    if (submitting) return;
-    dialogStore.getState().closeWhatIfStep();
-  };
 
   const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
@@ -861,10 +874,19 @@ export function EditWhatIfMetaDialog() {
   const [submitting, setSubmitting] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
+  const { initialDraft, handleClose } = useDraftDismiss("editWhatIfMeta", {
+    title, hypothesis,
+  }, submitting, dialogStore.getState().closeEditWhatIfMeta);
+
   useEffect(() => {
     if (!dialog.open) return;
-    setTitle(formatWhatIfFriendlyName(branchId, detail?.title));
-    setHypothesis(detail?.hypothesis ?? "");
+    initialDraft.current = {
+      title: formatWhatIfFriendlyName(branchId, detail?.title),
+      hypothesis: detail?.hypothesis ?? "",
+    };
+    const draft = initialDraft.current;
+    setTitle(draft.title);
+    setHypothesis(draft.hypothesis);
     setSubmitting(false);
     const raf = requestAnimationFrame(() => {
       titleRef.current?.focus();
@@ -872,11 +894,6 @@ export function EditWhatIfMetaDialog() {
     });
     return () => cancelAnimationFrame(raf);
   }, [dialog.open, dialog.seq]);
-
-  const handleClose = () => {
-    if (submitting) return;
-    dialogStore.getState().closeEditWhatIfMeta();
-  };
 
   const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();

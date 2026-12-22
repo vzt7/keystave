@@ -544,3 +544,22 @@ test.each([true, false])("the clone owns its draft regardless of main row order 
     branch_id: branchId, generation_id: "live", node: { id: "de-201", content: "Clone only" },
   });
 });
+
+test("only changed node drafts ask before dismissal and cancellation preserves the edit", async () => {
+  const snap = makeSnapshot();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => openNodeInspectorModal({ mode: "edit", nodeId: "#de-201", caseId: "case-alpha" }));
+  const input = document.getElementById("node-inspector-content") as HTMLTextAreaElement;
+  const original = input.value;
+  const cancel = document.getElementById("cancel-node-inspector-btn")!;
+  fireEvent.change(input, { target: { value: "unsaved" } });
+  fireEvent.click(cancel);
+  fireEvent.click(document.getElementById("cancel-action-confirm-modal-btn")!);
+  await waitFor(() => expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).toBeNull());
+  expect(input.value).toBe("unsaved");
+  fireEvent.change(input, { target: { value: original } });
+  fireEvent.click(cancel);
+  expect(isModalOpen()).toBe(false);
+  expect(calls).toEqual([]);
+});

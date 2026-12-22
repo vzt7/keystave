@@ -684,3 +684,25 @@ test("a published host switch clears pending branch confirmations but preserves 
   expect(title.value).toBe("Keep draft");
   expect(dialogStore.getState().editWhatIfMeta.open).toBe(true);
 });
+
+test.each([
+  ["createWhatIf", "whatif-hypothesis-input", "cancel-whatif-modal-btn"],
+  ["whatIfStep", "whatif-step-content-input", "cancel-whatif-step-btn"],
+  ["editWhatIfMeta", "whatif-edit-title-input", "cancel-whatif-meta-btn"],
+] as const)("%s keeps its draft until discard is explicitly confirmed", async (editor, field, cancel) => {
+  const snap = makeSnapshot(editor !== "createWhatIf");
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  act(() => {
+    if (editor === "createWhatIf") openCreateWhatIfModal();
+    else if (editor === "whatIfStep") openWhatIfStepModal({ branchId: "what-if/alt-pricing" });
+    else openEditWhatIfMetaModal("what-if/alt-pricing");
+  });
+  fireEvent.change(document.getElementById(field)!, { target: { value: "Draft B" } });
+  fireEvent.click(document.getElementById(cancel)!);
+  expect(dialogStore.getState().actionConfirm.isOpen).toBe(true);
+  expect(dialogStore.getState()[editor].open).toBe(true);
+  await act(async () => { await confirmActionConfirmModal(); });
+  expect(dialogStore.getState()[editor].open).toBe(false);
+  expect(calls).toEqual([]);
+});

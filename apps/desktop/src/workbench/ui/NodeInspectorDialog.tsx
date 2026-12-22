@@ -46,6 +46,7 @@ import {
   resolveEntityAvatarProjectKey,
 } from "../sidebar/entityAvatarStore.ts";
 import { inspectorNode } from "../editor/nodeInspectorModal.ts";
+import { useDraftDismiss } from "./useDraftDismiss.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 type InspectorEdgeRelation = AuthoredEdgeRelation;
@@ -202,6 +203,9 @@ export function NodeInspectorDialog() {
   const [isFolded, setIsFolded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const contentRef = useRef<HTMLTextAreaElement>(null);
+  const { initialDraft, handleClose } = useDraftDismiss("nodeInspector", {
+    nodeIdInput, content, kind, maturity, eventDate, entitiesText, sourcesText, isFolded, edges: draftEdges,
+  }, submitting, dialogStore.getState().closeNodeInspector);
 
   useEffect(() => {
     if (!dialog.open) return;
@@ -230,7 +234,9 @@ export function NodeInspectorDialog() {
       edges: matchedNode ? reconstructNodeAuthoredEdges(activeSnap?.scene.edges, matchedOrigId, branchId) : [],
     };
     original.current = matchedNode ? initial : null;
-    setNodeIdInput(dialog.mode === "edit" ? targetCleanId : "");
+    const id = dialog.mode === "edit" ? targetCleanId : "";
+    initialDraft.current = { ...initial, nodeIdInput: id };
+    setNodeIdInput(id);
     setKind(initialKind);
     setMaturity(initial.maturity);
     setEventDate(initial.eventDate);
@@ -261,11 +267,6 @@ export function NodeInspectorDialog() {
   const selectedEdgeTargetLabel =
     candidateTargets.find((o) => o.value === edgeTargetId)?.label ??
     (edgeTargetId ? `#${edgeTargetId}` : "");
-
-  const handleClose = () => {
-    if (submitting) return;
-    dialogStore.getState().closeNodeInspector();
-  };
 
   const handleAddEdge = () => {
     const cleanTarget = cleanId(edgeTargetId);

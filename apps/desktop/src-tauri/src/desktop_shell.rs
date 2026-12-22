@@ -1248,6 +1248,7 @@ fn bridge<R: Runtime>(app: &AppHandle<R>) -> Arc<TauriHostBridge> {
     Arc::clone(&app.state::<ShellState>().bridge)
 }
 
+#[cfg(test)]
 fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Value {
     bridge(app)
         .dispatch_ipc_command("snapshot_state", json!({}))
@@ -1421,7 +1422,7 @@ fn request_tray_refresh<R: Runtime>(app: AppHandle<R>) {
 /// Rebuilds the tray menu, icon badge, title and tooltip from the current snapshot, skipping
 /// the native update when nothing visible changed.
 pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>, desktop_mounted: bool) {
-    let model = TrayMenuModel::from_snapshot(&snapshot(app), desktop_mounted);
+    let model = TrayMenuModel::from_bridge(&bridge(app), desktop_mounted);
     {
         let state = app.state::<ShellState>();
         let mut last = state

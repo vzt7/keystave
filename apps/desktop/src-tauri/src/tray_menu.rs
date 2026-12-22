@@ -1,11 +1,13 @@
-use serde_json::Value;
+use keystave_core::{list_projects_in_home, ProjectSummary};
+use keystave_desktop_tauri::TauriHostBridge;
+use keystave_renderer::SystemTrayStatusSnapshot;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Runtime};
 
 use crate::brand_icon_bitmaps;
 
-/// Plain-data view of the tray menu derived from a workbench snapshot, so the labels, scope
+/// Plain-data view of the tray menu derived from the live workbench, so the labels, scope
 /// checkmarks, title badge and tooltip can be unit-tested without a running Tauri app.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrayMenuModel {
@@ -20,60 +22,65 @@ pub struct TrayMenuModel {
     pub tooltip: String,
 }
 
-fn str_at<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
-}
-
 impl TrayMenuModel {
-    pub fn from_snapshot(snap: &Value, desktop_mounted: bool) -> Self {
-        let active_project_id = str_at(snap, "active_project_id").unwrap_or("");
-        let projects = snap
-            .get("projects")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let project_name = |pid: &str| -> String {
+    pub fn from_bridge(bridge: &TauriHostBridge, desktop_mounted: bool) -> Self {
+        // Use the regular revision poll for external edits, project changes and watcher
+        // rearming. Read all menu inputs together from the resulting live controller.
+        let inputs = bridge.snapshot_revisions().and_then(|_| {
+            bridge.with_controller(|wb| {
+                let tray = wb.resolve_system_tray_snapshot();
+                let mut active = 0;
+                let mut stale = 0;
+                if tray.tray_menu_show_status || tray.tray_icon_status_mode == "stale_nodes" {
+                    for node in &wb.current_scene.nodes {
+                        if node.branch_id != "main" {
+                            continue;
+                        }
+                        match node.status.as_str() {
+                            "stale" => stale += 1,
+                            "falsified" => {}
+                            _ => active += 1,
+                        }
+                    }
+                }
+                let projects = list_projects_in_home(&wb.home_dir, wb.active_project_root());
+                Ok((
+                    wb.active_project_id.clone(),
+                    projects,
+                    tray,
+                    (active, stale),
+                ))
+            })
+        });
+        match inputs {
+            Ok((id, projects, tray, counts)) => {
+                Self::from_parts(&id, &projects, Some(&tray), counts, desktop_mounted)
+            }
+            Err(_) => Self::from_parts("", &[], None, (0, 0), desktop_mounted),
+        }
+    }
+
+    fn from_parts(
+        active_project_id: &str,
+        projects: &[ProjectSummary],
+        tray: Option<&SystemTrayStatusSnapshot>,
+        (active_cnt, stale_cnt): (usize, usize),
+        desktop_mounted: bool,
+    ) -> Self {
+        let project_name = |pid: &str| {
             projects
                 .iter()
-                .find(|p| str_at(p, "project_id") == Some(pid))
-                .and_then(|p| str_at(p, "name"))
-                .unwrap_or(pid)
-                .to_string()
+                .find(|p| p.project_id == pid)
+                .map_or_else(|| pid.to_owned(), |p| p.name.clone())
         };
         let active_project_name = project_name(active_project_id);
-
-        let mut active_cnt = 0usize;
-        let mut stale_cnt = 0usize;
-        let nodes = snap
-            .get("scene")
-            .and_then(|s| s.get("nodes"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for n in &nodes {
-            if str_at(n, "branch_id").unwrap_or("main") != "main" {
-                continue;
-            }
-            match str_at(n, "status").unwrap_or("active") {
-                "stale" => stale_cnt += 1,
-                "falsified" => {}
-                _ => active_cnt += 1,
-            }
-        }
-
-        let tray_snap = snap.get("system_tray").cloned().unwrap_or(Value::Null);
-        let mcp_calls = tray_snap
-            .get("mcp_call_count")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let http_endpoint = str_at(&tray_snap, "builtin_mcp_http_endpoint")
-            .unwrap_or("http://127.0.0.1:4319/api/mcp");
-        let mcp_project_scope = str_at(&tray_snap, "mcp_project_scope").unwrap_or("all");
-        let tray_icon_status_mode = str_at(&tray_snap, "tray_icon_status_mode").unwrap_or("none");
-        let tray_menu_show_status = tray_snap
-            .get("tray_menu_show_status")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let mcp_calls = tray.map_or(0, |t| t.mcp_call_count);
+        let http_endpoint = tray.map_or("http://127.0.0.1:4319/api/mcp", |t| {
+            t.builtin_mcp_http_endpoint.as_str()
+        });
+        let mcp_project_scope = tray.map_or("all", |t| t.mcp_project_scope.as_str());
+        let tray_icon_status_mode = tray.map_or("none", |t| t.tray_icon_status_mode.as_str());
+        let tray_menu_show_status = tray.is_some_and(|t| t.tray_menu_show_status);
 
         let scope_display_label = if mcp_project_scope == "all" {
             "全部项目 (Agent 自选)".to_string()
@@ -94,14 +101,13 @@ impl TrayMenuModel {
 
         let scope_items = projects
             .iter()
-            .filter_map(|proj| {
-                let pid = str_at(proj, "project_id")?;
-                let pname = str_at(proj, "name").unwrap_or(pid);
-                Some((
+            .map(|project| {
+                let pid = project.project_id.as_str();
+                (
                     format!("tray_scope:{pid}"),
-                    format!("{pname} ({pid})"),
+                    format!("{} ({pid})", project.name),
                     mcp_project_scope == pid,
-                ))
+                )
             })
             .collect();
 
@@ -273,34 +279,46 @@ pub fn build_keystave_tray_icon(is_lightweight: bool) -> Image<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn sample_snapshot() -> Value {
-        json!({
-            "active_project_id": "proj-a",
-            "projects": [
-                { "project_id": "proj-a", "name": "Alpha Project" },
-                { "project_id": "proj-b", "name": "Beta" }
-            ],
-            "scene": { "nodes": [
-                { "status": "active" },
-                { "status": "stale" },
-                { "status": "stale", "branch_id": "what-if/x" },
-                { "status": "falsified" }
-            ]},
-            "system_tray": {
-                "mcp_call_count": 7,
-                "builtin_mcp_http_endpoint": "http://127.0.0.1:4320/api/mcp",
-                "mcp_project_scope": "proj-b",
-                "tray_icon_status_mode": "stale_nodes",
-                "tray_menu_show_status": true
-            }
-        })
-    }
+    use keystave_core::{register_project_in_home, Vault};
+    use keystave_renderer::write_project_meta_json;
+    use tempfile::TempDir;
 
     #[test]
     fn tray_model_reflects_scope_counts_and_mode() {
-        let model = TrayMenuModel::from_snapshot(&sample_snapshot(), false);
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        let first = tmp.path().join("a");
+        let second = tmp.path().join("b");
+        Vault::init(&first).unwrap();
+        Vault::init_bare(&second).unwrap();
+        write_project_meta_json(&first, "proj-a", "Alpha Project", "decision_os", "").unwrap();
+        write_project_meta_json(&second, "proj-b", "Beta", "decision_os", "").unwrap();
+        let bridge = TauriHostBridge::open_workspace(home.clone(), Some(&first), 640, 360).unwrap();
+        register_project_in_home(&home, &second).unwrap();
+        bridge
+            .with_controller(|wb| {
+                wb.mcp_call_count = 7;
+                wb.http_port = 4320;
+                wb.mcp_project_scope = "proj-b".into();
+                wb.tray_icon_status_mode = "stale_nodes".into();
+                wb.tray_menu_show_status = true;
+                let sample = wb.current_scene.nodes[0].clone();
+                wb.current_scene.nodes.clear();
+                for (branch, status) in [
+                    ("main", "active"),
+                    ("main", "stale"),
+                    ("what-if/x", "stale"),
+                    ("main", "falsified"),
+                ] {
+                    let mut node = sample.clone();
+                    node.branch_id = branch.into();
+                    node.status = status.into();
+                    wb.current_scene.nodes.push(node);
+                }
+                Ok(())
+            })
+            .unwrap();
+        let model = TrayMenuModel::from_bridge(&bridge, false);
         assert_eq!(model.primary_toggle_label, "唤起桌面窗口");
         assert_eq!(model.scope_submenu_label, "托管项目: Beta (固定)");
         assert!(!model.scope_all_checked);
@@ -321,11 +339,48 @@ mod tests {
         assert!(mode_line.contains("轻量模式") && mode_line.contains("7 次"));
         assert!(metrics_line.contains("1 有效 / 1 待复核"));
         assert!(model.tooltip.ends_with("http://127.0.0.1:4320/api/mcp"));
+        bridge
+            .with_controller(|wb| {
+                wb.tray_menu_show_status = false;
+                Ok(())
+            })
+            .unwrap();
+        let badge = TrayMenuModel::from_bridge(&bridge, true);
+        assert!(badge.status_header.is_none());
+        assert_eq!(badge.title.as_deref(), Some("!1"));
+    }
+
+    #[test]
+    fn tray_syncs_external_changes_without_building_a_hud_frame() {
+        let tmp = TempDir::new().unwrap();
+        let mut writer = Vault::init_bare(tmp.path()).unwrap();
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
+        bridge
+            .with_controller(|wb| {
+                wb.tray_menu_show_status = true;
+                assert_eq!(wb.last_frame.node_count, 0);
+                Ok(())
+            })
+            .unwrap();
+        writer
+            .write_case_template("cases/external.md", |id| {
+                format!("---\ncase_id: external\ntitle: External\n---\n\n- [fact] #{id} External edit\n")
+            })
+            .unwrap();
+        let model = TrayMenuModel::from_bridge(&bridge, true);
+        assert!(model.status_header.unwrap().1.contains("1 有效 / 0 待复核"));
+        bridge
+            .with_controller(|wb| {
+                assert_eq!(wb.current_scene.nodes.len(), 1);
+                assert_eq!(wb.last_frame.node_count, 0);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
     fn tray_model_defaults_without_status_header() {
-        let model = TrayMenuModel::from_snapshot(&json!({}), true);
+        let model = TrayMenuModel::from_parts("", &[], None, (0, 0), true);
         assert_eq!(model.primary_toggle_label, "切换为轻量模式 (释放桌面)");
         assert!(model.scope_all_checked);
         assert!(model.status_header.is_none());

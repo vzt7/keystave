@@ -1,4 +1,4 @@
-// Node form grammar (`docs/standards/frontend-and-canvas.md` §2): one silhouette per cognitive layer, the same
+// Node form grammar (`docs/standards/frontend-and-canvas.md` §3.2): one silhouette per cognitive layer, the same
 // in every theme and in both renderers (the SDF sculptures and the Canvas2D fallback meshes). Themes
 // change material and pedestal only; a node's status changes its form (a falsified node is cleaved, a
 // stale one wears a ring), never its archetype.
@@ -7,44 +7,35 @@ import type { NodeClass } from "../types.ts";
 
 /** The eight shared 3D everyday-object figurines (1-to-1 with the 8 semantic `NodeClass` categories); index is shader `arch`. */
 export const NODE_FORM_ARCHETYPES = [
-  /** `evidence` (and `unclassified` fallback): staggered hardcover archive book stack with glowing bookmark. */
-  "fact_ashlar",
-  /** `claim`: studio lightbulb with threaded metal socket and warm glowing globe. */
-  "note_prism",
-  /** `question`: sculpted 3D question mark (`?`) with hovering jewel dot. */
-  "idea_capsule",
-  /** `option`: forked wayfinding signpost with two staggered angled arrow blades. */
-  "option_frame",
-  /** `decision`: tilted judge's gavel poised over a circular sound block. */
-  "decision_stave",
-  /** `outcome`: three-pillar architectural hourglass with glowing settled sand cone. */
-  "outcome_plinth",
-  /** `principle`: classical fluted Doric pillar with stepped plinth and crowned capital. */
-  "principle_keystone",
-  /** `goal`: maritime lighthouse with cantilevered gallery, glowing lantern room, and dome. */
-  "goal_beacon",
+  "fact_ashlar", // evidence · jigsaw piece
+  "note_prism", // claim · speech bubble
+  "idea_capsule", // question · question mark
+  "option_frame", // option · forked arrows
+  "decision_stave", // decision · mallet
+  "outcome_plinth", // outcome · parcel
+  "principle_keystone", // principle · open book
+  "goal_beacon", // goal · target
 ] as const;
 
 export type NodeMeshArchetypeId = (typeof NODE_FORM_ARCHETYPES)[number];
 
-/**
- * Top of each form above the node's base, in sculpture units (before the node's weight scale). Forms
- * follow a 3-tier architectural skyline — grounded foundation (`9.5..14.5`), midground decisions/outcomes
- * (`18.5..23.5`), and towering landmarks (`28.0..31.0`) — staying under the edge/caption roof (`wz + 32 * scale`).
- */
-export const NODE_FORM_TOP_Z: Readonly<Record<NodeMeshArchetypeId, number>> = {
-  fact_ashlar: 9.5,
-  note_prism: 12.5,
-  idea_capsule: 14.5,
-  option_frame: 18.5,
-  decision_stave: 21.0,
-  outcome_plinth: 23.5,
-  principle_keystone: 28.0,
-  goal_beacon: 31.0,
-};
+// Model units -> world units. The two sizes normalize the projected span at the home camera.
+// The question mark keeps one transform so its dot stays fixed when the upper arc slips.
+export const NODE_FORM_PLACEMENT = {
+  fact_ashlar: { size: 15.5, brokenSize: 14.4, center: 16, top: 30 },
+  note_prism: { size: 15.6, brokenSize: 13.3, center: 16, top: 30 },
+  idea_capsule: { size: 13.6, brokenSize: 13.6, center: 16, top: 30 },
+  option_frame: { size: 14.5, brokenSize: 10.6, center: 16, top: 30 },
+  decision_stave: { size: 14.8, brokenSize: 13.0, center: 15, top: 31 },
+  outcome_plinth: { size: 12.6, brokenSize: 11.0, center: 14, top: 25 },
+  principle_keystone: { size: 12.3, brokenSize: 11.1, center: 11, top: 18 },
+  goal_beacon: { size: 15.0, brokenSize: 13.3, center: 16, top: 30 },
+} as const;
 
-/** Share of a form's height where a falsified node's cleave plane crosses its axis. */
-export const FALSIFIED_CLEAVE_HEIGHT = 0.6;
+/** Shared edge routing and caption roof, including clearance for the displaced fragments. */
+export const NODE_FORM_TOP_Z = Object.fromEntries(
+  NODE_FORM_ARCHETYPES.map((id) => [id, NODE_FORM_PLACEMENT[id].top]),
+) as Readonly<Record<NodeMeshArchetypeId, number>>;
 
 /**
  * Archetype of a node from its `mesh_shape` or `NodeClass` (or layout `rank`), falling back deterministically

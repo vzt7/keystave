@@ -221,6 +221,43 @@ export function shouldExpandNodeDetailCard(params: {
   return resolveNodeDetailCardTier(params) !== "none";
 }
 
+type SpotlightEdge = { sClean: string; tClean: string; isBranchVisible: boolean };
+
+// Reuse the filtered scene's stable edge array. One scan on a change of selection, no graph walk per frame.
+const neighborCache = new WeakMap<readonly SpotlightEdge[], {
+  seeds: Set<string>;
+  neighbors: Set<string>;
+}>();
+
+export function directSelectionNeighbors(
+  edges: readonly SpotlightEdge[],
+  selected: ReadonlySet<string>,
+  focused: string | null,
+): ReadonlySet<string> {
+  const previous = neighborCache.get(edges);
+  const size = selected.size + (focused && !selected.has(focused) ? 1 : 0);
+  if (previous && previous.seeds.size === size && (!focused || previous.seeds.has(focused))) {
+    let same = true;
+    for (const id of selected) {
+      if (!previous.seeds.has(id)) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return previous.neighbors;
+  }
+  const seeds = new Set(selected);
+  if (focused) seeds.add(focused);
+  const neighbors = new Set<string>();
+  for (const { sClean, tClean, isBranchVisible } of edges) {
+    if (!isBranchVisible) continue;
+    if (seeds.has(sClean) && !seeds.has(tClean)) neighbors.add(tClean);
+    if (seeds.has(tClean) && !seeds.has(sClean)) neighbors.add(sClean);
+  }
+  neighborCache.set(edges, { seeds, neighbors });
+  return neighbors;
+}
+
 export interface Node3DVisualOpacityInput {
   isOtherDoc: boolean;
   isSelected: boolean;
@@ -235,9 +272,8 @@ export interface Node3DVisualOpacityInput {
 /**
  * Computes the unified `[0.0 .. 1.0]` visual opacity shared 1:1 between a 3D node sculpture
  * (`SdfNodeSculptureInput.opacity` / `drawSkeuomorphicLowPolyNodeModel`) and its floating 3D
- * caption (`drawNodeSandboxCaption3D` `ctx.globalAlpha`), so unselected nodes never vanish when
- * another node is selected and instead dim smoothly to the exact same opacity (`0.20`, or `0.12`
- * when an `@entity` thread is highlighted) as their captions.
+ * caption (`drawNodeSandboxCaption3D` `ctx.globalAlpha`), with a continuous spotlight mix.
+ * During selection direct neighbors settle at 0.60 (mix 0.5), other nodes at 0.20.
  */
 export function compute3DNodeVisualOpacity(input: Node3DVisualOpacityInput): number {
   const clamp01 = (v: number, fallback = 1): number =>

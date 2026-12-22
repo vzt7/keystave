@@ -120,9 +120,15 @@ describe("semantic class & hue family colors", () => {
     }
   });
 
-  it("draws principle and goal in warm ivory, not in a gold that reads as stale", () => {
-    assert.ok(chroma(NODE_CLASS_COLORS.principle) <= 0.04, "principle is near-achromatic");
-    assert.ok(chroma(NODE_CLASS_COLORS.goal) <= 0.04, "goal is near-achromatic");
+  it("shares blue only for options and outcomes, ivory for principles and goals", () => {
+    assert.deepEqual(classes.map((cls) => NODE_CLASS_COLORS[cls]), [
+      "#A29F9B", "#53BFD3", "#BC91EC", "#729ADB", "#C1CFE0", "#729ADB", "#F3E6BD", "#F3E6BD",
+    ]);
+    assert.ok(chroma(NODE_CLASS_COLORS.evidence) < 0.01);
+    assert.ok(deltaE(NODE_CLASS_COLORS.decision, NODE_CLASS_COLORS.option) >= 0.15);
+    assert.ok(deltaE(NODE_CLASS_COLORS.principle, STALE) >= 0.15);
+    assert.notEqual(CANVAS_LEGEND_CLASS_ITEMS.find((item) => item.cls === "option")?.dotVariant,
+      CANVAS_LEGEND_CLASS_ITEMS.find((item) => item.cls === "outcome")?.dotVariant);
   });
 
   it("keeps principle territory trim clear of the stale amber in every slab module", () => {
@@ -352,10 +358,19 @@ describe("edge status hue", () => {
     assert.equal(edgeColorMixAt(1, -0.3), 1);
   });
   it("keeps resting positive mainline edges calm silver hairlines and ignites full hues on focus", () => {
-    const raw = resolveEdgeEndpointColors({
+    const neutralPair = resolveEdgeEndpointColors({
       mainlineAccentHex: "#5AB8F5",
       sourceAccentHex: NODE_CLASS_COLORS.evidence,
       targetAccentHex: NODE_CLASS_COLORS.decision,
+    });
+    // Warm grey and pale steel already have very low chroma. Measure distance to the silver wire.
+    const quiet = applyRestingEdgeColorRestraint(neutralPair, { smoothHighlight: 0.14 });
+    assert.ok(deltaE(quiet.midHex, RESTING_NEUTRAL_EDGE_HEX) < 0.03);
+    assert.deepEqual(applyRestingEdgeColorRestraint(neutralPair, { smoothHighlight: 0.85 }), neutralPair);
+    const raw = resolveEdgeEndpointColors({
+      mainlineAccentHex: "#5AB8F5",
+      sourceAccentHex: NODE_CLASS_COLORS.claim,
+      targetAccentHex: NODE_CLASS_COLORS.option,
       sourceStatus: "active",
       targetStatus: "active",
     });

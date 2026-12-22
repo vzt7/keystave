@@ -1,221 +1,220 @@
-/**
- * Canvas2D node meshes & studio-shaded renderer (`meshes3d.ts`), drawn when WebGL2 is unavailable.
- *
- * Every node draws its layer form (`NODE_FORM_MESHES`, `docs/standards/frontend-and-canvas.md` §2), cleaved
- * when falsified and ringed when stale. A canvas theme's `meshFamily` module only picks the materials
- * (`NodeMeshFamilyId`): `plaster` (matte white plaster, default), `frosted` (frosted glass over a lit
- * core), `boardgame` (lacquered wood and enamel) or `contour` (survey-stone grey with a colored crown).
- */
-
-import { type KeystaveCameraRig3D, type ProjectedVertex3D } from "./cameraRig3d.ts";
+// Canvas2D fallback. Build the eight extruded profiles once, then project their cached facets
+// through the same camera as the SDF pass. Coordinates are in model units (right, up, front).
+import type { KeystaveCameraRig3D, ProjectedVertex3D } from "./cameraRig3d.ts";
 import { resolveWhatIfBranchVisualToken } from "./diffAndWhatIf.ts";
-
 import {
-  FALSIFIED_CLEAVE_HEIGHT,
   NODE_FORM_ARCHETYPES,
+  NODE_FORM_PLACEMENT,
   NODE_FORM_TOP_Z,
   type NodeMeshArchetypeId,
 } from "./sdf/nodeForms.ts";
 
-export type MeshMaterialSlot = "plinth" | "frame" | "body" | "cowl" | "crown" | "core";
-
-export interface PrebuiltLoftedPart3D {
-  slot: MeshMaterialSlot;
-  sides: number;
-  baseAngleRad: number;
-  floatWeight: number;
-  rotWeight: number;
-  capTop: boolean;
-  capBottom?: boolean;
-  rings: Array<{
-    z: number;
-    r: number;
-    ox?: number;
-    oy?: number;
-  }>;
-}
+type Point = [number, number];
+type Vertex = [number, number, number];
+type Ink = "body" | "paper" | "bronze" | "handle" | "cut";
+type Face = { indices: number[]; ink: Ink; shade: number };
 
 export interface Prebuilt3DMeshAsset {
   id: NodeMeshArchetypeId;
-  label: string;
-  parts: PrebuiltLoftedPart3D[];
+  vertices: Vertex[];
+  faces: Face[];
 }
 
-const QUARTER_TURN = Math.PI / 4;
+const rad = Math.PI / 180;
 
-/** A regular-polygon prism or loft part from `(z, r)` rings. */
-function loft(
-  slot: MeshMaterialSlot,
-  sides: number,
-  rings: Array<[z: number, r: number]>,
-  options: { baseAngleRad?: number; floatWeight?: number; capTop?: boolean; ox?: number; oy?: number } = {},
-): PrebuiltLoftedPart3D {
-  return {
-    slot,
-    sides,
-    baseAngleRad: options.baseAngleRad ?? 0,
-    floatWeight: options.floatWeight ?? 0,
-    rotWeight: 0,
-    capTop: options.capTop ?? true,
-    rings: rings.map(([z, r]) => ({
-      z,
-      r,
-      ...(options.ox !== undefined ? { ox: options.ox } : {}),
-      ...(options.oy !== undefined ? { oy: options.oy } : {}),
-    })),
-  };
+function arc(x: number, y: number, r: number, from = 0, to = 360, steps = 16): Point[] {
+  return Array.from({ length: steps + (Math.abs(to - from) < 360 ? 1 : 0) }, (_, i) => {
+    const a = (from + (to - from) * i / steps) * rad;
+    return [x + r * Math.cos(a), y + r * Math.sin(a)];
+  });
 }
 
-/** The slim round coaster every fallback figurine stands on (the SDF pedestals vary by theme). */
-const FALLBACK_PEDESTAL = loft("plinth", 12, [
-  [0, 7.0],
-  [1.4, 7.0],
-]);
+function rect(x: number, y: number, w: number, h: number): Point[] {
+  return [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]];
+}
 
-/**
- * The everyday-object figurines of `docs/standards/frontend-and-canvas.md` §3.2 as lofted regular
- * polygons, sized to match the 3-tier architectural skyline (`NODE_LAYER_FORM_GLSL`). `crown` parts
- * take the status or semantic class color.
- */
-export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset>> = {
-  fact_ashlar: {
-    id: "fact_ashlar",
-    label: "Archive book stack",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("body", 4, [[1.4, 9.8], [5.0, 9.8]], { baseAngleRad: QUARTER_TURN }),
-      loft("body", 4, [[5.0, 8.8], [8.8, 8.8]], { baseAngleRad: QUARTER_TURN + 0.22 }),
-      loft("crown", 4, [[8.8, 4.2], [9.5, 4.2]], { baseAngleRad: QUARTER_TURN + 0.22 }),
-    ],
-  },
-  note_prism: {
-    id: "note_prism",
-    label: "Studio lightbulb",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("frame", 10, [[1.4, 2.6], [5.2, 2.9]]),
-      loft("crown", 14, [[5.2, 2.7], [7.2, 3.8], [9.2, 3.9], [11.2, 2.9], [12.5, 0]], {
-        capTop: false,
-      }),
-    ],
-  },
-  idea_capsule: {
-    id: "idea_capsule",
-    label: "Sculpted question mark",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("crown", 12, [[2.0, 0], [3.6, 1.6], [5.2, 0]], { floatWeight: 0.2, capTop: false }),
-      loft("body", 10, [[6.4, 1.4], [9.2, 1.5]]),
-      loft("body", 10, [[9.2, 1.4], [11.4, 1.6], [13.2, 1.4]], { ox: 1.7 }),
-      loft("crown", 10, [[13.0, 3.3], [14.5, 2.6]]),
-    ],
-  },
-  option_frame: {
-    id: "option_frame",
-    label: "Forked signpost",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("frame", 8, [[1.4, 1.2], [17.6, 1.2]]),
-      loft("body", 4, [[7.0, 3.8], [9.8, 3.8]], { baseAngleRad: QUARTER_TURN, ox: -2.8 }),
-      loft("body", 4, [[12.2, 3.8], [15.0, 3.8]], { baseAngleRad: QUARTER_TURN, ox: 2.8 }),
-      loft("crown", 8, [[17.2, 1.4], [18.5, 0]], { capTop: false }),
-    ],
-  },
-  decision_stave: {
-    id: "decision_stave",
-    label: "Judge gavel",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("cowl", 12, [[1.4, 5.8], [4.4, 5.8]]),
-      loft("body", 10, [[6.8, 3.6], [14.4, 3.6]]),
-      loft("crown", 10, [[10.0, 3.9], [11.2, 3.9]], { capTop: false }),
-      loft("frame", 8, [[13.2, 1.3], [19.6, 1.3], [21.0, 1.7]], { ox: 3.6 }),
-    ],
-  },
-  outcome_plinth: {
-    id: "outcome_plinth",
-    label: "Architectural hourglass",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("body", 12, [[1.4, 6.4], [3.8, 6.4]]),
-      loft("crown", 12, [[3.8, 4.6], [12.6, 1.0]]),
-      loft("cowl", 12, [[12.6, 1.0], [21.4, 4.6]]),
-      loft("body", 12, [[21.4, 6.4], [23.5, 6.4]]),
-    ],
-  },
-  principle_keystone: {
-    id: "principle_keystone",
-    label: "Classical Doric pillar",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("body", 4, [[1.4, 9.4], [5.2, 7.9]], { baseAngleRad: QUARTER_TURN }),
-      loft("body", 8, [[5.2, 4.4], [21.6, 3.7]]),
-      loft("body", 4, [[21.6, 5.2], [25.0, 9.4], [27.0, 10.0]], { baseAngleRad: QUARTER_TURN }),
-      loft("crown", 4, [[27.0, 10.2], [28.0, 10.2]], { baseAngleRad: QUARTER_TURN }),
-    ],
-  },
-  goal_beacon: {
-    id: "goal_beacon",
-    label: "Maritime lighthouse",
-    parts: [
-      FALLBACK_PEDESTAL,
-      loft("frame", 8, [[1.4, 6.1], [4.6, 6.1]]),
-      loft("body", 10, [[4.6, 5.2], [20.9, 3.4]]),
-      loft("frame", 12, [[20.9, 5.35], [22.5, 5.35]]),
-      loft("crown", 10, [[22.5, 3.1], [27.3, 3.1]]),
-      loft("cowl", 10, [[27.3, 3.65], [29.8, 0.9], [31.0, 0]], { capTop: false }),
-    ],
-  },
-};
+function rotate(x: number, y: number, degrees: number): Point {
+  const c = Math.cos(degrees * rad);
+  const s = Math.sin(degrees * rad);
+  return [x * c - y * s, x * s + y * c];
+}
 
-/** Sideways slide and drop of a falsified form's upper part (as in the SDF `ksStatusForm`). */
-const FALSIFIED_SLIDE = { ox: 2.4, oy: 0.6, dz: -0.5 } as const;
+// Clip the profile, keeping the edge on the plane. Its extrusion closes the cut with a rose face.
+function clip(points: Point[], distance: (p: Point) => number, side: number): Point[] {
+  const result: Point[] = [];
+  let prev = points[points.length - 1]!;
+  let a = distance(prev) * side;
+  for (const p of points) {
+    const b = distance(p) * side;
+    if ((a < 0) !== (b < 0)) {
+      const t = a / (a - b);
+      result.push([prev[0] + t * (p[0] - prev[0]), prev[1] + t * (p[1] - prev[1])]);
+    }
+    if (b >= 0) result.push(p);
+    prev = p;
+    a = b;
+  }
+  return result;
+}
 
-/**
- * A falsified node's form: every part is cut at `FALSIFIED_CLEAVE_HEIGHT` of `topZ`, the upper half slides
- * off, and a thin `crown` slab marks the cut face in the status color. Returns a new asset.
- */
-export function buildFalsifiedMeshVariant(asset: Prebuilt3DMeshAsset, topZ: number): Prebuilt3DMeshAsset {
-  const cutZ = topZ * FALSIFIED_CLEAVE_HEIGHT;
-  const parts: PrebuiltLoftedPart3D[] = [];
-  let cutFaceR = 0;
-  for (const part of asset.parts) {
-    const lower: PrebuiltLoftedPart3D["rings"] = [];
-    const upper: PrebuiltLoftedPart3D["rings"] = [];
-    part.rings.forEach((ring, i) => {
-      const prev = part.rings[i - 1];
-      if (prev && prev.z < cutZ && ring.z > cutZ) {
-        const t = (cutZ - prev.z) / (ring.z - prev.z);
-        const r = prev.r + (ring.r - prev.r) * t;
-        lower.push({ z: cutZ, r });
-        upper.push({ z: cutZ, r });
-        cutFaceR = Math.max(cutFaceR, r);
-      }
-      (ring.z <= cutZ ? lower : upper).push({ ...ring });
-    });
-    if (lower.length >= 2) parts.push({ ...part, rings: lower, capTop: part.capTop || upper.length > 0 });
-    if (upper.length >= 2) {
-      parts.push({
-        ...part,
-        rings: upper.map((ring) => ({
-          ...ring,
-          z: ring.z + FALSIFIED_SLIDE.dz,
-          ox: (ring.ox ?? 0) + FALSIFIED_SLIDE.ox,
-          oy: (ring.oy ?? 0) + FALSIFIED_SLIDE.oy,
-        })),
-      });
+function buildForm(id: NodeMeshArchetypeId, broken: boolean): Prebuilt3DMeshAsset {
+  const { size, brokenSize, center } = NODE_FORM_PLACEMENT[id];
+  const scale = broken ? brokenSize : size;
+  const vertices: Vertex[] = [];
+  const faces: Face[] = [];
+  const angle = Math.atan(0.66) + 12 * rad;
+  function distance([x, y]: Point) {
+    switch (id) {
+      case "fact_ashlar": return y + 0.674 * x - 0.06;
+      case "note_prism": return x - 0.172;
+      case "idea_capsule": return Math.sin(angle) * x + Math.cos(angle) * (y - 0.394) - 0.095;
+      case "decision_stave": return x - 0.721 - 0.25 * y;
+      case "goal_beacon": return y + 0.542 * x;
+      default: return x;
     }
   }
-  if (cutFaceR > 0) {
-    parts.push(loft("crown", 12, [[cutZ, cutFaceR * 0.92], [cutZ + 0.25, cutFaceR * 0.92]]));
+  function vertex([x, y]: Point, z: number, side: number) {
+    // Undo the object's local rotations before placing it in the home camera's coordinate frame.
+    let tilt = 0;
+    switch (id) {
+      case "fact_ashlar":
+        [x, y] = rotate(x - 0.17, y - 0.17, 8);
+        x += side * 0.117;
+        y += side * 0.115;
+        tilt = -12;
+        break;
+      case "note_prism":
+        x += side * 0.176;
+        y -= side * 0.016;
+        tilt = -7;
+        break;
+      case "idea_capsule":
+        if (side > 0) {
+          x += 0.149 * Math.cos(angle) - 0.1788 * 0.191 * Math.sin(angle);
+          y -= 0.149 * Math.sin(angle) + 0.1788 * 0.191 * Math.cos(angle);
+          z -= 0.1788;
+        }
+        tilt = -11;
+        break;
+      case "option_frame":
+        [x, y] = rotate(x, y + 0.46, -side * 11);
+        x += side * 0.219;
+        y -= 0.46 + side * 0.083;
+        break;
+      case "decision_stave":
+        [x, y] = rotate(x - 0.721, y, -side * 8.7);
+        [x, y] = rotate(x + 0.285 + side * 0.159, y - side * 0.045, -38);
+        y *= 0.92;
+        tilt = -10;
+        break;
+      case "outcome_plinth":
+        [x, z] = rotate(x, z, 9);
+        x += side * 0.183;
+        y -= side * 0.025;
+        break;
+      case "principle_keystone":
+        y += Math.abs(x) * 0.28 - 0.14;
+        x += side * 0.157;
+        tilt = 23;
+        break;
+      case "goal_beacon":
+        x += side * 0.121;
+        y += side * 0.144;
+        tilt = -12;
+        break;
+    }
+    [y, z] = rotate(y, z, tilt);
+    [x, z] = rotate(x, z, 24);
+    [y, z] = rotate(y, z, -11);
+    [x, z] = rotate(x, z, 8);
+    vertices.push([x * scale, z * scale, y * scale + center]);
+    return vertices.length - 1;
   }
-  return { ...asset, label: `${asset.label} (falsified)`, parts };
+
+  function extrude(profile: Point[], back: number, front: number, ink: Ink = "body") {
+    for (const side of broken ? [-1, 1] : [0]) {
+      const points = side ? clip(profile, distance, side) : profile;
+      if (points.length < 3) continue;
+      const far = points.map((p) => vertex(p, back, side));
+      const near = points.map((p) => vertex(p, front, side));
+      faces.push({ indices: far, shade: 0.75, ink }, { indices: near, shade: 0.9, ink });
+      for (let i = 0; i < points.length; i++) {
+        const j = (i + 1) % points.length;
+        const a = points[i]!, b = points[j]!;
+        const cut = side && Math.abs(distance(a)) < 1e-6 && Math.abs(distance(b)) < 1e-6;
+        const shade = 0.82 + 0.22 * Math.cos(Math.atan2(b[1] - a[1], b[0] - a[0]) - Math.PI);
+        faces.push({ indices: [far[i]!, far[j]!, near[j]!, near[i]!], shade, ink: cut ? "cut" : ink });
+      }
+    }
+  }
+
+  switch (id) {
+    case "fact_ashlar":
+      extrude([
+        [-0.65, -0.65], ...arc(0, -0.57, 0.29, 196, -16, 9), [0.65, -0.65],
+        ...arc(0.81, 0, 0.26, -128, 128, 10), [0.65, 0.65],
+        ...arc(0, 0.81, 0.26, -38, 218, 10), [-0.65, 0.65],
+        ...arc(-0.57, 0, 0.29, 106, -106, 9),
+      ], -0.125, 0.125);
+      break;
+    case "note_prism":
+      extrude([
+        ...arc(-0.6, -0.11, 0.325, 180, 270, 4), [-0.36, -0.88], [-0.12, -0.435],
+        ...arc(0.6, -0.11, 0.325, 270, 360, 4), ...arc(0.6, 0.45, 0.325, 0, 90, 4),
+        ...arc(-0.6, 0.45, 0.325, 90, 180, 4),
+      ], -0.275, 0.275);
+      for (const x of [-0.36, 0, 0.36]) extrude(arc(x, 0.17, 0.092), 0.276, 0.308, "paper");
+      break;
+    case "idea_capsule":
+      // Separate quadrants avoid making a bridge across the opening when clipping the curve twice.
+      for (const [a, b] of [[-60, 90], [90, 180]] as const) {
+        extrude([...arc(0, 0.394, 0.578, a, b), ...arc(0, 0.394, 0.258, b, a)], -0.205, 0.205);
+      }
+      extrude([[0.13, 0.17], [-0.16, 0], [-0.16, -0.4], [0.16, -0.4], [0.16, -0.19], [0.38, -0.08]], -0.2, 0.2);
+      extrude(arc(0, -0.798, 0.208), -0.14, 0.14);
+      break;
+    case "option_frame": {
+      const arm: Point[] = [[0.18, -0.92], [0.18, -0.1], [0.54, 0.26], [0.77, 0.04], [0.9, 0.87], [0.08, 0.76], [0.3, 0.53]];
+      extrude([...arm, [0, 0.2], ...arm.map(([x, y]): Point => [-x, y]).reverse()], -0.21, 0.21);
+      break;
+    }
+    case "decision_stave":
+      extrude([[0.27, -0.13], [1.54, -0.19], [1.54, 0.19], [0.27, 0.13]], -0.14, 0.14, "handle");
+      extrude(rect(0, 0, 0.375, 0.56), -0.35, 0.35);
+      for (const y of [-0.57, 0.57]) extrude(rect(0, y, 0.436, 0.153), -0.41, 0.41);
+      break;
+    case "outcome_plinth":
+      extrude(rect(0, 0, 0.719, 0.612), -0.697, 0.697);
+      extrude(rect(0, 0.472, 0.746, 0.174), -0.724, 0.724);
+      extrude(rect(0, 0.03, 0.15, 0.65), -0.74, 0.74, "paper");
+      extrude(rect(0.38, -0.178, 0.19, 0.12), 0.698, 0.73, "handle");
+      break;
+    case "principle_keystone":
+      for (const s of [-1, 1]) {
+        extrude(rect(s * 0.505, -0.17, 0.505, 0.08), -0.72, 0.72, "bronze");
+        extrude(rect(s * 0.48, 0.04, 0.48, 0.14), -0.62, 0.62, "paper");
+        for (const z of [-0.26, -0.05, 0.16]) extrude(rect(s * 0.47, 0.19, 0.29, 0.012), z, z + 0.045, "bronze");
+      }
+      break;
+    case "goal_beacon":
+      extrude(arc(0, 0, 0.886, 0, 360, 24), -0.173, 0.173);
+      for (const [i, r] of [0.77, 0.56, 0.336, 0.17].entries()) {
+        const z = 0.174 + i * 0.04;
+        extrude(arc(0, 0, r, 0, 360, 24), z, z + 0.04, i % 2 ? "paper" : "bronze");
+      }
+      break;
+  }
+  return { id, vertices, faces };
 }
 
-/**
- * Canvas2D node mesh family drawn when WebGL2 is unavailable. Every family draws the same layer forms
- * (`NODE_FORM_MESHES`); a family only picks the materials (`resolveMeshMaterialPalette`).
- */
+export const NODE_FORM_MESHES = Object.fromEntries(
+  NODE_FORM_ARCHETYPES.map((id) => [id, buildForm(id, false)]),
+) as Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset>>;
+
+export function buildFalsifiedMeshVariant(asset: Prebuilt3DMeshAsset): Prebuilt3DMeshAsset {
+  return buildForm(asset.id, true);
+}
+
 export type NodeMeshFamilyId = "plaster" | "frosted" | "boardgame" | "contour";
 
 export const NODE_MESH_FAMILY_IDS: readonly NodeMeshFamilyId[] = ["plaster", "frosted", "boardgame", "contour"];
@@ -237,7 +236,7 @@ export function resolveNodeMeshForStatus(
   if (effectiveStatus !== "falsified") return asset;
   let broken = falsifiedMeshCache.get(archetype);
   if (!broken) {
-    broken = buildFalsifiedMeshVariant(asset, NODE_FORM_TOP_Z[archetype]);
+    broken = buildFalsifiedMeshVariant(asset);
     falsifiedMeshCache.set(archetype, broken);
   }
   return broken;
@@ -257,7 +256,7 @@ export function drawStatusBaseRing(
   ctx.save();
   ctx.strokeStyle = colorHex;
   ctx.lineWidth = 1.4;
-  ctx.globalAlpha = 0.9;
+  ctx.globalAlpha *= 0.9;
   ctx.beginPath();
   for (let i = 0; i <= segments; i++) {
     const a = (i / segments) * Math.PI * 2;
@@ -278,19 +277,12 @@ export interface MeshThemeAccent {
 }
 
 export interface ThemeMeshMaterialPalette {
-  plinthBase: [number, number, number];
-  bodyBase: [number, number, number];
-  crownBase: [number, number, number];
-  coreBase: [number, number, number];
-  seamStroke: string;
-  seamLineWidth: number;
-  faceAlpha: number;
-  ambientFloorGlow: string;
-  /** Center color of the soft contact shadow under the node. */
+  bodyBase: Vertex;
+  crownBase: Vertex;
   contactShadowColor: string;
+  glow: string | null;
+  inks: Record<Ink, Vertex>;
 }
-
-const CONTACT_SHADOW_DARK = "rgba(0, 0, 0, 0.42)";
 
 function hexToRgbTuple(hex: string): [number, number, number] {
   const clean = hex.replace(/^#/, "");
@@ -302,25 +294,11 @@ function hexToRgbTuple(hex: string): [number, number, number] {
   ];
 }
 
-function formatShadedRgb(
-  rgb: [number, number, number],
-  shadeFactor: number,
-  specBoost: number,
-  alpha = 1.0,
-): string {
-  const r = Math.max(0, Math.min(255, Math.round(rgb[0] * shadeFactor + specBoost * 255)));
-  const g = Math.max(0, Math.min(255, Math.round(rgb[1] * shadeFactor + specBoost * 255)));
-  const b = Math.max(0, Math.min(255, Math.round(rgb[2] * shadeFactor + specBoost * 255)));
-  if (alpha < 0.999) {
-    return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
-  }
-  return `rgb(${r}, ${g}, ${b})`;
+function muted([r, g, b]: Vertex): Vertex {
+  const grey = (r * 0.2126 + g * 0.7152 + b * 0.0722) * 0.9;
+  return [r * 0.27 + grey * 0.73, g * 0.27 + grey * 0.73, b * 0.27 + grey * 0.73];
 }
 
-/**
- * Resolves the 3D material palette for `(family, themeAccent, effectiveStatus, branchId, isFocused)`.
- * `branchColors` is the branch's visual token from the active theme (`getWhatIfBranchVisualToken`).
- */
 export function resolveMeshMaterialPalette(
   family: NodeMeshFamilyId,
   themeAccent: MeshThemeAccent,
@@ -329,99 +307,30 @@ export function resolveMeshMaterialPalette(
   isFocused: boolean,
   branchColors?: { readonly accentHex: string; readonly textHex: string },
 ): ThemeMeshMaterialPalette {
-  const isWhatIf = branchId !== "main";
-
-  // Active nodes share the theme accent with their edges; status and what-if colors override it.
-  let { accentHex, coreHex } = themeAccent;
-
-  if (effectiveStatus === "falsified") {
-    accentHex = "#F43F5E";
-    coreHex = "#FB7185";
-  } else if (effectiveStatus === "stale") {
-    accentHex = "#F59E0B";
-    coreHex = "#FBBF24";
-  } else if (isWhatIf) {
-    const wiToken = branchColors ?? resolveWhatIfBranchVisualToken(branchId);
-    accentHex = wiToken.accentHex;
-    coreHex = wiToken.textHex;
-  }
-
-  // `frosted`: Frosted Translucent Glass + Glowing Inner Core
-  if (family === "frosted") {
-    const accentRgb = hexToRgbTuple(accentHex);
-    const frostedBody: [number, number, number] = [
-      Math.round(145 + accentRgb[0] * 0.35),
-      Math.round(162 + accentRgb[1] * 0.32),
-      Math.round(188 + accentRgb[2] * 0.25),
-    ];
-    return {
-      plinthBase: hexToRgbTuple(isFocused ? "#1E293B" : "#111827"),
-      bodyBase: frostedBody,
-      crownBase: hexToRgbTuple(coreHex),
-      coreBase: hexToRgbTuple(coreHex),
-      seamStroke: isFocused ? "rgba(224, 242, 254, 0.72)" : "rgba(186, 230, 253, 0.32)",
-      seamLineWidth: isFocused ? 0.9 : 0.65,
-      faceAlpha: 0.74,
-      ambientFloorGlow: `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, 0.24)`,
-      // The glass shell glows onto the floor instead of casting a dark shadow.
-      contactShadowColor: `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, 0.24)`,
-    };
-  }
-
-  // `boardgame`: Lacquered Wood & Enamel Designer Board Game Pieces
-  if (family === "boardgame") {
-    return {
-      plinthBase: hexToRgbTuple(isFocused ? "#785233" : "#5C3D24"),
-      bodyBase: hexToRgbTuple(accentHex),
-      crownBase: hexToRgbTuple(coreHex),
-      coreBase: hexToRgbTuple("#F5F0E6"),
-      seamStroke: isFocused ? "rgba(254, 243, 199, 0.55)" : "rgba(30, 20, 12, 0.28)",
-      seamLineWidth: isFocused ? 0.9 : 0.6,
-      faceAlpha: 1.0,
-      ambientFloorGlow: "rgba(217, 119, 6, 0.14)",
-      contactShadowColor: CONTACT_SHADOW_DARK,
-    };
-  }
-
-  // `contour`: Stepped Topographic Contour Relief + Survey Markers
-  if (family === "contour") {
-    return {
-      plinthBase: hexToRgbTuple(isFocused ? "#3B5268" : "#2B3D4F"),
-      bodyBase: hexToRgbTuple("#D6D1C4"),
-      crownBase: hexToRgbTuple(accentHex),
-      coreBase: hexToRgbTuple(coreHex),
-      seamStroke: isFocused ? "rgba(186, 230, 253, 0.68)" : "rgba(148, 163, 184, 0.36)",
-      seamLineWidth: isFocused ? 0.95 : 0.7,
-      faceAlpha: 0.98,
-      ambientFloorGlow: "rgba(56, 189, 248, 0.14)",
-      contactShadowColor: CONTACT_SHADOW_DARK,
-    };
-  }
-
-  // `plaster` (default): Architectural White Plaster Maquette + Single Status Accent
+  const broken = effectiveStatus === "falsified";
+  const accent = effectiveStatus === "stale" ? "#F59E0B" :
+    !broken && branchId !== "main" ? (branchColors ?? resolveWhatIfBranchVisualToken(branchId)).accentHex :
+    themeAccent.accentHex;
+  const rgb = hexToRgbTuple(accent);
+  const body = broken ? muted(rgb) : rgb;
+  const paper: Vertex = family === "frosted" ? [226, 241, 250] : [248, 244, 230];
+  const bronze: Vertex = family === "contour" ? [152, 143, 117] : [175, 128, 72];
+  const cut: Vertex = [244, 63, 94];
   return {
-    plinthBase: hexToRgbTuple(isFocused ? "#CFC9BE" : "#BDB7AC"),
-    bodyBase: hexToRgbTuple(effectiveStatus === "falsified" ? "#9E9A93" : "#F3F1EC"),
-    crownBase: hexToRgbTuple(accentHex),
-    coreBase: hexToRgbTuple(coreHex),
-    seamStroke: isFocused ? "rgba(24, 24, 26, 0.32)" : "rgba(24, 24, 26, 0.14)",
-    seamLineWidth: isFocused ? 0.8 : 0.5,
-    faceAlpha: 1.0,
-    ambientFloorGlow: "rgba(0, 0, 0, 0.22)",
-    contactShadowColor: CONTACT_SHADOW_DARK,
+    bodyBase: body,
+    crownBase: hexToRgbTuple(themeAccent.coreHex),
+    contactShadowColor: family === "boardgame" ? "rgba(20, 10, 0, 0.42)" : "rgba(0, 0, 0, 0.42)",
+    glow: isFocused ? `rgba(${(broken ? cut : rgb).join(",")},${broken ? 0.16 : 0.32})` : null,
+    inks: {
+      body,
+      paper: broken ? muted(paper) : paper,
+      bronze: broken ? muted(bronze) : bronze,
+      handle: [body[0] * 0.8, body[1] * 0.83, body[2] * 0.86],
+      cut,
+    },
   };
 }
-interface ProjectedMeshFace {
-  pts: ProjectedVertex3D[];
-  avgDepth: number;
-  fill: string;
-}
 
-/**
- * Renders a 3D mesh asset (`Prebuilt3DMeshAsset`) at world coordinate `(wx, wy, wz)`
- * through `KeystaveCameraRig3D` using analytical 3D face normals, backface culling, painter's
- * depth sorting, and studio hemisphere + ambient occlusion shading.
- */
 export function renderPrebuilt3DMesh(
   ctx: CanvasRenderingContext2D,
   rig: KeystaveCameraRig3D,
@@ -430,162 +339,43 @@ export function renderPrebuilt3DMesh(
   wx: number,
   wy: number,
   wz: number,
-  animTick: number,
-  phase: number,
+  _animTick: number,
+  _phase: number,
   scale = 1.0,
 ): { apexProjected: ProjectedVertex3D; renderedFaceCount: number } {
-  const floatOffsetZ = Math.sin(animTick * 2.0 + phase) * 2.0;
-  const spinAngle = animTick * 0.38 + phase;
-
-  const visibleFaces: ProjectedMeshFace[] = [];
-  let maxZ = wz + 32;
-
-  const slotColor = (slot: MeshMaterialSlot): [number, number, number] => {
-    if (slot === "plinth") return palette.plinthBase;
-    if (slot === "frame") {
-      return [
-        Math.round(palette.plinthBase[0] * 0.65 + palette.bodyBase[0] * 0.35),
-        Math.round(palette.plinthBase[1] * 0.65 + palette.bodyBase[1] * 0.35),
-        Math.round(palette.plinthBase[2] * 0.65 + palette.bodyBase[2] * 0.35),
-      ];
-    }
-    if (slot === "cowl") {
-      return [
-        Math.round(palette.bodyBase[0] * 0.78 + palette.crownBase[0] * 0.22),
-        Math.round(palette.bodyBase[1] * 0.78 + palette.crownBase[1] * 0.22),
-        Math.round(palette.bodyBase[2] * 0.78 + palette.crownBase[2] * 0.22),
-      ];
-    }
-    if (slot === "crown") return palette.crownBase;
-    if (slot === "core") return palette.coreBase;
-    return palette.bodyBase;
-  };
-
-  for (const part of asset.parts) {
-    const N = Math.max(3, part.sides);
-    const partRot = part.baseAngleRad + part.rotWeight * spinAngle;
-    const partFloatZ = part.floatWeight * floatOffsetZ;
-    const baseRgb = slotColor(part.slot);
-    const partAlpha = part.slot === "core" || part.slot === "plinth" ? 1.0 : palette.faceAlpha;
-
-    const projectedRings: Array<{
-      zWorld: number;
-      rWorld: number;
-      oxWorld: number;
-      oyWorld: number;
-      centerProj: ProjectedVertex3D;
-      verts: ProjectedVertex3D[];
-    }> = part.rings.map((ring) => {
-      const zWorld = wz + (ring.z + partFloatZ) * scale;
-      if (zWorld > maxZ) maxZ = zWorld;
-      const rWorld = ring.r * scale;
-      const oxWorld = (ring.ox ?? 0) * scale;
-      const oyWorld = (ring.oy ?? 0) * scale;
-      const centerProj = rig.projectPoint(wx + oxWorld, wy + oyWorld, zWorld);
-      const verts: ProjectedVertex3D[] = [];
-      for (let i = 0; i < N; i++) {
-        const a = partRot + (i / N) * Math.PI * 2;
-        if (rWorld <= 1e-4) {
-          verts.push(centerProj);
-        } else {
-          verts.push(
-            rig.projectPoint(
-              wx + oxWorld + Math.cos(a) * rWorld,
-              wy + oyWorld + Math.sin(a) * rWorld,
-              zWorld,
-            ),
-          );
-        }
-      }
-      return { zWorld, rWorld, oxWorld, oyWorld, centerProj, verts };
-    });
-
-    for (let k = 0; k < projectedRings.length - 1; k++) {
-      const rA = projectedRings[k];
-      const rB = projectedRings[k + 1];
-      const dz = rB.zWorld - rA.zWorld;
-      const dr = rA.rWorld - rB.rWorld;
-      const slopeLen = Math.hypot(dz, dr) || 1;
-      const nz = dr / slopeLen;
-      const nHorizMag = dz / slopeLen;
-
-      for (let i = 0; i < N; i++) {
-        const next = (i + 1) % N;
-        const aMid = partRot + ((i + 0.5) / N) * Math.PI * 2;
-        const nx = Math.cos(aMid) * nHorizMag;
-        const ny = Math.sin(aMid) * nHorizMag;
-
-        const dotCam =
-          nx * rig.depthAxis[0] + ny * rig.depthAxis[1] + nz * rig.depthAxis[2];
-        if (dotCam >= 0.04) continue;
-
-        const camNx = nx * rig.rightAxis[0] + ny * rig.rightAxis[1];
-        const keyDot = Math.max(0, -camNx * 0.55 + Math.max(0, nz) * 0.55 + (-dotCam) * 0.35);
-        const rimDot = Math.max(0, camNx * 0.45 + Math.max(0, nz) * 0.25);
-        const aoFactor = Math.min(1.0, Math.max(0.75, 0.78 + (rA.zWorld - wz) * 0.008));
-        const shadeFactor =
-          (0.66 + keyDot * 0.42 + rimDot * 0.12 + (nz > 0 ? nz * 0.1 : nz * 0.06)) * aoFactor;
-        const specBoost =
-          part.slot === "crown" || part.slot === "core"
-            ? Math.pow(Math.max(0, keyDot), 3.2) * 0.16
-            : Math.pow(Math.max(0, keyDot), 4.0) * 0.05;
-
-        let pts: ProjectedVertex3D[];
-        if (rA.rWorld <= 1e-4) {
-          pts = [rA.centerProj, rB.verts[i], rB.verts[next]];
-        } else if (rB.rWorld <= 1e-4) {
-          pts = [rA.verts[i], rA.verts[next], rB.centerProj];
-        } else {
-          pts = [rB.verts[next], rB.verts[i], rA.verts[i], rA.verts[next]];
-        }
-
-        const avgDepth =
-          pts.reduce((acc, p) => acc + p.depth, 0) / pts.length +
-          (part.slot === "core" ? 0.5 : 0);
-        visibleFaces.push({
-          pts,
-          avgDepth,
-          fill: formatShadedRgb(baseRgb, shadeFactor, specBoost, partAlpha),
-        });
-      }
-    }
-
-    const topRing = projectedRings[projectedRings.length - 1];
-    if (part.capTop && topRing && topRing.rWorld > 1e-4) {
-      const avgDepth =
-        topRing.verts.reduce((acc, p) => acc + p.depth, 0) / topRing.verts.length - 0.15;
-      const topShade = part.slot === "plinth" ? 1.04 : 1.12;
-      const topSpec = part.slot === "crown" ? 0.1 : 0.03;
-      visibleFaces.push({
-        pts: topRing.verts,
-        avgDepth,
-        fill: formatShadedRgb(baseRgb, topShade, topSpec, partAlpha),
-      });
-    }
-  }
-
-  visibleFaces.sort((a, b) => b.avgDepth - a.avgDepth);
-
-  ctx.save();
-  ctx.strokeStyle = palette.seamStroke;
-  ctx.lineWidth = palette.seamLineWidth;
-  ctx.lineJoin = "round";
-
-  for (const face of visibleFaces) {
-    ctx.fillStyle = face.fill;
+  const pts = asset.vertices.map(([x, y, z]) =>
+    rig.projectPoint(wx + x * scale, wy + y * scale, wz + z * scale),
+  );
+  const faces = asset.faces.map((face) => ({
+    face,
+    depth: face.indices.reduce((sum, i) => sum + pts[i]!.depth, 0) / face.indices.length,
+  }));
+  faces.sort((a, b) => b.depth - a.depth);
+  if (palette.glow && ctx.createRadialGradient) {
+    const center = rig.projectPoint(wx, wy, wz + NODE_FORM_PLACEMENT[asset.id].center * scale);
+    const radius = 30 * center.scale * scale;
+    const glow = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, radius);
+    glow.addColorStop(0, palette.glow);
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.moveTo(face.pts[0].x, face.pts[0].y);
-    for (let i = 1; i < face.pts.length; i++) {
-      ctx.lineTo(face.pts[i].x, face.pts[i].y);
+    ctx.arc(center.x, center.y, radius, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  for (const { face: { indices, ink, shade } } of faces) {
+    const rgb = palette.inks[ink];
+    ctx.fillStyle = `rgb(${rgb.map((v) => Math.round(v * shade)).join(",")})`;
+    ctx.beginPath();
+    for (const [j, index] of indices.entries()) {
+      const pt = pts[index]!;
+      if (j === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
     }
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
   }
-  ctx.restore();
-
   return {
-    apexProjected: rig.projectPoint(wx, wy, maxZ),
-    renderedFaceCount: visibleFaces.length,
+    renderedFaceCount: faces.length,
+    apexProjected: rig.projectPoint(wx, wy, wz + NODE_FORM_TOP_Z[asset.id] * scale),
   };
 }

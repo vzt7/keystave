@@ -15,7 +15,7 @@ import type {
   WorldSwimlaneHeaderHitBox,
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
-import { computeNodeAnimPhase } from "../drawPrimitives.ts";
+import { computeNodeAnimPhase, resolveNodeClassAccentColor } from "../drawPrimitives.ts";
 import { type FrameTheme, sdfStyleInputs } from "../theme/frameTheme.ts";
 import {
   computeVisibleCanvasRect3D,
@@ -90,7 +90,10 @@ export function renderSandboxGpuBase3D(
       selectNodeMeshArchetype(item.node.mesh_shape, item.node.class || item.node.rank),
       resolveSculptureStatusForm(item.effectiveStatus),
     );
-    const accentHex = isOtherDoc ? "#52525B" : item.smoothAccent;
+    // Falsification paints the cut surface. Preserve the class pigment for the two solid pieces.
+    const accentHex = isOtherDoc ? "#52525B" : item.effectiveStatus === "falsified"
+      ? resolveNodeClassAccentColor(item.node.class || item.node.kind, frame.theme.tokens["ink.muted"])
+      : item.smoothAccent;
     return {
       wx: item.wx,
       wy: item.wy,

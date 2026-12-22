@@ -21,7 +21,7 @@ import type {
 } from "./canvasTypes.ts";
 import { NO_NODE_DECORATORS, type NodeDecoratorLookup } from "./captionDecorations3d.ts";
 import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
-import { computeNodeAnimPhase, statusAccentColor } from "./drawPrimitives.ts";
+import { computeNodeAnimPhase, resolveNodeClassAccentColor, statusAccentColor } from "./drawPrimitives.ts";
 import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
@@ -534,6 +534,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
     topX: number;
     topY: number;
     node: NodeSpatialLayout;
+    scale3d?: number;
     effectiveStatus: string;
     expandMix?: number;
     inspectMix?: number;
@@ -572,7 +573,12 @@ export function drawSkeuomorphicLowPolyNodeModel(
   );
   const palette = resolveMeshMaterialPalette(
     meshFamily,
-    { accentHex: layerAccentHex, coreHex: frame.theme.tokens["accent.core"] },
+    {
+      accentHex: item.effectiveStatus === "falsified"
+        ? resolveNodeClassAccentColor(item.node.class || item.node.kind, frame.theme.tokens["ink.muted"])
+        : layerAccentHex,
+      coreHex: frame.theme.tokens["accent.core"],
+    },
     item.effectiveStatus,
     item.node.branch_id,
     !isDimmed && (isFocused || isHighlightedEntity),
@@ -597,9 +603,9 @@ export function drawSkeuomorphicLowPolyNodeModel(
   ctx.fill();
 
   if (item.effectiveStatus === "stale" && !isDimmed) {
-    drawStatusBaseRing(ctx, rig, wx, wy, wz, layerAccentHex);
+    drawStatusBaseRing(ctx, rig, wx, wy, wz, layerAccentHex, item.scale3d);
   }
-  renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, 1.0);
+  renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, item.scale3d);
   drawNodeSandboxCaption3D(
     ctx,
     frame,

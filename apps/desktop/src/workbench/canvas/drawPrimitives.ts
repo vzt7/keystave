@@ -141,29 +141,24 @@ export function computeNodeAnimPhase(cleanId: string): number {
   return ((h >>> 0) % 628) * 0.01;
 }
 
-/**
- * Five fixed Morandi architectural semantic hue families (`docs/standards/frontend-and-canvas.md` §3.1),
- * invariant across themes: restrained chroma (`C ≈ 0.085–0.109`, OKLCH `L ≈ 0.66–0.68`, `>= 46°` apart)
- * keeps resting graphs calm and clear of stale amber (`#F59E0B`) and falsified rose (`#F43F5E`);
- * `guide` uses warm architectural ivory (`#EDE8D9`) so `principle` / `goal` read as bright landmarks;
- * `neutral` uses warm stone (`#9A9892`), never `#52525B` ("other document").
- */
+/** C2 semantic accents shared by the graph, its endpoints, legend, and selection backlight. */
 export const SEMANTIC_HUE_FAMILIES = {
-  observe: "#6AA87F",
-  reason: "#4F9FB6",
-  inquire: "#AE84C2",
-  act: "#758ED4",
-  guide: "#EDE8D9",
+  observe: "#A29F9B",
+  reason: "#53BFD3",
+  inquire: "#BC91EC",
+  act: "#729ADB",
+  decide: "#C1CFE0",
+  guide: "#F3E6BD",
   neutral: "#9A9892",
 } as const;
 
 export const NODE_CLASS_COLORS: Readonly<Record<NodeClass, string>> = {
   evidence: SEMANTIC_HUE_FAMILIES.observe,
-  outcome: SEMANTIC_HUE_FAMILIES.observe,
+  outcome: SEMANTIC_HUE_FAMILIES.act,
   claim: SEMANTIC_HUE_FAMILIES.reason,
   question: SEMANTIC_HUE_FAMILIES.inquire,
   option: SEMANTIC_HUE_FAMILIES.act,
-  decision: SEMANTIC_HUE_FAMILIES.act,
+  decision: SEMANTIC_HUE_FAMILIES.decide,
   principle: SEMANTIC_HUE_FAMILIES.guide,
   goal: SEMANTIC_HUE_FAMILIES.guide,
   unclassified: SEMANTIC_HUE_FAMILIES.neutral,

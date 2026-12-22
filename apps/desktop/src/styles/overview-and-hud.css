@@ -141,14 +141,14 @@
   }
   .legend-dot.legend-dot-hollow {
     background: transparent;
-    border: 1.4px solid var(--legend-accent, #758ED4);
+    border: 1.4px solid var(--legend-accent, #729ADB);
     box-sizing: border-box;
   }
   .legend-dot.legend-dot-ring,
   .legend-dot.legend-dot-bullseye {
     position: relative;
     background: transparent;
-    border: 1.25px solid var(--legend-accent, #AE84C2);
+    border: 1.25px solid var(--legend-accent, #BC91EC);
     box-sizing: border-box;
   }
   .legend-dot.legend-dot-ring::after,
@@ -157,7 +157,7 @@
     position: absolute;
     inset: 1.4px;
     border-radius: 50%;
-    background: var(--legend-accent, #6AA87F);
+    background: var(--legend-accent, #729ADB);
   }
   .legend-dot.legend-dot-ring::after {
     inset: 1.7px;

@@ -14,7 +14,6 @@ import {
   type SdfStyleModuleOf,
   type SdfStyleSlot,
 } from "./sdf/styleTypes.ts";
-import { FALSIFIED_CLEAVE_HEIGHT } from "./sdf/nodeForms.ts";
 import { NODE_LAYER_FORM_GLSL } from "./sdf/sculptureModules.ts";
 
 export interface SdfTerritorySlabInput {
@@ -31,7 +30,7 @@ export interface SdfNodeSculptureInput {
   wx: number;
   wy: number;
   wz: number;
-  /** `encodeSculptureCode`: layer archetype (0 fact … 4 principle) + 5 × status form (1 stale, 2 falsified) */
+  /** `encodeSculptureCode`: layer archetype (0 evidence … 7 goal) + 8 × status form (1 stale, 2 falsified) */
   archetypeCode: number;
   statusRgb: [number, number, number];
   isFocused: boolean;
@@ -802,6 +801,8 @@ void main() {
   float giRadius = (26.0 + emphasis * 18.0 + lift * 0.26) * nodeScale;
   float heightAtten = 1.0 / (1.0 + lift * 0.032);
   float giStrength = (1.0 - isDimmed) * nodeAlphaWeight * heightAtten * (0.26 + 0.56 * emphasis);
+  // A falsified model has a separate rose backlight. Don't tint the deck with its body color.
+  if (a_posType.w >= 16.0) giStrength = 0.0;
 
   float pad = max(shadowRadius * 2.6, giRadius * 2.35);
   vec2 centerPad = 0.5 * (np.xy + shadowCenter);
@@ -1088,7 +1089,7 @@ void main() {
   // True 3D directional lighting for the shallow bevelled sidewall & top chamfer matching sculpture Lkey / Lrim
   vec2 wallGrad = gradRoundBox2D(pBot.xy - center, halfSize + vec2(4.0), cornerR + 3.0);
   vec3 sideNormal = normalize(vec3(wallGrad * 0.90, 0.435));
-  vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
+  vec3 Lkey = normalize(vec3(-0.48, -0.16, 0.88));
   vec3 Lrim = normalize(vec3(0.65, 0.52, 0.55));
   float sideKey = max(dot(sideNormal, Lkey), 0.0);
   float sideRim = max(dot(sideNormal, Lrim), 0.0);
@@ -1378,29 +1379,12 @@ ${NODE_LAYER_FORM_GLSL}
 
 vec2 mapSculptureForCode(vec3 p, int code, int arch, float time, float phase) {
   float bob = sin(time * 2.2 + phase) * 1.4;
+  ksSharedForm = ksLayerForm(p, arch, bob);
   /*KS_SCULPTURE_DISPATCH*/
 }
 
-// Status forms (frontend-and-canvas.md 2), the same around every module: a stale node wears a ring at its
-// base; a falsified node is cleaved along a tilted plane, its upper part slid off and the cut faces lit
-// in the status color (zone 2).
-const vec3 KS_CLEAVE_N = vec3(0.38, 0.18, 0.907);
-
+// The shared layer forms own the fracture geometry. The stale ring surrounds any module.
 vec2 ksStatusForm(vec3 p, int code, int arch, int statusForm, float time, float phase) {
-  if (statusForm == 2) {
-    float pivotZ = KS_FORM_TOP[arch] * ${FALSIFIED_CLEAVE_HEIGHT.toFixed(2)};
-    float h = KS_CLEAVE_N.z * pivotZ;
-    vec2 lower = mapSculptureForCode(p, code, arch, time, phase);
-    float keepLower = min(dot(p, KS_CLEAVE_N) - h, p.z - 2.0);
-    if (keepLower > lower.x) lower = vec2(keepLower, 2.0);
-    vec3 q = p - vec3(2.4, 0.6, pivotZ - 0.5);
-    q.xz = rot2D(0.16) * q.xz;
-    q.z += pivotZ;
-    vec2 upper = mapSculptureForCode(q, code, arch, time, phase);
-    float keepUpper = max(h - dot(q, KS_CLEAVE_N), 2.0 - q.z);
-    if (keepUpper > upper.x) upper = vec2(keepUpper, 2.0);
-    return opMatMin(lower, upper);
-  }
   vec2 res = mapSculptureForCode(p, code, arch, time, phase);
   if (statusForm == 1) {
     res = opMatMin(res, vec2(sdTorus(p - vec3(0.0, 0.0, 0.7), vec2(8.4, 0.48)), 2.0));
@@ -1421,56 +1405,25 @@ float sdGlyphBox(vec2 p, vec2 b) {
 }
 
 float ksLayerGlyph(vec2 g, int arch) {
-  if (arch == 0) {
-    // 0 · evidence: stacked archive books
-    float b1 = sdGlyphBox(g - vec2(-0.06, -0.32), vec2(0.86, 0.26)) - 0.06;
-    float b2 = sdGlyphBox(g - vec2(0.06, 0.18), vec2(0.76, 0.24)) - 0.06;
-    return min(b1, b2);
-  }
-  if (arch == 1) {
-    // 1 · claim: lightbulb globe + screw base
-    float bulb = length(g - vec2(0.0, 0.24)) - 0.56;
-    float sock = sdGlyphBox(g - vec2(0.0, -0.52), vec2(0.28, 0.26)) - 0.05;
-    return min(bulb, sock);
-  }
-  if (arch == 2) {
-    // 2 · question: question mark arc + lower dot
-    float ring = abs(length(g - vec2(0.0, 0.36)) - 0.38) - 0.14;
-    float cut = max(ring, -g.y + 0.14);
-    float dotG = length(g - vec2(0.0, -0.52)) - 0.2;
-    return min(cut, dotG);
-  }
-  if (arch == 3) {
-    // 3 · option: forked signpost
-    float pole = sdGlyphBox(g, vec2(0.14, 0.86)) - 0.04;
-    float armR = sdGlyphBox(g - vec2(0.32, 0.36), vec2(0.54, 0.18)) - 0.04;
-    float armL = sdGlyphBox(g - vec2(-0.32, -0.14), vec2(0.54, 0.18)) - 0.04;
-    return min(pole, min(armR, armL));
-  }
+  if (arch == 0) return ksPuzzle(g + 0.17);
+  if (arch == 1) return min(ksBubble(g), ksTriangle(vec2(g.x + 0.356, -g.y), 0.336, 0.26, 0.881));
+  if (arch == 2) return min(ksHook(g), length(g + vec2(0, 0.798)) - 0.21);
+  if (arch == 3) return ksFork(vec3(g, 0));
   if (arch == 4) {
-    // 4 · decision: tilted gavel
-    vec2 rg = rot2D(-0.55) * g;
-    float head = sdGlyphBox(rg - vec2(-0.22, 0.0), vec2(0.28, 0.56)) - 0.06;
-    float shaft = sdGlyphBox(rg - vec2(0.36, 0.0), vec2(0.54, 0.14)) - 0.04;
-    return min(head, shaft);
+    vec2 q = rot2D(radians(-38.0)) * g;
+    return min(sdGlyphBox(q + vec2(0.39, 0), vec2(0.38, 0.65)), sdGlyphBox(q - vec2(0.4, 0), vec2(0.55, 0.16)));
   }
-  if (arch == 5) {
-    // 5 · outcome: hourglass X-frame
-    float caps = sdGlyphBox(vec2(g.x, abs(g.y) - 0.72), vec2(0.68, 0.14)) - 0.04;
-    float waist = max(abs(g.y) - 0.68, (abs(g.x) - abs(g.y) * 0.82 - 0.12) * 0.78);
-    return min(caps, waist);
-  }
-  if (arch == 6) {
-    // 6 · principle: classical Doric pillar
-    float cap = sdGlyphBox(g - vec2(0.0, 0.66), vec2(0.78, 0.18)) - 0.05;
-    float col = sdGlyphBox(g - vec2(0.0, -0.04), vec2(0.36, 0.62)) - 0.05;
-    float base = sdGlyphBox(g - vec2(0.0, -0.72), vec2(0.72, 0.16)) - 0.05;
-    return min(col, min(cap, base));
-  }
-  // 7 · goal: lighthouse tower + lantern beacon
-  float tower = max(sdGlyphBox(g - vec2(0.0, -0.18), vec2(0.56, 0.68)), (abs(g.x) + g.y * 0.24 - 0.36) * 0.96);
-  float lantern = length(g - vec2(0.0, 0.62)) - 0.3;
-  return min(tower, lantern);
+  if (arch == 5) return sdGlyphBox(g, vec2(0.74, 0.68)) - 0.055;
+  if (arch == 6) return sdGlyphBox(vec2(abs(g.x) - 0.47, g.y - abs(g.x) * 0.3 + 0.15), vec2(0.42, 0.51));
+  float r = length(g);
+  return min(abs(r - 0.69) - 0.18, r - 0.24);
+}
+
+// Premultiply the foreground over its halo. At every opaque surface (including the cut), the
+// backlight contribution is exactly zero. Apply document/selection opacity once to the composite.
+vec4 ksBacklit(vec3 surface, float coverage, vec3 tint, float glow, float opacity) {
+  float behind = (1.0 - coverage) * glow;
+  return vec4(surface * coverage + tint * behind, coverage + behind) * opacity;
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {
@@ -1642,7 +1595,9 @@ vec3 agxToneMap(vec3 col) {
 void main() {
   vec3 nodeBase = v_posType.xyz;
   int arch = int(v_posType.w + 0.5);
-  vec3 statusSrgb = v_colorFocus.rgb;
+  int statusForm = arch / KS_ARCH_COUNT;
+  bool broken = statusForm == 2;
+  vec3 statusSrgb = broken ? vec3(244, 63, 94) / 255.0 : v_colorFocus.rgb;
   vec3 statusLin = srgbToLinear(statusSrgb);
   float emphasisMix = clamp(v_colorFocus.w, 0.0, 1.0);
   float rawOpacity = v_extra.x;
@@ -1657,60 +1612,57 @@ void main() {
   float invScale = 1.0 / nodeScale;
   float effTime = isDimmedDoc ? 0.0 : u_time;
 
-  float em = clamp(emphasisMix, 0.0, 1.0);
-  vec3 rawShellLin = mix(srgbToLinear(u_sculptureColors[0]), srgbToLinear(u_sculptureColors[1]), em);
-  // Architectural maquette restraint: resting sculpture bodies stay 85-95% pure theme material so
-  // PBR light, shadow, and skyline silhouettes lead; semantic hue infuses gently on focus.
-  vec3 bodyAlbedo = mix(rawShellLin, statusLin * (0.72 + 0.24 * em), u_accentMix * (0.04 + 0.14 * em));
-  int statusForm = arch / KS_ARCH_COUNT;
-  bool isAlertStatus = statusForm > 0;
-  float glowGate = max(em, isAlertStatus ? 0.85 : 0.0);
-  if (statusForm == 2) {
-    // A falsified node's body loses its color; only the cleave and the lens keep the status hue
-    float bodyLuma = dot(bodyAlbedo, vec3(0.2126, 0.7152, 0.0722));
-    bodyAlbedo = mix(bodyAlbedo, vec3(bodyLuma) * 0.78, 0.70);
+  vec3 pigment = v_colorFocus.rgb;
+  if (broken) {
+    float luma = dot(pigment, vec3(0.2126, 0.7152, 0.0722));
+    pigment = mix(pigment, vec3(luma * 0.90), 0.73);
   }
+  vec3 rawShellLin = srgbToLinear(u_sculptureColors[0]);
+  vec3 bodyAlbedo = mix(rawShellLin, srgbToLinear(pigment), clamp(0.89 + u_accentMix * 0.25, 0.0, 1.0));
+  vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
+  float dPx = length(deltaPx);
+  float haloStrength = isDimmedDoc ? 0.0 : smoothstep(0.12, 1.0, emphasisMix) * (broken ? 0.5 : 1.0);
+  float radius = dPx / max(v_screenRadius, 1.5);
+  float halo = haloStrength * 0.32 * exp(-2.15 * radius * radius);
 
   // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & layer glyph impostor (< 4.0px)
   if (v_screenRadius < 1.5) {
-    float dPx = length((v_canvasWorld - v_impostorCenterCW) * u_zoom);
     float ptMask = 1.0 - smoothstep(0.35, 1.45, dPx);
-    if (ptMask < 0.01) {
+    if (ptMask + halo < 0.005) {
       discard;
     }
-    vec3 ptCol = mix(bodyAlbedo, statusLin, 0.58 + 0.30 * em) * 1.25;
+    vec3 ptCol = mix(bodyAlbedo, statusLin, 0.88) * 1.25;
     if (isDimmedDoc) {
       float luma = dot(ptCol, vec3(0.2126, 0.7152, 0.0722));
       ptCol = mix(ptCol, vec3(luma) * vec3(0.72, 0.76, 0.82), 0.90) * 0.65;
     }
     ptCol = agxToneMap(ptCol);
-    float ptAlpha = ptMask * nodeOpacity;
-    fragColor = vec4(ptCol * ptAlpha, ptAlpha);
+    fragColor = ksBacklit(ptCol, ptMask, statusSrgb, halo, nodeOpacity);
     return;
   }
 
   if (v_screenRadius < 4.0) {
-    // Layer glyph impostor (1.5 to 4px): the form's silhouette, lit by the status color, with a crack
-    // through a falsified node
-    vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
+    // Keep an opaque rose seam at tiny sizes instead of punching a transparent slit.
     vec2 g = vec2(deltaPx.x, -deltaPx.y) / max(v_screenRadius, 1.0);
     float aa = 0.9 / max(v_screenRadius, 1.0);
-    float glyphMask = 1.0 - smoothstep(-aa, aa, ksLayerGlyph(g, arch % KS_ARCH_COUNT));
-    if (statusForm == 2) {
-      glyphMask *= smoothstep(0.04, 0.04 + aa, abs(g.x * 0.6 - g.y * 0.8));
-    }
-    if (glyphMask < 0.01) {
+    int layer = arch % KS_ARCH_COUNT;
+    float glyphMask = 1.0 - smoothstep(-aa, aa, ksLayerGlyph(g, layer));
+    if (glyphMask + halo < 0.005) {
       discard;
     }
     float glyphLight = 0.68 + 0.36 * clamp(0.5 + 0.5 * (g.y - g.x * 0.4), 0.0, 1.0);
-    vec3 glyphCol = mix(bodyAlbedo, statusLin, 0.58 + 0.30 * em) * glyphLight * 1.15 + statusLin * 0.22;
+    vec3 glyphCol = bodyAlbedo * glyphLight * 1.25;
+    if (broken) {
+      float cut = (layer == 0 || layer == 7) ? g.y + g.x * 0.62 :
+        layer == 2 ? g.y + g.x - 0.48 : layer == 4 ? g.x - g.y - 0.27 : g.x;
+      glyphCol = mix(glyphCol, statusLin, 1.0 - smoothstep(0.12, 0.12 + aa, abs(cut)));
+    }
     if (isDimmedDoc) {
       float luma = dot(glyphCol, vec3(0.2126, 0.7152, 0.0722));
       glyphCol = mix(glyphCol, vec3(luma) * vec3(0.72, 0.76, 0.82), 0.90) * 0.65;
     }
     glyphCol = agxToneMap(glyphCol);
-    float glyphAlpha = glyphMask * nodeOpacity;
-    fragColor = vec4(glyphCol * glyphAlpha, glyphAlpha);
+    fragColor = ksBacklit(glyphCol, glyphMask, statusSrgb, halo, nodeOpacity);
     return;
   }
 
@@ -1774,8 +1726,14 @@ void main() {
 
   float aaWidth = clamp(pixelSizeWorld * 1.15, 0.08, 0.95);
   float edgeAA = 1.0 - smoothstep(0.0, aaWidth, minDist);
+  if (haloStrength > 0.0) {
+    // A tight penumbra follows the silhouette, including the gap between the pieces.
+    halo += haloStrength * 0.26 * exp(-max(minDist, 0.0) * invScale * 0.54);
+  }
   if (!hit && edgeAA < 0.01) {
-    discard;
+    if (halo < 0.003) discard;
+    fragColor = ksBacklit(vec3(0.0), 0.0, statusSrgb, halo, nodeOpacity);
+    return;
   }
 
   vec3 pHit = ro + rd * (hit ? t : bestT);
@@ -1815,7 +1773,8 @@ void main() {
   bool isFittingsPart = hitMat >= 2.5 && hitMat < 3.5;
   bool isFramePart = hitMat >= 3.5 && hitMat < 4.5;
   bool isCowlPart = hitMat >= 4.5 && hitMat < 5.5;
-  bool isMountPart = hitMat >= 5.5;
+  bool isMountPart = hitMat >= 5.5 && hitMat < 6.5;
+  bool cutFace = hitMat == 8.0;
 
   // Material-property-driven micro-surface tactility (fine mineral grain on matte, brushed satin on metallic)
   float grain = 0.0;
@@ -1834,9 +1793,24 @@ void main() {
   }
 
   vec3 albedo = bodyAlbedo;
-  if (isAccentPart) {
-    albedo = mix(statusLin, vec3(0.95, 0.96, 0.98), 0.10 + 0.06 * glowGate);
-    roughness = mix(0.24, 0.11, glowGate);
+  if (cutFace) {
+    albedo = statusLin;
+    roughness = 0.68;
+    metallic = 0.0;
+  } else if (hitMat >= 7.0) {
+    vec3 ink = vec3(248, 244, 230) / 255.0;
+    if (hitMat == 9.0) ink = vec3(175, 128, 72) / 255.0;
+    if (hitMat == 10.0) ink = pigment * vec3(0.51, 0.60, 0.71);
+    if (hitMat == 11.0) ink = pigment * vec3(0.808, 0.834, 0.86);
+    if (hitMat == 12.0) ink = vec3(190, 112, 50) / 255.0;
+    if (hitMat == 13.0) ink = vec3(210, 182, 141) / 255.0;
+    if (broken && hitMat != 10.0 && hitMat != 11.0) {
+      ink = mix(ink, vec3(dot(ink, vec3(0.2126, 0.7152, 0.0722)) * 0.9), 0.73);
+    }
+    albedo = srgbToLinear(ink);
+  } else if (isAccentPart) {
+    albedo = statusLin;
+    roughness = 0.24;
     metallic = 0.18;
   } else if (isFittingsPart) {
     albedo = mix(bodyAlbedo * 0.38, groundLin, 0.32);
@@ -1850,7 +1824,7 @@ void main() {
     albedo = mix(
       mix(bodyAlbedo * 0.74, mix(groundLin, skyLin, 0.38), 0.28),
       statusLin,
-      u_accentMix * (0.06 + 0.16 * em)
+      u_accentMix * 0.06
     );
     roughness = clamp(roughness + 0.06, 0.20, 0.68);
   } else if (isMountPart) {
@@ -1887,33 +1861,12 @@ void main() {
   float hemi = 0.5 + 0.5 * max(N.z, -0.35);
   vec3 diffuseIBL = mix(groundLin * 0.78, skyLin * 1.12, hemi) * kD_ibl * albedo * 0.80 * effAO;
   vec3 envSpec = evalStudioEnv(R, roughness, skyLin, groundLin);
-  // Restrained status bounce, SSS, rim & emissive: luminous tactile architectural sculptures at rest;
-  // alert states (stale/falsified) and focused/hovered nodes ignite with optical HDR radiance.
-  float baseBounce = smoothstep(8.0, 0.0, pLocal.z) * (0.04 + 0.16 * glowGate);
-  vec3 specularIBL = envSpec * F_ibl * mix(0.68, 1.28, 1.0 - roughness) * mix(0.72, 1.0, effAO);
-
-  // Convex bevel edge catch-light (gives crisp architectural definition to every chamfer)
-  float bevelLit = 0.40 + 0.60 * max(dot(N, Lkey), 0.0) * keyShadow;
-  vec3 bevelSpecular = mix(vec3(0.96, 0.98, 1.0), mix(skyLin, statusLin, 0.18 + 0.34 * glowGate), 0.38)
-    * convexBevel * bevelLit * mix(0.14, 0.30, 1.0 - roughness) * (0.95 + 0.40 * em);
-
-  // Subsurface scattering wrap + architectural rim highlight
-  float wrapNdotL = max(0.0, (dot(N, Lkey) + 0.44) / 1.44);
-  vec3 sssCol = statusLin * wrapNdotL * sssStrength * (0.36 + 0.64 * glowGate)
-    * (isAccentPart ? 0.92 : (isMountPart || isCowlPart ? 0.24 : 0.12));
-
-  float fresnelRim = pow(1.0 - NdotV, 2.8);
-  vec3 rimGlow = mix(mix(skyLin, vec3(0.96, 0.98, 1.0), 0.58), statusLin, isAccentPart ? (0.48 + 0.38 * glowGate) : (0.14 + 0.44 * glowGate))
-    * fresnelRim * (0.30 + 0.42 * em);
-
-  // Accent inlays gleam warmly as satin enamel/glass at rest (zero HDR bloom); alert & focused nodes ignite
-  vec3 emissive = isAccentPart
-    ? statusLin * (0.56 + 1.32 * glowGate + 0.14 * glowGate * sin(effTime * 3.0 + animPhase))
-    : (isMountPart
-        ? statusLin * (0.04 + 0.14 * glowGate)
-        : statusLin * baseBounce);
-
-  vec3 color = directKey + directRim + diffuseIBL + specularIBL + bevelSpecular + sssCol + rimGlow + emissive;
+  vec3 specularIBL = envSpec * F_ibl * mix(0.54, 0.94, 1.0 - roughness) * mix(0.72, 1.0, effAO);
+  vec3 bevel = vec3(0.96, 0.98, 1.0) * convexBevel * (0.02 + NdotL * 0.065) * keyShadow;
+  float wrap = max(0.0, (dot(N, Lkey) + 0.44) / 1.44);
+  vec3 fill = albedo * (0.15 + wrap * sssStrength * 0.24 + 0.09 * NdotV);
+  vec3 color = directKey + directRim + diffuseIBL + specularIBL + bevel + fill;
+  if (isAccentPart) color += statusLin * 0.58;
 
   // Unified 2.5D + 3D atmospheric depth cueing (gentle front-to-back separation without darkening into black)
   float camDepth = dot(nodeBase - u_lookAt, u_depthAxis);
@@ -1922,36 +1875,22 @@ void main() {
   float depthAtten = smoothstep(reachSafe * 0.16, reachSafe * 1.40, camDepth) * depthMaxAtten;
   if (depthAtten > 0.002) {
     vec3 hazeLin = mix(groundLin, skyLin, 0.32) * 0.24;
-    color = mix(color, hazeLin, depthAtten * (1.0 - 0.85 * glowGate));
+    color = mix(color, hazeLin, depthAtten);
   }
 
   if (isDimmedDoc) {
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
     color = mix(color, vec3(luma) * vec3(0.72, 0.76, 0.82), 0.90) * 0.64;
   }
-  color = agxToneMap(color);
-
-  // Selective HDR radiance excess reserved strictly for focused/hovered/alert sculptures (zero resting bloom noise)
-  if (u_hdrOutput > 0.5 && !isDimmedDoc) {
-    float bloomGate = smoothstep(0.18, 0.82, glowGate);
-    if (bloomGate > 0.005) {
-      vec3 hdrBoost = vec3(0.0);
-      if (isAccentPart) {
-        float lensBreath = 0.92 + 0.08 * sin(effTime * 3.0 + animPhase);
-        hdrBoost += mix(statusSrgb, vec3(1.0), 0.05) * (0.68 * bloomGate) * lensBreath;
-      } else if (isMountPart) {
-        hdrBoost += mix(statusSrgb, vec3(1.0), 0.16) * (0.18 * bloomGate);
-      }
-      float specPeak = max(0.0, max(keySpec.r, max(keySpec.g, keySpec.b)) * NdotL * keyShadow - 0.70);
-      hdrBoost += vec3(1.0, 0.98, 0.95) * min(specPeak * 0.22, 0.38) * bloomGate;
-      hdrBoost += mix(statusSrgb, vec3(1.0), 0.12) * fresnelRim * bloomGate * 0.28;
-      color += hdrBoost * passAlpha;
-    }
+  // Preserve the low-chroma class palette and keep the red faces independent of focus and bloom.
+  color = mix(agxToneMap(color), sqrt(clamp(color, 0.0, 1.0)), 0.78);
+  if (cutFace && !isDimmedDoc) color = statusSrgb * (0.74 + 0.26 * NdotL * keyShadow);
+  // HDR excess is confined to the stale base ring, never the surface of a selected node.
+  if (u_hdrOutput > 0.5 && isAccentPart && !isDimmedDoc) {
+    vec3 hdrBoost = statusLin * 0.28;
+    color += hdrBoost;
   }
-
-  // Premultiplied Porter-Duff output so WebGL2 -> 2D Canvas compositing applies linear nodeOpacity 1:1 with floating captions
-  float alpha = (hit ? 1.0 : edgeAA) * nodeOpacity;
-  fragColor = vec4(color * alpha, alpha);
+  fragColor = ksBacklit(color, hit ? 1.0 : edgeAA, statusSrgb, halo, nodeOpacity);
 }
 `;
 

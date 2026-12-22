@@ -54,32 +54,36 @@ Scene nodes carry `is_folded` even when a status makes a folded node visible. Sa
 
 ### 3.1 Semantic Class Colors & 2D Badges
 
-Color resolution ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) never branches on theme ID: `falsified` (`#F43F5E`), `stale` (`#F59E0B`), and what-if branch swatches always take precedence. Active mainline nodes use restrained Morandi architectural hues (`NODE_CLASS_COLORS`) across 5 semantic hue families so resting graphs stay calm while alerts and focused chains pop:
-- `observe` (`#6AA87F`): `evidence` (solid) · `outcome` (bullseye)
-- `reason` (`#4F9FB6`): `claim` (solid)
-- `inquire` (`#AE84C2`): `question` (inner-dot ring)
-- `act` (`#758ED4`): `option` (hollow ring) · `decision` (solid)
-- `guide` (`#EDE8D9`, warm ivory distinct from `stale` amber): `principle` (solid) · `goal` (bullseye)
-- `neutral` (`ink.muted`): `unclassified` (hollow ring)
+[`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts) supplies the same semantic colors to the 2D badges, 3D models, selection backlights, legend and positive edge endpoints across themes. Status accents (`falsified` rose `#F43F5E`, `stale` amber `#F59E0B`) take priority over what-if branch accents, then active mainline colors.
+
+| Class | Accent | 2D badge |
+| :--- | :--- | :--- |
+| `evidence` | Warm grey `#A29F9B` | Solid |
+| `claim` | Cyan `#53BFD3` | Solid |
+| `question` | Lavender `#BC91EC` | Inner-dot ring |
+| `option` / `outcome` | Blue `#729ADB` | Hollow ring / bullseye |
+| `decision` | Pale steel `#C1CFE0` | Solid |
+| `principle` / `goal` | Ivory `#F3E6BD` | Solid / bullseye |
+| `unclassified` | `ink.muted` | Hollow ring |
 
 `maturity: "draft"` softens 2D card alpha while keeping solid borders (dashes remain exclusive to negative edges and what-if). `#canvas-help-popover` derives its legend directly from `NODE_CLASS_COLORS` and `resolveEdgeRelationStyle` (`canvasLegendModel.ts`).
 
 ### 3.2 Node Forms
 
-[`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts) maps `mesh_shape` / `NodeClass` across a strictly ascending 3-tier architectural skyline (mirrored between WebGL2 SDF and Canvas 2D). Resting healthy figurines stay mostly theme PBR material; only alerts and focused/hovered items ignite emissive radiance and bloom:
+[`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts) preserves mode and legacy shape IDs. Each object has its own size and routing height under the 32-unit roof. The WebGL2 signed distance fields and the simpler Canvas2D extrusions share placement and silhouettes.
 
-| Tier | Class | `mesh_shape` | Figurine Archetype |
+| Class | `mesh_shape` | Object | Falsified |
 | :--- | :--- | :--- | :--- |
-| Foundation | `evidence` (`unclassified`) | `fact_ashlar` | Staggered archive book stack |
-| Foundation | `claim` | `note_prism` | Studio lightbulb |
-| Foundation | `question` | `idea_capsule` | Sculpted 3D question mark |
-| Midground | `option` | `option_frame` | Forked wayfinding signpost |
-| Midground | `decision` | `decision_stave` | Tilted judge's gavel |
-| Midground | `outcome` | `outcome_plinth` | Three-pillar hourglass |
-| Landmark | `principle` | `principle_keystone` | Fluted Doric pillar |
-| Landmark | `goal` | `goal_beacon` | Maritime lighthouse |
+| `evidence` (`unclassified`) | `fact_ashlar` | Puzzle piece | Diagonal through the center |
+| `claim` | `note_prism` | Speech bubble | Split between the second and third dots |
+| `question` | `idea_capsule` | Question mark | Upper arc slips along the diagonal, rotated 12° clockwise from the original cut. The dot stays fixed |
+| `option` | `option_frame` | Forked arrows | Vertical tear through the stem |
+| `decision` | `decision_stave` | Short mallet | Snapped handle |
+| `outcome` | `outcome_plinth` | Parcel | Split through the ribbon and lid |
+| `principle` | `principle_keystone` | Open book | Split binding |
+| `goal` | `goal_beacon` | Concentric target | Diagonal break through the rings |
 
-- **Status & tiny-LOD forms**: `stale` adds a base ring; `falsified` cleaves the upper figurine along a tilted rose-lit plane and desaturates the body. Below pixel-radius thresholds, sculptures fall back to flat class glyphs and then points.
+- `stale` adds an amber base ring. `falsified` desaturates the class pigment and seals each cut with opaque rose. Selection lights the background behind the silhouette. Falsified backlight intensity is 50% of normal, with unchanged cut color. At small screen radii the renderer uses class glyphs with a status seam, then points.
 - Node and edge status colors use the selected [timeline slice](../modules/timeline-and-what-if.md). The live point uses indexed status.
 
 ### 3.3 Edge Relations, Status Hue & Document Bundling

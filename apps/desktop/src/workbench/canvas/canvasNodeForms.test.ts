@@ -1,4 +1,4 @@
-// Node form grammar (`docs/standards/frontend-and-canvas.md` §2): one silhouette per cognitive layer in every
+// Node form grammar (`docs/standards/frontend-and-canvas.md` §3.2): one silhouette per cognitive layer in every
 // theme and renderer, status shown by form, themes vary only material and pedestal.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -6,7 +6,7 @@ import {
   NODE_MESH_FAMILY_IDS,
   buildFalsifiedMeshVariant,
   resolveNodeMesh,
-  type Prebuilt3DMeshAsset,
+  resolveNodeMeshForStatus,
 } from "../../meshes3d.ts";
 import {
   NODE_FORM_ARCHETYPES,
@@ -22,6 +22,7 @@ import {
   selectVisibleRestingCaptions3D,
   type Caption3DDeclutterCandidate,
 } from "./captionDeclutter3d.ts";
+import { directSelectionNeighbors, compute3DNodeVisualOpacity } from "./nodeRenderModel.ts";
 import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 
 /** The edge and caption anchor sits at `wz + 32 * scale` (`scene3d.ts` roof). */
@@ -80,16 +81,10 @@ describe("semantic class archetypes", () => {
     assert.equal(selectNodeMeshArchetype("", "unclassified"), "fact_ashlar");
   });
 
-  it("grow taller across the 8 archetypes as a 3-tier architectural skyline under the edge roof", () => {
-    const tops = NODE_FORM_ARCHETYPES.map((archetype) => NODE_FORM_TOP_Z[archetype]);
-    for (let i = 1; i < tops.length; i++) {
-      assert.ok(tops[i]! > tops[i - 1]!, `${NODE_FORM_ARCHETYPES[i]} is taller than ${NODE_FORM_ARCHETYPES[i - 1]}`);
+  it("keeps the eight independently sized forms below the routing roof", () => {
+    for (const id of NODE_FORM_ARCHETYPES) {
+      assert.ok(NODE_FORM_TOP_Z[id] < ROOF_Z);
     }
-    assert.ok(tops[tops.length - 1]! < ROOF_Z);
-    assert.ok(
-      NODE_FORM_TOP_Z.goal_beacon / NODE_FORM_TOP_Z.fact_ashlar >= 2.5,
-      "skyline landmarks tower clearly above foundation figurines",
-    );
   });
 
   it("encode all 8 archetypes and the status form in one instance code", () => {
@@ -114,9 +109,9 @@ describe("semantic class archetypes", () => {
 });
 
 describe("SDF sculpture modules", () => {
-  it("draw the shared layer forms on their own pedestal", () => {
+  it("evaluate one shared form before dispatching the theme finish", () => {
     for (const module of BUILTIN_SCULPTURE_MODULES) {
-      assert.ok(module.chunk.glsl.includes("ksLayerForm(p, arch, bob)"), `${module.id} uses the shared forms`);
+      assert.ok(module.chunk.glsl.includes("ksSharedForm"), `${module.id} uses the shared forms`);
     }
     const shaders = buildSdfFragmentShaders([
       ...listSdfStyleModules("backdrop3d"),
@@ -124,8 +119,10 @@ describe("SDF sculpture modules", () => {
       ...listSdfStyleModules("sculpture3d"),
     ]);
     assert.equal(shaders.node.match(/vec2 ksLayerForm\(/g)?.length, 1, "the forms are defined once per pass");
-    assert.ok(shaders.node.includes("float sdTorusArcXZ("), "exact arc helper powers the sculpted question mark");
-    assert.ok(shaders.node.includes("float sdArrowBlade("), "signpost arrow helper powers the option figurine");
+    assert.equal(shaders.node.match(/ksSharedForm = ksLayerForm/g)?.length, 1);
+    assert.ok(shaders.node.includes("ksHook(") && shaders.node.includes("ksFork("));
+    assert.ok(shaders.node.includes("atan(0.66) + radians(12.0)"));
+    assert.ok(shaders.node.includes("broken ? 0.5 : 1.0"));
     assert.ok(shaders.node.includes("vec2 ksStatusForm("), "status forms wrap every module");
     assert.ok(!/composePolyforkZones|sdTripodStruts/.test(shaders.node), "the retired kits are gone");
   });
@@ -137,9 +134,6 @@ describe("SDF sculpture modules", () => {
 });
 
 describe("Canvas2D fallback meshes", () => {
-  const topOf = (asset: Prebuilt3DMeshAsset): number =>
-    Math.max(...asset.parts.flatMap((part) => part.rings.map((ring) => ring.z)));
-
   it("share one geometry across mesh families", () => {
     for (const archetype of NODE_FORM_ARCHETYPES) {
       const plaster = resolveNodeMesh("plaster", archetype);
@@ -149,24 +143,53 @@ describe("Canvas2D fallback meshes", () => {
     }
   });
 
-  it("match the SDF form heights", () => {
-    for (const archetype of NODE_FORM_ARCHETYPES) {
-      assert.ok(
-        Math.abs(topOf(resolveNodeMesh("plaster", archetype)) - NODE_FORM_TOP_Z[archetype]) <= 1,
-        `${archetype} top`,
-      );
+  it("keeps all facets inside their roof and seals each cached fracture without mutating its source", () => {
+    for (const id of NODE_FORM_ARCHETYPES) {
+      const base = resolveNodeMesh("plaster", id);
+      const before = JSON.stringify(base);
+      const broken = buildFalsifiedMeshVariant(base);
+      assert.equal(JSON.stringify(base), before);
+      assert.ok(!base.faces.some((face) => face.ink === "cut"));
+      assert.ok(broken.faces.filter((face) => face.ink === "cut").length >= 2, id);
+      assert.equal(resolveNodeMeshForStatus("contour", id, "stale"), base);
+      assert.equal(resolveNodeMeshForStatus("plaster", id, "falsified"), resolveNodeMeshForStatus("frosted", id, "falsified"));
+      for (const mesh of [base, broken]) {
+        assert.ok(mesh.vertices.every(([x, y, z]) => Number.isFinite(x + y + z) && z >= 0 && z <= NODE_FORM_TOP_Z[id]), id);
+        assert.ok(mesh.faces.every(({ indices }) => indices.length >= 3 && indices.every((i) => mesh.vertices[i])));
+      }
     }
   });
+});
 
-  it("break a falsified node's upper part off its base, leaving the original asset alone", () => {
-    const stave = resolveNodeMesh("plaster", "decision_stave");
-    const before = JSON.stringify(stave);
-    const broken = buildFalsifiedMeshVariant(stave, NODE_FORM_TOP_Z.decision_stave);
-    assert.equal(JSON.stringify(stave), before, "the shared asset is not mutated");
-    const rings = broken.parts.flatMap((part) => part.rings);
-    const cut = NODE_FORM_TOP_Z.decision_stave * 0.6;
-    assert.ok(rings.filter((ring) => ring.z < cut - 1).every((ring) => !ring.ox), "the base stays put");
-    assert.ok(rings.some((ring) => (ring.ox ?? 0) > 1), "the upper part slides off");
+describe("3D selection context", () => {
+  it("caches one hop in both directions, ignores hidden branches and invalidates on edited selections", () => {
+    const edges = [
+      { sClean: "a", tClean: "b", isBranchVisible: true },
+      { sClean: "b", tClean: "c", isBranchVisible: true },
+      { sClean: "c", tClean: "d", isBranchVisible: true },
+      { sClean: "b", tClean: "e", isBranchVisible: false },
+    ];
+    const selected = new Set(["b"]);
+    const neighbors = directSelectionNeighbors(edges, selected, "b");
+    assert.deepEqual(neighbors, new Set(["a", "c"]));
+    assert.equal(directSelectionNeighbors(edges, selected, null), neighbors);
+    selected.add("c");
+    assert.deepEqual(directSelectionNeighbors(edges, selected, null), new Set(["a", "d"]));
+    selected.delete("b");
+    assert.deepEqual(directSelectionNeighbors(edges, selected, null), new Set(["b", "d"]));
+    assert.deepEqual(directSelectionNeighbors([], selected, null), new Set());
+  });
+
+  it("retains the 100/60/20 hierarchy through temporal and branch fades", () => {
+    const opacity = (isSelected: boolean, spotMix: number, branchAlphaMultiplier = 1) =>
+      compute3DNodeVisualOpacity({
+        isOtherDoc: false, hasHighlightedEntity: false, temporalPresence: 1,
+        isSelected, hasSelection: true, spotMix, branchAlphaMultiplier,
+      });
+    assert.equal(opacity(true, 0), 1);
+    assert.ok(Math.abs(opacity(false, 0.5) - 0.6) < 1e-6);
+    assert.equal(opacity(false, 0), 0.2);
+    assert.ok(Math.abs(opacity(false, 0.5, 0.5) - 0.3) < 1e-6);
   });
 });
 

@@ -23,6 +23,7 @@ import { statusAccentColor } from "../drawPrimitives.ts";
 import {
   compute3DNodeVisualOpacity,
   computeActiveSpotlightSet,
+  directSelectionNeighbors,
   resolveActiveEntitySpotlightName,
   resolveActiveTerritorySpotlightId,
   resolveEntitySpotlightNodeIds,
@@ -291,6 +292,10 @@ export function placeSandboxNodes3D(
   );
   const accentPrimary = frame.blend("accent.primary");
   const hasHighlightedEntity = Boolean(activeEntitySpotlightName);
+  // A neighbor receives half the spotlight brightness lift, never focus, a halo or a pinned caption.
+  const neighbors = hasSelection && !hasHighlightedEntity && !activeTerritorySpotlightId && !wb.pluginSpotlightSet
+    ? directSelectionNeighbors(scene.sceneStatic.staticEdges, wb.selectedNodeIds, scene.selectedCleanId)
+    : null;
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const domDetailOverlay = isDomNodeDetailOverlayActive();
   const frameDt = Math.max(0.004, Math.min(0.05, wb.lastFrameDt || 1 / 60));
@@ -543,7 +548,7 @@ export function placeSandboxNodes3D(
     }
 
     const prevSpotMix = animCache.spotMix;
-    const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
+    const targetSpotMix = !docScopeState.isSelectable ? 0 : inSpotlight ? 1 : neighbors?.has(cleanId) ? 0.5 : 0;
     const nextSpotMix =
       Math.abs(targetSpotMix - prevSpotMix) < 1e-3
         ? targetSpotMix

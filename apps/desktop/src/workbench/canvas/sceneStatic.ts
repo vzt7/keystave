@@ -13,8 +13,7 @@ import {
   shouldShowNodeInBranchView,
 } from "../../diffAndWhatIf.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
-import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
-import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
+import { evaluateResolvedCanvasDocScopeItem, resolveActiveCanvasDocMatch } from "../core/hudModels.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type {
   CanvasDocScopeMode,
@@ -48,6 +47,7 @@ import type {
   EdgeSplineSolveMemo2D,
   EdgeSplineSolveMemo3D,
 } from "./canvasTypes.ts";
+import { createSelectionNeighborIndex } from "./nodeRenderModel.ts";
 import { statusAccentColor } from "./drawPrimitives.ts";
 import { type EdgeBundle, groupEdgeBundles, resolveEdgeBundleKey } from "./edgeBundling.ts";
 import {
@@ -108,6 +108,7 @@ export interface MappedNodeAnimCache {
   smoothPosRef: { wx: number; wy: number; wz: number } | null;
   lastAccentPrimary: string;
   cachedTargetAccentHex: string;
+  lightMix3D?: { spotMix: number; emphMix: number };
   placedEntry?: unknown;
   placedPair?: [string, unknown];
 }
@@ -118,7 +119,7 @@ export interface MappedSceneNodeEntry {
   territoryKey: string;
   isReachedAtScrubber: boolean;
   tinfo: TerritoryLayoutInfo;
-  scopeInfo: ReturnType<typeof evaluateCanvasDocScopeItem>;
+  scopeInfo: ReturnType<typeof evaluateResolvedCanvasDocScopeItem>;
   branchFocus: NodeBranchFocusProfile;
   baseTargetOriginX: number;
   baseTargetOriginY: number;
@@ -144,6 +145,8 @@ export interface EdgeAnimCache2D {
 }
 
 export interface EdgeAnimCache3D {
+  /** Resume on a scene rebuild. Parallel relations still step their own local animation. */
+  savedLight?: { highlight?: number; particle?: number };
   restingProfile?: CanvasEdgeHighlightProfileResult;
   restingIntensity?: EdgeIntensityMode;
   wireColors?: {
@@ -195,7 +198,7 @@ export interface ModeSceneStatic {
   territories: Map<string, TerritoryLayoutInfo>;
   territoryScopeById: Map<
     string,
-    ReturnType<typeof evaluateCanvasDocScopeItem>
+    ReturnType<typeof evaluateResolvedCanvasDocScopeItem>
   >;
   mappedNodes: MappedSceneNodeEntry[];
   territoryTotals: Map<string, number>;
@@ -208,6 +211,7 @@ export interface ModeSceneStatic {
 export interface SceneStatic {
   key: string;
   snap: RuntimeSnapshot;
+  activeDocument: ReturnType<typeof resolveActiveCanvasDocMatch>;
   activeProjectMode: string;
   filteredScene: FilteredCounterfactualSceneResult<NodeSpatialLayout, EdgeCurveLayout>;
   staticEdges: EdgeStaticMeta[];
@@ -300,14 +304,14 @@ function buildModeSceneStatic(
   const territories = spatialLayout.territories;
   const territoryScopeById = new Map<
     string,
-    ReturnType<typeof evaluateCanvasDocScopeItem>
+    ReturnType<typeof evaluateResolvedCanvasDocScopeItem>
   >();
   const territoryList = Array.from(territories.values());
 
   for (const [tid, tinfo] of territories.entries()) {
     territoryScopeById.set(
       tid,
-      evaluateCurrentCanvasDocScope(tinfo.case_id, tinfo.rel_path, snap, wb.canvasScope),
+      evaluateResolvedCanvasDocScopeItem(wb.canvasScope, tinfo.case_id, tinfo.rel_path, base.activeDocument),
     );
   }
 
@@ -474,8 +478,10 @@ function buildModeSceneStatic(
   const edgeCount = base.staticEdges.length;
   const edgeSourceNodeIdx = new Int32Array(edgeCount);
   const edgeTargetNodeIdx = new Int32Array(edgeCount);
+  const neighborIndex = mode === "3d" ? createSelectionNeighborIndex(base.staticEdges) : null;
   for (let i = 0; i < edgeCount; i++) {
     const em = base.staticEdges[i];
+    neighborIndex?.addEdge(em);
     if (
       !em.isBranchVisible &&
       !nodeIdxByKey.has(em.sourceBranchKey) &&
@@ -518,6 +524,7 @@ function canReuseScene(previous: RuntimeSnapshot, next: RuntimeSnapshot) {
   if (!next.revisions || previous.scene !== next.scene ||
       previous.show_what_if_overlay !== next.show_what_if_overlay ||
       previous.vault_files.length !== next.vault_files.length) return false;
+  if (previous.vault_files === next.vault_files) return true;
   return previous.vault_files.every((file, i) => {
     const other = next.vault_files[i]!;
     return file.id === other.id && file.kind === other.kind &&
@@ -525,12 +532,21 @@ function canReuseScene(previous: RuntimeSnapshot, next: RuntimeSnapshot) {
   });
 }
 
-function refreshDocumentScope(mode: ModeSceneStatic | null, snap: RuntimeSnapshot) {
+function resolveSceneDocument(snap: RuntimeSnapshot) {
+  return resolveActiveCanvasDocMatch(
+    snap.active_file_path ?? "",
+    snap.vault_files,
+    wb.sourceReturnBreadcrumb?.caseId,
+    wb.lastActiveCanvasDocRelPath,
+  );
+}
+
+function refreshDocumentScope(mode: ModeSceneStatic | null, active: SceneStatic["activeDocument"]) {
   if (!mode) return;
   for (const [id, territory] of mode.territories) {
     // Mapped nodes share this reference with the territory and hit-test pass.
     Object.assign(mode.territoryScopeById.get(id)!,
-      evaluateCurrentCanvasDocScope(territory.case_id, territory.rel_path, snap));
+      evaluateResolvedCanvasDocScopeItem(wb.canvasScope, territory.case_id, territory.rel_path, active));
   }
 }
 
@@ -692,6 +708,7 @@ export function getOrBuildSceneStatic(
     cachedSceneStatic = {
       key,
       snap,
+      activeDocument: resolveSceneDocument(snap),
       activeProjectMode,
       filteredScene,
       staticEdges,
@@ -706,10 +723,15 @@ export function getOrBuildSceneStatic(
       mode2d: null,
       mode3d: null,
     };
-  } else if (cachedDocumentKey !== documentKey || cachedSceneStatic.snap !== snap) {
+  } else if (cachedDocumentKey !== documentKey) {
     cachedSceneStatic.snap = snap;
-    refreshDocumentScope(cachedSceneStatic.mode2d, snap);
-    refreshDocumentScope(cachedSceneStatic.mode3d, snap);
+    const active = resolveSceneDocument(snap);
+    cachedSceneStatic.activeDocument = active;
+    refreshDocumentScope(cachedSceneStatic.mode2d, active);
+    refreshDocumentScope(cachedSceneStatic.mode3d, active);
+  } else if (cachedSceneStatic.snap !== snap) {
+    // canReuseScene verified that document metadata and order haven't changed.
+    cachedSceneStatic.snap = snap;
   }
   cachedDocumentKey = documentKey;
 

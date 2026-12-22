@@ -483,6 +483,10 @@ export function routeSandboxEdges3D(
   let preparedEdges3d: PreparedEdge3D[] = [];
   const canReplay = replayOverview && !controlCache3dEmpty && !solveCache3dEmpty;
   const updatingSelection = canReplay && fixedProjection && !denseMotion && waveActive && selectionActive;
+  // While switching selections, measure depth while the endpoints are hot.
+  // Only a complete draw may use this range. A culled graph needs the visible subset.
+  const selectionDepth = updatingSelection
+    ? { min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY } : undefined;
   const steadyKind = updatingSelection ? DIM : canReplay && denseMotion && !hasSelection && !waveActive ? LIT : 0;
   const resumeQuiet = steadyKind !== 0 && quietEpoch === currentFrame - 1 &&
     quietKind === steadyKind && quietIntensity === wb.activeEdgeIntensity;
@@ -501,6 +505,11 @@ export function routeSandboxEdges3D(
     const s = placedNodesByMappedIdx[sIdx];
     const tNode = placedNodesByMappedIdx[tIdx];
     if (!s || !tNode) continue;
+    if (selectionDepth) {
+      const depth = 0.5 * (s.depth + tNode.depth);
+      if (depth < selectionDepth.min) selectionDepth.min = depth;
+      if (depth > selectionDepth.max) selectionDepth.max = depth;
+    }
 
     // Reuse a settled strip independently of moving neighbors. The host
     // still checks exact draw order, membership and depth on every frame.
@@ -572,11 +581,11 @@ export function routeSandboxEdges3D(
           const changeP = Math.abs(profile.smoothParticle - p) > 1e-4;
           if (changeH) {
             a.highlight = profile.smoothHighlight;
-            wb.edgeHighlightMixMap.set(prior.edgeMeta.edgeKey3d, a.highlight);
+            a.savedLight!.highlight = a.highlight;
           }
           if (changeP) {
             a.particle = profile.smoothParticle;
-            wb.edgeParticleMixMap.set(prior.edgeMeta.edgeKey3d, a.particle);
+            a.savedLight!.particle = a.particle;
           }
           a.restingProfile = atRest && !changeH && !changeP ? profile : undefined;
           prior.drawRank = profile.drawRank;
@@ -612,8 +621,13 @@ export function routeSandboxEdges3D(
     const rawEdgeIdx = orderIdx + 1;
 
     if (!anim3d.initialized) {
-      anim3d.highlight = wb.edgeHighlightMixMap.get(edgeKey);
-      anim3d.particle = wb.edgeParticleMixMap.get(edgeKey);
+      // Resolve the branch-qualified key once. A selection fade changes
+      // thousands of values per frame, but never changes their keys.
+      let saved = wb.edgeLightMix3DMap.get(edgeKey);
+      if (!saved) wb.edgeLightMix3DMap.set(edgeKey, saved = {});
+      anim3d.savedLight = saved;
+      anim3d.highlight = saved.highlight;
+      anim3d.particle = saved.particle;
       anim3d.arch = controlCache3dEmpty
         ? undefined
         : wb.edgeSplineControlCache3D.get(ctrlCacheKey3D);
@@ -660,7 +674,7 @@ export function routeSandboxEdges3D(
           anim3d.restingProfile = undefined;
           const decayed = prevHighlight * 0.78;
           anim3d.highlight = decayed;
-          wb.edgeHighlightMixMap.set(edgeKey, decayed);
+          anim3d.savedLight!.highlight = decayed;
         }
         anim3d.bundleMix = undefined;
         continue;
@@ -725,11 +739,11 @@ export function routeSandboxEdges3D(
     }
     if (prevHighlight === undefined || Math.abs(edgeProfile.smoothHighlight - prevHighlight) > 1e-4) {
       anim3d.highlight = edgeProfile.smoothHighlight;
-      wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
+      anim3d.savedLight!.highlight = edgeProfile.smoothHighlight;
     }
     if (prevParticle === undefined || Math.abs(edgeProfile.smoothParticle - prevParticle) > 1e-4) {
       anim3d.particle = edgeProfile.smoothParticle;
-      wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
+      anim3d.savedLight!.particle = edgeProfile.smoothParticle;
     }
 
     const lastMix = prior?.bundleMix;
@@ -1133,11 +1147,15 @@ export function routeSandboxEdges3D(
     // the same edge id happens to occupy the same sorted slot.
     if (stableCount && !resumeQuiet) quietOrder = new Uint32Array(preparedEdges3d.length);
     quietEpoch = stableCount > 0 ? currentFrame : 0;
+    // The label pass visits highlighted overview edges only, in the same
+    // transparent draw order. Collect them during the existing slot scan.
+    const labelEdges: PreparedEdge3D[] | undefined = updatingSelection && stableCount ? [] : undefined;
     if (stableCount > 0) {
       if (quietOrder.length < preparedEdges3d.length) quietOrder = new Uint32Array(preparedEdges3d.length);
       for (let i = 0; i < preparedEdges3d.length; i++) {
         const item = preparedEdges3d[i]!;
         quietOrder[i] = item.steadyIntensity ? item.edgeIdx : 0;
+        if (labelEdges && item.isEdgeHighlighted) labelEdges.push(item);
       }
     }
     // Minimal zoom has neither bundle badges nor their hit boxes.
@@ -1150,7 +1168,8 @@ export function routeSandboxEdges3D(
     }
     return {
       bundleBadges: reusableBundleBadges3D, canvasRect3d, denseMotion, overview,
-      preparedEdges3d, sceneSculptureObstacles3D, motionBatch,
+      preparedEdges3d, sceneSculptureObstacles3D, motionBatch, labelEdges,
+      selectionDepth: preparedEdges3d.length === edgeCount ? selectionDepth : undefined,
     };
   }
 
@@ -1319,8 +1338,9 @@ export function drawSandboxEdges3D(
     : [];
 
   reusableRelLabelCandidates3d.length = 0;
-  for (let i = 0; !batch && i < preparedEdges3d.length; i++) {
-    const item = preparedEdges3d[i]!;
+  const labelEdges = edgeRoutes.labelEdges ?? preparedEdges3d;
+  for (let i = 0; !batch && i < labelEdges.length; i++) {
+    const item = labelEdges[i]!;
     if (overview && !item.isEdgeHighlighted) continue;
     const {
       edgeIdx,
@@ -1406,9 +1426,10 @@ export function drawSandboxEdges3D(
     // Only the global depth range is needed on the host for overview wires.
     // Traverse in graph order for locality when all edges are present.
     const depthEdges = preparedEdges3d.length === sceneEdgeCount ? edgePool3d : preparedEdges3d;
-    let minEdgeDepth = Number.POSITIVE_INFINITY;
-    let maxEdgeDepth = Number.NEGATIVE_INFINITY;
-    for (let i = 0; i < depthEdges.length; i++) {
+    const range = edgeRoutes.selectionDepth;
+    let minEdgeDepth = range?.min ?? Number.POSITIVE_INFINITY;
+    let maxEdgeDepth = range?.max ?? Number.NEGATIVE_INFINITY;
+    for (let i = 0; !range && i < depthEdges.length; i++) {
       const item = depthEdges[i]!;
       const md = 0.5 * (item.s.depth + item.tNode.depth);
       if (md < minEdgeDepth) minEdgeDepth = md;

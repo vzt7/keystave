@@ -124,8 +124,10 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
   // and pins their expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
   const selectedCleanId = wb.focusedNodeId ? wb.focusedNodeId.replace(/^#/, "") : null;
   const hasSelection = wb.selectedNodeIds.size > 0 || selectedCleanId !== null;
+  const onlyFocused = selectedCleanId !== null &&
+    (wb.selectedNodeIds.size === 0 || (wb.selectedNodeIds.size === 1 && wb.selectedNodeIds.has(selectedCleanId)));
   const isNodeSelected = (cleanId: string) =>
-    wb.selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
+    cleanId === selectedCleanId || (!onlyFocused && wb.selectedNodeIds.has(cleanId));
   const territorySpotlightId = resolveActiveTerritorySpotlightId(null, wb.hoveredTerritoryHeaderId);
   const hoveredEntitySpotlightName = territorySpotlightId
     ? null
@@ -323,6 +325,12 @@ export function placeSandboxNodes3D(
   const neighbors = hasSelection && !hasHighlightedEntity && !activeTerritorySpotlightId && !wb.pluginSpotlightSet
     ? directSelectionNeighbors(scene.sceneStatic.staticEdges, wb.selectedNodeIds, scene.selectedCleanId)
     : null;
+  // Plain selection uses the same set for spotlight and membership. Transient
+  // spotlights and a separately focused node retain their own lookup rules.
+  const spotlightMatchesSelection = neighbors !== null && spotlightSet !== null &&
+    (wb.selectedNodeIds.size === 0 || !scene.selectedCleanId || wb.selectedNodeIds.has(scene.selectedCleanId));
+  const lightMixes = wb.nodeLightMix3DMap;
+  const resetLights = lightMixes.size === 0;
   updateProjectionVersion(scene.rig);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const domDetailOverlay = isDomNodeDetailOverlayActive();
@@ -360,6 +368,7 @@ export function placeSandboxNodes3D(
       customKey,
       animCache,
     } = mapped;
+    if (resetLights) animCache.lightMix3D = undefined;
     const effectiveStatus = meta.effectiveStatus;
 
     const cleanId = meta.cleanId;
@@ -424,11 +433,21 @@ export function placeSandboxNodes3D(
 
     if (!animCache.initialized) {
       animCache.lift = wb.nodeHoverLiftMap.get(temporalKey) ?? 0;
-      animCache.spotMix = wb.nodeSpotlightMixMap.get(mixKey) ?? 1.0;
-      animCache.emphMix = wb.nodeEmphasisMixMap.get(mixKey) ?? 0.0;
       animCache.expandMix = wb.nodeInfoExpandMap.get(mixKey) ?? 0.0;
       animCache.inspectMix = wb.nodeInspectMixMap.get(mixKey) ?? 0.0;
       animCache.initialized = true;
+    }
+
+    // Reattach once on a new snapshot. In-place writes avoid a pair of
+    // string-keyed map updates per node on every selection transition frame.
+    let light = animCache.lightMix3D;
+    if (!light) {
+      light = lightMixes.get(mixKey);
+      if (!light) {
+        light = { spotMix: 1, emphMix: 0 };
+        lightMixes.set(mixKey, light);
+      }
+      animCache.lightMix3D = light;
     }
 
     const inTerritorySpotlight =
@@ -441,7 +460,7 @@ export function placeSandboxNodes3D(
       docScopeState.isSelectable &&
       (activeTerritorySpotlightId !== null
         ? inTerritorySpotlight
-        : !spotlightSet || spotlightSet.has(cleanId));
+        : spotlightMatchesSelection ? selectionMember : !spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity =
       docScopeState.isSelectable &&
       activeTerritorySpotlightId === null &&
@@ -571,21 +590,20 @@ export function placeSandboxNodes3D(
       byBranch.set(n.branch_id, laneBnd);
     }
 
-    const prevSpotMix = animCache.spotMix;
+    const prevSpotMix = light.spotMix;
     const targetSpotMix = !docScopeState.isSelectable ? 0 : inSpotlight ? 1 : neighbors?.has(cleanId) ? 0.5 : 0;
     const nextSpotMix =
       Math.abs(targetSpotMix - prevSpotMix) < 1e-3
         ? targetSpotMix
         : prevSpotMix + (targetSpotMix - prevSpotMix) * mixAlpha;
     if (nextSpotMix !== prevSpotMix) {
-      animCache.spotMix = nextSpotMix;
-      wb.nodeSpotlightMixMap.set(mixKey, nextSpotMix);
+      light.spotMix = nextSpotMix;
       if (Math.abs(targetSpotMix - nextSpotMix) > 2e-3) {
         wb.hasPendingLayoutLerp = true;
       }
     }
 
-    const prevEmphMix = animCache.emphMix;
+    const prevEmphMix = light.emphMix;
     const baseTargetEmph = isOutsideTransientSpotlight
       ? 0.0
       : isSelected
@@ -611,8 +629,7 @@ export function placeSandboxNodes3D(
         ? targetEmphMix
         : prevEmphMix + (targetEmphMix - prevEmphMix) * emphAlpha;
     if (nextEmphMix !== prevEmphMix) {
-      animCache.emphMix = nextEmphMix;
-      wb.nodeEmphasisMixMap.set(mixKey, nextEmphMix);
+      light.emphMix = nextEmphMix;
       if (Math.abs(targetEmphMix - nextEmphMix) > 2e-3) {
         wb.hasPendingLayoutLerp = true;
       }

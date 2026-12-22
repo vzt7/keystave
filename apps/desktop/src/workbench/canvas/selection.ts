@@ -124,11 +124,13 @@ export function resetProjectCanvasInteractions() {
   wb.nodeHoverLiftMap.clear();
   wb.nodeSpotlightMixMap.clear();
   wb.nodeEmphasisMixMap.clear();
+  wb.nodeLightMix3DMap.clear();
   wb.nodeInfoExpandMap.clear();
   wb.nodeInspectMixMap.clear();
   wb.nodeTemporalStateMap.clear();
   wb.edgeHighlightMixMap.clear();
   wb.edgeParticleMixMap.clear();
+  wb.edgeLightMix3DMap.clear();
   wb.territoryFocusAlphaMap.clear();
   wb.territoryHeaderHoverMixMap.clear();
   wb.volumetricCaptionVisibilityMap.clear();

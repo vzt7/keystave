@@ -22,7 +22,7 @@ import {
   selectVisibleRestingCaptions3D,
   type Caption3DDeclutterCandidate,
 } from "./captionDeclutter3d.ts";
-import { directSelectionNeighbors, compute3DNodeVisualOpacity } from "./nodeRenderModel.ts";
+import { createSelectionNeighborIndex, directSelectionNeighbors, compute3DNodeVisualOpacity } from "./nodeRenderModel.ts";
 import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 
 /** The edge and caption anchor sits at `wz + 32 * scale` (`scene3d.ts` roof). */
@@ -178,6 +178,22 @@ describe("3D selection context", () => {
     selected.delete("b");
     assert.deepEqual(directSelectionNeighbors(edges, selected, null), new Set(["b", "d"]));
     assert.deepEqual(directSelectionNeighbors([], selected, null), new Set());
+  });
+
+  it("uses the static 3D edge index on the first focus without reading the edge list again", () => {
+    let reads = 0;
+    const edges = [
+      { get sClean() { reads++; return "a"; }, tClean: "b", isBranchVisible: true },
+      { sClean: "a", tClean: "b", isBranchVisible: true },
+      { sClean: "b", tClean: "c", isBranchVisible: true },
+      { sClean: "a", tClean: "c", isBranchVisible: false },
+    ];
+    const index = createSelectionNeighborIndex(edges);
+    for (const edge of edges) index.addEdge(edge);
+    const initialReads = reads;
+    assert.deepEqual(directSelectionNeighbors(edges, new Set(), "a"), new Set(["b"]));
+    assert.deepEqual(directSelectionNeighbors(edges, new Set(["a"]), "b"), new Set(["c"]));
+    assert.equal(reads, initialReads);
   });
 
   it("retains the 100/60/20 hierarchy through temporal and branch fades", () => {

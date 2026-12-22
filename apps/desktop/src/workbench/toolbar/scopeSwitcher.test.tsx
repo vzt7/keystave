@@ -19,6 +19,7 @@ import { hitTestEdgeBundleBadge } from "../canvas/interaction/canvasHitTests.ts"
 import { popJumpReturnPoint, pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { getActiveCausalWaveOriginId } from "../canvas/causalWave.ts";
 import { computeActiveSpotlightSet } from "../canvas/nodeRenderModel.ts";
+import { getOrBuildSceneStatic, resetSceneStaticCache } from "../canvas/sceneStatic.ts";
 import { pruneOutOfScopeCanvasSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { centerCameraOnTerritory, focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
 import { loadCanvasViewportStateFromStorage } from "../canvas/viewport.ts";
@@ -414,8 +415,16 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     applyWorkspaceSnapshot(base, "snapshot_state");
     const modes = modeLibraryStore.getState().revision;
     const branches = dockStore.getState().whatIfRev;
+    const projectRow = document.querySelector<HTMLElement>('[data-scope-opt="project"]')!;
+    const measure = vi.spyOn(projectRow, "offsetHeight", "get");
     const next = { ...base, active_file_path: "cases/case-b.md", revisions: { ...revisions, files: 2 } };
     applyWorkspaceSnapshot(next, "open_markdown_file");
+    expect(measure).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLElement>('[data-current-doc="true"]')?.dataset.scopeDocPath)
+      .toBe("cases/case-b.md");
+    document.getElementById("scope-dropdown-wrap")!.classList.add("open");
+    syncUnifiedToolbarDropdownUi(true);
+    expect(measure).toHaveBeenCalled();
     expect(wb.lastActiveCanvasDocRelPath).toBe("cases/case-b.md");
     expect(modeLibraryStore.getState().revision).toBe(modes);
     expect(dockStore.getState().whatIfRev).toBe(branches);
@@ -428,6 +437,50 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     wb.canvasScope = "file";
     applyWorkspaceSnapshot({ ...changed, active_file_path: base.active_file_path }, "open_markdown_file");
     expect(dockStore.getState().whatIfRev).toBeGreaterThan(refreshed);
+  });
+
+  it("resolves file scope once across cached 2D and 3D territories, including source anchors", () => {
+    resetSceneStaticCache();
+    try {
+      wb.canvasScope = "file";
+      const base = wb.SNAP!;
+      // This source is filtered out once per vault scan and never matches a territory.
+      const source = base.vault_files.at(-1)!;
+      const readKind = vi.fn(() => source.kind);
+      base.vault_files[base.vault_files.length - 1] = { ...source, get kind() { return readKind(); } };
+      const flat = getOrBuildSceneStatic(base, "2d").activeModeStatic;
+      const space = getOrBuildSceneStatic(base, "3d").activeModeStatic;
+      const a = flat.territoryScopeById.get("case-a")!;
+      const b = space.territoryScopeById.get("case-b")!;
+      expect(a.isSelectable).toBe(true);
+      expect(b.isSelectable).toBe(false);
+
+      readKind.mockClear();
+      wb.SNAP = { ...base, active_file_path: "cases/case-b.md" };
+      const updated = getOrBuildSceneStatic(wb.SNAP, "3d");
+      expect(readKind).toHaveBeenCalledTimes(1);
+      expect(updated.mode2d).toBe(flat);
+      expect(updated.mode3d).toBe(space);
+      expect(a.isDimmedOtherDoc).toBe(true);
+      expect(b.isSelectable).toBe(true);
+
+      readKind.mockClear();
+      wb.SNAP = { ...wb.SNAP, active_file_content: "Updated" };
+      expect(getOrBuildSceneStatic(wb.SNAP, "2d").snap).toBe(wb.SNAP);
+      expect(readKind).not.toHaveBeenCalled();
+
+      wb.lastActiveCanvasDocRelPath = "principles/core.md";
+      wb.SNAP = { ...wb.SNAP, active_file_path: "sources/raw-1.md" };
+      getOrBuildSceneStatic(wb.SNAP, "2d");
+      expect(space.territoryScopeById.get("core")!.isSelectable).toBe(true);
+      expect(b.isSelectable).toBe(false);
+      wb.sourceReturnBreadcrumb = { caseId: "case-a", caseRelPath: "cases/case-a.md", nodeId: "f-a1", lineNumber: 5 };
+      getOrBuildSceneStatic(wb.SNAP, "3d");
+      expect(a.isSelectable).toBe(true);
+      expect(space.territoryScopeById.get("core")!.isSelectable).toBe(false);
+    } finally {
+      resetSceneStaticCache();
+    }
   });
 
   it("preserves lastActiveCanvasDocRelPath when opening a sources/ note instead of jumping to the 1st case", () => {
@@ -480,6 +533,8 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     wb.hoveredWhatIfBranchId = "what-if/test";
     wb.pluginSpotlightSet = new Set(["p-1"]);
     wb.nodeSpotlightMixMap.set("f-a1", 1);
+    wb.nodeLightMix3DMap.set("a", { spotMix: 0.1, emphMix: 0.9 });
+    wb.edgeLightMix3DMap.set("a->b", { highlight: 1, particle: 0.4 });
     wb.sourceReturnBreadcrumb = { caseRelPath: "cases/case-b.md", caseId: "case-b", nodeId: "f-b1", lineNumber: 5 };
     setOptimisticHighlightedEntity("Alice");
     // An imported project can reuse every node ID. A switched project may share none.
@@ -500,6 +555,8 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(wb.hoveredWhatIfBranchId).toBeNull();
     expect(wb.pluginSpotlightSet).toBeNull();
     expect(wb.nodeSpotlightMixMap.size).toBe(0);
+    expect(wb.nodeLightMix3DMap.size).toBe(0);
+    expect(wb.edgeLightMix3DMap.size).toBe(0);
     expect(getActiveCausalWaveOriginId()).toBeNull();
     expect(nodeDetailStore.getState().selectedNodeIds).toEqual([]);
   });

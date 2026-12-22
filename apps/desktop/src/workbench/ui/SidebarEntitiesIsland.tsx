@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -68,6 +68,27 @@ export interface SidebarEntitiesIslandProps {
 export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntitiesIslandProps) {
   const snap = useHudStore((s) => s.snapshot);
   const hudLang = useHudStore((s) => s.lang);
+  // Opening a document can publish a fresh snapshot and entity name list
+  // while retaining the same immutable scene. Share counts with the pill.
+  const nodes = snap?.scene?.nodes;
+  const entityRibbons = snap?.scene?.entity_ribbons;
+  const statsFor = useMemo(() => {
+    const mainNodes = nodes?.filter((n) => n.branch_id === "main") ?? [];
+    const counts = new Map<string, { refCount: number; activeCnt: number; falsifiedCnt: number; docs: number }>();
+    return (name: string) => {
+      const cached = counts.get(name);
+      if (cached) return cached;
+      const matches = collectMatchingEntityNodes(mainNodes, entityRibbons, name);
+      const stats = {
+        refCount: Math.max(1, matches.length),
+        activeCnt: matches.filter((n) => n.status === "active").length,
+        falsifiedCnt: matches.filter((n) => n.status === "falsified").length,
+        docs: Math.max(1, new Set(matches.map((n) => n.case_id)).size),
+      };
+      counts.set(name, stats);
+      return stats;
+    };
+  }, [nodes, entityRibbons]);
   const optimisticHighlighted = useStore(sidebarStore, (s) => s.optimisticHighlightedEntity);
   const projectKey = resolveEntityAvatarProjectKey(snap?.active_project_id);
   const projectAvatars = useStore(entityAvatarStore, (s) => s.byProject[projectKey]);
@@ -148,8 +169,6 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
   const lang = hudLang ?? wb.currentLang;
   const zh = lang === "zh";
   const entityNames = snap?.entity_names ?? [];
-  const mainNodes = (snap?.scene?.nodes ?? []).filter((n) => n.branch_id === "main");
-  const entityRibbons = snap?.scene?.entity_ribbons;
   const clearFilterTip = t("canvas.entityFilterClearTip");
 
   const handleToggleEntity = (name: string) => {
@@ -203,10 +222,7 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
     const pillAvatarOverride = projectAvatars?.[pillSeed] ?? null;
     const pillAvatarChoice = resolveEntityAvatarChoice(highlightedEntity, pillAvatarOverride);
     const pillAvatarUri = renderEntityAvatarDataUri(highlightedEntity, 14, pillAvatarOverride);
-    const pillRefCount = Math.max(
-      1,
-      collectMatchingEntityNodes(mainNodes, entityRibbons, highlightedEntity).length,
-    );
+    const pillRefCount = statsFor(highlightedEntity).refCount;
     const focusTip = tf("canvas.entityFilterFocusTip", { name: pillCleanName });
 
     pillPortal = createPortal(
@@ -321,14 +337,10 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
               >
                 {entityNames.map((name) => {
                   const isActive = highlightedEntity === name;
-                  const refNodes = collectMatchingEntityNodes(mainNodes, entityRibbons, name);
-                  const refCount = Math.max(1, refNodes.length);
-                  const activeCnt = refNodes.filter((n) => n.status === "active").length;
-                  const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
-                  const caseSet = new Set(refNodes.map((n) => n.case_id));
+                  const { refCount, activeCnt, falsifiedCnt, docs } = statsFor(name);
                   const subText = zh
-                    ? `${Math.max(1, caseSet.size)} 篇文档，${activeCnt} 有效${falsifiedCnt > 0 ? `，${falsifiedCnt} 已失效` : ""}`
-                    : `${Math.max(1, caseSet.size)} Docs, ${activeCnt} Active${falsifiedCnt > 0 ? `, ${falsifiedCnt} Falsified` : ""}`;
+                    ? `${docs} 篇文档，${activeCnt} 有效${falsifiedCnt > 0 ? `，${falsifiedCnt} 已失效` : ""}`
+                    : `${docs} Docs, ${activeCnt} Active${falsifiedCnt > 0 ? `, ${falsifiedCnt} Falsified` : ""}`;
                   const cleanEntity = normalizeEntitySeed(name);
                   const avatarOverride = projectAvatars?.[cleanEntity] ?? null;
                   const avatarChoice = resolveEntityAvatarChoice(name, avatarOverride);

@@ -65,6 +65,10 @@ function waveIndexFor(edges: readonly CausalWaveEdgeRef[]): WaveIndex {
   return index;
 }
 
+export function prewarmCausalWaveIndex(edges: readonly CausalWaveEdgeRef[]): void {
+  waveIndexFor(edges);
+}
+
 function nowMonotonicSec(): number {
   return (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
 }
@@ -81,7 +85,7 @@ function evalWaveBell(entry: WavePulseEntry, nowSec: number): number {
 
 /**
  * Triggers a bounded 2-hop downstream (+ 1-hop soft upstream echo) optical causal wave from `originNodeId`.
- * The first wave indexes the snapshot. Each wave lights up to 48 edges and 32 nodes.
+ * The first wave indexes the snapshot if idle warm-up hasn't done so. Each wave lights up to 48 edges and 32 nodes.
  */
 export function triggerCausalSelectionWave(
   originNodeId: string | null,

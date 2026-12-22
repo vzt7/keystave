@@ -106,6 +106,7 @@ import {
   resetCausalWaveForTest,
   sampleCausalWaveEdgeEnergy,
   sampleCausalWaveNodeEnergy,
+  prewarmCausalWaveIndex,
   triggerCausalSelectionWave,
 } from "./causalWave.ts";
 import {
@@ -4820,6 +4821,12 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       route(false);
       const ripple = route(false);
       assert.equal(ripple.preparedEdges3d.length, 2000);
+      const depths = ripple.preparedEdges3d.map(e => (e.s.depth + e.tNode.depth) * 0.5);
+      assert.deepEqual(ripple.selectionDepth, { min: Math.min(...depths), max: Math.max(...depths) });
+      const { anim3d, edgeKey3d } = edge.edgeMeta;
+      assert.equal(anim3d.savedLight, wb.edgeLightMix3DMap.get(edgeKey3d));
+      assert.equal(anim3d.savedLight?.highlight, anim3d.highlight);
+      assert.equal(anim3d.savedLight?.particle, anim3d.particle);
       assert.equal(edge.still, undefined);
       const resting = ripple.preparedEdges3d.find(item => item.still)!;
       assert.ok(resting && !resting.isEdgeHighlighted);
@@ -4831,6 +4838,12 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       route(false);
       assert.equal(resting.still, undefined);
       assert.equal(resting.world.tz, oldZ + 2);
+      const slot = scene.placedNodesByMappedIdx.indexOf(edge.s);
+      scene.placedNodesByMappedIdx[slot] = undefined;
+      const partial = route(false);
+      assert.ok(partial.preparedEdges3d.length < 2000);
+      assert.equal(partial.selectionDepth, undefined, "never include hidden endpoints in depth shading");
+      scene.placedNodesByMappedIdx[slot] = edge.s;
       wb.zoom = 0.35;
       assert.equal(route().overview, false);
     } finally {
@@ -5572,7 +5585,17 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
         { source_id: "#b", target_id: "#c" },
         { source_id: "#c", target_id: "#d" }, // hop 3 -> outside 2-hop cap
       ];
-      triggerCausalSelectionWave("#a", edges, 10.0);
+      let reads = 0;
+      const measured = new Proxy(edges, {
+        get(target, prop, receiver) {
+          if (prop === Symbol.iterator) reads++;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      prewarmCausalWaveIndex(measured);
+      assert.equal(hasActiveCausalWave(10), false, "idle indexing must not emit a pulse");
+      triggerCausalSelectionWave("#a", measured, 10.0);
+      assert.equal(reads, 1, "the first pick reuses the raw directed index");
       assert.equal(hasActiveCausalWave(10.05), true);
 
       // Hop 0 edge (`a->b`) peaks immediately; hop 1 edge (`b->c`) waits for hop delay

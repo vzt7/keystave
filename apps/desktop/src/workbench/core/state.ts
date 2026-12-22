@@ -227,11 +227,14 @@ export class WorkbenchState {
   nodeHoverLiftMap = new Map<string, number>();
   nodeSpotlightMixMap = new Map<string, number>();
   nodeEmphasisMixMap = new Map<string, number>();
+  // 3D retains a single mutable pair per branch-qualified key across layout changes.
+  nodeLightMix3DMap = new Map<string, { spotMix: number; emphMix: number }>();
   nodeInfoExpandMap = new Map<string, number>();
   // Peek -> inspect detail-card tier mix (`resolveNodeDetailCardTier`), same keys as `nodeInfoExpandMap`
   nodeInspectMixMap = new Map<string, number>();
   edgeHighlightMixMap = new Map<string, number>();
   edgeParticleMixMap = new Map<string, number>();
+  edgeLightMix3DMap = new Map<string, { highlight?: number; particle?: number }>();
   territoryFocusAlphaMap = new Map<string, number>();
   territoryHeaderHoverMixMap = new Map<string, number>();
   volumetricCaptionVisibilityMap = new Map<string, number>();

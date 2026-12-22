@@ -309,6 +309,35 @@ test("SidebarEntitiesIsland previews entity spotlight on hover in canvas mode on
   });
 });
 
+test("document switches reuse entity counts while new ribbons and nodes refresh them", () => {
+  const snap = makeSnapshot(["Elena"]);
+  let reads = 0;
+  const first = snap.scene.nodes[0]!;
+  const content = first.content;
+  Object.defineProperty(first, "content", { get: () => { reads++; return content; } });
+  hudStore.getState().setSnapshot(snap);
+  render(<SidebarEntitiesIsland />);
+  const count = () => document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')?.dataset.refCount;
+  expect(count()).toBe("2");
+  const initialReads = reads;
+  expect(initialReads).toBeGreaterThan(0);
+
+  const next = { ...snap, active_file_path: "cases/case-2.md", entity_names: ["Elena"] };
+  act(() => hudStore.getState().setSnapshot(next));
+  expect(reads).toBe(initialReads);
+  expect(count()).toBe("2");
+
+  const scene = { ...next.scene, entity_ribbons: {
+    Elena: { entity_name: "Elena", node_ids: ["#n-3"] },
+  } } as RuntimeSnapshot["scene"];
+  act(() => hudStore.getState().setSnapshot({ ...next, scene }));
+  expect(count()).toBe("3");
+  act(() => hudStore.getState().setSnapshot({
+    ...next, scene: { ...scene, nodes: scene.nodes.slice(1) },
+  }));
+  expect(count()).toBe("2");
+});
+
 test("SidebarEntitiesIsland counts entity_ribbons nodes whose leading @entity was stripped from content", () => {
   const snap = makeSnapshot(["Elena"], null);
   snap.scene.nodes = [

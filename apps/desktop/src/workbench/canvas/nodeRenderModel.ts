@@ -230,19 +230,21 @@ const neighborCache = new WeakMap<readonly SpotlightEdge[], {
   neighbors: Set<string>;
 }>();
 
-function visibleAdjacency(edges: readonly SpotlightEdge[]): Map<string, string[]> {
+/** Populate alongside the existing 3D edge mapping pass, once per static edge list. */
+export function createSelectionNeighborIndex(edges: readonly SpotlightEdge[]) {
   const adjacency = new Map<string, string[]>();
   const add = (from: string, to: string) => {
     const list = adjacency.get(from);
     if (list) list.push(to);
     else adjacency.set(from, [to]);
   };
-  for (const { sClean, tClean, isBranchVisible } of edges) {
-    if (!isBranchVisible || sClean === tClean) continue;
+  const addEdge = ({ sClean, tClean, isBranchVisible }: SpotlightEdge) => {
+    if (!isBranchVisible || sClean === tClean) return;
     add(sClean, tClean);
     add(tClean, sClean);
-  }
-  return adjacency;
+  };
+  neighborCache.set(edges, { adjacency, seeds: new Set(), neighbors: new Set() });
+  return { adjacency, addEdge };
 }
 
 export function directSelectionNeighbors(
@@ -264,7 +266,12 @@ export function directSelectionNeighbors(
   }
   const seeds = new Set(selected);
   if (focused) seeds.add(focused);
-  const adjacency = previous?.adjacency ?? visibleAdjacency(edges);
+  let adjacency = previous?.adjacency;
+  if (!adjacency) {
+    const index = createSelectionNeighborIndex(edges);
+    for (const edge of edges) index.addEdge(edge);
+    adjacency = index.adjacency;
+  }
   const neighbors = new Set<string>();
   for (const seed of seeds) {
     const adjacent = adjacency.get(seed);

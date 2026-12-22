@@ -241,12 +241,22 @@ export function evaluateCanvasDocScopeItem(
   isDimmedOtherDoc: boolean;
   isSelectable: boolean;
 } {
-  const { activeRelPath, activeCaseId } = resolveActiveCanvasDocMatch(
+  const active = resolveActiveCanvasDocMatch(
     activeFilePath,
     vaultFiles,
     fallbackCaseId,
     lastActiveCanvasDocRelPath,
   );
+  return evaluateResolvedCanvasDocScopeItem(scope, itemCaseId, itemRelPath, active);
+}
+
+/** Evaluate a batch against one resolved anchor, retaining the same path and ID matching rules. */
+export function evaluateResolvedCanvasDocScopeItem(
+  scope: CanvasDocScopeMode,
+  itemCaseId: string,
+  itemRelPath: string | undefined,
+  { activeRelPath, activeCaseId }: ReturnType<typeof resolveActiveCanvasDocMatch>,
+) {
   const isActiveDoc =
     (Boolean(itemRelPath) && itemRelPath === activeRelPath) ||
     (Boolean(activeCaseId) && itemCaseId === activeCaseId);

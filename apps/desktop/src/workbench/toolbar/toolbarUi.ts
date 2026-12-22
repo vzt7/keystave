@@ -541,6 +541,11 @@ export function syncUnifiedToolbarDropdownUi(scopeOnly = false) {
   }
   const scopeMenuEl = document.getElementById("scope-droplist-menu");
   if (scopeMenuEl) {
+    // In project scope a file delta moves only the current-document marker.
+    // Measuring the unchanged hidden pill here forces a layout of the workbench.
+    const keepAnchor = scopeOnly && wb.canvasScope === "project" &&
+      scopeMenuEl.querySelector('[data-scope-opt="project"].active') &&
+      !scopeMenuEl.parentElement?.matches(":hover, .open, .search-focused");
     scopeMenuEl.querySelectorAll<HTMLElement>("[data-scope-opt]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.scopeOpt === wb.canvasScope);
     });
@@ -549,7 +554,7 @@ export function syncUnifiedToolbarDropdownUi(scopeOnly = false) {
       resolvedActiveDoc.canvasDocs,
       resolvedActiveDoc.activeRelPath,
     );
-    syncMenuHoverPillIfIdle(scopeMenuEl);
+    if (!keepAnchor) syncMenuHoverPillIfIdle(scopeMenuEl);
   }
   if (scopeOnly) return;
 

@@ -124,8 +124,10 @@ export class PluginDomMounter {
       document.getElementById("aeon-scrubber-dock")?.getAttribute("data-active-dock-tab") ??
       document.getElementById("aeon-scrubber-dock")?.getAttribute("data-active-bottom-tab") ??
       "timeline";
-    const activeDrawerAttr =
-      document.getElementById("ks-editor-pane")?.getAttribute("data-right-view") ?? "doc";
+    const drawer = document.getElementById("ks-editor-pane");
+    const drawerVisible = drawer?.getAttribute("data-drawer-state") !== "closed" ||
+      document.getElementById("unified-main-stage")?.getAttribute("data-stage-mode") === "preview";
+    const activeDrawerAttr = drawerVisible ? drawer?.getAttribute("data-right-view") : null;
 
     // 1. Refresh dynamic sidebar panels (lazy render: only when visible or never rendered yet)
     for (const { pluginId, ext } of this.slots.map("sidebar.tab").values()) {
@@ -221,12 +223,15 @@ export class PluginDomMounter {
     // 3. Refresh dynamic right drawer views & headers
     for (const { pluginId, ext } of this.slots.map("rightDrawer.tab").values()) {
       const panelKey = `drawer:${ext.id}`;
-      const isVisible = activeDrawerAttr === ext.id;
-      const neverRendered = !this.lastRenderedPanelSignatures.has(panelKey);
-      if (
-        (force || this.lastRenderedPanelSignatures.get(panelKey) !== baseSig) &&
-        (isVisible || neverRendered)
-      ) {
+      // Drawer panes only fade out. Hidden audit rows would still participate in layout.
+      if (activeDrawerAttr !== ext.id) {
+        if (this.lastRenderedPanelSignatures.has(panelKey)) {
+          this.runAndClearPanelTeardown(panelKey);
+          document.getElementById(`drawer-view-${ext.id}`)?.replaceChildren();
+        }
+        continue;
+      }
+      if (force || this.lastRenderedPanelSignatures.get(panelKey) !== baseSig) {
         try {
           const headEl = document.querySelector<HTMLElement>(
             `.drawer-head-actions[data-for="${ext.id}"]`,
@@ -928,17 +933,8 @@ export class PluginDomMounter {
         viewEl.id = `drawer-view-${ext.id}`;
         viewEl.dataset.drawerView = ext.id;
         viewEl.dataset.pluginId = pluginId;
+        // refreshActiveDynamicPanels mounts the body when its tab becomes visible.
         bodyEl.appendChild(viewEl);
-        if (ext.renderView) {
-          const baseSig = this.computeDynamicPanelRenderSignature(snap, lang);
-          try {
-            this.invokePanelRenderWithTeardown(`drawer:${ext.id}`, baseSig, () =>
-              ext.renderView!(viewEl!, snap, lang),
-            );
-          } catch (err) {
-            this.onPluginError?.(pluginId, "rightDrawer.tab", err);
-          }
-        }
       }
     }
   }

@@ -26,7 +26,8 @@ import {
 import { SettingsByokIsland } from "../ui/SettingsByokIsland.tsx";
 import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
 import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
-import { saveMarkdownNow } from "./editorCore.ts";
+import { setRightPanelView } from "../drawer/rightDrawer.ts";
+import { flushCanvasEditorLine, syncCanvasEditorLine, saveMarkdownNow } from "./editorCore.ts";
 
 // CodeMirror maps `Mod` to Cmd on macOS and to Ctrl elsewhere; the window handler accepts both.
 const MOD_KEY: KeyboardEventInit = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -129,6 +130,36 @@ afterEach(() => {
   // Editing schedules an autosave through IPC; the tests only look at the drawer.
   if (wb.saveDebounceTimer) clearTimeout(wb.saveDebounceTimer);
   wb.saveDebounceTimer = null;
+});
+
+test("a hidden editor scrolls once on reveal and discards stale canvas locations", () => {
+  const prevFocus = wb.focusedNodeId;
+  const offset = wb.currentFrontmatterLineCount;
+  try {
+    wb.currentFrontmatterLineCount = 1;
+    wb.rightPanelView = "agent";
+    view.dispatch({ changes: { from: 0, insert: "one\ntwo\nthree" }, selection: { anchor: 0 } });
+    wb.focusedNodeId = "a";
+    syncCanvasEditorLine(2, "a");
+    wb.focusedNodeId = "b";
+    syncCanvasEditorLine(4, "b");
+    expect(view.state.selection.main.empty).toBe(true);
+    setRightPanelView("doc");
+    expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe("three");
+    expect(wb.pendingCanvasEditorJump).toBeNull();
+
+    wb.canvasDrawerState = "closed";
+    syncCanvasEditorLine(2, "b");
+    wb.SNAP!.active_project_root = "/another";
+    wb.canvasDrawerState = "expanded";
+    flushCanvasEditorLine();
+    expect(wb.pendingCanvasEditorJump).toBeNull();
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
+  } finally {
+    wb.focusedNodeId = prevFocus;
+    wb.currentFrontmatterLineCount = offset;
+    wb.pendingCanvasEditorJump = null;
+  }
 });
 
 function pressInEditor(key: string, init: KeyboardEventInit = {}): KeyboardEvent {

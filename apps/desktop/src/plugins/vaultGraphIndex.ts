@@ -24,7 +24,7 @@ export interface IndexedVaultGraph {
   upstreamIdsByNode: Map<string, string[]>;
   /** Memoization table populated lazily as `getDownstreamIds` queries arrive. */
   downstreamIdsByNode: Map<string, string[]>;
-  getDownstreamIds(nodeId: string): string[];
+  getDownstreamIds(nodeId: string, limit?: number): string[];
   degreeMap: Map<string, number>;
   degreeDetailByNode: Map<string, { in: number; out: number; total: number }>;
   filesByKind: Map<string, VaultFileEntry[]>;
@@ -62,7 +62,7 @@ function pushUnique(map: Map<string, string[]>, key: string, val: string): void 
 }
 
 export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVaultGraph {
-  const sig = computeSnapshotCacheSignature(snap);
+  const sig = JSON.stringify([snap.active_project_root, computeSnapshotCacheSignature(snap)]);
   if (cachedGraphIndex && cachedGraphIndex.signature === sig) {
     return cachedGraphIndex;
   }
@@ -149,10 +149,11 @@ export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVault
   }
 
   const downstreamIdsByNode = new Map<string, string[]>();
-  const getDownstreamIds = (nodeId: string): string[] => {
+  const getDownstreamIds = (nodeId: string, limit = Infinity): string[] => {
     const startId = nodeId.replace(/^#/, "");
     const existing = downstreamIdsByNode.get(startId);
-    if (existing) return existing;
+    if (limit <= 0) return [];
+    if (existing) return existing.length > limit ? existing.slice(0, limit) : existing;
     const direct = causalOutMap.get(startId);
     if (!direct || direct.length === 0) {
       const empty: string[] = [];
@@ -166,6 +167,8 @@ export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVault
       const curr = queue[head++];
       if (curr === startId || visited.has(curr)) continue;
       visited.add(curr);
+      // Never cache a prefix as a complete traversal for spotlights or exports.
+      if (visited.size >= limit) return Array.from(visited);
       const nextList = causalOutMap.get(curr);
       if (nextList) {
         for (const next of nextList) {

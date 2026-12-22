@@ -19,6 +19,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
   ],
   editor: [
     "editorView",
+    "pendingCanvasEditorJump",
     "isApplyingRemoteDoc",
     "lastLoadedFullContent",
     "currentRawFrontmatterBlock",

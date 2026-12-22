@@ -209,6 +209,7 @@ export interface SceneStatic {
 }
 
 let cachedSceneStatic: SceneStatic | null = null;
+let cachedDocumentKey = "";
 let sceneStaticBuildCount = 0;
 
 export function getSceneStaticBuildCount(): number {
@@ -236,33 +237,28 @@ export function computeSceneStaticKey(
     layoutAlgo?: LayoutAlgorithmId;
     territoryPadding?: TerritoryPaddingMode;
     showAllWhatIf?: boolean;
-    breadcrumbCaseId?: string | null;
   },
 ): string {
   const rev = snap.revisions;
   const revPart = rev
-    ? `${rev.scene}:${rev.files}:${rev.mutations}`
+    ? `${rev.scene}:${rev.mutations}:${rev.config}`
     : `${snap.scene.nodes.length}:${snap.scene.edges.length}:${snap.vault_files.length}:${snap.overview?.recent_mutations?.length ?? 0}`;
   const scope = opts?.canvasScope ?? wb.canvasScope;
   const algo = opts?.layoutAlgo ?? wb.activeLayoutAlgo;
   const volumetricTag = isVolumetric3DSceneActive() ? "vol3d" : "planar";
   const pad = opts?.territoryPadding ?? wb.activeTerritoryPadding;
   const showAllWi = opts?.showAllWhatIf ?? wb.showAllWhatIfBranches;
-  const breadcrumb = opts?.breadcrumbCaseId ?? wb.sourceReturnBreadcrumb?.caseId ?? "";
-  const lastCanvasAnchor = wb.lastActiveCanvasDocRelPath ?? "";
   const wiCount = snap.overview?.what_if_details?.length ?? 0;
   const branchCount = snap.overview?.branches?.length ?? 0;
   return [
     snap.active_project_id,
+    snap.active_project_root,
     revPart,
     snap.active_branch_id,
     showAllWi ? "1" : "0",
     snap.scrubber_timestamp ?? "LIVE",
     snap.highlighted_entity ?? "",
-    snap.active_file_path ?? "",
     scope,
-    breadcrumb,
-    lastCanvasAnchor,
     algo,
     volumetricTag,
     pad,
@@ -501,6 +497,28 @@ function buildModeSceneStatic(
   };
 }
 
+// File opens advance the file revision but reuse the scene in delta snapshots.
+// Recheck the actual layout inputs once per replacement, never once per frame.
+function canReuseScene(previous: RuntimeSnapshot, next: RuntimeSnapshot) {
+  if (!next.revisions || previous.scene !== next.scene ||
+      previous.show_what_if_overlay !== next.show_what_if_overlay ||
+      previous.vault_files.length !== next.vault_files.length) return false;
+  return previous.vault_files.every((file, i) => {
+    const other = next.vault_files[i]!;
+    return file.id === other.id && file.kind === other.kind &&
+      file.rel_path === other.rel_path && file.title === other.title;
+  });
+}
+
+function refreshDocumentScope(mode: ModeSceneStatic | null, snap: RuntimeSnapshot) {
+  if (!mode) return;
+  for (const [id, territory] of mode.territories) {
+    // Mapped nodes share this reference with the territory and hit-test pass.
+    Object.assign(mode.territoryScopeById.get(id)!,
+      evaluateCurrentCanvasDocScope(territory.case_id, territory.rel_path, snap));
+  }
+}
+
 /**
  * Returns the cached `SceneStatic` for `snap` (and lazily populates `mode2d` or `mode3d`),
  * rebuilding only when the snapshot or view configuration key changes.
@@ -510,7 +528,11 @@ export function getOrBuildSceneStatic(
   mode: "2d" | "3d",
 ): SceneStatic & { activeModeStatic: ModeSceneStatic } {
   const key = computeSceneStaticKey(snap);
-  if (!cachedSceneStatic || cachedSceneStatic.snap !== snap || cachedSceneStatic.key !== key) {
+  const documentKey = JSON.stringify([
+    snap.active_file_path, wb.sourceReturnBreadcrumb?.caseId, wb.lastActiveCanvasDocRelPath,
+  ]);
+  if (!cachedSceneStatic || cachedSceneStatic.key !== key ||
+      (cachedSceneStatic.snap !== snap && !canReuseScene(cachedSceneStatic.snap, snap))) {
     sceneStaticBuildCount += 1;
     const activeProjectMode =
       snap.projects?.find((p) => p.project_id === snap.active_project_id)?.mode ?? "decision_os";
@@ -669,7 +691,12 @@ export function getOrBuildSceneStatic(
       mode2d: null,
       mode3d: null,
     };
+  } else if (cachedDocumentKey !== documentKey || cachedSceneStatic.snap !== snap) {
+    cachedSceneStatic.snap = snap;
+    refreshDocumentScope(cachedSceneStatic.mode2d, snap);
+    refreshDocumentScope(cachedSceneStatic.mode3d, snap);
   }
+  cachedDocumentKey = documentKey;
 
   if (mode === "2d") {
     if (!cachedSceneStatic.mode2d) {

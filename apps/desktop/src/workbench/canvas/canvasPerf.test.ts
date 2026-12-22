@@ -478,7 +478,10 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
       highlighted_entity: null as string | null,
       active_file_path: "cases/c1.md",
       active_file_content: "# C1",
-      vault_files: [{ rel_path: "cases/c1.md", id: "c1", title: "C1", kind: "case" }],
+      vault_files: [
+        { rel_path: "cases/c1.md", id: "c1", title: "C1", kind: "case" },
+        { rel_path: "cases/other.md", id: "other", title: "Other", kind: "case" },
+      ],
       entity_names: ["Alice"],
       overview: {
         total_cases: 1,
@@ -559,6 +562,22 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
       "100 consecutive 3D+2D frames with unchanged snapshot must build SceneStatic only once",
     );
 
+    const opened = {
+      ...snap, active_file_path: "cases/other.md",
+      revisions: { ...snap.revisions, files: 5 },
+      vault_files: snap.vault_files.map(file => ({ ...file })),
+    };
+    const before = getOrBuildSceneStatic(snap as never, "3d");
+    const scopeInfo = before.activeModeStatic.mappedNodes[0]!.scopeInfo;
+    assert.equal(scopeInfo.isActiveDoc, true);
+    const after = getOrBuildSceneStatic(opened as never, "3d");
+    assert.equal(after.staticEdges, before.staticEdges);
+    assert.equal(after.snap, opened);
+    assert.equal(after.activeModeStatic.mappedNodes[0]!.scopeInfo, scopeInfo);
+    assert.equal(scopeInfo.isActiveDoc, false);
+    assert.equal(getOrBuildSceneStatic(snap as never, "2d").activeModeStatic.mappedNodes[0]!.scopeInfo.isActiveDoc, true);
+    assert.equal(getSceneStaticBuildCount(), 1);
+
     // Highlighted entity change invalidates SceneStatic and populates entityHighlightSet
     snap.highlighted_entity = "@Alice";
     const sAfterEntity = getOrBuildSceneStatic(snap as never, "3d");
@@ -588,6 +607,9 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
     assert.equal(sAfterScrub.nodeStaticByKey.get("f-01::main")?.isReachedAtScrubber, true);
     assert.equal(sAfterScrub.nodeStaticByKey.get("d-02::main")?.isReachedAtScrubber, false);
 
+    const renamed = { ...snap, vault_files: [{ ...snap.vault_files[0]!, title: "Renamed" }, snap.vault_files[1]!] };
+    getOrBuildSceneStatic(renamed as never, "3d");
+    assert.equal(getSceneStaticBuildCount(), 4, "a file metadata change still invalidates layout");
     setHeadlessTestSnapshot(null);
     resetSceneStaticCache();
   });

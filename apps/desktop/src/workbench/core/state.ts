@@ -83,6 +83,13 @@ export class WorkbenchState {
   SNAP: RuntimeSnapshot | null = null;
   lastSyncedRevisions: WorkbenchRevisions | null = null;
   editorView: EditorView | null = null;
+  pendingCanvasEditorJump: {
+    doc: EditorView["state"]["doc"];
+    scope: import("./projectScope.ts").ProjectScope;
+    path: string;
+    nodeId: string;
+    line: number;
+  } | null = null;
   isApplyingRemoteDoc = false;
   lastLoadedFullContent = "";
   currentRawFrontmatterBlock = "";

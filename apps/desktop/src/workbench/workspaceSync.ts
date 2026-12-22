@@ -101,6 +101,7 @@ export function syncEditorDocument(snapshot: RuntimeSnapshot) {
     wb.fileContentByRelPathCache.set(snapshot.active_file_path, snapshot.active_file_content);
   }
   if (!wb.editorView || !change) return;
+  wb.pendingCanvasEditorJump = null;
 
   wb.isApplyingRemoteDoc = true;
   try {

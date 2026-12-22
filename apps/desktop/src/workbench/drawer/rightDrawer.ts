@@ -6,6 +6,7 @@ import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { SidebarTabId } from "../core/types.ts";
+import { flushCanvasEditorLine } from "../editor/editorCore.ts";
 import { closeCanvasReview } from "./drawerStore.ts";
 import { applyCanvasDrawerWidth } from "./drawerMetrics.ts";
 import {
@@ -122,6 +123,11 @@ export function syncRightDrawerToggleBtn() {
   }
 }
 
+function syncDrawerContent() {
+  if (wb.rightPanelView === "doc") flushCanvasEditorLine();
+  else if (wb.rightPanelView !== "agent") wb.pluginHost?.refreshActiveDynamicPanels();
+}
+
 export function applyRightDrawerState(
   action: RightDrawerOpenAction,
   persist = true,
@@ -178,6 +184,7 @@ export function applyRightDrawerState(
     }
     syncRightDrawerToggleBtn();
   }
+  if (stageModeChanged || prevDrawerState !== wb.canvasDrawerState) syncDrawerContent();
   if (persist) {
     saveRightDrawerStateToStorage();
   }
@@ -296,6 +303,7 @@ export function setStageMode(mode: "canvas" | "preview") {
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
   if (prevMode !== mode) {
+    syncDrawerContent();
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     wb.drawerTransitionHoldUntilMs = Math.max(wb.drawerTransitionHoldUntilMs, now + 260);
     wakeCanvasFrameLoop(now);
@@ -411,6 +419,7 @@ export function setRightPanelView(view: RightPanelView) {
     wb.agentContextSignature = "";
     hooks.renderAgentPanel();
   } else if (view === "doc") {
+    flushCanvasEditorLine();
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => wb.editorView?.requestMeasure());
     }

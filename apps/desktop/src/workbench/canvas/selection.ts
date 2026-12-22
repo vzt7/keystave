@@ -117,6 +117,7 @@ export function resetProjectCanvasInteractions() {
   wb.hoveredWhatIfBranchId = null;
   wb.pluginSpotlightSet = null;
   triggerCausalSelectionWave(null, []);
+  wb.pendingCanvasEditorJump = null;
   resetNodeDetailStore();
 
   // Animation keys are local to the graph. A copied project can reuse every node and edge ID.
@@ -138,6 +139,7 @@ export function resetProjectCanvasInteractions() {
 
 export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
   const prevFocusedId = wb.focusedNodeId;
+  if (next.focusedNodeId !== prevFocusedId) wb.pendingCanvasEditorJump = null;
   wb.selectedNodeIds.clear();
   for (const id of next.selectedNodeIds) {
     wb.selectedNodeIds.add(id.replace(/^#/, ""));

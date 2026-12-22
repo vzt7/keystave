@@ -8,7 +8,7 @@ import {
   type CanvasNodeDecoratorResult,
   type Disposable,
   type KeystavePluginDefinition,
-  computeSnapshotCacheSignature,
+  computeSnapshotStructuralHash,
   defineKeystavePlugin,
   escapePluginHtml,
 } from "./pluginContracts.ts";
@@ -28,6 +28,7 @@ export interface NodeRiskAssessment {
   downstreamIds: string[];
   upstreamIds: string[];
   hasSourceCitation: boolean;
+  isHub?: boolean;
 }
 
 export interface RiskEvaluationThresholds {
@@ -44,13 +45,11 @@ export interface RiskRadarService {
 }
 
 let memoizedRiskSignature = "";
-let memoizedRiskLang: "zh" | "en" | null = null;
-let memoizedRiskMap: Map<string, NodeRiskAssessment> | null = null;
+const riskMaps = new Map<"zh" | "en", Map<string, NodeRiskAssessment>>();
 
 export function clearRiskAssessmentMemoCache(): void {
   memoizedRiskSignature = "";
-  memoizedRiskLang = null;
-  memoizedRiskMap = null;
+  riskMaps.clear();
 }
 
 export function evaluateSceneRiskAssessments(
@@ -61,17 +60,28 @@ export function evaluateSceneRiskAssessments(
   const warnThresh = thresholds?.warningThreshold ?? 38;
   const critThresh = thresholds?.criticalThreshold ?? 60;
   const hubMin = thresholds?.hubMinDownstream ?? 2;
-  const sig = `${computeSnapshotCacheSignature(snap, lang)}|w:${warnThresh}|c:${critThresh}|h:${hubMin}`;
-  if (memoizedRiskMap && memoizedRiskSignature === sig && memoizedRiskLang === lang) {
-    return memoizedRiskMap;
+  // Opening another document advances the file revision even if topology is unchanged.
+  const sig = JSON.stringify([
+    snap.active_project_id, snap.active_project_root, snap.active_branch_id,
+    snap.show_what_if_overlay, snap.scrubber_timestamp,
+    snap.revisions?.scene ?? computeSnapshotStructuralHash(snap), warnThresh, critThresh, hubMin,
+  ]);
+  if (memoizedRiskSignature !== sig) {
+    riskMaps.clear();
+    memoizedRiskSignature = sig;
   }
+  const cached = riskMaps.get(lang);
+  if (cached) return cached;
 
+  // The fan-out contribution saturates at 28. Resolve the full closure only
+  // when a caller requests an exact count, the reasons or the list of IDs.
+  const scoreLimit = Math.max(hubMin, Math.ceil(28 / 8));
   const graphIndex = getOrBuildVaultGraphIndex(snap);
   const result = new Map<string, NodeRiskAssessment>();
 
   for (const n of graphIndex.nodeById.values()) {
     const cleanId = n.node_id.replace(/^#/, "");
-    const downstreamIds = graphIndex.getDownstreamIds(cleanId);
+    const downstream = graphIndex.getDownstreamIds(cleanId, scoreLimit);
     const upstreamIds = graphIndex.upstreamIdsByNode.get(cleanId) ?? [];
     const hasSourceCitation =
       (Array.isArray(n.sources) && n.sources.length > 0) ||
@@ -108,15 +118,9 @@ export function evaluateSceneRiskAssessments(
       );
     }
 
-    if (downstreamIds.length >= hubMin) {
-      score += Math.min(28, downstreamIds.length * 8);
-      reasons.push(
-        lang === "zh"
-          ? `高扇出因果枢纽 (牵连下游 ${downstreamIds.length} 个节点)`
-          : `High fan-out hub (${downstreamIds.length} downstream nodes)`,
-      );
-    }
-
+    const isHub = downstream.length >= hubMin;
+    if (isHub) score += Math.min(28, downstream.length * 8);
+    let hubReasonAdded = false;
     const clampedScore = Math.max(0, Math.min(100, score));
     const level: NodeRiskAssessment["level"] =
       clampedScore >= critThresh ? "critical" : clampedScore >= warnThresh ? "warning" : "healthy";
@@ -126,16 +130,26 @@ export function evaluateSceneRiskAssessments(
       cleanId,
       riskScore: clampedScore,
       level,
-      reasons,
-      downstreamIds,
+      isHub,
+      get reasons() {
+        if (isHub && !hubReasonAdded) {
+          const count = this.downstreamIds.length;
+          reasons.push(lang === "zh"
+            ? `高扇出因果枢纽 (牵连下游 ${count} 个节点)`
+            : `High fan-out hub (${count} downstream nodes)`);
+          hubReasonAdded = true;
+        }
+        return reasons;
+      },
+      get downstreamIds() {
+        return downstream.length < scoreLimit ? downstream : graphIndex.getDownstreamIds(cleanId);
+      },
       upstreamIds,
       hasSourceCitation,
     });
   }
 
-  memoizedRiskSignature = sig;
-  memoizedRiskLang = lang;
-  memoizedRiskMap = result;
+  riskMaps.set(lang, result);
   return result;
 }
 
@@ -549,7 +563,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         icon: "spotlight",
         order: 30,
         badgeCount: (snap) => {
-          const assessments = evalRisks(snap, "zh");
+          const assessments = evalRisks(snap, ctx.getLang());
           let count = 0;
           for (const a of assessments.values()) {
             if (a.level === "critical") count++;
@@ -592,11 +606,12 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         renderPanel: (container, snap, lang) => {
           const assessmentsMap = evalRisks(snap, lang);
           const hubMin = getCurrentThresholds().hubMinDownstream ?? 2;
-          const staleCount = computeFilterMatches("stale", assessmentsMap, hubMin).matchedAssessments.length;
+          const items = Array.from(assessmentsMap.values());
+          const staleCount = items.filter(a => a.node.status === "stale").length;
           const falsifiedCount = computeFilterMatches("falsified", assessmentsMap, hubMin).matchedAssessments.length;
-          const unverifiedCount = computeFilterMatches("unverified", assessmentsMap, hubMin).matchedAssessments.length;
-          const hubsCount = computeFilterMatches("hubs", assessmentsMap, hubMin).matchedAssessments.length;
-          const allRiskCount = Array.from(assessmentsMap.values()).filter(
+          const unverifiedCount = items.filter(a => !a.hasSourceCitation && a.riskScore >= 38).length;
+          const hubsCount = items.filter(a => a.isHub).length;
+          const allRiskCount = items.filter(
             (a) => a.level !== "healthy",
           ).length;
 
@@ -706,8 +721,11 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         if (!container.querySelectorAll) return;
         container.querySelectorAll<HTMLElement>("[data-rank-node]").forEach((row) => {
           const isExp = Boolean(targetExpandedId) && row.dataset.rankNode === targetExpandedId;
-          row.classList.toggle("expanded", isExp);
-          row.setAttribute("aria-expanded", isExp ? "true" : "false");
+          const value = isExp ? "true" : "false";
+          if (row.getAttribute?.("aria-expanded") !== value) {
+            row.classList.toggle("expanded", isExp);
+            row.setAttribute("aria-expanded", value);
+          }
         });
       };
 

@@ -10,11 +10,12 @@ import {
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
+import { matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type { VaultFileEntry } from "../core/types.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
-import { jumpToEditorLine } from "../editor/editorCore.ts";
+import { jumpToEditorLine, syncCanvasEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
 import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
@@ -298,14 +299,19 @@ export async function selectNodeOnCanvas(
   if (wb.SNAP) {
     const targetFile = findVaultFileForCaseId(caseId);
     if (targetFile && targetFile.rel_path !== wb.SNAP.active_file_path) {
+      const scope = projectScope(wb.SNAP);
       await callIpc("open_markdown_file", { rel_path: targetFile.rel_path });
+      if (!matchesScope(scope, wb.SNAP) || wb.SNAP?.active_file_path !== targetFile.rel_path ||
+          wb.focusedNodeId !== cleanId) return;
     }
   }
 
   if (expandImmediately) {
     expandRightDrawer();
+    jumpToEditorLine(fileLineNumber, nodeId, true);
+  } else {
+    syncCanvasEditorLine(fileLineNumber, cleanId);
   }
-  jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
   renderSourceAndProvenanceBar();
 }
 

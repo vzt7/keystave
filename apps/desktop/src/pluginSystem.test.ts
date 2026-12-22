@@ -297,6 +297,39 @@ test("Built-in plugins stay enabled and no plugin may claim a core HUD tab id", 
   }
 });
 
+test("Risk scores reuse the graph across file opens and expand exact downstream chains on demand", () => {
+  const snap = createMockSnapshot();
+  snap.revisions = { scene: 17, files: 1, mutations: 1, config: 1, tray: 1 };
+  snap.active_project_root = "/one";
+  const scene = snap.scene!;
+  let source = "node-beta";
+  for (let i = 0; i < 8; i++) {
+    const target = "extra-" + i;
+    scene.nodes.push({ ...scene.nodes[0]!, node_id: target });
+    scene.edges.push({ ...scene.edges[0]!, source_id: source, target_id: target });
+    source = target;
+  }
+  const graph = getOrBuildVaultGraphIndex(snap);
+  const risk = evaluateSceneRiskAssessments(snap, "zh");
+  const entry = risk.get("node-alpha")!;
+  assert.ok(!graph.downstreamIdsByNode.has("node-alpha"), "the capped score is not a full closure");
+  assert.equal(entry.isHub, true);
+  assert.equal(entry.downstreamIds.length, 9);
+  assert.equal(entry.downstreamIds.at(-1), "extra-7");
+  const reasons = entry.reasons;
+  assert.equal(entry.reasons, reasons);
+  assert.equal(reasons.filter(reason => reason.includes("下游 9")).length, 1);
+  const next = { ...snap, active_file_path: "cases/other.md", revisions: { ...snap.revisions, files: 2 } };
+  assert.notEqual(evaluateSceneRiskAssessments(next, "en"), risk);
+  assert.equal(evaluateSceneRiskAssessments(next, "zh"), risk);
+  assert.notEqual(evaluateSceneRiskAssessments({ ...next, active_project_root: "/two" }, "zh"), risk);
+  const original = evaluateSceneRiskAssessments(next, "zh");
+  next.revisions.scene++;
+  assert.notEqual(evaluateSceneRiskAssessments(next, "zh"), original);
+  assert.equal(evaluateSceneRiskAssessments(next, "zh", { hubMinDownstream: 10 }).get("node-alpha")!.isHub, false);
+  clearRiskAssessmentMemoCache();
+});
+
 test("Snapshot-level memoization caches risk assessments, node degrees, decorators, and card chips", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);

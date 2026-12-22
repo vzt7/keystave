@@ -11,7 +11,7 @@ import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
 import { beginEntityAvatarBitmapFrame } from "./entityAvatarBitmapCache.ts";
 import { sharedCanvasHdrBloomPass } from "./gl/bloomPass.ts";
-import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
+import { getActiveCanvasGlRuntime, registerGlContextLifecycleListener } from "./gl/glContext.ts";
 import {
   isThemeCrossDissolveActive,
   sharedCanvasTransitionPass,
@@ -23,7 +23,9 @@ import { hasActiveNodeTemporalTransitions } from "./nodeTemporal.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
 import {
+  abortIncompleteFrame,
   beginFrame,
+  discardGpuContext,
   endFrame,
   isFrameProfilerEnabled,
   markFramePhase,
@@ -38,6 +40,8 @@ import {
 import { type FrameTheme, resolveFrameTheme, stepFrameTheme } from "./theme/frameTheme.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "./viewDimension.ts";
+
+registerGlContextLifecycleListener({ onLost: discardGpuContext });
 
 const reusableSpringState: ZoomDampingSpringState = {
   zoom: 0.92,
@@ -162,6 +166,8 @@ export function startCanvasFrameLoop(
   });
 
   function renderFrame(nowMs = performance.now()) {
+    const perfProfilerActive = isFrameProfilerEnabled();
+    const callbackEntryMs = perfProfilerActive ? performance.now() : 0;
     rafId = null;
     inRenderFrame = true;
     wokenDuringFrame = false;
@@ -210,7 +216,6 @@ export function startCanvasFrameLoop(
         Boolean(pointer.draggingTerritory) ||
         Boolean(pointer.draggingSwimlane);
       const waveNowSec = nowMs * 0.001;
-      const perfProfilerActive = isFrameProfilerEnabled();
 
       const isInteractingOrAnimating =
         isAnyDragActive ||
@@ -254,9 +259,8 @@ export function startCanvasFrameLoop(
 
       // Advance animTick by real elapsed wall time (<=120ms) so liquid pulses stay true-speed at 15fps ambient
       animTick += cadence.mode === "ambient" ? elapsedAnimDt : dt;
-      beginFrame(nowMs);
-
-    const glRuntime = getActiveCanvasGlRuntime();
+      const glRuntime = getActiveCanvasGlRuntime();
+      beginFrame(nowMs, callbackEntryMs, glRuntime);
     if (glRuntime) {
       glRuntime.syncCanvasDimensions(rect.width * dpr, rect.height * dpr, dpr);
     } else {
@@ -688,6 +692,7 @@ export function startCanvasFrameLoop(
       keepRunning =
         cadence.shouldScheduleNextFrame || wb.hasPendingLayoutLerp || frameTheme.mix < 0.999;
     } finally {
+      if (perfProfilerActive) abortIncompleteFrame();
       finishFrame(keepRunning);
     }
   }

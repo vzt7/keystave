@@ -21,6 +21,7 @@ import {
   getFrameProfilerReport,
   resetFrameProfiler,
   setFrameProfilerEnabled,
+  setGpuTimingEnabled,
   type FrameProfilerReport,
 } from "./frameProfiler.ts";
 import { wirePerfHudShortcut } from "./perfHud.ts";
@@ -79,6 +80,7 @@ export interface KsPerfGlobalApi {
   report: () => FrameProfilerReport;
   reset: () => void;
   enable: (enabled?: boolean) => void;
+  gpu: (enabled: boolean) => void;
   probeOffscreenWorker: () => Promise<OffscreenCanvasSpikeReport>;
   workerStats: () => WorkerComputeStats;
 }
@@ -334,6 +336,7 @@ export function initCanvasPerfHudAndScenarios(): void {
       report: getFrameProfilerReport,
       reset: resetFrameProfiler,
       enable: (enabled = true) => setFrameProfilerEnabled(enabled),
+      gpu: setGpuTimingEnabled,
       probeOffscreenWorker: probeOffscreenCanvasWorkerSupport,
       workerStats: getWorkerComputeStats,
     };

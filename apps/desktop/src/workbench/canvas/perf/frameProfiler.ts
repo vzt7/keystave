@@ -1,6 +1,7 @@
 // Lightweight per-frame phase profiler with a 600-frame typed-array ring buffer.
 // Off by default; when disabled, every entry point is an inline boolean check and a no-op.
 import { wakeCanvasFrameLoop } from "../idleThrottle.ts";
+import { GpuFrameTimer } from "./gpuFrameTimer.ts";
 
 export type FramePerfPhase =
   | "prepare"
@@ -55,6 +56,18 @@ export interface FrameProfilerReport {
   sampleCount: number;
   fps: number;
   total: PhasePercentiles;
+  /** Main-thread elapsed ms from callback entry, excluding the wait since the rAF timestamp. */
+  cpu: PhasePercentiles;
+  /** WebGL elapsed ms. Unresolved and unavailable queries do not contribute zeroes. */
+  gpu: {
+    enabled: boolean;
+    supported: boolean | null;
+    sampleCount: number;
+    pending: number;
+    dropped: number;
+    disjointCount: number;
+    time: PhasePercentiles | null;
+  };
   phases: Record<FramePerfPhase, PhasePercentiles>;
   visibleNodes: number;
   visibleEdges: number;
@@ -73,13 +86,17 @@ const phaseBuffers: Float64Array[] = FRAME_PERF_PHASES.map(
   () => new Float64Array(FRAME_RING_CAPACITY),
 );
 const frameIntervalBuffer = new Float64Array(FRAME_RING_CAPACITY);
+const cpuBuffer = new Float64Array(FRAME_RING_CAPACITY);
+const gpuTimer = new GpuFrameTimer(FRAME_RING_CAPACITY);
 const scratchSortBuffer = new Float64Array(FRAME_RING_CAPACITY);
 
 let profilerEnabled = false;
+let gpuTimingEnabled = false;
 let writeCursor = 0;
 let sampleCount = 0;
 let inFrame = false;
 let frameStartMs = 0;
+let callbackStartMs = 0;
 let lastMarkMs = 0;
 let lastFrameBeginMs = 0;
 
@@ -133,7 +150,19 @@ export function setFrameProfilerEnabled(enabled: boolean): void {
   if (enabled) {
     ensureLongTaskObserver();
     wakeCanvasFrameLoop();
+  } else {
+    setGpuTimingEnabled(false);
   }
+}
+
+export function setGpuTimingEnabled(enabled: boolean): void {
+  if (enabled) setFrameProfilerEnabled(true);
+  gpuTimingEnabled = enabled;
+  if (!enabled) gpuTimer.detach();
+}
+
+export function discardGpuContext(): void {
+  gpuTimer.detach();
 }
 
 export function resetFrameProfiler(): void {
@@ -155,10 +184,19 @@ export function resetFrameProfiler(): void {
     phaseBuffers[i].fill(0);
   }
   frameIntervalBuffer.fill(0);
+  cpuBuffer.fill(0);
+  gpuTimer.reset();
 }
 
-export function beginFrame(nowMs = performance.now()): void {
+export function beginFrame(
+  nowMs = performance.now(),
+  callbackEntryMs = nowMs,
+  runtime?: { getGlContext(): WebGL2RenderingContext | null } | null,
+): void {
   if (!profilerEnabled) return;
+  if (gpuTimingEnabled) gpuTimer.begin(runtime?.getGlContext() ?? null, writeCursor);
+  gpuTimer.samples[writeCursor] = NaN;
+  callbackStartMs = callbackEntryMs;
   const intervalMs = lastFrameBeginMs > 0 ? Math.max(0, nowMs - lastFrameBeginMs) : 0;
   if (!longTaskObserverSupported && intervalMs > 50) {
     longTaskCount += 1;
@@ -214,6 +252,8 @@ export function recordExternalLongTask(durationMs: number): void {
 
 export function endFrame(nowMs = performance.now()): void {
   if (!profilerEnabled || !inFrame) return;
+  if (gpuTimingEnabled) gpuTimer.end(true);
+  cpuBuffer[writeCursor] = Math.max(0, nowMs - callbackStartMs);
   const totalElapsed = Math.max(0, nowMs - frameStartMs);
   phaseBuffers[PHASE_INDEX.total][writeCursor] = totalElapsed;
   inFrame = false;
@@ -221,6 +261,13 @@ export function endFrame(nowMs = performance.now()): void {
   if (sampleCount < FRAME_RING_CAPACITY) {
     sampleCount += 1;
   }
+}
+
+/** A failed draw must not leave a query active for the next frame. */
+export function abortIncompleteFrame(): void {
+  if (!inFrame) return;
+  if (gpuTimingEnabled) gpuTimer.end(false);
+  inFrame = false;
 }
 
 export function computePercentilesFromSamples(
@@ -258,6 +305,14 @@ export function getFrameProfilerReport(): FrameProfilerReport {
     phases[phase] = computePercentilesFromSamples(phaseBuffers[PHASE_INDEX[phase]], sampleCount);
   }
   const total = phases.total;
+  const cpu = computePercentilesFromSamples(cpuBuffer, sampleCount);
+  if (gpuTimingEnabled) gpuTimer.poll();
+  let gpuCount = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const ms = gpuTimer.samples[i];
+    if (Number.isFinite(ms)) scratchSortBuffer[gpuCount++] = ms;
+  }
+  const gpuTime = gpuCount ? computePercentilesFromSamples(scratchSortBuffer, gpuCount) : null;
 
   // Compute effective FPS from inter-frame intervals when available, otherwise from frame total time
   let intervalSum = 0;
@@ -286,6 +341,16 @@ export function getFrameProfilerReport(): FrameProfilerReport {
     sampleCount,
     fps,
     total,
+    cpu,
+    gpu: {
+      enabled: gpuTimingEnabled,
+      supported: gpuTimer.supported,
+      sampleCount: gpuCount,
+      pending: gpuTimer.pendingCount,
+      dropped: gpuTimer.dropped,
+      disjointCount: gpuTimer.disjointCount,
+      time: gpuTime,
+    },
     phases,
     visibleNodes: lastVisibleNodes,
     visibleEdges: lastVisibleEdges,

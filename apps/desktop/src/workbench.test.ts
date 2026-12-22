@@ -337,6 +337,10 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-byok-hijack-view="dual-agent-launchpad"'));
   assert.ok(html.includes('data-react-island="agent-launchpad"'));
   for (const token of [
+    'id="agent-launchpad-track-tabs"',
+    'className="ap-launchpad-track-slider"',
+    'data-launchpad-track="builtin"',
+    'data-launchpad-track="mcp"',
     'id="agent-launchpad-builtin-card"',
     'id="agent-launchpad-mcp-card"',
     'id="agent-quick-enable-btn"',
@@ -351,6 +355,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   ]) {
     assert.ok(agentLaunchpadMarkup.includes(token), `AgentLaunchpadIsland.tsx missing ${token}`);
   }
+  assert.equal(agentLaunchpadMarkup.includes("ap-launchpad-grid"), false, "launchpad switches tracks via tabs instead of tiling side by side");
   assert.ok(!html.includes('id="agent-launchpad-builtin-card"'));
   assert.ok(!html.includes('id="agent-hijack-open-mcp-btn"'));
   assert.ok(!agentLaunchpadMarkup.includes('id="agent-hijack-open-mcp-btn"'));

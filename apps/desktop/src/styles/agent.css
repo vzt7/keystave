@@ -650,6 +650,7 @@
   @media (prefers-reduced-motion: reduce) {
     :root {
       --ap-stream-pulse: none;
+      --ap-panel-fade-in: none;
     }
   }
   .ap-ref {
@@ -1517,7 +1518,7 @@
   .ap-hijack-sheet {
     margin: auto 0;
     width: 100%;
-    max-width: 880px;
+    max-width: 580px;
     align-self: center;
     display: flex;
     flex-direction: column;
@@ -1534,120 +1535,219 @@
     font-family: var(--font-mono);
     font-size: 12.5px;
   }
-  .ap-launchpad-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-    gap: 24px 32px;
-    align-items: stretch;
-    margin-top: 4px;
-    padding-top: 18px;
-    border-top: 1px solid #1c1c23;
+  .ap-launchpad-track-tabs {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    margin-top: 6px;
+    border-bottom: 1px solid #1c1c23;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .ap-launchpad-track-slider {
+    position: absolute;
+    bottom: -1px;
+    left: 0;
+    width: 0;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--primary);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 1;
+    transition:
+      transform var(--dur-tab-slider) var(--ease-spatial),
+      width var(--dur-tab-slider) var(--ease-spatial),
+      opacity var(--dur-interactive) ease;
+  }
+  .ap-launchpad-track-tabs[data-slider-ready="true"] .ap-launchpad-track-slider {
+    opacity: 1;
+  }
+  .ap-launchpad-track-btn {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 2px 11px;
+    border: none;
+    background: transparent;
+    color: #7c7c89;
+    font-family: var(--font-sans);
+    font-size: var(--fs-base);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color var(--dur-interactive) ease;
+  }
+  .ap-launchpad-track-btn:hover:not(.active) {
+    color: #d4d4df;
+  }
+  .ap-launchpad-track-btn:focus-visible {
+    outline: 1px solid var(--border-strong);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  .ap-launchpad-track-btn.active {
+    color: #f4f4f8;
+    font-weight: 600;
+  }
+  .ap-launchpad-track-tabs:not([data-slider-ready="true"]) .ap-launchpad-track-btn.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--primary);
+  }
+  .ap-launchpad-track-icon {
+    display: inline-flex;
+    align-items: center;
+    color: inherit;
+    flex-shrink: 0;
+  }
+  .ap-launchpad-live-dot,
+  .ap-launchpad-status-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #5c5c68;
+  }
+  .ap-launchpad-live-dot,
+  .ap-launchpad-status-dot.is-live {
+    background: #10b981;
+  }
+  .ap-launchpad-panels {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
   }
   .ap-launchpad-card {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 0;
+    gap: 14px;
+    padding: 4px 0 0;
     border: none;
     border-radius: 0;
     background: transparent;
     min-width: 0;
   }
-  .ap-launchpad-card-head {
+  .ap-launchpad-panel[hidden] {
+    display: none;
+  }
+  .ap-launchpad-panel.active {
+    animation: var(--ap-panel-fade-in, apPanelFadeIn 0.2s var(--ease-spatial));
+  }
+  .ap-launchpad-panel-lead {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px;
+    gap: 8px 16px;
     flex-wrap: wrap;
-  }
-  .ap-launchpad-card-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 16px;
-    font-weight: 600;
-    color: #f4f4f8;
   }
   .ap-launchpad-tag {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     padding: 0;
     border: none;
     background: transparent;
     color: #70707c;
     font-size: 12.5px;
     font-family: var(--font-mono);
+    flex-shrink: 0;
   }
   .ap-launchpad-tag.is-connected {
     color: #d4d4df;
   }
   .ap-launchpad-card-desc {
     margin: 0;
+    flex: 1 1 260px;
     font-size: var(--fs-base);
     color: #9696a3;
-    line-height: 1.6;
+    line-height: 1.58;
   }
   .ap-launchpad-local-banner {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 0 0 10px;
-    border: none;
-    border-bottom: 1px solid #1c1c23;
-    border-radius: 0;
-    background: transparent;
-    font-size: var(--fs-base);
-    color: #c8c8d4;
+    padding: 9px 11px;
+    border: 1px solid var(--border-well);
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.02);
+    font-size: var(--fs-sm);
+    color: #d4d4df;
+  }
+  .ap-launchpad-local-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
   }
   .ap-launchpad-local-banner[hidden] {
     display: none;
   }
+  .ap-quick-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
   .ap-quick-provider-row {
     position: relative;
-    display: grid;
+    display: inline-grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
+    height: 26px;
     padding: 2px;
-    gap: 0;
-    border-radius: 7px;
-    background: #060608;
-    border: 1px solid #1c1c23;
+    gap: 2px;
+    border-radius: 6px;
+    background: var(--surface-well);
+    border: 1px solid var(--border-well);
   }
   .ap-quick-provider-slider {
     position: absolute;
     top: 2px;
     bottom: 2px;
     left: 2px;
-    width: calc((100% - 4px) / 2);
-    border-radius: 5px;
+    width: calc((100% - 6px) / 2);
+    border-radius: 4px;
     background: #181820;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.07);
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
-    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform var(--dur-tab-slider) var(--ease-spatial);
     pointer-events: none;
     z-index: 0;
   }
   .ap-quick-provider-row[data-active-quick-provider="openai"] .ap-quick-provider-slider {
-    transform: translate3d(100%, 0, 0);
+    transform: translate3d(calc(100% + 2px), 0, 0);
   }
   .ap-quick-provider-btn {
     position: relative;
     z-index: 1;
-    padding: 6px 8px;
-    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 9px;
+    border-radius: 4px;
     border: 1px solid transparent;
     background: transparent;
-    color: #9696a3;
-    font-size: 13.5px;
+    color: #828290;
+    font-size: var(--fs-xs);
     font-weight: 500;
+    line-height: 1;
     font-family: var(--font-sans);
     cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    transition: color 0.16s ease;
+    transition: color var(--dur-interactive) ease;
   }
   .ap-quick-provider-btn:hover:not(.active) {
     color: #d4d4df;
@@ -1661,14 +1761,20 @@
   .ap-quick-form {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 11px;
+  }
+  .ap-quick-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 11px;
   }
   .ap-quick-field {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: 13.5px;
+    gap: 5px;
+    font-size: 13px;
     color: #9696a3;
+    min-width: 0;
   }
   .ap-quick-field input {
     width: 100%;
@@ -1679,7 +1785,7 @@
     background: #060608;
     color: #f4f4f8;
     font-family: var(--font-mono);
-    font-size: var(--fs-base);
+    font-size: 13.5px;
     outline: none;
     transition: border-color 0.15s ease;
   }
@@ -1688,7 +1794,7 @@
   }
   .ap-quick-status {
     min-height: 18px;
-    font-size: 13.5px;
+    font-size: 13px;
     color: #9696a3;
     line-height: 1.52;
   }
@@ -1702,17 +1808,24 @@
     color: #f43f5e;
   }
   .ap-launchpad-card-foot {
-    margin-top: auto;
-    padding-top: 6px;
+    margin-top: 2px;
+    padding-top: 12px;
+    border-top: 1px solid #1c1c23;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
   }
-  .ap-quick-enable-btn {
-    padding: 8px 16px;
-    font-size: var(--fs-base);
+  .ap-launchpad-card-foot .ap-quick-enable-btn {
+    height: 36px;
+    padding: 0 16px;
+    font-size: 13.5px;
+  }
+  .ap-launchpad-card-foot .ks-btn {
+    height: 34px;
+    padding: 0 12px;
+    font-size: var(--fs-sm);
   }
   /* ── Post-Import Guided Onboarding (flat Editorial surface inside #agent-chat-feed empty state) ── */
   .ap-onboard-card {
@@ -1919,8 +2032,8 @@
     background: transparent;
     border: none;
     border-radius: 0;
-    padding: 4px 0 2px;
-    animation: apPanelFadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    padding: 0;
+    animation: var(--ap-panel-fade-in, apPanelFadeIn 0.2s var(--ease-spatial));
   }
   .ap-hijack-panel.active {
     display: flex;
@@ -1935,10 +2048,28 @@
       transform: translateY(0);
     }
   }
+  .ap-hijack-code-box {
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    border: 1px solid var(--border-well);
+    background: var(--surface-well);
+    overflow: hidden;
+  }
+  .ap-hijack-code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px 8px 12px;
+    background: rgba(255, 255, 255, 0.018);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
   .ap-hijack-panel-meta {
     display: flex;
     align-items: baseline;
     gap: 6px;
+    flex: 1;
     min-width: 0;
     flex-wrap: wrap;
   }
@@ -1946,26 +2077,26 @@
     display: none;
   }
   .ap-hijack-panel-hint {
-    font-size: 13.5px;
+    font-size: 12.5px;
     color: #8b8b98;
-    line-height: 1.58;
+    line-height: 1.48;
   }
-  .ap-hijack-cmd-row {
-    display: flex;
-    align-items: stretch;
-    gap: 8px;
-    min-width: 0;
-  }
-  .ap-hijack-cmd-row .ap-copy-btn {
-    height: 38px;
-    padding: 0 13px;
-    font-size: var(--fs-base);
+  .ap-hijack-code-head .ap-copy-btn {
+    height: 29px;
+    padding: 0 11px;
+    font-size: var(--fs-xs);
     gap: 6px;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    border-radius: 6px;
     box-sizing: border-box;
+  }
+  .ap-hijack-cmd-row {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
   }
   .ap-hijack-code-wrap {
     position: relative;
@@ -1977,24 +2108,20 @@
   .ap-hijack-mcp-cmd {
     flex: 1 1 0%;
     min-width: 0;
-    height: 38px;
-    display: flex;
-    align-items: center;
+    display: block;
     font-family: var(--font-mono);
-    font-size: 13.5px;
+    font-size: 13px;
+    line-height: 1.65;
     color: #d4d4df;
-    background: #060608;
-    border: 1px solid #1e1e26;
-    border-radius: 7px;
-    padding: 0 12px;
-    overflow-x: auto;
-    white-space: nowrap;
-    scrollbar-width: none;
-    line-height: 1;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 11px 13px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: all;
+    -webkit-user-select: all;
     box-sizing: border-box;
-  }
-  .ap-hijack-mcp-cmd::-webkit-scrollbar {
-    display: none;
   }
   .ap-hijack-prompt-pre {
     margin: 0;

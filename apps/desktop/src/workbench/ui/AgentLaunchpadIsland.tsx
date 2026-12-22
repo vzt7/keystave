@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
+import { Icon } from "#components/icon";
 import { Popover, PopoverContent } from "#components/ui/popover";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
@@ -60,21 +61,21 @@ const TOOL_TABS: ToolTabSpec[] = [
     tabLabelStatic: "DSH",
     panelTitleStatic: "DSH (DeepSeek Harness)",
     hintKey: "agent.toolDshHint",
-    copyLabelKey: "agent.copyCmd",
+    copyLabelKey: "agent.copyCliCmd",
   },
   {
     kind: "opencode",
     tabLabelStatic: "OpenCode",
     panelTitleStatic: "OpenCode",
     hintKey: "agent.toolOpenCodeHint",
-    copyLabelKey: "agent.copyCmd",
+    copyLabelKey: "agent.copyCliCmd",
   },
   {
     kind: "codex",
     tabLabelStatic: "Codex CLI",
     panelTitleStatic: "Codex CLI",
     hintKey: "agent.toolCodexHint",
-    copyLabelKey: "agent.copyCmd",
+    copyLabelKey: "agent.copyCliCmd",
   },
   {
     kind: "pi",
@@ -177,6 +178,8 @@ export function AgentQuickConfirmPopoverPortal() {
   );
 }
 
+export type LaunchpadTrack = "builtin" | "mcp";
+
 export interface AgentLaunchpadIslandProps {
   container?: HTMLElement | null;
 }
@@ -187,6 +190,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   useStore(agentStore, (s) => s.launchpadRev);
   const quickConfirm = useStore(agentStore, (s) => s.agentQuickConfirm);
 
+  const [selectedTrack, setSelectedTrack] = useState<LaunchpadTrack | null>(null);
   const [quickProvider, setQuickProvider] = useState<PiProviderKind>("openai-compatible");
   const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:11434/v1");
   const [apiKey, setApiKey] = useState("");
@@ -199,14 +203,35 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   });
   const [activeToolTab, setActiveToolTab] = useState<ToolTabSpec["kind"]>("prompt");
 
+  const trackTabsRef = useRef<HTMLDivElement | null>(null);
   const toolTabsRef = useRef<HTMLDivElement | null>(null);
 
   const snap = storeSnap ?? wb.SNAP;
-  const { copy, copiedKind, manual } = useCopyFeedback(JSON.stringify([
-    snap?.active_project_id, snap?.active_project_root, snap?.active_branch_id, activeToolTab, hudLang,
-  ]));
   const probe = wb.agentEnvProbe;
   const lang = hudLang ?? wb.currentLang;
+
+  const mcpCalls = snap?.system_tray?.mcp_call_count ?? 0;
+  const mcpAgent = snap?.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
+  const isMcpConnected = Boolean(mcpCalls > 0 && mcpAgent);
+  const activeTrack: LaunchpadTrack = selectedTrack ?? (isMcpConnected ? "mcp" : "builtin");
+
+  const { copy, copiedKind, manual } = useCopyFeedback(JSON.stringify([
+    snap?.active_project_id,
+    snap?.active_project_root,
+    snap?.active_branch_id,
+    activeTrack,
+    activeToolTab,
+    hudLang,
+  ]));
+
+  const trackTabsSliderHandle = useSlidingTabIndicator(
+    trackTabsRef,
+    {
+      activeSelector: ".ap-launchpad-track-btn.active",
+      axis: "x",
+    },
+    [activeTrack, isMcpConnected, lang],
+  );
 
   const toolTabsSliderHandle = useSlidingTabIndicator(
     toolTabsRef,
@@ -215,9 +240,15 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
       axis: "x",
       scrollActiveIntoView: true,
       scrollPaddingPx: 8,
+      isVisible: activeTrack === "mcp",
     },
     [activeToolTab, lang],
   );
+
+  const selectTrack = (next: LaunchpadTrack) => {
+    setSelectedTrack(next);
+    requestAnimationFrame(() => trackTabsSliderHandle.current?.sync());
+  };
 
   const cancelQuick = () => {
     ++quickRequest.current;
@@ -334,9 +365,6 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     return onboard.projectName || "";
   })();
 
-  const mcpCalls = snap?.system_tray?.mcp_call_count ?? 0;
-  const mcpAgent = snap?.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
-  const isMcpConnected = Boolean(mcpCalls > 0 && mcpAgent);
   const mcpStatusText = isMcpConnected
     ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
     : t("agent.launchpadMcpTag");
@@ -347,7 +375,10 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     <>
       {targetEl
         ? createPortal(
-            <div className="ap-hijack-sheet ap-launchpad-sheet">
+            <div
+              className="ap-hijack-sheet ap-launchpad-sheet"
+              data-active-launchpad-track={activeTrack}
+            >
               <div className="ap-hijack-badge-row">
                 <span className="ap-hijack-status-tag" id="agent-hijack-status-tag">
                   {t("agent.hijackBadge")}
@@ -363,16 +394,98 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
               <div className="ap-hijack-title">{t("agent.hijackTitle")}</div>
               <div className="ap-hijack-desc">{t("agent.hijackDesc")}</div>
 
-              <div className="ap-launchpad-grid">
+              <div
+                className="ap-launchpad-track-tabs"
+                id="agent-launchpad-track-tabs"
+                role="tablist"
+                aria-label={t("agent.launchpadTrackTabsLabel")}
+                data-active-launchpad-track={activeTrack}
+                ref={trackTabsRef}
+                onKeyDown={(ev) => {
+                  if (
+                    ev.key !== "ArrowLeft" &&
+                    ev.key !== "ArrowRight" &&
+                    ev.key !== "Home" &&
+                    ev.key !== "End"
+                  ) {
+                    return;
+                  }
+                  ev.preventDefault();
+                  const next: LaunchpadTrack =
+                    ev.key === "Home"
+                      ? "builtin"
+                      : ev.key === "End"
+                        ? "mcp"
+                        : activeTrack === "builtin"
+                          ? "mcp"
+                          : "builtin";
+                  selectTrack(next);
+                  trackTabsRef.current
+                    ?.querySelector<HTMLButtonElement>(`[data-launchpad-track="${next}"]`)
+                    ?.focus();
+                }}
+              >
+                <span
+                  className="ap-launchpad-track-slider"
+                  data-slot="tab-slider"
+                  aria-hidden="true"
+                />
+                <button
+                  type="button"
+                  id="agent-launchpad-tab-builtin"
+                  className={`ap-launchpad-track-btn${activeTrack === "builtin" ? " active" : ""}`}
+                  role="tab"
+                  aria-selected={activeTrack === "builtin" ? "true" : "false"}
+                  aria-controls="agent-launchpad-builtin-card"
+                  tabIndex={activeTrack === "builtin" ? 0 : -1}
+                  data-launchpad-track="builtin"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    selectTrack("builtin");
+                  }}
+                >
+                  <Icon name="robot" className="ap-launchpad-track-icon" />
+                  <span>{t("agent.launchpadBuiltinTitle")}</span>
+                </button>
+                <button
+                  type="button"
+                  id="agent-launchpad-tab-mcp"
+                  className={`ap-launchpad-track-btn${activeTrack === "mcp" ? " active" : ""}`}
+                  role="tab"
+                  aria-selected={activeTrack === "mcp" ? "true" : "false"}
+                  aria-controls="agent-launchpad-mcp-card"
+                  tabIndex={activeTrack === "mcp" ? 0 : -1}
+                  data-launchpad-track="mcp"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    selectTrack("mcp");
+                  }}
+                >
+                  <Icon name="plug" className="ap-launchpad-track-icon" />
+                  <span>{t("agent.launchpadMcpTitle")}</span>
+                  {isMcpConnected ? (
+                    <span
+                      className="ap-launchpad-live-dot"
+                      data-mcp-connected-dot="true"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </button>
+              </div>
+
+              <div className="ap-launchpad-panels">
                 {/* Track A: Built-in Agent */}
-                <div className="ap-launchpad-card" id="agent-launchpad-builtin-card">
-                  <div className="ap-launchpad-card-head">
-                    <span className="ap-launchpad-card-title">
-                      {t("agent.launchpadBuiltinTitle")}
-                    </span>
+                <div
+                  className={`ap-launchpad-card ap-launchpad-panel${activeTrack === "builtin" ? " active" : ""}`}
+                  id="agent-launchpad-builtin-card"
+                  role="tabpanel"
+                  aria-labelledby="agent-launchpad-tab-builtin"
+                  hidden={activeTrack !== "builtin"}
+                >
+                  <div className="ap-launchpad-panel-lead">
+                    <p className="ap-launchpad-card-desc">{t("agent.launchpadBuiltinDesc")}</p>
                     <span className="ap-launchpad-tag">{t("agent.launchpadBuiltinTag")}</span>
                   </div>
-                  <p className="ap-launchpad-card-desc">{t("agent.launchpadBuiltinDesc")}</p>
 
                   <div
                     className="ap-launchpad-local-banner"
@@ -381,11 +494,14 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                   >
                     {localRuntime ? (
                       <>
-                        <span>
-                          {tf("agent.quickLocalDetected", {
-                            runtime: localRuntime.runtimeLabel,
-                            model: localRuntime.model,
-                          })}
+                        <span className="ap-launchpad-local-label">
+                          <span className="ap-launchpad-status-dot is-live" aria-hidden="true" />
+                          <span>
+                            {tf("agent.quickLocalDetected", {
+                              runtime: localRuntime.runtimeLabel,
+                              model: localRuntime.model,
+                            })}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -427,45 +543,54 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                     ) : null}
                   </div>
 
-                  <div
-                    className="ap-quick-provider-row"
-                    id="agent-quick-provider-row"
-                    role="tablist"
-                    aria-label="Built-in Provider"
-                    data-active-quick-provider={quickProvider}
-                  >
-                    <span className="ap-quick-provider-slider" data-slot="tab-slider" aria-hidden="true" />
-                    {(
-                      [
-                        ["openai-compatible", "settings.providerCompatTitle"],
-                        ["openai", "settings.providerOpenaiTitle"],
-                      ] as const
-                    ).map(([prov, labelKey]) => (
-                      <button
-                        key={prov}
-                        type="button"
-                        className={`ap-quick-provider-btn${quickProvider === prov ? " active" : ""}`}
-                        data-quick-provider={prov}
-                        disabled={quickPhase === "saving"}
-                        role="tab"
-                        aria-selected={quickProvider === prov ? "true" : "false"}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          selectQuickProvider(prov);
-                        }}
-                      >
-                        {t(labelKey)}
-                      </button>
-                    ))}
-                  </div>
-
                   <div className="ap-quick-form">
-                    <label className="ap-quick-field">
-                      <span>{t("agent.quickBaseUrl")}</span>
+                    <div className="ap-quick-field">
+                      <div className="ap-quick-field-head">
+                        <label htmlFor="agent-quick-baseurl-input">{t("agent.quickBaseUrl")}</label>
+                        <div
+                          className="ap-quick-provider-row"
+                          id="agent-quick-provider-row"
+                          role="tablist"
+                          aria-label={t("agent.quickProtocolLabel")}
+                          data-active-quick-provider={quickProvider}
+                        >
+                          <span
+                            className="ap-quick-provider-slider"
+                            data-slot="tab-slider"
+                            aria-hidden="true"
+                          />
+                          {(
+                            [
+                              ["openai-compatible", "settings.providerCompatTitle"],
+                              ["openai", "settings.providerOpenaiTitle"],
+                            ] as const
+                          ).map(([prov, labelKey]) => (
+                            <button
+                              key={prov}
+                              type="button"
+                              className={`ap-quick-provider-btn${quickProvider === prov ? " active" : ""}`}
+                              data-quick-provider={prov}
+                              disabled={quickPhase === "saving"}
+                              role="tab"
+                              aria-selected={quickProvider === prov ? "true" : "false"}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                selectQuickProvider(prov);
+                              }}
+                            >
+                              {t(labelKey)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <input
                         type="text"
                         id="agent-quick-baseurl-input"
-                        placeholder="http://127.0.0.1:11434/v1"
+                        placeholder={
+                          quickProvider === "openai"
+                            ? "https://api.openai.com/v1"
+                            : "http://127.0.0.1:11434/v1"
+                        }
                         value={baseUrl}
                         spellCheck={false}
                         autoComplete="off"
@@ -479,38 +604,40 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                           setBaseUrl(ev.target.value);
                         }}
                       />
-                    </label>
-                    <label className="ap-quick-field">
-                      <span>{t("agent.quickApiKey")}</span>
-                      <input
-                        type="password"
-                        id="agent-quick-apikey-input"
-                        placeholder="sk-..."
-                        value={apiKey}
-                        autoComplete="off"
-                        readOnly={quickPhase === "saving"}
-                        onChange={(ev) => {
-                          cancelQuick();
-                          setApiKey(ev.target.value);
-                        }}
-                      />
-                    </label>
-                    <label className="ap-quick-field">
-                      <span>{t("agent.quickModel")}</span>
-                      <input
-                        type="text"
-                        id="agent-quick-model-input"
-                        placeholder="qwen2.5:14b / provider-model-id"
-                        value={model}
-                        spellCheck={false}
-                        autoComplete="off"
-                        readOnly={quickPhase === "saving"}
-                        onChange={(ev) => {
-                          cancelQuick();
-                          setModel(ev.target.value);
-                        }}
-                      />
-                    </label>
+                    </div>
+                    <div className="ap-quick-form-grid">
+                      <label className="ap-quick-field">
+                        <span>{t("agent.quickModel")}</span>
+                        <input
+                          type="text"
+                          id="agent-quick-model-input"
+                          placeholder="qwen2.5:14b / provider-model-id"
+                          value={model}
+                          spellCheck={false}
+                          autoComplete="off"
+                          readOnly={quickPhase === "saving"}
+                          onChange={(ev) => {
+                            cancelQuick();
+                            setModel(ev.target.value);
+                          }}
+                        />
+                      </label>
+                      <label className="ap-quick-field">
+                        <span>{t("agent.quickApiKey")}</span>
+                        <input
+                          type="password"
+                          id="agent-quick-apikey-input"
+                          placeholder="sk-..."
+                          value={apiKey}
+                          autoComplete="off"
+                          readOnly={quickPhase === "saving"}
+                          onChange={(ev) => {
+                            cancelQuick();
+                            setApiKey(ev.target.value);
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
 
                   <div
@@ -560,17 +687,26 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                 </div>
 
                 {/* Track B: External Agent (MCP) */}
-                <div className="ap-launchpad-card" id="agent-launchpad-mcp-card">
-                  <div className="ap-launchpad-card-head">
-                    <span className="ap-launchpad-card-title">{t("agent.launchpadMcpTitle")}</span>
+                <div
+                  className={`ap-launchpad-card ap-launchpad-panel${activeTrack === "mcp" ? " active" : ""}`}
+                  id="agent-launchpad-mcp-card"
+                  role="tabpanel"
+                  aria-labelledby="agent-launchpad-tab-mcp"
+                  hidden={activeTrack !== "mcp"}
+                >
+                  <div className="ap-launchpad-panel-lead">
+                    <p className="ap-launchpad-card-desc">{t("agent.launchpadMcpDesc")}</p>
                     <span
                       className={`ap-launchpad-tag${isMcpConnected ? " is-connected" : ""}`}
                       id="agent-launchpad-mcp-status"
                     >
-                      {mcpStatusText}
+                      <span
+                        className={`ap-launchpad-status-dot${isMcpConnected ? " is-live" : ""}`}
+                        aria-hidden="true"
+                      />
+                      <span>{mcpStatusText}</span>
                     </span>
                   </div>
-                  <p className="ap-launchpad-card-desc">{t("agent.launchpadMcpDesc")}</p>
 
                   <div
                     className="ap-hijack-tabs"
@@ -628,32 +764,41 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                           data-tool-panel={tab.kind}
                           role="tabpanel"
                         >
-                          <div className="ap-hijack-panel-meta">
-                            <span className="ap-hijack-panel-name">
-                              <span>
-                                {tab.panelTitleKey ? t(tab.panelTitleKey) : tab.panelTitleStatic}
-                              </span>
-                            </span>
-                            <span className="ap-hijack-panel-hint">{t(tab.hintKey)}</span>
-                          </div>
-                          <div className="ap-hijack-cmd-row">
-                            <code
-                              className="ap-hijack-mcp-cmd"
-                              id={tab.kind === "prompt" ? "ap-hijack-prompt-snippet" : undefined}
-                            >
-                              {snippet}
-                            </code>
-                            <button
-                              type="button"
-                              className="ks-btn ap-copy-btn"
-                              data-copy-mcp={tab.kind}
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                void handleCopySnippet(tab.kind);
-                              }}
-                            >
-                              <CopyFeedback icon copied={copiedKind === tab.kind} label={t(tab.copyLabelKey)} />
-                            </button>
+                          <div className="ap-hijack-code-box">
+                            <div className="ap-hijack-code-head">
+                              <div className="ap-hijack-panel-meta">
+                                <span className="ap-hijack-panel-name">
+                                  <span>
+                                    {tab.panelTitleKey ? t(tab.panelTitleKey) : tab.panelTitleStatic}
+                                  </span>
+                                </span>
+                                <span className="ap-hijack-panel-hint">{t(tab.hintKey)}</span>
+                              </div>
+                              <button
+                                type="button"
+                                className={
+                                  isMcpConnected
+                                    ? "ks-btn ap-copy-btn"
+                                    : "ks-modal-submit-btn ap-copy-btn is-primary"
+                                }
+                                data-copy-mcp={tab.kind}
+                                data-primary-cta={!isMcpConnected ? "true" : undefined}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  void handleCopySnippet(tab.kind);
+                                }}
+                              >
+                                <CopyFeedback icon copied={copiedKind === tab.kind} label={t(tab.copyLabelKey)} />
+                              </button>
+                            </div>
+                            <div className="ap-hijack-cmd-row">
+                              <code
+                                className="ap-hijack-mcp-cmd"
+                                id={tab.kind === "prompt" ? "ap-hijack-prompt-snippet" : undefined}
+                              >
+                                {snippet}
+                              </code>
+                            </div>
                           </div>
                         </div>
                       );
@@ -663,8 +808,13 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                   <div className="ap-launchpad-card-foot">
                     <button
                       type="button"
-                      className="ks-btn cmdk-trigger"
+                      className={
+                        isMcpConnected
+                          ? "ks-modal-submit-btn ap-quick-enable-btn"
+                          : "ks-btn cmdk-trigger"
+                      }
                       id="agent-copy-onboard-prompt-btn"
+                      data-primary-cta={isMcpConnected ? "true" : undefined}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         const prompt = externalMcpOnboardPrompt();

@@ -298,6 +298,32 @@ test("a delta can reuse only the scene and files actually advertised by its requ
   expect(invoke).toHaveBeenCalledTimes(3);
 });
 
+test("document opens retain an unchanged layout catalog, never the previous body or a renamed entry", async () => {
+  const files = ["current", "next"].map(id => ({ id, title: id, rel_path: `cases/${id}.md`, kind: "case" }));
+  const prior = wb.SNAP!;
+  prior.vault_files = files;
+  const open = async (revision: number, catalog: typeof files) => {
+    const active_file_path = files[revision % 2 === 0 ? 1 : 0]!.rel_path;
+    invoke.mockResolvedValueOnce({
+      ...snapshot({ files: revision }), scene_omitted: true, scene: undefined,
+      active_file_path, vault_files: catalog,
+    });
+    await callIpc("open_markdown_file", { rel_path: active_file_path });
+    expect(wb.SNAP!.active_file_content).toBe("A" + revision);
+    expect(wb.SNAP!.active_file_path).toBe(active_file_path);
+    expect(wb.SNAP!.scene).toBe(prior.scene);
+    expect(wb.SNAP!.revisions?.files).toBe(revision);
+  };
+  await open(2, files.map(f => ({ ...f })));
+  expect(wb.SNAP!.vault_files).toBe(files);
+  const renamed = files.map(f => ({ ...f, title: f.title + "!" }));
+  await open(3, renamed);
+  expect(wb.SNAP!.vault_files).toBe(renamed);
+  const reordered = [...renamed].reverse();
+  await open(4, reordered);
+  expect(wb.SNAP!.vault_files).toBe(reordered);
+});
+
 test("a delayed fallback full read cannot reopen the previous project", async () => {
   const fallback = deferred();
   const switched = snapshot({ scene: 4, files: 4, config: 4, mutations: 4, tray: 4 }, "B");

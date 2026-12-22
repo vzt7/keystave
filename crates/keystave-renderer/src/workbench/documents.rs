@@ -18,7 +18,7 @@ use super::helpers::{
 use super::source_passage::{EXTRACTION_HINT, NOTE_PROMPT};
 use super::types::{
     CmdKDumpResult, CreatedDocument, LiveGrowthTelemetry, UndoRefreshResult, WorkbenchHudSnapshot,
-    INBOX_CASE_ID,
+    WorkbenchRevisions, INBOX_CASE_ID,
 };
 use super::WorkbenchController;
 
@@ -227,11 +227,27 @@ impl WorkbenchController {
 
     /// IPC 8: Opens a vault file (`sources/...`, `cases/*.md`, `principles/*.md`, or `what-if/*.md`) in the active CodeMirror 6 tab.
     pub fn open_markdown_file(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
+        self.select_markdown_file(rel_path)?;
+        self.snapshot_state()
+    }
+
+    /// Let the synchronized snapshot decide whether the caller still has the current scene
+    /// before cloning or serializing the graph.
+    pub fn open_markdown_file_delta(
+        &mut self,
+        rel_path: &str,
+        known_revisions: Option<WorkbenchRevisions>,
+    ) -> Result<serde_json::Value> {
+        self.select_markdown_file(rel_path)?;
+        self.snapshot_state_delta(known_revisions)
+    }
+
+    fn select_markdown_file(&mut self, rel_path: &str) -> Result<()> {
         let root = self.require_vault()?.root();
         let _ = Vault::resolve_rel_path_in_root(root, rel_path)?;
         self.active_file_path = normalize_rel_path_slashes(rel_path);
         self.revisions.files += 1;
-        self.snapshot_state()
+        Ok(())
     }
 
     /// Pin project-level storage to the canonical directory that supplied the state.

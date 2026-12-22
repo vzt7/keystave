@@ -935,9 +935,7 @@ impl TauriHostBridge {
             "open_markdown_file" => {
                 let p: ipc_payloads::OpenMarkdownFilePayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let rel_path = p.rel_path.as_str();
-                let snap = wb.open_markdown_file(rel_path)?;
-                Ok(serde_json::to_value(snap)?)
+                wb.open_markdown_file_delta(&p.rel_path, known_revisions)
             }
             "save_markdown_file" => {
                 let p: ipc_payloads::SaveMarkdownFilePayload =
@@ -4062,6 +4060,61 @@ kinds:
 
         release_tx.send(()).expect("release lock");
         holder.join().expect("join holder thread");
+    }
+
+    #[test]
+    fn opening_a_file_omits_the_current_scene_before_bridge_compaction() {
+        let tmp = TempDir::new().unwrap();
+        let mut vault = Vault::init(tmp.path()).unwrap();
+        vault
+            .save_source_document("sources/next.md", "Next document", None, "desktop")
+            .unwrap();
+        let mut wb = WorkbenchController::new(vault, 640, 360).unwrap();
+        // Inspect the reply while still inside dispatch. The final compactor would
+        // hide a regression that built and serialized the graph only to drop it.
+        let open = |wb: &mut WorkbenchController, path: &str, known| {
+            TauriHostBridge::dispatch_ipc_locked(
+                wb,
+                "open_markdown_file",
+                json!({ "rel_path": path }),
+                known,
+                None,
+                false,
+            )
+        };
+        let before = wb.revisions();
+        let delta = open(&mut wb, "sources/next.md", Some(before)).unwrap();
+        assert_eq!(delta["scene_omitted"], true);
+        assert!(delta.get("scene").is_none());
+        assert_eq!(delta["active_file_path"], "sources/next.md");
+        assert_eq!(delta["active_file_content"], "Next document");
+        assert!(delta["vault_files"].is_array());
+        assert_eq!(wb.revisions().files, before.files + 1);
+        assert_eq!(wb.revisions().scene, before.scene);
+
+        let known = wb.revisions();
+        assert!(open(&mut wb, "cases/../bad.md", Some(known)).is_err());
+        assert_eq!(wb.revisions(), known);
+        assert_eq!(wb.active_file_path, "sources/next.md");
+
+        // A second writer can change the graph while the controller's counters
+        // still match the webview. Sync must precede the omission decision.
+        let mut other = Vault::open(tmp.path()).unwrap();
+        other
+            .write_case_template("cases/external.md", |id| {
+                format!("---\ncase_id: external\ntitle: External\n---\n\n- [fact] #{id} Added elsewhere\n")
+            })
+            .unwrap();
+        let updated = open(&mut wb, "cases/external.md", Some(known)).unwrap();
+        assert!(updated["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["case_id"] == "external"));
+        assert!(wb.revisions().scene > known.scene);
+        assert_eq!(updated["active_file_path"], "cases/external.md");
+        let full = open(&mut wb, "sources/next.md", None).unwrap();
+        assert!(full["scene"]["nodes"].is_array());
     }
 
     #[test]

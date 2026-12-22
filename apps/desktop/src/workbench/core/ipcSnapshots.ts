@@ -305,6 +305,21 @@ export function applyReply(
     const hydrated = hydrateDeltaSnapshot(data, base, known);
     if (!hydrated) return false;
     snapshot = hydrated;
+    // Opening a different document changes the file revision and body even
+    // when the ordered catalog is identical. Preserve the catalog identity
+    // used by both layout caches, only after the normal delta validation.
+    if (command === "open_markdown_file" && current && next &&
+        snapshot.scene === current.scene && sameProject(current, snapshot) &&
+        current.active_branch_id === snapshot.active_branch_id &&
+        snapshot.vault_files !== current.vault_files &&
+        current.vault_files.length === snapshot.vault_files.length &&
+        snapshot.vault_files.every((file, i) => {
+          const old = current.vault_files[i]!;
+          return old.id === file.id && old.kind === file.kind && old.title === file.title &&
+            old.rel_path === file.rel_path;
+        })) {
+      snapshot = { ...snapshot, vault_files: current.vault_files };
+    }
   }
   if (command === "set_scrubber_timestamp" && wb.pendingScrubberTimestamp !== undefined &&
       base && sameProject(base, snapshot)) {

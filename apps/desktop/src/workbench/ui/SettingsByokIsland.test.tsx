@@ -7,9 +7,16 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import {
   resetByokSyncStateForTest,
+  saveByokSettings,
+  selectByokProjectPolicy,
+  selectByokScopeTab,
+  setByokApiKey,
+  setByokBaseUrl,
+  setByokModelInput,
   syncByokSettingsAndRuntimeUi,
 } from "../settings/byokSettings.ts";
 import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
+import { closeSettingsModal, openSettingsModalAtTab, setActiveSettingsTab } from "../settings/settingsModal.ts";
 import { SettingsByokIsland } from "./SettingsByokIsland.tsx";
 
 interface RecordedIpc {
@@ -366,7 +373,7 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(saveBtn.getAttribute("aria-busy")).toBe("false");
 });
 
-test("SettingsByokIsland reverts optimistic enabled state when host configure_byok_provider returns a secret-store error", async () => {
+test.each(["global", "project"] as const)("%s keeps non-secret edits when enabling or saving fails", async scope => {
   (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
     core: {
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
@@ -385,6 +392,11 @@ test("SettingsByokIsland reverts optimistic enabled state when host configure_by
     },
   };
 
+  if (scope === "project") selectByokProjectPolicy("custom");
+  const baseUrl = "http://127.0.0.1:9901/v1";
+  setByokBaseUrl(baseUrl);
+  setByokModelInput("draft-model");
+  setByokApiKey("temporary-key");
   render(<SettingsByokIsland />);
   expect(byokSettingsStore.getState().enabled).toBe(false);
 
@@ -393,11 +405,14 @@ test("SettingsByokIsland reverts optimistic enabled state when host configure_by
     expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
   });
   await waitFor(() => {
-    expect(byokSettingsStore.getState().enabled).toBe(false);
+    expect(byokSettingsStore.getState()).toMatchObject({
+      enabled: false, baseUrl, modelInput: "draft-model", apiKey: "", saving: false,
+    });
   });
 
   // Saving directly surfaces the host error inline and leaves the save button idle.
   calls = [];
+  act(() => setByokApiKey("new-key"));
   fireEvent.click(document.getElementById("settings-byok-save-btn")!);
   await waitFor(() => {
     expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
@@ -406,6 +421,10 @@ test("SettingsByokIsland reverts optimistic enabled state when host configure_by
     expect(document.getElementById("byok-probe-status")?.getAttribute("data-state")).toBe("error");
   });
   expect(document.getElementById("byok-probe-status")?.textContent).toContain("Keychain is locked");
+  expect(byokSettingsStore.getState()).toMatchObject({ scopeTab: scope, baseUrl, modelInput: "draft-model", apiKey: "" });
+  expect(calls.find(c => c.command === "configure_byok_provider")?.payload).toMatchObject({
+    scope, base_url: baseUrl, model: "draft-model", api_key: "new-key",
+  });
   const saveBtn = document.getElementById("settings-byok-save-btn") as HTMLButtonElement;
   await waitFor(() => {
     expect(saveBtn.disabled).toBe(false);
@@ -516,4 +535,68 @@ test("overlapping fetch and connection test release their own buttons and edits 
   expect(state().testingConnection).toBe(false);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)); });
   expect(state().probeStatus.state).toBe("idle");
+});
+
+test("model drafts stay separate across settings tabs and policies and expire on close", async () => {
+  const state = byokSettingsStore.getState;
+  openSettingsModalAtTab("byok");
+  setByokBaseUrl("http://127.0.0.1:9918/v1");
+  setByokModelInput("global-draft");
+  setByokApiKey("temporary-key");
+  setActiveSettingsTab("byok");
+  expect(state().apiKey).toBe("temporary-key");
+  setActiveSettingsTab("mcp");
+  setActiveSettingsTab("byok");
+  expect(state()).toMatchObject({ modelInput: "global-draft", apiKey: "" });
+  selectByokScopeTab("project");
+  selectByokProjectPolicy("custom");
+  setByokBaseUrl("http://127.0.0.1:9919/v1");
+  setByokModelInput("project-draft");
+  setByokApiKey("temporary-key");
+  selectByokProjectPolicy("inherit");
+  expect(state().drafts.project).not.toHaveProperty("apiKey");
+  await saveByokSettings();
+  const save = calls.find(c => c.command === "configure_byok_provider")!;
+  expect(save.payload).toMatchObject({ scope: "project", override_global: false });
+  expect(save.payload.model).not.toBe("project-draft");
+  expect(save.payload.api_key).toBeUndefined();
+  selectByokScopeTab("global");
+  expect(state()).toMatchObject({ baseUrl: "http://127.0.0.1:9918/v1", modelInput: "global-draft" });
+  selectByokScopeTab("project");
+  selectByokProjectPolicy("custom");
+  syncByokSettingsAndRuntimeUi();
+  expect(state()).toMatchObject({ baseUrl: "http://127.0.0.1:9919/v1", modelInput: "project-draft", apiKey: "" });
+  closeSettingsModal();
+  expect(state()).toMatchObject({ drafts: {}, projectPolicy: "inherit", modelInput: "", apiKey: "" });
+});
+
+test("a parked model draft cannot follow a project to a different directory", () => {
+  selectByokProjectPolicy("custom");
+  setByokModelInput("draft");
+  selectByokScopeTab("global");
+  expect(byokSettingsStore.getState().drafts.project?.modelInput).toBe("draft");
+  wb.SNAP = makeSnapshot({ active_project_root: "/other" });
+  syncByokSettingsAndRuntimeUi();
+  selectByokProjectPolicy("custom");
+  expect(byokSettingsStore.getState().modelInput).toBe("");
+});
+
+test("a rejected IPC request releases Save and keeps a retryable form without the key", async () => {
+  const tauri = (window as unknown as {
+    __TAURI__: { core: { invoke: (cmd: string) => Promise<unknown> } };
+  }).__TAURI__;
+  const invoke = tauri.core.invoke;
+  tauri.core.invoke = async () => { throw new Error("bridge disconnected"); };
+  setByokBaseUrl("http://127.0.0.1:9901/v1");
+  setByokModelInput("draft-model");
+  setByokApiKey("temporary-key");
+  await saveByokSettings();
+  expect(byokSettingsStore.getState()).toMatchObject({
+    saving: false, modelInput: "draft-model", apiKey: "", probeStatus: { state: "error" },
+  });
+  tauri.core.invoke = invoke;
+  await saveByokSettings();
+  const save = calls.find(c => c.command === "configure_byok_provider")!;
+  expect(save.payload).toMatchObject({ model: "draft-model", base_url: "http://127.0.0.1:9901/v1" });
+  expect(save.payload.api_key).toBeUndefined();
 });

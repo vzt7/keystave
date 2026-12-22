@@ -5,7 +5,7 @@ import { agentStore, bumpAgentModelSwitcherRev, setAgentModelSwitcherOpen } from
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
-import { callIpcResult } from "../core/ipc.ts";
+import { callIpcResult, type WorkbenchIpcPayloadMap } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, RouterSectionSnapshot } from "../core/types.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
@@ -170,6 +170,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   const projectKey = JSON.stringify([wb.SNAP.active_project_id, wb.SNAP.active_project_root]);
   if (lastSyncedProjectKeyForByok !== projectKey) {
     lastSyncedProjectKeyForByok = projectKey;
+    byokSettingsStore.setState({ drafts: {} });
     wb.activeProjectByokPolicy = isProj ? "custom" : "inherit";
   }
 
@@ -245,12 +246,11 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
     agentPermission: piAgentRuntime.getPermissionLevel(),
   });
 
-  const gModelsSig = Array.isArray(globalCfg.models) ? globalCfg.models.join(",") : globalCfg.model;
-  const pModelsSig = Array.isArray(projCfg.models) ? projCfg.models.join(",") : projCfg.model;
-  const sig = `${projectKey}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${Boolean(globalCfg.api_key_set)}|${globalCfg.api_key_env ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${Boolean(projCfg.api_key_set)}|${projCfg.api_key_env ?? ""}`;
+  // Only changes to the visible configuration should replace its editor.
+  const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;
+  const sig = JSON.stringify([projectKey, wb.activeByokScopeTab, targetCfg]);
   if (!forceForm && sig === lastByokFormSignature) {
     // Still refresh placeholder language if language changed without changing backend snapshot.
-    const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;
     const form = byokSettingsStore.getState();
     const sameEndpoint = normalizePiProvider(targetCfg.provider) === form.provider &&
       targetCfg.base_url?.trim() === form.baseUrl.trim();
@@ -265,7 +265,6 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   }
   lastByokFormSignature = sig;
 
-  const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;
   populateByokEditorFieldsFromConfig(targetCfg);
 }
 
@@ -278,6 +277,32 @@ export function resetByokSyncStateForTest(): void {
 }
 
 // ── React Island Actions ─────────────────────────────────────────────────────
+
+// Save and the enable switch both write settings. Only a host acknowledgement
+// may replace the form. A rejected request must leave the draft editable.
+async function persistByokForm(
+  payload: WorkbenchIpcPayloadMap["configure_byok_provider"],
+  minBusyMs = 0,
+): Promise<string | null> {
+  const started = performance.now();
+  invalidateByokProbe();
+  byokSettingsStore.setState({ saving: true, apiKey: "" });
+  const submitted = byokSettingsStore.getState();
+  try {
+    const { error } = await callIpcResult("configure_byok_provider", payload)
+      .catch(() => ({ error: t("settings.byokSaveFailed") }));
+    const current = byokSettingsStore.getState();
+    // Each newly loaded form gets its own models array, even at the same URL.
+    const sameForm = current.models === submitted.models && current.modelInput === submitted.modelInput &&
+      current.apiKeyMode === submitted.apiKeyMode && current.apiKeyEnv === submitted.apiKeyEnv && !current.apiKey;
+    if (!error) syncByokSettingsAndRuntimeUi(sameForm);
+    else if (sameForm) byokSettingsStore.setState({ probeStatus: { state: "error", text: error } });
+    return error;
+  } finally {
+    if (minBusyMs) await wait(minBusyMs - (performance.now() - started));
+    byokSettingsStore.setState({ saving: false });
+  }
+}
 
 export async function toggleByokEnabled(): Promise<void> {
   const s = byokSettingsStore.getState();
@@ -299,9 +324,7 @@ export async function toggleByokEnabled(): Promise<void> {
       showToast(wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first", "BYOK");
       return;
     }
-    wb.editingByokEnabled = nextGlobalEnabled;
-    byokSettingsStore.setState({ enabled: nextGlobalEnabled });
-    const { error } = await callIpcResult("configure_byok_provider", {
+    const error = await persistByokForm({
       scope: "global",
       enabled: nextGlobalEnabled,
       override_global: false,
@@ -312,7 +335,6 @@ export async function toggleByokEnabled(): Promise<void> {
       api_key: undefined,
       api_key_env: g.api_key_env ?? "",
     });
-    syncByokSettingsAndRuntimeUi(true);
     if (error) {
       showToast(error, "BYOK");
       return;
@@ -354,17 +376,7 @@ export async function toggleByokEnabled(): Promise<void> {
     return;
   }
 
-  wb.editingByokEnabled = nextEnabled;
-  wb.editingByokModels = nextModels;
-  wb.editingActiveModel = model;
-  byokSettingsStore.setState({
-    enabled: nextEnabled,
-    models: nextModels,
-    activeModel: model,
-    modelInput: model,
-  });
-
-  const { error } = await callIpcResult("configure_byok_provider", {
+  const error = await persistByokForm({
     scope: isProjCustom ? "project" : "global",
     enabled: nextEnabled,
     override_global: isProjCustom,
@@ -375,7 +387,6 @@ export async function toggleByokEnabled(): Promise<void> {
     api_key,
     api_key_env,
   });
-  syncByokSettingsAndRuntimeUi(true);
   if (error) {
     showToast(error, "BYOK");
     return;
@@ -392,51 +403,72 @@ export async function toggleByokEnabled(): Promise<void> {
   );
 }
 
-export function selectByokScopeTab(nextScope: ByokScopeViewId): void {
-  if (!wb.SNAP?.byok) return;
+// An inherited project shows the saved global summary. Keep any hidden custom
+// draft separate so saving "inherit" can never submit that draft or its key.
+function switchByokForm(scope: ByokScopeViewId, policy: ByokProjectPolicyId) {
+  const s = byokSettingsStore.getState();
+  if (!wb.SNAP?.byok || (s.scopeTab === scope && s.projectPolicy === policy)) return;
   closeActiveCustomSelect();
   closeByokModelCombobox();
-  wb.activeByokScopeTab = nextScope;
-  if (nextScope === "project") {
-    wb.activeProjectByokPolicy = wb.SNAP.byok.project_override_enabled ? "custom" : "inherit";
+  const drafts = { ...s.drafts };
+  if (s.scopeTab === "global" || s.projectPolicy === "custom") {
+    const { provider, baseUrl, apiKeyMode, apiKeyEnv, models, activeModel, modelInput } = s;
+    drafts[s.scopeTab] = {
+      provider, baseUrl, apiKeyMode, models, activeModel, modelInput,
+      apiKeyEnv: isValidByokEnvVarName(apiKeyEnv.trim()) ? apiKeyEnv : "",
+    };
   }
-  syncModalScopeViewAttr(nextScope);
-  byokSettingsStore.setState({
-    scopeTab: wb.activeByokScopeTab,
-    projectPolicy: wb.activeProjectByokPolicy,
-  });
-  const targetCfg =
-    nextScope === "global" ? wb.SNAP.byok.global_config : wb.SNAP.byok.project_config;
-  populateByokEditorFieldsFromConfig(targetCfg);
-  void refreshByokModels({ auto: true });
+  wb.activeByokScopeTab = scope;
+  wb.activeProjectByokPolicy = policy;
+  syncByokSettingsAndRuntimeUi(true);
+
+  const editable = scope === "global" || policy === "custom";
+  const draft = editable && drafts[scope];
+  if (draft) {
+    delete drafts[scope];
+    wb.editingByokModels = draft.models;
+    wb.editingActiveModel = draft.activeModel;
+    const saved = byokSettingsStore.getState();
+    const sameEndpoint = saved.provider === draft.provider && saved.baseUrl.trim() === draft.baseUrl.trim();
+    byokSettingsStore.setState({
+      ...draft, drafts,
+      apiKeyPlaceholder: sameEndpoint ? saved.apiKeyPlaceholder : defaultApiKeyPlaceholder(),
+    });
+  } else {
+    byokSettingsStore.setState({ drafts });
+  }
+  refreshSavedByokModels();
 }
 
-export function selectByokProjectPolicy(nextPolicy: ByokProjectPolicyId): void {
-  if (!wb.SNAP?.byok) return;
-  closeActiveCustomSelect();
-  closeByokModelCombobox();
-  wb.activeByokScopeTab = "project";
-  wb.activeProjectByokPolicy = nextPolicy;
-  invalidateByokProbe();
-  syncModalScopeViewAttr("project");
-  byokSettingsStore.setState({
-    scopeTab: "project",
-    projectPolicy: nextPolicy,
-  });
-  if (nextPolicy === "custom") {
-    populateByokEditorFieldsFromConfig(wb.SNAP.byok.project_config);
+// Returning to a pane can refresh a saved connection. Do not send a probe to
+// an unsaved endpoint or with a new credential solely because a tab changed.
+export function refreshSavedByokModels(): void {
+  const s = byokSettingsStore.getState();
+  if (s.scopeTab === "project" && s.projectPolicy === "inherit") return;
+  const cfg = s.scopeTab === "global" ? s.globalConfig : s.projectConfig;
+  if (s.provider === normalizePiProvider(cfg.provider) && s.baseUrl.trim() === cfg.base_url?.trim() &&
+      !s.apiKey && s.apiKeyEnv.trim() === (cfg.api_key_env ?? "").trim()) {
     void refreshByokModels({ auto: true });
   }
 }
 
+export function selectByokScopeTab(nextScope: ByokScopeViewId): void {
+  switchByokForm(nextScope, wb.activeProjectByokPolicy);
+}
+
+export function selectByokProjectPolicy(nextPolicy: ByokProjectPolicyId): void {
+  switchByokForm("project", nextPolicy);
+}
+
 export function jumpToGlobalByokScope(): void {
-  if (!wb.SNAP?.byok) return;
-  closeByokModelCombobox();
-  wb.activeByokScopeTab = "global";
-  syncModalScopeViewAttr("global");
-  byokSettingsStore.setState({ scopeTab: "global" });
-  populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
-  void refreshByokModels({ auto: true });
+  selectByokScopeTab("global");
+}
+
+export function endByokSettingsSession(): void {
+  clearByokEphemeralApiKey();
+  byokSettingsStore.setState({ drafts: {} });
+  wb.activeProjectByokPolicy = wb.SNAP?.byok?.project_override_enabled ? "custom" : "inherit";
+  syncByokSettingsAndRuntimeUi(true);
 }
 
 export function copyGlobalByokToProjectForm(): void {
@@ -655,103 +687,28 @@ export async function saveByokSettings(): Promise<void> {
     return;
   }
 
-  const started = performance.now();
-  const clearErrorProbe =
-    s.probeStatus.state === "error" ? { probeStatus: { state: "idle" as const, text: "" } } : {};
-
-  if (s.scopeTab === "global") {
-    wb.editingByokEnabled = true;
-    wb.editingByokModels = nextModels;
-    wb.editingActiveModel = typedModel;
-    byokSettingsStore.setState({
-      enabled: true,
-      models: nextModels,
-      activeModel: typedModel,
-      modelInput: typedModel,
-      apiKey: "",
-      apiKeyEnv: api_key_env,
-      saving: true,
-      ...clearErrorProbe,
-    });
-    try {
-      const { error } = await callIpcResult("configure_byok_provider", {
-        scope: "global",
-        enabled: true,
-        override_global: false,
-        provider,
-        model: typedModel,
-        models: nextModels,
-        base_url,
-        api_key,
-        api_key_env,
-      });
-      if (!error) hooks.renderFirstRunOnboardingUi({ syncGlobalByok: true });
-      await wait(MIN_SAVE_BUSY_MS - (performance.now() - started));
-      syncByokSettingsAndRuntimeUi(true);
-      if (error) {
-        byokSettingsStore.setState({
-          probeStatus: { state: "error", text: error },
-        });
-        showToast(error, "BYOK GLOBAL", { id: "byok-save", type: "error" });
-        return;
-      }
-      showToast(t("settings.byokSavedGlobal"), "BYOK GLOBAL", { id: "byok-save", type: "success" });
-    } finally {
-      byokSettingsStore.setState({ saving: false });
-    }
+  const global = s.scopeTab === "global";
+  const enableCustom = !global && s.projectPolicy === "custom";
+  const label = global ? "BYOK GLOBAL" : enableCustom ? "BYOK PROJECT" : "BYOK INHERIT";
+  const error = await persistByokForm({
+    scope: s.scopeTab,
+    enabled: isEditingForm || Boolean(wb.SNAP?.byok?.global_config.enabled),
+    override_global: enableCustom,
+    provider,
+    model: typedModel,
+    models: nextModels,
+    base_url,
+    api_key,
+    api_key_env,
+  }, MIN_SAVE_BUSY_MS);
+  if (error) {
+    showToast(error, label, { id: "byok-save", type: "error" });
     return;
   }
-
-  const enableCustom = s.projectPolicy === "custom";
-  if (enableCustom) {
-    wb.editingByokEnabled = true;
-    wb.editingByokModels = nextModels;
-    wb.editingActiveModel = typedModel;
-    byokSettingsStore.setState({
-      enabled: true,
-      models: nextModels,
-      activeModel: typedModel,
-      modelInput: typedModel,
-      apiKey: "",
-      apiKeyEnv: api_key_env,
-      saving: true,
-      ...clearErrorProbe,
-    });
-  } else {
-    byokSettingsStore.setState({ apiKey: "", saving: true, ...clearErrorProbe });
-  }
-  try {
-    const { error } = await callIpcResult("configure_byok_provider", {
-      scope: "project",
-      enabled: enableCustom ? true : Boolean(wb.SNAP?.byok?.global_config.enabled),
-      override_global: enableCustom,
-      provider,
-      model: typedModel,
-      models: nextModels,
-      base_url,
-      api_key,
-      api_key_env,
-    });
-    await wait(MIN_SAVE_BUSY_MS - (performance.now() - started));
-    syncByokSettingsAndRuntimeUi(true);
-    if (error) {
-      byokSettingsStore.setState({
-        probeStatus: { state: "error", text: error },
-      });
-      showToast(error, enableCustom ? "BYOK PROJECT" : "BYOK INHERIT", {
-        id: "byok-save",
-        type: "error",
-      });
-      return;
-    }
-    showToast(
-      t(enableCustom ? "settings.byokSavedProject" : "settings.byokSavedInherit"),
-      enableCustom ? "BYOK PROJECT" : "BYOK INHERIT",
-      { id: "byok-save", type: "success" },
-    );
-  } finally {
-    byokSettingsStore.setState({ saving: false });
-  }
+  if (global) hooks.renderFirstRunOnboardingUi({ syncGlobalByok: true });
+  const message = global ? "settings.byokSavedGlobal" :
+    enableCustom ? "settings.byokSavedProject" : "settings.byokSavedInherit";
+  showToast(t(message), label, { id: "byok-save", type: "success" });
 }
 
 export async function setAgentPermissionLevel(level: string, label?: string): Promise<void> {

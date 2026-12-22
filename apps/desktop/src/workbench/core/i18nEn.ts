@@ -747,6 +747,7 @@ export const I18N_EN: Record<string, string> = {
   "settings.byokSaveBtn": "Save Settings",
   "settings.byokSaveProjectBtn": "Save Project Settings",
   "settings.byokApplyInheritBtn": "Revert to Global Default",
+  "settings.byokSaveFailed": "Could not save model settings. Please try again.",
   "settings.byokSavedGlobal": "Global model settings saved",
   "settings.byokSavedProject": "Project model settings saved",
   "settings.byokSavedInherit": "Project reverted to global default settings",

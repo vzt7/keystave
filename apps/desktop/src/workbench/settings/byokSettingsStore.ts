@@ -28,7 +28,13 @@ export const DEFAULT_BYOK_ROUTER_SNAPSHOT: RouterSectionSnapshot = {
   api_key_available: false,
 };
 
+// Only these fields can follow a user between panes in the same settings session.
+type ByokFormDraft = Pick<ByokSettingsUiState,
+  "provider" | "baseUrl" | "apiKeyMode" | "apiKeyEnv" | "models" | "activeModel" | "modelInput"
+>;
+
 export interface ByokSettingsUiState {
+  drafts: Partial<Record<ByokScopeViewId, ByokFormDraft>>;
   lang: LangCode;
   activeProjectLabel: string;
   scopeTab: ByokScopeViewId;
@@ -62,6 +68,7 @@ export interface ByokSettingsUiState {
 
 function initialByokSettingsState(): ByokSettingsUiState {
   return {
+    drafts: {},
     lang: "zh",
     activeProjectLabel: "current-project",
     scopeTab: "global",

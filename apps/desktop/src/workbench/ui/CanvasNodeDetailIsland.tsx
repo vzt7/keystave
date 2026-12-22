@@ -46,7 +46,7 @@ import {
   setSingleCanvasNodeSelection,
   syncCanvasSelectionState,
 } from "../canvas/selection.ts";
-import { formatNodeHumanSummary, formatNodeIdHoverTooltip, showToast } from "../core/dom.ts";
+import { findSceneNode, formatNodeHumanSummary, formatNodeIdHoverTooltip, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -118,18 +118,7 @@ function resolveSceneNode(
   preferredBranchId?: string | null,
 ): NodeSpatialLayout | null {
   if (!targetCleanId || !snap.scene?.nodes) return null;
-  const matches = snap.scene.nodes.filter((n) => cleanNodeId(n.node_id) === targetCleanId);
-  if (matches.length === 0) return null;
-  if (preferredBranchId) {
-    const exact = matches.find((n) => (n.branch_id || "main") === preferredBranchId);
-    if (exact) return exact;
-  }
-  const activeBranch = snap.active_branch_id || "main";
-  if (activeBranch !== "main") {
-    const branchHit = matches.find((n) => (n.branch_id || "main") === activeBranch);
-    if (branchHit) return branchHit;
-  }
-  return matches.find((n) => (n.branch_id || "main") === "main") ?? matches[0] ?? null;
+  return findSceneNode(snap.scene.nodes, targetCleanId, preferredBranchId, snap.active_branch_id, "inspector") ?? null;
 }
 
 function readStageMetrics(paneEl: HTMLElement | null): CanvasStageMetrics {
@@ -197,7 +186,11 @@ function buildResolvedDetailData(
     !wb.showAllWhatIfBranches && snap.active_branch_id && snap.active_branch_id !== "main"
       ? snap.active_branch_id
       : null;
-  const allWhatIfDetails = getResolvedWhatIfDetails();
+  // Pivot inference scans the scene. A main-only project without
+  // branch metadata has no pivots for either the peek or the inspector.
+  const allWhatIfDetails = snap.overview.what_if_details?.length ||
+    snap.overview.branches?.some((id) => id && id !== "main")
+    ? getResolvedWhatIfDetails() : [];
   const activeSimDetail = activeSimBranchId
     ? allWhatIfDetails.find((d) => d.branch_id === activeSimBranchId)
     : undefined;
@@ -524,11 +517,9 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     wasPeekVisibleRef.current = peekVisible;
   }, [peekVisible]);
 
-  if (!hostEl) return null;
-
   const baseBottomInset = metrics.bottomDockOpen ? 152 : 84;
   const bottomInspectorClearance =
-    inspectorOpen && dockMode === "bottom"
+    peekVisible && inspectorOpen && dockMode === "bottom"
       ? (inspectorRef.current?.offsetHeight || (isNarrowBottom ? 320 : 268)) + 14
       : 0;
 
@@ -635,7 +626,11 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     );
   };
 
-  const renderRelationsContent = (model: NodeDetailCardModel) => {
+  // Peek position and fresh-reveal updates do not change peer labels,
+  // colors or destinations. A new snapshot or locale always refreshes them.
+  const relationsContent = useMemo(() => {
+    const model = focusedDetail?.model;
+    if (!hostEl || !model) return null;
     const allUpstream = [
       ...model.relations.upstream,
       ...(model.relations.hiddenUpstream ?? []),
@@ -706,7 +701,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
         {allDownstream.map(renderRow)}
       </div>
     );
-  };
+  }, [hostEl, focusedDetail, snap, lang]);
 
   const renderContextMeta = (model: NodeDetailCardModel, compact = false) => {
     const timeParts: string[] = [];
@@ -944,7 +939,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
   const focusedModel = focusedDetail?.model ?? null;
   const focusedAccent = focusedDetail?.accentHex ?? "#38bdf8";
 
-  const multiSelectNodes =
+  const multiSelectNodes = useMemo(() =>
     detailState.selectedNodeIds.length > 1 && snap
       ? detailState.selectedNodeIds
           .map((id) => {
@@ -970,8 +965,9 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
             (item): item is { id: string; dot: string; summary: string; tooltip: string } =>
               item !== null,
           )
-      : [];
+      : [], [detailState.selectedNodeIds, snap, lang]);
 
+  if (!hostEl) return null;
   return createPortal(
     <>
       {/* 1. Gliding Whisper-Light Hover Peek Card (`pointer-events: none`) */}
@@ -1188,7 +1184,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
 
                   <div className="ks-nd-section">
                     <div className="ks-nd-section-title">{t("card.sectionCausal")}</div>
-                    {renderRelationsContent(focusedModel)}
+                    {relationsContent}
                   </div>
 
                   <div className="ks-nd-section">
@@ -1231,7 +1227,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                   <div className="ks-nd-bottom-col ks-nd-bottom-col-right">
                     <div className="ks-nd-section-flush">
                       <div className="ks-nd-section-title">{t("card.sectionCausal")}</div>
-                      {renderRelationsContent(focusedModel)}
+                      {relationsContent}
                     </div>
                   </div>
                 </div>

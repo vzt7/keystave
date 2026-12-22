@@ -52,6 +52,8 @@ Node colors, 3D silhouettes, and edge line styles carry identical meaning across
 
 Scene nodes carry `is_folded` even when a status makes a folded node visible. Sandbox nodes supply their own `entities` because the entity ribbons describe main. The inspector resolves edits by branch and ID, requiring a local step for sandbox edits. Branch-local edge candidates take precedence over same-ID mainline nodes in either scene order. The inspector sends only changed metadata and explicit edge changes ([IPC](ipc-and-mcp-contracts.md)). Hidden nodes and filtered edges make the rendered scene insufficient for assigning IDs or replacing all relations.
 
+The floating inspector, hover previews, tooltips and relation rows share a lazy node ID index keyed by the published node array. File-only snapshots can reuse positions. A replacement array gets a new index even at the same size. The inspector and tooltips resolve each ID against the requested branch, active branch, main and then the first available match. Causal links follow their own branch before main and the first available match. Changes to the snapshot or language refresh the displayed rows. See [inspector tests](../../apps/desktop/src/workbench/ui/CanvasNodeDetailIsland.test.tsx).
+
 ### 3.1 Semantic Class Colors & 2D Badges
 
 [`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts) supplies the same semantic colors to the 2D badges, 3D models, selection backlights, legend and positive edge endpoints across themes. Status accents (`falsified` rose `#F43F5E`, `stale` amber `#F59E0B`) take priority over what-if branch accents, then active mainline colors.

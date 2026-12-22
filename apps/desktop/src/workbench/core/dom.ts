@@ -206,25 +206,75 @@ function stripInlineSourceRefs(raw: string): string {
     .trim();
 }
 
+type NodeIdentity = Pick<NodeSpatialLayout, "node_id" | "branch_id">;
+
+// Snapshot file deltas reuse the immutable node array. Store only positions,
+// so no previous snapshot or selected branch is kept alive by a lookup.
+const nodePositions = new WeakMap<readonly NodeIdentity[], {
+  length: number;
+  byId: Map<string, number | number[]>;
+}>();
+
+export function findSceneNode<T extends NodeIdentity>(
+  nodes: readonly T[],
+  cleanId: string,
+  preferredBranchId: string | null | undefined,
+  activeBranchId: string | null | undefined,
+  usage: "tooltip" | "inspector" | "relation",
+): T | undefined {
+  if (!nodes.length) return undefined;
+  let index = nodePositions.get(nodes);
+  if (!index || index.length !== nodes.length) {
+    const byId = new Map<string, number | number[]>();
+    for (let i = 0; i < nodes.length; i++) {
+      const id = cleanNodeIdOf(nodes[i].node_id).trim();
+      const prev = byId.get(id);
+      if (prev === undefined) byId.set(id, i);
+      else if (typeof prev === "number") byId.set(id, [prev, i]);
+      else prev.push(i);
+    }
+    index = { length: nodes.length, byId };
+    nodePositions.set(nodes, index);
+  }
+
+  const positions = index.byId.get(cleanId.trim());
+  if (positions === undefined) return undefined;
+  // Inspector ids tolerate whitespace. Authored edges and tooltips match
+  // the original id exactly after removing its optional leading hash.
+  const matches = (node: T) => {
+    const raw = cleanNodeIdOf(node.node_id);
+    return (usage === "inspector" ? raw.trim() : raw) === cleanId;
+  };
+  if (typeof positions === "number") return matches(nodes[positions]) ? nodes[positions] : undefined;
+
+  let first: T | undefined, main: T | undefined, active: T | undefined, preferred: T | undefined;
+  for (const i of positions) {
+    const node = nodes[i];
+    if (!matches(node)) continue;
+    first ??= node;
+    if (usage === "relation") {
+      // Keep the relation model's last-write-wins branch map semantics.
+      const branch = node.branch_id?.trim() || "main";
+      if (branch === preferredBranchId) preferred = node;
+      if (branch === "main") main = node;
+    } else {
+      const branch = node.branch_id || "main";
+      if (branch === preferredBranchId) return node;
+      if (branch === activeBranchId) active ??= node;
+      if (branch === "main") main ??= node;
+    }
+  }
+  return preferred ?? active ?? main ?? first;
+}
+
 export function findSnapNode(
   id: string,
   preferredBranchId?: string | null,
 ): NodeSpatialLayout | undefined {
   const clean = cleanNodeIdOf(id);
   const nodes = wb.SNAP?.scene?.nodes;
-  if (!clean || !Array.isArray(nodes) || nodes.length === 0) return undefined;
-  const matches = nodes.filter((n) => cleanNodeIdOf(n.node_id) === clean);
-  if (matches.length === 0) return undefined;
-  if (preferredBranchId) {
-    const exact = matches.find((n) => (n.branch_id || "main") === preferredBranchId);
-    if (exact) return exact;
-  }
-  const activeBranch = wb.SNAP?.active_branch_id || "main";
-  if (activeBranch !== "main") {
-    const activeHit = matches.find((n) => (n.branch_id || "main") === activeBranch);
-    if (activeHit) return activeHit;
-  }
-  return matches.find((n) => (n.branch_id || "main") === "main") ?? matches[0];
+  if (!clean || !Array.isArray(nodes)) return undefined;
+  return findSceneNode(nodes, clean, preferredBranchId, wb.SNAP?.active_branch_id, "tooltip");
 }
 
 export interface NodeDisplayMeta {

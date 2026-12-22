@@ -14,6 +14,7 @@ import {
 } from "../canvas/detailCard/nodeDetailStore.ts";
 import { resolveStaleReviewActions, resolveStructuredInspectorActions } from "../canvas/detailCard/detailCardModel.ts";
 import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
+import { findSceneNode, findSnapNode } from "../core/dom.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -145,6 +146,70 @@ afterEach(() => {
   wb.pinnedDetailNodeIds.clear();
   wb.focusedNodeId = null;
   document.body.replaceChildren();
+});
+
+test("inspector and tooltips share lookups and resolve branches at read time", () => {
+  const prev = wb.SNAP;
+  try {
+    const snap = buildFixtureSnapshot();
+    const main = snap.scene.nodes[0];
+    const alternate = { ...main, node_id: "#d-301", branch_id: "what-if/other", content: "Alternate" };
+    const unrelated = snap.scene.nodes[2];
+    const reads = vi.fn(() => "another-id");
+    Object.defineProperty(unrelated, "node_id", { get: reads });
+    const nodes = [alternate, unrelated, main];
+    wb.SNAP = { ...snap, scene: { ...snap.scene, nodes } };
+    expect(findSnapNode("#d-301")).toBe(main);
+    expect(findSceneNode(nodes, "d-301", "what-if/other", "main", "inspector")).toBe(alternate);
+    expect(findSceneNode(nodes, "missing", null, "main", "relation")).toBeUndefined();
+    wb.SNAP = { ...wb.SNAP, active_branch_id: alternate.branch_id };
+    expect(findSnapNode("d-301", "not-in-scene")).toBe(alternate);
+    expect(findSnapNode("d-301", "main")).toBe(main);
+    expect(reads).toHaveBeenCalledTimes(1);
+    const otherProject = { ...main, content: "New content" };
+    wb.SNAP = { ...snap, scene: { ...snap.scene, nodes: [otherProject, unrelated, alternate] } };
+    expect(findSnapNode("#d-301")).toBe(otherProject);
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    wb.SNAP = prev;
+  }
+});
+
+test("relation text and hover titles follow the focused branch and same-size scene replacements", () => {
+  const prev = wb.SNAP;
+  const prevHud = hudStore.getState().snapshot;
+  try {
+    mountStageDom();
+    const snap = buildFixtureSnapshot();
+    const branch = "what-if/alternate";
+    const focus = { ...snap.scene.nodes[0], branch_id: branch, content: "Alternative plan" };
+    const peer = { ...snap.scene.nodes[1], branch_id: branch, content: "Alternative reason" };
+    const scene = {
+      ...snap.scene,
+      nodes: [...snap.scene.nodes, focus, peer],
+      edges: [...snap.scene.edges, { ...snap.scene.edges[0], branch_id: branch }],
+    };
+    const publish = (next: RuntimeSnapshot) => {
+      wb.SNAP = next;
+      hudStore.getState().setSnapshot(next);
+    };
+    publish({ ...snap, scene, active_branch_id: branch });
+    syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+    render(<CanvasNodeDetailIsland />);
+    const row = () => document.querySelector<HTMLButtonElement>('[data-nd-rel-peer="c-201"]')!;
+    expect(row().textContent).toContain("Alternative reason");
+    expect(row().title).toContain("Alternative reason");
+    act(() => publish({ ...snap, scene }));
+    expect(row().textContent).toContain("Upstream reason 1");
+    expect(row().title).toContain("Upstream reason 1");
+    const nodes = scene.nodes.map(n => n === peer ? { ...peer, content: "Revised reason" } : n);
+    act(() => publish({ ...snap, scene: { ...scene, nodes }, active_branch_id: branch }));
+    expect(row().textContent).toContain("Revised reason");
+    expect(row().title).toContain("Revised reason");
+  } finally {
+    wb.SNAP = prev;
+    act(() => { hudStore.setState({ snapshot: prevHud }); });
+  }
 });
 
 test("Adaptive A1 inspector docks right when drawer is closed and yields to bottom dual-column when drawer opens or canvas narrows", async () => {

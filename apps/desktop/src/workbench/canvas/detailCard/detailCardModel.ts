@@ -3,7 +3,7 @@
 import { resolveNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
 import type { IconName } from "../../../icons.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
-import { showToast } from "../../core/dom.ts";
+import { findSceneNode, showToast } from "../../core/dom.ts";
 import { hooks } from "../../core/hooks.ts";
 import { t, tf } from "../../core/i18n.ts";
 import { callIpcResult } from "../../core/ipc.ts";
@@ -80,7 +80,6 @@ export interface NodeCardRelations {
 
 interface RelationIndex {
   nodes: ReadonlyArray<SceneNodeLike>;
-  nodeByKey: Map<string, SceneNodeLike>;
   incoming: Map<string, SceneEdgeLike[]>;
   outgoing: Map<string, SceneEdgeLike[]>;
 }
@@ -96,10 +95,6 @@ function relationIndexFor(scene: {
 }): RelationIndex {
   const cached = relationIndexCache.get(scene.edges);
   if (cached && cached.nodes === scene.nodes) return cached;
-  const nodeByKey = new Map<string, SceneNodeLike>();
-  for (const n of scene.nodes) {
-    nodeByKey.set(`${cleanNodeId(n.node_id)}::${normalizeBranch(n.branch_id)}`, n);
-  }
   const incoming = new Map<string, SceneEdgeLike[]>();
   const outgoing = new Map<string, SceneEdgeLike[]>();
   const push = (map: Map<string, SceneEdgeLike[]>, key: string, e: SceneEdgeLike) => {
@@ -112,7 +107,7 @@ function relationIndexFor(scene: {
     push(outgoing, `${cleanNodeId(e.source_id)}::${branch}`, e);
     push(incoming, `${cleanNodeId(e.target_id)}::${branch}`, e);
   }
-  const index = { nodes: scene.nodes, nodeByKey, incoming, outgoing };
+  const index = { nodes: scene.nodes, incoming, outgoing };
   relationIndexCache.set(scene.edges, index);
   return index;
 }
@@ -131,10 +126,7 @@ function toCardRelations(
     const dedupeKey = `${peerId}::${relation}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
-    const peer =
-      index.nodeByKey.get(`${peerId}::${branchId}`) ??
-      index.nodeByKey.get(`${peerId}::main`) ??
-      index.nodes.find((n) => cleanNodeId(n.node_id) === peerId);
+    const peer = findSceneNode(index.nodes, peerId, branchId, null, "relation");
     const polarity = (e.polarity || "").trim().toLowerCase();
     const peerMissing = !peer;
     out.push({

@@ -66,7 +66,7 @@ import {
   syncAgentProjectScope,
 } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { setAgentQuickConfirmView } from "./agentStore.ts";
+import { agentStore, setAgentQuickConfirmView } from "./agentStore.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import type {
   AgentActionChip,
@@ -597,7 +597,6 @@ let agentQuickConfirmPopoverState: AgentQuickConfirmPopoverState = {
   actionKey: null,
   payload: null,
 };
-let activeQuickConfirmTriggerEl: HTMLElement | null = null;
 let pendingQuickConfirmCallback: (() => Promise<unknown> | unknown) | null = null;
 
 export function isAgentQuickConfirmPopoverOpen(): boolean {
@@ -612,20 +611,16 @@ export function closeAgentQuickConfirmPopover(
     { type: reason },
   );
   pendingQuickConfirmCallback = null;
+  const { trigger } = agentStore.getState().agentQuickConfirm;
   setAgentQuickConfirmView({
     isOpen: false,
     actionKey: null,
     payload: null,
-    leftPx: 12,
-    topPx: 44,
-    openAbove: false,
+    trigger: null,
   });
-  if (typeof document === "undefined") return;
-  if (activeQuickConfirmTriggerEl) {
-    activeQuickConfirmTriggerEl.removeAttribute("data-confirm-active");
-    activeQuickConfirmTriggerEl.setAttribute("aria-expanded", "false");
-    activeQuickConfirmTriggerEl = null;
-  }
+  trigger?.removeAttribute("data-confirm-active");
+  trigger?.setAttribute("aria-expanded", "false");
+  if (reason === "cancel" && trigger?.isConnected) trigger.focus({ preventScroll: true });
 }
 
 export function confirmAgentQuickConfirmPopover(): void {
@@ -642,36 +637,16 @@ function openQuickConfirmPopoverDom(
   payload: AgentQuickConfirmPayload,
   onConfirm: () => Promise<unknown> | unknown,
 ): void {
-  if (activeQuickConfirmTriggerEl && activeQuickConfirmTriggerEl !== triggerEl) {
-    activeQuickConfirmTriggerEl.removeAttribute("data-confirm-active");
-    activeQuickConfirmTriggerEl.setAttribute("aria-expanded", "false");
+  const previous = agentStore.getState().agentQuickConfirm.trigger;
+  if (previous && previous !== triggerEl) {
+    previous.removeAttribute("data-confirm-active");
+    previous.setAttribute("aria-expanded", "false");
   }
-  activeQuickConfirmTriggerEl = triggerEl;
   triggerEl.setAttribute("data-confirm-active", "true");
   triggerEl.setAttribute("aria-expanded", "true");
   pendingQuickConfirmCallback = onConfirm;
 
-  const rect = triggerEl.getBoundingClientRect();
-  const popW = 316;
-  const approxH = 152;
-  const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
-  const winH = typeof window !== "undefined" ? window.innerHeight : 800;
-  const leftPx = Math.round(Math.max(12, Math.min(winW - popW - 12, rect.left)));
-  const openAbove = rect.bottom + approxH + 14 > winH && rect.top - approxH - 8 >= 44;
-  const topPx = Math.round(
-    openAbove
-      ? Math.max(44, rect.top - approxH - 6)
-      : Math.max(44, Math.min(winH - approxH - 12, rect.bottom + 6)),
-  );
-
-  setAgentQuickConfirmView({
-    isOpen: true,
-    actionKey,
-    payload,
-    leftPx,
-    topPx,
-    openAbove,
-  });
+  setAgentQuickConfirmView({ isOpen: true, actionKey, payload, trigger: triggerEl });
 }
 
 export function requestEnableLocalModelWithPopover(

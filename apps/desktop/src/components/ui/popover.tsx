@@ -23,12 +23,16 @@ function PopoverPortal({ container, ...props }: PopoverPrimitive.Portal.Props) {
 
 function PopoverContent({
   className,
+  anchor,
+  collisionPadding,
   side = "bottom",
   align = "center",
   sideOffset = 6,
   children,
   ...props
 }: PopoverPrimitive.Popup.Props & {
+  anchor?: PopoverPrimitive.Positioner.Props["anchor"]
+  collisionPadding?: PopoverPrimitive.Positioner.Props["collisionPadding"]
   side?: PopoverPrimitive.Positioner.Props["side"]
   align?: PopoverPrimitive.Positioner.Props["align"]
   sideOffset?: number
@@ -38,6 +42,8 @@ function PopoverContent({
       <PopoverPrimitive.Positioner
         data-slot="popover-positioner"
         positionMethod="fixed"
+        anchor={anchor}
+        collisionPadding={collisionPadding}
         side={side}
         align={align}
         sideOffset={sideOffset}

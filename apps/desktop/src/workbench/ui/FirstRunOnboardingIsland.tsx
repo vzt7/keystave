@@ -731,7 +731,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             <span className="ks-onb-track-desc">{t(desc)}</span>
                             {trackHints[track] && (
                               <span className="ks-onb-track-hint" id={`onboarding-track-${track}-hint`}>
-                                <Icon name={track === "builtin" ? "bolt" : "sparkles"} />
+                                <Icon name={track === "builtin" ? "bolt" : "check"} />
                                 {trackHints[track]}
                               </span>
                             )}

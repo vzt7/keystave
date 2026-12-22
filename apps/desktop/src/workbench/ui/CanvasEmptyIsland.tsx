@@ -96,7 +96,7 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
   return (
     <>
       <div className="canvas-review-tools">
-        <Icon name="sparkles" />
+        <Icon name="checklist" />
         <button type="button" ref={closeRef} title={t("canvas.backToAgent")} aria-label={t("canvas.backToAgent")}
           onClick={closeCanvasReview}><Icon name="close" /></button>
       </div>
@@ -154,6 +154,10 @@ export function CanvasEmptyIsland() {
   function openReview() {
     const scope = projectScope(snap);
     if (!matchesScope(scope, wb.SNAP)) return;
+    if (reviewing) {
+      drawer?.querySelector<HTMLInputElement>("input")?.focus();
+      return;
+    }
     expandRightDrawer({ view: "agent" });
     drawerStore.setState({ canvasReview: scope });
   }

@@ -1034,6 +1034,14 @@
     border-color: #1d1d24;
     color: #7c7c88;
   }
+  /* Base UI positions the wrapper relative to the current trigger and viewport. */
+  #agent-quick-confirm-popover {
+    position: relative;
+    inset: auto;
+    max-width: calc(100vw - 24px);
+    max-height: min(var(--available-height, 100vh), 100vh - 24px);
+    overflow-y: auto;
+  }
   #agent-quick-confirm-popover[data-confirm-tone="write"] .source-extract-confirm-dot {
     background: #10b981;
   }

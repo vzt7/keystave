@@ -45,6 +45,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   "#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)",
   ".ks-plugin-list-card",
   "#aeon-scrubber-dock",
+  "#canvas-empty-guide button",
   "#canvas-zoom-hud",
   "#ks-jump-return-pill",
   "#ks-entity-filter-pill",
@@ -137,6 +138,12 @@ export function initPureDocumentDrawerInteractions() {
       true,
     );
 
+    const hitDrawerResizeZone = (clientX: number): boolean => {
+      if (wb.activeStageMode !== "canvas" || wb.canvasDrawerState !== "expanded") return false;
+      const offset = clientX - editorPane.getBoundingClientRect().left;
+      return offset >= 0 && offset <= DRAWER_GRIP_HIT_ZONE;
+    };
+
     // A click on the expanded container's left drag grip collapses it to `closed` only in `temporary` mode
     // (in `pinned` mode, closing requires manually clicking `#toggle-right-drawer-btn`).
     editorPane.addEventListener("click", (ev) => {
@@ -144,7 +151,8 @@ export function initPureDocumentDrawerInteractions() {
         suppressDrawerClick = false;
         return;
       }
-      if (wb.activeStageMode !== "canvas") return;
+      // Keyboard and assistive clicks have no pointer location (detail 0).
+      if (wb.activeStageMode !== "canvas" || ev.detail === 0) return;
       if (wb.canvasDrawerState !== "expanded") {
         ev.stopPropagation();
         expandRightDrawer();
@@ -152,7 +160,7 @@ export function initPureDocumentDrawerInteractions() {
       }
       if (
         wb.rightDrawerState.expandMode === "temporary" &&
-        ev.clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE
+        hitDrawerResizeZone(ev.clientX)
       ) {
         ev.stopPropagation();
         closeRightDrawer();
@@ -163,12 +171,6 @@ export function initPureDocumentDrawerInteractions() {
     let dragStartClientX = 0;
     let dragStartWidth = 0;
     let dragMoved = false;
-
-    const hitDrawerResizeZone = (clientX: number): boolean => {
-      if (wb.activeStageMode !== "canvas") return false;
-      if (wb.canvasDrawerState !== "expanded") return false;
-      return clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE;
-    };
 
     editorPane.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0 || !hitDrawerResizeZone(ev.clientX)) return;

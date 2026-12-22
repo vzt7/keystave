@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { closeAgentQuickConfirmPopover, confirmAgentQuickConfirmPopover } from "../agent/agentSkills.ts";
 import { agentStore } from "../agent/agentStore.ts";
@@ -8,6 +8,7 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { drawerStore, resetDrawerStoreForTest } from "../drawer/drawerStore.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { AgentQuickConfirmPopoverPortal } from "./AgentLaunchpadIsland.tsx";
 import { CanvasEmptyIsland } from "./CanvasEmptyIsland.tsx";
 
 vi.mock("../drawer/rightDrawer.ts", async importOriginal => ({
@@ -84,6 +85,8 @@ test("only the confirmed selection starts a read-only batch, and editing it expi
   render(<CanvasEmptyIsland />);
   fireEvent.click(screen.getByRole("button", { name: "查看待整理笔记" }));
   expect(expandRightDrawer).toHaveBeenCalledWith(expect.objectContaining({ view: "agent" }));
+  expect(document.querySelector('.canvas-review-tools [data-mgc="mgc_list_check_3_line"]')).not.toBeNull();
+  expect(document.querySelector('.canvas-review-tools [data-mgc*="sparkles"]')).toBeNull();
   const [first, second] = screen.getAllByRole("checkbox") as HTMLInputElement[];
   expect(first.checked && second.checked).toBe(true);
   const preview = screen.getByRole("button", { name: "预览整理计划" }) as HTMLButtonElement;
@@ -146,4 +149,17 @@ test("external-only review falls back to the exact selected prompt if copying is
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
     else Reflect.deleteProperty(navigator, "clipboard");
   }
+});
+
+test("preview focuses cancel and restores its trigger without starting a turn", async () => {
+  render(<><CanvasEmptyIsland /><AgentQuickConfirmPopoverPortal /></>);
+  fireEvent.click(screen.getByRole("button", { name: "查看待整理笔记" }));
+  const preview = screen.getByRole("button", { name: "预览整理计划" });
+  fireEvent.click(preview);
+  const cancel = document.querySelector<HTMLButtonElement>('[data-quick-confirm-action="cancel"]')!;
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+  fireEvent.click(cancel);
+  await waitFor(() => expect(document.activeElement).toBe(preview));
+  expect(agentStore.getState().agentQuickConfirm.isOpen).toBe(false);
+  expect(hooks.extractBatchSourcesViaAgent).not.toHaveBeenCalled();
 });

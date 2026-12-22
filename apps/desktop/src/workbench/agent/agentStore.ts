@@ -9,9 +9,7 @@ export interface AgentQuickConfirmView {
   isOpen: boolean;
   actionKey: string | null;
   payload: AgentQuickConfirmPayload | null;
-  leftPx: number;
-  topPx: number;
-  openAbove: boolean;
+  trigger: HTMLElement | null;
 }
 
 export interface AgentConversationMenuView {
@@ -58,9 +56,7 @@ const initialAgentQuickConfirm: AgentQuickConfirmView = {
   isOpen: false,
   actionKey: null,
   payload: null,
-  leftPx: 12,
-  topPx: 44,
-  openAbove: false,
+  trigger: null,
 };
 
 const initialConversationMenu: AgentConversationMenuView = {

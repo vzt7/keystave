@@ -559,3 +559,21 @@ test("Mod-s clears pending debounce and only toasts SYNC when save succeeds", as
     },
   );
 });
+
+test("only pointer clicks inside the resize grip collapse the temporary drawer", () => {
+  const pane = document.getElementById("ks-editor-pane")!;
+  const rect = vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 400, 700));
+  const click = (clientX: number, detail: number) =>
+    pane.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX, detail }));
+  try {
+    click(0, 0);
+    click(102, 0);
+    click(99, 1);
+    click(112, 1);
+    expect(wb.canvasDrawerState).toBe("expanded");
+    click(102, 1);
+    expect(wb.canvasDrawerState).toBe("closed");
+  } finally {
+    rect.mockRestore();
+  }
+});

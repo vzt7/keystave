@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
+import { Popover, PopoverContent } from "#components/ui/popover";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
-import { hudPortalContainer } from "#lib/portal";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import {
   pickBestLocalRuntime,
@@ -99,9 +99,8 @@ export function AgentQuickConfirmPopoverPortal() {
   useHudStore((s) => s.lang);
   const pop = useStore(agentStore, (s) => s.agentQuickConfirm);
 
-  const portalTarget =
-    typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
-  if (!portalTarget || !pop.isOpen || !pop.payload) return null;
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  if (!pop.isOpen || !pop.payload || !pop.trigger) return null;
 
   const payload = pop.payload;
   const confirmTone =
@@ -119,54 +118,62 @@ export function AgentQuickConfirmPopoverPortal() {
   const submitText =
     payload.kind === "enable_local_model" ? t("agent.localConfirmSubmit") : payload.submitLabel;
 
-  return createPortal(
-    <div
-      className={`source-extract-confirm-popover open${pop.openAbove ? " is-above" : ""}`}
-      id="agent-quick-confirm-popover"
-      role="dialog"
-      aria-modal="false"
-      data-confirm-open="true"
-      data-confirm-kind={payload.kind}
-      data-confirm-tone={confirmTone}
-      style={{ left: `${pop.leftPx}px`, top: `${pop.topPx}px`, right: "auto" }}
-    >
-      <div className="source-extract-confirm-top">
-        <div className="source-extract-confirm-head">
-          <span className="source-extract-confirm-dot" aria-hidden="true" />
-          <span className="source-extract-confirm-title">{titleText}</span>
+  return (
+    <Popover open modal="trap-focus" onOpenChange={(open, details) => {
+      // The workbench handles outside presses and repeated activation of the same trigger.
+      if (!open && details.reason === "escape-key") closeAgentQuickConfirmPopover("cancel");
+    }}>
+      <PopoverContent
+        anchor={pop.trigger}
+        align="start"
+        collisionPadding={12}
+        initialFocus={cancelRef}
+        finalFocus={false}
+        className="source-extract-confirm-popover open"
+        id="agent-quick-confirm-popover"
+        aria-label={titleText}
+        data-confirm-open="true"
+        data-confirm-kind={payload.kind}
+        data-confirm-tone={confirmTone}
+      >
+        <div className="source-extract-confirm-top">
+          <div className="source-extract-confirm-head">
+            <span className="source-extract-confirm-dot" aria-hidden="true" />
+            <span className="source-extract-confirm-title">{titleText}</span>
+          </div>
+          <span className="source-extract-confirm-badge">{badgeText}</span>
         </div>
-        <span className="source-extract-confirm-badge">{badgeText}</span>
-      </div>
-      <div className="source-extract-confirm-meta">
-        <code>{targetCode}</code>
-      </div>
-      <div className="source-extract-confirm-desc">{descText}</div>
-      <div className="source-extract-confirm-actions">
-        <button
-          type="button"
-          className="source-extract-confirm-btn is-ghost"
-          data-quick-confirm-action="cancel"
-          onClick={(ev) => {
-            ev.stopPropagation();
-            closeAgentQuickConfirmPopover("cancel");
-          }}
-        >
-          {t("modal.cancelBtn")}
-        </button>
-        <button
-          type="button"
-          className="source-extract-confirm-btn is-primary"
-          data-quick-confirm-action="confirm"
-          onClick={(ev) => {
-            ev.stopPropagation();
-            confirmAgentQuickConfirmPopover();
-          }}
-        >
-          {submitText}
-        </button>
-      </div>
-    </div>,
-    portalTarget,
+        <div className="source-extract-confirm-meta">
+          <code>{targetCode}</code>
+        </div>
+        <div className="source-extract-confirm-desc">{descText}</div>
+        <div className="source-extract-confirm-actions">
+          <button
+            type="button"
+            className="source-extract-confirm-btn is-ghost"
+            ref={cancelRef}
+            data-quick-confirm-action="cancel"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              closeAgentQuickConfirmPopover("cancel");
+            }}
+          >
+            {t("modal.cancelBtn")}
+          </button>
+          <button
+            type="button"
+            className="source-extract-confirm-btn is-primary"
+            data-quick-confirm-action="confirm"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              confirmAgentQuickConfirmPopover();
+            }}
+          >
+            {submitText}
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

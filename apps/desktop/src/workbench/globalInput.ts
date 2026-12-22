@@ -549,7 +549,7 @@ export function wireGlobalShortcuts(): void {
         return;
       }
       if (isAgentQuickConfirmPopoverOpen()) {
-        closeAgentQuickConfirmPopover("close");
+        closeAgentQuickConfirmPopover("cancel");
         return;
       }
       if (wb.whatIfConfirmPopoverState.isOpen) {

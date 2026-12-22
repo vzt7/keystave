@@ -143,6 +143,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
         });
     let app = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(TrayClipboard::default())
         .manage(ShellState {
             bridge,
             mcp_http_endpoint: mcp_server.endpoint(),
@@ -1505,8 +1506,18 @@ fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
             wake_or_mount(app, WakeAction::CheckForUpdates)
         }),
         "tray_copy_mcp_config" => {
-            let state = app.state::<ShellState>();
-            copy_text_to_system_clipboard(&mcp_client_config_json(&state));
+            let config = mcp_client_config_json(&app.state::<ShellState>());
+            spawn_shell_task(app.clone(), move |app| {
+                if let Err(message) =
+                    copy_tray_config(config, |text| app.state::<TrayClipboard>().write(text))
+                {
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title(WINDOW_TITLE)
+                        .set_description(message)
+                        .show();
+                }
+            });
         }
         "tray_quit_app" => spawn_shell_task(app.clone(), |app| quit_after_save(app, 0)),
         other => {
@@ -1556,22 +1567,47 @@ fn mcp_client_config_json(state: &ShellState) -> String {
     .unwrap_or_default()
 }
 
-fn copy_text_to_system_clipboard(text: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-        if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
-            if let Some(stdin) = child.stdin.as_mut() {
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            let _ = child.wait();
+// Lazy so startup and headless tests never touch the clipboard. On Linux the
+// application must keep its clipboard owner alive even after releasing the window.
+#[derive(Default)]
+struct TrayClipboard(Mutex<Option<arboard::Clipboard>>);
+
+impl TrayClipboard {
+    fn write(&self, config: String) -> Result<(), arboard::Error> {
+        #[cfg(target_os = "macos")]
+        use arboard::SetExtApple;
+        #[cfg(target_os = "linux")]
+        use arboard::SetExtLinux;
+        #[cfg(target_os = "windows")]
+        use arboard::SetExtWindows;
+
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let clipboard = match slot.as_mut() {
+            Some(clipboard) => clipboard,
+            None => slot.insert(arboard::Clipboard::new()?),
+        };
+        // The config includes the HTTP bearer. Ask the OS not to retain it in history.
+        let writer = clipboard.set();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let writer = writer.exclude_from_history();
+        #[cfg(target_os = "windows")]
+        let writer = writer.exclude_from_monitoring();
+        let result = writer.text(config);
+        if result.is_err() {
+            *slot = None;
         }
+        result
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = text;
+}
+
+fn copy_tray_config(
+    config: String,
+    write: impl FnOnce(String) -> Result<(), arboard::Error>,
+) -> Result<(), &'static str> {
+    if config.is_empty() || write(config).is_err() {
+        return Err("无法复制 MCP 接入配置，请检查剪贴板权限后重试。");
     }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1591,6 +1627,29 @@ mod tests {
     fn mock_shell_app(vault: &std::path::Path) -> tauri::App<MockRuntime> {
         let bridge = Arc::new(TauriHostBridge::open_or_init(vault, 320, 240).expect("bridge"));
         mock_shell_app_with_bridge(bridge)
+    }
+
+    #[test]
+    fn tray_copy_writes_both_transports_and_reports_failure_without_exposing_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_shell_app(tmp.path());
+        let config = mcp_client_config_json(&app.state::<ShellState>());
+        let mut captured = String::new();
+        copy_tray_config(config.clone(), |text| {
+            captured = text;
+            Ok(())
+        })
+        .unwrap();
+        let servers = &serde_json::from_str::<Value>(&captured).unwrap()["mcpServers"];
+        assert_eq!(servers["keystave"]["args"][0], "--mcp");
+        assert_eq!(
+            servers["keystave-http"]["headers"]["Authorization"],
+            "Bearer ks_test"
+        );
+        let error =
+            copy_tray_config(config, |_| Err(arboard::Error::ClipboardOccupied)).unwrap_err();
+        assert!(!error.contains("ks_test"));
+        assert!(copy_tray_config(String::new(), |_| panic!("empty copy")).is_err());
     }
 
     fn mock_shell_app_with_bridge(bridge: Arc<TauriHostBridge>) -> tauri::App<MockRuntime> {

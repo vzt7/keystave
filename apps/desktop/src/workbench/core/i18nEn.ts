@@ -1081,6 +1081,8 @@ export const I18N_EN: Record<string, string> = {
   "tree.ctxMoveToTrash": "Move to Trash…",
   "tree.inlineNotePlaceholder": "Document filename (Enter to confirm, Esc to cancel)",
   "tree.inlineFolderPlaceholder": "Folder name (Enter to create, Esc to cancel)",
+  "tree.nameConflict": "That name is already in use",
+  "tree.renameFailed": "Could not rename. Try again.",
   "tree.invalidNameToast": "Name cannot contain path separators or reserved segments",
   "tree.movedWithCitationsToast": "Moved to {name} (updated {n} @source citation(s))",
   "tree.importedFilesToast": "Imported {n} file(s) into folder",

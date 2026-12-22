@@ -21,6 +21,7 @@ import { eventTargetsElement, hideSidebarHoverTooltip } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
 import { callIpc } from "./core/ipc.ts";
 import { isInReactPortal } from "./core/islands.ts";
+import { isImeKey } from "./core/keyboard.ts";
 import { closeAllKsModals, isModalOpen } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
@@ -440,7 +441,7 @@ export function wireGlobalShortcuts(): void {
     // A key the focused widget already handled is not also a shortcut: CodeMirror calls
     // `preventDefault()` when its keymap runs (Esc closing autocomplete, `Shift-Mod-k`), so one
     // press acts once (frontend-and-canvas.md §4 rule 4).
-    if (ev.defaultPrevented) return;
+    if (ev.defaultPrevented || isImeKey(ev)) return;
     if (ev.key !== "Escape" && isModalOpen()) return;
     if (wb.pluginHost && (ev.metaKey || ev.ctrlKey || ev.altKey) && wb.pluginHost.matchAndExecuteShortcut(ev)) {
       ev.preventDefault();

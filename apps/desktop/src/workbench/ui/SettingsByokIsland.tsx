@@ -12,6 +12,7 @@ import {
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { hudPortalContainer } from "#lib/portal";
 import { t } from "../core/i18n.ts";
+import { isImeKey } from "../core/keyboard.ts";
 import {
   defaultEnvVarForProvider,
   formatContextWindow,
@@ -848,6 +849,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                   }}
                   onBlur={() => closeByokModelCombobox()}
                   onKeyDown={(ev) => {
+                    if (isImeKey(ev.nativeEvent)) return;
                     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
                       ev.preventDefault();
                       if (!state.comboboxOpen) {

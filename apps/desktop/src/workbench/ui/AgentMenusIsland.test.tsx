@@ -205,6 +205,11 @@ test("AgentMenusIsland renders conversation search/2-click delete and model swit
   });
   expect(menuEl?.querySelectorAll(".ap-conv-item").length).toBe(1);
 
+  const search = document.getElementById("agent-conversation-search")!;
+  expect(fireEvent.keyDown(search, { key: "Enter", isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(search, { key: "ArrowDown", keyCode: 229 })).toBe(true);
+  expect(menuEl!.isConnected).toBe(true);
+
   const delBtn = menuEl!.querySelector<HTMLButtonElement>('[data-conv-delete="c-2"]')!;
   expect(delBtn.getAttribute("data-confirm")).toBe("false");
   fireEvent.click(delBtn);

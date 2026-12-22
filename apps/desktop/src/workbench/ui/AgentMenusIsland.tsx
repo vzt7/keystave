@@ -17,6 +17,7 @@ import {
 } from "../agent/agentConversations.ts";
 import { agentStore } from "../agent/agentStore.ts";
 import { t, tf } from "../core/i18n.ts";
+import { isImeKey } from "../core/keyboard.ts";
 import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import {
@@ -196,6 +197,7 @@ export function AgentMenusIsland({
                     setConvSearchQuery(ev.target.value);
                   }}
                   onKeyDown={(ev) => {
+                    if (isImeKey(ev.nativeEvent)) return;
                     if (ev.key === "Enter" && filteredConvs[0]) {
                       ev.preventDefault();
                       void switchAgentConversation(filteredConvs[0].id);

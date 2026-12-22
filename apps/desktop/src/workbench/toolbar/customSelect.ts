@@ -9,6 +9,7 @@ import {
 import { attachSlidingTabIndicator } from "#lib/slidingIndicator";
 import { escapeHtml } from "../core/dom.ts";
 import { isReactOwned } from "../core/islands.ts";
+import { isImeKey } from "../core/keyboard.ts";
 
 export { glideMenuHoverPillToItem, snapMenuHoverPillToItem };
 
@@ -391,7 +392,7 @@ function ensurePortal(): PortalParts {
   });
 
   searchInput.addEventListener("keydown", (ev) => {
-    if (ev.isComposing || ev.keyCode === 229) return;
+    if (isImeKey(ev)) return;
     if (ev.key === "ArrowDown") {
       ev.preventDefault();
       const next = activePortalHighlightIdx < 0 ? 0 : activePortalHighlightIdx + 1;

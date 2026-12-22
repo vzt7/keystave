@@ -11,6 +11,7 @@ import {
 } from "../../pluginSystem.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
+import { isImeKey } from "../core/keyboard.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { projectScope } from "../core/projectScope.ts";
 import {
@@ -575,7 +576,7 @@ export function SettingsPluginsIsland({
                               }
                             }}
                             onKeyDown={(ev) => {
-                              if (!isSemanticDeferred) return;
+                              if (!isSemanticDeferred || isImeKey(ev.nativeEvent)) return;
                               if (ev.key === "Enter") {
                                 ev.preventDefault();
                                 commitSemanticStringDraft(field.key);

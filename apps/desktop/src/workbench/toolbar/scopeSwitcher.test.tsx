@@ -2,7 +2,7 @@
 // cross-feature `wb.canvasScope` ("project" vs "file") linkages across toolbar, Kanban,
 // spatial canvas hit-tests, camera focus, timeline, Risk Radar spotlight, jump return, and citations.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, cleanup } from "@testing-library/react";
+import { act, render, cleanup, fireEvent } from "@testing-library/react";
 import {
   filterScopeSwitcherDocs,
   listCanvasDocVaultFiles,
@@ -397,6 +397,13 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     const filteredRows = document.querySelectorAll("#scope-droplist-docs-scroll .ks-scope-doc-item");
     expect(filteredRows.length).toBe(1);
     expect(filteredRows[0]?.getAttribute("data-scope-doc-path")).toBe("cases/doc-64.md");
+
+    wireCanvasDocScopeToggle();
+    const search = document.getElementById("scope-doc-search-input")!;
+    expect(fireEvent.keyDown(search, { key: "Enter", isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(search, { key: "Escape", keyCode: 229 })).toBe(true);
+    expect(wb.SNAP.active_file_path).toBe("cases/doc-10.md");
+    expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
   });
 
   it("preserves lastActiveCanvasDocRelPath when opening a sources/ note instead of jumping to the 1st case", () => {

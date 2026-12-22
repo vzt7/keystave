@@ -1079,6 +1079,8 @@ export const I18N_ZH: Record<string, string> = {
   "tree.ctxMoveToTrash": "移到废纸篓…",
   "tree.inlineNotePlaceholder": "输入文档文件名（回车确认，Esc 取消）",
   "tree.inlineFolderPlaceholder": "输入目录名称（回车创建，Esc 取消）",
+  "tree.nameConflict": "已有同名文件或文件夹",
+  "tree.renameFailed": "重命名失败，请重试。",
   "tree.invalidNameToast": "名称不能包含路径分隔符或保留字符",
   "tree.movedWithCitationsToast": "已移动至 {name}（同步更新 {n} 处 @source 引用）",
   "tree.importedFilesToast": "已导入 {n} 个文件到当前目录",

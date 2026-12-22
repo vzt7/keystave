@@ -51,6 +51,7 @@ import {
   type OnboardingStep,
 } from "../agent/firstRunOnboardingModel.ts";
 import { t, tf } from "../core/i18n.ts";
+import { isImeKey } from "../core/keyboard.ts";
 import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
@@ -451,7 +452,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     : t("onboarding.readyProjectMissingHint");
 
   const handleKeyDown = (ev: React.KeyboardEvent<HTMLElement>) => {
-    if (!s.isOpen || ev.defaultPrevented) return;
+    if (!s.isOpen || ev.defaultPrevented || isImeKey(ev.nativeEvent)) return;
     const target = ev.target as HTMLElement | null;
     const inField = Boolean(target?.closest?.("input, textarea, select"));
 

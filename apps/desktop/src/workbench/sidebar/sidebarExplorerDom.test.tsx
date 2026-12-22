@@ -39,6 +39,7 @@ const prevExtractHook = hooks.extractSourceViaAgent;
 const prevBatchExtractHook = hooks.extractBatchSourcesViaAgent;
 
 let calls: RecordedIpc[] = [];
+let moveFailure: string | Error | undefined;
 let singleExtractCalls: Array<{ sourcePath?: string; rawExcerpt?: string; lineRange?: string }> = [];
 let batchExtractCalls: Array<{ sourcePaths?: string[] }> = [];
 
@@ -98,6 +99,7 @@ function applySnap(snap: RuntimeSnapshot): void {
 
 beforeEach(() => {
   calls = [];
+  moveFailure = undefined;
   singleExtractCalls = [];
   batchExtractCalls = [];
   wb.currentLang = "zh";
@@ -131,6 +133,10 @@ beforeEach(() => {
             command: String(args.command ?? ""),
             payload: (args.payload ?? {}) as Record<string, unknown>,
           });
+          if (args.command === "move_source_entry" && moveFailure) {
+            if (moveFailure instanceof Error) throw moveFailure;
+            return { snapshot_omitted: true, result: null, error: moveFailure };
+          }
           return { snapshot_omitted: true, result: null, error: null };
         }
         return wb.SNAP;
@@ -832,4 +838,141 @@ test.each(["single", "batch"])("a %s extraction confirmation cannot follow a mov
   fireEvent.click(document.querySelector('[data-extract-popover-action="confirm"]')!);
   expect(singleExtractCalls).toEqual([]);
   expect(batchExtractCalls).toEqual([]);
+});
+
+test("IME Enter and WebKit 229 Escape leave inline rename to the input method", async () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  render(<SidebarDocsIsland />);
+  act(() => startInlineTreeRename("sources/alpha.md", false));
+  const input = document.querySelector<HTMLInputElement>(".tree-inline-input")!;
+  fireEvent.change(input, { target: { value: "夜读会" } });
+  expect(fireEvent.keyDown(input, { key: "Enter", isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(input, { key: "Escape", keyCode: 229 })).toBe(true);
+  expect(input.isConnected).toBe(true);
+  expect(calls).toEqual([]);
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(calls.map(c => c.command)).toContain("move_source_entry"));
+});
+
+test.each(["reply", "rejection"])("a rename conflict via %s keeps the stem selected for retry", async failure => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  render(<SidebarDocsIsland />);
+  const row = document.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/alpha.md"]')!;
+  row.focus();
+  fireEvent.keyDown(row, { key: "F2" });
+  const input = document.querySelector<HTMLInputElement>(".tree-inline-input")!;
+  const message = "Destination `sources/beta.md` already exists";
+  moveFailure = failure === "reply" ? message : new Error(message);
+  fireEvent.change(input, { target: { value: "beta.md" } });
+  expect(document.querySelector(".tree-inline-error")?.textContent).toContain("同名");
+  expect(calls).toEqual([]);
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(input.readOnly).toBe(false));
+  expect(document.querySelector(".tree-inline-error")?.textContent).toContain("同名");
+  expect(calls).toHaveLength(1);
+  expect(input.value).toBe("beta.md");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
+
+  moveFailure = undefined;
+  fireEvent.change(input, { target: { value: "beta2.md" } });
+  expect(document.querySelector(".tree-inline-error")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(input.isConnected).toBe(false));
+  expect(calls.map(c => c.payload.to_rel)).toEqual(["sources/beta.md", "sources/beta2.md"]);
+  expect(wb.treeInlineEdit).toBeNull();
+});
+
+test("folder renames select the whole name, reject invalid names locally and allow Escape", async () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  render(<SidebarDocsIsland />);
+  const folder = document.querySelector<HTMLElement>('[data-source-subdir="research"]')!;
+  fireEvent.keyDown(folder, { key: "F2" });
+  const input = document.querySelector<HTMLInputElement>(".tree-inline-input")!;
+  fireEvent.change(input, { target: { value: "bad/folder.name" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(input.readOnly).toBe(false));
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(input.selectionEnd).toBe(input.value.length);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(wb.treeInlineEdit).toBeNull();
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-source-subdir")).toBe("research"));
+  expect(calls).toEqual([]);
+});
+
+test("a delayed rename response cannot close a newer editor", async () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  startInlineTreeRename("sources/alpha.md", false);
+  const first = commitInlineTreeEdit("alpha2.md");
+  startInlineTreeRename("sources/beta.md", false);
+  await first;
+  expect(wb.treeInlineEdit?.targetRelPath).toBe("sources/beta.md");
+});
+
+test("filter arrows move selection, wrap, and leave one keyboard entry in each list", () => {
+  const snap = makeSampleSnap("sources/alpha.md");
+  snap.scene.nodes.push({ ...snap.scene.nodes[0], node_id: "#n-2", line_number: 7, event_time: "2026-04-06" });
+  applySnap(snap);
+  render(<SidebarDocsIsland />);
+  const tab = (tier: string) => document.querySelector<HTMLButtonElement>(`[data-folder-filter="${tier}"]`)!;
+  const list = document.getElementById("vault-file-list")!;
+  const entry = () => list.querySelectorAll<HTMLElement>('[data-nav-row][tabindex="0"]');
+  tab("all").focus();
+  fireEvent.keyDown(tab("all"), { key: "ArrowRight", isComposing: true });
+  expect(document.activeElement).toBe(tab("all"));
+  fireEvent.keyDown(tab("all"), { key: "ArrowRight" });
+  expect(tab("sources").getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(tab("sources"));
+  expect(tab("all").tabIndex).toBe(-1);
+  fireEvent.keyDown(tab("sources"), { key: "End" });
+  expect(document.activeElement).toBe(tab("principles"));
+  fireEvent.keyDown(tab("principles"), { key: "ArrowRight" });
+  expect(document.activeElement).toBe(tab("all"));
+  expect(entry()).toHaveLength(1);
+  const first = entry()[0];
+  expect(first.dataset.relPath).toBe("sources/alpha.md");
+  first.focus();
+  const quick = first.querySelector<HTMLButtonElement>("[data-tree-quick]")!;
+  expect(quick.tabIndex).toBe(0);
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(quick.tabIndex).toBe(-1);
+  expect(entry()).toHaveLength(1);
+  expect(entry()[0].dataset.relPath).toBe("sources/beta.md");
+  expect(document.activeElement).toBe(entry()[0]);
+  fireEvent.keyDown(entry()[0], { key: "ArrowUp" });
+  expect(document.activeElement).toBe(first);
+  expect(calls).toEqual([]);
+  fireEvent.keyDown(first, { key: "Enter" });
+  expect(calls[0]).toMatchObject({ command: "open_markdown_file", payload: { rel_path: "sources/alpha.md" } });
+
+  fireEvent.click(document.getElementById("sidebar-chronicle-toggle-btn")!);
+  const nodes = list.querySelectorAll<HTMLElement>(".chronicle-node-item");
+  expect(nodes).toHaveLength(2);
+  expect(entry()).toHaveLength(1);
+  nodes[0].focus();
+  fireEvent.keyDown(nodes[0], { key: "ArrowDown" });
+  expect(document.activeElement).toBe(nodes[1]);
+  expect(entry()[0]).toBe(nodes[1]);
+  expect(calls).toHaveLength(1);
+});
+
+test("Left and Right expand folders and visit children and parents without opening a note", () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  render(<SidebarDocsIsland />);
+  const folder = document.querySelector<HTMLElement>('[data-source-subdir="research"]')!;
+  const arrow = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  folder.focus();
+  arrow("ArrowRight");
+  expect(folder.getAttribute("aria-expanded")).toBe("true");
+  arrow("ArrowRight");
+  expect(document.activeElement?.getAttribute("data-rel-path")).toBe("sources/research/deep.md");
+  arrow("ArrowLeft");
+  expect(document.activeElement).toBe(folder);
+  arrow("ArrowLeft");
+  expect(folder.getAttribute("aria-expanded")).toBe("false");
+  arrow("ArrowLeft");
+  expect(document.activeElement?.getAttribute("data-folder-tier")).toBe("sources");
+  expect(calls).toEqual([]);
 });

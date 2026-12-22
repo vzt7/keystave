@@ -224,7 +224,8 @@ export function startInlineTreeRename(targetRelPath: string, isFolder: boolean):
     mode: "rename",
     parentDir: parentSub,
     targetRelPath: cleanRel,
-    initialValue: isFolder ? baseName : baseName,
+    isFolder,
+    initialValue: baseName,
   };
   bumpSidebarDocsRev();
 }
@@ -235,16 +236,13 @@ export function cancelInlineTreeEdit(): void {
   bumpSidebarDocsRev();
 }
 
-export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
+/** Keep a rejected rename mounted so the editor can show the error beside the attempted name. */
+export async function commitInlineTreeEdit(
+  rawValue: string,
+): Promise<{ error: string } | { focusPath: string } | undefined> {
   const edit = wb.treeInlineEdit;
   if (!edit || !matchesScope(edit.scope, wb.SNAP)) return;
-  const isFolder =
-    edit.mode === "new_folder" ||
-    Boolean(
-      edit.mode === "rename" &&
-        edit.targetRelPath &&
-        (wb.SNAP?.source_dirs ?? []).includes(edit.targetRelPath),
-    );
+  const isFolder = edit.mode === "new_folder" || edit.isFolder === true;
   const currentFileName = edit.targetRelPath
     ? extractVaultFileBasename(edit.targetRelPath)
     : undefined;
@@ -255,14 +253,12 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
   if (!validated.ok) {
     if (validated.reason === "empty") {
       cancelInlineTreeEdit();
-      return;
+      return edit.targetRelPath ? { focusPath: edit.targetRelPath } : undefined;
     }
-    showToast(t("tree.invalidNameToast"), "EXPLORER");
-    return;
+    return { error: t("tree.invalidNameToast") };
   }
 
-  wb.treeInlineEdit = null;
-  bumpSidebarDocsRev();
+  if (edit.mode !== "rename") cancelInlineTreeEdit();
   const normalizedName = validated.normalizedName;
 
   if (edit.mode === "new_note") {
@@ -305,19 +301,19 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
 
   if (edit.mode === "rename" && edit.targetRelPath) {
     if (normalizedName === currentFileName) {
-      bumpSidebarDocsRev();
-      return;
+      cancelInlineTreeEdit();
+      return { focusPath: edit.targetRelPath };
     }
-    const { error, result } = await callIpcResult(
-      "move_source_entry",
-      buildMoveSourceEntryPayload(edit.targetRelPath, edit.parentDir, normalizedName),
-      edit.scope,
-    );
+    const move = buildMoveSourceEntryPayload(edit.targetRelPath, edit.parentDir, normalizedName);
+    const { error, result } = await callIpcResult("move_source_entry", move, edit.scope).catch((cause: unknown) => ({
+      error: (cause instanceof Error ? cause.message : typeof cause === "string" && cause) || t("tree.renameFailed"),
+      result: null,
+    }));
+    if (wb.treeInlineEdit !== edit || !matchesScope(edit.scope, wb.SNAP)) return;
     if (error) {
-      showToast(error, "ERROR");
-      bumpSidebarDocsRev();
-      return;
+      return { error: /already exists/i.test(error) ? t("tree.nameConflict") : error };
     }
+    cancelInlineTreeEdit();
     if (isFolder) {
       const nextSubDir = edit.parentDir
         ? `${edit.parentDir}/${normalizedName}`
@@ -336,6 +332,7 @@ export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
         ? tf("tree.movedWithCitationsToast", { name: normalizedName, n: updatedCitations })
         : normalizedName;
     showToast(msg, "RENAME");
+    return { focusPath: move.to_rel };
   }
 }
 

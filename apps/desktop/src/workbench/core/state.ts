@@ -123,6 +123,7 @@ export class WorkbenchState {
     mode: "new_note" | "new_folder" | "rename";
     parentDir: string;
     targetRelPath?: string;
+    isFolder?: boolean;
     initialValue: string;
   } | null = null;
   pendingCreateDocParentDir = "";

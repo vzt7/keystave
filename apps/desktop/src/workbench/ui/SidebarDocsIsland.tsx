@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -14,6 +14,8 @@ import {
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { revealInFileManager } from "../core/ipc.ts";
+import { isImeKey } from "../core/keyboard.ts";
+import { matchesScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { formatTimelineItemSummary } from "../dock/timeline.ts";
 import { drawerStore } from "../drawer/drawerStore.ts";
@@ -27,7 +29,9 @@ import {
 } from "../editor/sourceCitations.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import {
+  buildMoveSourceEntryPayload,
   buildSidebarChronicleGroups,
+  validateInlineTreeEntryName,
   extractSectionHeadingByNodeIdFromMarkdown,
 } from "../sidebar/fileTreeModel.ts";
 import {
@@ -50,6 +54,7 @@ import {
 } from "../sidebar/sidebarExplorer.ts";
 import { setOptimisticActiveFilePath, sidebarStore } from "../sidebar/sidebarStore.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
+import { navigateSidebarFilters, useSidebarNavigation } from "./useSidebarNavigation.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 function InlineTreeEditRow({
@@ -64,23 +69,72 @@ function InlineTreeEditRow({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const settledRef = useRef(false);
   const [draft, setDraft] = useState(initialValue);
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const errorId = useId();
+  const edit = wb.treeInlineEdit;
+  const rename = mode === "rename";
 
-  useEffect(() => {
-    settledRef.current = false;
-    setDraft(initialValue);
-    const raf = requestAnimationFrame(() => {
-      const el = inputRef.current;
-      if (!el) return;
-      el.focus();
-      const dotIdx = el.value.lastIndexOf(".");
-      if (dotIdx > 0 && mode === "rename") {
-        el.setSelectionRange(0, dotIdx);
-      } else {
-        el.select();
-      }
+  // The snapshot can flag an obvious collision while typing. The host still
+  // decides on submit because files may have changed outside the workbench.
+  function renameHint(value: string) {
+    if (!rename || !edit?.targetRelPath || !value.trim()) return;
+    const name = validateInlineTreeEntryName(value, "rename", {
+      currentFileName: initialValue,
+      isFolder: edit.isFolder,
     });
-    return () => cancelAnimationFrame(raf);
-  }, [mode, initialValue]);
+    if (!name.ok) return t("tree.invalidNameToast");
+    const { from_rel, to_rel } = buildMoveSourceEntryPayload(edit.targetRelPath, edit.parentDir, name.normalizedName);
+    if (to_rel !== from_rel &&
+        (wb.SNAP?.vault_files.some(file => file.rel_path === to_rel) || wb.SNAP?.source_dirs?.includes(to_rel))) {
+      return t("tree.nameConflict");
+    }
+  }
+
+  function selectName(input: HTMLInputElement) {
+    input.focus();
+    const dot = rename && !edit?.isFolder ? input.value.lastIndexOf(".") : -1;
+    input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+  }
+
+  useLayoutEffect(() => {
+    if (inputRef.current) selectName(inputRef.current);
+  }, []);
+
+  function restoreRowFocus(path: string) {
+    requestAnimationFrame(() => {
+      if (!edit || wb.treeInlineEdit || !matchesScope(edit.scope, wb.SNAP)) return;
+      if (document.activeElement !== document.body) return;
+      const rows = document.querySelectorAll<HTMLElement>('#vault-file-list [role="treeitem"]');
+      Array.from(rows).find(row => (row.dataset.relPath ?? row.dataset.relDir) === path)?.focus();
+    });
+  }
+
+  function cancel() {
+    if (settledRef.current || wb.treeInlineEdit !== edit) return;
+    settledRef.current = true;
+    if (edit?.targetRelPath && document.activeElement === inputRef.current) restoreRowFocus(edit.targetRelPath);
+    cancelInlineTreeEdit();
+  }
+
+  async function submit(input: HTMLInputElement) {
+    if (settledRef.current || wb.treeInlineEdit !== edit) return;
+    settledRef.current = true;
+    setPending(true);
+    const focused = document.activeElement === input;
+    const outcome = await commitInlineTreeEdit(input.value);
+    if (outcome && "focusPath" in outcome) {
+      if (focused) restoreRowFocus(outcome.focusPath);
+      return;
+    }
+    if (!input.isConnected || wb.treeInlineEdit !== edit) return;
+    settledRef.current = false;
+    setPending(false);
+    setError(outcome?.error);
+    if (outcome?.error && (document.activeElement === input || document.activeElement === document.body)) {
+      selectName(input);
+    }
+  }
 
   const placeholder =
     mode === "new_folder" ? t("tree.inlineFolderPlaceholder") : t("tree.inlineNotePlaceholder");
@@ -92,7 +146,7 @@ function InlineTreeEditRow({
       data-inline-mode={mode}
     >
       <span className="tree-icon">
-        <Icon name={mode === "new_folder" ? "folderPlus" : "fileText"} />
+        <Icon name={mode === "new_folder" ? "folderPlus" : edit?.isFolder ? "folder" : "fileText"} />
       </span>
       <input
         ref={inputRef}
@@ -102,33 +156,43 @@ function InlineTreeEditRow({
         placeholder={placeholder}
         spellCheck={false}
         autoComplete="off"
-        onChange={(ev) => setDraft(ev.target.value)}
+        aria-label={rename ? t("tree.ctxRename") : placeholder}
+        aria-invalid={!!error}
+        aria-describedby={error ? errorId : undefined}
+        readOnly={pending}
+        onChange={(ev) => {
+          setDraft(ev.target.value);
+          setError(renameHint(ev.target.value));
+        }}
         onKeyDown={(ev) => {
-          if (ev.key === "Escape") {
-            ev.preventDefault();
-            ev.stopPropagation();
-            settledRef.current = true;
-            cancelInlineTreeEdit();
-            return;
-          }
-          if (ev.key === "Enter") {
-            ev.preventDefault();
-            ev.stopPropagation();
-            settledRef.current = true;
-            void commitInlineTreeEdit(ev.currentTarget.value);
-          }
+          if (isImeKey(ev.nativeEvent)) return;
+          if (ev.key !== "Escape" && ev.key !== "Enter") return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (ev.key === "Escape") cancel();
+          else void submit(ev.currentTarget);
         }}
         onBlur={(ev) => {
-          if (settledRef.current) return;
-          settledRef.current = true;
+          if (error || settledRef.current) return;
           const trimmed = ev.currentTarget.value.trim();
-          if (!trimmed || trimmed === initialValue) {
-            cancelInlineTreeEdit();
-          } else {
-            void commitInlineTreeEdit(trimmed);
-          }
+          if (!trimmed || trimmed === initialValue) cancel();
+          else void submit(ev.currentTarget);
         }}
       />
+      {rename && (
+        <span className="tree-rename-actions" onMouseDown={ev => ev.preventDefault()}>
+          <button type="button" tabIndex={-1} disabled={pending} aria-label={t("tree.ctxRename")}
+            onClick={() => { if (inputRef.current) void submit(inputRef.current); }}>
+            <Icon name="check" />
+          </button>
+          <button type="button" tabIndex={-1} disabled={pending} aria-label={t("modal.cancelBtn")} onClick={cancel}>
+            <Icon name="close" />
+          </button>
+        </span>
+      )}
+      {error && <span className="tree-inline-error" role="alert" id={errorId}>
+        <Icon name="alertTriangle" />{error}
+      </span>}
     </li>
   );
 }
@@ -440,6 +504,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
   const lang = hudLang ?? wb.currentLang;
   const activeFilter = wb.activeSidebarFolderFilter;
   const activeDocsViewMode = wb.activeSidebarDocsViewMode;
+  const listNavigation = useSidebarNavigation();
   const scopePillsRef = useRef<HTMLDivElement | null>(null);
 
   useSlidingTabIndicator(
@@ -619,6 +684,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
               <div
                 ref={scopePillsRef}
                 className="tree-scope-pills"
+                onKeyDown={navigateSidebarFilters}
                 role="tablist"
                 aria-label={t("sidebar.localDir")}
               >
@@ -636,6 +702,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                     className={`tree-scope-pill${activeFilter === tier ? " active" : ""}`}
                     data-folder-filter={tier}
                     aria-selected={activeFilter === tier}
+                    tabIndex={activeFilter === tier ? 0 : -1}
                     title={tier === "all" ? undefined : `${tier}/`}
                     onClick={(ev) => {
                       ev.stopPropagation();
@@ -651,6 +718,9 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
 
           <ul
             id="vault-file-list"
+            {...listNavigation}
+            role={isChronicleActive ? "group" : "tree"}
+            aria-label={t(isChronicleActive ? "sidebar.viewChronicle" : "sidebar.docs")}
             onScroll={() => {
               markSidebarScrolling();
               closeTreeContextMenu();
@@ -696,6 +766,11 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                       <li
                         key={row.key}
                         className={`tree-group-header tree-folder-row ${row.tierClass}${isTierBatchOpen ? " is-extract-open" : ""}${isContextTarget ? " is-context-target" : ""}`}
+                        data-nav-row=""
+                        role="treeitem"
+                        tabIndex={-1}
+                        aria-level={1}
+                        aria-expanded={!row.collapsed}
                         data-folder-tier={row.tier}
                         data-folder-collapsed={row.collapsed ? "true" : "false"}
                         data-context-target={isContextTarget ? "true" : undefined}
@@ -726,6 +801,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                               <button
                                 type="button"
                                 className="tree-inline-action-btn"
+                                tabIndex={-1}
                                 data-tree-quick="new-note"
                                 data-target-subdir=""
                                 title={t("tree.ctxNewNote")}
@@ -740,6 +816,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                               <button
                                 type="button"
                                 className="tree-inline-action-btn"
+                                tabIndex={-1}
                                 data-tree-quick="new-folder"
                                 data-target-subdir=""
                                 title={t("tree.ctxNewFolder")}
@@ -758,6 +835,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                               type="button"
                               id="sidebar-batch-extract-btn"
                               className={`tree-batch-extract-btn${isTierBatchOpen ? " active" : ""}`}
+                              tabIndex={-1}
                               data-tree-quick="batch-extract"
                               data-pending-count={row.pendingExtractPaths.length}
                               aria-haspopup="dialog"
@@ -798,6 +876,11 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         key={row.key}
                         className={`tree-subfolder-row${isContextTarget ? " is-context-target" : ""}`}
                         style={{ paddingLeft: `${row.indentPx}px` }}
+                        data-nav-row=""
+                        role="treeitem"
+                        tabIndex={-1}
+                        aria-level={row.depth + 1}
+                        aria-expanded={row.expanded}
                         data-source-subdir={row.subDir}
                         data-rel-dir={row.relDir}
                         data-folder-name={row.name}
@@ -838,6 +921,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                             <button
                               type="button"
                               className="tree-inline-action-btn"
+                              tabIndex={-1}
                               data-tree-quick="new-note"
                               data-target-subdir={row.subDir}
                               title={t("tree.ctxNewNote")}
@@ -852,6 +936,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                             <button
                               type="button"
                               className="tree-inline-action-btn"
+                              tabIndex={-1}
                               data-tree-quick="new-folder"
                               data-target-subdir={row.subDir}
                               title={t("tree.ctxNewSubfolder")}
@@ -900,6 +985,11 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                       style={
                         row.indentPx !== null ? { paddingLeft: `${row.indentPx}px` } : undefined
                       }
+                      data-nav-row=""
+                      role="treeitem"
+                      tabIndex={-1}
+                      aria-level={row.depth + 1}
+                      aria-selected={row.isActive}
                       data-rel-path={f.rel_path}
                       data-scoped-path={row.scopedPath}
                       data-file-name={row.basename}
@@ -947,6 +1037,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                           <button
                             type="button"
                             className={`tree-extract-action-btn${isExtractOpen ? " active" : ""}`}
+                            tabIndex={-1}
                             data-tree-quick="extract-source"
                             data-extract-source-path={f.rel_path}
                             aria-haspopup="dialog"
@@ -1009,6 +1100,10 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         <li
                           key={`cnode:${item.nodeId}:${item.docRelPath}:${item.lineNumber}`}
                           className={`chronicle-node-item status-${item.status}${isFocused ? " active" : ""}`}
+                          data-nav-row=""
+                          role="button"
+                          tabIndex={-1}
+                          aria-current={isFocused || undefined}
                           data-chronicle-node-id={item.nodeId}
                           data-clean-id={item.cleanId}
                           data-case-id={item.caseId}

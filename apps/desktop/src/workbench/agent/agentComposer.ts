@@ -19,6 +19,7 @@ import {
 } from "../core/dom.ts";
 import { installWorkbenchHooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
+import { isImeKey } from "../core/keyboard.ts";
 import { wb } from "../core/state.ts";
 import {
   resolveActiveSourceExtractionSelection,
@@ -426,7 +427,7 @@ installWorkbenchHooks({
 });
 
 export function onAgentComposerKeydown(ev: KeyboardEvent) {
-  if (ev.isComposing || ev.keyCode === 229) return;
+  if (isImeKey(ev)) return;
   if (agentPopoverMode) {
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();

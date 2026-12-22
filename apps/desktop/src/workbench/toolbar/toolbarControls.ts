@@ -9,6 +9,7 @@ import { showToast } from "../core/dom.ts";
 import { toggleCanvasDocScope } from "../core/hudModels.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
+import { isImeKey } from "../core/keyboard.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -337,7 +338,7 @@ export function wireCanvasDocScopeToggle(): void {
 
     scopeMenuEl.addEventListener("keydown", (ev) => {
       const target = ev.target as HTMLInputElement | null;
-      if (target?.id !== "scope-doc-search-input") return;
+      if (target?.id !== "scope-doc-search-input" || isImeKey(ev)) return;
       if (ev.key === "Escape") {
         ev.preventDefault();
         ev.stopPropagation();

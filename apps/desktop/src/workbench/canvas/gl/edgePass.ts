@@ -72,7 +72,10 @@ export interface GlEdgeInstanceInput {
   c2y: number;
   tx: number;
   ty: number;
-  colors: EdgeEndpointColorPair;
+  colors: EdgeEndpointColorPair & {
+    startRgb?: [number, number, number];
+    endRgb?: [number, number, number];
+  };
   fadeProfile: EdgeEndpointFadeProfile;
   coreWidth: number;
   coreAlphaScale: number;
@@ -129,27 +132,13 @@ interface EdgeSpriteProgramHandles {
   u_hdrOutput: WebGLUniformLocation | null;
 }
 
-function buildStripVertices(segments: EdgeSegmentTier): Float32Array {
-  // Triangle strip with (segments + 1) * 2 vertices -> 6 * segments triangles (TRIANGLES)
-  const out = new Float32Array(segments * 6 * 2);
-  let ptr = 0;
-  for (let i = 0; i < segments; i++) {
-    const t0 = i / segments;
-    const t1 = (i + 1) / segments;
-    // Triangle 1: (t0, -1), (t0, +1), (t1, -1)
-    out[ptr++] = t0;
-    out[ptr++] = -1;
-    out[ptr++] = t0;
-    out[ptr++] = 1;
-    out[ptr++] = t1;
-    out[ptr++] = -1;
-    // Triangle 2: (t1, -1), (t0, +1), (t1, +1)
-    out[ptr++] = t1;
-    out[ptr++] = -1;
-    out[ptr++] = t0;
-    out[ptr++] = 1;
-    out[ptr++] = t1;
-    out[ptr++] = 1;
+/** Each adjacent pair of segments shares both vertices at its joint. */
+export function buildStripVertices(segments: EdgeSegmentTier): Float32Array {
+  const out = new Float32Array((segments + 1) * 4);
+  for (let i = 0; i <= segments; i++) {
+    out[i * 4] = out[i * 4 + 2] = i / segments;
+    out[i * 4 + 1] = -1;
+    out[i * 4 + 3] = 1;
   }
   return out;
 }
@@ -461,7 +450,9 @@ export class CanvasGlEdgePass {
       panY: number;
       zoom: number;
       animTick: number;
-      edges: readonly GlEdgeInstanceInput[];
+      // A producer can reuse one scratch instance. Each read is packed into
+      // the tier buffer synchronously before the next edge is requested.
+      edges: readonly GlEdgeInstanceInput[] | { length: number; read(index: number): GlEdgeInstanceInput };
     },
   ): boolean {
     if (params.edges.length === 0) return true;
@@ -477,11 +468,14 @@ export class CanvasGlEdgePass {
     const { zoom, animTick, mode } = params;
     const is3d = mode === "3d";
 
-    for (let i = 0; i < params.edges.length; i++) {
-      const e = params.edges[i]!;
-      // A solid background strip needs neither arc length nor dash phase.
+    const edges = params.edges;
+    const read = "read" in edges ? edges.read : (i: number) => edges[i]!;
+    for (let i = 0; i < edges.length; i++) {
+      const e = read(i);
+      // Length only selects a tier. The shader measures curved dash positions
+      // independently, so fixed-tier strips can skip all four CPU distances.
       let approxLen = 1;
-      if (!e.coarse || e.dashPeriod > 0) {
+      if (!e.coarse) {
         const chordLen = Math.hypot(e.tx - e.sx, e.ty - e.sy);
         const ctrlLen =
           Math.hypot(e.c1x - e.sx, e.c1y - e.sy) +
@@ -491,8 +485,8 @@ export class CanvasGlEdgePass {
       }
       const tier = resolveEdgeSegmentTier(approxLen * zoom, e.coarse);
 
-      const startRgb = batchColorRgb01(e.colors.startHex);
-      const endRgb = batchColorRgb01(e.colors.endHex);
+      const startRgb = e.colors.startRgb ?? batchColorRgb01(e.colors.startHex);
+      const endRgb = e.colors.endRgb ?? batchColorRgb01(e.colors.endHex);
 
       // Fade is linear. Apply the per-frame depth factor here so the CPU
       // can keep one immutable fade profile for a settled wire.
@@ -764,7 +758,7 @@ export class CanvasGlEdgePass {
         this.stripDataByTier[tier].subarray(0, count * STRIP_FLOATS_PER_INSTANCE),
       );
       gl.bindVertexArray(this.stripHandles.vaoByTier[tier]);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, tier * 6, count);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (tier + 1) * 2, count);
     }
 
     // Draw instanced particles, chevrons, fork rings, and terminal discs

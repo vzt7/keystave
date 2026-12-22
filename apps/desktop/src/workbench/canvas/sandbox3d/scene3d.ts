@@ -175,6 +175,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     isDimmedOtherDoc: boolean;
     isActiveDoc: boolean;
     isSelectable: boolean;
+    selectionMember: boolean;
   };
 
   const sandboxNodes = new Map<string, SandboxNodeEntry3D>();
@@ -388,8 +389,8 @@ export function placeSandboxNodes3D(
       scale3d * (smoothPresence < 0.999 ? 0.78 + 0.22 * smoothPresence : 1.0) * morphExtrusionScale;
 
     const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
-    const isSelected =
-      docScopeState.isSelectable && isReachedAtScrubber && isNodeSelected(cleanId);
+    const selectionMember = hasSelection && isNodeSelected(cleanId);
+    const isSelected = docScopeState.isSelectable && isReachedAtScrubber && selectionMember;
     const isShiftPinned =
       docScopeState.isSelectable && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
 
@@ -650,6 +651,7 @@ export function placeSandboxNodes3D(
     let pair = animCache.placedPair as [string, PlacedEntry3D] | undefined;
     if (!entry || !pair) {
       entry = {
+        selectionMember,
         cleanId,
         meta,
         wx,
@@ -686,6 +688,7 @@ export function placeSandboxNodes3D(
       animCache.placedEntry = entry;
       animCache.placedPair = pair;
     } else {
+      entry.selectionMember = selectionMember;
       entry.wx = wx;
       entry.wy = wy;
       entry.wz = wz;

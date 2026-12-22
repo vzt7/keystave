@@ -38,14 +38,14 @@ export function orderSandboxCaptions3D(
   scene: SandboxScene3D,
   gpuPass: SandboxGpuPass3D,
 ) {
-  const { isNodeSelected, selectedCleanId } = scene;
+  const { selectedCleanId } = scene;
   const { visibleModels } = gpuPass;
   const captionModels = orderItemsByCanvasLayerRank(visibleModels, ([, entry]) => {
     const cleanId = entry.cleanId;
     return {
       isSelectable: entry.isSelectable,
       isOtherDoc: entry.isDimmedOtherDoc,
-      isSelected: entry.isSelectable && isNodeSelected(cleanId),
+      isSelected: entry.isSelectable && entry.selectionMember,
       isFocused: entry.isSelectable && cleanId === selectedCleanId,
       isHovered: entry.isSelectable && cleanId === wb.hoveredNodeId,
       isHighlightedEntity: entry.isHighlightedEntity,
@@ -72,7 +72,7 @@ export function drawSandboxNodes3D(
   gpuPass: SandboxGpuPass3D,
   captionPass: SandboxCaptionPass3D,
 ) {
-  const { isNodeSelected, rig, spotlightSet, whatIfByPivotMap } = scene;
+  const { rig, spotlightSet, whatIfByPivotMap } = scene;
   const {
     nextPluginChipHitBoxes,
     nextSwimlaneHeaderHitBoxes,
@@ -129,7 +129,7 @@ export function drawSandboxNodes3D(
     const isOtherDoc = item.isDimmedOtherDoc;
     const isForceKeep =
       !isOtherDoc &&
-      (isNodeSelected(cleanId) ||
+      (item.selectionMember ||
         wb.hoveredNodeId === cleanId ||
         item.expandMix > 0.01 ||
         item.isHighlightedEntity ||
@@ -165,7 +165,7 @@ export function drawSandboxNodes3D(
     const isOtherDoc = item.isDimmedOtherDoc;
     const isEmphasized =
       !isOtherDoc &&
-      (isNodeSelected(cleanId) ||
+      (item.selectionMember ||
         wb.hoveredNodeId === cleanId ||
         item.temporalPulse > 0.28 ||
         (Boolean(spotlightSet) && item.inSpotlight));

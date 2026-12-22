@@ -23,7 +23,9 @@ interface WavePulseEntry {
   strength: number;
 }
 
-const activeEdgeWaves = new Map<string, WavePulseEntry>();
+// Only a handful of sources participate in a pulse. Probe those first without
+// constructing a composite string for every visible edge on every frame.
+const activeEdgeWaves = new Map<string, Map<string, WavePulseEntry>>();
 const activeNodeWaves = new Map<string, WavePulseEntry>();
 let activeWaveOriginId: string | null = null;
 let activeWaveExpiresAtSec = 0;
@@ -34,10 +36,6 @@ function cleanId(id: string): string {
 
 function nowMonotonicSec(): number {
   return (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
-}
-
-function makeEdgeWaveKey(sourceCleanId: string, targetCleanId: string): string {
-  return `${sourceCleanId}->${targetCleanId}`;
 }
 
 function evalWaveBell(entry: WavePulseEntry, nowSec: number): number {
@@ -111,11 +109,17 @@ export function triggerCausalSelectionWave(
     maxEndSec = Math.max(maxEndSec, startSec + CAUSAL_WAVE_NODE_DURATION_SEC);
   };
 
+  let waveEdgeCount = 0;
   const recordEdgeWave = (src: string, tgt: string, startSec: number, strength: number) => {
-    if (activeEdgeWaves.size >= CAUSAL_WAVE_MAX_EDGES) return;
-    const key = makeEdgeWaveKey(src, tgt);
-    if (activeEdgeWaves.has(key)) return;
-    activeEdgeWaves.set(key, {
+    if (waveEdgeCount >= CAUSAL_WAVE_MAX_EDGES) return;
+    let targets = activeEdgeWaves.get(src);
+    if (!targets) {
+      targets = new Map();
+      activeEdgeWaves.set(src, targets);
+    }
+    if (targets.has(tgt)) return;
+    waveEdgeCount++;
+    targets.set(tgt, {
       startSec,
       durationSec: CAUSAL_WAVE_EDGE_DURATION_SEC,
       strength,
@@ -154,9 +158,9 @@ export function triggerCausalSelectionWave(
           visited.add(tgt);
           nextFrontier.push(tgt);
         }
-        if (activeEdgeWaves.size >= CAUSAL_WAVE_MAX_EDGES) break;
+        if (waveEdgeCount >= CAUSAL_WAVE_MAX_EDGES) break;
       }
-      if (activeEdgeWaves.size >= CAUSAL_WAVE_MAX_EDGES) break;
+      if (waveEdgeCount >= CAUSAL_WAVE_MAX_EDGES) break;
     }
     frontier = nextFrontier;
   }
@@ -184,7 +188,7 @@ export function sampleCausalWaveEdgeEnergy(
   nowSec = nowMonotonicSec(),
 ): number {
   if (activeEdgeWaves.size === 0 || nowSec >= activeWaveExpiresAtSec) return 0;
-  const entry = activeEdgeWaves.get(makeEdgeWaveKey(sourceCleanId, targetCleanId));
+  const entry = activeEdgeWaves.get(sourceCleanId)?.get(targetCleanId);
   return entry ? evalWaveBell(entry, nowSec) : 0;
 }
 

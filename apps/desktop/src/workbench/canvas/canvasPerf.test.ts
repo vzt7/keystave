@@ -62,6 +62,7 @@ import {
   syncSandboxSceneReach3D,
 } from "./sandboxProjection.ts";
 import {
+  buildStripVertices,
   encodeCometSpriteExtra,
   evaluateGpuCometParticlePhase,
   resolveEdgeSegmentTier,
@@ -157,7 +158,8 @@ import {
   getSceneStaticBuildCount,
   resetSceneStaticCache,
 } from "./sceneStatic.ts";
-import { prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
+import { placeSandboxNodes3D, prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
+import { routeSandboxEdges3D } from "./sandbox3d/edges3d.ts";
 import {
   cardObstacleBounds2D,
   sculptureObstacleBounds3D,
@@ -1514,6 +1516,7 @@ function createMockWebGL2Context(): WebGL2RenderingContext {
     ONE: 1,
     ONE_MINUS_SRC_ALPHA: 0x0303,
     TRIANGLES: 0x0004,
+    TRIANGLE_STRIP: 0x0005,
     getExtension: () => ({}),
     createShader: () => ({}),
     shaderSource: () => {},
@@ -1748,14 +1751,32 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
     assert.equal(extra % 4, 2);
   });
 
+  it("shares strip joints without changing any triangle, including the winding of alternate faces", () => {
+    for (const segments of [8, 16, 32] as const) {
+      const strip = buildStripVertices(segments);
+      assert.equal(strip.length, 4 * (segments + 1));
+      const vertex = (i: number) => [strip[2 * i], strip[2 * i + 1]];
+      for (let i = 0; i < segments; i++) {
+        const a = i / segments;
+        const b = (i + 1) / segments;
+        const j = i * 2;
+        assert.deepEqual([vertex(j), vertex(j + 1), vertex(j + 2)], [[a, -1], [a, 1], [b, -1]]);
+        assert.deepEqual([vertex(j + 2), vertex(j + 1), vertex(j + 3)], [[b, -1], [a, 1], [b, 1]]);
+      }
+    }
+  });
+
   it("renders instanced Bezier strips, comet particles, chevrons, and fork rings via WebGL2", () => {
     const mockGl = createMockWebGL2Context();
-    let instancedDraws = 0;
-    mockGl.drawArraysInstanced = (() => {
-      instancedDraws++;
-    }) as typeof mockGl.drawArraysInstanced;
-
-    const ok = sharedCanvasEdgePass.renderEdges(mockGl, {
+    const draws: number[][] = [];
+    const uploads: Float32Array[] = [];
+    mockGl.drawArraysInstanced = (mode, start, count, instances) => {
+      draws.push([mode, start, count, instances]);
+    };
+    mockGl.bufferSubData = ((_target: number, _offset: number, data: Float32Array) => {
+      uploads.push(data.slice());
+    }) as typeof mockGl.bufferSubData;
+    const frame = {
       mode: "3d",
       pixelWidth: 1280,
       pixelHeight: 800,
@@ -1837,7 +1858,7 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
           dashPeriod: 10,
           dashDuty: 0.6,
           dashPhase: 12,
-          smoothHighlight: 0.4,
+          smoothHighlight: 0.85, // activate the packet overlay above its 0.56 gate
           smoothParticle: 0.6,
           edgeTemporalPresence: 1.0,
           allowParticles: true,
@@ -1854,10 +1875,26 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
           relationMarkSize: 0,
         },
       ],
-    });
-    assert.equal(ok, true);
-    // Tier 8 strip + Tier 32 strip + 1 sprite batch = 3 instanced draw calls total!
-    assert.equal(instancedDraws, 3);
+    } satisfies Parameters<typeof sharedCanvasEdgePass.renderEdges>[1];
+    assert.equal(sharedCanvasEdgePass.renderEdges(mockGl, frame), true);
+    assert.deepEqual(draws.slice(0, 2), [
+      [mockGl.TRIANGLE_STRIP, 0, 18, 1],
+      [mockGl.TRIANGLE_STRIP, 0, 66, 2], // dashed wire plus its packet overlay
+    ]);
+    assert.equal(draws.length, 3); // one additional sprite batch
+
+    // A streaming producer can overwrite its scratch object on the very next read.
+    const expected = uploads.splice(0);
+    const scratch = { ...frame.edges[0]! };
+    assert.equal(sharedCanvasEdgePass.renderEdges(mockGl, {
+      ...frame,
+      edges: {
+        length: frame.edges.length,
+        read: (i) => Object.assign(scratch, frame.edges[i]!),
+      },
+    }), true);
+    assert.deepEqual(uploads, expected);
+    assert.deepEqual(draws.slice(3), draws.slice(0, 3));
     sharedCanvasEdgePass.resetGlHandles();
   });
 });
@@ -4459,6 +4496,59 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     } as unknown as CanvasRenderingContext2D;
   }
 
+  it("keeps every arch through lifts, focus changes and a same-size change of visible endpoints", () => {
+    const snap = buildP3TestSnapshot(80, 320, 1);
+    setHeadlessTestSnapshot(snap as never, { viewMode: "3d", canvasScopeMode: "project" });
+    resetSceneStaticCache();
+    try {
+      const scene = prepareSandboxScene3D(snap as never);
+      placeSandboxNodes3D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
+      const route = () => routeSandboxEdges3D(snap as never, scene, {
+        canvasRect3d: { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 },
+        sdfScene: { denseMotion: true },
+      } as never);
+      const initial = route();
+      assert.equal(initial.preparedEdges3d.length, 320);
+      const first = initial.preparedEdges3d[0]!;
+      const point = first.s;
+      const obstacle = initial.sceneSculptureObstacles3D.find(o => o.id === point.cleanId)!;
+      const prevY = first.roofSpline.startY;
+      point.wz += 8;
+      point.roofY -= 6;
+      point.selectionMember = true;
+      scene.hasSelection = true;
+      const focused = route();
+      const lifted = focused.preparedEdges3d.find(item => item.edgeIdx === first.edgeIdx)!;
+      assert.equal(lifted.roofSpline.startY, prevY - 6);
+      assert.equal(lifted.isEdgeHighlighted, true);
+      assert.equal(obstacle.wz, point.wz);
+      const ranks = focused.preparedEdges3d.map(item => item.drawRank);
+      assert.deepEqual(ranks, ranks.slice().sort((a, b) => a - b));
+
+      // The fixture has equal out-degree. Exchange endpoints of equal total
+      // degree so the old order cannot be validated by the edge count alone.
+      const placed = scene.placedNodesByMappedIdx;
+      const degree = placed.map(node => focused.preparedEdges3d.filter(e => e.s === node || e.tNode === node).length);
+      const i = degree.findIndex((d, k) => d > 0 && degree.indexOf(d) < k);
+      assert.ok(i >= 0);
+      const j = degree.indexOf(degree[i]!);
+      const a = placed[i]!;
+      const b = placed[j]!;
+      placed[i] = undefined;
+      const count = route().preparedEdges3d.length;
+      placed[i] = a;
+      placed[j] = undefined;
+      const changed = route().preparedEdges3d;
+      assert.equal(count, 320 - degree[i]!);
+      assert.equal(changed.length, count);
+      assert.ok(changed.every(e => e.s !== b && e.tNode !== b));
+      assert.ok(changed.some(e => e.s === a || e.tNode === a));
+    } finally {
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+    }
+  });
+
   it("T3.1: probes OffscreenCanvas, transferControlToOffscreen, WebGL2 and Worker rAF support", async () => {
     const report = await probeOffscreenCanvasWorkerSupport();
     assert.equal(typeof report.mainThread.hasOffscreenCanvas, "boolean");
@@ -5139,6 +5229,7 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
 
       // Hop 0 edge (`a->b`) peaks immediately; hop 1 edge (`b->c`) waits for hop delay
       assert.ok(sampleCausalWaveEdgeEnergy("a", "b", 10.12) > 0.25);
+      assert.equal(sampleCausalWaveEdgeEnergy("b", "a", 10.12), 0, "reverse wire has no pulse");
       assert.equal(sampleCausalWaveEdgeEnergy("b", "c", 10.12), 0);
       assert.ok(sampleCausalWaveEdgeEnergy("b", "c", 10.0 + CAUSAL_WAVE_HOP_DELAY_SEC + 0.14) > 0.15);
       assert.equal(sampleCausalWaveEdgeEnergy("c", "d", 10.6), 0, "hop 3 stays bounded");
@@ -5163,7 +5254,7 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
         if (sampleCausalWaveEdgeEnergy("root", `leaf-${i}`, 20.15) > 0) activeEdgeCount += 1;
         if (sampleCausalWaveNodeEnergy(`leaf-${i}`, 20.25) > 0) activeNodeCount += 1;
       }
-      assert.ok(activeEdgeCount <= CAUSAL_WAVE_MAX_EDGES);
+      assert.equal(activeEdgeCount, CAUSAL_WAVE_MAX_EDGES);
       assert.ok(activeNodeCount <= CAUSAL_WAVE_MAX_NODES);
     } finally {
       resetCausalWaveForTest();

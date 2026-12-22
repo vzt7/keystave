@@ -19,7 +19,7 @@ layout(location = 4) in vec4 a_endColor;
 // a_widths: (coreWidth, auraWidth, ribbonWidth, midAlpha)
 layout(location = 5) in vec4 a_widths;
 // a_styleParams: (auraAlpha, ribbonAlpha, dashPeriod, dashDuty)
-// dashDuty < 0 encodes packet mode; dashPeriod == 0 means solid wire
+// Positive period and duty enable dashes, including packet overlays.
 layout(location = 6) in vec4 a_styleParams;
 // a_extraParams: (dashPhase, coreAlphaScale, approxLength, colorHold)
 // colorHold: 0 = linear start-to-end color; h > 0 = change within the first h; h < 0 = within the last |h|
@@ -105,7 +105,9 @@ void main() {
   gl_Position = vec4(ndc, 0.0, 1.0);
   v_t = t;
   v_perpDist = side * halfExtent;
-  v_arcPos = evalArcLengthToT(p0, p1, p2, p3, t);
+  // Solid wires never sample the dash coordinate.
+  v_arcPos = a_styleParams.z > 0.1 && a_styleParams.w > 0.0
+    ? evalArcLengthToT(p0, p1, p2, p3, t) : 0.0;
   v_startRgb = a_startColor.rgb;
   v_endRgb = a_endColor.rgb;
   v_fadeAlphas = vec3(a_startColor.a, a_widths.w, a_endColor.a);

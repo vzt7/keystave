@@ -40,7 +40,7 @@ export function renderSandboxGpuBase3D(
   territoryLayout: SandboxTerritoryLayout3D,
   activelyDraggedNodeId: string | null = null,
 ) {
-  const { isNodeSelected, primarySandboxEntries, rig, selectedCleanId } = scene;
+  const { primarySandboxEntries, rig, selectedCleanId } = scene;
   const { preparedTerritories } = territoryLayout;
   const canvasRect3d = computeVisibleCanvasRect3D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   // Filter visible 3D node models first, then depth-sort only the visible subset
@@ -54,7 +54,7 @@ export function renderSandboxGpuBase3D(
       const cleanId = item.cleanId;
       const isOtherDoc = item.isDimmedOtherDoc;
       const forceKeep = shouldKeepNodeUnculled({
-        isSelected: !isOtherDoc && isNodeSelected(cleanId),
+        isSelected: !isOtherDoc && item.selectionMember,
         isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
         isFocused: !isOtherDoc && cleanId === selectedCleanId,
         expandMix: item.expandMix,
@@ -92,7 +92,7 @@ export function renderSandboxGpuBase3D(
       wz: item.wz,
       archetypeCode,
       statusRgb: batchColorRgb01(accentHex),
-      isFocused: !isOtherDoc && isNodeSelected(cleanId),
+      isFocused: !isOtherDoc && item.selectionMember,
       isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
       inSpotlight: !isOtherDoc ? item.inSpotlight && branchAlpha >= 0.55 : false,

@@ -441,33 +441,95 @@
   flex-shrink: 0;
   min-height: 24px;
 }
-.ks-nd-id-btn {
+.ks-nd-id-btn,
+.ks-nd-id-main {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 5px;
+  min-width: 0;
   border-radius: 4px;
   border: 1px solid transparent;
   background: transparent;
+}
+.ks-nd-id-btn {
+  padding: 0;
   font-family: var(--font-mono);
   font-size: 11px;
   color: #8f8d87;
   cursor: pointer;
-  min-width: 0;
-  max-width: 108px;
+  white-space: nowrap;
   -webkit-user-select: text;
   user-select: text;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.ks-nd-id-btn > span {
+.ks-nd-id-main {
+  gap: 4px;
+  padding: 2px 5px;
+  max-width: 108px;
+}
+.ks-nd-id-value {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.ks-nd-id-btn:hover {
-  background: rgba(255, 255, 255, 0.05);
+.ks-nd-id-btn[data-copied="false"]:hover .ks-nd-id-main,
+.ks-nd-id-btn[data-copied="true"]:hover {
+  background: var(--surface-control-hover);
   border-color: rgba(255, 255, 255, 0.1);
+}
+.ks-nd-id-btn:focus-visible {
+  outline: none;
+}
+.ks-nd-id-btn[data-copied="false"]:focus-visible .ks-nd-id-main,
+.ks-nd-id-btn[data-copied="true"]:focus-visible {
+  border-color: #a9a5e5;
+}
+.ks-nd-id-btn:is(:hover, :focus-visible) {
   color: #faf9f5;
+}
+.ks-nd-id-btn[data-copied="true"] {
+  color: #8cd8b7;
+}
+/* Reserve the translated prefix so neither the ID nor the badges move. */
+.ks-nd-id-feedback {
+  padding-left: 6px;
+  opacity: 0;
+  transform: translateX(6px);
+}
+.ks-nd-id-feedback:empty::before {
+  content: attr(data-label);
+}
+.ks-nd-id-btn[data-copied="true"] .ks-nd-id-feedback {
+  opacity: 1;
+  transform: translateX(0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ks-nd-id-btn,
+  .ks-nd-id-main {
+    transition: background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
+  }
+  .ks-nd-id-feedback {
+    transition: opacity 145ms ease, transform 180ms ease;
+  }
+  .ks-nd-id-btn[data-copied="true"] .ks-nd-id-feedback {
+    transition: opacity 170ms ease 40ms, transform 270ms var(--ease-spatial) 40ms;
+  }
+}
+.ks-nd-id-manual {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ks-nd-id-manual input {
+  width: 10ch;
+  min-width: 0;
+  padding: 2px 4px;
+  font: 11px var(--font-mono);
+  color: var(--text-primary);
+  background: var(--surface-well);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .ks-nd-close-btn {
   width: 24px;

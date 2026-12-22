@@ -2,6 +2,7 @@
 // Markup & event wiring live in `workbench/ui/FirstRunOnboardingIsland.tsx`.
 import { createStore } from "zustand/vanilla";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
+import { COPY_FEEDBACK_MS, writeClipboardText } from "../core/clipboard.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, getTauriInvoke, probeAgentEnvironment } from "../core/ipc.ts";
@@ -773,9 +774,7 @@ export async function copyOnboardingMcpSnippet(): Promise<void> {
   const snippet = buildMcpClientSnippet(client);
   firstRunOnboardingStore.setState({ ...resetCopyFeedback(), copiedMcpClient: null });
   const revision = copyRevision;
-  try {
-    await navigator.clipboard.writeText(snippet);
-  } catch {
+  if (!await writeClipboardText(snippet)) {
     if (revision === copyRevision) firstRunOnboardingStore.setState({ copyFailed: true });
     return;
   }
@@ -784,8 +783,7 @@ export async function copyOnboardingMcpSnippet(): Promise<void> {
   copyFlashTimer = setTimeout(() => {
     copyFlashTimer = null;
     firstRunOnboardingStore.setState({ copyFlashing: false });
-  }, 1500);
-  showToast(t("agent.copied"), "MCP");
+  }, COPY_FEEDBACK_MS);
 }
 
 export async function runMcpSelfCheck(): Promise<void> {

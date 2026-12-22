@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Button } from "#components/ui/button";
 import {
@@ -8,6 +8,7 @@ import { Textarea } from "#components/ui/textarea";
 import { dialogStore, type DraftRecovery } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
+import { CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 export function DraftRecoveryDialog() {
@@ -16,19 +17,13 @@ export function DraftRecoveryDialog() {
   const [confirming, setConfirming] = useState<DraftRecovery | null>(null);
   const [saving, setSaving] = useState<DraftRecovery | null>(null);
   const preview = useRef<HTMLTextAreaElement>(null);
+  const { copy, copiedKind, manual } = useCopyFeedback(confirming === draft ? null : draft);
+  useLayoutEffect(() => {
+    if (manual?.canFocus) preview.current?.select();
+  }, [manual]);
   if (!draft) return null;
   const busy = saving === draft;
   const discard = confirming === draft;
-  const copy = async () => {
-    // Manual selection remains available on WebViews without clipboard access.
-    preview.current?.select();
-    try {
-      await navigator.clipboard.writeText(draft.markdown);
-      showToast(t("agent.copied"), "OK");
-    } catch (error) {
-      showToast(String(error), "ERROR");
-    }
-  };
   const save = async () => {
     setSaving(draft);
     try {
@@ -55,6 +50,7 @@ export function DraftRecoveryDialog() {
           <Textarea ref={preview} readOnly value={draft.markdown} className="h-[28vh] resize-none font-mono" />
         </label>
         {draft.copyPath && !discard && <code className="break-all text-xs">{draft.copyPath}</code>}
+        {manual && !discard && <span role="alert" className="text-xs">{t("copy.failed")}</span>}
         <DialogFooter>
           {discard ? (
             <>
@@ -64,7 +60,9 @@ export function DraftRecoveryDialog() {
           ) : (
             <>
               <Button variant="ghost" disabled={busy} onClick={() => setConfirming(draft)}>{t("doc.recoveryDiscard")}</Button>
-              <Button variant="outline" disabled={busy} onClick={() => void copy()}>{t("doc.recoveryCopy")}</Button>
+              <Button variant="outline" disabled={busy || !draft.markdown} onClick={() => void copy("draft", draft.markdown)}>
+                <CopyFeedback copied={copiedKind === "draft"} label={t("doc.recoveryCopy")} />
+              </Button>
               {draft.copyPath && <Button disabled={busy} onClick={() => void save()}>{t("doc.recoverySave")}</Button>}
             </>
           )}

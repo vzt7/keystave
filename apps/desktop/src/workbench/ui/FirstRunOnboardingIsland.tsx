@@ -59,6 +59,7 @@ import { resolveModelProviderBrand } from "../settings/modelProviderBrand.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { AgentBrandLogo, ModelProviderLogo } from "./AgentBrandLogo.tsx";
 import { OnboardingReadyHero } from "./OnboardingReadyHero.tsx";
+import { CopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
 import { useOnboardingTrackMotion } from "./useOnboardingTrackMotion.ts";
 
@@ -1280,7 +1281,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           role="status"
                           data-copy-failed={s.copyFailed}
                         >
-                          {s.copyFailed ? t("onboarding.copyFailed") : mcpHintTextForClient(s.mcpClient, lang)}
+                          {s.copyFailed ? t("copy.failed") : mcpHintTextForClient(s.mcpClient, lang)}
                         </span>
                         <button
                           type="button"
@@ -1292,14 +1293,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             void copyOnboardingMcpSnippet();
                           }}
                         >
-                          <Icon name={s.copyFlashing ? "check" : "copy"} />
-                          <span id="onboarding-copy-mcp-label">
-                            {s.copyFlashing
-                              ? t("onboarding.copiedLabel")
-                              : s.mcpClient === "prompt"
-                                ? t("onboarding.copyPromptBtn")
-                                : t("agent.copyCmd")}
-                          </span>
+                          <CopyFeedback
+                            icon
+                            copied={s.copyFlashing}
+                            labelId="onboarding-copy-mcp-label"
+                            label={t(s.mcpClient === "prompt" ? "onboarding.copyPromptBtn" : "agent.copyCmd")}
+                          />
                         </button>
                       </div>
                       <code ref={mcpCodeRef} key={s.mcpClient} className="ks-onb-code-snippet" id="onboarding-mcp-code">

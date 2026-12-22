@@ -1,4 +1,5 @@
 // Topbar multi-app "Open With" Split Button, store bridge for `<OpenTargetMenuIsland />`, and project summary builder.
+import { writeClipboardText } from "../core/clipboard.ts";
 import { resolveOpenTargetIconSvg, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { listOpenTargets, openProjectWithTarget, revealInFileManager } from "../core/ipc.ts";
@@ -113,14 +114,7 @@ function getActiveProjectRootForCopy(): string {
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (!text) return false;
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below for restricted WebView clipboard contexts.
-    }
-  }
+  if (await writeClipboardText(text)) return true;
   if (typeof document === "undefined") return false;
   const textarea = document.createElement("textarea");
   textarea.value = text;

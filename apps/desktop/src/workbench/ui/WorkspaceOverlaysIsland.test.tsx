@@ -197,6 +197,40 @@ describe("WorkspaceOverlaysIsland", () => {
     expect(ipcCalls.some((c) => c.cmd === "wake_workbench_from_tray")).toBe(true);
   });
 
+  it("only confirms an accepted lightweight command and clears the result when the command changes", async () => {
+    const old = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      const updateCommand = (cmd: string) => {
+        const snap = makeSnapshot({
+          system_tray: { ...makeSnapshot().system_tray!, runtime_mode: "headless_mcp", builtin_mcp_stdio_cmd: cmd },
+        });
+        wb.SNAP = snap;
+        hudStore.getState().setSnapshot(snap);
+        syncSystemTrayAndLightweightUi();
+      };
+      const command = 'keystave-desktop-tauri --mcp --vault "/tmp/demo project"';
+      updateCommand(command);
+      render(<WorkspaceOverlaysIsland />);
+      const button = document.getElementById("lightweight-copy-mcp-btn")!;
+      const hud = document.getElementById("ks-lightweight-mcp-hud")!;
+      await act(async () => { fireEvent.click(button); });
+      expect(writeText).toHaveBeenCalledWith(command);
+      expect(button.textContent).toBe("复制 MCP 命令");
+      expect(hud.querySelector('[role="alert"]')).not.toBeNull();
+      await act(async () => { fireEvent.click(button); });
+      expect(button.textContent).toBe("已复制");
+      expect(hud.querySelector('[role="alert"]')).toBeNull();
+      act(() => updateCommand("keystave mcp"));
+      expect(button.textContent).toBe("复制 MCP 命令");
+      expect(ipcCalls).toHaveLength(0);
+    } finally {
+      if (old) Object.defineProperty(navigator, "clipboard", old);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("updates overlay copy reactively when HUD language switches", () => {
     const snap = makeSnapshot({ has_active_project: false });
     wb.SNAP = snap;

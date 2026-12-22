@@ -18,7 +18,7 @@ import { closeSettingsModal } from "../settings/settingsModal.ts";
 import { enterLightweightMode, syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
 import { buildMcpClientSnippet, stepSystemTrayRuntimeState } from "../tray/trayModel.ts";
 import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySettingsStore.ts";
-import { useMcpCopy } from "./useMcpCopy.tsx";
+import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 interface McpClientRowSpec {
@@ -95,9 +95,11 @@ export function SettingsMcpIsland({
   const hudLang = useHudStore((s) => s.lang);
   useStore(traySettingsStore, (s) => s.revision);
   const [activeClient, setActiveClient] = useState<McpClientRowSpec["kind"]>("prompt");
-  const { copy, copiedKind, fallback } = useMcpCopy(activeClient);
   const mcpTabsRef = useRef<HTMLDivElement | null>(null);
   const snap = storeSnap ?? wb.SNAP;
+  const { copy, copiedKind, manual } = useCopyFeedback(JSON.stringify([
+    snap?.active_project_id, snap?.active_project_root, activeClient, hudLang,
+  ]));
 
   useSlidingTabIndicator(
     mcpTabsRef,
@@ -367,7 +369,7 @@ export function SettingsMcpIsland({
                         void handleCopyMcp(row.kind);
                       }}
                     >
-                      <span>{isCopied ? t("settings.mcpCopied") : t(row.copyLabelKey)}</span>
+                      <CopyFeedback copied={isCopied} label={t(row.copyLabelKey)} />
                     </button>
                   </span>
                 </div>
@@ -383,7 +385,7 @@ export function SettingsMcpIsland({
             );
           })}
         </div>
-        {fallback}
+        {manual && <CopyFallback text={manual.text} />}
       </div>
 
       <div className="ks-settings-group" id="settings-tray-display-group">

@@ -402,6 +402,46 @@ test("SidebarDocsIsland unifies single-file, right-click, and batch extraction t
   expect(singleExtractCalls.length).toBe(1);
 });
 
+test.each(["single", "batch"])("sidebar %s prompt copy offers the attempted text and retries without an Agent turn", async mode => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const attempts: string[] = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text: string) => {
+        attempts.push(text);
+        if (attempts.length === 1) throw new Error("denied");
+      },
+    },
+  });
+  try {
+    applySnap(makeSampleSnap("sources/alpha.md"));
+    render(<SidebarDocsIsland />);
+    const trigger = mode === "single"
+      ? '.tree-extract-action-btn[data-extract-source-path="sources/beta.md"]'
+      : "#sidebar-batch-extract-btn";
+    fireEvent.click(document.querySelector(trigger)!);
+    const popover = document.getElementById("source-extract-confirm-popover")!;
+    const copy = popover.querySelector('[data-extract-popover-action="copy-mcp-prompt"]')!;
+    await act(async () => { fireEvent.click(copy); });
+    expect(copy.textContent).not.toContain("已复制");
+    expect(popover.querySelector("textarea")?.value).toBe(attempts[0]);
+    expect(attempts[0]).toContain("sources/beta.md");
+    expect(attempts[0]?.includes("research/deep.md")).toBe(mode === "batch");
+    await act(async () => { fireEvent.click(copy); });
+    expect(attempts).toEqual([attempts[0], attempts[0]]);
+    expect(popover.isConnected).toBe(true);
+    expect(popover.querySelector("textarea")).toBeNull();
+    expect(copy.textContent).toBe("已复制");
+    expect(singleExtractCalls).toHaveLength(0);
+    expect(batchExtractCalls).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  } finally {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
 test("SidebarDocsIsland emphasizes MCP copy prompt inside confirmation popover when BYOK is off", () => {
   const snap = makeSampleSnap("sources/beta.md");
   (snap as unknown as { byok: Record<string, unknown> }).byok = {

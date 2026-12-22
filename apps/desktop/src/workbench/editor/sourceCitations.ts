@@ -8,6 +8,7 @@ import {
 } from "../agent/agentOnboardingModel.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { resolveCanvasDocVaultFile } from "../core/canvasScope.ts";
+import { writeClipboardText } from "../core/clipboard.ts";
 import { cleanNodeIdOf, findSnapNode, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
@@ -265,31 +266,22 @@ export async function extractActiveSourceToCase(
   });
 }
 
-export async function copySourceExtractMcpPrompt(
-  override?: ActiveSourceExtractionSelection,
-): Promise<string> {
+function singleExtractPrompt(override?: ActiveSourceExtractionSelection): string {
   const resolved = override ?? resolveActiveSourceExtractionSelection();
   if (!resolved.sourcePath) return "";
-  const prompt = buildSourceExtractionAgentPrompt({
+  return buildSourceExtractionAgentPrompt({
     sourcePath: resolved.sourcePath,
     rawExcerpt: resolved.rawExcerpt,
     lineRange: resolved.lineRange,
     lang: wb.currentLang,
   });
-  try {
-    await navigator.clipboard?.writeText(prompt);
-  } catch {
-    // Clipboard may be unavailable in headless environments
-  }
-  showToast(t("doc.extractCopiedMcpToast"), "MCP PROMPT");
-  return prompt;
 }
 
-export async function copyBatchSourceExtractMcpPrompt(batchPaths: readonly string[]): Promise<string> {
+function batchExtractPrompt(batchPaths: readonly string[]): string {
   if (!wb.SNAP) return "";
   const onboard = resolveProjectOnboardingState(wb.SNAP);
   const picked = batchPaths.map((p) => p.trim()).filter(Boolean);
-  const prompt = buildExternalMcpOnboardPrompt({
+  return buildExternalMcpOnboardPrompt({
     projectId: onboard.projectId,
     projectName: onboard.projectName,
     unextractedCount: picked.length || onboard.unextractedSources || onboard.totalSources,
@@ -297,13 +289,25 @@ export async function copyBatchSourceExtractMcpPrompt(batchPaths: readonly strin
     scopeKind: "pending_batch",
     lang: wb.currentLang,
   });
-  try {
-    await navigator.clipboard?.writeText(prompt);
-  } catch {
-    // Clipboard may be unavailable in headless environments
+}
+
+// Keep non-React callers on the checked write path. The popover owns its own feedback.
+async function copyExtractPrompt(prompt: string): Promise<string> {
+  if (!prompt) return "";
+  if (!await writeClipboardText(prompt)) {
+    showToast(t("copy.retry"), "ERROR");
+    return "";
   }
   showToast(t("doc.extractCopiedMcpToast"), "MCP PROMPT");
   return prompt;
+}
+
+export function copySourceExtractMcpPrompt(override?: ActiveSourceExtractionSelection) {
+  return copyExtractPrompt(singleExtractPrompt(override));
+}
+
+export function copyBatchSourceExtractMcpPrompt(batchPaths: readonly string[]) {
+  return copyExtractPrompt(batchExtractPrompt(batchPaths));
 }
 
 export interface ToggleSourceExtractPopoverOptions {
@@ -407,31 +411,27 @@ export function toggleSourceExtractConfirmPopover(
   });
 }
 
-function consumeExtractPopover(copyPrompt: boolean): void {
-  const { isOpen, scope, mode, batchPaths } = sourceExtractPopoverState;
-  const capturedSingle: ActiveSourceExtractionSelection = {
+function selectedSource() {
+  return {
     sourcePath: sourceExtractPopoverState.sourcePath ?? undefined,
     rawExcerpt: sourceExtractPopoverState.rawExcerpt ?? undefined,
     lineRange: sourceExtractPopoverState.lineRange ?? undefined,
   };
-  closeSourceExtractConfirmPopover("confirm");
-  if (!isOpen || !scope || !matchesScope(scope, wb.SNAP)) return;
-  if (mode === "batch") {
-    if (copyPrompt) void copyBatchSourceExtractMcpPrompt(batchPaths);
-    else void hooks.extractBatchSourcesViaAgent({ sourcePaths: [...batchPaths] });
-  } else if (copyPrompt) {
-    void copySourceExtractMcpPrompt(capturedSingle);
-  } else {
-    void extractActiveSourceToCase(capturedSingle);
-  }
+}
+
+export function sourceExtractPopoverPrompt(): string {
+  const { isOpen, scope, mode, batchPaths } = sourceExtractPopoverState;
+  if (!isOpen || !scope || !matchesScope(scope, wb.SNAP)) return "";
+  return mode === "batch" ? batchExtractPrompt(batchPaths) : singleExtractPrompt(selectedSource());
 }
 
 export function confirmSourceExtractPopover(): void {
-  consumeExtractPopover(false);
-}
-
-export function copyMcpFromSourceExtractPopover(): void {
-  consumeExtractPopover(true);
+  const { isOpen, scope, mode, batchPaths } = sourceExtractPopoverState;
+  const single = selectedSource();
+  closeSourceExtractConfirmPopover("confirm");
+  if (!isOpen || !scope || !matchesScope(scope, wb.SNAP)) return;
+  if (mode === "batch") void hooks.extractBatchSourcesViaAgent({ sourcePaths: [...batchPaths] });
+  else void extractActiveSourceToCase(single);
 }
 
 export async function returnFromSourceBreadcrumb(): Promise<void> {

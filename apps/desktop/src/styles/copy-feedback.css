@@ -1,0 +1,113 @@
+/* Reserve both translated labels. Animated layers never move the parent button. */
+.ks-copy-feedback {
+  display: inline-grid;
+  place-items: center;
+  pointer-events: none;
+}
+.ks-copy-idle,
+.ks-copy-result {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ks-copy-feedback [data-label]:empty::before {
+  content: attr(data-label);
+}
+.ks-copy-feedback[data-copied="true"] {
+  color: var(--copy-success, #8cd8b7);
+}
+.ks-modal-submit-btn,
+.source-extract-confirm-btn.is-primary {
+  --copy-success: #146044;
+}
+.ks-copy-idle[aria-hidden="true"] {
+  opacity: 0;
+  transform: translateX(-5px);
+}
+.ks-copy-result[aria-hidden="true"] {
+  opacity: 0;
+  transform: translateX(6px);
+}
+.ks-copy-manual {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.5;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ks-copy-manual textarea {
+  min-height: 64px;
+  max-height: 132px;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ks-copy-feedback {
+    transition: color var(--dur-interactive) ease;
+  }
+  .ks-copy-idle, .ks-copy-result {
+    transition: opacity 130ms ease, transform 180ms var(--ease-spatial);
+  }
+  .ks-copy-idle[aria-hidden="false"] {
+    transition-delay: 60ms;
+  }
+  .ks-copy-result[aria-hidden="false"] {
+    transition: opacity 170ms ease 40ms, transform 270ms var(--ease-spatial) 40ms;
+  }
+}
+
+.ks-copy-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.ks-copy-mark > [data-slot="icon"],
+.ks-check-reveal {
+  grid-area: 1 / 1;
+}
+.ks-copy-mark[data-copied="true"] > [data-slot="icon"] {
+  opacity: 0;
+  transform: scale(.62);
+}
+/* Inverse translations reveal the existing check along its stroke without moving it. */
+.ks-check-reveal {
+  display: flex;
+  overflow: hidden;
+  transform: translateX(-100%);
+}
+.ks-check-reveal > [data-slot="icon"] {
+  transform: translateX(100%);
+}
+.ks-copy-mark[data-copied="true"] .ks-check-reveal,
+.ks-copy-mark[data-copied="true"] .ks-check-reveal > [data-slot="icon"] {
+  transform: translateX(0);
+}
+@keyframes ksCopySettle {
+  from { transform: scale(.82); }
+  65% { transform: scale(1.1); }
+  to { transform: scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ks-copy-mark > [data-slot="icon"] {
+    transition: transform 140ms var(--ease-spatial) 60ms, opacity 120ms ease 60ms;
+  }
+  .ks-copy-mark[data-copied="true"] > [data-slot="icon"] {
+    transition: transform 100ms ease-in, opacity 100ms ease-in;
+  }
+  .ks-check-reveal,
+  .ks-check-reveal > [data-slot="icon"] {
+    transition: transform 130ms ease;
+  }
+  .ks-copy-mark[data-copied="true"] .ks-check-reveal,
+  .ks-copy-mark[data-copied="true"] .ks-check-reveal > [data-slot="icon"] {
+    transition: transform 220ms var(--ease-spatial) 70ms;
+  }
+  .ks-copy-mark[data-copied="true"] {
+    animation: ksCopySettle 210ms ease-out 100ms;
+  }
+}

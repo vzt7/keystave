@@ -1,7 +1,7 @@
 // React Islands for the two full-stage overlays in `#unified-main-stage`:
 // 1. `#ks-lightweight-mcp-hud` (`data-react-island="lightweight-mcp-hud"`)
 // 2. `#ks-empty-workspace-overlay` (`data-react-island="empty-workspace-overlay"`)
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -11,15 +11,14 @@ import { wb } from "../core/state.ts";
 import { openCreateProjectModal, openRelocateProjectModal } from "../project/createProjectModal.ts";
 import {
   checkBuiltinMcpConnection,
-  copyBuiltinMcpCommand,
+  builtinMcpCommand,
   undoLastMcpMutation,
   wakeWorkbenchFromLightweightHud,
 } from "../tray/systemTray.ts";
 import { isLightweightMcpMode } from "../tray/trayModel.ts";
 import { traySettingsStore } from "../tray/traySettingsStore.ts";
+import { CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
-
-const DEFAULT_STDIO_CMD = 'keystave-desktop-tauri --mcp --vault "./my-universe"';
 
 function LightweightMcpHudIsland() {
   const storeSnap = useHudStore((s) => s.snapshot);
@@ -41,9 +40,13 @@ function LightweightMcpHudIsland() {
     container.hidden = !isLightweight;
   }, [container, isLightweight]);
 
+  const stdioCmd = builtinMcpCommand(snap?.system_tray);
+  const code = useRef<HTMLElement>(null);
+  const { copy, copiedKind, manual } = useCopyFeedback(isLightweight ? stdioCmd : null);
+  useLayoutEffect(() => {
+    if (manual?.canFocus && code.current) window.getSelection()?.selectAllChildren(code.current);
+  }, [manual]);
   if (!container) return null;
-
-  const stdioCmd = snap?.system_tray?.builtin_mcp_stdio_cmd ?? DEFAULT_STDIO_CMD;
 
   return createPortal(
     <div className="ks-lw-card">
@@ -66,7 +69,8 @@ function LightweightMcpHudIsland() {
         <span className="ks-lw-code-label" data-i18n="tray.lwStdioLabel">
           {t("tray.lwStdioLabel")}
         </span>
-        <code id="lightweight-mcp-stdio-code">{stdioCmd}</code>
+        <code ref={code} id="lightweight-mcp-stdio-code">{stdioCmd}</code>
+        {manual && <span role="alert">{t("copy.failed")}</span>}
       </div>
       <div className="ks-lw-actions">
         <button
@@ -99,10 +103,10 @@ function LightweightMcpHudIsland() {
           id="lightweight-copy-mcp-btn"
           onClick={(ev) => {
             ev.stopPropagation();
-            void copyBuiltinMcpCommand();
+            void copy("command", stdioCmd);
           }}
         >
-          <span data-i18n="tray.copyMcpCmd">{t("tray.copyMcpCmd")}</span>
+          <CopyFeedback copied={copiedKind === "command"} label={t("tray.copyMcpCmd")} />
         </button>
         <button
           type="button"

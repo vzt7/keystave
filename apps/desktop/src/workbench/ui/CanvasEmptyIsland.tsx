@@ -16,7 +16,7 @@ import { isByokReady } from "../settings/byokModel.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { collectPendingExtractSourcePaths } from "../sidebar/sidebarExplorer.ts";
 import { useHudStore } from "./useHudStore.ts";
-import { useMcpCopy } from "./useMcpCopy.tsx";
+import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 
 // Animate the columns in CSS. No canvas frame requests or per-snapshot geometry updates.
 const GuideWave = memo(function GuideWave() {
@@ -56,7 +56,7 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
   const selected = paths.filter(path => checked.has(path));
   const ready = !!snap.byok && isByokReady(snap.byok);
   const selectionKey = JSON.stringify(selected);
-  const { copy, fallback } = useMcpCopy(selectionKey);
+  const { copy, copiedKind, manual } = useCopyFeedback(JSON.stringify([scope, ready, selectionKey, wb.currentLang]));
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => { closeRef.current?.focus({ preventScroll: true }); }, []);
@@ -124,9 +124,10 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
       </div>
       <button className="ks-modal-submit-btn" type="button" data-canvas-preview=""
         disabled={!selected.length} onClick={ev => preview(ev.currentTarget)}>
-        {t(ready ? "canvas.previewPlan" : "doc.extractCopyMcpPrompt")}
+        {ready ? t("canvas.previewPlan") :
+          <CopyFeedback copied={copiedKind === "onboard"} label={t("doc.extractCopyMcpPrompt")} />}
       </button>
-      {!ready && fallback}
+      {!ready && manual && <CopyFallback text={manual.text} />}
       {!ready && <button type="button" className="canvas-review-setup"
         onClick={() => openSettingsModalAtTab("byok")}>{t("canvas.setupModel")}</button>}
     </>

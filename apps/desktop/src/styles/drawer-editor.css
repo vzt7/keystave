@@ -1174,7 +1174,9 @@
     position: fixed;
     top: 88px;
     left: 264px;
-    width: 332px;
+    width: min(332px, calc(100vw - 24px));
+    max-height: calc(100vh - 60px);
+    overflow-y: auto;
     background: var(--surface-popover);
     border: 1px solid var(--border-popover);
     border-radius: 12px;
@@ -1320,6 +1322,7 @@
   }
   .source-extract-confirm-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 6px;

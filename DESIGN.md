@@ -106,6 +106,11 @@ The onboarding summary uses a [dot wave](apps/desktop/src/workbench/ui/onboardin
 
 The [empty canvas guide](apps/desktop/src/workbench/ui/CanvasEmptyIsland.tsx) centers a lavender dot wave in the visible space between panels. Staggered columns lift by 3px and brighten over a 5.1s loop using CSS transforms and opacity. Reduced motion leaves the dots static.
 
+### Copy feedback
+
+- In a persistent button, use [CopyFeedback and useCopyFeedback](apps/desktop/src/workbench/ui/CopyFeedback.tsx) with a stable key for the current target. Use `CopyMark` alone when the ID must stay visible. The check draws in place over 310ms and resets after 1.6s. Reduced motion switches instantly.
+- Show success only after [writeClipboardText](apps/desktop/src/workbench/core/clipboard.ts) succeeds. On failure select the source or show the attempted text in `CopyFallback`. Keep the action available for retry. Reserve toasts for menus that close.
+
 ### Shadow transitions
 
 Fading shadows must declare the exact same shadow list (count, order, `inset` positions) in both states with alpha `0` at rest; never transition to/from `box-shadow: none` when an `inset` entry is present ([PIT-07](docs/lessons/pitfalls.md)).

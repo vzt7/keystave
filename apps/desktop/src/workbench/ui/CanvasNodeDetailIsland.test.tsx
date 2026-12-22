@@ -663,3 +663,92 @@ test("a rejected stale-node review does not change the displayed node status", a
     wb.SNAP = prevSnap;
   }
 });
+
+test.each(["granted", "rejected", "unavailable", "switched", "focus moved"])(
+  "node ID copy feedback follows the actual clipboard result (%s)",
+  async outcome => {
+    const prevSnap = wb.SNAP;
+    const prevLang = wb.currentLang;
+    const oldClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let complete!: () => void;
+    let refuse!: () => void;
+    const writeText = vi.fn(() => new Promise<void>((resolve, reject) => {
+      complete = resolve;
+      refuse = () => reject(new Error("denied"));
+    }));
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: outcome === "unavailable" ? undefined : { writeText },
+    });
+    vi.useFakeTimers();
+    try {
+      mountStageDom({ stageMode: "canvas", drawerState: "closed", canvasWidth: 1120 });
+      const snap = buildFixtureSnapshot();
+      wb.SNAP = snap;
+      wb.currentLang = "en";
+      hudStore.getState().setSnapshot(snap);
+      hudStore.getState().setLang("en");
+      syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+      render(<CanvasNodeDetailIsland />);
+      const inspector = document.getElementById("ks-node-detail-inspector")!;
+      const copy = inspector.querySelector<HTMLButtonElement>("[data-nd-copy-id]")!;
+      const id = copy.querySelector(".ks-nd-id-value");
+      const mark = copy.querySelector(".ks-copy-mark");
+      expect(id?.textContent).toBe("#d-301");
+      expect(mark?.querySelector('[data-mgc="mgc_copy_2_line"]')).not.toBeNull();
+      expect(mark?.querySelector('[data-mgc="mgc_check_line"]')).not.toBeNull();
+      fireEvent.click(copy);
+      expect(copy.dataset.copied).toBe("false");
+      expect(inspector.textContent).not.toContain("Copied");
+      if (outcome === "unavailable") {
+        await act(async () => { await Promise.resolve(); });
+      } else {
+        expect(writeText).toHaveBeenCalledWith("#d-301");
+        expect(copy.getAttribute("aria-busy")).toBe("true");
+        if (outcome === "focus moved") inspector.querySelector<HTMLButtonElement>("#ks-node-inspector-close-btn")!.focus();
+        if (outcome === "switched") {
+          act(() => syncNodeDetailSelection({ selectedNodeIds: ["o-405"], focusedNodeId: "o-405" }));
+        }
+        await act(async () => { if (outcome === "granted") complete(); else refuse(); });
+      }
+      const manual = inspector.querySelector<HTMLInputElement>(".ks-nd-id-manual input");
+      if (outcome === "granted") {
+        expect(copy.textContent).toBe("Copied #d-301");
+        expect(copy.dataset.copied).toBe("true");
+        expect(copy.getAttribute("aria-label")).toBe("Copied #d-301");
+        expect(copy.querySelector(".ks-nd-id-value")).toBe(id);
+        expect(copy.querySelector(".ks-copy-mark")).toBe(mark);
+        expect(manual).toBeNull();
+        act(() => { vi.advanceTimersByTime(1200); });
+        fireEvent.click(copy);
+        await act(async () => { complete(); });
+        act(() => { vi.advanceTimersByTime(400); });
+        expect(copy.dataset.copied).toBe("true");
+        act(() => { vi.advanceTimersByTime(1200); });
+        expect(copy.dataset.copied).toBe("false");
+        expect(copy.textContent).toBe("#d-301");
+        expect(copy.querySelector(".ks-nd-id-value")).toBe(id);
+        expect(copy.querySelector(".ks-copy-mark")).toBe(mark);
+      } else if (outcome === "focus moved") {
+        expect(document.activeElement?.id).toBe("ks-node-inspector-close-btn");
+        expect(manual).toBeNull();
+      } else if (outcome === "switched") {
+        expect(inspector.querySelector("[data-nd-copy-id]")?.textContent).toBe("#o-405");
+        expect(manual).toBeNull();
+      } else {
+        expect(inspector.textContent).not.toContain("Copied");
+        expect(manual?.value).toBe("#d-301");
+        expect(document.activeElement).toBe(manual);
+        expect([manual?.selectionStart, manual?.selectionEnd]).toEqual([0, 6]);
+        fireEvent.keyDown(manual!, { key: "Escape" });
+        expect(inspector.querySelector("[data-nd-copy-id]")?.textContent).toBe("#d-301");
+      }
+    } finally {
+      vi.useRealTimers();
+      if (oldClipboard) Object.defineProperty(navigator, "clipboard", oldClipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      wb.SNAP = prevSnap;
+      wb.currentLang = prevLang;
+      hudStore.getState().setLang(prevLang);
+    }
+  },
+);

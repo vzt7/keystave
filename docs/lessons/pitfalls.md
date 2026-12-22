@@ -396,3 +396,6 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 ### [PIT-70] Disabled BYOK keeps a model
 - **Rule**: Disabled writes empty `model` and `models`; cloud models come from the endpoint.
 - **Guard**: Router/runtime tests.
+
+### [PIT-71] False copy confirmation
+- Await the [clipboard write](../../DESIGN.md#copy-feedback). Guarded by `CopyFeedback.test.tsx` and `sidebarExplorerDom.test.tsx`.

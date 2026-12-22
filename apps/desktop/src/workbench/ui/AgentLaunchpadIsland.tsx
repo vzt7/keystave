@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { Icon } from "#components/icon";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { hudPortalContainer } from "#lib/portal";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
@@ -28,7 +27,7 @@ import { syncByokEnableToggleUi, syncByokSettingsAndRuntimeUi } from "../setting
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
-import { useMcpCopy } from "./useMcpCopy.tsx";
+import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 interface ToolTabSpec {
@@ -196,7 +195,9 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   const toolTabsRef = useRef<HTMLDivElement | null>(null);
 
   const snap = storeSnap ?? wb.SNAP;
-  const { copy, fallback } = useMcpCopy(JSON.stringify([snap?.active_project_id, snap?.active_project_root, activeToolTab]));
+  const { copy, copiedKind, manual } = useCopyFeedback(JSON.stringify([
+    snap?.active_project_id, snap?.active_project_root, snap?.active_branch_id, activeToolTab, hudLang,
+  ]));
   const probe = wb.agentEnvProbe;
   const lang = hudLang ?? wb.currentLang;
 
@@ -644,8 +645,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                                 void handleCopySnippet(tab.kind);
                               }}
                             >
-                              <Icon name="copy" />
-                              <span>{t(tab.copyLabelKey)}</span>
+                              <CopyFeedback icon copied={copiedKind === tab.kind} label={t(tab.copyLabelKey)} />
                             </button>
                           </div>
                         </div>
@@ -664,7 +664,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                         if (prompt) void copy("onboard", prompt);
                       }}
                     >
-                      <span>{t("agent.copyOnboardPrompt")}</span>
+                      <CopyFeedback copied={copiedKind === "onboard"} label={t("agent.copyOnboardPrompt")} />
                     </button>
                     <button
                       type="button"
@@ -678,7 +678,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       <span>{t("agent.openActivityConsole")}</span>
                     </button>
                   </div>
-                  {fallback}
+                  {manual && <CopyFallback text={manual.text} />}
                 </div>
               </div>
             </div>,

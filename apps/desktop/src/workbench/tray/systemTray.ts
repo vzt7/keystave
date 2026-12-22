@@ -1,6 +1,7 @@
 // System tray and lightweight-mode UI sync and interactions.
 import type { SystemTrayStatusSnapshot } from "../../types.ts";
 import { syncCanvasViewRuntimeMode } from "../canvasView/viewHost.ts";
+import { writeClipboardText } from "../core/clipboard.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
@@ -57,9 +58,7 @@ export function syncSystemTrayAndLightweightUi() {
   const lastAgent = wb.SNAP.system_tray?.last_mcp_agent ?? wb.systemTrayUiState.lastMcpAgent ?? "mcp-client";
   const lastTool =
     wb.SNAP.system_tray?.last_mcp_tool ?? wb.systemTrayUiState.lastMcpTool ?? "keystave_upsert";
-  const stdioCmd =
-    wb.SNAP.system_tray?.builtin_mcp_stdio_cmd ??
-    'keystave-desktop-tauri --mcp --vault "./my-universe"';
+  const stdioCmd = builtinMcpCommand(wb.SNAP.system_tray);
   const httpEndpoint =
     wb.SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp";
 
@@ -247,16 +246,14 @@ export async function checkBuiltinMcpConnection(): Promise<void> {
   }
 }
 
+export function builtinMcpCommand(tray?: Partial<SystemTrayStatusSnapshot> | null): string {
+  return tray?.builtin_mcp_stdio_cmd?.trim() || "keystave mcp";
+}
+
 export async function copyBuiltinMcpCommand(): Promise<void> {
-  const cmd =
-    wb.SNAP?.system_tray?.builtin_mcp_stdio_cmd ??
-    'keystave-desktop-tauri --mcp --vault "./my-universe"';
-  try {
-    await navigator.clipboard?.writeText(cmd);
-  } catch {
-    // Clipboard may be unavailable in headless test environments
-  }
-  showToast(t("agent.copied"), "MCP");
+  const copied = await writeClipboardText(builtinMcpCommand(wb.SNAP?.system_tray));
+  if (copied) showToast(t("agent.copied"), "MCP");
+  else showToast(t("copy.retry"), "ERROR");
 }
 
 export function undoLastMcpMutation(): void {

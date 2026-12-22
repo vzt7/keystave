@@ -5,6 +5,7 @@
 //   right drawer is closed & canvas >= 820px, and smoothly yields to a centered dual-column bottom
 //   focus sheet whenever the right drawer expands or the canvas narrows.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CopyMark, useCopyFeedback } from "./CopyFeedback.tsx";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon, type IconName } from "#components/icon";
@@ -310,6 +311,66 @@ function handleWhatIfAction(whatIf: CardWhatIfAction, nodeId: string): void {
   switchCanvasWhatIfBranch(whatIf.branchId, nodeId);
 }
 
+function NodeIdCopy({ id, title }: { id: string; title: string }) {
+  const { copy, copiedKind, pendingKind, manual, dismissManual } = useCopyFeedback(id);
+  const button = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    if (manual?.canFocus) {
+      field.current?.focus({ preventScroll: true });
+      field.current?.select();
+    }
+  }, [manual]);
+
+  if (manual?.canFocus) {
+    return (
+      <label className="ks-nd-id-manual">
+        <span role="status">{t("card.copyIdManually")}</span>
+        <input
+          ref={field}
+          readOnly
+          value={id}
+          onClick={ev => ev.currentTarget.select()}
+          onBlur={dismissManual}
+          onKeyDown={ev => {
+            if (ev.key !== "Escape") return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            dismissManual();
+            requestAnimationFrame(() => button.current?.focus({ preventScroll: true }));
+          }}
+        />
+      </label>
+    );
+  }
+
+  const copied = copiedKind === "id";
+  const feedback = t("copy.done");
+  return (
+    <button
+      ref={button}
+      type="button"
+      className="ks-nd-id-btn"
+      data-nd-copy-id={id}
+      title={title}
+      aria-label={copied ? `${feedback} ${id}` : `${t("card.copyIdTip")} ${id}`}
+      data-copied={copied}
+      aria-busy={pendingKind === "id"}
+      aria-live="polite"
+      onClick={() => { if (!pendingKind) void copy("id", id); }}
+    >
+      <span className="ks-nd-id-feedback" data-label={feedback} aria-hidden={!copied}>
+        {copied ? `${feedback} ` : null}
+      </span>
+      <span className="ks-nd-id-main">
+        <span className="ks-nd-id-value">{id}</span>
+        <CopyMark copied={copied} />
+      </span>
+    </button>
+  );
+}
+
 export interface CanvasNodeDetailIslandProps {
   container?: HTMLElement | null;
 }
@@ -521,13 +582,6 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     });
     renderAgentContextBar();
     renderSourceAndProvenanceBar();
-  };
-
-  const handleCopyNodeId = (idLabel: string) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(idLabel).catch(() => {});
-    }
-    showToast(tf("card.copiedIdToast", { id: idLabel }), "COPIED");
   };
 
   const handleJumpToRelation = (rel: NodeCardRelation) => {
@@ -1094,10 +1148,9 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 ))}
               </div>
               <div className="ks-nd-header-right">
-                <button
-                  type="button"
-                  className="ks-nd-id-btn"
-                  data-nd-copy-id={focusedModel.idLabel}
+                <NodeIdCopy
+                  key={JSON.stringify([snap?.active_project_id, snap?.active_project_root, focusedModel.branchId, focusedModel.idLabel])}
+                  id={focusedModel.idLabel}
                   title={
                     formatNodeIdHoverTooltip(focusedModel.cleanId, {
                       includeContent: false,
@@ -1106,10 +1159,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                       preferredBranchId: focusedModel.branchId,
                     }) || t("card.copyIdTip")
                   }
-                  onClick={() => handleCopyNodeId(focusedModel.idLabel)}
-                >
-                  <span>{focusedModel.idLabel}</span>
-                </button>
+                />
                 <button
                   type="button"
                   className="ks-nd-close-btn"

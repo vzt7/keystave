@@ -503,6 +503,7 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   const group = document.querySelector<HTMLElement>(".ks-onb-track-list")!;
   const envStrip = byId("onboarding-env-strip");
   expect(group.nextElementSibling).toBe(envStrip);
+  expect(byId("onboarding-track-both-hint").querySelector('[data-mgc="mgc_check_line"]')).not.toBeNull();
   expect(group.querySelectorAll('[role="radio"]')).toHaveLength(3);
   expect(envStrip.textContent).toContain("已检测到 1 个外部客户端");
   expect(envStrip.textContent).toContain("Windsurf");

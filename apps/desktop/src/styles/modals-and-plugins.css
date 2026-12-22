@@ -3296,6 +3296,8 @@
     color: #70707c;
   }
   .ks-lw-code-box code {
+    -webkit-user-select: text;
+    user-select: text;
     font-family: var(--font-mono);
     font-size: 12px;
     color: #f4f4f8;

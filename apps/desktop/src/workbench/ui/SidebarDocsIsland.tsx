@@ -24,7 +24,7 @@ import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import {
   closeSourceExtractConfirmPopover,
   confirmSourceExtractPopover,
-  copyMcpFromSourceExtractPopover,
+  sourceExtractPopoverPrompt,
   toggleSourceExtractConfirmPopover,
 } from "../editor/sourceCitations.ts";
 import { isByokReady } from "../settings/byokModel.ts";
@@ -55,6 +55,7 @@ import {
 import { setOptimisticActiveFilePath, sidebarStore } from "../sidebar/sidebarStore.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import { navigateSidebarFilters, useSidebarNavigation } from "./useSidebarNavigation.ts";
+import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 function InlineTreeEditRow({
@@ -335,14 +336,14 @@ function SourceExtractConfirmPopoverPortal() {
   const popRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ left: extractPop.leftPx, top: extractPop.topPx });
 
+  const { copy, copiedKind, manual } = useCopyFeedback(extractPop);
   const isBatch = extractPop.mode === "batch";
   const hasTarget = isBatch ? extractPop.batchPaths.length > 0 : Boolean(extractPop.sourcePath);
   const isOpen = Boolean(extractPop.isOpen && hasTarget);
 
   useLayoutEffect(() => {
     if (!isOpen) return;
-    setPos({ left: extractPop.leftPx, top: extractPop.topPx });
-    const raf = requestAnimationFrame(() => {
+    const reposition = () => {
       const el = popRef.current;
       if (!el || typeof window === "undefined") return;
       const rect = el.getBoundingClientRect();
@@ -352,9 +353,12 @@ function SourceExtractConfirmPopoverPortal() {
         left: Math.round(Math.max(12, Math.min(extractPop.leftPx, maxLeft))),
         top: Math.round(Math.max(48, Math.min(extractPop.topPx, maxTop))),
       });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [isOpen, extractPop.leftPx, extractPop.topPx, extractPop.sourcePath, extractPop.batchPaths]);
+    };
+    reposition();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(reposition);
+    if (popRef.current) observer?.observe(popRef.current);
+    return () => observer?.disconnect();
+  }, [isOpen, extractPop, manual]);
 
   const portalTarget =
     typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
@@ -443,6 +447,7 @@ function SourceExtractConfirmPopoverPortal() {
         {isBatch ? t("doc.extractBatchConfirmDesc") : t("doc.extractConfirmDesc")}
       </div>
       {byokOff ? <div className="source-extract-confirm-byok-hint">{t("doc.extractByokHint")}</div> : null}
+      {manual && <CopyFallback text={manual.text} />}
       <div className="source-extract-confirm-actions">
         <button
           type="button"
@@ -461,10 +466,10 @@ function SourceExtractConfirmPopoverPortal() {
           data-extract-popover-action="copy-mcp-prompt"
           onClick={(ev) => {
             ev.stopPropagation();
-            copyMcpFromSourceExtractPopover();
+            void copy("extract", sourceExtractPopoverPrompt());
           }}
         >
-          {t("doc.extractCopyMcpPrompt")}
+          <CopyFeedback copied={copiedKind === "extract"} label={t("doc.extractCopyMcpPrompt")} />
         </button>
         <button
           type="button"

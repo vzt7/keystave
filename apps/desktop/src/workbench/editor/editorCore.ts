@@ -1,5 +1,5 @@
 // CodeMirror woven-line highlight, save and jump-to-line.
-import { StateEffect, StateField } from "@codemirror/state";
+import { Compartment, Facet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import { matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
@@ -40,6 +40,17 @@ function documentIsVisible() {
     (wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded");
 }
 
+// Keep the current body, history and input gates available to the rest of the
+// workbench. Only the hidden document's parser and live preview wait for reveal.
+// The pending extension belongs to this state and disappears on replacement.
+const presentation = new Compartment();
+const pendingPresentation = Facet.define<Extension>();
+export function documentPresentation(extensions: Extension): Extension {
+  const path = wb.SNAP?.active_file_path ?? "";
+  const defer = !documentIsVisible() && (path.startsWith("cases/") || path.startsWith("principles/"));
+  return presentation.of(defer ? pendingPresentation.of(extensions) : extensions);
+}
+
 // A CodeMirror selection transaction can synchronously flush browser layout.
 // Keep the host document current, but only scroll it when the user can see it.
 export function syncCanvasEditorLine(line: number, nodeId: string) {
@@ -54,8 +65,14 @@ export function syncCanvasEditorLine(line: number, nodeId: string) {
 }
 
 export function flushCanvasEditorLine() {
+  if (!documentIsVisible()) return;
+  const view = wb.editorView;
+  const pendingExtensions = view?.state.facet(pendingPresentation)[0];
+  if (view && pendingExtensions) {
+    view.dispatch({ effects: presentation.reconfigure(pendingExtensions) });
+  }
   const pending = wb.pendingCanvasEditorJump;
-  if (!pending || !documentIsVisible()) return;
+  if (!pending) return;
   wb.pendingCanvasEditorJump = null;
   if (pending.doc === wb.editorView?.state.doc && pending.nodeId === wb.focusedNodeId &&
       pending.path === wb.SNAP?.active_file_path && matchesScope(pending.scope, wb.SNAP)) {

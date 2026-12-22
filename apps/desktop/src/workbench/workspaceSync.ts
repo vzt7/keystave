@@ -69,6 +69,24 @@ let lastTreeAutoExpandedFilePath = "";
 let lastWorkspaceProjectId: string | null | undefined;
 let lastWorkspaceProjectRoot: string | undefined;
 let lastPrewarmedAvatarSig = "";
+let lastProjectPanelInputs: { scene: RuntimeSnapshot["scene"]; key: string } | undefined;
+
+// Only an installed delta with the same scene can take this path. A file
+// open may also carry an external edit or a project/branch switch.
+function projectPanelInputs(snap: RuntimeSnapshot) {
+  const revisions = snap.revisions;
+  if (!revisions || wb.canvasScope !== "project" || !snap.active_project_id) return;
+  return {
+    scene: snap.scene,
+    key: JSON.stringify([
+      snap.active_project_id, snap.active_project_root, snap.active_branch_id,
+      revisions.scene, revisions.mutations, revisions.config, revisions.tray,
+      snap.active_mode_schema?.id, snap.active_theme_id, snap.canvas_theme_catalog?.revision,
+      snap.show_what_if_overlay, snap.scrubber_timestamp, snap.highlighted_entity, snap.active_dimension,
+      wb.currentLang, wb.activeLayoutAlgo, wb.activeViewPreset, wb.activeCanvasViewId,
+    ]),
+  };
+}
 
 export function computeHorizontalWheelTranslation(
   deltaX: number,
@@ -131,8 +149,12 @@ export function syncEditorDocument(snapshot: RuntimeSnapshot) {
   }
 }
 
-export function syncWorkspaceUi() {
+export function syncWorkspaceUi(command?: string) {
   if (!wb.SNAP) return;
+  const inputs = projectPanelInputs(wb.SNAP);
+  const fileOnly = command === "open_markdown_file" && !!inputs && !!lastProjectPanelInputs &&
+    inputs.scene === lastProjectPanelInputs.scene && inputs.key === lastProjectPanelInputs.key;
+  lastProjectPanelInputs = inputs;
 
   const hasActiveProj = wb.SNAP.has_active_project !== false;
   const emptyOverlayEl = document.getElementById("ks-empty-workspace-overlay");
@@ -234,11 +256,13 @@ export function syncWorkspaceUi() {
     pruneOutOfScopeCanvasSelection();
   }
 
-  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: wb.activeLayoutAlgo });
-  syncUnifiedToolbarDropdownUi();
-  syncCanvasThemeSettings();
-  syncModeLibrarySettings();
-  refreshAllCustomSelects();
+  syncUnifiedToolbarDropdownUi(fileOnly);
+  if (!fileOnly) {
+    dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: wb.activeLayoutAlgo });
+    syncCanvasThemeSettings();
+    syncModeLibrarySettings();
+    refreshAllCustomSelects();
+  }
   bumpSidebarDocsRev();
   bumpDocHeaderRev();
 
@@ -250,8 +274,10 @@ export function syncWorkspaceUi() {
     graphPaneEl.setAttribute("data-canvas-scope", wb.canvasScope);
   }
 
-  renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);
-  renderWhatIfBottomDock();
+  if (!fileOnly) {
+    renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);
+    renderWhatIfBottomDock();
+  }
 
   // Close active diff view if its mutation is no longer in recent history (list renders in <SidebarMutationsIsland />)
   const recentMuts = wb.SNAP.overview.recent_mutations ?? [];
@@ -264,7 +290,7 @@ export function syncWorkspaceUi() {
 
   detectExternalAgentMutationAndFollow();
   renderJumpReturnBar();
-  syncSystemTrayAndLightweightUi();
+  if (!fileOnly) syncSystemTrayAndLightweightUi();
   syncAgentWorkbenchUi();
   wb.pluginHost?.syncDynamicDomSlots();
   wb.pluginHost?.refreshActiveDynamicPanels();
@@ -325,7 +351,7 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   if (applyCanvasThemeCatalog(data.canvas_theme_catalog)) {
     reportCanvasThemeLoadErrors();
   }
-  syncWorkspaceUi();
+  syncWorkspaceUi(command);
   if (command === "set_scrubber_timestamp") {
     wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
   }

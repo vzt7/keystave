@@ -1,5 +1,7 @@
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
+import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { callIpcResult } from "../core/ipc.ts";
@@ -8,6 +10,7 @@ import type { RuntimeSnapshot } from "../core/types.ts";
 import { enterLightweightMode } from "../tray/systemTray.ts";
 import { syncEditorDocument } from "../workspaceSync.ts";
 import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
+import { flushCanvasEditorLine } from "./editorCore.ts";
 import { prepareEditorRelease, resetDocumentSessionForTest, saveMarkdownNow } from "./documentSession.ts";
 import { listenForWindowRelease } from "./windowRelease.ts";
 
@@ -81,6 +84,53 @@ test("same paths in two projects never share undo, redo, cached text or the prev
   expect(body()).toBe("private-B");
   expect(wb.saveDebounceTimer).toBeNull();
   expect(invoke).not.toHaveBeenCalled();
+});
+
+test("canvas clicks share an opening file and reveal only the last line without replacing its body", async () => {
+  const panel = wb.rightPanelView;
+  const stage = wb.activeStageMode;
+  const drawer = wb.canvasDrawerState;
+  const entry = { id: "case-a", rel_path: "cases/a.md", title: "A", kind: "case" };
+  const base = snapshot("canvas", "source", { vault_files: [entry] });
+  try {
+    wb.activeStageMode = "canvas";
+    wb.canvasDrawerState = "expanded";
+    wb.rightPanelView = "agent";
+    open(base);
+    const view = wb.editorView!;
+    let finish!: (reply: RuntimeSnapshot) => void;
+    invoke.mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finish = resolve; }));
+    const first = selectNodeOnCanvas(entry.id, 1, "a");
+    const last = selectNodeOnCanvas(entry.id, 2, "b");
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(wb.focusedNodeId).toBe("b");
+    finish({ ...base, active_file_path: entry.rel_path, active_file_content: "one\ntwo" });
+    await Promise.all([first, last]);
+    expect(body()).toBe("one\ntwo");
+    expect(view.state.readOnly).toBe(true);
+    expect(view.state.selection.main.empty).toBe(true);
+    expect(wb.pendingCanvasEditorJump?.nodeId).toBe("b");
+    const doc = view.state.doc;
+    const dispatch = vi.spyOn(view, "dispatch");
+    syncEditorReadOnlyState();
+    flushCanvasEditorLine();
+    expect(dispatch).not.toHaveBeenCalled();
+    wb.rightPanelView = "doc";
+    flushCanvasEditorLine();
+    expect(view.state.doc).toBe(doc);
+    expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe("two");
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    dispatch.mockClear();
+    flushCanvasEditorLine();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(undo(view)).toBe(false);
+    expect(wb.saveDebounceTimer).toBeNull();
+  } finally {
+    wb.rightPanelView = panel;
+    wb.activeStageMode = stage;
+    wb.canvasDrawerState = drawer;
+    setSingleCanvasNodeSelection(null);
+  }
 });
 
 test("the outgoing completion cannot be accepted into the next document", () => {

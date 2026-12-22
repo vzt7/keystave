@@ -12,7 +12,7 @@ import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
-import type { VaultFileEntry } from "../core/types.ts";
+import type { RuntimeSnapshot, VaultFileEntry } from "../core/types.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine, syncCanvasEditorLine } from "../editor/editorCore.ts";
@@ -275,6 +275,11 @@ export function renderJumpReturnBar() {
   }
 }
 
+// Clicking another node in the same opening document only changes the line
+// destination. A new snapshot or intervening destination needs its own open.
+let pendingOpen: { base: RuntimeSnapshot; path: string; result: Promise<RuntimeSnapshot> } | undefined;
+let navigationSequence = 0;
+
 export async function selectNodeOnCanvas(
   caseId: string,
   fileLineNumber: number,
@@ -283,6 +288,7 @@ export async function selectNodeOnCanvas(
   chainMode = false,
   preserveMultiSelect = false,
 ) {
+  const sequence = ++navigationSequence;
   closeMutationDiffInDrawer();
   const cleanId = nodeId.replace(/^#/, "");
   if (preserveMultiSelect) {
@@ -298,11 +304,22 @@ export async function selectNodeOnCanvas(
 
   if (wb.SNAP) {
     const targetFile = findVaultFileForCaseId(caseId);
-    if (targetFile && targetFile.rel_path !== wb.SNAP.active_file_path) {
+    const pending = pendingOpen?.base === wb.SNAP ? pendingOpen : undefined;
+    if (targetFile && (pending || targetFile.rel_path !== wb.SNAP.active_file_path)) {
       const scope = projectScope(wb.SNAP);
-      await callIpc("open_markdown_file", { rel_path: targetFile.rel_path });
-      if (!matchesScope(scope, wb.SNAP) || wb.SNAP?.active_file_path !== targetFile.rel_path ||
-          wb.focusedNodeId !== cleanId) return;
+      const path = targetFile.rel_path;
+      // Returning to the current file while a different open is pending
+      // must also notify the host, even though the old snapshot still shows it.
+      const request = pending?.path === path ? pending :
+        { base: wb.SNAP, path, result: callIpc("open_markdown_file", { rel_path: path }) };
+      pendingOpen = request;
+      try {
+        await request.result;
+      } finally {
+        if (pendingOpen === request) pendingOpen = undefined;
+      }
+      if (sequence !== navigationSequence || !matchesScope(scope, wb.SNAP) ||
+          wb.SNAP?.active_file_path !== path || wb.focusedNodeId !== cleanId) return;
     }
   }
 

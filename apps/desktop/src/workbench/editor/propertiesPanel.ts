@@ -2,7 +2,6 @@
 import { splitMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
 import { wb } from "../core/state.ts";
 import { setDocPropertiesView } from "../drawer/drawerStore.ts";
-import { renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
 export function renderObsidianPropertiesPanel(fullMarkdown: string): string {
   const parsed = splitMarkdownFrontmatterAndBody(fullMarkdown);
@@ -15,6 +14,5 @@ export function renderObsidianPropertiesPanel(fullMarkdown: string): string {
     entries,
   });
 
-  renderSourceAndProvenanceBar(parsed.properties);
   return parsed.bodyMarkdown;
 }

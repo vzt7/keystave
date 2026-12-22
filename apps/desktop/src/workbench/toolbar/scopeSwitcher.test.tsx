@@ -23,6 +23,8 @@ import { pruneOutOfScopeCanvasSelection, syncCanvasSelectionState } from "../can
 import { centerCameraOnTerritory, focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
 import { loadCanvasViewportStateFromStorage } from "../canvas/viewport.ts";
 import { renderAeonTimelineRuler } from "../dock/timeline.ts";
+import { dockStore } from "../dock/dockStore.ts";
+import { modeLibraryStore } from "../settings/modeLibrarySettings.ts";
 import { openSourceCitation } from "../editor/sourceCitations.ts";
 import {
   resetScopeDocSearchQuery,
@@ -404,6 +406,28 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(fireEvent.keyDown(search, { key: "Escape", keyCode: 229 })).toBe(true);
     expect(wb.SNAP.active_file_path).toBe("cases/doc-10.md");
     expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
+  });
+
+  it("keeps project panels stable for a file delta and refreshes them on a changed scene or file scope", () => {
+    const revisions = { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 };
+    const base = makeSnapshot({ revisions });
+    applyWorkspaceSnapshot(base, "snapshot_state");
+    const modes = modeLibraryStore.getState().revision;
+    const branches = dockStore.getState().whatIfRev;
+    const next = { ...base, active_file_path: "cases/case-b.md", revisions: { ...revisions, files: 2 } };
+    applyWorkspaceSnapshot(next, "open_markdown_file");
+    expect(wb.lastActiveCanvasDocRelPath).toBe("cases/case-b.md");
+    expect(modeLibraryStore.getState().revision).toBe(modes);
+    expect(dockStore.getState().whatIfRev).toBe(branches);
+
+    const changed = { ...next, revisions: { ...next.revisions, mutations: 2 } };
+    applyWorkspaceSnapshot(changed, "open_markdown_file");
+    expect(modeLibraryStore.getState().revision).toBeGreaterThan(modes);
+    const refreshed = dockStore.getState().whatIfRev;
+    expect(refreshed).toBeGreaterThan(branches);
+    wb.canvasScope = "file";
+    applyWorkspaceSnapshot({ ...changed, active_file_path: base.active_file_path }, "open_markdown_file");
+    expect(dockStore.getState().whatIfRev).toBeGreaterThan(refreshed);
   });
 
   it("preserves lastActiveCanvasDocRelPath when opening a sources/ note instead of jumping to the 1st case", () => {

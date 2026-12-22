@@ -481,7 +481,7 @@ function syncPluginViewDroplistRows(menuEl: HTMLElement): void {
   }
 }
 
-export function syncUnifiedToolbarDropdownUi() {
+export function syncUnifiedToolbarDropdownUi(scopeOnly = false) {
   if (typeof document === "undefined") return;
   const syncMenuHoverPillIfIdle = (menuEl: HTMLElement | null) => {
     if (!menuEl) return;
@@ -551,6 +551,7 @@ export function syncUnifiedToolbarDropdownUi() {
     );
     syncMenuHoverPillIfIdle(scopeMenuEl);
   }
+  if (scopeOnly) return;
 
   // 1. Sync Layout Button & Droplist (4 orthogonal semantic layouts; labels/tags adapt automatically in 3D space)
   const volumetricActive = isVolumetric3DSceneActive();

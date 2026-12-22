@@ -21,11 +21,13 @@ import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { entityAvatarStore, getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
 import { setOptimisticHighlightedEntity, sidebarStore } from "../sidebar/sidebarStore.ts";
-import { newlyWovenLinesField, saveMarkdownNow } from "./editorCore.ts";
+import { documentPresentation, newlyWovenLinesField, saveMarkdownNow } from "./editorCore.ts";
 import { prepareEditorNavigation, scheduleEditorSave } from "./documentSession.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
 const readOnlyCompartment = new Compartment();
+const readOnlyMode = EditorState.readOnly.of(true);
+const editableMode = EditorState.readOnly.of(false);
 let createDocumentState: (body: string) => EditorState;
 let unsubscribeEditorEntityAvatars: (() => void) | null = null;
 
@@ -44,9 +46,12 @@ export function isCurrentEditorDocReadOnly(): boolean {
 
 export function syncEditorReadOnlyState(): void {
   const readOnly = isCurrentEditorDocReadOnly();
-  if (wb.editorView) {
+  const mode = readOnly ? readOnlyMode : editableMode;
+  // Check the compartment itself. A temporary input gate also sets the
+  // readOnly facet and must survive document switches and undo.
+  if (wb.editorView && readOnlyCompartment.get(wb.editorView.state) !== mode) {
     wb.editorView.dispatch({
-      effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
+      effects: readOnlyCompartment.reconfigure(mode),
     });
   }
   if (typeof document !== "undefined") {
@@ -188,7 +193,7 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
   const makeState = (doc: string) => EditorState.create({
     doc,
     extensions: [
-      readOnlyCompartment.of(EditorState.readOnly.of(isCurrentEditorDocReadOnly())),
+      readOnlyCompartment.of(isCurrentEditorDocReadOnly() ? readOnlyMode : editableMode),
       lineNumbers({
         formatNumber: (lineNo) => String(lineNo + wb.currentFrontmatterLineCount),
       }),
@@ -196,17 +201,19 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       dropCursor(),
       highlightActiveLine(),
       history(),
-      markdown(),
       newlyWovenLinesField,
-      createKeystaveLivePreviewExtension({
-        onCursorNodeChange: (nodeId) => {
-          const cleanId = nodeId ? nodeId.replace(/^#/, "") : null;
-          if (cleanId && wb.focusedNodeId !== cleanId) {
-            wb.focusedNodeId = cleanId;
-            renderSourceAndProvenanceBar();
-          }
-        },
-      }),
+      documentPresentation([
+        markdown(),
+        createKeystaveLivePreviewExtension({
+          onCursorNodeChange: (nodeId) => {
+            const cleanId = nodeId ? nodeId.replace(/^#/, "") : null;
+            if (cleanId && wb.focusedNodeId !== cleanId) {
+              wb.focusedNodeId = cleanId;
+              renderSourceAndProvenanceBar();
+            }
+          },
+        }),
+      ]),
       keymap.of([
         {
           key: "ArrowDown",

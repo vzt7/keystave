@@ -9,7 +9,7 @@ Keystave's HUD (**Editorial Obsidian**) is a dark, low-contrast frame around the
 
 Core traits:
 - Uniform `1px` borders on all four sides; semantic state is a `4.5–6px` circular dot, never a colored left edge.
-- One ivory primary button (`#faf9f5` on `#141413`) per dialog; secondary actions are ghost buttons.
+- Each dialog has one ivory primary button with dark text. Secondary actions use ghost buttons.
 - Plus Jakarta Sans for UI and titles, JetBrains Mono for paths, IDs, dates, counts, and Markdown; recessed segmented controls with a sliding pill instead of colored tabs.
 
 ## Colors
@@ -19,7 +19,7 @@ Core traits:
 [`tokens.css`](apps/desktop/src/styles/tokens.css) is the single source of truth for HUD CSS variables (every `var(--name)` used without a fallback must be defined, guarded by `workbench.test.ts`):
 - **Cool Editorial Obsidian chrome & floating surfaces**: near-black chrome (`--bg-*`, `--text-*`, `--border-*`) plus canonical floating popover/confirm tokens (`--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--surface-control`, `--border-control`, `--shadow-popover`, [PIT-49](docs/lessons/pitfalls.md)). All dialogs, popovers, confirmation cards, sidebar flat rows, and settings panels share this cool surface ladder.
 - **Converged shadcn ladder**: `--background`, `--card`, `--popover`, `--border`, `--input`, `--ring`, `--primary`, and `--radius` map to Cool Editorial Obsidian via `@theme inline` in [`react-islands.css`](apps/desktop/src/styles/react-islands.css).
-- **Ivory primary & legacy warm accents**: Ivory (`#faf9f5` / `#141413`) marks the primary CTA across dialogs and confirm popovers; warm parchment ink is retained only for inline CodeMirror AST pills, frontmatter badges, and canvas detail card text.
+- **Ivory primary & legacy warm accents.** Use `--primary-foreground` on `--primary` for the main action. Warm parchment ink remains on inline CodeMirror AST pills, frontmatter badges and canvas detail card text.
 
 ### Semantic hues
 
@@ -62,7 +62,9 @@ Core traits:
 ### Buttons, dialogs & segmented controls
 
 - **Buttons**: One ivory primary CTA (`.ks-modal-submit-btn`) per dialog, ghost secondary, borderless `×` close (no boxed "Esc" button), borderless zoom readout (`#canvas-zoom-label`), and minimal top canvas HUD pills (`#ks-jump-return-pill`, `#ks-entity-filter-pill`).
+- **Button hover.** Ivory buttons darken from `--primary` to `--primary-hover`. Neutral dark buttons brighten to `--surface-control-hover`. Use the same tokens in Base UI and legacy CSS. Copy confirmation preserves the hover background.
 - **Dialogs**: Cool obsidian Base UI `Dialog` shell with unboxed footers, zero filler subtitles, and never native `alert`/`confirm`/`prompt`. Settings uses a fluid left-rail navigation shell (`clamp()`-scaled across screen sizes) with a vertical sliding indicator, borderless hover-illuminated rows with right-aligned controls (including the zoom stepper), ghost inline actions, compact horizontal theme swatches, progressive disclosure for Mode Library & plugin capabilities, single-client MCP tabs, and a row-aligned Models tab with an inline master switch and unified combobox well; Create Project pairs a clickable folder-inspection well with a 4-tab scenario grid.
+  - The standard dialog overlay blurs the workspace by 10px. The legacy plugin fallback (`.ks-modal-backdrop`) uses 12px.
 - **Segmented controls & tabs**: Recessed wells (or frameless docked chrome strips `#drawer-view-seg` and `#bottom-dock-tabs` so borders never crowd bar hairlines) with a `translate3d` sliding pill (`[data-slot="tab-slider"]` / `.ks-tab-slider`). Dynamic, vertical, and wrapping tablists (`role="tablist"`) share [`slidingIndicator.ts`](apps/desktop/src/lib/slidingIndicator.ts) (`attachSlidingTabIndicator` / `useSlidingTabIndicator`, also built into [`tabs.tsx`](apps/desktop/src/components/ui/tabs.tsx)), snapping silently on first reveal and re-measuring via `ResizeObserver`; guarded by `reactHouseRules.test.ts`.
 
 ### Assistant panel

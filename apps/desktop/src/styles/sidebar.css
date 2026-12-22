@@ -279,7 +279,7 @@
   }
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn:hover:not(:disabled):not(.active),
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn.tree-view-mode-btn:hover:not(:disabled):not(.active) {
-    background: #1c1b19;
+    background: var(--surface-control-hover);
     border-color: transparent;
     color: var(--text-primary);
   }
@@ -702,8 +702,8 @@
     gap: 2px;
     padding: 1.5px;
     border-radius: 5px;
-    background: #141312;
-    border: 1px solid #242320;
+    background: var(--surface-control);
+    border: 1px solid var(--border-control);
     flex-shrink: 0;
   }
   .tree-view-mode-btn {
@@ -722,7 +722,7 @@
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   }
   .tree-view-mode-btn:hover:not(.active) {
-    background: #1c1b19;
+    background: var(--surface-control-hover);
     color: var(--text-primary);
   }
   .tree-view-mode-btn.active {

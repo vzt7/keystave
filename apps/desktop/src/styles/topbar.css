@@ -145,7 +145,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: #141413;
+    background: var(--surface-control);
     color: var(--text-secondary);
     border: 1px solid var(--border-hairline);
     padding: 4.5px 9px;
@@ -162,7 +162,7 @@
   select.ks-select {
     appearance: none;
     -webkit-appearance: none;
-    background-color: #141413;
+    background-color: var(--surface-control);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 9px center;
@@ -173,7 +173,7 @@
     text-overflow: ellipsis;
   }
   .ks-btn:hover, select.ks-select:hover {
-    background-color: #1b1a18;
+    background-color: var(--surface-control-hover);
     color: var(--text-primary);
     border-color: var(--border-strong);
   }
@@ -184,7 +184,7 @@
   }
   .ks-topbar .ks-btn:hover,
   .ks-topbar select.ks-select:hover {
-    background-color: #1c1b19;
+    background-color: var(--surface-control-hover);
     color: var(--text-primary);
     border-color: transparent;
   }
@@ -192,7 +192,7 @@
     display: inline-flex;
     align-items: stretch;
     border-radius: 6px;
-    border: 1px solid #262522;
+    border: 1px solid var(--border-control);
     background: rgba(255, 255, 255, 0.025);
     flex-shrink: 0;
     overflow: hidden;
@@ -200,12 +200,11 @@
   }
   .ks-open-target-split:hover,
   .ks-open-target-split[data-menu-open="true"] {
-    border-color: #36342f;
+    border-color: var(--border-control-hover);
   }
   .ks-topbar .ks-open-target-split > .ks-btn {
     border: none;
     border-radius: 0;
-    background-color: transparent;
   }
   .ks-topbar .ks-open-target-split > .ks-open-target-primary {
     padding: 4px 8px;
@@ -224,7 +223,7 @@
     transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ks-topbar .ks-open-target-split > .ks-open-target-caret[aria-expanded="true"] {
-    background-color: #23211e;
+    background-color: var(--surface-control-hover);
     color: var(--text-primary);
   }
   .ks-topbar .ks-open-target-split > .ks-open-target-caret[aria-expanded="true"] svg {
@@ -234,25 +233,25 @@
     transform: scale(0.98);
   }
   .ks-btn.active {
-    background: #242320;
+    background: var(--surface-active-wash);
     color: var(--text-primary);
     border-color: rgba(255, 255, 255, 0.2);
     font-weight: 600;
   }
   .ks-topbar .ks-btn.active {
-    background: #1c1b19;
+    background: var(--surface-control-hover);
     color: #faf9f5;
     border-color: transparent;
   }
   .ks-btn.cmdk-trigger {
-    background: #1c1b19;
-    border-color: #363430;
+    background: var(--secondary);
+    border-color: var(--border-control);
     color: #faf9f5;
     font-weight: 600;
   }
   .ks-btn.cmdk-trigger:hover {
-    background: #242320;
-    border-color: rgba(250, 249, 245, 0.28);
+    background: var(--surface-control-hover);
+    border-color: var(--border-control-hover);
     color: #faf9f5;
   }
   .kbd-hint {

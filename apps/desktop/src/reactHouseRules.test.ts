@@ -389,6 +389,33 @@ test("every role=tablist and floating role=menu/listbox wires unified tab-slider
   );
 });
 
+test("ivory and dark buttons share hover colors across legacy HUD and Base UI", () => {
+  const styles = path.join(SRC_DIR, "styles");
+  const rules = listFiles(styles, ".css").flatMap(file => parseCssRules(file, readFileSync(file, "utf8")));
+  const checkHover = (selectors: string[], token: string) => {
+    for (const selector of selectors) {
+      const hover = rules.find(rule => splitSelectorList(rule.selector).includes(selector));
+      assert.ok(hover?.body.includes(`var(${token})`), `${selector} must use ${token}`);
+    }
+  };
+  checkHover([
+    ".ks-modal-submit-btn:hover", ".source-extract-confirm-btn.is-primary:hover",
+    ".ap-card-btn.primary:hover", ".ap-send-btn:hover",
+    ".ks-board-empty-btn.primary:hover", ".ks-board-sel-btn.primary:hover",
+  ], "--primary-hover");
+  checkHover([
+    ".ks-btn:hover", ".ks-btn.cmdk-trigger:hover", ".ks-onb-copy-btn:hover",
+    "#ks-settings-modal .ks-settings-ghost-btn:hover:not(:disabled)",
+  ], "--surface-control-hover");
+
+  const theme = readFileSync(path.join(styles, "react-islands.css"), "utf8");
+  const button = readFileSync(path.join(SRC_DIR, "components/ui/button.tsx"), "utf8");
+  for (const [utility, token] of [["primary-hover", "--primary-hover"], ["control-hover", "--surface-control-hover"]]) {
+    assert.ok(theme.includes(`--color-${utility}: var(${token})`));
+    assert.ok(button.includes(`hover:bg-${utility}`));
+  }
+});
+
 test("motion tokens, global reduced-motion, and PIT-07 list row shadows stay unified (DESIGN.md)", () => {
   const tokensCss = readFileSync(path.join(SRC_DIR, "styles", "tokens.css"), "utf8");
   for (const token of [

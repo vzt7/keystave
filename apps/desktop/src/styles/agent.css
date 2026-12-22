@@ -866,14 +866,14 @@
     color: #9696a3;
   }
   .ap-card-btn.primary {
-    background: #faf9f5;
+    background: var(--primary);
     border-color: transparent;
-    color: #141413;
+    color: var(--primary-foreground);
     font-weight: 600;
   }
   .ap-card-btn.primary:hover {
-    background: #e8e0d2;
-    color: #141413;
+    background: var(--primary-hover);
+    color: var(--primary-foreground);
   }
   .ap-field {
     display: flex;
@@ -1450,8 +1450,8 @@
     height: 26px;
     border-radius: 7px;
     border: none;
-    background: #faf9f5;
-    color: #141413;
+    background: var(--primary);
+    color: var(--primary-foreground);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1460,7 +1460,7 @@
     transition: background 0.14s ease, transform 0.12s ease;
   }
   .ap-send-btn:hover {
-    background: #e8e0d2;
+    background: var(--primary-hover);
   }
   .ap-send-btn:active {
     transform: scale(0.96);
@@ -2263,7 +2263,7 @@
   .ap-conv-switcher:hover,
   .ap-conv-switcher[aria-expanded="true"],
   .ap-conv-new-btn:hover {
-    background: #1c1b19;
+    background: var(--surface-control-hover);
     color: var(--text-primary);
   }
   .ap-conv-switcher {

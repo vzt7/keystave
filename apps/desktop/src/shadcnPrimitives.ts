@@ -19,6 +19,7 @@ export const SHADCN_EDITORIAL_OBSIDIAN_TOKENS = {
   "--popover": "#0d0d12",
   "--popover-foreground": "#f4f4f8",
   "--primary": "#faf9f5",
+  "--primary-hover": "#e2e1dd",
   "--primary-foreground": "#141413",
   "--secondary": "#14141a",
   "--secondary-foreground": "#d4d4df",

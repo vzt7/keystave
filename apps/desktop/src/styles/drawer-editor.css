@@ -1358,17 +1358,17 @@
     color: #f4f4f8;
   }
   .source-extract-confirm-btn.is-primary {
-    background: #faf9f5;
+    background: var(--primary);
     border-color: rgba(255, 255, 255, 0.15);
-    color: #141413;
+    color: var(--primary-foreground);
     font-weight: 600;
     padding: 0 13px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
   }
   .source-extract-confirm-btn.is-primary:hover {
-    background: #e8e0d2;
+    background: var(--primary-hover);
     border-color: rgba(255, 255, 255, 0.18);
-    color: #141413;
+    color: var(--primary-foreground);
   }
   .source-extract-confirm-btn.is-primary:active {
     transform: scale(0.985);
@@ -1428,7 +1428,7 @@
     color: var(--text-muted);
   }
   .ks-right-drawer-toggle-btn:hover {
-    background: #1c1b19;
+    background: var(--surface-control-hover);
     color: var(--text-primary);
     border-color: transparent;
   }
@@ -1463,7 +1463,7 @@
   .ks-right-drawer-toggle-btn.active,
   .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"].active,
   .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"].active {
-    background: #1c1b19;
+    background: var(--surface-control-hover);
     color: #faf9f5;
     border-color: transparent;
   }
@@ -1616,7 +1616,7 @@
     transition: all 0.14s ease;
   }
   .dh-icon-btn:hover {
-    background: #1c1b19;
+    background: var(--surface-control-hover);
     color: var(--text-primary);
     border-color: transparent;
   }

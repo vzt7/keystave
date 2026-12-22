@@ -510,14 +510,15 @@ body.ks-board-dragging {
 }
 
 .ks-board-empty-btn.primary {
-  background: #faf9f5;
-  border-color: #faf9f5;
-  color: #141413;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
   font-weight: 600;
 }
 
 .ks-board-empty-btn.primary:hover {
-  background: #eceae3;
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .ks-board-col {
@@ -1202,14 +1203,15 @@ body.ks-board-dragging {
 }
 
 .ks-board-sel-btn.primary {
-  background: #faf9f5;
-  border-color: #faf9f5;
-  color: #141413;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
   font-weight: 600;
 }
 
 .ks-board-sel-btn.primary:hover {
-  background: #eceae3;
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .ks-board-sel-btn.ghost {

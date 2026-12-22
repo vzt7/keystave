@@ -138,9 +138,9 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Guard**: `timelineTransport.test.tsx` PIT-47 test.
 
 ### [PIT-49] Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons
-- Legacy warm shadcn tokens and copied `.ai-convert-confirm-popover` styles diverged from cool Editorial Obsidian. Extraction rows also used generic stars and warm boxes.
-- **Rule**: Style every floating popover and confirm card exclusively with `tokens.css` cool tokens (`--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--surface-control`, `--shadow-popover`) or Base UI `PopoverContent`; use the standard `extractNodes` (`mgc_workflow_line`) icon at `10.5px` inside compact sidebar buttons, omit duplicate counts on `#sidebar-batch-extract-btn` so it never collides with `.tree-group-count`, and keep both `.tree-batch-extract-btn` and `.tree-extract-action-btn` borderless with restrained indigo hover tints ([DESIGN.md](../../DESIGN.md)).
-- **Guard**: `workbench.test.ts` "Unified cool Editorial Obsidian floating popovers and neutral sidebar triggers (PIT-49)".
+- Use the cool popover and well tokens in `tokens.css` or Base UI `PopoverContent` for floating menus and confirmation cards.
+- Sidebar extraction buttons use the 10.5px `extractNodes` icon (`mgc_workflow_line`), no border and a subtle indigo hover. Keep counts in `.tree-group-count` to avoid collisions with `#sidebar-batch-extract-btn` ([DESIGN.md](../../DESIGN.md)).
+- **Guards**. `workbench.test.ts` covers popover surfaces and sidebar triggers. `reactHouseRules.test.ts` checks [button hover colors](../../DESIGN.md#buttons-dialogs--segmented-controls) across legacy CSS and Base UI.
 
 ### [PIT-50] Switching back to the 1-card tab in Create Project leaves a vertical stripe slicing through the card
 - **Cause**: Keeping all 7 mode cards mounted inside a permanent 2-column CSS Grid (`.ks-proj-mode-grid` with `gap: 8px`) via `hidden` (`display: none !important`) and `.is-full-span` (`grid-column: 1 / -1`) kept the grid's outer bounding box and column tracks unchanged when switching between 2-column tabs (`strategy`/`humanistic`/`creative`) and the 1-card tab (`universal`); inside the fixed/transformed `DialogContent`, macOS WebKit/WKWebView repainted only the two column track rects and left the stale center `column-gap` unpainted over the full-width card.

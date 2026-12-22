@@ -2,7 +2,6 @@
 import {
   encodeSculptureCode,
   resolveSculptureStatusForm,
-  selectNodeMeshArchetype,
 } from "../../../sdf/nodeForms.ts";
 import {
   type SdfNodeSculptureInput,
@@ -15,6 +14,7 @@ import type {
   WorldSwimlaneHeaderHitBox,
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
+import { orderByDepth3D } from "../drawOrder.ts";
 import { computeNodeAnimPhase, resolveNodeClassAccentColor } from "../drawPrimitives.ts";
 import { batchColorRgb01 } from "../gl/glContext.ts";
 import { useDenseMotionLod } from "../lod.ts";
@@ -28,6 +28,29 @@ import {
 import { liveSandboxSceneReach3D } from "../sandboxProjection.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 import type { SandboxTerritoryLayout3D } from "./territories3d.ts";
+
+type VisibleEntry = SandboxScene3D["primarySandboxEntries"][number];
+let previousVisible: VisibleEntry[] = [];
+let previousOrder: VisibleEntry[] = [];
+let previousDepths = new Float64Array(0);
+
+// Panning and wheel zoom usually keep the same view-space depths. Check
+// membership in graph order too, since a boundary crossing can swap tied nodes.
+function depthOrder(visible: VisibleEntry[]): VisibleEntry[] {
+  if (visible.length < 512) {
+    if (previousVisible.length) previousVisible = previousOrder = [];
+    return orderByDepth3D(visible);
+  }
+  if (previousVisible.length === visible.length &&
+      visible.every((entry, i) => entry === previousVisible[i] && entry[1].depth === previousDepths[i])) {
+    return previousOrder;
+  }
+  if (previousDepths.length < visible.length) previousDepths = new Float64Array(visible.length);
+  for (let i = 0; i < visible.length; i++) previousDepths[i] = visible[i]![1].depth;
+  previousVisible = visible;
+  previousOrder = orderByDepth3D(visible);
+  return previousOrder;
+}
 
 /** Builds the SDF slab and sculpture inputs, then renders the backdrop and territory slab passes. */
 export function renderSandboxGpuBase3D(
@@ -46,7 +69,7 @@ export function renderSandboxGpuBase3D(
   // Filter visible 3D node models first, then depth-sort only the visible subset
   const sortedModels = primarySandboxEntries;
   const renderCompleteScene = primarySandboxEntries.length <= FULL_SCENE_RENDER_LIMIT;
-  const visibleModels = primarySandboxEntries
+  const visibleModels = depthOrder(primarySandboxEntries
     .filter(([, item]) => {
       if (item.temporalPresence < 0.012) {
         return false;
@@ -61,8 +84,7 @@ export function renderSandboxGpuBase3D(
         isActivelyDragged: activelyDraggedNodeId === cleanId,
       });
       return renderCompleteScene || is3DNodeVisible(rig, item, canvasRect3d, undefined, forceKeep);
-    })
-    .sort((a, b) => b[1].depth - a[1].depth);
+    }));
 
   const sdfSlabs: SdfTerritorySlabInput[] = preparedTerritories.map((t) => ({
     minX: t.smoothBnd.minX,
@@ -78,33 +100,34 @@ export function renderSandboxGpuBase3D(
     const cleanId = item.cleanId;
     const isOtherDoc = item.isDimmedOtherDoc;
     const branchAlpha = item.branchFocus.alphaMultiplier;
-    const archetypeCode = encodeSculptureCode(
-      selectNodeMeshArchetype(item.node.mesh_shape, item.node.class || item.node.rank),
-      resolveSculptureStatusForm(item.effectiveStatus),
-    );
+    const archetypeCode = encodeSculptureCode(item.arch, resolveSculptureStatusForm(item.effectiveStatus));
     // Falsification paints the cut surface. Preserve the class pigment for the two solid pieces.
     const accentHex = isOtherDoc ? "#52525B" : item.effectiveStatus === "falsified"
       ? resolveNodeClassAccentColor(item.node.class || item.node.kind, frame.theme.tokens["ink.muted"])
       : item.smoothAccent;
-    return {
-      wx: item.wx,
-      wy: item.wy,
-      wz: item.wz,
-      archetypeCode,
-      statusRgb: batchColorRgb01(accentHex),
-      isFocused: !isOtherDoc && item.selectionMember,
-      isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
-      isStale: item.effectiveStatus === "stale",
-      inSpotlight: !isOtherDoc ? item.inSpotlight && branchAlpha >= 0.55 : false,
-      emphasisMix: !isOtherDoc
-        ? Math.max(item.emphMix, item.nodeWeight * 0.08) * item.temporalPresence * branchAlpha
-        : 0.0,
-      spotlightMix: !isOtherDoc ? item.spotMix * item.temporalPresence * branchAlpha : 0.0,
-      opacity: item.visualOpacity,
-      sculptureScale: item.scale3d,
-      isDimmed: isOtherDoc,
+    // Keep the array identity per frame (the renderer uploads it once for
+    // both passes), while reusing the input record of each placed node.
+    const input = item.gpuInput ??= {
+      wx: 0, wy: 0, wz: 0, archetypeCode, statusRgb: [0, 0, 0],
+      isFocused: false, isHovered: false, isStale: false, inSpotlight: false,
       animPhase: computeNodeAnimPhase(cleanId),
     };
+    input.wx = item.wx;
+    input.wy = item.wy;
+    input.wz = item.wz;
+    input.archetypeCode = archetypeCode;
+    input.statusRgb = batchColorRgb01(accentHex);
+    input.isFocused = !isOtherDoc && item.selectionMember;
+    input.isHovered = !isOtherDoc && wb.hoveredNodeId === cleanId;
+    input.isStale = item.effectiveStatus === "stale";
+    input.inSpotlight = !isOtherDoc && item.inSpotlight && branchAlpha >= 0.55;
+    input.emphasisMix = isOtherDoc ? 0 :
+      Math.max(item.emphMix, item.nodeWeight * 0.08) * item.temporalPresence * branchAlpha;
+    input.spotlightMix = isOtherDoc ? 0 : item.spotMix * item.temporalPresence * branchAlpha;
+    input.opacity = item.visualOpacity;
+    input.sculptureScale = item.scale3d;
+    input.isDimmed = isOtherDoc;
+    return input;
   });
 
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;

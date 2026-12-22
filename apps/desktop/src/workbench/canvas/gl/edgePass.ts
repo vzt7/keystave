@@ -1,4 +1,6 @@
 // WebGL2 instanced edge strip and particle / chevron / ring sprite pass (T2.2).
+import type { KeystaveCameraRig3D } from "../../../cameraRig3d.ts";
+import type { WorldArch3D } from "../edgeSplines.ts";
 import { nextPowerOfTwoCapacity, sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import {
   EDGE_PARTICLE_SPEED,
@@ -60,7 +62,47 @@ export function encodeCometSpriteExtra(
   return clampedTrail + 4 * (quantizedTargetW + modeBit);
 }
 
+function measureEdgeStrip(e: GlEdgeInstanceInput): number {
+  const chordLen = Math.hypot(e.tx - e.sx, e.ty - e.sy);
+  const ctrlLen =
+    Math.hypot(e.c1x - e.sx, e.c1y - e.sy) +
+    Math.hypot(e.c2x - e.c1x, e.c2y - e.c1y) +
+    Math.hypot(e.tx - e.c2x, e.ty - e.c2y);
+  return Math.max(1, (chordLen + ctrlLen) * 0.5);
+}
+
+export interface GlEdgeCamera {
+  rig: KeystaveCameraRig3D;
+  minDepth: number;
+  depthSpan: number;
+  coreWidth: number;
+  neutralRgb?: [number, number, number];
+  /** Identity changes if any instance (including order or tier) changes. */
+  staticBatch?: object;
+}
+
+/** Owned by one unbundled, non-animated mainline projection. */
+export interface GlStillStrip {
+  cached?: GlCachedStrip;
+}
+
+export interface GlCachedStrip {
+  data: Float32Array;
+  length: number;
+  colors: GlEdgeInstanceInput["colors"];
+  fadeProfile: EdgeEndpointFadeProfile;
+  widthScale: number;
+  smoothHighlight: number;
+}
+
 export interface GlEdgeInstanceInput {
+  /** Minimal 3D only. coreWidth is the base before applying the theme and highlight. */
+  world?: WorldArch3D;
+  widthScale?: number;
+  /** 0 keeps fixed colors. Codes 1..4 encode the two alert endpoint bits plus one. */
+  tintCode?: number;
+  /** Reuse the projected length while the camera and arch stay fixed. */
+  still?: GlStillStrip;
   /** Minimal background strip while navigating a dense 3D view. */
   coarse?: boolean;
   depthAlphaScale?: number;
@@ -110,6 +152,12 @@ const SPRITE_FLOATS_PER_INSTANCE = 20;
 
 interface EdgeStripProgramHandles {
   program: WebGLProgram;
+  u_focus: WebGLUniformLocation | null;
+  u_right: WebGLUniformLocation | null;
+  u_down: WebGLUniformLocation | null;
+  u_depth: WebGLUniformLocation | null;
+  u_edgeStyle: WebGLUniformLocation | null;
+  u_neutral: WebGLUniformLocation | null;
   vaoByTier: Record<EdgeSegmentTier, WebGLVertexArrayObject>;
   instanceBufferByTier: Record<EdgeSegmentTier, WebGLBuffer>;
   u_viewport: WebGLUniformLocation | null;
@@ -144,6 +192,7 @@ export function buildStripVertices(segments: EdgeSegmentTier): Float32Array {
 }
 
 export class CanvasGlEdgePass {
+  private residentBatch?: object;
   private boundGl: WebGL2RenderingContext | null = null;
   private stripHandles: EdgeStripProgramHandles | null = null;
   private spriteHandles: EdgeSpriteProgramHandles | null = null;
@@ -167,6 +216,7 @@ export class CanvasGlEdgePass {
   }
 
   public resetGlHandles(): void {
+    this.residentBatch = undefined;
     this.boundGl = null;
     this.stripHandles = null;
     this.spriteHandles = null;
@@ -279,6 +329,12 @@ export class CanvasGlEdgePass {
     this.boundGl = gl;
     this.stripHandles = {
       program: stripProg,
+      u_focus: gl.getUniformLocation(stripProg, "u_focus"),
+      u_right: gl.getUniformLocation(stripProg, "u_right"),
+      u_down: gl.getUniformLocation(stripProg, "u_down"),
+      u_depth: gl.getUniformLocation(stripProg, "u_depth"),
+      u_edgeStyle: gl.getUniformLocation(stripProg, "u_edgeStyle"),
+      u_neutral: gl.getUniformLocation(stripProg, "u_neutral"),
       vaoByTier,
       instanceBufferByTier,
       u_viewport: gl.getUniformLocation(stripProg, "u_viewport"),
@@ -300,6 +356,23 @@ export class CanvasGlEdgePass {
       u_hdrOutput: gl.getUniformLocation(spriteProg, "u_hdrOutput"),
     };
     return true;
+  }
+
+  private reserveStrip(gl: WebGL2RenderingContext, tier: EdgeSegmentTier): number {
+    const idx = this.stripCountByTier[tier];
+    if (idx + 1 > this.stripCapByTier[tier]) {
+      const nextCap = nextPowerOfTwoCapacity(this.stripCapByTier[tier], idx + 1);
+      const nextBuf = new Float32Array(nextCap * STRIP_FLOATS_PER_INSTANCE);
+      nextBuf.set(this.stripDataByTier[tier]);
+      this.stripCapByTier[tier] = nextCap;
+      this.stripDataByTier[tier] = nextBuf;
+      if (this.stripHandles) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
+        gl.bufferData(gl.ARRAY_BUFFER, nextBuf.byteLength, gl.DYNAMIC_DRAW);
+      }
+    }
+    this.stripCountByTier[tier] = idx + 1;
+    return idx * STRIP_FLOATS_PER_INSTANCE;
   }
 
   private pushStripInstance(
@@ -334,20 +407,8 @@ export class CanvasGlEdgePass {
     sourceParticleWeight = 1,
     targetParticleWeight = 1,
   ): void {
-    const idx = this.stripCountByTier[tier];
-    if (idx + 1 > this.stripCapByTier[tier]) {
-      const nextCap = nextPowerOfTwoCapacity(this.stripCapByTier[tier], idx + 1);
-      const nextBuf = new Float32Array(nextCap * STRIP_FLOATS_PER_INSTANCE);
-      nextBuf.set(this.stripDataByTier[tier]);
-      this.stripCapByTier[tier] = nextCap;
-      this.stripDataByTier[tier] = nextBuf;
-      if (this.stripHandles) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
-        gl.bufferData(gl.ARRAY_BUFFER, nextBuf.byteLength, gl.DYNAMIC_DRAW);
-      }
-    }
+    const off = this.reserveStrip(gl, tier);
     const data = this.stripDataByTier[tier];
-    const off = idx * STRIP_FLOATS_PER_INSTANCE;
     data[off + 0] = sx;
     data[off + 1] = sy;
     data[off + 2] = c1x;
@@ -380,7 +441,6 @@ export class CanvasGlEdgePass {
     data[off + 29] = pulseAlpha;
     data[off + 30] = sourceParticleWeight;
     data[off + 31] = targetParticleWeight;
-    this.stripCountByTier[tier] = idx + 1;
   }
 
   private pushSpriteInstance(
@@ -450,9 +510,10 @@ export class CanvasGlEdgePass {
       panY: number;
       zoom: number;
       animTick: number;
+      camera?: GlEdgeCamera;
       // A producer can reuse one scratch instance. Each read is packed into
       // the tier buffer synchronously before the next edge is requested.
-      edges: readonly GlEdgeInstanceInput[] | { length: number; read(index: number): GlEdgeInstanceInput };
+      edges: readonly GlEdgeInstanceInput[] | { length: number; read(index: number): GlEdgeInstanceInput | GlCachedStrip };
     },
   ): boolean {
     if (params.edges.length === 0) return true;
@@ -460,33 +521,73 @@ export class CanvasGlEdgePass {
       return false;
     }
 
-    this.stripCountByTier[8] = 0;
-    this.stripCountByTier[16] = 0;
-    this.stripCountByTier[32] = 0;
-    this.spriteCount = 0;
+    const batch = params.camera?.staticBatch;
+    const resident = batch !== undefined && this.residentBatch === batch;
+    if (!resident) {
+      this.residentBatch = undefined;
+      this.stripCountByTier[8] = 0;
+      this.stripCountByTier[16] = 0;
+      this.stripCountByTier[32] = 0;
+      this.spriteCount = 0;
+    }
 
     const { zoom, animTick, mode } = params;
     const is3d = mode === "3d";
 
     const edges = params.edges;
     const read = "read" in edges ? edges.read : (i: number) => edges[i]!;
-    for (let i = 0; i < edges.length; i++) {
+    const packCount = resident ? 0 : edges.length;
+    for (let i = 0; i < packCount; i++) {
       const e = read(i);
+      if ("data" in e) {
+        // Blend order and zoom-dependent segment tier can still change.
+        const tier = resolveEdgeSegmentTier(e.length * zoom);
+        const off = this.reserveStrip(gl, tier);
+        const data = this.stripDataByTier[tier];
+        data.set(e.data, off);
+        data[off + 11] = e.fadeProfile.startAlpha;
+        data[off + 15] = e.fadeProfile.endAlpha;
+        data[off + 17] = e.widthScale;
+        data[off + 18] = e.smoothHighlight;
+        data[off + 19] = e.fadeProfile.midAlpha;
+        continue;
+      }
       // Length only selects a tier. The shader measures curved dash positions
       // independently, so fixed-tier strips can skip all four CPU distances.
       let approxLen = 1;
       if (!e.coarse) {
-        const chordLen = Math.hypot(e.tx - e.sx, e.ty - e.sy);
-        const ctrlLen =
-          Math.hypot(e.c1x - e.sx, e.c1y - e.sy) +
-          Math.hypot(e.c2x - e.c1x, e.c2y - e.c1y) +
-          Math.hypot(e.tx - e.c2x, e.ty - e.c2y);
-        approxLen = Math.max(1, (chordLen + ctrlLen) * 0.5);
+        approxLen = measureEdgeStrip(e);
       }
       const tier = resolveEdgeSegmentTier(approxLen * zoom, e.coarse);
 
       const startRgb = e.colors.startRgb ?? batchColorRgb01(e.colors.startHex);
       const endRgb = e.colors.endRgb ?? batchColorRgb01(e.colors.endHex);
+
+      const world = e.world;
+      if (world && params.camera) {
+        // Keep the same 8-vec4 stride, tier and blend order as screen-space
+        // strips. A negative length selects the overview branch in the shader.
+        this.pushStripInstance(
+          gl, tier,
+          world.sx, world.sy, world.sz, world.sourceBaseZ,
+          world.tx, world.ty, world.tz, world.targetBaseZ,
+          startRgb, endRgb,
+          e.fadeProfile.startAlpha, e.fadeProfile.midAlpha, e.fadeProfile.endAlpha,
+          e.coreWidth, e.widthScale ?? 1, e.smoothHighlight,
+          world.c1x, world.c1y, e.dashPeriod, e.dashDuty, e.dashPhase,
+          e.coreAlphaScale, -1 - 2 * (e.tintCode ?? 0) - world.vertSpanMix, e.colors.colorHold ?? 0,
+          world.c1z, world.c2x, world.c2y, world.c2z,
+        );
+        if (e.still) {
+          const end = this.stripCountByTier[tier] * STRIP_FLOATS_PER_INSTANCE;
+          e.still.cached = {
+            data: this.stripDataByTier[tier].slice(end - STRIP_FLOATS_PER_INSTANCE, end),
+            colors: e.colors, length: approxLen, fadeProfile: e.fadeProfile,
+            widthScale: e.widthScale ?? 1, smoothHighlight: e.smoothHighlight,
+          };
+        }
+        continue;
+      }
 
       // Fade is linear. Apply the per-frame depth factor here so the CPU
       // can keep one immutable fade profile for a settled wire.
@@ -746,20 +847,35 @@ export class CanvasGlEdgePass {
     gl.uniform1f(this.stripHandles.u_zoom, params.zoom);
     gl.uniform1f(this.stripHandles.u_time, params.animTick);
     gl.uniform1f(this.stripHandles.u_hdrOutput, hdrFlag);
+    if (params.camera) {
+      const { rig, minDepth, depthSpan, coreWidth } = params.camera;
+      const handles = this.stripHandles;
+      gl.uniform4f(handles.u_focus, rig.lookAtX, rig.lookAtY, rig.lookAtZ,
+        (1 - rig.orthoBlend) / rig.focalDistance);
+      gl.uniform3f(handles.u_right, ...rig.rightAxis);
+      gl.uniform3f(handles.u_down, ...rig.screenDownAxis);
+      gl.uniform3f(handles.u_depth, ...rig.depthAxis);
+      gl.uniform3f(handles.u_edgeStyle, minDepth, depthSpan, coreWidth);
+      if (params.camera.neutralRgb) gl.uniform3f(handles.u_neutral, ...params.camera.neutralRgb);
+    }
 
     const tiers: EdgeSegmentTier[] = [8, 16, 32];
     for (const tier of tiers) {
       const count = this.stripCountByTier[tier];
       if (count === 0) continue;
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
-      gl.bufferSubData(
-        gl.ARRAY_BUFFER,
-        0,
-        this.stripDataByTier[tier].subarray(0, count * STRIP_FLOATS_PER_INSTANCE),
-      );
+      if (!resident) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
+        gl.bufferSubData(
+          gl.ARRAY_BUFFER,
+          0,
+          this.stripDataByTier[tier].subarray(0, count * STRIP_FLOATS_PER_INSTANCE),
+        );
+      }
       gl.bindVertexArray(this.stripHandles.vaoByTier[tier]);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (tier + 1) * 2, count);
     }
+
+    this.residentBatch = batch;
 
     // Draw instanced particles, chevrons, fork rings, and terminal discs
     if (this.spriteCount > 0) {

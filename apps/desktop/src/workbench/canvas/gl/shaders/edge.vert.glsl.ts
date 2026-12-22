@@ -7,7 +7,7 @@ precision highp float;
 // Per-vertex attributes: a_segSide.x = normalized segment index [0..1], a_segSide.y = side [-1, +1]
 layout(location = 0) in vec2 a_segSide;
 
-// Per-instance attributes (24 floats = 6 vec4 attributes)
+// Eight vec4 attributes. A negative length tags a world-space overview strip.
 // a_ctrl01: (p0.x, p0.y, p1.x, p1.y) in canvas-world coords
 layout(location = 1) in vec4 a_ctrl01;
 // a_ctrl23: (p2.x, p2.y, p3.x, p3.y) in canvas-world coords
@@ -34,6 +34,37 @@ uniform float u_dpr;
 uniform vec2 u_pan;
 uniform float u_zoom;
 uniform float u_time;
+
+// Same camera as KeystaveCameraRig3D.projectPoint. The perspective
+// coefficient is (1 - orthoBlend) / focalDistance.
+uniform vec4 u_focus;
+uniform vec3 u_right;
+uniform vec3 u_down;
+uniform vec3 u_depth;
+uniform vec3 u_neutral;
+uniform vec3 u_edgeStyle; // nearest depth, depth span, theme line width
+
+vec2 projectRoof(vec3 p) {
+  vec3 d = p - u_focus.xyz;
+  float w = clamp(1.0 + dot(d, u_depth) * u_focus.w, 0.42, 2.2);
+  return u_focus.xy + vec2(dot(d, u_right), dot(d, u_down)) / w;
+}
+
+// projectArchControls3D and smoothMinScalar in the CPU path.
+float bendHeight(float y, float chord, float vertical) {
+  float limit = chord - 12.0;
+  float h = max(8.0 - abs(y - limit), 0.0) / 8.0;
+  return mix(min(y, limit) - 2.0 * h * h, y, vertical);
+}
+
+// Mirror applyRestingEdgeColorRestraint and lerpHexColor, including
+// the second smoothstep and 8-bit rounding of the original hex colors.
+vec3 wireTint(vec3 rgb, float chroma, bool alert) {
+  float retention = mix(alert ? 0.56 : 0.16, 1.0, chroma);
+  if (retention >= 0.999) return rgb;
+  vec3 tint = mix(u_neutral, rgb, smoothstep(0.0, 1.0, retention));
+  return floor(tint * 255.0 + 0.5) / 255.0;
+}
 
 out float v_t;
 out float v_perpDist;
@@ -83,14 +114,49 @@ void main() {
   vec2 p2 = a_ctrl23.xy;
   vec2 p3 = a_ctrl23.zw;
 
+  v_startRgb = a_startColor.rgb;
+  v_endRgb = a_endColor.rgb;
+  vec3 widths = a_widths.xyz;
+  vec3 fade = vec3(a_startColor.a, a_widths.w, a_endColor.a);
+  vec4 style = a_styleParams;
+  vec4 pulse = a_pulseParams;
+  if (a_extraParams.z < 0.0) {
+    // Overview strips have no aura, ribbon or particles. Their spare lanes
+    // carry the two world controls, base heights and highlight inputs.
+    p0 = projectRoof(a_ctrl01.xyz);
+    p3 = projectRoof(a_ctrl23.xyz);
+    p1 = projectRoof(vec3(a_styleParams.xy, a_pulseParams.x));
+    p2 = projectRoof(a_pulseParams.yzw);
+    // Each tint code has a disjoint [2k, 2k + 1] interval for vertical bend.
+    float tag = -1.0 - a_extraParams.z;
+    int tintCode = int(tag * 0.5);
+    float vertical = tag - float(tintCode * 2);
+    p1.y = bendHeight(p1.y, mix(p0.y, p3.y, 0.33), vertical);
+    p2.y = bendHeight(p2.y, mix(p0.y, p3.y, 0.67), vertical);
+    vec3 midpoint = 0.5 * (a_ctrl01.xyw + a_ctrl23.xyw);
+    float depth = dot(midpoint - u_focus.xyz, u_depth);
+    float farMix = clamp((depth - u_edgeStyle.x) / u_edgeStyle.y, 0.0, 1.0);
+    float highlight = a_widths.z;
+    if (tintCode > 0) {
+      float chroma = smoothstep(0.24, 0.72, highlight);
+      v_startRgb = wireTint(a_startColor.rgb, chroma, ((tintCode - 1) & 1) != 0);
+      v_endRgb = wireTint(a_endColor.rgb, chroma, ((tintCode - 1) & 2) != 0);
+    }
+    float alpha = 1.0 - farMix * 0.16 * (1.0 - min(1.0, highlight * 2.2));
+    if (highlight <= 0.42 && alpha < 0.995) fade *= alpha;
+    widths = vec3((a_widths.x + highlight * 1.05) * u_edgeStyle.z * a_widths.y, 0.0, 0.0);
+    style.xy = vec2(0.0);
+    pulse = vec4(0.0);
+  }
+
   vec2 pos = evalBezier(p0, p1, p2, p3, t);
   vec2 deriv = evalBezierDerivative(p0, p1, p2, p3, t);
   float dLen = length(deriv);
   vec2 dir = dLen > 1e-3 ? (deriv / dLen) : normalize(p3 - p0 + vec2(1e-4, 0.0));
   vec2 normal = vec2(-dir.y, dir.x);
 
-  float pulseExtent = a_pulseParams.y > 0.01 ? max(a_widths.x * 4.0, 6.2) : 0.0;
-  float maxWidth = max(pulseExtent, max(a_widths.x, max(a_widths.y, a_widths.z)));
+  float pulseExtent = pulse.y > 0.01 ? max(widths.x * 4.0, 6.2) : 0.0;
+  float maxWidth = max(pulseExtent, max(widths.x, max(widths.y, widths.z)));
   float aaMargin = 2.0 / max(0.05, u_zoom);
   float halfExtent = 0.5 * maxWidth + aaMargin;
 
@@ -108,16 +174,14 @@ void main() {
   // Solid wires never sample the dash coordinate.
   v_arcPos = a_styleParams.z > 0.1 && a_styleParams.w > 0.0
     ? evalArcLengthToT(p0, p1, p2, p3, t) : 0.0;
-  v_startRgb = a_startColor.rgb;
-  v_endRgb = a_endColor.rgb;
-  v_fadeAlphas = vec3(a_startColor.a, a_widths.w, a_endColor.a);
-  v_widths = a_widths.xyz;
-  v_styleParams = a_styleParams;
+  v_fadeAlphas = fade;
+  v_widths = widths;
+  v_styleParams = style;
   v_extra = a_extraParams.xy;
   v_colorHold = a_extraParams.w;
   // Exact PIT-26 constant-velocity phase (independent of selection/hover)
-  float headPhase = fract(u_time * STRIP_PARTICLE_SPEED + a_pulseParams.x);
-  v_pulseParams = vec4(headPhase, a_pulseParams.y, a_pulseParams.z, a_pulseParams.w);
+  float headPhase = fract(u_time * STRIP_PARTICLE_SPEED + pulse.x);
+  v_pulseParams = vec4(headPhase, pulse.yzw);
 }
 `;
 

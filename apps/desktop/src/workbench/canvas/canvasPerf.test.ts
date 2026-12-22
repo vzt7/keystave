@@ -66,6 +66,7 @@ import {
   encodeCometSpriteExtra,
   evaluateGpuCometParticlePhase,
   resolveEdgeSegmentTier,
+  type GlStillStrip,
   sharedCanvasEdgePass,
 } from "./gl/edgePass.ts";
 import {
@@ -130,8 +131,10 @@ import {
   startCanvasFrameLoop,
 } from "./frameLoop.ts";
 import { prewarmInactiveViewDimension } from "./dimensionPrewarm.ts";
-import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
+import { orderByDepth3D, orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
+  buildWorldArch3D,
+  createWorldArch3D,
   computeEdgeRouteSignature3D,
   project3DElevatedArchSpline,
   getEdgeRoutingObstacleCheckCount,
@@ -714,7 +717,7 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
       },
     ];
 
-    // Pre-sort by descending depth like 3D sortedModels
+    // Pre-sort by descending depth like 3D visibleModels
     const byDepth = items.slice().sort((a, b) => b.depth - a.depth);
     const expected = byDepth
       .slice()
@@ -727,6 +730,20 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
       actual.map((x) => x.id),
       expected.map((x) => x.id),
     );
+  });
+});
+
+describe("Stable depth ordering", () => {
+  it("preserves exact depth and ties in dense clusters, including a single large bin", () => {
+    for (const count of [0, 40, 512, 10000]) {
+      const entries = Array.from({ length: count }, (_, i): [string, { depth: number }] => [
+        String(i), { depth: i % 5 ? ((i * 47) % 173) * 1e-6 : (i % 59) - 22 },
+      ]);
+      const reference = entries.slice().sort((a, b) => b[1].depth - a[1].depth);
+      const sorted = orderByDepth3D(entries);
+      assert.deepEqual(sorted, reference);
+      assert.deepEqual(orderByDepth3D(sorted), reference);
+    }
   });
 });
 
@@ -1895,6 +1912,59 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
     }), true);
     assert.deepEqual(uploads, expected);
     assert.deepEqual(draws.slice(3), draws.slice(0, 3));
+
+    const world = createWorldArch3D();
+    buildWorldArch3D({
+      sWx: 12, sWy: 8, sWz: -36, sScale3d: 2, sCrownTopZ: 10,
+      tWx: -30, tWy: 40, tWz: 70, tScale3d: 1, tCrownTopZ: 28,
+    }, { archLiftZ: 15, lateralShift: 4 }, undefined, world);
+    const rig = new KeystaveCameraRig3D({ yaw: 0, pitch: 0.5, lookAtX: 0, lookAtY: 0 });
+    const camera = { rig, minDepth: -90, depthSpan: 240, coreWidth: 0.92, staticBatch: {} };
+    const edge = { ...frame.edges[0]!, world, coarse: true, widthScale: 0.75 };
+    let reads = 0;
+    const stream = { length: 1, read: () => { reads++; return edge; } };
+    const render = () => sharedCanvasEdgePass.renderEdges(mockGl, { ...frame, edges: stream, camera });
+    uploads.length = 0;
+    assert.ok(render());
+    const strip = uploads[0]!;
+    assert.equal(strip.length, 32);
+    assert.deepEqual(Array.from(strip.slice(0, 8)), [12, 8, -16, -36, -30, 40, 98, 70]);
+    assert.equal(strip[17], 0.75);
+    assert.equal(strip[26], -2);
+    assert.deepEqual(strip.slice(28), new Float32Array([world.c1z, world.c2x, world.c2y, world.c2z]));
+    camera.rig = new KeystaveCameraRig3D({ yaw: 0.2, pitch: 0.6, lookAtX: 10, lookAtY: 10 });
+    camera.minDepth = -108;
+    assert.ok(render());
+    assert.equal(reads, 1);
+    assert.equal(uploads.length, 1);
+    assert.deepEqual(draws.slice(-2), Array(2).fill([mockGl.TRIANGLE_STRIP, 0, 18, 1]));
+    camera.staticBatch = {};
+    assert.ok(render());
+    sharedCanvasEdgePass.resetGlHandles();
+    assert.ok(render());
+    assert.equal(reads, 3);
+    assert.equal(uploads.length, 3);
+
+    // Replay an unbundled projection with updated style, then compare
+    // the full stream against a fresh pack at the new zoom.
+    const single = { ...edge, still: {} as GlStillStrip, coarse: false, tx: 800 };
+    const pose = { ...camera, staticBatch: undefined };
+    assert.ok(sharedCanvasEdgePass.renderEdges(mockGl, { ...frame, zoom: 0.10, camera: pose, edges: [single] }));
+    const faded = { ...single, smoothHighlight: 0.23, widthScale: 0.38,
+      fadeProfile: { ...single.fadeProfile, startAlpha: 0.12, midAlpha: 0.2, endAlpha: 0.3 } };
+    const cached = single.still.cached!;
+    assert.ok(cached);
+    const replay = { ...cached, smoothHighlight: faded.smoothHighlight, widthScale: faded.widthScale,
+      fadeProfile: faded.fadeProfile };
+    assert.ok(sharedCanvasEdgePass.renderEdges(mockGl, {
+      ...frame, zoom: 0.26, camera: pose, edges: { length: 1, read: () => replay },
+    }));
+    assert.ok(sharedCanvasEdgePass.renderEdges(mockGl, {
+      ...frame, zoom: 0.26, camera: pose, edges: [{ ...faded, still: undefined }],
+    }));
+    assert.deepEqual(uploads.at(-1), uploads.at(-2));
+    assert.deepEqual(draws.at(-1), draws.at(-2));
+    assert.notDeepEqual(uploads.at(-1), uploads.at(-3));
     sharedCanvasEdgePass.resetGlHandles();
   });
 });
@@ -4495,6 +4565,73 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       },
     } as unknown as CanvasRenderingContext2D;
   }
+
+  it("retains only a complete settled world batch and invalidates it on lift, selection and zoom", () => {
+    const snap = buildP3TestSnapshot(150, 2000, 1);
+    setHeadlessTestSnapshot(snap as never, { viewMode: "3d", canvasScopeMode: "project" });
+    resetSceneStaticCache();
+    const zoom = wb.zoom;
+    const mockGl = createMockWebGL2Context();
+    const mode = getCanvasRendererMode();
+    setCanvasRendererMode("gl");
+    const runtime = initCanvasGlRuntime({
+      width: 1280, height: 800, addEventListener() {}, removeEventListener() {},
+      getContext: (type: string) => type === "webgl2" ? mockGl : null,
+    } as unknown as HTMLCanvasElement, null);
+    try {
+      wb.zoom = 0.12;
+      const scene = prepareSandboxScene3D(snap as never);
+      placeSandboxNodes3D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
+      const route = (denseMotion = true) => routeSandboxEdges3D(snap as never, scene, {
+        canvasRect3d: { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 },
+        sdfScene: { denseMotion },
+      } as never);
+      const initial = route();
+      assert.equal(initial.overview, true);
+      assert.equal(initial.preparedEdges3d.length, 2000);
+      const settled = route();
+      assert.ok(settled.motionBatch);
+      const next = route();
+      assert.equal(next.motionBatch, settled.motionBatch);
+      assert.equal(next.preparedEdges3d.length, 2000);
+      const edge = next.preparedEdges3d[0]!;
+      assert.ok(edge.projectionDeferred);
+      const height = edge.world.sz;
+      edge.s.wz += 6;
+      const lifted = route();
+      assert.notEqual(lifted.motionBatch, settled.motionBatch);
+      assert.equal(edge.world.sz, height + 6);
+      scene.hasSelection = true;
+      edge.s.selectionMember = true;
+      assert.equal(route().motionBatch, undefined);
+      assert.ok(edge.isEdgeHighlighted && !edge.projectionDeferred);
+      triggerCausalSelectionWave(edge.s.cleanId, []);
+      route(false);
+      const ripple = route(false);
+      assert.equal(ripple.preparedEdges3d.length, 2000);
+      assert.equal(edge.still, undefined);
+      const resting = ripple.preparedEdges3d.find(item => item.still)!;
+      assert.ok(resting && !resting.isEdgeHighlighted);
+      const projection = resting.still;
+      route(false);
+      assert.equal(resting.still, projection);
+      const oldZ = resting.world.tz;
+      resting.tNode.wz += 2;
+      route(false);
+      assert.equal(resting.still, undefined);
+      assert.equal(resting.world.tz, oldZ + 2);
+      wb.zoom = 0.35;
+      assert.equal(route().overview, false);
+    } finally {
+      resetCausalWaveForTest();
+      wb.zoom = zoom;
+      runtime.setRequestedMode("canvas2d");
+      sharedCanvasEdgePass.resetGlHandles();
+      setCanvasRendererMode(mode);
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+    }
+  });
 
   it("keeps every arch through lifts, focus changes and a same-size change of visible endpoints", () => {
     const snap = buildP3TestSnapshot(80, 320, 1);

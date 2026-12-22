@@ -181,6 +181,11 @@ export function hasActiveCausalWave(nowSec = nowMonotonicSec()): boolean {
   return activeEdgeWaves.size > 0 || activeNodeWaves.size > 0;
 }
 
+/** One lookup per placed source, even when it has many outgoing wires. */
+export function hasCausalWaveTargets(sourceCleanId: string): boolean {
+  return activeEdgeWaves.has(sourceCleanId);
+}
+
 /** Returns `[0..1]` wave energy passing along a directed edge at `nowSec`. */
 export function sampleCausalWaveEdgeEnergy(
   sourceCleanId: string,

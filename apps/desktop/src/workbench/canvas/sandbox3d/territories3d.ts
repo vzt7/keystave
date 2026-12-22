@@ -2,7 +2,7 @@
 import { computeNodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { t } from "../../core/i18n.ts";
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
-import { formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
+import { buildBranchFocusContext, formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedTerritoryBounds } from "../../layout/projectLayout.ts";
 import { computeTerritoryChronologicalTimeBands } from "../../layout/territoryNodeOffsets.ts";
@@ -576,8 +576,8 @@ export function drawSandboxTerritoryCaptions3D(
   territoryLayout: SandboxTerritoryLayout3D,
   gpuPass: SandboxGpuSlabState3D,
 ) {
+  let branchFocusCtx3d: ReturnType<typeof buildBranchFocusContext> | undefined;
   const {
-    branchFocusCtx3d,
     isoProject,
     rig,
     territoryWhatIfLanes3d,
@@ -765,6 +765,7 @@ export function drawSandboxTerritoryCaptions3D(
         if (!Number.isFinite(laneBnd.minX)) continue;
         const wiToken = getWhatIfBranchVisualToken(branchId);
         const wiDetail = whatIfDetailsByBranch3d.get(branchId);
+        branchFocusCtx3d ??= buildBranchFocusContext();
         const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx3d);
         const laneHeaderKey3d = `whatif-lane-3d::${t.tid}::${branchId}`;
         const isLaneBeingDragged = wb.activelyDraggedSwimlaneKey === laneHeaderKey3d;

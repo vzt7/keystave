@@ -230,43 +230,45 @@ export interface ProjectedArch3D {
   lateralShift: number;
 }
 
-/**
- * Projects a smoothed 3D elevated arch state (`archLiftZ`, `lateralShift`) into 2D canvas control points,
- * blending the world control points onto a bundle trunk when `bundle` is given.
- */
-export function project3DElevatedArchSpline(
-  params: {
-    sWx: number;
-    sWy: number;
-    sWz: number;
-    sScale3d?: number;
-    sCrownTopZ?: number;
-    tWx: number;
-    tWy: number;
-    tWz: number;
-    tScale3d?: number;
-    tCrownTopZ?: number;
-    projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
-  },
+export interface ArchEndpoints3D {
+  sWx: number;
+  sWy: number;
+  sWz: number;
+  sScale3d?: number;
+  sCrownTopZ?: number;
+  tWx: number;
+  tWy: number;
+  tWz: number;
+  tScale3d?: number;
+  tCrownTopZ?: number;
+}
+
+export interface WorldArch3D {
+  sx: number; sy: number; sz: number; sourceBaseZ: number;
+  tx: number; ty: number; tz: number; targetBaseZ: number;
+  c1x: number; c1y: number; c1z: number;
+  c2x: number; c2y: number; c2z: number;
+  vertSpanMix: number;
+}
+
+export function createWorldArch3D(): WorldArch3D {
+  return {
+    sx: 0, sy: 0, sz: 0, sourceBaseZ: 0, tx: 0, ty: 0, tz: 0, targetBaseZ: 0,
+    c1x: 0, c1y: 0, c1z: 0, c2x: 0, c2y: 0, c2z: 0, vertSpanMix: 0,
+  };
+}
+
+/** Shared control geometry before either the CPU or the GL camera projects it. */
+export function buildWorldArch3D(
+  params: ArchEndpoints3D,
   smoothedState: EdgeArchState3D,
-  bundle?: ArchBundleBlend3D,
-  /** Optional output with start/end already projected by the node pass. */
-  projected?: ProjectedArch3D,
-): ProjectedArch3D {
+  bundle: ArchBundleBlend3D | undefined,
+  out: WorldArch3D,
+): void {
   const sScale = params.sScale3d ?? 1.0;
   const tScale = params.tScale3d ?? 1.0;
   const sCrownWz = params.sWz + (params.sCrownTopZ ?? 32) * sScale;
   const tCrownWz = params.tWz + (params.tCrownTopZ ?? 32) * tScale;
-
-  if (!projected) {
-    const start = params.projectPoint(params.sWx, params.sWy, sCrownWz);
-    const end = params.projectPoint(params.tWx, params.tWy, tCrownWz);
-    projected = {
-      startX: start.x, startY: start.y, endX: end.x, endY: end.y,
-      c1x: 0, c1y: 0, c2x: 0, c2y: 0, archLiftZ: 0, lateralShift: 0,
-    };
-  }
-  const { startY, endY } = projected;
 
   const dWx = params.tWx - params.sWx;
   const dWy = params.tWy - params.sWy;
@@ -296,8 +298,36 @@ export function project3DElevatedArchSpline(
   const c2Wy = bundle ? ownC2Wy + (bundle.c2y - ownC2Wy) * mix : ownC2Wy;
   const c2Wz = bundle ? ownC2Wz + (bundle.c2z - ownC2Wz) * mix : ownC2Wz;
 
-  const c1Pt = params.projectPoint(c1Wx, c1Wy, c1Wz);
-  const c2Pt = params.projectPoint(c2Wx, c2Wy, c2Wz);
+  out.sx = params.sWx;
+  out.sy = params.sWy;
+  out.sz = sCrownWz;
+  out.sourceBaseZ = params.sWz;
+  out.tx = params.tWx;
+  out.ty = params.tWy;
+  out.tz = tCrownWz;
+  out.targetBaseZ = params.tWz;
+  out.c1x = c1Wx;
+  out.c1y = c1Wy;
+  out.c1z = c1Wz;
+  out.c2x = c2Wx;
+  out.c2y = c2Wy;
+  out.c2z = c2Wz;
+  out.vertSpanMix = vertSpanMix;
+}
+
+type ArchProjection = (wx: number, wy: number, wz: number) => { x: number; y: number };
+
+/** Endpoints are already projected by the node pass. Keep the matching
+ * shader clamp in edge.vert.glsl.ts in sync with this screen-space bend. */
+export function projectArchControls3D(
+  world: WorldArch3D,
+  projectPoint: ArchProjection,
+  projected: ProjectedArch3D,
+): void {
+  const { startY, endY } = projected;
+  const { vertSpanMix } = world;
+  const c1Pt = projectPoint(world.c1x, world.c1y, world.c1z);
+  const c2Pt = projectPoint(world.c2x, world.c2y, world.c2z);
 
   const chordY1 = startY + (endY - startY) * 0.33;
   const chordY2 = startY + (endY - startY) * 0.67;
@@ -308,8 +338,27 @@ export function project3DElevatedArchSpline(
   projected.c1y = clampedC1y + (c1Pt.y - clampedC1y) * vertSpanMix;
   projected.c2x = c2Pt.x;
   projected.c2y = clampedC2y + (c2Pt.y - clampedC2y) * vertSpanMix;
-  projected.archLiftZ = archLiftZ;
-  projected.lateralShift = lateralShift;
+}
+
+export function project3DElevatedArchSpline(
+  params: ArchEndpoints3D & { projectPoint: ArchProjection },
+  smoothedState: EdgeArchState3D,
+  bundle?: ArchBundleBlend3D,
+  projected?: ProjectedArch3D,
+): ProjectedArch3D {
+  const world = createWorldArch3D();
+  buildWorldArch3D(params, smoothedState, bundle, world);
+  if (!projected) {
+    const start = params.projectPoint(world.sx, world.sy, world.sz);
+    const end = params.projectPoint(world.tx, world.ty, world.tz);
+    projected = {
+      startX: start.x, startY: start.y, endX: end.x, endY: end.y,
+      c1x: 0, c1y: 0, c2x: 0, c2y: 0, archLiftZ: 0, lateralShift: 0,
+    };
+  }
+  projectArchControls3D(world, params.projectPoint, projected);
+  projected.archLiftZ = smoothedState.archLiftZ;
+  projected.lateralShift = smoothedState.lateralShift;
   return projected;
 }
 

@@ -111,3 +111,60 @@ export function orderItemsByCanvasLayerRank<T>(
   for (let i = 0; i < fgAbove16.length; i += 1) out[cursor++] = fgAbove16[i].item;
   return out;
 }
+
+// Stable depth order for alpha blending. Bins partition the numeric range
+// only. Every nontrivial bin still compares the original double depths.
+const DEPTH_BINS = 4096;
+const binEnds = new Uint32Array(DEPTH_BINS);
+let binIndices = new Uint16Array(0);
+
+export function orderByDepth3D<T extends [string, { depth: number }]>(items: T[]): T[] {
+  const n = items.length;
+  if (n < 512) return items.sort((a, b) => b[1].depth - a[1].depth);
+  let near = Infinity;
+  let far = -Infinity;
+  let ordered = true;
+  for (let i = 0; i < n; i++) {
+    const depth = items[i]![1].depth;
+    if (depth > near) ordered = false;
+    near = Math.min(near, depth);
+    far = Math.max(far, depth);
+  }
+  if (ordered) return items;
+  const scale = (DEPTH_BINS - 1) / (far - near);
+  if (!Number.isFinite(scale)) return items.sort((a, b) => b[1].depth - a[1].depth);
+  if (binIndices.length < n) binIndices = new Uint16Array(n);
+  binEnds.fill(0);
+  for (let i = 0; i < n; i++) {
+    const bin = Math.floor((far - items[i]![1].depth) * scale);
+    binIndices[i] = bin;
+    binEnds[bin]++;
+  }
+  let offset = 0;
+  for (let i = 0; i < DEPTH_BINS; i++) {
+    const size = binEnds[i]!;
+    binEnds[i] = offset;
+    offset += size;
+  }
+  const result = new Array<T>(n);
+  for (let i = 0; i < n; i++) result[binEnds[binIndices[i]!]++] = items[i]!;
+  let start = 0;
+  for (const end of binEnds) {
+    if (end - start > 32) {
+      const group = result.slice(start, end).sort((a, b) => b[1].depth - a[1].depth);
+      for (let i = start; i < end; i++) result[i] = group[i - start]!;
+    } else {
+      for (let i = start + 1; i < end; i++) {
+        const item = result[i]!;
+        let j = i;
+        while (j > start && result[j - 1]![1].depth < item[1].depth) {
+          result[j] = result[j - 1]!;
+          j--;
+        }
+        result[j] = item;
+      }
+    }
+    start = end;
+  }
+  return result;
+}

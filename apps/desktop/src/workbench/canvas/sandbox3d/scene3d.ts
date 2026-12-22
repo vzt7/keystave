@@ -1,16 +1,17 @@
 // 3D sandbox frame preparation: layout, scope dimming, selection and node placement.
+import type { SdfNodeSculptureInput } from "../../../sdfStudioRenderer.ts";
 import type { NodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { evaluateCurrentCanvasDocScope } from "../../core/canvasScope.ts";
 import { hooks } from "../../core/hooks.ts";
 import { NODE_FORM_TOP_Z, selectNodeMeshArchetype } from "../../../sdf/nodeForms.ts";
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
-import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
 import { getTerritoryPaddingConfig } from "../../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedNodeWorldPos } from "../../layout/projectLayout.ts";
 import {
   hasActiveCausalWave,
+  hasCausalWaveTargets,
   sampleCausalWaveNodeEnergy,
 } from "../causalWave.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
@@ -151,6 +152,8 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     wz: number;
     nodeWeight: number;
     scale3d: number;
+    arch: ReturnType<typeof selectNodeMeshArchetype>;
+    gpuInput?: SdfNodeSculptureInput;
     crownTopZ: number;
     depth: number;
     tileX: number;
@@ -164,6 +167,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     smoothAccent: string;
     temporalPresence: number;
     temporalPulse: number;
+    waveSource: boolean;
     branchFocus: NodeBranchFocusProfile;
     inSpotlight: boolean;
     isHighlightedEntity: boolean;
@@ -224,13 +228,11 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     });
   }
 
-  const branchFocusCtx3d = buildBranchFocusContext();
   const territoryWhatIfLanes3d = new Map<
     string,
     Map<string, { minX: number; minY: number; maxX: number; maxY: number; count: number }>
   >();
   return {
-    branchFocusCtx3d,
     filteredScene3d,
     getTerritoryScope,
     hasSelection,
@@ -492,10 +494,12 @@ export function placeSandboxNodes3D(
     const baseWz = planPos ? smoothPos.wz * morphFrame!.mix : smoothPos.wz;
     const wz = baseWz + nextLift + slicePulseLift + statusFlashLift + waveLift + entranceLift + morphExtrusionLift;
 
-    const arch = selectNodeMeshArchetype(n.mesh_shape, n.class || n.rank);
+    type PlacedEntry3D = NonNullable<(typeof placedNodesByMappedIdx)[number]>;
+    let entry = animCache.placedEntry as PlacedEntry3D | undefined;
+    const arch = entry?.arch ?? selectNodeMeshArchetype(n.mesh_shape, n.class || n.rank);
     const crownTopZ = Math.min(32, (NODE_FORM_TOP_Z[arch] ?? 24) + 1.5);
-    const tilePt = isoProject(wx, wy, baseWz);
     const topPt = isoProject(wx, wy, wz);
+    const tilePt = baseWz === wz ? topPt : isoProject(wx, wy, baseWz);
     const roofPt = isoProject(wx, wy, wz + crownTopZ * effectiveScale3d);
 
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
@@ -646,12 +650,11 @@ export function placeSandboxNodes3D(
 
     const isSelectable = docScopeState.isSelectable && smoothPresence > 0.45;
     const renderEffectiveStatus = temporalState.heldStatus ?? effectiveStatus;
-    type PlacedEntry3D = NonNullable<(typeof placedNodesByMappedIdx)[number]>;
-    let entry = animCache.placedEntry as PlacedEntry3D | undefined;
     let pair = animCache.placedPair as [string, PlacedEntry3D] | undefined;
     if (!entry || !pair) {
       entry = {
         selectionMember,
+        arch,
         cleanId,
         meta,
         wx,
@@ -672,6 +675,7 @@ export function placeSandboxNodes3D(
         smoothAccent: temporalState.accentHex,
         temporalPresence: smoothPresence,
         temporalPulse: temporalState.pulse,
+        waveSource: causalWaveActive && hasCausalWaveTargets(cleanId),
         branchFocus,
         inSpotlight,
         isHighlightedEntity,
@@ -706,6 +710,7 @@ export function placeSandboxNodes3D(
       entry.smoothAccent = temporalState.accentHex;
       entry.temporalPresence = smoothPresence;
       entry.temporalPulse = temporalState.pulse;
+      entry.waveSource = causalWaveActive && hasCausalWaveTargets(cleanId);
       entry.branchFocus = branchFocus;
       entry.inSpotlight = inSpotlight;
       entry.isHighlightedEntity = isHighlightedEntity;

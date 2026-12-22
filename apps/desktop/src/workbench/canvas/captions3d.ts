@@ -504,6 +504,42 @@ export interface TerritoryCaptionLayout3D {
   plaqueDepth: number;
 }
 
+// Caption fonts and widths are in logical world units. Changes to camera
+// zoom, projection and depth never require measuring the same title again.
+type PlaqueMetrics = { badgeW: number; tierTextW: number; titleW: number; fittedTitle: string };
+let plaqueMeasurements = new WeakMap<CanvasRenderingContext2D, Map<string, PlaqueMetrics>>();
+if (typeof document !== "undefined") {
+  document.fonts?.addEventListener?.("loadingdone", () => {
+    plaqueMeasurements = new WeakMap();
+  });
+}
+
+function measurePlaque(
+  ctx: CanvasRenderingContext2D, tier: string, badge: string, title: string, maxTitleW: number,
+): PlaqueMetrics {
+  let cache = plaqueMeasurements.get(ctx);
+  if (!cache) plaqueMeasurements.set(ctx, cache = new Map());
+  const key = `${tier}|${badge}|${maxTitleW}|${title}`;
+  const previous = cache.get(key);
+  if (previous) return previous;
+  ctx.save();
+  let tierTextW = 0;
+  if (tier) {
+    ctx.font = CAPTION_FONT_TIER_3D;
+    tierTextW = ctx.measureText(tier).width;
+  }
+  ctx.font = CAPTION_FONT_BADGE_3D;
+  const badgeW = ctx.measureText(badge).width;
+  ctx.font = CAPTION_FONT_TITLE_3D;
+  const fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
+  const titleW = ctx.measureText(fittedTitle).width;
+  ctx.restore();
+  const result = { tierTextW, badgeW, fittedTitle, titleW };
+  if (cache.size >= 2048) cache.clear();
+  cache.set(key, result);
+  return result;
+}
+
 export interface TerritoryCaptionLayoutOptions3D {
   baseZ?: number;
   billboard?: boolean;
@@ -560,39 +596,20 @@ export function computeTerritoryCaptionLayout3D(
       ? "PRINCIPLE"
       : "CASE"
     : "";
-  let tierTextW = tierBadgeLabel ? tierBadgeLabel.length * 5.5 : 0;
   const extraCountBadge = options?.extraCountBadge?.trim() ?? "";
   const badgeText = extraCountBadge ? `${nodeCount} ${extraCountBadge}` : `${nodeCount}`;
-  let badgeW = Math.max(18, badgeText.length * 6.2);
-
-  if (ctx) {
-    ctx.save();
-    if (tierBadgeLabel) {
-      ctx.font = CAPTION_FONT_TIER_3D;
-      tierTextW = ctx.measureText(tierBadgeLabel).width;
-    }
-    ctx.font = CAPTION_FONT_BADGE_3D;
-    badgeW = ctx.measureText(badgeText).width;
-    ctx.restore();
-  }
-
-  const tierBadgeX = tierBadgeLabel ? TIER_BADGE_LOCAL_X : 0;
-  const tierBadgeW = tierBadgeLabel ? Math.ceil(tierTextW + 9) : 0;
-  const titleStartX = tierBadgeLabel ? tierBadgeX + tierBadgeW + 6 : 13;
   const maxTitleW = isVolumetric
     ? Math.min(200, Math.max(108, hdrW - 56))
     : Math.max(60, hdrW - 64);
-
-  let fittedTitle = title;
-  let titleW = Math.min(maxTitleW, Math.max(24, title.length * 9));
-  if (ctx) {
-    ctx.save();
-    ctx.font = CAPTION_FONT_TITLE_3D;
-    fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
-    titleW = ctx.measureText(fittedTitle).width;
-    ctx.restore();
-  }
-
+  const { tierTextW, badgeW, titleW, fittedTitle } = ctx
+    ? measurePlaque(ctx, tierBadgeLabel, badgeText, title, maxTitleW)
+    : {
+        tierTextW: tierBadgeLabel.length * 5.5, badgeW: Math.max(18, badgeText.length * 6.2),
+        fittedTitle: title, titleW: Math.min(maxTitleW, Math.max(24, title.length * 9)),
+      };
+  const tierBadgeX = tierBadgeLabel ? TIER_BADGE_LOCAL_X : 0;
+  const tierBadgeW = tierBadgeLabel ? Math.ceil(tierTextW + 9) : 0;
+  const titleStartX = tierBadgeLabel ? tierBadgeX + tierBadgeW + 6 : 13;
   const pillW = isVolumetric
     ? Math.min(
         maxTitleW + tierBadgeW + badgeW + 40,

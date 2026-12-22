@@ -860,7 +860,7 @@ export interface EdgeEndpointColorPair {
  */
 export const EDGE_STATUS_COLOR_HOLD = 0.3;
 
-const isStatusTinted = (status: string | undefined): boolean =>
+export const isStatusTinted = (status: string | undefined): boolean =>
   status === "stale" || status === "falsified";
 
 const smoothstep01 = (edge0: number, edge1: number, x: number): number => {

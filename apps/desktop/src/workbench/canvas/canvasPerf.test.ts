@@ -1965,6 +1965,28 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
     assert.deepEqual(uploads.at(-1), uploads.at(-2));
     assert.deepEqual(draws.at(-1), draws.at(-2));
     assert.notDeepEqual(uploads.at(-1), uploads.at(-3));
+
+    // A stable prefix keeps its GPU slots while every strip is drawn.
+    const second = { ...replay, fadeProfile: { ...replay.fadeProfile } };
+    const replayPair = () => sharedCanvasEdgePass.renderEdges(mockGl, {
+      ...frame, zoom: 0.26, camera: pose, edges: { length: 2, read: i => i ? second : replay },
+    });
+    assert.ok(replayPair());
+    const uploadCount = uploads.length;
+    assert.ok(replayPair());
+    assert.equal(uploads.length, uploadCount);
+    assert.equal(draws.at(-1)![3], 2);
+    second.fadeProfile.midAlpha = 0.56;
+    assert.ok(replayPair());
+    assert.equal(uploads.at(-1)!.length, 32);
+    assert.equal(uploads.at(-1)![19], Math.fround(0.56));
+    sharedCanvasEdgePass.resetGlHandles();
+    assert.ok(replayPair());
+    assert.equal(uploads.at(-1)!.length, 64);
+    second.coarse = true;
+    assert.ok(replayPair());
+    assert.equal(draws.at(-2)![2], 18);
+    assert.equal(draws.at(-1)![2], 34);
     sharedCanvasEdgePass.resetGlHandles();
   });
 });
@@ -4565,6 +4587,44 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       },
     } as unknown as CanvasRenderingContext2D;
   }
+
+  it("reuses zoom-independent node projections and invalidates them on orbit and lift", () => {
+    const snap = buildP3TestSnapshot(80, 0, 1);
+    // Hover lift and emphasis persist by node key across snapshots.
+    for (const node of snap.scene.nodes) node.node_id = node.node_id.replace("p3-", "projection-");
+    setHeadlessTestSnapshot(snap as never, { viewMode: "3d", canvasScopeMode: "project" });
+    resetSceneStaticCache();
+    const { zoom, hoveredNodeId } = wb;
+    try {
+      const frame = stepFrameTheme("cosmos", 1 / 60);
+      const place = (yaw?: number) => {
+        const scene = prepareSandboxScene3D(snap as never);
+        if (yaw !== undefined) scene.rig = new KeystaveCameraRig3D({
+          yaw, pitch: scene.rig.pitch, lookAtX: scene.rig.lookAtX, lookAtY: scene.rig.lookAtY,
+        });
+        let calls = 0;
+        scene.isoProject = (x, y, z) => {
+          calls++;
+          return scene.rig.projectPoint(x, y, z);
+        };
+        placeSandboxNodes3D(frame, null, null, scene);
+        return { calls, first: scene.primarySandboxEntries[0]![1], yaw: scene.rig.yaw };
+      };
+      wb.hoveredNodeId = null;
+      const initial = place();
+      assert.ok(initial.calls >= 160);
+      wb.zoom *= 1.12;
+      assert.equal(place().calls, 0);
+      wb.hoveredNodeId = initial.first.cleanId;
+      assert.equal(place().calls, 3);
+      assert.ok(place(initial.yaw + 0.25).calls >= 160);
+    } finally {
+      wb.zoom = zoom;
+      wb.hoveredNodeId = hoveredNodeId;
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+    }
+  });
 
   it("retains only a complete settled world batch and invalidates it on lift, selection and zoom", () => {
     const snap = buildP3TestSnapshot(150, 2000, 1);

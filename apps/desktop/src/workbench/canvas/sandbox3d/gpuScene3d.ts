@@ -32,6 +32,7 @@ import type { SandboxTerritoryLayout3D } from "./territories3d.ts";
 type VisibleEntry = SandboxScene3D["primarySandboxEntries"][number];
 let previousVisible: VisibleEntry[] = [];
 let previousOrder: VisibleEntry[] = [];
+let previousBatch: SdfNodeSculptureInput[] = [];
 let previousDepths = new Float64Array(0);
 
 // Panning and wheel zoom usually keep the same view-space depths. Check
@@ -69,22 +70,77 @@ export function renderSandboxGpuBase3D(
   // Filter visible 3D node models first, then depth-sort only the visible subset
   const sortedModels = primarySandboxEntries;
   const renderCompleteScene = primarySandboxEntries.length <= FULL_SCENE_RENDER_LIMIT;
-  const visibleModels = depthOrder(primarySandboxEntries
-    .filter(([, item]) => {
-      if (item.temporalPresence < 0.012) {
-        return false;
-      }
-      const cleanId = item.cleanId;
-      const isOtherDoc = item.isDimmedOtherDoc;
-      const forceKeep = shouldKeepNodeUnculled({
-        isSelected: !isOtherDoc && item.selectionMember,
-        isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
-        isFocused: !isOtherDoc && cleanId === selectedCleanId,
-        expandMix: item.expandMix,
-        isActivelyDragged: activelyDraggedNodeId === cleanId,
-      });
-      return renderCompleteScene || is3DNodeVisible(rig, item, canvasRect3d, undefined, forceKeep);
-    }));
+  // Update instances in graph order while testing visibility, before the
+  // depth permutation scatters accesses across the placement cache.
+  const visible: VisibleEntry[] = [];
+  let inputsChanged = false;
+  for (let i = 0; i < primarySandboxEntries.length; i++) {
+    const pair = primarySandboxEntries[i]!;
+    const item = pair[1];
+    if (item.temporalPresence < 0.012) continue;
+    const cleanId = item.cleanId;
+    const isOtherDoc = item.isDimmedOtherDoc;
+    const isFocused = !isOtherDoc && item.selectionMember;
+    const isHovered = !isOtherDoc && wb.hoveredNodeId === cleanId;
+    if (!renderCompleteScene && !is3DNodeVisible(rig, item, canvasRect3d, undefined, shouldKeepNodeUnculled({
+      isSelected: isFocused,
+      isHovered,
+      isFocused: !isOtherDoc && cleanId === selectedCleanId,
+      expandMix: item.expandMix,
+      isActivelyDragged: activelyDraggedNodeId === cleanId,
+    }))) continue;
+    visible.push(pair);
+    const branchAlpha = item.branchFocus.alphaMultiplier;
+    const inSpotlight = !isOtherDoc && item.inSpotlight && branchAlpha >= 0.55;
+    const emphasisMix = isOtherDoc ? 0 :
+      Math.max(item.emphMix, item.nodeWeight * 0.08) * item.temporalPresence * branchAlpha;
+    const spotlightMix = isOtherDoc ? 0 : item.spotMix * item.temporalPresence * branchAlpha;
+    // Falsification paints the cut surface. Preserve the class pigment for the two solid pieces.
+    const accentHex = isOtherDoc ? "#52525B" : item.effectiveStatus === "falsified"
+      ? resolveNodeClassAccentColor(item.node.class || item.node.kind, frame.theme.tokens["ink.muted"])
+      : item.smoothAccent;
+    const input = item.gpuInput ??= {
+      wx: 0, wy: 0, wz: 0, archetypeCode: 0, statusRgb: [0, 0, 0],
+      isFocused: false, isHovered: false, isStale: false, inSpotlight: false,
+      animPhase: computeNodeAnimPhase(cleanId),
+    };
+    // The archetype and animation seed are fixed for the lifetime of the entry.
+    if (item.gpuStatus !== item.effectiveStatus) {
+      item.gpuStatus = item.effectiveStatus;
+      input.archetypeCode = encodeSculptureCode(item.arch, resolveSculptureStatusForm(item.effectiveStatus));
+      input.isStale = item.effectiveStatus === "stale";
+      inputsChanged = true;
+    }
+    if (item.gpuAccent !== accentHex) {
+      item.gpuAccent = accentHex;
+      input.statusRgb = batchColorRgb01(accentHex);
+      inputsChanged = true;
+    }
+    if (input.wx === item.wx && input.wy === item.wy && input.wz === item.wz &&
+        input.isFocused === isFocused && input.isHovered === isHovered && input.inSpotlight === inSpotlight &&
+        input.emphasisMix === emphasisMix && input.spotlightMix === spotlightMix &&
+        input.opacity === item.visualOpacity && input.sculptureScale === item.scale3d &&
+        input.isDimmed === isOtherDoc) continue;
+    inputsChanged = true;
+    input.wx = item.wx;
+    input.wy = item.wy;
+    input.wz = item.wz;
+    input.isFocused = isFocused;
+    input.isHovered = isHovered;
+    input.inSpotlight = inSpotlight;
+    input.emphasisMix = emphasisMix;
+    input.spotlightMix = spotlightMix;
+    input.opacity = item.visualOpacity;
+    input.sculptureScale = item.scale3d;
+    input.isDimmed = isOtherDoc;
+  }
+  const lastOrder = previousOrder;
+  const visibleModels = depthOrder(visible);
+  // The SDF renderer uses array identity as its instance-buffer upload key.
+  if (inputsChanged || visibleModels !== lastOrder) {
+    previousBatch = visibleModels.map(pair => pair[1].gpuInput!);
+  }
+  const sdfNodes = previousBatch;
 
   const sdfSlabs: SdfTerritorySlabInput[] = preparedTerritories.map((t) => ({
     minX: t.smoothBnd.minX,
@@ -95,40 +151,6 @@ export function renderSandboxGpuBase3D(
     focusAlpha: t.focusAlpha,
     isDimmed: t.isDimmed,
   }));
-
-  const sdfNodes: SdfNodeSculptureInput[] = visibleModels.map(([, item]) => {
-    const cleanId = item.cleanId;
-    const isOtherDoc = item.isDimmedOtherDoc;
-    const branchAlpha = item.branchFocus.alphaMultiplier;
-    const archetypeCode = encodeSculptureCode(item.arch, resolveSculptureStatusForm(item.effectiveStatus));
-    // Falsification paints the cut surface. Preserve the class pigment for the two solid pieces.
-    const accentHex = isOtherDoc ? "#52525B" : item.effectiveStatus === "falsified"
-      ? resolveNodeClassAccentColor(item.node.class || item.node.kind, frame.theme.tokens["ink.muted"])
-      : item.smoothAccent;
-    // Keep the array identity per frame (the renderer uploads it once for
-    // both passes), while reusing the input record of each placed node.
-    const input = item.gpuInput ??= {
-      wx: 0, wy: 0, wz: 0, archetypeCode, statusRgb: [0, 0, 0],
-      isFocused: false, isHovered: false, isStale: false, inSpotlight: false,
-      animPhase: computeNodeAnimPhase(cleanId),
-    };
-    input.wx = item.wx;
-    input.wy = item.wy;
-    input.wz = item.wz;
-    input.archetypeCode = archetypeCode;
-    input.statusRgb = batchColorRgb01(accentHex);
-    input.isFocused = !isOtherDoc && item.selectionMember;
-    input.isHovered = !isOtherDoc && wb.hoveredNodeId === cleanId;
-    input.isStale = item.effectiveStatus === "stale";
-    input.inSpotlight = !isOtherDoc && item.inSpotlight && branchAlpha >= 0.55;
-    input.emphasisMix = isOtherDoc ? 0 :
-      Math.max(item.emphMix, item.nodeWeight * 0.08) * item.temporalPresence * branchAlpha;
-    input.spotlightMix = isOtherDoc ? 0 : item.spotMix * item.temporalPresence * branchAlpha;
-    input.opacity = item.visualOpacity;
-    input.sculptureScale = item.scale3d;
-    input.isDimmed = isOtherDoc;
-    return input;
-  });
 
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
   const volumetricMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;

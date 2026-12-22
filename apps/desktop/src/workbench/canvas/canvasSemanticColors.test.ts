@@ -8,6 +8,11 @@ import { BUILTIN_SCULPTURE_MODULES } from "../../sdf/sculptureModules.ts";
 import { BUILTIN_TERRITORY_MODULES } from "../../sdf/territoryModules.ts";
 import { buildSdfFragmentShaders, deriveVolumetricBackdropAccent } from "../../sdfStudioRenderer.ts";
 import {
+  resetCausalWaveForTest,
+  sampleCausalWaveEdgeEnergy,
+  triggerCausalSelectionWave,
+} from "./causalWave.ts";
+import {
   CANVAS_LEGEND_CLASS_ITEMS,
   CANVAS_LEGEND_EDGE_SPECS,
   CANVAS_LEGEND_STATUS_COLORS,
@@ -23,6 +28,8 @@ import {
   EDGE_STATUS_COLOR_HOLD,
   edgeColorMixAt,
   evaluateCanvasEdgeHighlightProfile,
+  computeEdgeWeightSalience,
+  stepBackgroundProfile3D,
   isAssociativeEdgeRelation,
   packetStreamAlpha,
   resolveEdgeEndpointColors,
@@ -36,6 +43,7 @@ import {
   placeCaption3DBadges,
   resolveCaption3DDecorations,
 } from "./captionDecorations3d.ts";
+import { directSelectionNeighbors } from "./nodeRenderModel.ts";
 import { hexToOklab } from "./theme/themeColor.ts";
 import { listCanvasThemes } from "./theme/themeRegistry.ts";
 
@@ -293,6 +301,49 @@ describe("calm canvas background", () => {
   });
 });
 
+describe("selection highlights across scene changes", () => {
+  it("reuses visible adjacency across selections and rechecks visibility for a new branch", () => {
+    let reads = 0;
+    const edges = [
+      { sClean: "a", tClean: "b", get isBranchVisible() { reads++; return true; } },
+      { sClean: "b", tClean: "c", isBranchVisible: false },
+      { sClean: "c", tClean: "d", isBranchVisible: true },
+    ];
+    assert.deepEqual(directSelectionNeighbors(edges, new Set(["a"]), null), new Set(["b"]));
+    const visible = directSelectionNeighbors(edges, new Set(["b"]), "c");
+    assert.deepEqual(visible, new Set(["a", "d"]));
+    assert.equal(directSelectionNeighbors(edges, new Set(["b", "c"]), null), visible);
+    assert.equal(reads, 1);
+    const next = edges.map((edge) => ({ ...edge, isBranchVisible: edge.tClean !== "b" }));
+    assert.deepEqual(directSelectionNeighbors(next, new Set(["b"]), "c"), new Set(["d"]));
+  });
+
+  it("reuses ordered wave routes across origins and drops old routes for a replacement scene", () => {
+    let reads = 0;
+    const edges = [
+      { get source_id() { reads++; return "#a"; }, target_id: "#b" },
+      { source_id: "b", target_id: "#b" },
+      ...Array.from({ length: 12 }, (_, i) => ({ source_id: `u${i}`, target_id: "b" })),
+    ];
+    try {
+      triggerCausalSelectionWave("#a", edges, 10);
+      assert.ok(sampleCausalWaveEdgeEnergy("a", "b", 10.14) > 0);
+      triggerCausalSelectionWave("b", edges, 11);
+      assert.equal(reads, 1);
+      assert.ok(sampleCausalWaveEdgeEnergy("a", "b", 11.18) > 0);
+      assert.ok(sampleCausalWaveEdgeEnergy("u10", "b", 11.18) > 0);
+      assert.equal(sampleCausalWaveEdgeEnergy("u11", "b", 11.18), 0);
+      assert.equal(sampleCausalWaveEdgeEnergy("b", "b", 11.18), 0);
+      const next = [{ source_id: "c", target_id: "b" }, ...edges.slice(1)];
+      triggerCausalSelectionWave("b", next, 12);
+      assert.equal(sampleCausalWaveEdgeEnergy("a", "b", 12.18), 0);
+      assert.ok(sampleCausalWaveEdgeEnergy("c", "b", 12.18) > 0);
+    } finally {
+      resetCausalWaveForTest();
+    }
+  });
+});
+
 describe("edge status hue", () => {
   const fact = NODE_CLASS_COLORS.evidence;
 
@@ -504,6 +555,34 @@ function profileInput(
     ...overrides,
   };
 }
+
+it("advances dense background fades exactly like the full 3D evaluator", () => {
+  for (const relation of ["LINKS", "SUPPORTS", "CAUSES", "DEPENDS_ON"]) {
+    for (const edgeIntensity of ["minimal", "focus_reactive"] as const) {
+      const salience = computeEdgeWeightSalience(0.15, 0.93);
+      const profile = evaluateCanvasEdgeHighlightProfile(profileInput({ relation }));
+      for (const dim of [true, false, true]) {
+        for (const mix of [0, 0.21, 0.6, 0.99, 1]) {
+          const incident = dim ? 1 - mix : mix;
+          const prevHighlight = profile.smoothHighlight;
+          const prevParticle = mix === 0 ? 0.3 : profile.smoothParticle;
+          const expected = evaluateCanvasEdgeHighlightProfile(profileInput({
+            relation, edgeIntensity, hasSelection: dim, hasActiveSpotlight: dim, selectedCount: Number(dim),
+            sourceInSpotlight: !dim, targetInSpotlight: !dim,
+            sourceNodeWeight: 0.15, targetNodeWeight: 0.93,
+            sourceSpotMix: incident * 0.9, targetSpotMix: incident,
+            backboneWeight: salience.backboneWeight, idleHighlightBoost: salience.idleHighlightBoost,
+            prevHighlight, prevParticle, sceneEdgeCount: 20000,
+          }));
+          stepBackgroundProfile3D(profile, dim, incident, 0.15, 0.93, salience,
+            isAssociativeEdgeRelation(relation), resolveEdgeRelationStyle(relation).widthScale,
+            prevHighlight, prevParticle);
+          assert.deepEqual(profile, expected);
+        }
+      }
+    }
+  }
+});
 
 describe("associative links", () => {
   it("are recognized by relation name", () => {

@@ -63,6 +63,8 @@ import {
   evaluateCanvasEdgeHighlightProfile,
   hexToRgba,
   isStatusTinted,
+  isAssociativeEdgeRelation,
+  stepBackgroundProfile3D,
   packetEdgeColors,
   packetStreamAlpha,
   RESTING_NEUTRAL_EDGE_HEX,
@@ -100,6 +102,12 @@ type PreparedEdge3D = {
   world: WorldArch3D;
   projectionDeferred: boolean;
   still?: GlStillStrip;
+  replay?: GlCachedStrip;
+  /** Same two crowns, trunk and camera. Check solved offsets before reusing controls. */
+  sameEndpoints?: boolean;
+  solveSlot?: number;
+  /** Only populated for fully dim, unbundled strips during a selection ripple. */
+  dimIntensity?: typeof wb.activeEdgeIntensity;
   e: EdgeCurveLayout;
   s: NonNullable<SandboxScene3D["placedNodesByMappedIdx"][number]>;
   tNode: NonNullable<SandboxScene3D["placedNodesByMappedIdx"][number]>;
@@ -112,6 +120,7 @@ type PreparedEdge3D = {
   isCrossDoc: boolean;
   edgeSalience: EdgeWeightSalienceProfile;
   relationStyle: ReturnType<typeof resolveEdgeRelationStyle>;
+  associative: boolean;
   visibleFrame: number;
   edgeProfile: CanvasEdgeHighlightProfileResult;
   bundleIdx: number;
@@ -123,6 +132,7 @@ type PreparedEdge3D = {
 // replaced, including same-size project switches.
 const edgePool3d: PreparedEdge3D[] = [];
 let lastDrawOrder3d: PreparedEdge3D[] = [];
+let lastSolveOrder3d: PreparedEdge3D[] = [];
 let routeFrame3d = 0;
 
 // Reuse is limited to a complete, fully settled set of world-space strips.
@@ -134,6 +144,13 @@ interface MotionBatch {
   token?: object;
 }
 let motionBatch: MotionBatch | undefined;
+// A stable endpoint has the same world geometry, pigment and status as
+// the preceding frame. The two settled states also have no animation.
+const STABLE = 1;
+const LIT = 2;
+const DIM = 3;
+const FADING_IN = 4;
+const FADING_OUT = 5;
 let previousRig: SandboxScene3D["rig"] | undefined;
 
 function projectForCpu(item: PreparedEdge3D, project: SandboxScene3D["isoProject"]) {
@@ -143,13 +160,29 @@ function projectForCpu(item: PreparedEdge3D, project: SandboxScene3D["isoProject
   roofSpline.endX = tNode.roofX;
   roofSpline.endY = tNode.roofY;
   projectArchControls3D(item.world, project, roofSpline);
+  // A fallback during an orbit may have reprojected these controls at a
+  // different pose from the last successful GL pack.
+  item.still = undefined;
+  item.replay = undefined;
+  item.dimIntensity = undefined;
   item.projectionDeferred = false;
+}
+
+function replayBackgroundStrip(item: PreparedEdge3D, coarse: boolean) {
+  const cached = (item.still ??= {}).cached;
+  if (!cached || (!coarse && !cached.length)) return;
+  cached.coarse = coarse;
+  cached.fadeProfile = item.edgeProfile.fadeProfile;
+  cached.widthScale = item.edgeProfile.widthScale;
+  cached.smoothHighlight = item.edgeProfile.smoothHighlight;
+  item.replay = cached;
 }
 
 function compareArchRank(a: PreparedEdge3D, b: PreparedEdge3D): number {
   return a.drawRank - b.drawRank || a.edgeIdx - b.edgeIdx;
 }
 
+let gridDirty = true;
 const obstacleGrid3d = new UniformSpatialGrid<SculptureObstacle3D>();
 const reusableLocalObstacles3d: SculptureObstacle3D[] = [];
 const reusableSceneSculptureObstacles3D: (SculptureObstacle3D & {
@@ -166,6 +199,7 @@ const reusableBundleControls3D = createEdgeBundleControls();
 const reusableBundleBlend3D: ArchBundleBlend3D = { c1x: 0, c1y: 0, c1z: 0, c2x: 0, c2y: 0, c2z: 0, mix: 0 };
 const reusableBundleBadges3D: EdgeBundleBadge[] = [];
 /** Highest member arch lift per bundle, last frame's (read) and this frame's (written). */
+const reusableTrunkChanged: boolean[] = [];
 let bundleMemberLiftPrev3D = new Float64Array(0);
 let bundleMemberLiftNext3D = new Float64Array(0);
 let lastBundleSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
@@ -268,6 +302,7 @@ export function routeSandboxEdges3D(
   if (lastSceneStatic3d !== sceneStatic) {
     edgePool3d.length = 0;
     lastDrawOrder3d = [];
+    lastSolveOrder3d = [];
   }
   const renderCompleteScene = edgeCount <= FULL_SCENE_RENDER_LIMIT;
   const { canvasRect3d, sdfScene: { denseMotion } } = gpuPass;
@@ -279,18 +314,18 @@ export function routeSandboxEdges3D(
   let rebuildGrid = lastSceneStatic3d !== sceneStatic;
   const overview = edgeCount >= 2000 && wb.zoom < 0.35 && Boolean(getActiveCanvasGlRuntime()?.getGlContext());
   const waveActive = hasActiveCausalWave();
+  const selectionActive = hasSelection && !scene.territorySpotlightId && !scene.hoveredEntitySpotlightName;
+  const replayOverview = overview && !rebuildGrid && wb.canvasScope === "project" &&
+    wb.hoveredEdgeBundleKey === null;
   let canRetain = overview && denseMotion && !hasSelection && !spotlightSet && !waveActive &&
     wb.canvasScope === "project" && wb.hoveredNodeId === null && wb.hoveredEdgeBundleKey === null;
   let inputsStable = !rebuildGrid;
   let obstacleCount = 0;
   let geometryDigest3d = 0x811c9dc5;
-  const feedGeom3d = (v: number) => {
-    geometryDigest3d = Math.imul(geometryDigest3d ^ v, 0x01000193);
-  };
   for (let i = 0; i < wb.activeLayoutAlgo.length; i++) {
-    feedGeom3d(wb.activeLayoutAlgo.charCodeAt(i));
+    geometryDigest3d = Math.imul(geometryDigest3d ^ wb.activeLayoutAlgo.charCodeAt(i), 0x01000193);
   }
-  feedGeom3d(primarySandboxEntries.length);
+  geometryDigest3d = Math.imul(geometryDigest3d ^ primarySandboxEntries.length, 0x01000193);
   for (let i = 0; i < primarySandboxEntries.length; i++) {
     const item = primarySandboxEntries[i][1];
     if (canRetain && (
@@ -299,11 +334,12 @@ export function routeSandboxEdges3D(
       item.roofX < canvasRect3d.minX || item.roofX > canvasRect3d.maxX ||
       item.roofY < canvasRect3d.minY || item.roofY > canvasRect3d.maxY
     )) canRetain = false;
+    item.wireFlags = 0;
     if (item.temporalPresence < 0.15) continue;
-    feedGeom3d(Math.round(item.wx * 2));
-    feedGeom3d(Math.round(item.wy * 2));
-    feedGeom3d(Math.round(item.wz * 2));
-    feedGeom3d(Math.round(item.scale3d * 100));
+    geometryDigest3d = Math.imul(geometryDigest3d ^ Math.round(item.wx * 2), 0x01000193);
+    geometryDigest3d = Math.imul(geometryDigest3d ^ Math.round(item.wy * 2), 0x01000193);
+    geometryDigest3d = Math.imul(geometryDigest3d ^ Math.round(item.wz * 2), 0x01000193);
+    geometryDigest3d = Math.imul(geometryDigest3d ^ Math.round(item.scale3d * 100), 0x01000193);
 
     // The grid indexes XY footprints, but its corridor results point at these
     // objects. Keep height current through selection lifts without re-binning.
@@ -322,6 +358,16 @@ export function routeSandboxEdges3D(
       previous.accent = item.smoothAccent;
       previous.status = item.effectiveStatus;
       previous.crown = item.crownTopZ;
+    } else if (replayOverview && item.smoothAccent && !item.waveSource &&
+               !item.selectionMember && item.cleanId !== wb.hoveredNodeId &&
+               item.roofX >= canvasRect3d.minX && item.roofX <= canvasRect3d.maxX &&
+               item.roofY >= canvasRect3d.minY && item.roofY <= canvasRect3d.maxY) {
+      item.wireFlags = STABLE;
+      if (item.temporalPresence === 1 && item.temporalPulse === 0 &&
+          item.emphMix === 0 && item.branchFocus.alphaMultiplier === 1) {
+        if (item.inSpotlight && !hasSelection && !spotlightSet) item.wireFlags = item.spotMix === 1 ? LIT : FADING_IN;
+        if (!item.inSpotlight && (selectionActive || spotlightSet)) item.wireFlags = item.spotMix === 0 ? DIM : FADING_OUT;
+      }
     }
     obstacleCount++;
   }
@@ -330,7 +376,7 @@ export function routeSandboxEdges3D(
   if (obstacleCount !== sceneSculptureObstacles3D.length) rebuildGrid = true;
   if (rebuildGrid) {
     sceneSculptureObstacles3D.length = obstacleCount;
-    obstacleGrid3d.rebuild(sceneSculptureObstacles3D, sculptureObstacleBounds3D);
+    gridDirty = true;
   }
   const geometryChanged3d = rebuildGrid || lastGeometryDigest3d !== geometryDigest3d;
   if (canRetain && inputsStable && !geometryChanged3d &&
@@ -344,7 +390,7 @@ export function routeSandboxEdges3D(
   // Repeated picks at one camera pose only move the pulsing node crowns.
   // Screen coordinates here precede pan and zoom, which the shader applies.
   const { rig } = scene;
-  const fixedProjection = overview && waveActive && !denseMotion && !motionBatch &&
+  const fixedProjection = overview &&
     previousRig && previousRig.yaw === rig.yaw && previousRig.pitch === rig.pitch &&
     previousRig.lookAtX === rig.lookAtX && previousRig.lookAtY === rig.lookAtY &&
     previousRig.lookAtZ === rig.lookAtZ && previousRig.focalDistance === rig.focalDistance &&
@@ -363,6 +409,7 @@ export function routeSandboxEdges3D(
     }
     for (let bundleIdx = 0; bundleIdx < edgeBundles.length; bundleIdx++) {
       const trunk = reusableBundleTrunks3D[bundleIdx]!;
+      const { ax, ay, az, bx, by, bz, strength } = trunk;
       resetEdgeBundleTrunk(trunk);
       for (const orderIdx of edgeBundles[bundleIdx]!.members) {
         const s = placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]];
@@ -377,6 +424,8 @@ export function routeSandboxEdges3D(
         }
       }
       finalizeEdgeBundleTrunk(trunk);
+      reusableTrunkChanged[bundleIdx] = ax !== trunk.ax || ay !== trunk.ay || az !== trunk.az ||
+        bx !== trunk.bx || by !== trunk.by || bz !== trunk.bz || strength !== trunk.strength;
     }
   }
   const edgeBundles3d = sceneStatic.edgeBundles;
@@ -398,6 +447,10 @@ export function routeSandboxEdges3D(
   }
   lastBundleSceneStatic3d = sceneStatic;
   [bundleMemberLiftPrev3D, bundleMemberLiftNext3D] = [bundleMemberLiftNext3D, bundleMemberLiftPrev3D];
+  for (let i = 0; i < bundleCount3d; i++) {
+    reusableTrunkChanged[i] = (geometryChanged3d && reusableTrunkChanged[i]) ||
+      bundleMemberLiftPrev3D[i] !== bundleMemberLiftNext3D[i];
+  }
   bundleMemberLiftNext3D.fill(0, 0, bundleCount3d);
   const bundleFrame = beginEdgeBundleFrame(reusableBundleFrame3D, bundleCount3d);
 
@@ -406,13 +459,16 @@ export function routeSandboxEdges3D(
 
   const effectiveSelectedCount3d =
     wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
-  const selectionActive = hasSelection && !scene.territorySpotlightId && !scene.hoveredEntitySpotlightName;
-  const candidates3d: PreparedEdge3D[] = [];
+  let candidates3d: PreparedEdge3D[] = [];
   // The short selection pulse moves crowns and invalidates the global obstacle
   // digest every frame. Reproject all arches, solving foreground routes now and
   // deferring background obstacle searches until those temporary lifts subside.
   const deferBackground = denseMotion || (edgeCount >= 2000 && waveActive);
   let preparedEdges3d: PreparedEdge3D[] = [];
+  const canReplay = replayOverview && !rebuildGrid && !controlCache3dEmpty && !solveCache3dEmpty &&
+    (denseMotion || fixedProjection);
+  const updatingSelection = canReplay && !denseMotion && waveActive && selectionActive;
+  let sameSolveSet = lastSolveOrder3d.length > 0;
   let sameVisibleSet = true;
   let needsSolveOrder = false;
 
@@ -424,6 +480,71 @@ export function routeSandboxEdges3D(
     const tNode = placedNodesByMappedIdx[tIdx];
     if (!s || !tNode) continue;
 
+    // Reuse a settled strip independently of moving neighbors. The host
+    // still checks exact draw order, membership and depth on every frame.
+    const prior = edgePool3d[orderIdx];
+    // A continuous selection ripple holds background routes. When both
+    // endpoints remain dim the animated fields and tier inputs are unchanged.
+    if (updatingSelection && s.wireFlags === DIM && tNode.wireFlags === DIM &&
+        prior && prior.dimIntensity === wb.activeEdgeIntensity && prior.visibleFrame === currentFrame - 1 &&
+        prior.s === s && prior.tNode === tNode) {
+      prior.visibleFrame = currentFrame;
+      preparedEdges3d.push(prior);
+      continue;
+    }
+    if (canReplay && s.wireFlags && s.wireFlags !== STABLE && s.wireFlags === tNode.wireFlags &&
+        prior && prior.s === s && prior.tNode === tNode && prior.visibleFrame === currentFrame - 1 &&
+        prior.still?.cached && (denseMotion || (prior.still.cached.length && !prior.projectionDeferred))) {
+      const a = prior.edgeMeta.anim3d;
+      const b = prior.bundleIdx;
+      const arch = deferBackground ? a.arch :
+        a.memo?.settled && !a.memo.workerAlgo && a.memo.geometryDigest === geometryDigest3d
+          ? a.memo.target : undefined;
+      const dim = s.wireFlags === DIM || s.wireFlags === FADING_OUT;
+      const atRest = s.wireFlags === DIM || s.wireFlags === LIT;
+      const settled = atRest && a.restingProfile === prior.edgeProfile &&
+        prior.edgeProfile.bothInSpotlight === !dim;
+      if (a.restingIntensity === wb.activeEdgeIntensity &&
+          (settled || (wb.activeEdgeIntensity !== "full" && a.highlight !== undefined &&
+            a.highlight <= 0.56 && a.particle !== undefined)) &&
+          arch && arch.archLiftZ === prior.roofSpline.archLiftZ &&
+          arch.lateralShift === prior.roofSpline.lateralShift &&
+          (b < 0 || (!reusableTrunkChanged[b] && prior.bundleMix === resolveEdgeBundleTargetMix(
+            reusableBundleTrunks3D[b]!.strength, false, wb.activeEdgeIntensity)))) {
+        if (!settled) {
+          canRetain = false;
+          const profile = prior.edgeProfile;
+          const h = a.highlight!;
+          const p = a.particle!;
+          stepBackgroundProfile3D(profile, dim, Math.max(s.spotMix, tNode.spotMix),
+            s.nodeWeight, tNode.nodeWeight, prior.edgeSalience, prior.associative,
+            prior.relationStyle.widthScale, h, p);
+          const changeH = Math.abs(profile.smoothHighlight - h) > 1e-4;
+          const changeP = Math.abs(profile.smoothParticle - p) > 1e-4;
+          if (changeH) {
+            a.highlight = profile.smoothHighlight;
+            wb.edgeHighlightMixMap.set(prior.edgeMeta.edgeKey3d, a.highlight);
+          }
+          if (changeP) {
+            a.particle = profile.smoothParticle;
+            wb.edgeParticleMixMap.set(prior.edgeMeta.edgeKey3d, a.particle);
+          }
+          a.restingProfile = atRest && !changeH && !changeP ? profile : undefined;
+          prior.drawRank = profile.drawRank;
+          prior.still.cached.widthScale = profile.widthScale;
+          prior.still.cached.smoothHighlight = profile.smoothHighlight;
+          prior.still.cached.fadeProfile = profile.fadeProfile;
+        }
+        if (b >= 0) bundleMemberLiftNext3D[b] = Math.max(bundleMemberLiftNext3D[b]!, arch.archLiftZ);
+        prior.visibleFrame = currentFrame;
+        if (!fixedProjection) prior.projectionDeferred = true;
+        prior.replay = prior.still.cached;
+        prior.replay.coarse = denseMotion;
+        prior.dimIntensity = updatingSelection && settled && dim && b < 0 ? wb.activeEdgeIntensity : undefined;
+        preparedEdges3d.push(prior);
+        continue;
+      }
+    }
     const edgeMeta = staticEdges[orderIdx];
     const {
       edge: e,
@@ -560,6 +681,7 @@ export function routeSandboxEdges3D(
       wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
     }
 
+    const lastMix = prior?.bundleMix;
     let bundleMix = 0;
     if (bundleIdx >= 0) {
       bundleMix = stepEdgeBundleMix(
@@ -626,6 +748,7 @@ export function routeSandboxEdges3D(
         isCrossDoc,
         edgeSalience,
         relationStyle: resolveEdgeRelationStyle(e.relation),
+        associative: isAssociativeEdgeRelation(e.relation),
         visibleFrame: -1,
         edgeProfile,
         bundleIdx,
@@ -645,26 +768,29 @@ export function routeSandboxEdges3D(
       item.hasSolvedRoute = hasSolvedRoute;
       item.bundleMix = bundleMix;
     }
-    // A deferred, unbundled wire has no moving trunk. Reuse both the exact
-    // projected controls and their length if neither endpoint has changed.
-    if (fixedProjection && !isEdgeHighlighted && item.bundleIdx < 0 && anim3d.arch &&
-        !item.projectionDeferred && item.visibleFrame === currentFrame - 1 &&
+    item.dimIntensity = undefined;
+    item.replay = undefined;
+    // During transitions the same world strip can keep animating. Its
+    // projected length is valid only for the original camera pose.
+    item.sameEndpoints = Boolean(canReplay && s.wireFlags && tNode.wireFlags &&
+      !isEdgeHighlighted && !isNeg && !isWhatIf && item.visibleFrame === currentFrame - 1 &&
+      (denseMotion || !item.projectionDeferred) &&
+      (bundleIdx < 0 || (lastMix === bundleMix && !reusableTrunkChanged[bundleIdx])));
+    if (item.sameEndpoints && deferBackground && anim3d.arch &&
         item.roofSpline.archLiftZ === anim3d.arch.archLiftZ &&
-        item.roofSpline.lateralShift === anim3d.arch.lateralShift &&
-        s.roofX >= canvasRect3d.minX && s.roofX <= canvasRect3d.maxX &&
-        s.roofY >= canvasRect3d.minY && s.roofY <= canvasRect3d.maxY) {
-      const w = item.world;
-      if (w.sx === s.wx && w.sy === s.wy && w.sourceBaseZ === s.wz &&
-          w.tx === tNode.wx && w.ty === tNode.wy && w.targetBaseZ === tNode.wz &&
-          w.sz === s.wz + s.crownTopZ * s.scale3d &&
-          w.tz === tNode.wz + tNode.crownTopZ * tNode.scale3d) {
-        if (!item.isNeg && !item.isWhatIf) item.still ??= {};
-        item.visibleFrame = currentFrame;
-        preparedEdges3d.push(item);
-        continue;
+        item.roofSpline.lateralShift === anim3d.arch.lateralShift) {
+      if (bundleIdx >= 0) {
+        bundleMemberLiftNext3D[bundleIdx] = Math.max(bundleMemberLiftNext3D[bundleIdx]!, anim3d.arch.archLiftZ);
       }
+      if (!fixedProjection) item.projectionDeferred = true;
+      replayBackgroundStrip(item, denseMotion);
+      item.visibleFrame = currentFrame;
+      preparedEdges3d.push(item);
+      continue;
     }
-    item.still = undefined;
+    if (sameSolveSet && (item.solveSlot === undefined || lastSolveOrder3d[item.solveSlot] !== item)) {
+      sameSolveSet = false;
+    }
     candidates3d.push(item);
   }
 
@@ -676,6 +802,10 @@ export function routeSandboxEdges3D(
       const dy = (item.s.roofY + item.tNode.roofY) * 0.5 - viewCenterCy;
       item.distToCenter = dx * dx + dy * dy;
     }
+    // Start the stable sort from the previous permutation only with
+    // identical membership. The comparator still sees current distances,
+    // priorities and ties, including the first frame after navigation.
+    if (sameSolveSet && lastSolveOrder3d.length === candidates3d.length) candidates3d = lastSolveOrder3d;
     candidates3d.sort(
       (a, b) =>
         Number(b.isEdgeHighlighted) - Number(a.isEdgeHighlighted) ||
@@ -683,6 +813,8 @@ export function routeSandboxEdges3D(
         a.distToCenter - b.distToCenter ||
         a.edgeIdx - b.edgeIdx,
     );
+    lastSolveOrder3d = candidates3d;
+    for (let i = 0; i < candidates3d.length; i++) candidates3d[i]!.solveSlot = i;
   }
 
   const routeBudgetMs = getEffectiveRouteBudgetMs();
@@ -757,6 +889,11 @@ export function routeSandboxEdges3D(
           const maxWx = Math.max(s.wx, tNode.wx) + EDGE_ROUTE_3D_WINDOW_PAD;
           const minWy = Math.min(s.wy, tNode.wy) - EDGE_ROUTE_3D_WINDOW_PAD;
           const maxWy = Math.max(s.wy, tNode.wy) + EDGE_ROUTE_3D_WINDOW_PAD;
+          // The moving overview can have no obstacle queries at all.
+          if (gridDirty) {
+            obstacleGrid3d.rebuild(sceneSculptureObstacles3D, sculptureObstacleBounds3D);
+            gridDirty = false;
+          }
           localObstacles3d = obstacleGrid3d.queryCorridor(
             s.wx,
             s.wy,
@@ -816,6 +953,22 @@ export function routeSandboxEdges3D(
       }
     }
 
+    // Solving can leave the arch exactly where it was. Keep its packed
+    // controls and screen length even on the frame that ends a wheel gesture.
+    if (item.sameEndpoints && item.roofSpline.archLiftZ === smoothedArch3D.archLiftZ &&
+        item.roofSpline.lateralShift === smoothedArch3D.lateralShift) {
+      if (item.bundleIdx >= 0) {
+        bundleMemberLiftNext3D[item.bundleIdx] = Math.max(
+          bundleMemberLiftNext3D[item.bundleIdx]!, smoothedArch3D.archLiftZ,
+        );
+      }
+      if (!fixedProjection) item.projectionDeferred = true;
+      replayBackgroundStrip(item, denseMotion);
+      item.visibleFrame = currentFrame;
+      preparedEdges3d.push(item);
+      continue;
+    }
+    item.still = undefined;
     // Bend a resting cross-document arch onto its bundle's trunk; the route caches keep its own arch
     let bundleBlend: ArchBundleBlend3D | undefined;
     if (item.bundleIdx >= 0) {
@@ -1183,7 +1336,7 @@ export function drawSandboxEdges3D(
     }
     // Only the global depth range is needed on the host for overview wires.
     // Traverse in graph order for locality when all edges are present.
-    const depthEdges = batch ? edgePool3d : preparedEdges3d;
+    const depthEdges = preparedEdges3d.length === sceneEdgeCount ? edgePool3d : preparedEdges3d;
     let minEdgeDepth = Number.POSITIVE_INFINITY;
     let maxEdgeDepth = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < depthEdges.length; i++) {
@@ -1196,18 +1349,7 @@ export function drawSandboxEdges3D(
     let minimalWire: GlEdgeInstanceInput | undefined;
     const readEdge = (i: number): GlEdgeInstanceInput | GlCachedStrip => {
       const item = preparedEdges3d[i]!;
-      const cached = item.still?.cached;
-      if (cached && !item.s.waveSource) {
-        const profile = item.edgeProfile;
-        const colors = resolveArchColors(item, mainlineAccentHex, neutralWireHex,
-          profile.smoothHighlight, !item.isEdgeOutsideActiveFile);
-        if (colors === cached.colors) {
-          cached.fadeProfile = profile.fadeProfile;
-          cached.widthScale = profile.widthScale;
-          cached.smoothHighlight = profile.smoothHighlight;
-          return cached;
-        }
-      }
+      if (item.replay) return item.replay;
       const {
         edgeIdx,
         e,
@@ -1285,7 +1427,9 @@ export function drawSandboxEdges3D(
       // Minimal wires have no ribbon, aura, particles, chevrons or terminals.
       // Stream their changing fields directly instead of retaining a second
       // 20k-element list of short-lived draw objects until the GL pass.
-      const still = world && !edgeWave ? item.still : undefined;
+      const still = world && !edgeWave && !isNeg && !isWhatIf && !isEdgeOutsideActiveFile &&
+        s.smoothAccent && tNode.smoothAccent && !s.waveSource && (s.wireFlags && tNode.wireFlags)
+        ? (item.still ??= {}) : undefined;
       if (edgeLodTier === "minimal" && minimalWire) {
         minimalWire.still = still;
         minimalWire.tintCode = tintCode;

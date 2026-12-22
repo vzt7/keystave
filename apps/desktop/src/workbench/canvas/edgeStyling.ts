@@ -256,21 +256,7 @@ export function computeEdgeEndpointFadeProfile(params: {
 
   const activeSpan = Math.max(sW, tW);
   if (activeSpan <= 0.05 && hasStructuralWeights) {
-    const wMax = Math.max(nodeWS, nodeWT);
-    const sTaper = 1.0 - 0.24 * Math.max(0, wMax - nodeWS);
-    const tTaper = 1.0 - 0.24 * Math.max(0, wMax - nodeWT);
-    const startAlpha = Math.max(floor, peak * sTaper) * presence;
-    const endAlpha = Math.max(floor, peak * tTaper) * presence;
-    const midAlpha = (startAlpha * 0.5 + endAlpha * 0.5) * (1 - 0.08 * Math.abs(nodeWS - nodeWT));
-    return {
-      startAlpha,
-      midAlpha,
-      endAlpha,
-      sourceParticleWeight: 0.72 + 0.28 * sTaper,
-      targetParticleWeight: 0.72 + 0.28 * tTaper,
-      fadesTowardSource: nodeWT > nodeWS + 0.25,
-      fadesTowardTarget: nodeWS > nodeWT + 0.25,
-    };
+    return writeStructuralFade({} as EdgeEndpointFadeProfile, nodeWS, nodeWT, peak, floor, presence);
   }
 
   const sFloor = hasStructuralWeights ? Math.min(peak, floor + nodeWS * 0.08) : floor;
@@ -294,6 +280,22 @@ export function computeEdgeEndpointFadeProfile(params: {
     fadesTowardSource: tW > sW + 0.2,
     fadesTowardTarget: sW > tW + 0.2,
   };
+}
+
+function writeStructuralFade(
+  out: EdgeEndpointFadeProfile, nodeWS: number, nodeWT: number, peak: number, floor: number, presence: number,
+): EdgeEndpointFadeProfile {
+  const wMax = Math.max(nodeWS, nodeWT);
+  const sTaper = 1 - 0.24 * Math.max(0, wMax - nodeWS);
+  const tTaper = 1 - 0.24 * Math.max(0, wMax - nodeWT);
+  out.startAlpha = Math.max(floor, peak * sTaper) * presence;
+  out.endAlpha = Math.max(floor, peak * tTaper) * presence;
+  out.midAlpha = (out.startAlpha * 0.5 + out.endAlpha * 0.5) * (1 - 0.08 * Math.abs(nodeWS - nodeWT));
+  out.sourceParticleWeight = 0.72 + 0.28 * sTaper;
+  out.targetParticleWeight = 0.72 + 0.28 * tTaper;
+  out.fadesTowardSource = nodeWT > nodeWS + 0.25;
+  out.fadesTowardTarget = nodeWS > nodeWT + 0.25;
+  return out;
 }
 
 export interface CanvasEdgeHighlightProfileInput {
@@ -793,6 +795,45 @@ export function evaluateCanvasEdgeHighlightProfile(
       resolveEdgeRelationStyle(input.relation).widthScale *
       (isQuietLink ? 0.5 + 0.5 * smoothHighlight : 1),
   };
+}
+
+/**
+ * Allocation-free subset of evaluateCanvasEdgeHighlightProfile for a dense
+ * project view. Both ends have full temporal presence, no emphasis or pulse,
+ * and both are either outside focus or at rest with no spotlight. Direct,
+ * hovered, negative and what-if wires always use the general evaluator.
+ */
+export function stepBackgroundProfile3D(
+  profile: CanvasEdgeHighlightProfileResult,
+  dim: boolean,
+  incident: number,
+  sourceWeight: number,
+  targetWeight: number,
+  salience: EdgeWeightSalienceProfile,
+  quietLink: boolean,
+  relationWidth: number,
+  prevHighlight: number,
+  prevParticle: number,
+): void {
+  const target = dim || quietLink ? 0 : (0.14 + salience.idleHighlightBoost * 0.42) * incident;
+  const highlight = prevHighlight + (target - prevHighlight) * 0.20;
+  const presence = 0.36 + 0.64 * incident;
+  const rest = quietLink ? (dim ? 0.14 : 0.24 + 0.12 * highlight) : (dim ? 0.24 : 0.42);
+  const peak = Math.min(1, rest + highlight * (1 - rest));
+  const unlit = (dim ? 0.16 : 0.34) * (quietLink ? 0.62 : 1);
+  profile.isBothSelected = profile.isDirectSelected = profile.isDirectHovered = false;
+  profile.bothInSpotlight = profile.anyInSpotlight = !dim;
+  profile.edgeIncidentSpotMix = incident;
+  profile.edgeTemporalPresence = presence;
+  profile.targetHighlight = target;
+  profile.smoothHighlight = highlight;
+  profile.targetParticle = 0;
+  profile.smoothParticle = prevParticle + (0 - prevParticle) * 0.18;
+  profile.peakEdgeAlpha = peak;
+  profile.unhighlightedEdgeAlpha = unlit;
+  profile.drawRank = (dim ? 20 : 120) + highlight * 10;
+  profile.widthScale = relationWidth * (quietLink ? 0.5 + 0.5 * highlight : 1);
+  writeStructuralFade(profile.fadeProfile, sourceWeight, targetWeight, peak, Math.min(peak, unlit), presence);
 }
 
 export function sampleEdgeFadeAlphaAtT(profile: EdgeEndpointFadeProfile, t: number): number {

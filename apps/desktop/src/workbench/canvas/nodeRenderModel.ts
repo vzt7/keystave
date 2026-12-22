@@ -221,13 +221,29 @@ export function shouldExpandNodeDetailCard(params: {
   return resolveNodeDetailCardTier(params) !== "none";
 }
 
-type SpotlightEdge = { sClean: string; tClean: string; isBranchVisible: boolean };
+type SpotlightEdge = { readonly sClean: string; readonly tClean: string; readonly isBranchVisible: boolean };
 
-// Reuse the filtered scene's stable edge array. One scan on a change of selection, no graph walk per frame.
+// SceneStatic replaces the array when endpoints or branch visibility change.
 const neighborCache = new WeakMap<readonly SpotlightEdge[], {
+  adjacency: Map<string, string[]>;
   seeds: Set<string>;
   neighbors: Set<string>;
 }>();
+
+function visibleAdjacency(edges: readonly SpotlightEdge[]): Map<string, string[]> {
+  const adjacency = new Map<string, string[]>();
+  const add = (from: string, to: string) => {
+    const list = adjacency.get(from);
+    if (list) list.push(to);
+    else adjacency.set(from, [to]);
+  };
+  for (const { sClean, tClean, isBranchVisible } of edges) {
+    if (!isBranchVisible || sClean === tClean) continue;
+    add(sClean, tClean);
+    add(tClean, sClean);
+  }
+  return adjacency;
+}
 
 export function directSelectionNeighbors(
   edges: readonly SpotlightEdge[],
@@ -248,13 +264,16 @@ export function directSelectionNeighbors(
   }
   const seeds = new Set(selected);
   if (focused) seeds.add(focused);
+  const adjacency = previous?.adjacency ?? visibleAdjacency(edges);
   const neighbors = new Set<string>();
-  for (const { sClean, tClean, isBranchVisible } of edges) {
-    if (!isBranchVisible) continue;
-    if (seeds.has(sClean) && !seeds.has(tClean)) neighbors.add(tClean);
-    if (seeds.has(tClean) && !seeds.has(sClean)) neighbors.add(sClean);
+  for (const seed of seeds) {
+    const adjacent = adjacency.get(seed);
+    if (!adjacent) continue;
+    for (const id of adjacent) {
+      if (!seeds.has(id)) neighbors.add(id);
+    }
   }
-  neighborCache.set(edges, { seeds, neighbors });
+  neighborCache.set(edges, { adjacency, seeds, neighbors });
   return neighbors;
 }
 

@@ -51,6 +51,8 @@ export interface SandboxGpuSlabState3D {
 }
 
 const plaqueOccluders = new UniformSpatialGrid<VolumetricCaptionOccluder3D>(160);
+const plaqueOccluderPool: VolumetricCaptionOccluder3D[] = [];
+let plaqueGridValid = false;
 const nearbyOccluders: VolumetricCaptionOccluder3D[] = [];
 
 /** Projects and depth-sorts territory islands and records their hit boxes. */
@@ -278,7 +280,33 @@ export function layoutSandboxTerritories3D(
       uMaxY = Math.max(uMaxY, t.captionLayout.headerWy + t.captionLayout.headerWh);
     }
 
-    const occluders: VolumetricCaptionOccluder3D[] = [];
+    // Pan/zoom can move the plaques without changing the obstacles in
+    // projected world coordinates. Validate each grid slot, including order.
+    const occluders = plaqueOccluderPool;
+    let count = 0;
+    let gridDirty = !plaqueGridValid;
+    function addOccluder(
+      x: number, y: number, w: number, h: number, depth: number,
+      territoryKey: string, kind: VolumetricCaptionOccluder3D["kind"],
+    ) {
+      const prev = occluders[count++];
+      if (!prev) {
+        occluders.push({ x, y, w, h, depth, territoryKey, kind });
+        gridDirty = true;
+        return;
+      }
+      if (prev.x !== x || prev.y !== y || prev.w !== w || prev.h !== h) {
+        gridDirty = true;
+        prev.x = x;
+        prev.y = y;
+        prev.w = w;
+        prev.h = h;
+      }
+      // The grid indexes rectangles only. Queries read metadata from the pool.
+      prev.depth = depth;
+      prev.territoryKey = territoryKey;
+      prev.kind = kind;
+    }
     const restPillsVisible = wb.zoom * 10.3 >= 5.0;
     const rectsTouchUnion = (x: number, y: number, w: number, h: number) =>
       x + w > uMinX && x < uMaxX && y + h > uMinY && y < uMaxY;
@@ -307,15 +335,7 @@ export function layoutSandboxTerritories3D(
         const cardX = clamped.centerX - estW * 0.5;
         const cardY = clamped.topY;
         if (rectsTouchUnion(cardX, cardY, estW, estH)) {
-          occluders.push({
-            x: cardX,
-            y: cardY,
-            w: estW,
-            h: estH,
-            depth: entry.depth,
-            territoryKey,
-            kind: "detail_card",
-          });
+          addOccluder(cardX, cardY, estW, estH, entry.depth, territoryKey, "detail_card");
         }
       }
 
@@ -327,15 +347,7 @@ export function layoutSandboxTerritories3D(
       const scW = scHalfW * 2;
       const scH = Math.max(24, scBotY - scTopY);
       if (rectsTouchUnion(scX, scTopY, scW, scH)) {
-        occluders.push({
-          x: scX,
-          y: scTopY,
-          w: scW,
-          h: scH,
-          depth: entry.depth,
-          territoryKey,
-          kind: "sculpture",
-        });
+        addOccluder(scX, scTopY, scW, scH, entry.depth, territoryKey, "sculpture");
       }
 
       // Foreground resting 3D node caption pill
@@ -343,15 +355,7 @@ export function layoutSandboxTerritories3D(
         const pillX = entry.topX - 62;
         const pillY = entry.topY + 11;
         if (rectsTouchUnion(pillX, pillY, 124, 22)) {
-          occluders.push({
-            x: pillX,
-            y: pillY,
-            w: 124,
-            h: 22,
-            depth: entry.depth,
-            territoryKey,
-            kind: "node_pill",
-          });
+          addOccluder(pillX, pillY, 124, 22, entry.depth, territoryKey, "node_pill");
         }
       }
     }
@@ -359,12 +363,18 @@ export function layoutSandboxTerritories3D(
     // 2) Resolve foreground occlusion per plaque: mild edge graze -> smooth upward lift; heavy occlusion -> fade whole plaque
     // Query the plaque and its entire possible lift, including 2px detail-card
     // padding. The grid returns candidates in the same order as the linear scan.
+    if (count !== occluders.length) {
+      gridDirty = true;
+      occluders.length = count;
+    }
     const useGrid = preparedTerritories.length >= 16 && occluders.length >= 512;
-    if (useGrid) {
+    if (useGrid && gridDirty) {
       plaqueOccluders.rebuild(occluders, o => ({
         minX: o.x, minY: o.y, maxX: o.x + o.w, maxY: o.y + o.h,
       }));
     }
+    if (!useGrid && plaqueGridValid) plaqueOccluders.clear();
+    plaqueGridValid = useGrid;
     const seenLiftKeys = new Set<string>();
     for (const t of preparedTerritories) {
       const isHeaderInteractive =
@@ -408,10 +418,7 @@ export function layoutSandboxTerritories3D(
         t.captionLayout = offsetTerritoryCaptionLayoutY(t.captionLayout, -easedLiftY);
       }
     }
-    if (useGrid) {
-      plaqueOccluders.clear();
-      nearbyOccluders.length = 0;
-    }
+    nearbyOccluders.length = 0;
     for (const key of wb.volumetricCaptionLiftMap.keys()) {
       if (!seenLiftKeys.has(key)) {
         wb.volumetricCaptionLiftMap.delete(key);

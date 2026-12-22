@@ -81,12 +81,16 @@ export interface GlEdgeCamera {
   staticBatch?: object;
 }
 
-/** Owned by one unbundled, non-animated mainline projection. */
+/** Owned by one background world arch while its geometry and pigments match. */
 export interface GlStillStrip {
   cached?: GlCachedStrip;
 }
 
 export interface GlCachedStrip {
+  /** Immutable geometry. The five dynamic style fields below can change in place. */
+  packedFrame?: object;
+  packedSlot?: number;
+  coarse?: boolean;
   data: Float32Array;
   length: number;
   colors: GlEdgeInstanceInput["colors"];
@@ -193,6 +197,8 @@ export function buildStripVertices(segments: EdgeSegmentTier): Float32Array {
 
 export class CanvasGlEdgePass {
   private residentBatch?: object;
+  private packedFrame: object = {};
+  private dirtyStart: Record<EdgeSegmentTier, number> = { 8: Infinity, 16: Infinity, 32: Infinity };
   private boundGl: WebGL2RenderingContext | null = null;
   private stripHandles: EdgeStripProgramHandles | null = null;
   private spriteHandles: EdgeSpriteProgramHandles | null = null;
@@ -217,6 +223,7 @@ export class CanvasGlEdgePass {
 
   public resetGlHandles(): void {
     this.residentBatch = undefined;
+    this.packedFrame = {};
     this.boundGl = null;
     this.stripHandles = null;
     this.spriteHandles = null;
@@ -365,6 +372,7 @@ export class CanvasGlEdgePass {
       const nextBuf = new Float32Array(nextCap * STRIP_FLOATS_PER_INSTANCE);
       nextBuf.set(this.stripDataByTier[tier]);
       this.stripCapByTier[tier] = nextCap;
+      this.dirtyStart[tier] = 0; // bufferData discards even a matching prefix.
       this.stripDataByTier[tier] = nextBuf;
       if (this.stripHandles) {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
@@ -408,6 +416,7 @@ export class CanvasGlEdgePass {
     targetParticleWeight = 1,
   ): void {
     const off = this.reserveStrip(gl, tier);
+    if (off < this.dirtyStart[tier]) this.dirtyStart[tier] = off;
     const data = this.stripDataByTier[tier];
     data[off + 0] = sx;
     data[off + 1] = sy;
@@ -523,7 +532,10 @@ export class CanvasGlEdgePass {
 
     const batch = params.camera?.staticBatch;
     const resident = batch !== undefined && this.residentBatch === batch;
+    const lastPack = this.packedFrame;
     if (!resident) {
+      this.packedFrame = {};
+      this.dirtyStart[8] = this.dirtyStart[16] = this.dirtyStart[32] = Infinity;
       this.residentBatch = undefined;
       this.stripCountByTier[8] = 0;
       this.stripCountByTier[16] = 0;
@@ -541,10 +553,23 @@ export class CanvasGlEdgePass {
       const e = read(i);
       if ("data" in e) {
         // Blend order and zoom-dependent segment tier can still change.
-        const tier = resolveEdgeSegmentTier(e.length * zoom);
+        const tier = resolveEdgeSegmentTier(e.length * zoom, e.coarse);
         const off = this.reserveStrip(gl, tier);
         const data = this.stripDataByTier[tier];
-        data.set(e.data, off);
+        // The same immutable arch in the same tier and slot can keep
+        // its geometry. Compare the actual float32 payload, since a fade
+        // profile may advance in place. Every instance is still drawn.
+        const slot = off * 3 + (tier === 8 ? 0 : tier === 16 ? 1 : 2);
+        const same = e.packedFrame === lastPack && e.packedSlot === slot;
+        e.packedFrame = this.packedFrame;
+        e.packedSlot = slot;
+        if (same && data[off + 11] === Math.fround(e.fadeProfile.startAlpha) &&
+            data[off + 15] === Math.fround(e.fadeProfile.endAlpha) &&
+            data[off + 17] === Math.fround(e.widthScale) &&
+            data[off + 18] === Math.fround(e.smoothHighlight) &&
+            data[off + 19] === Math.fround(e.fadeProfile.midAlpha)) continue;
+        if (off < this.dirtyStart[tier]) this.dirtyStart[tier] = off;
+        if (!same) data.set(e.data, off);
         data[off + 11] = e.fadeProfile.startAlpha;
         data[off + 15] = e.fadeProfile.endAlpha;
         data[off + 17] = e.widthScale;
@@ -582,7 +607,8 @@ export class CanvasGlEdgePass {
           const end = this.stripCountByTier[tier] * STRIP_FLOATS_PER_INSTANCE;
           e.still.cached = {
             data: this.stripDataByTier[tier].slice(end - STRIP_FLOATS_PER_INSTANCE, end),
-            colors: e.colors, length: approxLen, fadeProfile: e.fadeProfile,
+            colors: e.colors, length: e.coarse ? 0 : approxLen, fadeProfile: e.fadeProfile,
+            coarse: e.coarse,
             widthScale: e.widthScale ?? 1, smoothHighlight: e.smoothHighlight,
           };
         }
@@ -863,12 +889,13 @@ export class CanvasGlEdgePass {
     for (const tier of tiers) {
       const count = this.stripCountByTier[tier];
       if (count === 0) continue;
-      if (!resident) {
+      const first = this.dirtyStart[tier];
+      if (!resident && first < count * STRIP_FLOATS_PER_INSTANCE) {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
         gl.bufferSubData(
           gl.ARRAY_BUFFER,
-          0,
-          this.stripDataByTier[tier].subarray(0, count * STRIP_FLOATS_PER_INSTANCE),
+          first * Float32Array.BYTES_PER_ELEMENT,
+          this.stripDataByTier[tier].subarray(first, count * STRIP_FLOATS_PER_INSTANCE),
         );
       }
       gl.bindVertexArray(this.stripHandles.vaoByTier[tier]);

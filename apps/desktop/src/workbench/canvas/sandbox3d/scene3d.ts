@@ -20,6 +20,7 @@ import {
   notifyCanvasNodePointerLeave,
   syncNodeDetailSelection,
 } from "../detailCard/nodeDetailStore.ts";
+import type { WorldNodeHitBox } from "../canvasTypes.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
 import {
   compute3DNodeVisualOpacity,
@@ -154,6 +155,12 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     scale3d: number;
     arch: ReturnType<typeof selectNodeMeshArchetype>;
     gpuInput?: SdfNodeSculptureInput;
+    gpuStatus?: string;
+    gpuAccent?: string;
+    wireFlags?: number;
+    sculptureHit?: WorldNodeHitBox;
+    projectionVersion: number;
+    baseWz: number;
     crownTopZ: number;
     depth: number;
     tileX: number;
@@ -266,6 +273,21 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
 
 export type SandboxScene3D = ReturnType<typeof prepareSandboxScene3D>;
 
+// The rig can be recreated every frame. projectPoint depends only on these
+// parameters, not screen pan, zoom or DPR. Version each entry independently
+// so a node that was absent during an orbit still gets projected on return.
+let projectionRig: SandboxScene3D["rig"] | undefined;
+let projectionVersion = 0;
+function updateProjectionVersion(rig: SandboxScene3D["rig"]) {
+  const prev = projectionRig;
+  if (!prev || prev.yaw !== rig.yaw || prev.pitch !== rig.pitch ||
+      prev.lookAtX !== rig.lookAtX || prev.lookAtY !== rig.lookAtY || prev.lookAtZ !== rig.lookAtZ ||
+      prev.orthoBlend !== rig.orthoBlend || prev.focalDistance !== rig.focalDistance) {
+    projectionRig = rig;
+    projectionVersion++;
+  }
+}
+
 /** Places every node sculpture inside its territory island (fills `placedNodesByMappedIdx` and territory bounds). */
 export function placeSandboxNodes3D(
   frame: FrameTheme,
@@ -299,6 +321,7 @@ export function placeSandboxNodes3D(
   const neighbors = hasSelection && !hasHighlightedEntity && !activeTerritorySpotlightId && !wb.pluginSpotlightSet
     ? directSelectionNeighbors(scene.sceneStatic.staticEdges, wb.selectedNodeIds, scene.selectedCleanId)
     : null;
+  updateProjectionVersion(scene.rig);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const domDetailOverlay = isDomNodeDetailOverlayActive();
   const frameDt = Math.max(0.004, Math.min(0.05, wb.lastFrameDt || 1 / 60));
@@ -498,10 +521,6 @@ export function placeSandboxNodes3D(
     let entry = animCache.placedEntry as PlacedEntry3D | undefined;
     const arch = entry?.arch ?? selectNodeMeshArchetype(n.mesh_shape, n.class || n.rank);
     const crownTopZ = Math.min(32, (NODE_FORM_TOP_Z[arch] ?? 24) + 1.5);
-    const topPt = isoProject(wx, wy, wz);
-    const tilePt = baseWz === wz ? topPt : isoProject(wx, wy, baseWz);
-    const roofPt = isoProject(wx, wy, wz + crownTopZ * effectiveScale3d);
-
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
     if (bnd) {
@@ -528,7 +547,6 @@ export function placeSandboxNodes3D(
       bnd.sumY += wy;
       bnd.sumZ += baseWz;
       bnd.zCount += 1;
-      bnd.minNodeRoofY = Math.min(bnd.minNodeRoofY, roofPt.y);
     }
 
     if (n.branch_id && n.branch_id !== "main" && isReachedAtScrubber) {
@@ -654,6 +672,8 @@ export function placeSandboxNodes3D(
     if (!entry || !pair) {
       entry = {
         selectionMember,
+        projectionVersion: -1,
+        baseWz,
         arch,
         cleanId,
         meta,
@@ -663,13 +683,13 @@ export function placeSandboxNodes3D(
         nodeWeight,
         scale3d: effectiveScale3d,
         crownTopZ,
-        depth: topPt.depth,
-        tileX: tilePt.x,
-        tileY: tilePt.y,
-        topX: topPt.x,
-        topY: topPt.y,
-        roofX: roofPt.x,
-        roofY: roofPt.y,
+        depth: 0,
+        tileX: 0,
+        tileY: 0,
+        topX: 0,
+        topY: 0,
+        roofX: 0,
+        roofY: 0,
         node: n,
         effectiveStatus: renderEffectiveStatus,
         smoothAccent: temporalState.accentHex,
@@ -693,19 +713,7 @@ export function placeSandboxNodes3D(
       animCache.placedPair = pair;
     } else {
       entry.selectionMember = selectionMember;
-      entry.wx = wx;
-      entry.wy = wy;
-      entry.wz = wz;
       entry.nodeWeight = nodeWeight;
-      entry.scale3d = effectiveScale3d;
-      entry.crownTopZ = crownTopZ;
-      entry.depth = topPt.depth;
-      entry.tileX = tilePt.x;
-      entry.tileY = tilePt.y;
-      entry.topX = topPt.x;
-      entry.topY = topPt.y;
-      entry.roofX = roofPt.x;
-      entry.roofY = roofPt.y;
       entry.effectiveStatus = renderEffectiveStatus;
       entry.smoothAccent = temporalState.accentHex;
       entry.temporalPresence = smoothPresence;
@@ -724,6 +732,29 @@ export function placeSandboxNodes3D(
       entry.isSelectable = isSelectable;
     }
 
+    if (entry.projectionVersion !== projectionVersion || entry.wx !== wx || entry.wy !== wy ||
+        entry.wz !== wz || entry.baseWz !== baseWz || entry.scale3d !== effectiveScale3d ||
+        entry.crownTopZ !== crownTopZ) {
+      const topPt = isoProject(wx, wy, wz);
+      const tilePt = baseWz === wz ? topPt : isoProject(wx, wy, baseWz);
+      const roofPt = isoProject(wx, wy, wz + crownTopZ * effectiveScale3d);
+      entry.sculptureHit = undefined;
+      entry.projectionVersion = projectionVersion;
+      entry.baseWz = baseWz;
+      entry.wx = wx;
+      entry.wy = wy;
+      entry.wz = wz;
+      entry.scale3d = effectiveScale3d;
+      entry.crownTopZ = crownTopZ;
+      entry.depth = topPt.depth;
+      entry.tileX = tilePt.x;
+      entry.tileY = tilePt.y;
+      entry.topX = topPt.x;
+      entry.topY = topPt.y;
+      entry.roofX = roofPt.x;
+      entry.roofY = roofPt.y;
+    }
+    if (bnd) bnd.minNodeRoofY = Math.min(bnd.minNodeRoofY, entry.roofY);
     placedNodesByMappedIdx[globalIdx] = entry;
     primarySandboxEntries.push(pair);
   }

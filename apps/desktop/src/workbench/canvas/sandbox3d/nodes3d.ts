@@ -1,5 +1,6 @@
 // 3D node sculptures, captions and node hit boxes.
 import { sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
+import type { WhatIfBranchDetail } from "../../../types.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
 import type {
@@ -80,6 +81,7 @@ export function drawSandboxNodes3D(
     sdfScene,
   } = gpuPass;
   const { captionModels } = captionPass;
+  const noBranches: WhatIfBranchDetail[] = [];
   // ── Layer 3: GPU Per-Pixel SDF Raymarched 3D Sculptures + Selective HDR Bloom Resolve ──
   const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
   const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
@@ -160,8 +162,6 @@ export function drawSandboxNodes3D(
 
   for (const [, item] of captionModels) {
     const cleanId = item.cleanId;
-    const pivotBranches =
-      item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = item.isDimmedOtherDoc;
     const isEmphasized =
       !isOtherDoc &&
@@ -177,6 +177,19 @@ export function drawSandboxNodes3D(
 
     const showCaptionPill = visibleRestingCaptions.has(cleanId);
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
+    const sculptureOnly = gpuNodesRendered && !showCaptionPill && smoothExpand <= 0.01;
+    // Unlabelled sculptures keep the same world-space hit box across zooms.
+    // Placement invalidates it on any change to the projected geometry.
+    if (sculptureOnly) {
+      if (item.temporalPresence <= 0.45) continue;
+      const hit = item.sculptureHit;
+      if (hit && hit.isActiveDoc === item.isActiveDoc && hit.isSelectable === item.isSelectable) {
+        nextHitBoxes.push(hit);
+        continue;
+      }
+    }
+    const pivotBranches = !sculptureOnly && item.node.branch_id === "main"
+      ? (whatIfByPivotMap.get(cleanId) ?? noBranches) : noBranches;
     const sculptureHalfW = 28 * item.scale3d;
     const sculptureTopY = Math.min(item.roofY, item.topY - 26 * item.scale3d) - 6;
     let hitMinX = item.topX - sculptureHalfW;
@@ -209,7 +222,7 @@ export function drawSandboxNodes3D(
     }
 
     if (item.temporalPresence > 0.45) {
-      nextHitBoxes.push({
+      const hit = {
         node_id: cleanId,
         branch_id: item.node.branch_id,
         case_id: item.node.case_id,
@@ -223,10 +236,12 @@ export function drawSandboxNodes3D(
         wh: hitMaxY - hitMinY,
         isActiveDoc: item.isActiveDoc,
         isSelectable: item.isSelectable,
-      });
+      };
+      nextHitBoxes.push(hit);
+      if (sculptureOnly) item.sculptureHit = hit;
     }
 
-    if (gpuNodesRendered && !showCaptionPill && smoothExpand <= 0.01) {
+    if (sculptureOnly) {
       continue;
     }
 

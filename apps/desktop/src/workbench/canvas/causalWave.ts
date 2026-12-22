@@ -6,8 +6,8 @@
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 
 export interface CausalWaveEdgeRef {
-  source_id: string;
-  target_id: string;
+  readonly source_id: string;
+  readonly target_id: string;
 }
 
 export const CAUSAL_WAVE_MAX_HOPS = 2;
@@ -16,6 +16,7 @@ export const CAUSAL_WAVE_EDGE_DURATION_SEC = 0.52;
 export const CAUSAL_WAVE_NODE_DURATION_SEC = 0.56;
 export const CAUSAL_WAVE_MAX_EDGES = 48;
 export const CAUSAL_WAVE_MAX_NODES = 32;
+const MAX_UPSTREAM_ECHOES = 12;
 
 interface WavePulseEntry {
   startSec: number;
@@ -34,6 +35,36 @@ function cleanId(id: string): string {
   return id.startsWith("#") ? id.slice(1) : id;
 }
 
+interface WaveIndex {
+  outgoing: Map<string, string[]>;
+  upstream: Map<string, string[]>;
+}
+
+// Scene deltas retain the raw edge array only while its topology is unchanged.
+// Preserve snapshot order and duplicates because the wave budgets apply in order.
+const waveIndices = new WeakMap<readonly CausalWaveEdgeRef[], WaveIndex>();
+
+function waveIndexFor(edges: readonly CausalWaveEdgeRef[]): WaveIndex {
+  const cached = waveIndices.get(edges);
+  if (cached) return cached;
+  const outgoing = new Map<string, string[]>();
+  const upstream = new Map<string, string[]>();
+  for (const edge of edges) {
+    const src = cleanId(edge.source_id);
+    const tgt = cleanId(edge.target_id);
+    if (src === tgt) continue;
+    const targets = outgoing.get(src);
+    if (targets) targets.push(tgt);
+    else outgoing.set(src, [tgt]);
+    const sources = upstream.get(tgt);
+    if (!sources) upstream.set(tgt, [src]);
+    else if (sources.length < MAX_UPSTREAM_ECHOES) sources.push(src);
+  }
+  const index = { outgoing, upstream };
+  waveIndices.set(edges, index);
+  return index;
+}
+
 function nowMonotonicSec(): number {
   return (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
 }
@@ -50,7 +81,7 @@ function evalWaveBell(entry: WavePulseEntry, nowSec: number): number {
 
 /**
  * Triggers a bounded 2-hop downstream (+ 1-hop soft upstream echo) optical causal wave from `originNodeId`.
- * Safe and sub-millisecond on 10k-node graphs because traversal caps at 48 edges / 32 nodes.
+ * The first wave indexes the snapshot. Each wave lights up to 48 edges and 32 nodes.
  */
 export function triggerCausalSelectionWave(
   originNodeId: string | null,
@@ -77,24 +108,8 @@ export function triggerCausalSelectionWave(
     return;
   }
 
-  // Build compact outgoing index + collect direct 1-hop upstream edges in a single scan
-  const outgoing = new Map<string, string[]>();
-  const directUpstream: string[] = [];
-  for (let i = 0; i < edges.length; i++) {
-    const e = edges[i]!;
-    const src = cleanId(e.source_id);
-    const tgt = cleanId(e.target_id);
-    if (src === tgt) continue;
-    let list = outgoing.get(src);
-    if (!list) {
-      list = [];
-      outgoing.set(src, list);
-    }
-    list.push(tgt);
-    if (tgt === origin && directUpstream.length < 12) {
-      directUpstream.push(src);
-    }
-  }
+  const { outgoing, upstream } = waveIndexFor(edges);
+  const directUpstream = upstream.get(origin) ?? [];
 
   let maxEndSec = nowSec;
   const recordNodeWave = (nid: string, startSec: number, strength: number) => {

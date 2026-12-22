@@ -31,6 +31,7 @@ import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { resolveTerritoryCaptionLodTier, stepLodDetailAlphas } from "../lod.ts";
+import { UniformSpatialGrid } from "../spatialGrid.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
 import { type FrameTheme, isModuleTransitioning } from "../theme/frameTheme.ts";
 import { computeVisibleCanvasRect3D, isBoxVisible } from "../viewCulling.ts";
@@ -48,6 +49,9 @@ export interface SandboxGpuSlabState3D {
     readonly zoom: number;
   };
 }
+
+const plaqueOccluders = new UniformSpatialGrid<VolumetricCaptionOccluder3D>(160);
+const nearbyOccluders: VolumetricCaptionOccluder3D[] = [];
 
 /** Projects and depth-sorts territory islands and records their hit boxes. */
 export function layoutSandboxTerritories3D(
@@ -353,6 +357,14 @@ export function layoutSandboxTerritories3D(
     }
 
     // 2) Resolve foreground occlusion per plaque: mild edge graze -> smooth upward lift; heavy occlusion -> fade whole plaque
+    // Query the plaque and its entire possible lift, including 2px detail-card
+    // padding. The grid returns candidates in the same order as the linear scan.
+    const useGrid = preparedTerritories.length >= 16 && occluders.length >= 512;
+    if (useGrid) {
+      plaqueOccluders.rebuild(occluders, o => ({
+        minX: o.x, minY: o.y, maxX: o.x + o.w, maxY: o.y + o.h,
+      }));
+    }
     const seenLiftKeys = new Set<string>();
     for (const t of preparedTerritories) {
       const isHeaderInteractive =
@@ -362,6 +374,7 @@ export function layoutSandboxTerritories3D(
         isHeaderInteractive ||
         wb.hoveredTerritoryId === t.tid ||
         t.bnd.hasFocusedOrHoveredNode;
+      const plaque = t.captionLayout;
       const occRes = resolveVolumetricCaptionOcclusion3D(
         {
           tid: t.tid,
@@ -374,7 +387,13 @@ export function layoutSandboxTerritories3D(
           isHeaderInteractive,
           isClusterFocused,
         },
-        occluders,
+        useGrid ? plaqueOccluders.queryRect(
+          plaque.headerWx - 2,
+          plaque.headerWy - plaque.headerWh * 1.35 - 2,
+          plaque.headerWx + plaque.headerWw + 2,
+          plaque.headerWy + plaque.headerWh + 2,
+          nearbyOccluders,
+        ) : occluders,
       );
       t.volumetricOccluded = occRes.occluded;
       const liftKey = `3d::vol-lift::${t.tid}`;
@@ -388,6 +407,10 @@ export function layoutSandboxTerritories3D(
       if (easedLiftY > 0.05) {
         t.captionLayout = offsetTerritoryCaptionLayoutY(t.captionLayout, -easedLiftY);
       }
+    }
+    if (useGrid) {
+      plaqueOccluders.clear();
+      nearbyOccluders.length = 0;
     }
     for (const key of wb.volumetricCaptionLiftMap.keys()) {
       if (!seenLiftKeys.has(key)) {

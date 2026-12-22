@@ -197,7 +197,7 @@ export function routeSandboxEdges3D(
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
   const renderCompleteScene = edgeCount <= FULL_SCENE_RENDER_LIMIT;
-  const { canvasRect3d } = gpuPass;
+  const { canvasRect3d, sdfScene: { denseMotion } } = gpuPass;
   const viewCenterCx = (canvasRect3d.minX + canvasRect3d.maxX) * 0.5;
   const viewCenterCy = (canvasRect3d.minY + canvasRect3d.maxY) * 0.5;
 
@@ -316,6 +316,7 @@ export function routeSandboxEdges3D(
     bundleMix: number;
   };
   const candidates3d: PreparedEdge3D[] = [];
+  let needsSolveOrder = false;
 
   for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
     const sIdx = edgeSourceNodeIdx[orderIdx];
@@ -383,6 +384,7 @@ export function routeSandboxEdges3D(
         !isEdgeSpanRoughlyVisible(s.roofX, s.roofY, tNode.roofX, tNode.roofY, canvasRect3d, archMargin)
       ) {
         if (prevHighlight !== undefined && prevHighlight > 0.3) {
+          anim3d.restingProfile = undefined;
           const decayed = prevHighlight * 0.78;
           anim3d.highlight = decayed;
           wb.edgeHighlightMixMap.set(edgeKey, decayed);
@@ -397,7 +399,15 @@ export function routeSandboxEdges3D(
       tNode.branchFocus.alphaMultiplier,
     );
     const prevParticle = anim3d.particle;
-    const edgeProfile = evaluateCanvasEdgeHighlightProfile({
+    // Reuse only a fully settled mainline profile. Node weights and salience
+    // are immutable within this SceneStatic. Animated and scoped edges still step.
+    const resting = !hasSelection && !spotlightSet && !preForceKeep && !isEdgeOutsideActiveFile &&
+      s.inSpotlight && tNode.inSpotlight && s.spotMix === 1 && tNode.spotMix === 1 &&
+      s.emphMix === 0 && tNode.emphMix === 0 && s.temporalPulse === 0 && tNode.temporalPulse === 0 &&
+      s.temporalPresence === 1 && tNode.temporalPresence === 1 && edgeBranchAlpha === 1;
+    const cachedProfile = resting && anim3d.restingIntensity === wb.activeEdgeIntensity
+      ? anim3d.restingProfile : undefined;
+    const edgeProfile = cachedProfile ?? evaluateCanvasEdgeHighlightProfile({
       mode: "3d",
       isDimmedOtherDoc: isEdgeOutsideActiveFile,
       hasSelection:
@@ -431,6 +441,13 @@ export function routeSandboxEdges3D(
       prevHighlight,
       prevParticle,
     });
+    if (!cachedProfile) {
+      const settled =
+        (prevHighlight === undefined || Math.abs(edgeProfile.smoothHighlight - prevHighlight) <= 1e-4) &&
+        (prevParticle === undefined || Math.abs(edgeProfile.smoothParticle - prevParticle) <= 1e-4);
+      anim3d.restingProfile = resting && settled ? edgeProfile : undefined;
+      anim3d.restingIntensity = wb.activeEdgeIntensity;
+    }
     if (prevHighlight === undefined || Math.abs(edgeProfile.smoothHighlight - prevHighlight) > 1e-4) {
       anim3d.highlight = edgeProfile.smoothHighlight;
       wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
@@ -461,11 +478,10 @@ export function routeSandboxEdges3D(
       (Boolean(spotlightSet) && edgeProfile.anyInSpotlight) ||
       edgeProfile.smoothHighlight > 0.56;
 
-    const distToCenter = Math.hypot(
-      (s.roofX + tNode.roofX) * 0.5 - viewCenterCx,
-      (s.roofY + tNode.roofY) * 0.5 - viewCenterCy,
-    );
     const existingMemo3d = anim3d.memo;
+    if (!denseMotion && (!existingMemo3d?.settled || existingMemo3d.geometryDigest !== geometryDigest3d)) {
+      needsSolveOrder = true;
+    }
     const hasSolvedRoute = Boolean(existingMemo3d && existingMemo3d.signature !== "");
     candidates3d.push({
       edgeIdx: rawEdgeIdx,
@@ -473,7 +489,7 @@ export function routeSandboxEdges3D(
       drawRank: edgeProfile.drawRank,
       isEdgeHighlighted,
       hasSolvedRoute,
-      distToCenter,
+      distToCenter: 0,
       ctrlCacheKey3D,
       roofSpline: {
         startX: s.roofX,
@@ -505,14 +521,22 @@ export function routeSandboxEdges3D(
     });
   }
 
-  // Solve 3D arch targets in priority order: highlighted edges first, unsolved edges next, then closest to viewport center
-  candidates3d.sort(
-    (a, b) =>
-      (b.isEdgeHighlighted ? 1 : 0) - (a.isEdgeHighlighted ? 1 : 0) ||
-      (a.hasSolvedRoute ? 1 : 0) - (b.hasSolvedRoute ? 1 : 0) ||
-      a.distToCenter - b.distToCenter ||
-      a.edgeIdx - b.edgeIdx,
-  );
+  // Only budgeted obstacle solves need center-first ordering. With a moving
+  // camera every foreground arch is eligible and background targets are held.
+  if (needsSolveOrder) {
+    for (const item of candidates3d) {
+      const dx = (item.s.roofX + item.tNode.roofX) * 0.5 - viewCenterCx;
+      const dy = (item.s.roofY + item.tNode.roofY) * 0.5 - viewCenterCy;
+      item.distToCenter = dx * dx + dy * dy;
+    }
+    candidates3d.sort(
+      (a, b) =>
+        Number(b.isEdgeHighlighted) - Number(a.isEdgeHighlighted) ||
+        Number(a.hasSolvedRoute) - Number(b.hasSolvedRoute) ||
+        a.distToCenter - b.distToCenter ||
+        a.edgeIdx - b.edgeIdx,
+    );
+  }
 
   const routeBudgetMs = getEffectiveRouteBudgetMs();
   const routeStartMs = performance.now();
@@ -540,7 +564,9 @@ export function routeSandboxEdges3D(
     }
 
     let smoothedArch3D = prevMemo3D?.target;
-    if (
+    if (denseMotion && !isEdgeHighlighted && prevArch3D) {
+      smoothedArch3D = prevArch3D;
+    } else if (
       prevMemo3D?.settled &&
       prevMemo3D.workerAlgo === wb.activeLayoutAlgo &&
       smoothedArch3D
@@ -563,9 +589,8 @@ export function routeSandboxEdges3D(
     } else if (!prevMemo3D?.settled || prevMemo3D.geometryDigest !== geometryDigest3d || !smoothedArch3D) {
       const budgetExceeded =
         !isEdgeHighlighted &&
-        solvedUnsettledCount > 0 &&
-        (isBudgetExceeded ||
-          (isBudgetExceeded = performance.now() - routeStartMs >= routeBudgetMs));
+        (denseMotion || (solvedUnsettledCount > 0 &&
+          (isBudgetExceeded || (isBudgetExceeded = performance.now() - routeStartMs >= routeBudgetMs))));
 
       const canReuseInFlightMemo3D =
         prevMemo3D !== undefined &&
@@ -691,12 +716,12 @@ export function routeSandboxEdges3D(
         tWz: tNode.wz,
         tScale3d: tNode.scale3d,
         tCrownTopZ: tNode.crownTopZ,
-        projectPoint: (wx, wy, wz) => isoProject(wx, wy, wz),
+        projectPoint: isoProject,
       },
       smoothedArch3D,
       bundleBlend,
+      item.roofSpline,
     );
-    item.roofSpline = roofSpline;
 
     if (
       !renderCompleteScene &&
@@ -719,7 +744,7 @@ export function routeSandboxEdges3D(
     preparedEdges3d.push(item);
   }
 
-  // Sort 3D elevated arch edges so highlighted incident arches draw above dimmed background arches
+  // Draw highlighted incident arches above background arches.
   preparedEdges3d.sort((a, b) => a.drawRank - b.drawRank || a.edgeIdx - b.edgeIdx);
 
   for (const item of preparedEdges3d) {
@@ -786,10 +811,57 @@ export function routeSandboxEdges3D(
         }
       : undefined,
   );
-  return { bundleBadges, canvasRect3d, preparedEdges3d, sceneSculptureObstacles3D };
+  return { bundleBadges, canvasRect3d, denseMotion, preparedEdges3d, sceneSculptureObstacles3D };
 }
 
 export type SandboxEdgeRoutes3D = ReturnType<typeof routeSandboxEdges3D>;
+
+// Relation and branch are immutable on the edge. A single cached pair per edge
+// survives camera changes while still tracking theme, status and animation.
+function resolveArchColors(
+  item: SandboxEdgeRoutes3D["preparedEdges3d"][number],
+  mainlineAccentHex: string,
+  neutralWireHex: string,
+  smoothHighlight: number,
+) {
+  const { edgeMeta, e, s, tNode, isEdgeOutsideActiveFile, isNeg, isWhatIf } = item;
+  const source = s.smoothAccent || mainlineAccentHex;
+  const target = tNode.smoothAccent || mainlineAccentHex;
+  const cached = edgeMeta.anim3d.wireColors;
+  const blend = Math.min(0.72, Math.max(0.24, smoothHighlight));
+  if (cached && cached.source === source && cached.target === target &&
+      cached.sourceStatus === s.effectiveStatus && cached.targetStatus === tNode.effectiveStatus &&
+      cached.neutral === neutralWireHex && cached.dimmed === isEdgeOutsideActiveFile &&
+      cached.blend === blend) return cached.pair;
+
+  const rawEdgeColors = resolveEdgeEndpointColors({
+    mainlineAccentHex,
+    isDimmed: isEdgeOutsideActiveFile,
+    isNeg,
+    isWhatIf,
+    branchId: e.branch_id,
+    sourceAccentHex: s.smoothAccent,
+    targetAccentHex: tNode.smoothAccent,
+    sourceStatus: s.effectiveStatus,
+    targetStatus: tNode.effectiveStatus,
+    relation: e.relation,
+  });
+  const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
+    smoothHighlight,
+    neutralWireHex,
+    isDimmed: isEdgeOutsideActiveFile,
+    isNeg,
+    isWhatIf,
+    sourceStatus: s.effectiveStatus,
+    targetStatus: tNode.effectiveStatus,
+  });
+  edgeMeta.anim3d.wireColors = {
+    source, target, sourceStatus: s.effectiveStatus, targetStatus: tNode.effectiveStatus,
+    neutral: neutralWireHex, dimmed: isEdgeOutsideActiveFile, blend, pair: edgeColors,
+  };
+  return edgeColors;
+}
+
 
 /** Draws the prepared edges as elevated 3D arches. */
 export function drawSandboxEdges3D(
@@ -800,7 +872,7 @@ export function drawSandboxEdges3D(
   scene: SandboxScene3D,
   edgeRoutes: SandboxEdgeRoutes3D,
 ) {
-  const { preparedEdges3d } = edgeRoutes;
+  const { denseMotion, preparedEdges3d } = edgeRoutes;
   const sceneEdgeCount = scene.sceneStatic.staticEdges.length;
   const showBundleBadges = resolveEdgeLodTier(wb.zoom, false, sceneEdgeCount) !== "minimal";
   if (!showBundleBadges && wb.hoveredEdgeBundleKey !== null) {
@@ -952,28 +1024,11 @@ export function drawSandboxEdges3D(
           : 0;
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
-      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12, sceneEdgeCount);
-      const rawEdgeColors = resolveEdgeEndpointColors({
-        mainlineAccentHex,
-        isDimmed: isEdgeOutsideActiveFile,
-        isNeg,
-        isWhatIf,
-        branchId: e.branch_id,
-        sourceAccentHex: s.smoothAccent,
-        targetAccentHex: tNode.smoothAccent,
-        sourceStatus: s.effectiveStatus,
-        targetStatus: tNode.effectiveStatus,
-        relation: e.relation,
-      });
-      const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
-        smoothHighlight,
-        neutralWireHex,
-        isDimmed: isEdgeOutsideActiveFile,
-        isNeg,
-        isWhatIf,
-        sourceStatus: s.effectiveStatus,
-        targetStatus: tNode.effectiveStatus,
-      });
+      const coarse = denseMotion && !isEdgeHighlighted && !isNeg && !isWhatIf && edgeWave === 0;
+      const edgeLodTier = coarse
+        ? "minimal"
+        : resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12, sceneEdgeCount);
+      const edgeColors = resolveArchColors(item, mainlineAccentHex, neutralWireHex, smoothHighlight);
 
       // Smooth 3D depth cueing: distant resting arches recede gently behind foreground wires
       const midDepth = 0.5 * (s.depth + tNode.depth);
@@ -982,16 +1037,6 @@ export function drawSandboxEdges3D(
         isEdgeHighlighted || smoothHighlight > 0.42
           ? 1.0
           : 1.0 - depthNorm * 0.16 * (1.0 - Math.min(1, smoothHighlight * 2.2));
-      const depthFadeProfile =
-        depthAlphaScale >= 0.995
-          ? fadeProfile
-          : {
-              ...fadeProfile,
-              startAlpha: fadeProfile.startAlpha * depthAlphaScale,
-              midAlpha: fadeProfile.midAlpha * depthAlphaScale,
-              endAlpha: fadeProfile.endAlpha * depthAlphaScale,
-            };
-
       const startX = s.roofX;
       const startY = s.roofY;
       const endX = tNode.roofX;
@@ -1027,6 +1072,7 @@ export function drawSandboxEdges3D(
         edgeLodTier !== "minimal" && smoothHighlight > 0.42 && edgeTemporalPresence > 0.1;
 
       reusableGlEdges3d.push({
+        coarse,
         sx: startX,
         sy: startY,
         c1x: roofSpline.c1x,
@@ -1036,7 +1082,8 @@ export function drawSandboxEdges3D(
         tx: endX,
         ty: endY,
         colors: edgeColors,
-        fadeProfile: depthFadeProfile,
+        fadeProfile,
+        depthAlphaScale: depthAlphaScale >= 0.995 ? 1 : depthAlphaScale,
         coreWidth,
         coreAlphaScale: edgeLodTier === "minimal" ? 0.78 : 1.0,
         auraWidth: hasAura
@@ -1150,27 +1197,7 @@ export function drawSandboxEdges3D(
       RESTING_NEUTRAL_EDGE_HEX,
       0.78,
     );
-    const rawEdgeColors = resolveEdgeEndpointColors({
-      mainlineAccentHex: frame.blend("accent.primary"),
-      isDimmed: isEdgeOutsideActiveFile,
-      isNeg,
-      isWhatIf,
-      branchId: e.branch_id,
-      sourceAccentHex: s.smoothAccent,
-      targetAccentHex: tNode.smoothAccent,
-      sourceStatus: s.effectiveStatus,
-      targetStatus: tNode.effectiveStatus,
-      relation: e.relation,
-    });
-    const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
-      smoothHighlight,
-      neutralWireHex,
-      isDimmed: isEdgeOutsideActiveFile,
-      isNeg,
-      isWhatIf,
-      sourceStatus: s.effectiveStatus,
-      targetStatus: tNode.effectiveStatus,
-    });
+    const edgeColors = resolveArchColors(item, frame.blend("accent.primary"), neutralWireHex, smoothHighlight);
     const pipeColor = edgeColors.midHex;
 
     // Pure Elevated 3D World-Space Arch Spline between Sculpture Crowns (roofX, roofY) — Zero Ground Projection & Zero Intermediate Sculpture Pierce!

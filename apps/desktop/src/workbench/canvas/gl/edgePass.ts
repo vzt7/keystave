@@ -11,7 +11,7 @@ import {
   packetStreamAlpha,
   sampleEdgeFadeAlphaAtT,
 } from "../edgeStyling.ts";
-import { parseCssColorToRgb01, registerGlContextLifecycleListener } from "./glContext.ts";
+import { batchColorRgb01, registerGlContextLifecycleListener } from "./glContext.ts";
 import {
   EDGE_SPRITE_FRAGMENT_SHADER,
   EDGE_STRIP_FRAGMENT_SHADER,
@@ -27,7 +27,8 @@ export type EdgeSegmentTier = 8 | 16 | 32;
  * Selects the cubic Bezier tessellation tier (8 / 16 / 32 segments) from the edge's approximate
  * screen-space length (`px`).
  */
-export function resolveEdgeSegmentTier(screenLengthPx: number): EdgeSegmentTier {
+export function resolveEdgeSegmentTier(screenLengthPx: number, coarse = false): EdgeSegmentTier {
+  if (coarse) return 8;
   if (screenLengthPx < 120) return 8;
   if (screenLengthPx < 360) return 16;
   return 32;
@@ -60,6 +61,9 @@ export function encodeCometSpriteExtra(
 }
 
 export interface GlEdgeInstanceInput {
+  /** Minimal background strip while navigating a dense 3D view. */
+  coarse?: boolean;
+  depthAlphaScale?: number;
   sx: number;
   sy: number;
   c1x: number;
@@ -475,18 +479,24 @@ export class CanvasGlEdgePass {
 
     for (let i = 0; i < params.edges.length; i++) {
       const e = params.edges[i]!;
-      const chordLen = Math.hypot(e.tx - e.sx, e.ty - e.sy);
-      const ctrlLen =
-        Math.hypot(e.c1x - e.sx, e.c1y - e.sy) +
-        Math.hypot(e.c2x - e.c1x, e.c2y - e.c1y) +
-        Math.hypot(e.tx - e.c2x, e.ty - e.c2y);
-      const approxLen = Math.max(1, (chordLen + ctrlLen) * 0.5);
-      const screenLen = approxLen * zoom;
-      const tier = resolveEdgeSegmentTier(screenLen);
+      // A solid background strip needs neither arc length nor dash phase.
+      let approxLen = 1;
+      if (!e.coarse || e.dashPeriod > 0) {
+        const chordLen = Math.hypot(e.tx - e.sx, e.ty - e.sy);
+        const ctrlLen =
+          Math.hypot(e.c1x - e.sx, e.c1y - e.sy) +
+          Math.hypot(e.c2x - e.c1x, e.c2y - e.c1y) +
+          Math.hypot(e.tx - e.c2x, e.ty - e.c2y);
+        approxLen = Math.max(1, (chordLen + ctrlLen) * 0.5);
+      }
+      const tier = resolveEdgeSegmentTier(approxLen * zoom, e.coarse);
 
-      const startRgb = parseCssColorToRgb01(e.colors.startHex);
-      const endRgb = parseCssColorToRgb01(e.colors.endHex);
+      const startRgb = batchColorRgb01(e.colors.startHex);
+      const endRgb = batchColorRgb01(e.colors.endHex);
 
+      // Fade is linear. Apply the per-frame depth factor here so the CPU
+      // can keep one immutable fade profile for a settled wire.
+      const depthAlpha = e.depthAlphaScale ?? 1;
       const hasCometPulse =
         e.allowParticles &&
         e.particleStyle === "comet" &&
@@ -509,9 +519,9 @@ export class CanvasGlEdgePass {
         e.ty,
         startRgb,
         endRgb,
-        e.fadeProfile.startAlpha,
-        e.fadeProfile.midAlpha,
-        e.fadeProfile.endAlpha,
+        e.fadeProfile.startAlpha * depthAlpha,
+        e.fadeProfile.midAlpha * depthAlpha,
+        e.fadeProfile.endAlpha * depthAlpha,
         e.coreWidth,
         e.auraWidth,
         e.ribbonWidth,
@@ -529,6 +539,8 @@ export class CanvasGlEdgePass {
         e.fadeProfile.targetParticleWeight,
       );
 
+      if (e.coarse) continue;
+
       // Packet particle mode: second dashed strip pass along the same Bezier curve, only while the
       // edge is highlighted (`packetStreamAlpha`)
       const pktAlphaScale =
@@ -543,8 +555,8 @@ export class CanvasGlEdgePass {
               endHex: e.particleTintHex,
             }
           : packetEdgeColors(e.colors);
-        const pktStartRgb = parseCssColorToRgb01(pktColors.startHex);
-        const pktEndRgb = parseCssColorToRgb01(pktColors.endHex);
+        const pktStartRgb = batchColorRgb01(pktColors.startHex);
+        const pktEndRgb = batchColorRgb01(pktColors.endHex);
         const pktPeriod = is3d ? 11.5 : 12.2;
         const pktDuty = (is3d ? 3.0 : 3.2) / pktPeriod;
         const pktPhase = animTick * 34 + e.phaseOffset * 25;
@@ -561,9 +573,9 @@ export class CanvasGlEdgePass {
           e.ty,
           pktStartRgb,
           pktEndRgb,
-          e.fadeProfile.startAlpha,
-          e.fadeProfile.midAlpha,
-          e.fadeProfile.endAlpha,
+          e.fadeProfile.startAlpha * depthAlpha,
+          e.fadeProfile.midAlpha * depthAlpha,
+          e.fadeProfile.endAlpha * depthAlpha,
           (is3d ? 2.4 : 2.6) + e.smoothHighlight * (is3d ? 1.1 : 1.2),
           0,
           0,
@@ -596,7 +608,7 @@ export class CanvasGlEdgePass {
           e.ty,
           startRgb,
           endRgb,
-          Math.min(0.95, e.fadeProfile.startAlpha * 1.25),
+          Math.min(0.95, e.fadeProfile.startAlpha * depthAlpha * 1.25),
           1.0,
           2,
           0.0,
@@ -619,7 +631,7 @@ export class CanvasGlEdgePass {
           e.ty,
           startRgb,
           endRgb,
-          e.fadeProfile.startAlpha,
+          e.fadeProfile.startAlpha * depthAlpha,
           1.0,
           3,
           0.0,
@@ -638,7 +650,7 @@ export class CanvasGlEdgePass {
           e.ty,
           endRgb,
           endRgb,
-          e.fadeProfile.endAlpha,
+          e.fadeProfile.endAlpha * depthAlpha,
           1.0,
           3,
           1.0,
@@ -661,7 +673,7 @@ export class CanvasGlEdgePass {
           e.ty,
           startRgb,
           endRgb,
-          sampleEdgeFadeAlphaAtT(e.fadeProfile, EDGE_CHEVRON_T),
+          sampleEdgeFadeAlphaAtT(e.fadeProfile, EDGE_CHEVRON_T) * depthAlpha,
           1.0,
           1,
           EDGE_CHEVRON_T,
@@ -684,7 +696,7 @@ export class CanvasGlEdgePass {
           e.ty,
           endRgb,
           endRgb,
-          Math.min(0.95, sampleEdgeFadeAlphaAtT(e.fadeProfile, EDGE_RELATION_MARK_T) * 1.4),
+          Math.min(0.95, sampleEdgeFadeAlphaAtT(e.fadeProfile, EDGE_RELATION_MARK_T) * depthAlpha * 1.4),
           1.0,
           e.relationMark === "cross" ? 4 : 5,
           EDGE_RELATION_MARK_T,
@@ -696,9 +708,9 @@ export class CanvasGlEdgePass {
       // Comet head spark orb (continuous liquid-fiber tail renders in EDGE_STRIP_FRAGMENT_SHADER)
       if (hasCometPulse) {
         const pStartRgb = e.particleTintHex
-          ? parseCssColorToRgb01(e.particleTintHex)
+          ? batchColorRgb01(e.particleTintHex)
           : startRgb;
-        const pEndRgb = e.particleTintHex ? parseCssColorToRgb01(e.particleTintHex) : endRgb;
+        const pEndRgb = e.particleTintHex ? batchColorRgb01(e.particleTintHex) : endRgb;
         const baseRadius = is3d
           ? 1.7 + e.smoothHighlight * 0.75
           : 1.9 + e.smoothHighlight * 1.05;

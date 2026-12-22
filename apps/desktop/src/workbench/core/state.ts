@@ -194,6 +194,7 @@ export class WorkbenchState {
 
   // Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
   cameraMotionEnergy = 0.0;
+  cameraIsMoving = false;
   /** Active timeline camera-follow glide window (seconds) for smooth camera-first framing (`ω = 7.4 / 8.4 * cameraTimelineOmegaScale`). */
   cameraTimelineLeadSec = 0.0;
   /** Speed-coupled spring frequency multiplier (`1 / paceFactor`) during `cameraTimelineLeadSec`. */

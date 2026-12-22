@@ -83,7 +83,7 @@ Scene nodes carry `is_folded` even when a status makes a folded node visible. Sa
 | `principle` | `principle_keystone` | Open book | Split binding |
 | `goal` | `goal_beacon` | Concentric target | Diagonal break through the rings |
 
-- `stale` adds an amber base ring. `falsified` desaturates the class pigment and seals each cut with opaque rose. Selection lights the background behind the silhouette. Falsified backlight intensity is 50% of normal, with unchanged cut color. At small screen radii the renderer uses class glyphs with a status seam, then points.
+- `stale` adds an amber base ring. `falsified` desaturates the class pigment and seals each cut with opaque rose. Selection lights the background behind the silhouette. Falsified backlight intensity is 50% of normal, with unchanged cut color. Below 4px projected radius the renderer uses class glyphs with a status seam, then points below 1.5px. During [dense camera motion](../modules/canvas-engine.md) the glyph threshold rises to 7px for nodes with at most 8% emphasis. The point threshold and full sculpture forms stay fixed.
 - Node and edge status colors use the selected [timeline slice](../modules/timeline-and-what-if.md). The live point uses indexed status.
 
 ### 3.3 Edge Relations, Status Hue & Document Bundling

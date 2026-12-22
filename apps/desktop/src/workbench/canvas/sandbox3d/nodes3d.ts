@@ -24,6 +24,7 @@ import { sharedCanvasHdrBloomPass } from "../gl/bloomPass.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
+import { resolve3DCaptionLodTier, stepLodDetailAlphas } from "../lod.ts";
 import { drawNodeSandboxCaption3D } from "../nodeCaption3d.ts";
 import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
@@ -113,6 +114,11 @@ export function drawSandboxNodes3D(
 
   // Compute screen-space non-overlapping resting 3D captions + depth bounds once per frame
   reusableDeclutterCandidates3d.length = 0;
+  // Keep the fade-out on the way to the overview. Once both groups have
+  // disappeared, only forced labels need decluttering or card hit geometry.
+  const hideRestingCaptions = gpuNodesRendered && resolve3DCaptionLodTier(wb.zoom, 1) === "minimal" &&
+    stepLodDetailAlphas("caption-3d::base", "minimal", wb.lastFrameDt).reducedAlpha <= 0.01 &&
+    stepLodDetailAlphas("caption-3d::hub", "minimal", wb.lastFrameDt).reducedAlpha <= 0.01;
   let minCaptionDepth = Number.POSITIVE_INFINITY;
   let maxCaptionDepth = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < captionModels.length; i++) {
@@ -131,6 +137,7 @@ export function drawSandboxNodes3D(
         (Boolean(spotlightSet) && item.inSpotlight) ||
         (Boolean(wb.hoveredTerritoryHeaderId || wb.activelyDraggedSwimlaneKey) &&
           item.inSpotlight === true));
+    if (hideRestingCaptions && !isForceKeep) continue;
     const estW = Math.min(138, Math.max(76, 86 + item.nodeWeight * 28));
     const estH = Math.round(20.5 + item.nodeWeight * 2.0);
     reusableDeclutterCandidates3d.push({
@@ -170,34 +177,36 @@ export function drawSandboxNodes3D(
 
     const showCaptionPill = visibleRestingCaptions.has(cleanId);
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
-    const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
-    const estCard =
-      smoothExpand > 0.01
-        ? resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches)
-        : null;
-    const smoothInspect = item.inspectMix * item.inspectMix * (3 - 2 * item.inspectMix);
-    const estPlateTargetH = estCard ? interpolateDetailCardHeight(estCard.layout, smoothInspect) : 21;
-    const estCardW = (132 + (DETAIL_CARD_WIDTH - 132) * smoothExpand) * localScale;
-    const estCardH = (21 + (estPlateTargetH - 21) * smoothExpand) * localScale;
-    const clampedCard = clampExpandedCardBoxInWorld(
-      item.topX,
-      item.topY + 13,
-      estCardW,
-      estCardH,
-      smoothExpand,
-      viewportW,
-      viewportH,
-    );
     const sculptureHalfW = 28 * item.scale3d;
     const sculptureTopY = Math.min(item.roofY, item.topY - 26 * item.scale3d) - 6;
-    const hitMinX = showCaptionPill
-      ? Math.min(item.topX - sculptureHalfW, clampedCard.centerX - estCardW * 0.5)
-      : item.topX - sculptureHalfW;
-    const hitMaxX = showCaptionPill
-      ? Math.max(item.topX + sculptureHalfW, clampedCard.centerX + estCardW * 0.5)
-      : item.topX + sculptureHalfW;
-    const hitMinY = showCaptionPill ? Math.min(sculptureTopY, clampedCard.topY) : sculptureTopY;
-    const hitMaxY = showCaptionPill ? Math.max(item.topY + 36, clampedCard.topY + estCardH) : item.topY + 20;
+    let hitMinX = item.topX - sculptureHalfW;
+    let hitMaxX = item.topX + sculptureHalfW;
+    let hitMinY = sculptureTopY;
+    let hitMaxY = item.topY + 20;
+    if (showCaptionPill) {
+      const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
+      const estCard =
+        smoothExpand > 0.01
+          ? resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches)
+          : null;
+      const smoothInspect = item.inspectMix * item.inspectMix * (3 - 2 * item.inspectMix);
+      const estPlateTargetH = estCard ? interpolateDetailCardHeight(estCard.layout, smoothInspect) : 21;
+      const estCardW = (132 + (DETAIL_CARD_WIDTH - 132) * smoothExpand) * localScale;
+      const estCardH = (21 + (estPlateTargetH - 21) * smoothExpand) * localScale;
+      const clampedCard = clampExpandedCardBoxInWorld(
+        item.topX,
+        item.topY + 13,
+        estCardW,
+        estCardH,
+        smoothExpand,
+        viewportW,
+        viewportH,
+      );
+      hitMinX = Math.min(hitMinX, clampedCard.centerX - estCardW * 0.5);
+      hitMaxX = Math.max(hitMaxX, clampedCard.centerX + estCardW * 0.5);
+      hitMinY = Math.min(hitMinY, clampedCard.topY);
+      hitMaxY = Math.max(item.topY + 36, clampedCard.topY + estCardH);
+    }
 
     if (item.temporalPresence > 0.45) {
       nextHitBoxes.push({

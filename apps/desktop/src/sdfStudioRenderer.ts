@@ -82,7 +82,7 @@ export function nextPowerOfTwoCapacity(current: number, required: number): numbe
  * Pure 3D sculpture screen-radius LOD classifier matching `NODE_VERTEX_SHADER` /
  * `NODE_FRAGMENT_TEMPLATE` (`T1.8`).
  */
-export function computeSculptureLodStepLimit(screenRadiusPx: number): {
+export function computeSculptureLodStepLimit(screenRadiusPx: number, denseMotion = false, emphasis = 0): {
   mode: "point" | "glyph" | "raymarch";
   maxSteps: number;
 } {
@@ -90,7 +90,7 @@ export function computeSculptureLodStepLimit(screenRadiusPx: number): {
   if (r < 1.5) {
     return { mode: "point", maxSteps: 0 };
   }
-  if (r < 4.0) {
+  if (r < (denseMotion && emphasis <= 0.08 ? 7 : 4)) {
     return { mode: "glyph", maxSteps: 0 };
   }
   const maxSteps = Math.max(10, Math.min(40, Math.floor(r * 2.25)));
@@ -125,6 +125,7 @@ export interface SdfSceneStyles {
 }
 
 export interface SdfStudioSceneInput {
+  denseMotion?: boolean;
   pixelWidth: number;
   pixelHeight: number;
   dpr: number;
@@ -1189,6 +1190,8 @@ flat out vec4 v_colorFocus;
 flat out vec3 v_extra;
 flat out vec2 v_impostorCenterCW;
 flat out float v_screenRadius;
+flat out float v_glyphRadius;
+uniform float u_glyphRadius;
 
 vec2 projectWorldToCanvas(vec3 w) {
   vec3 d = w - u_lookAt;
@@ -1214,7 +1217,9 @@ void main() {
 
   vec2 minP;
   vec2 maxP;
-  if (screenRadius < 4.0) {
+  // The same threshold drives the tight vertex bounds and the fragment path.
+  v_glyphRadius = a_colorFocus.w <= 0.08 ? u_glyphRadius : 4.0;
+  if (screenRadius < v_glyphRadius) {
     float impostorPadCW = (max(screenRadius, 1.5) + 1.5) / max(u_zoom, 0.01);
     minP = centerCW - vec2(impostorPadCW);
     maxP = centerCW + vec2(impostorPadCW);
@@ -1268,6 +1273,7 @@ flat in vec4 v_colorFocus;
 flat in vec3 v_extra;
 flat in vec2 v_impostorCenterCW;
 flat in float v_screenRadius;
+flat in float v_glyphRadius;
 
 uniform float u_dpr;
 uniform float u_zoom;
@@ -1641,7 +1647,7 @@ void main() {
     return;
   }
 
-  if (v_screenRadius < 4.0) {
+  if (v_screenRadius < v_glyphRadius) {
     // Keep an opaque rose seam at tiny sizes instead of punching a transparent slit.
     vec2 g = vec2(deltaPx.x, -deltaPx.y) / max(v_screenRadius, 1.0);
     float aa = 0.9 / max(v_screenRadius, 1.0);
@@ -2052,6 +2058,7 @@ interface SdfNodeProgram {
   program: WebGLProgram;
   camera: SdfCameraUniformLocations;
   u_accentMix: WebGLUniformLocation | null;
+  u_glyphRadius: WebGLUniformLocation | null;
   u_passAlpha: WebGLUniformLocation | null;
   u_hdrOutput: WebGLUniformLocation | null;
   u_volumetricMix: WebGLUniformLocation | null;
@@ -2620,6 +2627,7 @@ export class KeystaveSdfStudioRenderer {
         program: nodeProg,
         camera: cacheCameraUniforms(gl, nodeProg),
         u_accentMix: gl.getUniformLocation(nodeProg, "u_accentMix"),
+        u_glyphRadius: gl.getUniformLocation(nodeProg, "u_glyphRadius"),
         u_passAlpha: gl.getUniformLocation(nodeProg, "u_passAlpha"),
         u_hdrOutput: gl.getUniformLocation(nodeProg, "u_hdrOutput"),
         u_volumetricMix: gl.getUniformLocation(nodeProg, "u_volumetricMix"),
@@ -3043,6 +3051,7 @@ export class KeystaveSdfStudioRenderer {
     gl.uniform1f(programs.node.u_hdrOutput, this.hdrOutputActive ? 1.0 : 0.0);
     gl.uniform1f(programs.node.u_volumetricMix, volumetricMix);
     gl.uniform1f(programs.node.u_sceneReach, sceneReach);
+    gl.uniform1f(programs.node.u_glyphRadius, scene.denseMotion ? 7.0 : 4.0);
 
     if (rawMix < 0.999 && prevSculpture !== curSculpture) {
       const smoothMix = rawMix * rawMix * (3 - 2 * rawMix);

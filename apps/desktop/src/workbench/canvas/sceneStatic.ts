@@ -19,6 +19,7 @@ import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type {
   CanvasDocScopeMode,
   EdgeCurveLayout,
+  EdgeIntensityMode,
   LayoutAlgorithmId,
   NodeSpatialLayout,
   RuntimeSnapshot,
@@ -52,6 +53,8 @@ import { type EdgeBundle, groupEdgeBundles, resolveEdgeBundleKey } from "./edgeB
 import {
   computeEdgeWeightSalience,
   computeSceneNodeWeights,
+  type CanvasEdgeHighlightProfileResult,
+  type EdgeEndpointColorPair,
   type EdgeWeightSalienceProfile,
   type NodeStructuralWeightProfile,
 } from "./edgeStyling.ts";
@@ -141,6 +144,18 @@ export interface EdgeAnimCache2D {
 }
 
 export interface EdgeAnimCache3D {
+  restingProfile?: CanvasEdgeHighlightProfileResult;
+  restingIntensity?: EdgeIntensityMode;
+  wireColors?: {
+    source: string;
+    target: string;
+    sourceStatus: string;
+    targetStatus: string;
+    neutral: string;
+    dimmed: boolean;
+    blend: number;
+    pair: EdgeEndpointColorPair;
+  };
   initialized: boolean;
   highlight: number | undefined;
   particle: number | undefined;

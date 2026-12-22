@@ -286,6 +286,9 @@ export function startCanvasFrameLoop(
     const orbitVel =
       (Math.abs(wb.targetCameraYaw - wb.cameraYaw) + Math.abs(wb.targetCameraPitch - wb.cameraPitch)) * 480;
     const instantVel = Math.min(1.0, (panVel + zoomVel + orbitVel) * 0.025);
+    // Selection also raises motion energy. Only actual navigation lowers render detail.
+    wb.cameraIsMoving = instantVel > 0.006 || pointer.isOrbitDragging ||
+      (pointer.isDragging && pointer.dragMoved);
     wb.cameraMotionEnergy = Math.max(instantVel, wb.cameraMotionEnergy * 0.93);
     if (wb.cameraMotionEnergy < 0.004) {
       wb.cameraMotionEnergy = 0;

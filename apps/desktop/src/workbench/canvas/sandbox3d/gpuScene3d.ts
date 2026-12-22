@@ -16,6 +16,8 @@ import type {
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
 import { computeNodeAnimPhase, resolveNodeClassAccentColor } from "../drawPrimitives.ts";
+import { batchColorRgb01 } from "../gl/glContext.ts";
+import { useDenseMotionLod } from "../lod.ts";
 import { type FrameTheme, sdfStyleInputs } from "../theme/frameTheme.ts";
 import {
   computeVisibleCanvasRect3D,
@@ -62,16 +64,6 @@ export function renderSandboxGpuBase3D(
     })
     .sort((a, b) => b[1].depth - a[1].depth);
 
-  const hexToRgb01 = (hex: string): [number, number, number] => {
-    const c = hex.replace("#", "").trim();
-    if (c.length !== 6) return [0.06, 0.73, 0.51];
-    return [
-      parseInt(c.slice(0, 2), 16) / 255,
-      parseInt(c.slice(2, 4), 16) / 255,
-      parseInt(c.slice(4, 6), 16) / 255,
-    ];
-  };
-
   const sdfSlabs: SdfTerritorySlabInput[] = preparedTerritories.map((t) => ({
     minX: t.smoothBnd.minX,
     minY: t.smoothBnd.minY,
@@ -99,7 +91,7 @@ export function renderSandboxGpuBase3D(
       wy: item.wy,
       wz: item.wz,
       archetypeCode,
-      statusRgb: hexToRgb01(accentHex),
+      statusRgb: batchColorRgb01(accentHex),
       isFocused: !isOtherDoc && isNodeSelected(cleanId),
       isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
@@ -142,6 +134,9 @@ export function renderSandboxGpuBase3D(
   const stageRadius = Math.max(520, Math.min(5400, stageHalfSpan * 1.24));
 
   const sdfScene = {
+    denseMotion: useDenseMotionLod(
+      wb.cameraIsMoving, primarySandboxEntries.length, scene.sceneStatic.staticEdges.length,
+    ),
     pixelWidth: ctx.canvas.width || Math.round(viewportW * dpr),
     pixelHeight: ctx.canvas.height || Math.round(viewportH * dpr),
     dpr,

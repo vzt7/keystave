@@ -27,6 +27,7 @@ import {
   DEFAULT_CANVAS_RENDERER_MODE,
   getCanvasRendererMode,
   initCanvasGlRuntime,
+  batchColorRgb01,
   parseCssColorToRgb01,
   runScheduledCanvasPasses,
   setCanvasRendererMode,
@@ -131,6 +132,7 @@ import { prewarmInactiveViewDimension } from "./dimensionPrewarm.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
   computeEdgeRouteSignature3D,
+  project3DElevatedArchSpline,
   getEdgeRoutingObstacleCheckCount,
   resetEdgeRoutingObstacleCheckCount,
   resolveElevatedArch3DMemoized,
@@ -145,6 +147,7 @@ import {
   resolveEdgeLodTier,
   resolveTerritoryCaptionLodTier,
   stepLodDetailAlphas,
+  useDenseMotionLod,
 } from "./lod.ts";
 import { computeNodeCanvasLayerRank } from "./nodeRenderModel.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
@@ -1120,6 +1123,27 @@ describe("Spatial obstacle grid, 3D route memoization & solve budget (T1.4)", ()
     }
   });
 
+  it("reuses the two projected sculpture crowns without changing arch geometry", () => {
+    let projectionCount = 0;
+    const params = {
+      sWx: -140, sWy: 18, sWz: -35, sCrownTopZ: 22, sScale3d: 1.2,
+      tWx: 178, tWy: 194, tWz: 45, tCrownTopZ: 30, tScale3d: 0.9,
+      projectPoint(x: number, y: number, z: number) {
+        projectionCount++;
+        return { x: x - y * 0.3, y: y * 0.8 - z };
+      },
+    };
+    const state = { archLiftZ: 21, lateralShift: 14 };
+    const bundle = { c1x: 5, c1y: 10, c1z: 20, c2x: 28, c2y: 30, c2z: 40, mix: 0.6 };
+    const expected = project3DElevatedArchSpline(params, state, bundle);
+    assert.equal(projectionCount, 4);
+    const output = { ...expected, c1x: 0, c1y: 0, c2x: 0, c2y: 0, archLiftZ: 0, lateralShift: 0 };
+    projectionCount = 0;
+    assert.equal(project3DElevatedArchSpline(params, state, bundle, output), output);
+    assert.equal(projectionCount, 2);
+    assert.deepEqual(output, expected);
+  });
+
   it("memoizes 3D arch routes and invalidates on endpoint, nearby obstacle, or layout changes", () => {
     const midOb = { id: "mid", wx: 350, wy: 200, wz: 0, scale3d: 1.0 };
     const farOb = { id: "far", wx: 2800, wy: 1900, wz: 0, scale3d: 1.0 };
@@ -1350,6 +1374,20 @@ describe("SDF renderer cap removal, texture passes & sculpture LOD (T1.7, T1.8)"
     assert.equal(nextPowerOfTwoCapacity(256, 10000), 16384);
   });
 
+  it("uses coarser background wires and tiny glyphs only in dense camera motion", () => {
+    assert.equal(useDenseMotionLod(false, 10000, 20000), false);
+    assert.equal(useDenseMotionLod(true, 999, 1999), false);
+    assert.equal(useDenseMotionLod(true, 1000, 1500), true);
+    assert.equal(useDenseMotionLod(true, 800, 2000), true);
+    assert.equal(resolveEdgeSegmentTier(400, true), 8);
+    assert.equal(resolveEdgeSegmentTier(400, false), 32);
+    assert.equal(computeSculptureLodStepLimit(1, true).mode, "point");
+    assert.equal(computeSculptureLodStepLimit(6.9, true, 0.08).mode, "glyph");
+    assert.equal(computeSculptureLodStepLimit(6.9, true, 0.9).mode, "raymarch");
+    assert.equal(computeSculptureLodStepLimit(6.9, false).mode, "raymarch");
+    assert.equal(computeSculptureLodStepLimit(7, true).mode, "raymarch");
+  });
+
   it("classifies sculpture screen radius into point, layer glyph, and scaled raymarch LOD tiers", () => {
     assert.deepEqual(computeSculptureLodStepLimit(0.8), { mode: "point", maxSteps: 0 });
     assert.deepEqual(computeSculptureLodStepLimit(1.49), { mode: "point", maxSteps: 0 });
@@ -1376,7 +1414,8 @@ describe("SDF renderer cap removal, texture passes & sculpture LOD (T1.7, T1.8)"
     assert.doesNotMatch(shaders.slab, /u_nodePosType\s*\[/);
     assert.doesNotMatch(shaders.slab, /u_nodeColorFocus\s*\[/);
     assert.match(shaders.node, /v_screenRadius < 1\.5/);
-    assert.match(shaders.node, /v_screenRadius < 4\.0/);
+    assert.match(shaders.node, /flat in float v_glyphRadius;/);
+    assert.match(shaders.node, /v_screenRadius < v_glyphRadius/);
     assert.match(shaders.node, /int maxSteps = clamp\(int\(v_screenRadius \* 2\.25\), 10, 40\);/);
     assert.match(shaders.node, /agxToneMap/);
     assert.match(shaders.node, /evalStudioEnv/);
@@ -1676,6 +1715,11 @@ describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback 
     setCanvasRendererMode("canvas2d");
     runtime.setRequestedMode("canvas2d");
     assert.equal(sharedSdfStudioRenderer.isDirectScreenMode(), false);
+    const rgb = batchColorRgb01("#ff0080");
+    assert.equal(batchColorRgb01("#ff0080"), rgb);
+    assert.deepEqual(rgb, parseCssColorToRgb01("#ff0080"));
+    for (let i = 0; i < 1024; i++) batchColorRgb01("#" + i.toString(16).padStart(6, "0"));
+    assert.notEqual(batchColorRgb01("#ff0080"), rgb);
     assert.deepEqual(parseCssColorToRgb01("#ff0080"), [1, 0, 128 / 255]);
   });
 });

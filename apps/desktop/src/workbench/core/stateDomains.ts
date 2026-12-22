@@ -62,6 +62,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "customNodePosMap",
     "customTerritoryOffsetMap",
     "cameraMotionEnergy",
+    "cameraIsMoving",
     "cameraTimelineLeadSec",
     "cameraTimelineOmegaScale",
     "focusedNodeId",

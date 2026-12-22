@@ -217,6 +217,19 @@ export interface ArchBundleBlend3D {
   mix: number;
 }
 
+export interface ProjectedArch3D {
+  startX: number;
+  startY: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  endX: number;
+  endY: number;
+  archLiftZ: number;
+  lateralShift: number;
+}
+
 /**
  * Projects a smoothed 3D elevated arch state (`archLiftZ`, `lateralShift`) into 2D canvas control points,
  * blending the world control points onto a bundle trunk when `bundle` is given.
@@ -237,25 +250,23 @@ export function project3DElevatedArchSpline(
   },
   smoothedState: EdgeArchState3D,
   bundle?: ArchBundleBlend3D,
-): {
-  startX: number;
-  startY: number;
-  c1x: number;
-  c1y: number;
-  c2x: number;
-  c2y: number;
-  endX: number;
-  endY: number;
-  archLiftZ: number;
-  lateralShift: number;
-} {
+  /** Optional output with start/end already projected by the node pass. */
+  projected?: ProjectedArch3D,
+): ProjectedArch3D {
   const sScale = params.sScale3d ?? 1.0;
   const tScale = params.tScale3d ?? 1.0;
   const sCrownWz = params.sWz + (params.sCrownTopZ ?? 32) * sScale;
   const tCrownWz = params.tWz + (params.tCrownTopZ ?? 32) * tScale;
 
-  const startPt = params.projectPoint(params.sWx, params.sWy, sCrownWz);
-  const endPt = params.projectPoint(params.tWx, params.tWy, tCrownWz);
+  if (!projected) {
+    const start = params.projectPoint(params.sWx, params.sWy, sCrownWz);
+    const end = params.projectPoint(params.tWx, params.tWy, tCrownWz);
+    projected = {
+      startX: start.x, startY: start.y, endX: end.x, endY: end.y,
+      c1x: 0, c1y: 0, c2x: 0, c2y: 0, archLiftZ: 0, lateralShift: 0,
+    };
+  }
+  const { startY, endY } = projected;
 
   const dWx = params.tWx - params.sWx;
   const dWy = params.tWy - params.sWy;
@@ -288,23 +299,18 @@ export function project3DElevatedArchSpline(
   const c1Pt = params.projectPoint(c1Wx, c1Wy, c1Wz);
   const c2Pt = params.projectPoint(c2Wx, c2Wy, c2Wz);
 
-  const chordY1 = startPt.y + (endPt.y - startPt.y) * 0.33;
-  const chordY2 = startPt.y + (endPt.y - startPt.y) * 0.67;
+  const chordY1 = startY + (endY - startY) * 0.33;
+  const chordY2 = startY + (endY - startY) * 0.67;
   const clampedC1y = smoothMinScalar(c1Pt.y, chordY1 - 12, 8);
   const clampedC2y = smoothMinScalar(c2Pt.y, chordY2 - 12, 8);
 
-  return {
-    startX: startPt.x,
-    startY: startPt.y,
-    c1x: c1Pt.x,
-    c1y: clampedC1y + (c1Pt.y - clampedC1y) * vertSpanMix,
-    c2x: c2Pt.x,
-    c2y: clampedC2y + (c2Pt.y - clampedC2y) * vertSpanMix,
-    endX: endPt.x,
-    endY: endPt.y,
-    archLiftZ,
-    lateralShift,
-  };
+  projected.c1x = c1Pt.x;
+  projected.c1y = clampedC1y + (c1Pt.y - clampedC1y) * vertSpanMix;
+  projected.c2x = c2Pt.x;
+  projected.c2y = clampedC2y + (c2Pt.y - clampedC2y) * vertSpanMix;
+  projected.archLiftZ = archLiftZ;
+  projected.lateralShift = lateralShift;
+  return projected;
 }
 
 /**

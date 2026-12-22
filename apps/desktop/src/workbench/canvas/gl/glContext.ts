@@ -203,6 +203,18 @@ interface Backdrop2DGlProgram {
   u_gridColor: WebGLUniformLocation | null;
 }
 
+// Edge and sculpture batches repeatedly read a small theme palette. Bound the
+// cache even during theme cross-fades, and keep the public parser value-based.
+const batchColors = new Map<string, [number, number, number]>();
+export function batchColorRgb01(color: string): [number, number, number] {
+  const cached = batchColors.get(color);
+  if (cached) return cached;
+  const rgb = parseCssColorToRgb01(color);
+  if (batchColors.size >= 1024) batchColors.clear();
+  batchColors.set(color, rgb);
+  return rgb;
+}
+
 export function parseCssColorToRgb01(color: string): [number, number, number] {
   const [r, g, b] = parseCssColorToRgba01(color, 1);
   return [r, g, b];

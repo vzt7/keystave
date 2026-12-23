@@ -217,8 +217,10 @@
   }
   .ks-status-chip::before {
     content: "";
-    flex: 0 0 5px;
+    /* WebKit needs an explicit dot width when sizing the chip to its contents. */
+    width: 5px;
     height: 5px;
+    flex-shrink: 0;
     border-radius: 50%;
     color: var(--status-chip-accent);
     background: currentColor;

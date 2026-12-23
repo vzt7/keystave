@@ -35,6 +35,7 @@
 1. **No global Preflight; `.tsx`-only scanning.** `index.css` loads Tailwind with `source(none)` and scans `@source "../**/*.tsx"` (excluding tests). `reactHouseRules.test.ts` checks selectors inside `@layer utilities` for collisions with legacy class names. Nested media and container rules in unlayered HUD styles remain legacy CSS.
 2. **Scoped Preflight.** Reset rules scope strictly under `[data-react-island]` and `#ks-react-portal`, excluding `[data-plugin-host]`.
 3. **Dark-only mapped tokens.** `tokens.css` defines shadcn variables mapped under `@theme inline` in `react-islands.css` with Base UI style `base-nova` and `package.json#imports` aliases (`#components/*`, `#lib/*`, `#hooks/*`).
+   - The [design token generator](../../DESIGN.md#engineering-references) reads the source stylesheets. [Desktop tests](../../scripts/sync-design.test.mjs) check the YAML against those styles and reject errors or warnings from the Google CLI.
 
 ### 2.2 Coexistence & House Rules
 

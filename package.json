@@ -14,6 +14,9 @@
   },
   "scripts": {
     "dev": "pnpm --silent --filter @keystave/desktop dev",
+    "design:sync": "node scripts/sync-design.mjs",
+    "design:check": "node --test scripts/sync-design.test.mjs",
+    "design:lint": "designmd lint DESIGN.md",
     "build": "pnpm --filter @keystave/desktop build",
     "tauri:build": "pnpm --filter @keystave/desktop tauri build",
     "typecheck": "pnpm --filter @keystave/desktop typecheck",
@@ -27,6 +30,9 @@
     "eval:agent": "node ./tests/agentic-e2e/t3Runner.ts"
   },
   "devDependencies": {
-    "playwright": "1.59.1"
+    "@google/design.md": "0.5.0",
+    "playwright": "1.59.1",
+    "postcss": "8.5.32",
+    "yaml": "2.9.1"
   }
 }

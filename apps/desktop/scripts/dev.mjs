@@ -8,6 +8,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { syncDesign } from "../../../scripts/sync-design.mjs";
 import { copyStaticAssets, DIST_DIR, INDEX_HTML_SOURCE } from "./copy-static.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -544,6 +545,16 @@ const HMR_CLIENT_SNIPPET =
   '<script data-ks-dev-hmr="true">(()=>{let s=null;const es=new EventSource("/__ks_hmr");' +
   "es.onmessage=(e)=>{if(!e.data)return;if(s!==null&&s!==e.data){location.reload();return;}s=e.data;};})();</script>";
 
+// Keep documentation edits out of production builds and never block hot reload
+// on an incomplete stylesheet or a merge conflict in DESIGN.md.
+function refreshDesignTokens() {
+  try {
+    if (syncDesign()) console.log("[design] Updated DESIGN.md from desktop CSS.");
+  } catch (error) {
+    console.warn("[design] Could not sync DESIGN.md:", error.message);
+  }
+}
+
 /** Builds `dist/workbench-bundle.css` once; the CLI's banner is shown only when it fails. */
 function buildCssOnce() {
   return new Promise((resolve, reject) => {
@@ -766,6 +777,7 @@ async function runDevSupervisor() {
 
   copyStaticAssets();
   await buildCssOnce();
+  if (parsed.watch) refreshDesignTokens();
   await esbuildCtx.rebuild();
 
   // Watch mode loads the frontend from the dev server, which needs a `cfg(dev)` host build
@@ -852,6 +864,7 @@ async function runDevSupervisor() {
       // this check then finds nothing new and only CSS-only edits reload from here.
       if (frontendBuildInFlight) await frontendBuildInFlight;
       broadcastIfBundleChanged(startMs);
+      refreshDesignTokens();
     }, 50);
   });
   fsWatchers.push(cssWatcher);

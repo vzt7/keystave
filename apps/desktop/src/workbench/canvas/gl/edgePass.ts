@@ -116,6 +116,11 @@ export interface GlCachedStrip {
   smoothHighlight: number;
 }
 
+/** Only solid strips can reuse the dash period slot for an endpoint index. */
+export function supportsIndexedEndpoints(strip: GlCachedStrip): boolean {
+  return strip.data[22] === 0;
+}
+
 export interface GlEdgeInstanceInput {
   /** Minimal 3D only. coreWidth is the base before applying the theme and highlight. */
   world?: WorldArch3D;

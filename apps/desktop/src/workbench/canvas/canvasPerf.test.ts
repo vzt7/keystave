@@ -167,7 +167,7 @@ import {
   resetSceneStaticCache,
 } from "./sceneStatic.ts";
 import { placeSandboxNodes3D, prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
-import { routeSandboxEdges3D } from "./sandbox3d/edges3d.ts";
+import { routeSandboxEdges3D } from "./sandbox3d/edgeRouting3d.ts";
 import {
   cardObstacleBounds2D,
   sculptureObstacleBounds3D,
@@ -395,7 +395,8 @@ describe("Dense graph completeness", () => {
     const sources = [
       ["2D edge router", new URL("./workflow2d/edges2d.ts", import.meta.url)],
       ["2D node renderer", new URL("./workflow2d/nodeCards2d.ts", import.meta.url)],
-      ["3D edge router", new URL("./sandbox3d/edges3d.ts", import.meta.url)],
+      ["3D edge drawing", new URL("./sandbox3d/edges3d.ts", import.meta.url)],
+      ["3D edge router", new URL("./sandbox3d/edgeRouting3d.ts", import.meta.url)],
       ["3D node renderer", new URL("./sandbox3d/gpuScene3d.ts", import.meta.url)],
       ["worker route preparation", new URL("./worker/canvasComputeCore.ts", import.meta.url)],
     ] as const;
@@ -406,7 +407,7 @@ describe("Dense graph completeness", () => {
       assert.equal(source.includes("buildDenseNodeRenderOrderIndices"), false, `${label} must not sample nodes`);
       assert.equal(source.includes("resolveDenseNodeRenderStride"), false, `${label} must not stride nodes`);
     }
-    const edge3d = readFileSync(new URL("./sandbox3d/edges3d.ts", import.meta.url), "utf8");
+    const edge3d = readFileSync(new URL("./sandbox3d/edgeRouting3d.ts", import.meta.url), "utf8");
     assert.match(edge3d, /for \(const orderIdx of edgeBundles\[bundleIdx\]!\.members\)/);
     assert.match(edge3d, /for \(let orderIdx = 0; orderIdx < edgeCount; orderIdx\+\+\)/);
     const worker = readFileSync(new URL("./worker/canvasComputeCore.ts", import.meta.url), "utf8");
@@ -1234,6 +1235,26 @@ describe("Spatial obstacle grid, 3D route memoization & solve budget (T1.4)", ()
       assert.notStrictEqual(next, settled);
       assert.equal(next.settled, false);
     }
+  });
+
+  it("rechecks an empty corridor after a budgeted frame skipped a newly arrived obstacle", () => {
+    const empty = {
+      sourceId: "a", targetId: "b", sWx: 0, sWy: 0, sWz: 0, sScale3d: 1,
+      tWx: 300, tWy: 0, tWz: 0, tScale3d: 1, algo: "dag_layered" as const,
+      isCrossDoc: false, backboneWeight: 0.2, obstacles3d: [],
+    };
+    const initial = resolveElevatedArch3DMemoized(undefined, empty);
+    const arrived = { ...empty, prevState: initial.target };
+    const settled = resolveElevatedArch3DMemoized(initial, arrived);
+    assert.ok(settled.settled);
+    const pending = resolveElevatedArch3DMemoized(settled, arrived, true);
+    assert.equal(pending.settled, false);
+    assert.equal(pending.target, settled.target);
+    const blocked = { ...arrived, obstacles3d: [{ id: "c", wx: 150, wy: 0, wz: 0, scale3d: 1 }] };
+    const rerouted = resolveElevatedArch3DMemoized(pending, blocked);
+    assert.deepEqual(rerouted.target, solve3DElevatedArchTarget(blocked));
+    assert.ok(rerouted.target.archLiftZ > settled.target.archLiftZ);
+    assert.ok(resolveElevatedArch3DMemoized(rerouted, { ...blocked, prevState: rerouted.target }).settled);
   });
 
   it("bounds obstacle checks to < E * 64 via spatial grid and defers unsettled edges past ROUTE_BUDGET_MS", () => {
@@ -4775,6 +4796,9 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
   function buildP3MockCtx2D(): CanvasRenderingContext2D {
     return {
       canvas: { width: 1440, height: 900 },
+      createRadialGradient() {
+        return { addColorStop() {} };
+      },
       save() {},
       restore() {},
       scale() {},
@@ -4932,6 +4956,8 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       const next = route();
       assert.equal(next.motionBatch, settled.motionBatch);
       assert.equal(next.preparedEdges3d.length, 2000);
+      assert.equal(next.depthEdges.length, 2000);
+      assert.equal(next.depthEdges[0]?.edgeIdx, 1, "the retained plan exposes graph order for depth");
       const edge = next.preparedEdges3d[0]!;
       assert.ok(edge.projectionDeferred);
       const height = edge.world.sz;
@@ -4968,6 +4994,7 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       scene.placedNodesByMappedIdx[slot] = undefined;
       const partial = route(false);
       assert.ok(partial.preparedEdges3d.length < 2000);
+      assert.equal(partial.depthEdges, partial.preparedEdges3d);
       assert.equal(partial.selectionDepth, undefined, "never include hidden endpoints in depth shading");
       scene.placedNodesByMappedIdx[slot] = edge.s;
       wb.zoom = 0.35;
@@ -5196,12 +5223,74 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       assert.equal(directRoutes.solvedRoutes2D[0][1].settled, true);
       assert.equal(directRoutes.solvedRoutes2D[0][1].workerAlgo, "dag_layered");
       assert.ok(directRoutes.solvedRoutes2D[0][1].workerOffsets !== undefined);
+
+      for (const mode of ["2d", "3d"] as const) {
+        const layout = computeProjectSpatialLayout({ mode, algo: "dag_layered" });
+        const deferred = batchPreSolveEdgeRoutes({
+          projectId: snap.active_project_id, mode, algo: "dag_layered",
+          activeBranchId: "main", includeAllWhatIfBranches: false,
+          territories: layout.territories, nodeOffsets: layout.nodeOffsets,
+          sceneNodes: snap.scene.nodes, sceneEdges: snap.scene.edges, maxRouteSolveMs: 0,
+        });
+        const routes = mode === "2d" ? deferred.solvedRoutes2D : deferred.solvedRoutes3D;
+        assert.equal(routes.length, snap.scene.edges.length, "every edge retains a provisional curve");
+        for (const [, memo] of routes) {
+          assert.equal(memo.settled, false);
+          assert.equal(memo.geometryDigest, undefined);
+          assert.equal(memo.workerAlgo, undefined);
+        }
+      }
     } finally {
       setWorkerLayoutNodeThresholdForTest(null);
       resetWorkerComputeStatsForTest();
       setHeadlessTestSnapshot(null);
       wb.activeViewMode = "3d";
       wb.activeLayoutAlgo = "dag_layered";
+    }
+  });
+
+  it("T3.3: a Worker route only belongs to its original layout, even with unchanged edge keys and algorithm", async () => {
+    const padding = wb.activeTerritoryPadding;
+    const algo = wb.activeLayoutAlgo;
+    const view = wb.activeViewMode;
+    const preset = wb.activeViewPreset;
+    setWorkerLayoutNodeThresholdForTest(20);
+    try {
+      const ctx = buildP3MockCtx2D();
+      const theme = stepFrameTheme("cosmos", 1 / 60);
+      wb.activeLayoutAlgo = "compact_matrix";
+      for (const mode of ["2d", "3d"] as const) {
+        for (const change of ["nodes", "edges", "padding"] as const) {
+          const snap = buildP3TestSnapshot();
+          wb.activeTerritoryPadding = "standard";
+          setHeadlessTestSnapshot(snap as never, { viewMode: mode });
+          const result = await scheduleWorkerLayoutAndRoutingSolve({ mode }).promise;
+          assert.ok(result);
+          const render = (current: typeof snap) => {
+            if (mode === "2d") render2DWorkflowScene(ctx, theme, 1, null, 1440, 900, null);
+            else render3DIsometricSandboxScene(ctx, theme, 1, 1440, 900, null, null);
+            const scene = getOrBuildSceneStatic(current as never, mode);
+            return scene.staticEdges.map(edge => mode === "2d" ? edge.anim2d.memo : edge.anim3d.memo);
+          };
+          assert.ok(render(snap).some(memo => memo?.workerAlgo), `${mode} uses its own pre-solve`);
+          const next = { ...snap, scene: { ...snap.scene } };
+          if (change === "nodes") next.scene.nodes = [...snap.scene.nodes].reverse();
+          if (change === "edges") next.scene.edges = [...snap.scene.edges].reverse();
+          if (change === "padding") wb.activeTerritoryPadding = "wide";
+          setHeadlessTestSnapshot(next as never, { viewMode: mode });
+          const memos = render(next);
+          assert.ok(memos.some(Boolean), "new scene still routes visible edges");
+          assert.ok(memos.every(memo => !memo?.workerAlgo), `${mode} drops stale pre-solve after replacing ${change}`);
+        }
+      }
+    } finally {
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setHeadlessTestSnapshot(null);
+      wb.activeViewMode = view;
+      wb.activeViewPreset = preset;
+      wb.activeTerritoryPadding = padding;
+      wb.activeLayoutAlgo = algo;
     }
   });
 

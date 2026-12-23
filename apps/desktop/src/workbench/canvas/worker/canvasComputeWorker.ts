@@ -347,6 +347,7 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
 
     const res = response.payload;
     const entry: CanonicalSpatialLayoutCacheEntry = {
+      workerLayoutId: requestId,
       vaultFilesRef: vaultFiles,
       sceneNodesRef: rawSceneNodes,
       sceneEdgesRef: rawSceneEdges,
@@ -361,10 +362,14 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
     wb.canonicalSpatialLayoutCache.set(cacheKey, entry);
     wb.lastSettledSpatialLayoutByMode.set(`${projectId}::${mode}`, entry);
 
+    // A route key survives layout and topology changes. Tag the solve with
+    // its canonical layout without retaining that layout's graph per edge.
     for (const [k, memo2d] of res.solvedRoutes2D) {
+      if (memo2d.workerAlgo) memo2d.workerLayoutId = requestId;
       wb.edgeSplineSolveCache2D.set(k, memo2d);
     }
     for (const [k, memo3d] of res.solvedRoutes3D) {
+      if (memo3d.workerAlgo) memo3d.workerLayoutId = requestId;
       wb.edgeSplineSolveCache3D.set(k, memo3d);
     }
 

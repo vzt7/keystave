@@ -23,6 +23,8 @@ export interface TerritoryIntrinsicBounds {
 }
 
 export interface ProjectSpatialLayoutResult {
+  /** Worker job that supplied these canonical coordinates, if any. */
+  workerLayoutId?: number;
   territories: Map<string, TerritoryLayoutInfo>;
   nodeOffsets: Map<string, { dx: number; dy: number; dz?: number }>;
   territoryBounds: Map<string, TerritoryIntrinsicBounds>;
@@ -49,6 +51,7 @@ export interface AdaptiveEdgePortPair2D extends EdgePortBlend2D {
 }
 
 export interface CanonicalSpatialLayoutCacheEntry {
+  workerLayoutId?: number;
   vaultFilesRef: VaultFileEntry[];
   sceneNodesRef: NodeSpatialLayout[];
   sceneEdgesRef: EdgeCurveLayout[];

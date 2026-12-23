@@ -6,8 +6,8 @@ import { markFramePhase, setFrameSceneCounts } from "./perf/frameProfiler.ts";
 import {
   drawSandboxEdges3D,
   drawWhatIfPlinthRings3D,
-  routeSandboxEdges3D,
 } from "./sandbox3d/edges3d.ts";
+import { routeSandboxEdges3D } from "./sandbox3d/edgeRouting3d.ts";
 import { renderSandboxGpuBase3D } from "./sandbox3d/gpuScene3d.ts";
 import {
   drawSandboxNodes3D,

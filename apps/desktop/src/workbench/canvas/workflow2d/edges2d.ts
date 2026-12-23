@@ -392,7 +392,9 @@ export function routeWorkflowEdges2D(
       anim2d.offsets = controlCache2dEmpty
         ? undefined
         : wb.edgeSplineControlCache2D.get(ctrlCacheKey);
-      anim2d.memo = solveCache2dEmpty ? undefined : wb.edgeSplineSolveCache2D.get(ctrlCacheKey);
+      const memo = solveCache2dEmpty ? undefined : wb.edgeSplineSolveCache2D.get(ctrlCacheKey);
+      anim2d.memo = memo?.workerAlgo && memo.workerLayoutId !== sceneStatic.activeModeStatic.spatialLayout.workerLayoutId
+        ? undefined : memo;
       anim2d.initialized = true;
     } else {
       if (controlCache2dEmpty) anim2d.offsets = undefined;
@@ -752,7 +754,7 @@ export function routeWorkflowEdges2D(
         if (!budgetExceeded && (!prevMemo?.settled || solveMemo !== prevMemo)) {
           solvedUnsettledCount += 1;
         }
-        solveMemo.geometryDigest = geometryDigest2d;
+        if (!budgetExceeded) solveMemo.geometryDigest = geometryDigest2d;
         if (solveMemo !== prevMemo) {
           anim2d.memo = solveMemo;
           wb.edgeSplineSolveCache2D.set(ctrlCacheKey, solveMemo);

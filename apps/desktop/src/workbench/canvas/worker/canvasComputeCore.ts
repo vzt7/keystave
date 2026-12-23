@@ -434,15 +434,19 @@ export function batchPreSolveEdgeRoutes(params: {
         },
         budgetExceeded,
       );
-      memo.settled = true;
-      memo.geometryDigest = geometryDigest2d;
-      memo.workerAlgo = algo;
-      memo.workerOffsets = {
-        dC1x: memo.ctrl.c1x - sx,
-        dC1y: memo.ctrl.c1y - sy,
-        dC2x: memo.ctrl.c2x - tx,
-        dC2y: memo.ctrl.c2y - ty,
-      };
+      // Always hand off a drawable curve. Only a checked corridor can
+      // bypass the frame loop's budgeted obstacle search.
+      if (!budgetExceeded) {
+        memo.settled = true;
+        memo.geometryDigest = geometryDigest2d;
+        memo.workerAlgo = algo;
+        memo.workerOffsets = {
+          dC1x: memo.ctrl.c1x - sx,
+          dC1y: memo.ctrl.c1y - sy,
+          dC2x: memo.ctrl.c2x - tx,
+          dC2y: memo.ctrl.c2y - ty,
+        };
+      }
       const ctrlCacheKey2d = `${projectPrefix}2d::${sClean}->${tClean}::${e.branch_id}`;
       solvedRoutes2D.push([ctrlCacheKey2d, memo]);
     }
@@ -531,9 +535,11 @@ export function batchPreSolveEdgeRoutes(params: {
         },
         budgetExceeded,
       );
-      memo3d.settled = true;
-      memo3d.geometryDigest = geometryDigest3d;
-      memo3d.workerAlgo = algo;
+      if (!budgetExceeded) {
+        memo3d.settled = true;
+        memo3d.geometryDigest = geometryDigest3d;
+        memo3d.workerAlgo = algo;
+      }
       const ctrlCacheKey3d = `${projectPrefix}3d::${sClean}->${tClean}::${e.branch_id}`;
       solvedRoutes3D.push([ctrlCacheKey3d, memo3d]);
     }

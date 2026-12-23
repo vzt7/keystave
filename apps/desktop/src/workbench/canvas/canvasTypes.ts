@@ -247,6 +247,7 @@ export interface EdgeSplineSolveMemo2D {
   geometryDigest?: number;
   /** Layout algorithm under which a Worker pre-solved this route (`T3.3`). */
   workerAlgo?: LayoutAlgorithmId;
+  workerLayoutId?: number;
   /** Relative control offsets (`c1 - s`, `c2 - t`) from a Worker pre-solve (`T3.3`). */
   workerOffsets?: EdgeSplineOffsets2D;
 }
@@ -261,5 +262,6 @@ export interface EdgeSplineSolveMemo3D {
   geometryDigest?: number;
   /** Layout algorithm under which a Worker pre-solved this route (`T3.3`). */
   workerAlgo?: LayoutAlgorithmId;
+  workerLayoutId?: number;
 }
 

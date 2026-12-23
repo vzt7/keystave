@@ -1066,6 +1066,7 @@ function materializeSpatialLayoutFromCacheEntry(
   }
   return {
     territories,
+    workerLayoutId: entry.workerLayoutId,
     nodeOffsets: entry.nodeOffsets,
     territoryBounds: entry.territoryBounds,
   };

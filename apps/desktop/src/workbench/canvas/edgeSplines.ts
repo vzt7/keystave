@@ -1079,9 +1079,6 @@ export function resolveObstacleAware2DSplineMemoized(
   params: ObstacleAware2DSplineParams,
   budgetExceeded = false,
 ): EdgeSplineSolveMemo2D {
-  if (memo?.settled && computeEdgeRouteSignature2D(params, memo.ctrl) === memo.signature) {
-    return memo;
-  }
   if (budgetExceeded) {
     if (memo) {
       return memo.settled ? { signature: memo.signature, ctrl: memo.ctrl, settled: false } : memo;
@@ -1093,6 +1090,9 @@ export function resolveObstacleAware2DSplineMemoized(
       targetBox: undefined,
     });
     return { signature: "", ctrl: baseCtrl, settled: false };
+  }
+  if (memo?.settled && computeEdgeRouteSignature2D(params, memo.ctrl) === memo.signature) {
+    return memo;
   }
   const ctrl = computeObstacleAware2DSpline(params);
   const signature = computeEdgeRouteSignature2D(params, ctrl);
@@ -1188,9 +1188,8 @@ export function resolveElevatedArch3DMemoized(
   params: ElevatedArch3DSolveParams,
   budgetExceeded = false,
 ): EdgeSplineSolveMemo3D {
-  if (memo?.settled && computeEdgeRouteSignature3D(params) === memo.signature) {
-    return memo;
-  }
+  // A skipped corridor query can look identical to an empty, verified one.
+  // Never certify the old signature against that placeholder.
   if (budgetExceeded) {
     if (memo) {
       return memo.settled ? { signature: memo.signature, target: memo.target, settled: false } : memo;
@@ -1201,8 +1200,9 @@ export function resolveElevatedArch3DMemoized(
     });
     return { signature: "", target: baseTarget, settled: false };
   }
-  const target = solve3DElevatedArchTarget(params);
   const signature = computeEdgeRouteSignature3D(params);
+  if (memo?.settled && signature === memo.signature) return memo;
+  const target = solve3DElevatedArchTarget(params);
   const settled =
     memo !== undefined &&
     memo.signature === signature &&

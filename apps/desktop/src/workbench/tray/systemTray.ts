@@ -5,28 +5,15 @@ import { syncCanvasViewRuntimeMode } from "../canvasView/viewHost.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
-import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
-import { buildMcpClientSnippet, stepSystemTrayRuntimeState } from "./trayModel.ts";
+import { stepSystemTrayRuntimeState } from "./trayModel.ts";
 import { bumpTraySettingsRevision } from "./traySettingsStore.ts";
 
 export function syncMcpConnectionSnippetsDom(
   _snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
 ) {
   bumpAgentLaunchpadRev();
-  const hijackView = document.getElementById("agent-byok-hijack-view");
-  if (hijackView && isReactOwned(hijackView)) return;
-  const kinds = ["prompt", "cursor", "dsh", "opencode", "codex", "pi"] as const;
-  for (const kind of kinds) {
-    const snippet = buildMcpClientSnippet(kind);
-    const hijackCode = document.querySelector<HTMLElement>(
-      `#agent-byok-hijack-view [data-tool-panel="${kind}"] .ap-hijack-mcp-cmd`,
-    );
-    if (hijackCode) {
-      hijackCode.textContent = snippet;
-    }
-  }
 }
 
 export function syncSystemTrayAndLightweightUi() {

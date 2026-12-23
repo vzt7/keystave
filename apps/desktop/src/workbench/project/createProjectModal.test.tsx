@@ -12,6 +12,7 @@ import {
   closeActiveCustomSelect,
   initCustomSelectsAndMenuHoverTransitions,
   refreshAllCustomSelects,
+  upgradeSelectToCustomSelect,
 } from "../toolbar/customSelect.ts";
 import { CreateProjectDialog, RelocateProjectDialog } from "../ui/ProjectDialogs.tsx";
 import {
@@ -418,17 +419,17 @@ test("project dropdown footer action localizes live, skips disabled empty placeh
     "New Project",
   );
 
-  // Other selects (e.g. #whatif-pivot-select) do not inherit #project-select's footer action or search
-  const pivotSelect = document.createElement("select");
-  pivotSelect.id = "whatif-pivot-select";
-  pivotSelect.innerHTML = `<option value="all" selected>All Pivots</option>`;
-  document.body.append(pivotSelect);
-  initCustomSelectsAndMenuHoverTransitions();
-  const pivotTrigger = document.querySelector<HTMLButtonElement>(
-    '.ks-custom-select[data-select-for="whatif-pivot-select"] .ks-custom-select-btn',
+  // Other custom selects do not inherit #project-select's footer action or search
+  const otherSelect = document.createElement("select");
+  otherSelect.id = "other-custom-select";
+  otherSelect.innerHTML = `<option value="all" selected>All Items</option>`;
+  document.body.append(otherSelect);
+  upgradeSelectToCustomSelect(otherSelect);
+  const otherTrigger = document.querySelector<HTMLButtonElement>(
+    '.ks-custom-select[data-select-for="other-custom-select"] .ks-custom-select-btn',
   )!;
   act(() => {
-    pivotTrigger.click();
+    otherTrigger.click();
   });
   expect(selectPortal.querySelector<HTMLElement>(".ks-cs-search-header")?.hidden).toBe(true);
   expect(footerEl.hidden).toBe(true);

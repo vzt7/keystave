@@ -451,7 +451,6 @@ test("motion tokens, global reduced-motion, and PIT-07 list row shadows stay uni
     ".ks-avatar-tile",
     ".ks-theme-card",
     ".ks-mode-lib-card",
-    ".ks-risk-dock-node-card",
   ];
   for (const sel of guardedListRows) {
     const baseRule = rules.find((r) => splitSelectorList(r.selector).includes(sel));

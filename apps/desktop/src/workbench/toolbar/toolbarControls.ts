@@ -403,17 +403,3 @@ export function wireCanvasControls(): void {
     });
   }
 }
-
-export function wireOpenCmdKButton(): void {
-  const openCmdKBtn = document.getElementById("open-cmdk-btn");
-  if (openCmdKBtn) {
-    openCmdKBtn.onclick = () => {
-      if (wb.activeStageMode === "preview" && wb.rightPanelView === "agent") {
-        setStageMode("canvas");
-      } else {
-        setRightPanelView("agent");
-        setStageMode("preview");
-      }
-    };
-  }
-}

@@ -27,7 +27,6 @@ import {
   applyCreateProjectModeSelection,
   switchCreateProjectThemeTab,
   buildNestedSourceTree,
-  buildProjectSummaryMarkdown,
   canMoveSourceEntryToDir,
   collectAncestorSourceDirs,
   computeHorizontalWheelTranslation,
@@ -5691,58 +5690,6 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
     0,
   );
   assert.ok(txtCitationTokens.some((tok) => tok.kind === "source_ref"));
-
-  // Lightweight project summary Markdown builder
-  const summaryMd = buildProjectSummaryMarkdown({
-    active_project_id: "research-vault",
-    active_project_root: "/Users/alice/ResearchVault",
-    active_mode: "universal_core",
-    active_file_path: "cases/arch-review.md",
-    active_file_content: "# Arch Review\n- [记录] #f-01 Verified latency",
-    projects: [
-      {
-        project_id: "research-vault",
-        name: "Research Vault",
-        mode: "universal_core",
-        description: "Colocated zero-copy vault",
-        case_count: 1,
-        node_count: 1,
-        edge_count: 0,
-        root_path: "/Users/alice/ResearchVault",
-      },
-    ],
-    vault_files: [
-      { id: "alpha", rel_path: "sources/interviews/2026/alpha.markdown", kind: "source", title: "Alpha Interview" },
-      { id: "arch-review", rel_path: "cases/arch-review.md", kind: "case", title: "Arch Review" },
-    ],
-    scene: {
-      nodes: [
-        {
-          node_id: "f-01",
-          case_id: "arch-review",
-          branch_id: "main",
-          track: "main",
-          kind: "fact",
-          class: "evidence",
-          rank: 1,
-          status: "active",
-          mesh_shape: "card",
-          content: "Verified latency",
-          line_number: 2,
-          recorded_at: "2026-07-01T00:00:00Z",
-          event_time: "2026-07-01",
-          invalidated_at: null,
-          pos_2d: { x: 0, y: 0, z: 0 },
-          pos_2_5d: { x: 0, y: 0, z: 0 },
-          pos_3d: { x: 0, y: 0, z: 0 },
-        },
-      ],
-      edges: [],
-    },
-  });
-  assert.ok(summaryMd.includes('root_path: "/Users/alice/ResearchVault"'));
-  assert.ok(summaryMd.includes("`sources/interviews/2026/alpha.markdown`"));
-  assert.ok(summaryMd.includes("`cases/arch-review.md`"));
 });
 
 test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, case sky-blue key color, and entity-selected node focus z-layer elevation", () => {
@@ -8560,11 +8507,11 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-tabs"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-panel"));
 
-  // 7. Divider removed and prompt area border removed; only one settings button retained
+  // 7. Only one settings button retained and removed legacy fallback CSS stays absent
   assert.ok(!INDEX_HTML.includes('id="agent-hijack-open-mcp-btn"') && !launchpadMarkup.includes('id="agent-hijack-open-mcp-btn"'));
   assert.ok(launchpadMarkup.includes('id="agent-hijack-open-byok-btn"'));
-  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-fallback-bar {\n    display: flex;\n    align-items: center;\n    justify-content: space-between;\n    gap: 12px;\n    padding-top: 4px;\n    border-top: none;"));
-  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-code-wrap {\n    position: relative;\n    border-radius: 8px;\n    background: #060608;\n    border: none;"));
+  assert.equal(WORKBENCH_CSS.includes(".ap-hijack-fallback-bar"), false);
+  assert.equal(WORKBENCH_CSS.includes(".ap-hijack-code-wrap"), false);
 });
 
 test("External-agent onboarding is MCP-only without AGENTS.md/CLAUDE.md rules injection", () => {
@@ -9255,10 +9202,9 @@ test("writes with no target stay empty instead of using a sample id or the first
   assert.equal(inferred.byPivotNodeId.size, 0);
 
   // The forms send what they show: no first-node fallback, no sample decision text.
-  const controls = readFileSync(new URL("./workbench/dock/whatIfControls.ts", import.meta.url), "utf8");
   const modals = readFileSync(new URL("./workbench/dock/whatIfModals.ts", import.meta.url), "utf8");
   const dialogs = readFileSync(new URL("./workbench/ui/WhatIfDialogs.tsx", import.meta.url), "utf8");
-  for (const code of [controls, modals, dialogs]) {
+  for (const code of [modals, dialogs]) {
     assert.doesNotMatch(code, /分阶段签署里程碑协议|Sign staged milestone contract|mainNodes\[0\]/);
   }
   assert.match(dialogs, /t\("whatif\.pivotRequired"\)/);
@@ -12997,49 +12943,11 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
   assert.match(mutUndo, /background:\s*transparent;/);
   assert.match(mutUndo, /border:\s*1px solid transparent;/);
 
-  // 3. Sidebar bottom settings trigger (.sidebar-settings-trigger & .settings-trigger-summary)
-  const settingsTriggerRest = ruleBody(
-    sidebarCss,
-    /\.sidebar-settings-trigger\s*\{([^}]+)\}/,
-    ".sidebar-settings-trigger",
-  );
-  assert.match(settingsTriggerRest, /background:\s*transparent;/);
-  assert.match(settingsTriggerRest, /border:\s*1px solid transparent;/);
-  const settingsTriggerHover = ruleBody(
-    sidebarCss,
-    /\.sidebar-settings-trigger:hover\s*\{([^}]+)\}/,
-    ".sidebar-settings-trigger:hover",
-  );
-  assert.match(settingsTriggerHover, /background:\s*var\(--bg-hover\);/);
-  const settingsSummary = ruleBody(
-    sidebarCss,
-    /\.settings-trigger-summary\s*\{([^}]+)\}/,
-    ".settings-trigger-summary",
-  );
-  assert.match(settingsSummary, /background:\s*transparent;/);
-  assert.match(settingsSummary, /border:\s*none;/);
+  // 3. Removed legacy sidebar settings trigger and risk dock cards stay absent
+  assert.equal(sidebarCss.includes(".sidebar-settings-trigger"), false);
+  assert.equal(modalsCss.includes(".ks-risk-dock-node-card"), false);
 
-  // 4. Plugin Risk Radar panels (dock risk card, filter count, audit card, rank item)
-  const riskDockCard = ruleBody(
-    modalsCss,
-    /\.ks-risk-dock-node-card\s*\{([^}]+)\}/,
-    ".ks-risk-dock-node-card",
-  );
-  assert.match(riskDockCard, /background:\s*transparent;/);
-  const riskDockCardActive = ruleBody(
-    modalsCss,
-    /\.ks-risk-dock-node-card\.active\s*\{([^}]+)\}/,
-    ".ks-risk-dock-node-card.active",
-  );
-  assert.match(riskDockCardActive, /background:\s*#181820;/);
-  assert.match(riskDockCardActive, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
-  const riskDockScore = ruleBody(
-    modalsCss,
-    /\.ks-risk-dock-node-score\s*\{([^}]+)\}/,
-    ".ks-risk-dock-node-score",
-  );
-  assert.match(riskDockScore, /background:\s*transparent;/);
-  assert.match(riskDockScore, /border:\s*none;/);
+  // 4. Plugin Risk Radar panels (filter count, audit card, rank item)
   const riskFilterCount = ruleBody(
     modalsCss,
     /\.ks-risk-filter-count\s*\{([^}]+)\}/,
@@ -14265,7 +14173,7 @@ test("Sidebar Mutations merges Activity features cleanly, obeys Editorial Obsidi
   assert.doesNotMatch(agentCss, /\.ap-activity\b|data-agent-subview/, "Agent Activity CSS is removed");
 
   const mutStart = sidebarCss.indexOf("/* ── Mutation Log Panel inside Left Sidebar (`data-tab-panel=\"mutations\"`) ── */");
-  const mutEnd = sidebarCss.indexOf("/* Left Sidebar Bottom Settings Trigger Button");
+  const mutEnd = sidebarCss.indexOf("/* ── Item 1: Instant Floating Custom Tooltip for Left Sidebar Items");
   assert.ok(mutStart >= 0 && mutEnd > mutStart);
   const mutCssSlice = sidebarCss.slice(mutStart, mutEnd);
   assert.doesNotMatch(mutCssSlice, /border-left\s*:/i, "Sidebar mutations CSS uses zero left-border highlights");
@@ -14721,7 +14629,7 @@ test("Bottom dock What-If buttons use borderless surface-tint hovers and replace
     ],
     [
       ".whatif-action-btn:hover:not(:disabled)",
-      /\.whatif-action-btn:hover:not\(:disabled\),[\s\S]*?\{([^}]+)\}/,
+      /\.whatif-action-btn:hover:not\(:disabled\)\s*\{([^}]+)\}/,
     ],
     [
       ".whatif-action-btn.step:hover:not(:disabled)",
@@ -14729,11 +14637,11 @@ test("Bottom dock What-If buttons use borderless surface-tint hovers and replace
     ],
     [
       ".whatif-action-btn.promote:hover:not(:disabled)",
-      /\.whatif-action-btn\.promote:hover:not\(:disabled\),[\s\S]*?\{([^}]+)\}/,
+      /\.whatif-action-btn\.promote:hover:not\(:disabled\)\s*\{([^}]+)\}/,
     ],
     [
       ".whatif-action-btn.discard:hover:not(:disabled)",
-      /\.whatif-action-btn\.discard:hover:not\(:disabled\),[\s\S]*?\{([^}]+)\}/,
+      /\.whatif-action-btn\.discard:hover:not\(:disabled\)\s*\{([^}]+)\}/,
     ],
   ];
 

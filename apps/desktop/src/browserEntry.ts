@@ -57,8 +57,6 @@ import { isVolumetric3DSceneActive, wb } from "./workbench/core/state.ts";
 import { setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
 import { wireBottomDock } from "./workbench/dock/bottomDockControls.ts";
 import { wireTimelineControls } from "./workbench/dock/timelineControls.ts";
-import { wireWhatIfDockControls } from "./workbench/dock/whatIfControls.ts";
-import { wireMutationDiffControls } from "./workbench/drawer/drawerControls.ts";
 import { wireWindowChrome } from "./workbench/core/windowChrome.ts";
 import { syncCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
 import {
@@ -66,7 +64,6 @@ import {
   loadRightDrawerStateFromStorage,
 } from "./workbench/drawer/rightDrawer.ts";
 import { initCodeMirrorEditor } from "./workbench/editor/codeMirrorSetup.ts";
-import { wireCreateDocModal } from "./workbench/editor/createDocModal.ts";
 import { initPureDocumentDrawerInteractions } from "./workbench/editor/documentDrawer.ts";
 import { jumpToEditorLine } from "./workbench/editor/editorCore.ts";
 import { openNodeInspectorModal } from "./workbench/editor/nodeInspectorModal.ts";
@@ -95,7 +92,6 @@ import { initCustomSelectsAndMenuHoverTransitions } from "./workbench/toolbar/cu
 import {
   wireCanvasControls,
   wireCanvasDocScopeToggle,
-  wireOpenCmdKButton,
   wireToolbarControls,
 } from "./workbench/toolbar/toolbarControls.ts";
 import { initSystemTrayAndLightweightInteractions } from "./workbench/tray/systemTray.ts";
@@ -505,10 +501,6 @@ export {
   resetCreateProjectModalState,
 } from "./workbench/project/createProjectModal.ts";
 export {
-  buildProjectSummaryMarkdown,
-  type ProjectSummarySnapshotInput,
-} from "./workbench/project/projectExport.ts";
-export {
   buildBrowserFallbackOpenTargets,
   formatOpenTargetCategoryHeading,
   formatOpenTargetDisplayName,
@@ -798,11 +790,7 @@ function wireHudControls(): void {
   wireCanvasDocScopeToggle();
   wireCanvasControls();
   wireCanvasToolbarFit();
-  wireMutationDiffControls();
-  wireWhatIfDockControls();
   wireModalBackdrops();
-  wireCreateDocModal();
-  wireOpenCmdKButton();
   initAgentPanelInteractions();
   wireFirstRunOnboarding({
     onSwitchLanguage: applyLanguage,

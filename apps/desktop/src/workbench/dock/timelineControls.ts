@@ -1,6 +1,5 @@
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { eventTargetsElement } from "../core/dom.ts";
-import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, syncBottomDockDomAttributes } from "./bottomDock.ts";
 import { clearBottomDockHoverCloseTimer } from "./bottomDockControls.ts";
@@ -21,8 +20,6 @@ import {
   stepTimelineWheelViewport,
   stopTimelinePlayback,
   TIMELINE_PLAYBACK_SPEEDS,
-  toggleTimelineFollowCameraMode,
-  toggleTimelineKeyframesMode,
   toggleTimelineMoreMenu,
   toggleTimelinePlayback,
   updateTimelineHoverAtClientX,
@@ -40,7 +37,6 @@ export function wireTimelineControls(): void {
   const playBtn = document.getElementById("timeline-play-btn");
   const speedBtn = document.getElementById("timeline-speed-btn");
   const moreBtn = document.getElementById("timeline-more-btn");
-  const moreMenu = document.getElementById("timeline-more-menu");
   const zoomResetBtn = document.getElementById("timeline-zoom-reset-btn");
 
   if (scrubber) {
@@ -329,20 +325,6 @@ export function wireTimelineControls(): void {
   if (moreBtn) {
     moreBtn.addEventListener("click", () => {
       toggleTimelineMoreMenu();
-    });
-  }
-  if (moreMenu && !isReactOwned(moreMenu)) {
-    moreMenu.addEventListener("click", (ev) => {
-      const item = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
-        "[data-timeline-more-item]",
-      );
-      if (!item) return;
-      const action = item.getAttribute("data-timeline-more-item");
-      if (action === "keyframes") {
-        toggleTimelineKeyframesMode();
-      } else if (action === "follow-camera") {
-        toggleTimelineFollowCameraMode();
-      }
     });
   }
   if (moreBtn && !moreMenuOutsideListenerBound) {

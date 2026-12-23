@@ -1,10 +1,10 @@
-// Topbar multi-app "Open With" Split Button, store bridge for `<OpenTargetMenuIsland />`, and project summary builder.
+// Topbar multi-app "Open With" Split Button and store bridge for `<OpenTargetMenuIsland />`.
 import { writeClipboardText } from "../core/clipboard.ts";
 import { resolveOpenTargetIconSvg, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { listOpenTargets, openProjectWithTarget, revealInFileManager } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import type { OpenTargetDescriptor, OpenTargetId, RuntimeSnapshot } from "../core/types.ts";
+import type { OpenTargetDescriptor, OpenTargetId } from "../core/types.ts";
 import {
   buildBrowserFallbackOpenTargets,
   formatOpenTargetPrimaryLabel,
@@ -17,88 +17,6 @@ import { openTargetMenuStore } from "./openTargetsStore.ts";
 
 const OPEN_TARGET_PORTAL_ID = "ks-open-target-portal";
 let refreshTargetsSeq = 0;
-
-export type ProjectSummarySnapshotInput = Pick<
-  RuntimeSnapshot,
-  | "active_project_id"
-  | "active_project_root"
-  | "active_file_path"
-  | "active_file_content"
-  | "projects"
-  | "vault_files"
-> & {
-  active_mode?: string;
-  scene?: Pick<RuntimeSnapshot["scene"], "nodes" | "edges">;
-};
-
-export function buildProjectSummaryMarkdown(
-  snapshot: ProjectSummarySnapshotInput | null,
-): string {
-  if (!snapshot) {
-    return "# Keystave Project Summary\n";
-  }
-  const activeProjId = snapshot.active_project_id || "project";
-  const activeProj = snapshot.projects?.find((p) => p.project_id === activeProjId);
-  const projTitle = activeProj?.name || activeProjId;
-  const projMode = activeProj?.mode || snapshot.active_mode || "universal_core";
-  const projRoot = activeProj?.root_path || snapshot.active_project_root || "";
-  const files = snapshot.vault_files ?? [];
-  const sourceFiles = files.filter(
-    (f) => f.kind === "source" || f.rel_path.startsWith("sources/"),
-  );
-  const caseFiles = files.filter((f) => f.kind === "case");
-  const principleFiles = files.filter((f) => f.kind === "principle");
-
-  const mainNodes = (snapshot.scene?.nodes ?? []).filter((n) => n.branch_id === "main");
-  const activeNodes = mainNodes.filter((n) => n.status === "active").length;
-  const staleNodes = mainNodes.filter((n) => n.status === "stale").length;
-  const falsifiedNodes = mainNodes.filter((n) => n.status === "falsified").length;
-
-  const lines: string[] = [
-    "---",
-    `project_id: ${activeProjId}`,
-    `project_name: "${projTitle.replace(/"/g, '\\"')}"`,
-    `mode: ${projMode}`,
-    ...(projRoot ? [`root_path: "${projRoot.replace(/"/g, '\\"')}"`] : []),
-    `source_count: ${sourceFiles.length}`,
-    `case_count: ${caseFiles.length}`,
-    `principle_count: ${principleFiles.length}`,
-    `node_counts: { active: ${activeNodes}, stale: ${staleNodes}, falsified: ${falsifiedNodes} }`,
-    "---",
-    "",
-    `# ${projTitle}`,
-    "",
-  ];
-
-  if (activeProj?.description) {
-    lines.push(activeProj.description.trim(), "");
-  }
-
-  if (caseFiles.length > 0) {
-    lines.push("## Cases", ...caseFiles.map((f) => `- \`${f.rel_path}\` — ${f.title}`), "");
-  }
-  if (principleFiles.length > 0) {
-    lines.push(
-      "## Principles",
-      ...principleFiles.map((f) => `- \`${f.rel_path}\` — ${f.title}`),
-      "",
-    );
-  }
-  if (sourceFiles.length > 0) {
-    lines.push("## Sources", ...sourceFiles.map((f) => `- \`${f.rel_path}\` — ${f.title}`), "");
-  }
-
-  if (snapshot.active_file_path && snapshot.active_file_content?.trim()) {
-    lines.push(
-      `## Active Document (\`${snapshot.active_file_path}\`)`,
-      "",
-      snapshot.active_file_content.trim(),
-      "",
-    );
-  }
-
-  return lines.join("\n");
-}
 
 export function getEffectiveOpenTargets(): OpenTargetDescriptor[] {
   return wb.openTargets.length > 0 ? wb.openTargets : buildBrowserFallbackOpenTargets();

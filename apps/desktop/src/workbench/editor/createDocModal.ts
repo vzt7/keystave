@@ -2,7 +2,6 @@
 import { dialogStore } from "../core/dialogStore.ts";
 import { hideSidebarHoverTooltip } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
-import { isReactOwned } from "../core/islands.ts";
 import { closeAllKsModals } from "../core/modals.ts";
 import { projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
@@ -24,13 +23,4 @@ export function openCreateDocumentDialog(parentDir = ""): void {
     hooks.closeHostPopups();
   }
   dialogStore.getState().openCreateDoc(projectScope(wb.SNAP), normalized);
-}
-
-export function wireCreateDocModal(): void {
-  const newSourceBtn = document.getElementById("new-source-btn");
-  if (newSourceBtn && !isReactOwned(newSourceBtn)) {
-    newSourceBtn.onclick = () => {
-      openCreateDocumentDialog("");
-    };
-  }
 }

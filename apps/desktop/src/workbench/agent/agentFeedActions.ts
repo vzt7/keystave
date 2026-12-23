@@ -23,7 +23,6 @@ import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
 import { prefillAgentComposer } from "./agentComposer.ts";
 import {
   bumpAgentFeed,
-  computeAgentContextItems,
   ensureCanvasStageForAgentAction,
   findAgentMessage,
   isAgentByokExplicitlyDisabled,
@@ -33,7 +32,6 @@ import {
   isActiveAgentSessionBusy,
   renderAgentChatFeed,
   renderAgentContextBar,
-  toggleAgentContextExpanded,
 } from "./agentRender.ts";
 import {
   buildSuggestPrefillDraft,
@@ -83,25 +81,6 @@ export function activateAgentContextItem(item: AgentContextItem): void {
     void executeAgentActionChip("highlight_entity", item.value, "");
   } else if (item.kind === "branch") {
     void executeAgentActionChip("switch_branch", item.value, "");
-  }
-}
-
-export function onAgentContextBarClick(ev: MouseEvent) {
-  const target = ev.target as HTMLElement;
-  const removeBtn = target.closest<HTMLElement>("[data-ctx-remove]");
-  if (removeBtn) {
-    ev.stopPropagation();
-    removeAgentContextKey(removeBtn.dataset.ctxRemove ?? "");
-    return;
-  }
-  if (target.closest("[data-ctx-more]")) {
-    toggleAgentContextExpanded();
-    return;
-  }
-  const chip = target.closest<HTMLElement>("[data-ctx-key]");
-  if (chip) {
-    const item = computeAgentContextItems().find((c) => c.key === chip.dataset.ctxKey);
-    if (item) activateAgentContextItem(item);
   }
 }
 

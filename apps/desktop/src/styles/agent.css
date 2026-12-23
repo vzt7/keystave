@@ -1489,9 +1489,6 @@
   .drawer-seg-btn[data-right-view-btn="agent"][data-byok-ready="false"] {
     color: #6c6a64;
   }
-  #open-cmdk-btn:not(.active)[data-byok-ready="false"] {
-    color: #6c6a64;
-  }
   #agent-panel-view[data-byok-ready="false"] > .ap-conv-bar,
   #agent-panel-view[data-byok-ready="false"] > .ap-branch-bar,
   #agent-panel-view[data-byok-ready="false"] > #agent-chat-feed,
@@ -2098,13 +2095,6 @@
     align-items: stretch;
     min-width: 0;
   }
-  .ap-hijack-code-wrap {
-    position: relative;
-    border-radius: 8px;
-    background: #060608;
-    border: none;
-    overflow: hidden;
-  }
   .ap-hijack-mcp-cmd {
     flex: 1 1 0%;
     min-width: 0;
@@ -2122,40 +2112,6 @@
     user-select: all;
     -webkit-user-select: all;
     box-sizing: border-box;
-  }
-  .ap-hijack-prompt-pre {
-    margin: 0;
-    padding: 12px 14px;
-    border: none;
-    font-family: var(--font-mono);
-    font-size: var(--fs-sm);
-    line-height: 1.65;
-    color: #c8c8d4;
-    max-height: 220px;
-    overflow-y: auto;
-    overflow-x: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-  .ap-prompt-preview {
-    color: #9696a3;
-    font-style: italic;
-  }
-  .ap-hijack-fallback-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding-top: 4px;
-    border-top: none;
-    flex-wrap: wrap;
-  }
-  .ap-hijack-fallback-label {
-    font-size: var(--fs-base);
-    color: #9696a3;
-    line-height: 1.5;
-    flex: 1;
-    min-width: 180px;
   }
   .ap-body .ap-error {
     color: #fb7185;

@@ -195,7 +195,6 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   document
     .querySelectorAll<HTMLElement>('[data-right-view-btn="agent"]')
     .forEach((btn) => btn.setAttribute("data-byok-ready", readyAttr));
-  document.getElementById("open-cmdk-btn")?.setAttribute("data-byok-ready", readyAttr);
 
   const composerInput = getAgentComposerInput();
   if (composerInput) {

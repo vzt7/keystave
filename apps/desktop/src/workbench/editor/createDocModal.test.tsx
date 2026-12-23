@@ -9,7 +9,7 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
 import { CreateDocDialog } from "../ui/CreateDocDialog.tsx";
-import { openCreateDocumentDialog, wireCreateDocModal } from "./createDocModal.ts";
+import { openCreateDocumentDialog } from "./createDocModal.ts";
 
 interface DispatchCall {
   command: string;
@@ -48,7 +48,6 @@ beforeEach(() => {
   calls.length = 0;
   document.body.innerHTML = `
     <section id="ks-editor-pane" data-drawer-state="closed"></section>
-    <button type="button" id="new-source-btn"></button>
   `;
   portal = document.createElement("div");
   portal.id = HUD_PORTAL_ID;
@@ -72,7 +71,6 @@ beforeEach(() => {
   wb.SNAP = snap;
   hudStore.getState().setSnapshot(snap);
 
-  wireCreateDocModal();
   const root = renderRootSync(rootEl, <CreateDocDialog />);
   unmountRoot = () => root.unmount();
 });
@@ -87,11 +85,7 @@ afterEach(() => {
 
 async function submitDocument(body: string, parentDir = ""): Promise<DispatchCall> {
   act(() => {
-    if (parentDir) {
-      openCreateDocumentDialog(parentDir);
-    } else {
-      byId("new-source-btn").click();
-    }
+    openCreateDocumentDialog(parentDir);
   });
   expect(isModalOpen()).toBe(true);
   fireEvent.change(byId<HTMLInputElement>("new-doc-title"), { target: { value: "Board notes" } });

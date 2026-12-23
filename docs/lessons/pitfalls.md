@@ -69,10 +69,12 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 
 ## Build and HUD shell
 
-### [PIT-01] `cargo test` or `cargo clippy` fails, or the app shows an old UI, after a HUD edit
-- **Cause**: `tauri::generate_context!()` (`desktop_shell.rs`) embeds `apps/desktop/dist/` at compile time (`frontendDist` in `tauri.conf.json`); only `pnpm dev` loads live sources, through a `cfg(dev)` host with `--dev-url`.
-- **Rule**: After editing `apps/desktop/src/` or `apps/desktop/index.html`, run `pnpm --filter @keystave/desktop run build` before any `cargo` command ([system-and-host.md](../arch/system-and-host.md)).
-- **Guard**: None for a stale bundle; a missing one fails compilation (`brand_assets_and_frontend_entry` in `apps/desktop/src-tauri/src/main.rs` includes `dist/index.html`).
+### [PIT-01] Missing or stale embedded UI
+- Tauri embeds `apps/desktop/dist/` at compile time. Only `pnpm dev` loads live sources via `--dev-url`. After editing `apps/desktop/src/` or `apps/desktop/index.html`, run `pnpm --filter @keystave/desktop run build` before Cargo ([host](../arch/system-and-host.md)).
+- `brand_assets_and_frontend_entry` catches a missing bundle but cannot detect a stale one.
+
+### [PIT-75] Local files mask documentation failures
+- CI runs `scripts/check-docs.py` on a clean checkout. Inline paths to `docs/plans/` and `target/project-e2e/` need no local files. Links still require a destination.
 
 ### [PIT-45] `pnpm dev` or `cargo` fails at link time with undefined `_anon.*.llvm.*` symbols
 - **Cause**: With `opt-level = 1` and Cargo's default `lto = false`, `rustc` runs intra-crate ThinLTO across the incremental codegen units; an incremental rebuild can emit a new `.llvm.<hash>` suffix in a recompiled unit while reusing importing `.rcgu.o` units that still reference the previous hash.

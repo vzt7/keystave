@@ -10,7 +10,7 @@ Exit status 1 lists every problem as `file:line: message`. Checks:
 - router: every doc under docs/ is linked from AGENTS.md §2, and every doc §2 links exists.
 - budgets: each doc stays under 40,000 bytes and each prose line under 800 characters.
 
-Local drafts under docs/plans/ are gitignored and skipped.
+Local drafts under docs/plans/ and build outputs may be absent in a clean checkout.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-UNROUTED_PREFIXES = ("docs/plans/",)
+LOCAL_DOC_PREFIXES = ("docs/plans/",)
 ROOT_DOCS = ("AGENTS.md", "README.md", "SECURITY.md", "DESIGN.md", "tests/datasets/README.md")
 MAX_DOC_BYTES = 40_000
 MAX_LINE_CHARS = 800
@@ -80,7 +80,7 @@ def tracked_files() -> list[str]:
 def doc_files(files: list[str]) -> list[str]:
     docs = [d for d in ROOT_DOCS if (ROOT / d).is_file()]
     docs += sorted(
-        f for f in files if f.startswith("docs/") and not f.startswith(UNROUTED_PREFIXES) and f.endswith(".md")
+        f for f in files if f.startswith("docs/") and not f.startswith(LOCAL_DOC_PREFIXES) and f.endswith(".md")
     )
     return docs
 
@@ -134,7 +134,7 @@ def is_non_repo_path(token: str) -> bool:
     normalized = token[2:] if token.startswith("./") else token
     if normalized.startswith(VAULT_PREFIXES) or "://" in token or "<" in token or "*" in token:
         return True
-    if normalized.startswith("dist/") or "/dist/" in token:
+    if normalized.startswith((*LOCAL_DOC_PREFIXES, "target/", "dist/")) or "/dist/" in token:
         return True
     return Path(token).name in NON_REPO_FILES
 
@@ -208,7 +208,7 @@ def router_links() -> tuple[set[str], list[Problem]]:
 def check_router(docs: list[str]) -> list[Problem]:
     linked, problems = router_links()
     for doc in docs:
-        if doc.startswith("docs/") and not doc.startswith(UNROUTED_PREFIXES) and doc not in linked:
+        if doc.startswith("docs/") and not doc.startswith(LOCAL_DOC_PREFIXES) and doc not in linked:
             problems.append(Problem(doc, 1, "not linked from the AGENTS.md §2 router"))
     return problems
 

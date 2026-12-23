@@ -3,7 +3,6 @@ import type { AppRuntimeMode, SystemTrayStatusSnapshot, TrayIconStatusMode } fro
 
 export interface SystemTrayRuntimeUiState {
   runtimeMode: AppRuntimeMode;
-  trayMenuOpen: boolean;
   desktopShellReleased: boolean;
   closeToTrayEnabled: boolean;
   gpuRenderingSuspended: boolean;
@@ -18,9 +17,6 @@ export interface SystemTrayRuntimeUiState {
 }
 
 export type SystemTrayRuntimeAction =
-  | { type: "toggle_tray_menu" }
-  | { type: "open_tray_menu" }
-  | { type: "close_tray_menu" }
   | { type: "enter_lightweight_mcp" }
   | { type: "wake_workbench" }
   | { type: "set_close_to_tray"; enabled: boolean }
@@ -41,7 +37,6 @@ export function createInitialSystemTrayRuntimeState(
   const isLightweight = runtimeMode === "headless_mcp";
   return {
     runtimeMode,
-    trayMenuOpen: false,
     desktopShellReleased: isLightweight,
     closeToTrayEnabled: true,
     gpuRenderingSuspended: isLightweight,
@@ -61,12 +56,6 @@ export function stepSystemTrayRuntimeState(
   action: SystemTrayRuntimeAction,
 ): SystemTrayRuntimeUiState {
   switch (action.type) {
-    case "toggle_tray_menu":
-      return { ...prev, trayMenuOpen: !prev.trayMenuOpen };
-    case "open_tray_menu":
-      return { ...prev, trayMenuOpen: true };
-    case "close_tray_menu":
-      return { ...prev, trayMenuOpen: false };
     case "enter_lightweight_mcp":
       return {
         ...prev,
@@ -74,7 +63,6 @@ export function stepSystemTrayRuntimeState(
         desktopShellReleased: true,
         gpuRenderingSuspended: true,
         workbenchWindowVisible: false,
-        trayMenuOpen: false,
       };
     case "wake_workbench":
       return {
@@ -83,7 +71,6 @@ export function stepSystemTrayRuntimeState(
         desktopShellReleased: false,
         gpuRenderingSuspended: false,
         workbenchWindowVisible: true,
-        trayMenuOpen: false,
       };
     case "set_close_to_tray":
       return {
@@ -142,7 +129,7 @@ export function stepSystemTrayRuntimeState(
   }
 }
 
-/** Lightweight background MCP mode: the HUD shows `#ks-lightweight-mcp-hud` instead of the workbench. */
+/** Lightweight background MCP mode: the native host releases the desktop window to the OS tray. */
 export function isLightweightMcpMode(state: SystemTrayRuntimeUiState): boolean {
   return state.runtimeMode === "headless_mcp";
 }
@@ -226,8 +213,8 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
 export const MCP_SELF_CHECK_PROTOCOL = "2026-07-28";
 
 /**
- * The request the tray and lightweight HUD send to check the built-in MCP server: a `tools/list`,
- * which reads the tool catalog and writes nothing to the vault.
+ * The read-only `tools/list` request used to verify the built-in MCP server responds without
+ * writing anything to the vault.
  */
 export function buildMcpSelfCheckRpc(id: number): Record<string, unknown> {
   return {

@@ -715,7 +715,6 @@ export function initCustomSelectsAndMenuHoverTransitions() {
   // 2. Progressively enhance remaining legacy visible <select> elements with Editorial Obsidian custom select + portal
   const selectIds = [
     "project-select",
-    "tray-project-select",
     "whatif-pivot-select",
   ];
 

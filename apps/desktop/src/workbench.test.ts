@@ -5233,17 +5233,12 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(trayState.runtimeMode, "workbench");
   assert.equal(trayState.gpuRenderingSuspended, false);
   assert.equal(trayState.workbenchWindowVisible, true);
-  assert.equal(trayState.trayMenuOpen, false);
-
-  trayState = stepSystemTrayRuntimeState(trayState, { type: "toggle_tray_menu" });
-  assert.equal(trayState.trayMenuOpen, true);
 
   trayState = stepSystemTrayRuntimeState(trayState, { type: "enter_lightweight_mcp" });
   assert.equal(trayState.runtimeMode, "headless_mcp");
   assert.equal(trayState.gpuRenderingSuspended, true);
   assert.equal(trayState.workbenchWindowVisible, false);
   assert.equal(trayState.desktopShellReleased, true);
-  assert.equal(trayState.trayMenuOpen, false);
 
   trayState = stepSystemTrayRuntimeState(trayState, {
     type: "record_mcp_call",
@@ -5292,7 +5287,7 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(trayState.workbenchWindowVisible, true);
   assert.equal(trayState.desktopShellReleased, false);
 
-  // 2. Snapshot sync toggles lightweight mode & `#ks-lightweight-mcp-hud` without a redundant topbar tray button
+  // 2. Snapshot sync tracks lightweight mode without redundant in-window tray or lightweight HUD chrome
   const lwTrayState = stepSystemTrayRuntimeState(createInitialSystemTrayRuntimeState(), {
     type: "sync_from_snapshot",
     tray: {
@@ -5315,17 +5310,13 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   });
   assert.equal(isLightweightMcpMode(lwTrayState), true);
   assert.ok(!INDEX_HTML.includes('id="ks-system-tray-btn"'));
-  assert.ok(
-    INDEX_HTML.includes(
-      'id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" data-react-island="lightweight-mcp-hud" hidden',
-    ),
-  );
+  assert.ok(!INDEX_HTML.includes('id="ks-lightweight-mcp-hud"'));
   const workspaceOverlaysMarkup = readFileSync(
     new URL("./workbench/ui/WorkspaceOverlaysIsland.tsx", import.meta.url),
     "utf8",
   );
   assert.ok(!INDEX_HTML.includes('id="lightweight-wake-workbench-btn"'));
-  assert.ok(workspaceOverlaysMarkup.includes('id="lightweight-wake-workbench-btn"'));
+  assert.ok(!workspaceOverlaysMarkup.includes('id="lightweight-wake-workbench-btn"'));
 
   const wbTrayState = stepSystemTrayRuntimeState(lwTrayState, {
     type: "sync_from_snapshot",
@@ -5366,19 +5357,14 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.match(shellRs, /CHECKED_QUIT_ID,[\s\S]*?Some\("Cmd\+Q"\)/);
   assert.ok(shellRs.includes("api.prevent_exit()"), "destroying the last window must not quit the tray app");
   assert.ok(!indexHtml.includes('id="ks-system-tray-btn"'), "index.html topbar must not include redundant in-window tray button");
+  assert.ok(!indexHtml.includes('id="ks-lightweight-mcp-hud"'), "native Tauri destroys the window in lightweight mode; no in-webview lightweight HUD card");
   for (const requiredId of [
-    'id="ks-lightweight-mcp-hud"',
     'id="top-reveal-project-btn"',
     'id="ks-empty-workspace-overlay"',
     'id="sidebar-panel-docs"',
   ]) {
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
-  assert.ok(
-    !indexHtml.includes('id="lightweight-wake-workbench-btn"') &&
-      workspaceOverlaysMarkup.includes('id="lightweight-wake-workbench-btn"'),
-    "PIT-02: #lightweight-wake-workbench-btn lives only in WorkspaceOverlaysIsland.tsx",
-  );
   const sidebarDocsForMenu = readFileSync(
     new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
     "utf8",
@@ -13189,13 +13175,7 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
   assert.match(modePill, /border-radius:\s*4px;/);
   assert.doesNotMatch(settingsCss, /99px|999px/, "no 99px/999px stadium pills in settings.css");
 
-  // 9. Empty workspace & lightweight MCP full-stage cards (.ks-lw-card, .ks-empty-workspace-card)
-  const lwCard = ruleBody(modalsCss, /\.ks-lw-card\s*\{([^}]+)\}/, ".ks-lw-card");
-  assert.match(lwCard, /background:\s*#0b0b0e;/);
-  assert.match(lwCard, /border:\s*1px solid #1f1f27;/);
-  const lwCodeBox = ruleBody(modalsCss, /\.ks-lw-code-box\s*\{([^}]+)\}/, ".ks-lw-code-box");
-  assert.match(lwCodeBox, /background:\s*#060608;/);
-  assert.match(lwCodeBox, /border:\s*1px solid #1e1e26;/);
+  // 9. Empty workspace full-stage card (.ks-empty-workspace-card)
   const emptyCard = ruleBody(
     modalsCss,
     /\.ks-empty-workspace-card\s*\{([^}]+)\}/,
@@ -14090,7 +14070,6 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
     [".source-extract-confirm-popover", extractRule(drawerEditorCss, /\.source-extract-confirm-popover\s*\{([^}]+)\}/, ".source-extract-confirm-popover")],
     [".whatif-confirm-popover", extractRule(bottomDockCss, /\.whatif-confirm-popover\s*\{([^}]+)\}/, ".whatif-confirm-popover")],
     [".timeline-hover-popover", extractRule(bottomDockCss, /\.timeline-hover-popover\s*\{([^}]+)\}/, ".timeline-hover-popover")],
-    [".ks-system-tray-popover", extractRule(modalsCss, /\.ks-system-tray-popover\s*\{([^}]+)\}/, ".ks-system-tray-popover")],
     [".canvas-help-popover", extractRule(overviewCss, /\.canvas-help-popover\s*\{([^}]+)\}/, ".canvas-help-popover")],
   ];
   for (const [label, body] of popoverRules) {
@@ -14100,8 +14079,10 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   }
   assert.ok(popoverTsx.includes("bg-[#0d0d12]") && popoverTsx.includes("border-[#23232c]"), "Base UI PopoverContent matches cool obsidian");
 
-  // 3. Dead warm-brown `.ai-convert-confirm-popover` template stays removed so it cannot be copy-pasted again
+  // 3. Dead legacy overlays/popovers stay removed so they cannot be resurrected
   assert.equal(modalsCss.includes(".ai-convert-confirm-popover"), false, "dead legacy .ai-convert-confirm-popover CSS is removed");
+  assert.equal(modalsCss.includes(".ks-system-tray-popover"), false, "dead legacy .ks-system-tray-popover CSS is removed");
+  assert.equal(modalsCss.includes(".ks-lightweight-mcp-hud"), false, "dead legacy .ks-lightweight-mcp-hud CSS is removed");
 
   // 4. Sidebar extraction triggers (`sources/` batch & row hover) share the standard Lucide `workflow`
   // (`mgc_workflow_line`) icon at 10.5px, stay borderless, and use a restrained indigo hover tint.

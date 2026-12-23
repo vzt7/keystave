@@ -418,17 +418,17 @@ test("project dropdown footer action localizes live, skips disabled empty placeh
     "New Project",
   );
 
-  // Other selects (e.g. #tray-project-select) do not inherit #project-select's footer action or search
-  const traySelect = document.createElement("select");
-  traySelect.id = "tray-project-select";
-  traySelect.innerHTML = `<option value="all" selected>All Projects</option>`;
-  document.body.append(traySelect);
+  // Other selects (e.g. #whatif-pivot-select) do not inherit #project-select's footer action or search
+  const pivotSelect = document.createElement("select");
+  pivotSelect.id = "whatif-pivot-select";
+  pivotSelect.innerHTML = `<option value="all" selected>All Pivots</option>`;
+  document.body.append(pivotSelect);
   initCustomSelectsAndMenuHoverTransitions();
-  const trayTrigger = document.querySelector<HTMLButtonElement>(
-    '.ks-custom-select[data-select-for="tray-project-select"] .ks-custom-select-btn',
+  const pivotTrigger = document.querySelector<HTMLButtonElement>(
+    '.ks-custom-select[data-select-for="whatif-pivot-select"] .ks-custom-select-btn',
   )!;
   act(() => {
-    trayTrigger.click();
+    pivotTrigger.click();
   });
   expect(selectPortal.querySelector<HTMLElement>(".ks-cs-search-header")?.hidden).toBe(true);
   expect(footerEl.hidden).toBe(true);

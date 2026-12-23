@@ -3,8 +3,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { notifyToastProviderMounted, toastManager } from "../../lib/toast.ts";
 import { HUD_PORTAL_ID } from "#lib/portal";
 import { hudStore } from "../core/hudStore.ts";
-import { closeAllKsModals, confirmActionConfirmModal } from "../core/modals.ts";
-import { undoLastMcpMutation } from "../tray/systemTray.ts";
+import {
+  closeAllKsModals,
+  confirmActionConfirmModal,
+  requestUndoMutationWithConfirm,
+} from "../core/modals.ts";
+import { undoConfirmedMutation } from "../core/undo.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 
@@ -436,13 +440,17 @@ test("a rejected undo reports the conflict and leaves the selected diff open", a
   }
 });
 
-test("tray confirmation targets the pending entry shown before a new edit arrives", async () => {
+test("default undo confirmation targets the pending entry shown before a new edit arrives", async () => {
   const pending: MutationLogEntry = {
     mutation_id: "shown", case_id: "case-1", file_path: "cases/case-1.md",
     source_channel: "mcp", summary: "Update #n-1", undone: false, created_at: "2026-11-13 09:00:00",
   };
   wb.SNAP = makeSnapshot([{ ...pending, mutation_id: "spent", undone: true }, pending]);
-  undoLastMcpMutation();
+  requestUndoMutationWithConfirm({
+    onConfirm: async (id) => {
+      await undoConfirmedMutation(id);
+    },
+  });
   wb.SNAP = makeSnapshot([{ ...pending, mutation_id: "new" }, pending]);
   await confirmActionConfirmModal();
   expect(calls.find((c) => c.command === "undo_last_mutation")?.payload).toMatchObject({

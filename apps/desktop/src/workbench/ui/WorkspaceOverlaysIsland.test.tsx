@@ -6,8 +6,6 @@ import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
-import { syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
-import { createInitialSystemTrayRuntimeState } from "../tray/trayModel.ts";
 import { WorkspaceOverlaysIsland } from "./WorkspaceOverlaysIsland.tsx";
 
 function makeSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot {
@@ -67,35 +65,14 @@ function makeSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot
 describe("WorkspaceOverlaysIsland", () => {
   const prevOpenOnboarding = hooks.openFirstRunOnboarding;
   const prevCloseHostPopups = hooks.closeHostPopups;
-  let ipcCalls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
 
   beforeEach(() => {
     cleanup();
-    ipcCalls = [];
     wb.currentLang = "zh";
-    wb.systemTrayUiState = createInitialSystemTrayRuntimeState();
     hudStore.getState().setLang("zh");
     dialogStore.getState().closeAll();
     hooks.closeHostPopups = () => {};
-    (window as unknown as Record<string, unknown>).__TAURI__ = {
-      core: {
-        invoke: vi.fn(
-          async (
-            _tauriCmd: string,
-            args?: { command?: string; payload?: Record<string, unknown> },
-          ) => {
-            const command = args?.command ?? _tauriCmd;
-            ipcCalls.push({ cmd: command, args: args?.payload ?? {} });
-            if (command === "dispatch_builtin_mcp_rpc") {
-              return { snapshot_omitted: true, result: { result: { tools: [{ name: "keystave_recall" }] } }, error: null };
-            }
-            return { snapshot_omitted: true, result: null, error: null };
-          },
-        ),
-      },
-    };
     document.body.innerHTML = `
-      <section class="ks-lightweight-mcp-hud" id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" data-react-island="lightweight-mcp-hud" hidden></section>
       <section class="ks-empty-workspace-overlay" id="ks-empty-workspace-overlay" data-open="false" data-react-island="empty-workspace-overlay" hidden></section>
     `;
   });
@@ -104,7 +81,6 @@ describe("WorkspaceOverlaysIsland", () => {
     cleanup();
     hooks.openFirstRunOnboarding = prevOpenOnboarding;
     hooks.closeHostPopups = prevCloseHostPopups;
-    delete (window as unknown as Record<string, unknown>).__TAURI__;
   });
 
   it("shows empty workspace overlay with missing projects and wires create, relocate, and onboarding triggers", () => {
@@ -157,84 +133,6 @@ describe("WorkspaceOverlaysIsland", () => {
     });
     expect(overlay.hidden).toBe(true);
     expect(overlay.getAttribute("data-open")).toBe("false");
-  });
-
-  it("shows lightweight MCP HUD in headless_mcp mode and dispatches wake, self-check, and undo confirmation", async () => {
-    const lwSnap = makeSnapshot({
-      system_tray: {
-        ...makeSnapshot().system_tray!,
-        runtime_mode: "headless_mcp",
-        desktop_shell_released: true,
-        gpu_rendering_suspended: true,
-        builtin_mcp_stdio_cmd: "keystave-desktop-tauri --mcp --vault /tmp/demo",
-      },
-    });
-    wb.SNAP = lwSnap;
-    hudStore.getState().setSnapshot(lwSnap);
-
-    render(<WorkspaceOverlaysIsland />);
-    act(() => {
-      syncSystemTrayAndLightweightUi();
-    });
-
-    const lwHud = document.getElementById("ks-lightweight-mcp-hud")!;
-    expect(lwHud.hidden).toBe(false);
-    expect(document.getElementById("lightweight-mcp-stdio-code")?.textContent).toBe(
-      "keystave-desktop-tauri --mcp --vault /tmp/demo",
-    );
-    expect(
-      document.getElementById("lightweight-copy-mcp-btn")?.closest(".ks-lw-code-box"),
-    ).not.toBeNull();
-    expect(
-      document.getElementById("lightweight-wake-workbench-btn")?.classList.contains("ks-modal-submit-btn"),
-    ).toBe(true);
-
-    await act(async () => {
-      fireEvent.click(document.getElementById("lightweight-test-mcp-btn")!);
-    });
-    expect(ipcCalls.some((c) => c.cmd === "dispatch_builtin_mcp_rpc")).toBe(true);
-
-    fireEvent.click(document.getElementById("lightweight-undo-btn")!);
-    expect(dialogStore.getState().actionConfirm.isOpen).toBe(true);
-
-    await act(async () => {
-      fireEvent.click(document.getElementById("lightweight-wake-workbench-btn")!);
-    });
-    expect(ipcCalls.some((c) => c.cmd === "wake_workbench_from_tray")).toBe(true);
-  });
-
-  it("only confirms an accepted lightweight command and clears the result when the command changes", async () => {
-    const old = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    try {
-      const updateCommand = (cmd: string) => {
-        const snap = makeSnapshot({
-          system_tray: { ...makeSnapshot().system_tray!, runtime_mode: "headless_mcp", builtin_mcp_stdio_cmd: cmd },
-        });
-        wb.SNAP = snap;
-        hudStore.getState().setSnapshot(snap);
-        syncSystemTrayAndLightweightUi();
-      };
-      const command = 'keystave-desktop-tauri --mcp --vault "/tmp/demo project"';
-      updateCommand(command);
-      render(<WorkspaceOverlaysIsland />);
-      const button = document.getElementById("lightweight-copy-mcp-btn")!;
-      const hud = document.getElementById("ks-lightweight-mcp-hud")!;
-      await act(async () => { fireEvent.click(button); });
-      expect(writeText).toHaveBeenCalledWith(command);
-      expect(button.textContent).toBe("复制 MCP 命令");
-      expect(hud.querySelector('[role="alert"]')).not.toBeNull();
-      await act(async () => { fireEvent.click(button); });
-      expect(button.textContent).toBe("已复制");
-      expect(hud.querySelector('[role="alert"]')).toBeNull();
-      act(() => updateCommand("keystave mcp"));
-      expect(button.textContent).toBe("复制 MCP 命令");
-      expect(ipcCalls).toHaveLength(0);
-    } finally {
-      if (old) Object.defineProperty(navigator, "clipboard", old);
-      else Reflect.deleteProperty(navigator, "clipboard");
-    }
   });
 
   it("updates overlay copy reactively when HUD language switches", () => {

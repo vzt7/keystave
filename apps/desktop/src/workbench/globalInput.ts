@@ -62,8 +62,6 @@ import {
 } from "./settings/appZoom.ts";
 import { setOptimisticHighlightedEntity, sidebarStore } from "./sidebar/sidebarStore.ts";
 import { closeActiveCustomSelect, isCustomSelectOpen } from "./toolbar/customSelect.ts";
-import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
-import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
 let boundOutsideClickDoc: Document | null = null;
 
@@ -521,13 +519,6 @@ export function wireGlobalShortcuts(): void {
       return;
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
-      if (wb.systemTrayUiState.trayMenuOpen) {
-        wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-          type: "close_tray_menu",
-        });
-        syncSystemTrayAndLightweightUi();
-        return;
-      }
       if (isCustomSelectOpen()) {
         closeActiveCustomSelect();
         return;

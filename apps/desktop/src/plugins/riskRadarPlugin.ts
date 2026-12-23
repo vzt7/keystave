@@ -281,7 +281,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
   let expandedAuditNodeId: string | null = null;
   let auditKpiFilter: "all" | "critical" | "warning" = "all";
   let auditSearchQuery = "";
-  let lastAuditProjectId = "";
   let mountedRightDrawerContainer: HTMLElement | null = null;
   let riskFilterIndicator: SlidingTabIndicatorHandle | null = null;
   let riskFilterGroupElement: HTMLElement | null = null;
@@ -339,7 +338,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       expandedAuditNodeId = null;
       auditKpiFilter = "all";
       auditSearchQuery = "";
-      lastAuditProjectId = "";
       riskFilterIndicator?.disconnect();
       riskFilterIndicator = null;
       riskFilterGroupElement = null;
@@ -714,6 +712,13 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       });
 
       // 2. Right Drawer Tab (`risk-radar` — Consolidated Audit Panel with Search, Hover Highlight & Inline Accordion)
+      // The host releases hidden rows. Remember only the last list position, independent of the open file.
+      let auditProject = "";
+      let renderedListScope = "";
+      let detachedScrollTop = 0;
+      const listScope = (snap: WorkbenchSnapshot) =>
+        JSON.stringify([auditProject, snap.active_branch_id, auditKpiFilter, auditSearchQuery]);
+
       const syncExpandedAuditItemInPlace = (
         container: HTMLElement,
         targetExpandedId: string | null,
@@ -736,13 +741,9 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           return matchesRiskAuditQuery(item, auditSearchQuery);
         });
 
-      const buildRenderDataKey = (
-        snap: WorkbenchSnapshot,
-        allSorted: NodeRiskAssessment[],
-        lang: "zh" | "en",
-      ) => {
+      const buildRenderDataKey = (allSorted: NodeRiskAssessment[], lang: "zh" | "en") => {
         const th = getCurrentThresholds();
-        return `${snap.active_project_id || ""}|${snap.active_branch_id}|${allSorted.map((a) => `${a.cleanId}:${a.riskScore}:${a.node.status}`).join(",")}|${lang}|${auditKpiFilter}|${auditSearchQuery}|${th.hubMinDownstream}|${th.criticalThreshold}`;
+        return `${allSorted.map((a) => `${a.cleanId}:${a.riskScore}:${a.node.status}`).join(",")}|${lang}|${th.hubMinDownstream}|${th.criticalThreshold}`;
       };
 
       const renderRankingListHtml = (
@@ -1030,9 +1031,9 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         lang: "zh" | "en",
         forceRebuild = false,
       ) => {
-        const currentProjectId = snap.active_project_id || "";
-        if (currentProjectId !== lastAuditProjectId) {
-          lastAuditProjectId = currentProjectId;
+        const currentProject = JSON.stringify([snap.active_project_id, snap.active_project_root]);
+        if (currentProject !== auditProject) {
+          auditProject = currentProject;
           auditSearchQuery = "";
           auditKpiFilter = "all";
         }
@@ -1057,13 +1058,16 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           expandedAuditNodeId = allSorted[0]?.cleanId ?? null;
         }
 
-        const renderDataKey = buildRenderDataKey(snap, allSorted, lang);
+        const renderDataKey = buildRenderDataKey(allSorted, lang);
+        const nextScope = listScope(snap);
+        const sameList = renderedListScope === nextScope;
         const existingWrap = container.querySelector?.(".ks-plugin-drawer-wrap") as
           | HTMLElement
           | null
           | undefined;
         if (
           !forceRebuild &&
+          sameList &&
           existingWrap &&
           container.dataset &&
           container.dataset.renderedRiskKey === renderDataKey
@@ -1072,7 +1076,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           return;
         }
 
-        const prevScrollTop = existingWrap ? existingWrap.scrollTop : 0;
+        const prevScrollTop = sameList ? existingWrap?.scrollTop ?? detachedScrollTop : 0;
+        renderedListScope = nextScope;
         if (container.dataset) {
           container.dataset.renderedRiskKey = renderDataKey;
         }
@@ -1137,8 +1142,9 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             (a, b) => b.riskScore - a.riskScore,
           );
           const nextFiltered = filterAssessments(latestSorted);
+          renderedListScope = listScope(snap);
           if (container.dataset) {
-            container.dataset.renderedRiskKey = buildRenderDataKey(snap, latestSorted, lang);
+            container.dataset.renderedRiskKey = buildRenderDataKey(latestSorted, lang);
           }
           const countEl = container.querySelector?.("[data-audit-section-count]") as
             | HTMLElement
@@ -1241,6 +1247,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           renderRiskDrawerBody(container, snap, lang);
           return () => {
             if (mountedRightDrawerContainer === container) {
+              detachedScrollTop = container.querySelector<HTMLElement>(".ks-plugin-drawer-wrap")?.scrollTop ?? 0;
               mountedRightDrawerContainer = null;
             }
           };
@@ -1551,7 +1558,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       expandedAuditNodeId = null;
       auditKpiFilter = "all";
       auditSearchQuery = "";
-      lastAuditProjectId = "";
       mountedRightDrawerContainer = null;
       riskFilterIndicator?.disconnect();
       riskFilterIndicator = null;

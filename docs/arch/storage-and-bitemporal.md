@@ -89,6 +89,8 @@ The graph is derived. **History and the recovery marker are local state**. `Vaul
 
 The M1 latency gate measures three genuine single-file edits without concurrent fixture flushes from the other M1 tests. The fastest sync must stay below 5 ms and recall over 1,000 nodes below 3 ms. A separate two-connection test exercises concurrent ID allocation and undo ordering.
 
+The M2 layout gate times ten warmed `Vault::compute_layout` calls that include what-if branches and skip coordinate writes. The fastest must stay below 3 ms for at least 500 nodes. Other M2 fixtures run outside the timing window, and each previous scene is dropped after the timer stops.
+
 ## 4. Bi-Temporal Queries & Non-Destructive `stale` Cascade
 
 1. **Historical queries.** [Core history](../../crates/keystave-core/src/graph/history.rs) supplies both recall and scene layouts. [Shared slices](../../tests/history-slices.json) exercise both Rust and TypeScript.

@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::RwLock;
 use std::thread;
 use std::time::Instant;
 
@@ -11,6 +12,9 @@ use keystave_core::{
 };
 use serde_json::json;
 use tempfile::TempDir;
+
+// Other fixtures may run together, but keep their writes out of the layout timing window.
+static FIXTURE_IO: RwLock<()> = RwLock::new(());
 
 #[test]
 fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
@@ -114,16 +118,18 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
             .unwrap();
     }
 
-    // Warm up prepared statements & persist layout, then benchmark pure layout computation
-    // (best of 10 so transient OS thread preemption on shared CI runners never masks steady-state latency)
+    // Time each complete Vault call, excluding destruction of the previous scene.
     let scene_1 = vault.compute_layout(true, true).unwrap();
+    let exclusive = FIXTURE_IO.write().unwrap();
     let mut elapsed_us = u128::MAX;
     let mut scene_2 = vault.compute_layout(true, false).unwrap();
     for _ in 0..10 {
         let layout_start = Instant::now();
-        scene_2 = vault.compute_layout(true, false).unwrap();
+        let next = vault.compute_layout(true, false).unwrap();
         elapsed_us = elapsed_us.min(layout_start.elapsed().as_micros());
+        scene_2 = next;
     }
+    drop(exclusive);
 
     println!(
         "[M2 Benchmark] {} nodes across 4 tracks & 2 what-if branches laid out in {}us (<3000us)",
@@ -191,6 +197,7 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
 
 #[test]
 fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = Vault::init(tmp.path()).unwrap();
 
@@ -509,6 +516,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
 
 #[test]
 fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = Vault::init(tmp.path()).unwrap();
 
@@ -698,6 +706,7 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
 
 #[test]
 fn test_what_if_invalidation_persists_in_markdown_and_survives_rebuild() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = Vault::init(tmp.path()).unwrap();
 
@@ -889,6 +898,7 @@ fn test_what_if_invalidation_persists_in_markdown_and_survives_rebuild() {
 
 #[test]
 fn test_what_if_update_meta_and_clone_persist_across_rebuild() {
+    let _guard = FIXTURE_IO.read().unwrap();
     let tmp = TempDir::new().unwrap();
     let mut vault = Vault::init(tmp.path()).unwrap();
 

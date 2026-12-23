@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { confirmActionConfirmModal } from "../core/modals.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
+import { resolveI18nText } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { resetDrawerStoreForTest } from "../drawer/drawerStore.ts";
@@ -282,15 +283,16 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
   const sourceMenuLabels = Array.from(
     menuEl?.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label") ?? [],
   ).map((el) => el.textContent);
+  const revealLabel = resolveI18nText("zh", "tree.ctxRevealInFinder");
   expect(sourceMenuLabels).toEqual([
     "AI 提炼",
     "发送到 AI 助理上下文",
     "重命名",
-    "在 Finder 中显示",
+    revealLabel,
     "移到废纸篓…",
   ]);
 
-  // Right-clicking a case document exposes Focus Only + Pin to Agent + Reveal in Finder (no Trash)
+  // Case documents support focus, pin and reveal, but cannot be trashed.
   const caseRow = listEl.querySelector<HTMLElement>(
     '.tree-item[data-rel-path="cases/01-kickoff.md"]',
   )!;
@@ -299,9 +301,9 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
   const caseMenuLabels = Array.from(
     caseMenuEl.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label"),
   ).map((el) => el.textContent);
-  expect(caseMenuLabels).toEqual(["仅聚焦此卷宗", "发送到 AI 助理上下文", "在 Finder 中显示"]);
+  expect(caseMenuLabels).toEqual(["仅聚焦此卷宗", "发送到 AI 助理上下文", revealLabel]);
 
-  // Right-clicking cases/ tier header exposes only Reveal in Finder (no disabled items, no leading divider)
+  // The cases/ tier header offers only reveal, with no disabled items or leading divider.
   const casesFolderRow = listEl.querySelector<HTMLElement>(
     '.tree-folder-row[data-folder-tier="cases"]',
   )!;
@@ -312,7 +314,7 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
   const tierMenuLabels = Array.from(
     tierMenuEl.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label"),
   ).map((el) => el.textContent);
-  expect(tierMenuLabels).toEqual(["在 Finder 中显示"]);
+  expect(tierMenuLabels).toEqual([revealLabel]);
 
   act(() => {
     closeTreeContextMenu();

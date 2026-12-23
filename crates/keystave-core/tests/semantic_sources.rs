@@ -69,7 +69,11 @@ impl Drop for MockSourceEmbedServer {
 }
 
 fn handle_connection(stream: &mut TcpStream, axis: usize, embedded_texts: &AtomicUsize) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    // macOS can inherit the listener's nonblocking mode before the request arrives.
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
     let mut buf = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end = loop {

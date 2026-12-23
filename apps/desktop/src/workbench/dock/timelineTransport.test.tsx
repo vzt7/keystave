@@ -31,7 +31,8 @@ let globalShortcutsBound = false;
 
 beforeEach(() => {
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-    invoke: async () => ({}),
+    // An empty object would replace the entire scene when the scrubber reply arrives.
+    invoke: async () => ({ snapshot_omitted: true }),
   };
   stopTimelinePlayback();
   resetDockStoreForTest();
@@ -239,11 +240,14 @@ function dispatchRealMouseClick(el: HTMLElement): void {
   });
 }
 
-test("play button toggles icon-only play/pause SVGs without text spans", () => {
+test("play button toggles icon-only play/pause SVGs without text spans", async () => {
   const playBtn = document.getElementById("timeline-play-btn") as HTMLButtonElement;
   expect(playBtn.querySelector("span")).toBeNull();
 
-  playBtn.click();
+  await act(async () => {
+    playBtn.click();
+  });
+  expect(hudStore.getState().snapshot?.scene.nodes).toHaveLength(2);
   expect(wb.timelinePlaying).toBe(true);
   expect(playBtn.classList.contains("playing")).toBe(true);
   expect(playBtn.querySelector("span")).toBeNull();

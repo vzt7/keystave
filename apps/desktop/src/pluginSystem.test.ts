@@ -3157,12 +3157,19 @@ test("canvas.view slot enforces protected/slug IDs, lifecycle dispose, circuit b
   };
 
   try {
-    (globalThis as any).window = { localStorage: storageStub };
+    (globalThis as any).window = {
+      localStorage: storageStub,
+      requestIdleCallback: queueMicrotask,
+    };
     const snap = createMockSnapshot();
     wb.SNAP = snap as any;
 
     const env = createMockEnvironment(snap);
-    env.onCanvasViewUnregistered = (viewId) => handleCanvasViewUnregistered(viewId);
+    let unregisteredView: string | undefined;
+    env.onCanvasViewUnregistered = (viewId) => {
+      handleCanvasViewUnregistered(viewId);
+      unregisteredView = viewId;
+    };
     env.onSlotsChanged = () => syncCanvasViewsWithHost();
     const host = new KeystavePluginHost(env);
     wb.pluginHost = host;
@@ -3270,6 +3277,7 @@ test("canvas.view slot enforces protected/slug IDs, lifecycle dispose, circuit b
     // Disable plugin -> disposes handle and falls back to builtin
     await host.setPluginEnabled("ext.view-good", false);
     assert.strictEqual(disposeCount, 1);
+    assert.strictEqual(unregisteredView, "good-view", "The fallback must complete without a disposal error");
     assert.strictEqual(wb.activeCanvasViewId, "builtin");
 
     // 3. Throwing mount falls back immediately; 3 faults trip circuit-broken
@@ -3721,6 +3729,7 @@ test("Phase A: bootstrap guards EditorBridge to writable sources/* and forwards 
       querySelectorAll: () => [],
     };
     (globalThis as Record<string, unknown>).window = {
+      requestIdleCallback: queueMicrotask,
       __TAURI__: {
         core: {
           invoke: async (cmd: string, args: { command?: string; payload?: unknown }) => {

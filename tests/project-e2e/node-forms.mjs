@@ -54,6 +54,8 @@ try {
           wx: x * rig.cosYaw + y * rig.sinYaw, wy: -x * rig.sinYaw + y * rig.cosYaw, wz: 0,
           archetypeCode: arch + (row % 2) * 16, statusRgb: colors[arch].match(/../g).map((s) => parseInt(s, 16) / 255),
           isFocused: row >= 2, isHovered: false, isStale: false, inSpotlight: true, animPhase: 0,
+          // Maximum idle weight from gpuScene3d must leave the pigment unchanged.
+          emphasisMix: row >= 2 ? 1 : 0.08,
         });
       }
     }

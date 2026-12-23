@@ -1636,12 +1636,13 @@ void main() {
   vec3 rawShellLin = srgbToLinear(u_sculptureColors[0]);
   vec3 bodyAlbedo = mix(rawShellLin, srgbToLinear(pigment), clamp(0.89 + u_accentMix * 0.25, 0.0, 1.0));
   // Tint the finished pigment so even a fully class-colored body responds to custom highlights.
-  // Move each channel at most halfway toward white or black, preserving the class pigment.
-  vec3 highlight = u_sculptureColors[1] * (0.5 * emphasisMix);
+  // Share the halo's activation curve so a resting node's weight (up to 0.08) never tints it.
+  float highlightMix = isDimmedDoc ? 0.0 : smoothstep(0.12, 1.0, emphasisMix);
+  vec3 highlight = u_sculptureColors[1] * (0.5 * highlightMix);
   bodyAlbedo += max(highlight, 0.0) - abs(highlight) * bodyAlbedo;
   vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
   float dPx = length(deltaPx);
-  float haloStrength = isDimmedDoc ? 0.0 : smoothstep(0.12, 1.0, emphasisMix) * (broken ? 0.5 : 1.0);
+  float haloStrength = highlightMix * (broken ? 0.5 : 1.0);
   float radius = dPx / max(v_screenRadius, 1.5);
   float halo = haloStrength * 0.32 * exp(-2.15 * radius * radius);
 
@@ -2151,6 +2152,7 @@ export function deriveVolumetricBackdropAccent(colors: readonly RgbTriple[]): Rg
 }
 
 export class KeystaveSdfStudioRenderer {
+  private readonly directOnly: boolean;
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGL2RenderingContext | null = null;
   private screenGl: WebGL2RenderingContext | null = null;
@@ -2193,7 +2195,12 @@ export class KeystaveSdfStudioRenderer {
 
   private initAttempted = false;
 
+  public constructor({ directOnly = false } = {}) {
+    this.directOnly = directOnly;
+  }
+
   private resetGlResources(): void {
+    this.hdrOutputActive = false;
     this.programs = null;
     this.backdropVao = null;
     this.slabVao = null;
@@ -2221,17 +2228,26 @@ export class KeystaveSdfStudioRenderer {
         gl.getExtension("EXT_color_buffer_float") !== null &&
         gl.getExtension("EXT_float_blend") !== null &&
         gl.getExtension("OES_texture_float_linear") !== null;
-      if (!this.buildPrograms(gl)) {
+      const quadVbo = gl.createBuffer();
+      const sInstBuf = gl.createBuffer();
+      const nInstBuf = gl.createBuffer();
+      const bVao = gl.createVertexArray();
+      const sVao = gl.createVertexArray();
+      const nVao = gl.createVertexArray();
+      const nodeTexture = gl.createTexture();
+      if (!quadVbo || !sInstBuf || !nInstBuf || !bVao || !sVao || !nVao || !nodeTexture ||
+          !this.buildPrograms(gl)) {
+        for (const buf of [quadVbo, sInstBuf, nInstBuf]) gl.deleteBuffer(buf);
+        for (const vao of [bVao, sVao, nVao]) gl.deleteVertexArray(vao);
+        gl.deleteTexture(nodeTexture);
         return false;
       }
 
       const quadVerts = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]);
-      const quadVbo = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
       gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
 
       // Backdrop VAO
-      const bVao = gl.createVertexArray();
       gl.bindVertexArray(bVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
       gl.enableVertexAttribArray(0);
@@ -2239,13 +2255,11 @@ export class KeystaveSdfStudioRenderer {
       this.backdropVao = bVao;
 
       // Slab VAO (shared by territory_field and slab passes)
-      const sVao = gl.createVertexArray();
       gl.bindVertexArray(sVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-      const sInstBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, sInstBuf);
       gl.bufferData(gl.ARRAY_BUFFER, this.slabInstanceData.byteLength, gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(1);
@@ -2259,21 +2273,17 @@ export class KeystaveSdfStudioRenderer {
       this.slabInstanceBuffer = sInstBuf;
 
       // Node VAO (shared by ao_splat and node passes)
-      const nVao = gl.createVertexArray();
       gl.bindVertexArray(nVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-      const nInstBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, nInstBuf);
       gl.bufferData(gl.ARRAY_BUFFER, this.nodeOrder.byteLength, gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(1);
       gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 4, 0);
       gl.vertexAttribDivisor(1, 1);
-      this.nodeTexture = gl.createTexture();
-      if (!this.nodeTexture) return false;
-
+      this.nodeTexture = nodeTexture;
       this.nodeVao = nVao;
       this.nodeInstanceBuffer = nInstBuf;
 
@@ -2303,6 +2313,7 @@ export class KeystaveSdfStudioRenderer {
       return false;
     }
     if (!this.initGlBuffersAndPrograms(gl)) {
+      this.resetGlResources();
       this.initAttempted = false;
       return false;
     }
@@ -2347,7 +2358,7 @@ export class KeystaveSdfStudioRenderer {
       return this.screenGl;
     }
 
-    if (typeof document === "undefined") return null;
+    if (this.directOnly || typeof document === "undefined") return null;
 
     if (!this.initAttempted) {
       this.initAttempted = true;
@@ -3176,5 +3187,6 @@ export class KeystaveSdfStudioRenderer {
   }
 }
 
-export const sharedSdfStudioRenderer = new KeystaveSdfStudioRenderer();
+// A detached workbench renderer must reach Canvas2D fallback, even when offscreen WebGL works.
+export const sharedSdfStudioRenderer = new KeystaveSdfStudioRenderer({ directOnly: true });
 

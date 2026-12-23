@@ -29,6 +29,7 @@ import {
   initCanvasGlRuntime,
   batchColorRgb01,
   parseCssColorToRgb01,
+  registerGlContextLifecycleListener,
   runScheduledCanvasPasses,
   setCanvasRendererMode,
 } from "./gl/glContext.ts";
@@ -122,7 +123,7 @@ import {
   hasActiveNodeTemporalTransitions,
   stepNodeTemporalTransition,
 } from "./nodeTemporal.ts";
-import { EDGE_STRIP_VERTEX_SHADER } from "./gl/shaders/edge.vert.glsl.ts";
+import { EDGE_SPRITE_VERTEX_SHADER, EDGE_STRIP_VERTEX_SHADER } from "./gl/shaders/edge.vert.glsl.ts";
 import {
   EDGE_SPRITE_FRAGMENT_SHADER,
   EDGE_STRIP_FRAGMENT_SHADER,
@@ -1555,16 +1556,19 @@ function createMockWebGL2Context(): WebGL2RenderingContext {
     deleteProgram: () => {},
     getUniformLocation: () => ({}),
     createBuffer: () => ({}),
+    deleteBuffer: () => {},
     bindBuffer: () => {},
     bufferData: () => {},
     bufferSubData: () => {},
     createVertexArray: () => ({}),
+    deleteVertexArray: () => {},
     bindVertexArray: () => {},
     enableVertexAttribArray: () => {},
     vertexAttribPointer: () => {},
     vertexAttribIPointer: () => {},
     vertexAttribDivisor: () => {},
     createTexture: () => ({}),
+    deleteTexture: () => {},
     bindTexture: () => {},
     texParameteri: () => {},
     texImage2D: () => {},
@@ -1595,6 +1599,58 @@ function createMockWebGL2Context(): WebGL2RenderingContext {
 }
 
 describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback (T2.1)", () => {
+  it("stays on Canvas2D through failed acquisition and restoration until the screen renderer is ready", () => {
+    const mockGl = createMockWebGL2Context();
+    let available = false;
+    let attempts = 0;
+    const main = {
+      getContext: () => { attempts++; return available ? mockGl : null; },
+    } as unknown as HTMLCanvasElement;
+    const overlay = { getContext: () => ({}) } as unknown as HTMLCanvasElement;
+    const previousMode = getCanvasRendererMode();
+    setCanvasRendererMode("gl");
+    const runtime = new CanvasGlRuntime(main, overlay);
+    const restored: WebGL2RenderingContext[] = [];
+    const unsubscribe = registerGlContextLifecycleListener({ onRestored: (gl) => restored.push(gl) });
+    const g = globalThis as { document?: unknown };
+    const previousDocument = g.document;
+    let offscreenAttempts = 0;
+    g.document = { createElement: () => { offscreenAttempts++; return main; } };
+    try {
+      assert.equal(runtime.getEffectiveMode(), "canvas2d");
+      assert.equal(runtime.getGlContext(), null);
+      assert.equal(attempts, 1, "pass queries must not retry initialization");
+      available = true;
+      runtime.syncCanvasDimensions(1280, 800);
+      assert.equal(runtime.getGlContext(), mockGl);
+      assert.equal(restored.length, 0);
+
+      runtime.handleContextLost();
+      sharedSdfStudioRenderer.prewarm();
+      assert.equal(offscreenAttempts, 0);
+      const createTexture = mockGl.createTexture;
+      Object.assign(mockGl, { createTexture: () => null });
+      runtime.handleContextRestored();
+      assert.equal(runtime.getEffectiveMode(), "canvas2d");
+      assert.equal(runtime.getGlContext(), null);
+      assert.equal(sharedSdfStudioRenderer.prewarm(), false);
+      assert.equal(offscreenAttempts, 0);
+      assert.equal(restored.length, 0);
+
+      mockGl.createTexture = createTexture;
+      runtime.syncCanvasDimensions(1280, 800);
+      runtime.syncCanvasDimensions(1280, 800);
+      assert.equal(runtime.getGlContext(), mockGl);
+      assert.equal(sharedSdfStudioRenderer.getActiveGlContext(), mockGl);
+      assert.deepEqual(restored, [mockGl]);
+    } finally {
+      g.document = previousDocument;
+      unsubscribe();
+      runtime.setRequestedMode("canvas2d");
+      setCanvasRendererMode(previousMode);
+    }
+  });
+
   it("runs §5.7 pass scheduler in canonical 3D and 2D pass order", () => {
     const executed3d = runScheduledCanvasPasses("3d", {
       node_captions: () => {},
@@ -1755,6 +1811,11 @@ describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback 
 });
 
 describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
+  it("bounds comet quads by core, halo and AA, independently of packed trail data and RGB", () => {
+    assert.deepEqual(EDGE_SPRITE_VERTEX_SHADER.match(/\bstrokeW\s*=\s*[^;]+/g), ["strokeW = kind == 0 ? 0.0 : extra"]);
+    assert.match(EDGE_SPRITE_VERTEX_SHADER, /quadExtent = max\(sizeWorld, haloR\) \+ strokeW \+ 2\.0 \//);
+  });
+
   it("uploads wire endpoints by mapped slot and updates only changed texture rows", () => {
     const gl = createMockWebGL2Context();
     const texture = new WireEndpointTexture();

@@ -1,6 +1,7 @@
 // Single WebGL2 screen context (`#bitemporal-graph-canvas`), Canvas 2D overlay (`#ks-canvas-overlay`),
 // `webglcontextlost` fallback to `canvas2d`, 2D backdrop shader, and §5.7 pass scheduler (T2.1).
 import { sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
+import { wakeCanvasFrameLoop } from "../idleThrottle.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 
 export const CANVAS_RENDERER_STORAGE_KEY = "keystave_canvas_renderer_v1";
@@ -270,7 +271,8 @@ export class CanvasGlRuntime {
   private gl: WebGL2RenderingContext | null = null;
   private requestedMode: CanvasRendererMode;
   private contextLost = false;
-  private glInitAttempted = false;
+  private restorePending = false;
+  private retryAfterMs = 0;
   private backdrop2dProgram: Backdrop2DGlProgram | null = null;
 
   public constructor(
@@ -305,9 +307,10 @@ export class CanvasGlRuntime {
   }
 
   public setRequestedMode(mode: CanvasRendererMode): void {
-    if (this.requestedMode === mode) return;
+    if (this.requestedMode === mode && (mode === "canvas2d" || this.isGlActive())) return;
     this.requestedMode = mode;
     if (mode === "gl") {
+      this.retryAfterMs = 0;
       this.ensureGlReady();
     } else {
       sharedSdfStudioRenderer.attachScreenGlContext(null);
@@ -328,13 +331,10 @@ export class CanvasGlRuntime {
   }
 
   public getEffectiveMode(): CanvasRendererMode {
-    if (this.requestedMode !== "gl" || this.contextLost) {
-      return "canvas2d";
-    }
-    if (!this.gl && !this.ensureGlReady()) {
-      return "canvas2d";
-    }
-    return this.gl ? "gl" : "canvas2d";
+    // A browser context can exist even when the SDF programs or buffers failed to initialize.
+    return this.requestedMode === "gl" && !this.contextLost && this.gl &&
+      sharedSdfStudioRenderer.isDirectScreenMode() && sharedSdfStudioRenderer.getActiveGlContext() === this.gl
+      ? "gl" : "canvas2d";
   }
 
   public isGlActive(): boolean {
@@ -347,22 +347,23 @@ export class CanvasGlRuntime {
 
   public handleContextLost(): void {
     this.contextLost = true;
+    this.gl = null;
+    this.restorePending = false;
     this.backdrop2dProgram = null;
     sharedSdfStudioRenderer.attachScreenGlContext(null);
     for (const listener of contextLostListeners) {
       listener();
     }
+    wakeCanvasFrameLoop();
   }
 
   public handleContextRestored(): void {
     this.contextLost = false;
-    this.glInitAttempted = false;
+    this.restorePending = true;
+    this.retryAfterMs = 0;
     this.backdrop2dProgram = null;
-    if (this.requestedMode === "gl" && this.ensureGlReady() && this.gl) {
-      for (const listener of contextRestoredListeners) {
-        listener(this.gl);
-      }
-    }
+    if (this.requestedMode === "gl") this.ensureGlReady();
+    wakeCanvasFrameLoop();
   }
 
   private ensureGlReady(): boolean {
@@ -371,8 +372,7 @@ export class CanvasGlRuntime {
     if (!this.overlayCanvas && this.overlayCtx) {
       return false;
     }
-    if (!this.gl && !this.glInitAttempted) {
-      this.glInitAttempted = true;
+    if (!this.gl) {
       try {
         this.gl = this.mainCanvas.getContext("webgl2", {
           alpha: true,
@@ -384,10 +384,11 @@ export class CanvasGlRuntime {
         this.gl = null;
       }
     }
-    if (!this.gl) return false;
-    if (!sharedSdfStudioRenderer.isDirectScreenMode()) {
-      if (!sharedSdfStudioRenderer.attachScreenGlContext(this.gl)) {
-        return false;
+    if (!this.gl || !sharedSdfStudioRenderer.attachScreenGlContext(this.gl)) return false;
+    if (this.restorePending) {
+      this.restorePending = false;
+      for (const listener of contextRestoredListeners) {
+        listener(this.gl);
       }
     }
     return true;
@@ -423,8 +424,9 @@ export class CanvasGlRuntime {
     const mode = getCanvasRendererMode();
     if (mode !== this.requestedMode) {
       this.setRequestedMode(mode);
-    } else if (mode === "gl" && !this.contextLost) {
-      this.ensureGlReady();
+    } else if (mode === "gl" && !this.contextLost && !this.isGlActive() && performance.now() >= this.retryAfterMs) {
+      // Retry on the first fallback frame, then limit repeated failures to once per second.
+      if (!this.ensureGlReady()) this.retryAfterMs = performance.now() + 1000;
     }
   }
 

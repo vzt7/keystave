@@ -233,7 +233,7 @@ layout(location = 4) in vec4 a_color1;
 //            4 = falsifies cross, 5 = supersedes bar; 1, 4 and 5 are oriented along the wire)
 //   y = phaseOffset (for comet) or fixedT (for chevron/ring/disc)
 //   z = radiusOrLen (world units)
-//   w = encodedExtra (for comet: trailIdx + 10.0 * targetParticleWeight + 100.0 * highlightMix;
+//   w = encodedExtra (for comet: trailIdx + 4 * (quantizedTargetWeight + 128 * is3dMode);
 //                     for chevron/ring: strokeWidth)
 layout(location = 5) in vec4 a_spriteParams;
 
@@ -275,7 +275,8 @@ void main() {
 
   vec3 col = a_color0.rgb;
   float alpha = baseAlpha;
-  float strokeW = extra;
+  // Comets use extra for packed trail data. Their core and halo define the full footprint.
+  float strokeW = kind == 0 ? 0.0 : extra;
   float haloR = 0.0;
 
   if (kind == 0) {
@@ -303,7 +304,6 @@ void main() {
     float weightScale = 0.65 + 0.35 * pWeight;
     sizeWorld = a_spriteParams.z * (1.0 - float(trailIdx) * 0.24) * weightScale;
     haloR = (is3dMode > 0.5 && trailIdx == 0) ? (sizeWorld * 2.05) : 0.0;
-    strokeW = sampleCol.r + floor(sampleCol.g * 255.0) * 2.0 + floor(sampleCol.b * 255.0) * 512.0;
   } else if (kind == 1 || kind >= 4) {
     col = a_color1.rgb;
   }

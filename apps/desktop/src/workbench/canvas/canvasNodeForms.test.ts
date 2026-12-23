@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   NODE_MESH_FAMILY_IDS,
   buildFalsifiedMeshVariant,
+  resolveMeshMaterialPalette,
   resolveNodeMesh,
   resolveNodeMeshForStatus,
 } from "../../meshes3d.ts";
@@ -134,6 +135,26 @@ describe("SDF sculpture modules", () => {
 });
 
 describe("Canvas2D fallback meshes", () => {
+  it("tints active book pages on what-if branches and preserves mainline paper, details and status colors", () => {
+    const theme = { accentHex: "#EAB308", coreHex: "#FFEEDD" };
+    const token = { accentHex: "#1234AB", textHex: "#AAAABB" };
+    for (const family of NODE_MESH_FAMILY_IDS) {
+      const book = resolveNodeMesh(family, "principle_keystone");
+      assert.ok(book.faces.some(({ ink }) => ink === "pages"));
+      const palette = (branch: string, status = "active") =>
+        resolveMeshMaterialPalette(family, theme, status, branch, false, token).inks;
+      const main = palette("main");
+      const alternative = palette("what-if/alternate");
+      assert.deepEqual(main.pages, main.paper);
+      assert.deepEqual(alternative.pages, [0x12, 0x34, 0xab]);
+      assert.deepEqual(alternative.bronze, main.bronze);
+      assert.deepEqual(alternative.paper, main.paper);
+      for (const status of ["stale", "falsified"]) {
+        assert.deepEqual(palette("what-if/alternate", status), palette("main", status));
+      }
+    }
+  });
+
   it("share one geometry across mesh families", () => {
     for (const archetype of NODE_FORM_ARCHETYPES) {
       const plaster = resolveNodeMesh("plaster", archetype);

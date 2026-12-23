@@ -11,7 +11,7 @@ import {
 
 type Point = [number, number];
 type Vertex = [number, number, number];
-type Ink = "body" | "paper" | "bronze" | "handle" | "cut";
+type Ink = "body" | "paper" | "pages" | "bronze" | "handle" | "cut";
 type Face = { indices: number[]; ink: Ink; shade: number };
 
 export interface Prebuilt3DMeshAsset {
@@ -192,7 +192,7 @@ function buildForm(id: NodeMeshArchetypeId, broken: boolean): Prebuilt3DMeshAsse
     case "principle_keystone":
       for (const s of [-1, 1]) {
         extrude(rect(s * 0.505, -0.17, 0.505, 0.08), -0.72, 0.72, "bronze");
-        extrude(rect(s * 0.48, 0.04, 0.48, 0.14), -0.62, 0.62, "paper");
+        extrude(rect(s * 0.48, 0.04, 0.48, 0.14), -0.62, 0.62, "pages");
         for (const z of [-0.26, -0.05, 0.16]) extrude(rect(s * 0.47, 0.19, 0.29, 0.012), z, z + 0.045, "bronze");
       }
       break;
@@ -308,12 +308,14 @@ export function resolveMeshMaterialPalette(
   branchColors?: { readonly accentHex: string; readonly textHex: string },
 ): ThemeMeshMaterialPalette {
   const broken = effectiveStatus === "falsified";
+  const branchTint = !broken && effectiveStatus !== "stale" && branchId !== "main";
   const accent = effectiveStatus === "stale" ? "#F59E0B" :
-    !broken && branchId !== "main" ? (branchColors ?? resolveWhatIfBranchVisualToken(branchId)).accentHex :
+    branchTint ? (branchColors ?? resolveWhatIfBranchVisualToken(branchId)).accentHex :
     themeAccent.accentHex;
   const rgb = hexToRgbTuple(accent);
   const body = broken ? muted(rgb) : rgb;
   const paper: Vertex = family === "frosted" ? [226, 241, 250] : [248, 244, 230];
+  const paperInk = broken ? muted(paper) : paper;
   const bronze: Vertex = family === "contour" ? [152, 143, 117] : [175, 128, 72];
   const cut: Vertex = [244, 63, 94];
   return {
@@ -323,7 +325,8 @@ export function resolveMeshMaterialPalette(
     glow: isFocused ? `rgba(${(broken ? cut : rgb).join(",")},${broken ? 0.16 : 0.32})` : null,
     inks: {
       body,
-      paper: broken ? muted(paper) : paper,
+      paper: paperInk,
+      pages: branchTint ? body : paperInk,
       bronze: broken ? muted(bronze) : bronze,
       handle: [body[0] * 0.8, body[1] * 0.83, body[2] * 0.86],
       cut,

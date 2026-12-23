@@ -83,6 +83,7 @@ import {
 import {
   buildMcpClientSnippet,
   buildMcpSelfCheckRpc,
+  MCP_CLIENT_SPECS,
   summarizeMcpSelfCheck,
   isLightweightMcpMode,
   resolveMcpWorkspaceVaultPath,
@@ -345,15 +346,14 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     'id="agent-quick-enable-btn"',
     'id="agent-copy-onboard-prompt-btn"',
     'id="agent-hijack-open-byok-btn"',
-    'kind: "prompt"',
-    'kind: "cursor"',
-    'kind: "dsh"',
-    'kind: "opencode"',
-    'kind: "codex"',
-    'kind: "pi"',
+    "MCP_CLIENT_SPECS.map",
   ]) {
     assert.ok(agentLaunchpadMarkup.includes(token), `AgentLaunchpadIsland.tsx missing ${token}`);
   }
+  assert.deepEqual(
+    MCP_CLIENT_SPECS.map((spec) => spec.kind),
+    ["prompt", "cursor", "dsh", "opencode", "codex", "pi"],
+  );
   assert.equal(agentLaunchpadMarkup.includes("ap-launchpad-grid"), false, "launchpad switches tracks via tabs instead of tiling side by side");
   assert.ok(!html.includes('id="agent-launchpad-builtin-card"'));
   assert.ok(!html.includes('id="agent-hijack-open-mcp-btn"'));
@@ -1082,7 +1082,8 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
     new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
     "utf8",
   );
-  assert.ok(launchpadMarkupForHijack.includes('kind: "prompt"'));
+  assert.ok(launchpadMarkupForHijack.includes("MCP_CLIENT_SPECS.map"));
+  assert.ok(MCP_CLIENT_SPECS.some((spec) => spec.kind === "prompt"));
   assert.ok(launchpadMarkupForHijack.includes("data-tool-tab={tab.kind}"));
   assert.ok(launchpadMarkupForHijack.includes("data-tool-panel={tab.kind}"));
   assert.ok(!INDEX_HTML.includes("Windsurf") && !launchpadMarkupForHijack.includes("Windsurf"));
@@ -3811,6 +3812,10 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   ]) {
     assert.equal(html.includes(id), false, `PIT-02: ${id} lives only in DocMutationDiffIsland.tsx`);
     assert.ok(docDiffIslandMarkup.includes(id), `DocMutationDiffIsland.tsx missing ${id}`);
+  }
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  for (const cls of [".diff-line-num", ".diff-line-sign", ".diff-line-text"]) {
+    assert.ok(drawerEditorCss.includes(`${cls} {`), `drawer-editor.css must style ${cls} rendered by DocMutationDiffIsland`);
   }
 
   // 4. `computeMarkdownLineDiff` & `resolveMutationBeforeAfterMarkdown` compute exact line diffs
@@ -8431,29 +8436,31 @@ test("2D <-> 3D morph plan pins its anchor and starts every node under its 2D ca
 });
 
 test("Right drawer assistant tab tool typography, tabs layout, and lateral spacing", () => {
-  // 1. Tool tabs live solely in `AgentLaunchpadIsland.tsx` (PIT-02): 7 tools + rules
+  // 1. Tool tabs share single-source `MCP_CLIENT_SPECS` (PIT-02)
   const launchpadMarkup = readFileSync(
     new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
     "utf8",
   );
   assert.equal(INDEX_HTML.includes('data-tool-tab="prompt"'), false);
-  for (const kind of ["prompt", "cursor", "dsh", "opencode", "codex", "pi"]) {
-    assert.ok(launchpadMarkup.includes(`kind: "${kind}"`), `missing tool tab ${kind}`);
-  }
+  assert.deepEqual(
+    MCP_CLIENT_SPECS.map((spec) => spec.kind),
+    ["prompt", "cursor", "dsh", "opencode", "codex", "pi"],
+  );
+  assert.ok(launchpadMarkup.includes("MCP_CLIENT_SPECS.map"));
 
   // 2. Default active tab is plain "Prompt" (no "(默认)" suffix or leading dot indicator), panel is active, and sliding tab pill exists
-  assert.ok(launchpadMarkup.includes('useState<ToolTabSpec["kind"]>("prompt")'));
-  assert.ok(launchpadMarkup.includes('tabLabelKey: "agent.toolPrompt"'));
+  assert.ok(launchpadMarkup.includes('useState<McpClientKind>("prompt")'));
+  assert.equal(MCP_CLIENT_SPECS[0]?.launchpadTabLabelKey, "agent.toolPrompt");
   assert.ok(!INDEX_HTML.includes("Prompt (默认)") && !launchpadMarkup.includes("Prompt (默认)"));
   assert.ok(!INDEX_HTML.includes('class="ap-tab-dot"') && !launchpadMarkup.includes("ap-tab-dot"));
   assert.ok(launchpadMarkup.includes('className="ap-hijack-tab-slider"'));
   assert.ok(launchpadMarkup.includes("data-tool-panel={tab.kind}"));
 
   // 3. New tools DSH (uppercase) and OpenCode panels exist with their copy targets on the right of the command box
-  assert.ok(launchpadMarkup.includes('tabLabelStatic: "DSH"'));
-  assert.ok(launchpadMarkup.includes('panelTitleStatic: "DSH (DeepSeek Harness)"'));
-  assert.ok(launchpadMarkup.includes('kind: "dsh"'));
-  assert.ok(launchpadMarkup.includes('kind: "opencode"'));
+  const dshSpec = MCP_CLIENT_SPECS.find((spec) => spec.kind === "dsh");
+  assert.equal(dshSpec?.shortName, "DSH");
+  assert.equal(dshSpec?.name, "DSH (DeepSeek Harness)");
+  assert.ok(MCP_CLIENT_SPECS.some((spec) => spec.kind === "opencode"));
   assert.ok(launchpadMarkup.includes("data-copy-mcp={tab.kind}"));
   assert.ok(launchpadMarkup.includes("ap-hijack-cmd-row"));
 
@@ -12387,7 +12394,7 @@ test("first-run guided Agent setup fullscreen page contracts hold across island 
     "utf8",
   );
   assert.ok(
-    launchpadForOnboarding.includes('kind: "prompt"') &&
+    launchpadForOnboarding.includes("MCP_CLIENT_SPECS.map") &&
       launchpadForOnboarding.includes("data-copy-mcp={tab.kind}"),
     "onboarding overlay must not alter the Launchpad's MCP copy trigger",
   );

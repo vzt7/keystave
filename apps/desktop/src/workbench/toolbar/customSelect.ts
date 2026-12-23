@@ -95,14 +95,6 @@ export function isCustomSelectOpen(): boolean {
   return Boolean(activeCustomSelect && sharedPortal?.root.classList.contains("open"));
 }
 
-export function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
-  attachSlidingMenuHoverPill(menuEl, {
-    itemSelector,
-    hideOnSelector: ".ks-droplist-header, .ks-droplist-angle-section, .ks-scope-docs-section",
-    trackFocus: true,
-  });
-}
-
 function positionPortalHoverPill(
   portal: PortalParts,
   item: HTMLElement | null,

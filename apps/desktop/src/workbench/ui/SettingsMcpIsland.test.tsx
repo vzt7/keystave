@@ -188,10 +188,10 @@ test("MCP copy rejection clears any success feedback and exposes the exact snipp
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const button = paneEl.querySelector<HTMLButtonElement>('[data-copy-mcp="prompt"]')!;
   fireEvent.click(button);
-  await waitFor(() => expect(button.classList.contains("is-copied")).toBe(true));
+  await waitFor(() => expect(button.querySelector('[data-copied="true"]')).not.toBeNull());
   fireEvent.click(button);
   await waitFor(() => {
-    expect(button.classList.contains("is-copied")).toBe(false);
+    expect(button.querySelector('[data-copied="false"]')).not.toBeNull();
     expect(paneEl.querySelector<HTMLTextAreaElement>("textarea[readonly]")?.value).toBe(writeText.mock.calls[1][0]);
   });
 });

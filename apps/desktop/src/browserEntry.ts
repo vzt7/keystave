@@ -495,7 +495,6 @@ export {
 export {
   applyInspectionToCreateProjectModal,
   openCreateProjectModal,
-  openOrCreateProjectFromPicker,
   openRelocateProjectModal,
   pickDirectoryForCreateProjectModal,
   resetCreateProjectModalState,

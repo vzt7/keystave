@@ -16,59 +16,15 @@ import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { closeSettingsModal } from "../settings/settingsModal.ts";
 import { enterLightweightMode, syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
-import { buildMcpClientSnippet, stepSystemTrayRuntimeState } from "../tray/trayModel.ts";
+import {
+  buildMcpClientSnippet,
+  MCP_CLIENT_SPECS,
+  stepSystemTrayRuntimeState,
+  type McpClientKind,
+} from "../tray/trayModel.ts";
 import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySettingsStore.ts";
 import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
-
-interface McpClientRowSpec {
-  kind: "prompt" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
-  name?: string;
-  shortName?: string;
-  nameKey?: string;
-  hintKey: string;
-  copyLabelKey: string;
-}
-
-const MCP_CLIENT_ROWS: readonly McpClientRowSpec[] = [
-  {
-    kind: "prompt",
-    name: "Prompt",
-    hintKey: "settings.mcpHintPrompt",
-    copyLabelKey: "agent.copyPrompt",
-  },
-  {
-    kind: "cursor",
-    name: "Cursor",
-    hintKey: "settings.mcpHintCursor",
-    copyLabelKey: "agent.copyCmd",
-  },
-  {
-    kind: "dsh",
-    name: "DSH (DeepSeek Harness)",
-    shortName: "DSH",
-    hintKey: "settings.mcpHintDsh",
-    copyLabelKey: "agent.copyCmd",
-  },
-  {
-    kind: "opencode",
-    name: "OpenCode",
-    hintKey: "settings.mcpHintOpenCode",
-    copyLabelKey: "agent.copyCmd",
-  },
-  {
-    kind: "codex",
-    name: "Codex CLI",
-    hintKey: "settings.mcpHintCodex",
-    copyLabelKey: "agent.copyCmd",
-  },
-  {
-    kind: "pi",
-    name: "Pi",
-    hintKey: "settings.mcpHintPi",
-    copyLabelKey: "agent.copyCmd",
-  },
-];
 
 const MCP_PERM_OPTIONS: ReadonlyArray<{ value: string; labelKey: string }> = [
   { value: "read_only", labelKey: "settings.mcpPermReadOnly" },
@@ -94,7 +50,7 @@ export function SettingsMcpIsland({
   const storeSnap = useHudStore((s) => s.snapshot);
   const hudLang = useHudStore((s) => s.lang);
   useStore(traySettingsStore, (s) => s.revision);
-  const [activeClient, setActiveClient] = useState<McpClientRowSpec["kind"]>("prompt");
+  const [activeClient, setActiveClient] = useState<McpClientKind>("prompt");
   const mcpTabsRef = useRef<HTMLDivElement | null>(null);
   const snap = storeSnap ?? wb.SNAP;
   const { copy, copiedKind, manual } = useCopyFeedback(JSON.stringify([
@@ -208,7 +164,7 @@ export function SettingsMcpIsland({
     bumpTraySettingsRevision();
   };
 
-  const handleCopyMcp = (kind: McpClientRowSpec["kind"]) => copy(kind, buildMcpClientSnippet(kind));
+  const handleCopyMcp = (kind: McpClientKind) => copy(kind, buildMcpClientSnippet(kind));
 
   const content = (
     <>
@@ -324,7 +280,7 @@ export function SettingsMcpIsland({
           aria-label={t("settings.mcpSection")}
         >
           <span className="ks-tab-slider ks-mcp-client-slider" data-slot="tab-slider" aria-hidden="true" />
-          {MCP_CLIENT_ROWS.map((row) => {
+          {MCP_CLIENT_SPECS.map((row) => {
             const isSelected = activeClient === row.kind;
             return (
               <button
@@ -336,14 +292,14 @@ export function SettingsMcpIsland({
                 data-mcp-client-tab={row.kind}
                 onClick={() => setActiveClient(row.kind)}
               >
-                {row.shortName ?? (row.nameKey ? t(row.nameKey) : row.name)}
+                {row.shortName}
               </button>
             );
           })}
         </div>
 
         <div className="ks-mcp-grid">
-          {MCP_CLIENT_ROWS.map((row) => {
+          {MCP_CLIENT_SPECS.map((row) => {
             const isHidden = activeClient !== row.kind;
             const isCopied = copiedKind === row.kind;
             return (
@@ -351,25 +307,23 @@ export function SettingsMcpIsland({
                 key={row.kind}
                 className="ks-mcp-row"
                 hidden={isHidden}
-                title={t(row.hintKey)}
+                title={t(row.settingsHintKey)}
               >
                 <div className="ks-mcp-row-head">
                   <div className="ks-mcp-row-meta">
-                    <span className="ks-mcp-name">
-                      {row.nameKey ? t(row.nameKey) : row.name}
-                    </span>
-                    <span className="ks-mcp-hint">{t(row.hintKey)}</span>
+                    <span className="ks-mcp-name">{row.name}</span>
+                    <span className="ks-mcp-hint">{t(row.settingsHintKey)}</span>
                   </div>
                   <span className="ks-mcp-actions">
                     <button
                       type="button"
-                      className={`ks-btn ks-settings-ghost-btn${isCopied ? " is-copied" : ""}`}
+                      className="ks-btn ks-settings-ghost-btn"
                       data-copy-mcp={row.kind}
                       onClick={() => {
                         void handleCopyMcp(row.kind);
                       }}
                     >
-                      <CopyFeedback copied={isCopied} label={t(row.copyLabelKey)} />
+                      <CopyFeedback copied={isCopied} label={t(row.settingsCopyLabelKey)} />
                     </button>
                   </span>
                 </div>

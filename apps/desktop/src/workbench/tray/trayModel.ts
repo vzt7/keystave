@@ -162,6 +162,80 @@ function formatShellVaultArg(vaultPath: string): string {
   return /\s/.test(clean) ? `"${clean.replace(/"/g, '\\"')}"` : clean;
 }
 
+export type McpClientKind = "prompt" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
+
+export interface McpClientSpec {
+  kind: McpClientKind;
+  shortName: string;
+  name: string;
+  launchpadTabLabelKey?: string;
+  launchpadPanelTitleKey?: string;
+  launchpadHintKey: string;
+  launchpadCopyLabelKey: string;
+  settingsHintKey: string;
+  settingsCopyLabelKey: string;
+}
+
+/** Single source of truth for external MCP client tabs shared by Agent Launchpad and Settings → MCP. */
+export const MCP_CLIENT_SPECS: readonly McpClientSpec[] = [
+  {
+    kind: "prompt",
+    shortName: "Prompt",
+    name: "Prompt",
+    launchpadTabLabelKey: "agent.toolPrompt",
+    launchpadPanelTitleKey: "agent.toolPromptTitle",
+    launchpadHintKey: "agent.toolPromptHint",
+    launchpadCopyLabelKey: "agent.copyPrompt",
+    settingsHintKey: "settings.mcpHintPrompt",
+    settingsCopyLabelKey: "agent.copyPrompt",
+  },
+  {
+    kind: "cursor",
+    shortName: "Cursor",
+    name: "Cursor",
+    launchpadHintKey: "agent.toolCursorHint",
+    launchpadCopyLabelKey: "agent.copyCmd",
+    settingsHintKey: "settings.mcpHintCursor",
+    settingsCopyLabelKey: "agent.copyCmd",
+  },
+  {
+    kind: "dsh",
+    shortName: "DSH",
+    name: "DSH (DeepSeek Harness)",
+    launchpadHintKey: "agent.toolDshHint",
+    launchpadCopyLabelKey: "agent.copyCliCmd",
+    settingsHintKey: "settings.mcpHintDsh",
+    settingsCopyLabelKey: "agent.copyCmd",
+  },
+  {
+    kind: "opencode",
+    shortName: "OpenCode",
+    name: "OpenCode",
+    launchpadHintKey: "agent.toolOpenCodeHint",
+    launchpadCopyLabelKey: "agent.copyCliCmd",
+    settingsHintKey: "settings.mcpHintOpenCode",
+    settingsCopyLabelKey: "agent.copyCmd",
+  },
+  {
+    kind: "codex",
+    shortName: "Codex CLI",
+    name: "Codex CLI",
+    launchpadHintKey: "agent.toolCodexHint",
+    launchpadCopyLabelKey: "agent.copyCliCmd",
+    settingsHintKey: "settings.mcpHintCodex",
+    settingsCopyLabelKey: "agent.copyCmd",
+  },
+  {
+    kind: "pi",
+    shortName: "Pi",
+    name: "Pi",
+    launchpadHintKey: "agent.toolPiHint",
+    launchpadCopyLabelKey: "agent.copyCmd",
+    settingsHintKey: "settings.mcpHintPi",
+    settingsCopyLabelKey: "agent.copyCmd",
+  },
+];
+
 /**
  * Builds the 1-click MCP integration snippet or prompt for a given client.
  * When `vaultPath` is omitted or empty, emits the zero-flag `keystave mcp` command (which automatically

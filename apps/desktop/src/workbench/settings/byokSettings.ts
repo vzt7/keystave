@@ -1,7 +1,7 @@
 // Settings: BYOK provider/model editor store actions, composer switcher, and runtime sync.
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
-import { agentStore, bumpAgentModelSwitcherRev, setAgentModelSwitcherOpen } from "../agent/agentStore.ts";
+import { agentStore, setAgentModelSwitcherOpen } from "../agent/agentStore.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
@@ -111,10 +111,6 @@ export function clearByokEphemeralApiKey(): void {
   if (byokSettingsStore.getState().apiKey) {
     byokSettingsStore.setState({ apiKey: "" });
   }
-}
-
-export function renderComposerModelSwitcherPopover(): void {
-  bumpAgentModelSwitcherRev();
 }
 
 export function toggleComposerModelSwitcherPopover(): void {

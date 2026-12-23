@@ -1,5 +1,4 @@
 // System tray runtime-state sync, native tray callbacks, and lightweight background mode transition.
-import type { SystemTrayStatusSnapshot } from "../../types.ts";
 import { bumpAgentLaunchpadRev } from "../agent/agentStore.ts";
 import { syncCanvasViewRuntimeMode } from "../canvasView/viewHost.ts";
 import { showToast } from "../core/dom.ts";
@@ -9,12 +8,6 @@ import { wb } from "../core/state.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { stepSystemTrayRuntimeState } from "./trayModel.ts";
 import { bumpTraySettingsRevision } from "./traySettingsStore.ts";
-
-export function syncMcpConnectionSnippetsDom(
-  _snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
-) {
-  bumpAgentLaunchpadRev();
-}
 
 export function syncSystemTrayAndLightweightUi() {
   if (!wb.SNAP) return;
@@ -26,7 +19,7 @@ export function syncSystemTrayAndLightweightUi() {
     syncCanvasViewRuntimeMode();
   }
   bumpTraySettingsRevision();
-  syncMcpConnectionSnippetsDom(wb.SNAP);
+  bumpAgentLaunchpadRev();
 }
 
 export async function enterLightweightMode(): Promise<boolean> {

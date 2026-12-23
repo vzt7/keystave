@@ -26,65 +26,10 @@ import { wb } from "../core/state.ts";
 import { isLocalChatEndpoint } from "../settings/byokModel.ts";
 import { syncByokEnableToggleUi, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
-import { buildMcpClientSnippet } from "../tray/trayModel.ts";
+import { buildMcpClientSnippet, MCP_CLIENT_SPECS, type McpClientKind } from "../tray/trayModel.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
-
-interface ToolTabSpec {
-  kind: "prompt" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
-  tabLabelKey?: string;
-  tabLabelStatic?: string;
-  panelTitleKey?: string;
-  panelTitleStatic?: string;
-  hintKey: string;
-  copyLabelKey: string;
-}
-
-const TOOL_TABS: ToolTabSpec[] = [
-  {
-    kind: "prompt",
-    tabLabelKey: "agent.toolPrompt",
-    panelTitleKey: "agent.toolPromptTitle",
-    hintKey: "agent.toolPromptHint",
-    copyLabelKey: "agent.copyPrompt",
-  },
-  {
-    kind: "cursor",
-    tabLabelStatic: "Cursor",
-    panelTitleStatic: "Cursor",
-    hintKey: "agent.toolCursorHint",
-    copyLabelKey: "agent.copyCmd",
-  },
-  {
-    kind: "dsh",
-    tabLabelStatic: "DSH",
-    panelTitleStatic: "DSH (DeepSeek Harness)",
-    hintKey: "agent.toolDshHint",
-    copyLabelKey: "agent.copyCliCmd",
-  },
-  {
-    kind: "opencode",
-    tabLabelStatic: "OpenCode",
-    panelTitleStatic: "OpenCode",
-    hintKey: "agent.toolOpenCodeHint",
-    copyLabelKey: "agent.copyCliCmd",
-  },
-  {
-    kind: "codex",
-    tabLabelStatic: "Codex CLI",
-    panelTitleStatic: "Codex CLI",
-    hintKey: "agent.toolCodexHint",
-    copyLabelKey: "agent.copyCliCmd",
-  },
-  {
-    kind: "pi",
-    tabLabelStatic: "Pi",
-    panelTitleStatic: "Pi",
-    hintKey: "agent.toolPiHint",
-    copyLabelKey: "agent.copyCmd",
-  },
-];
 
 function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: string } {
   if (prov === "openai") {
@@ -201,7 +146,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   const [quickStatus, setQuickStatus] = useState<{ state?: "ok" | "error"; text: string }>({
     text: "",
   });
-  const [activeToolTab, setActiveToolTab] = useState<ToolTabSpec["kind"]>("prompt");
+  const [activeToolTab, setActiveToolTab] = useState<McpClientKind>("prompt");
 
   const trackTabsRef = useRef<HTMLDivElement | null>(null);
   const toolTabsRef = useRef<HTMLDivElement | null>(null);
@@ -349,7 +294,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     }
   };
 
-  const handleCopySnippet = (kind: ToolTabSpec["kind"]) => copy(kind, buildMcpClientSnippet(kind));
+  const handleCopySnippet = (kind: McpClientKind) => copy(kind, buildMcpClientSnippet(kind));
 
   const targetEl =
     container ??
@@ -729,7 +674,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                     }}
                   >
                     <span className="ap-hijack-tab-slider" data-slot="tab-slider" aria-hidden="true" />
-                    {TOOL_TABS.map((tab) => {
+                    {MCP_CLIENT_SPECS.map((tab) => {
                       const isActive = activeToolTab === tab.kind;
                       return (
                         <button
@@ -747,14 +692,14 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                             );
                           }}
                         >
-                          <span>{tab.tabLabelKey ? t(tab.tabLabelKey) : tab.tabLabelStatic}</span>
+                          <span>{tab.launchpadTabLabelKey ? t(tab.launchpadTabLabelKey) : tab.shortName}</span>
                         </button>
                       );
                     })}
                   </div>
 
                   <div className="ap-hijack-panels" id="agent-hijack-tool-panels">
-                    {TOOL_TABS.map((tab) => {
+                    {MCP_CLIENT_SPECS.map((tab) => {
                       const isActive = activeToolTab === tab.kind;
                       const snippet = buildMcpClientSnippet(tab.kind);
                       return (
@@ -769,10 +714,10 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                               <div className="ap-hijack-panel-meta">
                                 <span className="ap-hijack-panel-name">
                                   <span>
-                                    {tab.panelTitleKey ? t(tab.panelTitleKey) : tab.panelTitleStatic}
+                                    {tab.launchpadPanelTitleKey ? t(tab.launchpadPanelTitleKey) : tab.name}
                                   </span>
                                 </span>
-                                <span className="ap-hijack-panel-hint">{t(tab.hintKey)}</span>
+                                <span className="ap-hijack-panel-hint">{t(tab.launchpadHintKey)}</span>
                               </div>
                               <button
                                 type="button"
@@ -788,7 +733,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                                   void handleCopySnippet(tab.kind);
                                 }}
                               >
-                                <CopyFeedback icon copied={copiedKind === tab.kind} label={t(tab.copyLabelKey)} />
+                                <CopyFeedback icon copied={copiedKind === tab.kind} label={t(tab.launchpadCopyLabelKey)} />
                               </button>
                             </div>
                             <div className="ap-hijack-cmd-row">

@@ -178,9 +178,6 @@
   #scope-dropdown-wrap:hover #scope-toggle-btn[data-canvas-scope="file"] .scope-doc-count {
     color: #f3b89f;
   }
-  .ks-trigger-chevron {
-    display: none;
-  }
 
   /* ── Canvas Toolbar Density (`data-toolbar-density`, set by `workbench/toolbar/canvasToolbarFit.ts`) ──
    * The bar shares the stage width with the pinned sidebar and the expanded drawer. When its content

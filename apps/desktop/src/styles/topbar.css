@@ -265,10 +265,4 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .ks-icon-only-btn {
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    justify-content: center;
-  }
 

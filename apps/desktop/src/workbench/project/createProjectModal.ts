@@ -40,10 +40,6 @@ export function openCreateProjectModal(): void {
   dialogStore.getState().openCreateProject();
 }
 
-export async function openOrCreateProjectFromPicker(): Promise<void> {
-  openCreateProjectModal();
-}
-
 export function applyInspectionToCreateProjectModal(
   inspection: ProjectDirectoryInspection,
 ): void {

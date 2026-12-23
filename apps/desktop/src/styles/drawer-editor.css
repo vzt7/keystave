@@ -184,30 +184,6 @@
     padding-left: 6px;
   }
 
-  .editor-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 100%;
-    padding: 0 8px;
-    border-bottom: 1.5px solid var(--text-primary);
-    font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    color: var(--text-primary);
-    white-space: nowrap;
-    min-width: 0;
-    max-width: 260px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .tab-meta-group {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-
   /* Obsidian 1.5+ Document Header & Structured Properties Panel */
   .ks-doc-header {
     padding: 14px 20px 12px 18px;
@@ -554,14 +530,6 @@
     display: inline-block;
     flex-shrink: 0;
   }
-  .diff-stat-add {
-    color: #34d399;
-    font-weight: 600;
-  }
-  .diff-stat-del {
-    color: #fb7185;
-    font-weight: 600;
-  }
   .doc-diff-summary {
     font-size: var(--fs-sm);
     font-weight: 600;
@@ -618,7 +586,7 @@
     background: rgba(244, 63, 94, 0.11);
     color: #ffe4e6;
   }
-  .diff-ln {
+  .diff-line-num {
     font-size: 10.5px;
     color: #6c6a64;
     text-align: right;
@@ -626,18 +594,18 @@
     user-select: none;
     font-variant-numeric: tabular-nums;
   }
-  .diff-sign {
+  .diff-line-sign {
     font-weight: 700;
     text-align: center;
     user-select: none;
   }
-  .diff-line-add .diff-sign {
+  .diff-line-add .diff-line-sign {
     color: #34d399;
   }
-  .diff-line-del .diff-sign {
+  .diff-line-del .diff-line-sign {
     color: #fb7185;
   }
-  .diff-text {
+  .diff-line-text {
     min-width: 0;
   }
 
@@ -1291,14 +1259,6 @@
   .source-extract-confirm-btn.is-primary:active {
     transform: scale(0.985);
   }
-  .smb-prov-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    color: var(--text-muted);
-  }
   .smb-chip-node {
     color: var(--text-primary);
     font-weight: 600;
@@ -1518,25 +1478,6 @@
   }
   .drawer-head-actions.active {
     display: inline-flex;
-  }
-  .dh-icon-btn {
-    width: 26px;
-    height: 26px;
-    border-radius: 5px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: all 0.14s ease;
-  }
-  .dh-icon-btn:hover {
-    background: var(--surface-control-hover);
-    color: var(--text-primary);
-    border-color: transparent;
   }
 
   /* Silky GPU-accelerated Crossfade & Spring Slide between 文档 and 助理 (Zero DOM reflow!) */

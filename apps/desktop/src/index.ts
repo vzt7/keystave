@@ -194,7 +194,6 @@ export {
   applyCreateProjectModeSelection,
   applyInspectionToCreateProjectModal,
   openCreateProjectModal,
-  openOrCreateProjectFromPicker,
   openRelocateProjectModal,
   pickDirectoryForCreateProjectModal,
   resetCreateProjectModalState,

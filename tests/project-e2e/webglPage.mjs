@@ -185,14 +185,14 @@ export async function run({ N, mode, opened, index, interval }) {
   const tick = () => performance.now();
   const focus = (p) =>
     p.id === w.focusedNodeId && w.selectedNodeIds.has(p.id) && w.selectedNodeIds.size === 1;
-  const selectedLine = (p) =>
-    editor.state
-      .sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)
-      .includes("#" + p.id + " ");
   function visible(p) {
-    if (!selectedLine(p)) return false;
+    const { doc, selection } = editor.state;
+    const selected = doc.lineAt(selection.main.from);
+    if (selected.number + w.currentFrontmatterLineCount !== p.fileLine ||
+        selected.from !== selection.main.from || selected.to !== selection.main.to ||
+        !selected.text.includes("#" + p.id + " ")) return false;
     const line = editor.contentDOM.querySelector(".cm-ks-ai-woven-line");
-    if (!line) return false;
+    if (!line || doc.lineAt(editor.posAtDOM(line)).number !== selected.number) return false;
     const loc = line.getBoundingClientRect(),
       sc = editor.scrollDOM.getBoundingClientRect();
     return (

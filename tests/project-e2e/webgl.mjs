@@ -15,6 +15,7 @@ import { camera, compact, installProbe, prepare, run } from "./webglPage.mjs";
 import { installLifecycle, lifecycle } from "./webglLifecycle.mjs";
 
 const checkLifecycle = process.argv.includes("--lifecycle");
+const drawerOnly = process.argv.includes("--drawer-open");
 function instrument(source) {
   // Fail explicitly if the production build changes a probe point.
   const hooks = [
@@ -131,6 +132,7 @@ async function exercise(n, opened, data) {
         const reply = await app.host.dispatch("snapshot_state", {}, snap.revisions);
         result.final.hostPath = (reply.snapshot ?? reply).active_file_path;
         result.correct &&= result.final.hostPath === result.picks.at(-1).file;
+        result.correct &&= Number.isFinite(opened ? result.picks.at(-1).line : result.picks.at(-1).active);
         report(group, result);
       }
     }
@@ -176,7 +178,8 @@ try {
     await lifecycle({ browser, root, output, dist, bundle, hash, data });
   } else {
     for (const [n, dir] of data) {
-      for (const opened of [false, true]) await exercise(n, opened, dir);
+      if (!drawerOnly) await exercise(n, false, dir);
+      await exercise(n, true, dir);
     }
     const metrics = summarizeWebgl(results);
     fs.writeFileSync(path.join(output, "metrics.json"), JSON.stringify(metrics, null, 2));

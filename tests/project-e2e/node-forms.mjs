@@ -5,6 +5,8 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
 import { NODE_CLASS_COLORS } from "../../apps/desktop/src/workbench/canvas/drawPrimitives.ts";
+import { resolveThemeModuleStyles } from "../../apps/desktop/src/workbench/canvas/theme/moduleParams.ts";
+import { getCanvasTheme } from "../../apps/desktop/src/workbench/canvas/theme/themeRegistry.ts";
 import { REPO_ROOT } from "../agentic-e2e/harness.ts";
 
 const desktop = path.join(REPO_ROOT, "apps/desktop");
@@ -25,7 +27,11 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
   await page.addScriptTag({ content: outputFiles[0].text });
-  const counts = await page.evaluate((palette) => {
+  const customMaterial = resolveThemeModuleStyles({
+    ...getCanvasTheme("studio"),
+    module_params: { sculpture3d: { bodyEmphasis: "#00FF80" } },
+  }).material;
+  const counts = await page.evaluate(({ palette, customMaterial }) => {
     const { KeystaveCameraRig3D, sharedSdfStudioRenderer: renderer } = window.studio;
     document.body.style.cssText = "margin:0;background:#1b1b1e";
     const canvas = document.body.appendChild(document.createElement("canvas"));
@@ -51,33 +57,41 @@ try {
         });
       }
     }
-    const ok = renderer.renderNodesPass(null, {
+    const scene = {
       pixelWidth: canvas.width, pixelHeight: canvas.height, dpr: 1, panX: 640, panY: 320, zoom, rig,
       styles: { backdrop3d: "flagstone", territory3d: "carbon", sculpture3d: "plaster" },
       animTick: 0, slabs: [], nodes,
-    });
-    if (!ok) throw Error(renderer.getShaderError() || "render failed");
-    const pixels = new Uint8Array(160 * 160 * 4);
-    const surfaces = [];
-    return nodes.map((_, i) => {
+    };
+    const draw = (material) => {
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      scene.styles.material = material;
+      if (!renderer.renderNodesPass(null, scene)) throw Error(renderer.getShaderError() || "render failed");
+    };
+    const readCell = (_, i) => {
+      const pixels = new Uint8Array(160 * 160 * 4);
       gl.readPixels((i % 8) * 160, (3 - Math.floor(i / 8)) * 160, 160, 160, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-      if (i < 16) surfaces.push(pixels.slice());
-      let solid = 0, red = 0, glow = 0, tinted = 0;
+      return pixels;
+    };
+    draw(customMaterial);
+    const custom = nodes.map(readCell);
+    draw(undefined); // Keep the saved comparison on the default theme.
+    const surfaces = nodes.map(readCell);
+    return surfaces.map((pixels, i) => {
+      const changed = (other, j) => Math.abs(pixels[j] - other[j]) + Math.abs(pixels[j + 1] - other[j + 1])
+        + Math.abs(pixels[j + 2] - other[j + 2]) > 4;
+      let solid = 0, red = 0, glow = 0, tinted = 0, recolored = 0;
       for (let j = 0; j < pixels.length; j += 4) {
         const a = pixels[j + 3];
         if (a === 255) {
           solid++;
-          if (i >= 16) {
-            const original = surfaces[i - 16];
-            if (Math.abs(pixels[j] - original[j]) + Math.abs(pixels[j + 1] - original[j + 1])
-              + Math.abs(pixels[j + 2] - original[j + 2]) > 4) tinted++;
-          }
+          if (changed(custom[i], j)) recolored++;
+          if (i >= 16 && changed(surfaces[i - 16], j)) tinted++;
           if (pixels[j] > 150 && pixels[j + 1] < 80 && pixels[j + 2] < 110) red++;
         } else if (a > 3 && a < 60) glow++;
       }
-      return { solid, red, glow, tinted };
+      return { solid, red, glow, tinted, recolored };
     });
-  }, NODE_CLASS_COLORS);
+  }, { palette: NODE_CLASS_COLORS, customMaterial });
   await page.screenshot({ path: path.join(output, "node-forms.png") });
   for (const [i, cell] of counts.entries()) {
     assert.ok(cell.solid > 800, "missing model " + i);
@@ -85,10 +99,11 @@ try {
     else assert.equal(cell.red, 0, "unexpected cut " + i);
     if (i >= 16) {
       const base = counts[i - 16];
+      assert.ok(cell.recolored > 20, "body highlight override ignored " + i);
       assert.ok(cell.glow > base.glow + 200, "missing backlight " + i);
       assert.ok(Math.abs(cell.red - base.red) < 5, "cut changed with selection " + i);
       assert.ok(cell.tinted / cell.solid < 0.01, "backlight covers solid material " + i);
-    }
+    } else assert.equal(cell.recolored, 0, "body highlight override changed resting pigment " + i);
   }
   console.log("32 WebGL2 node states passed", output);
 } finally {

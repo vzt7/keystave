@@ -1293,7 +1293,7 @@ uniform vec3 u_screenDownAxis;
 uniform vec3 u_depthAxis;
 uniform float u_perspK;
 uniform int u_sculptureCode;          // chunk index of the sculpture3d module being drawn
-uniform vec3 u_sculptureColors[4];    // material bodyIdle, bodyEmphasis, sky, ground
+uniform vec3 u_sculptureColors[4];    // bodyIdle, bodyEmphasis offset from module default, sky, ground
 uniform vec3 u_sculptureSurface;      // material roughness, metallic, subsurface
 uniform float u_accentMix;            // material.accentMix: status color share of the body albedo
 uniform float u_passAlpha;            // pass-level alpha multiplier for direct GL cross-dissolves
@@ -1635,6 +1635,10 @@ void main() {
   }
   vec3 rawShellLin = srgbToLinear(u_sculptureColors[0]);
   vec3 bodyAlbedo = mix(rawShellLin, srgbToLinear(pigment), clamp(0.89 + u_accentMix * 0.25, 0.0, 1.0));
+  // Tint the finished pigment so even a fully class-colored body responds to custom highlights.
+  // Move each channel at most halfway toward white or black, preserving the class pigment.
+  vec3 highlight = u_sculptureColors[1] * (0.5 * emphasisMix);
+  bodyAlbedo += max(highlight, 0.0) - abs(highlight) * bodyAlbedo;
   vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
   float dPx = length(deltaPx);
   float haloStrength = isDimmedDoc ? 0.0 : smoothstep(0.12, 1.0, emphasisMix) * (broken ? 0.5 : 1.0);
@@ -2849,7 +2853,11 @@ export class KeystaveSdfStudioRenderer {
   ) {
     const { bodyIdle, bodyEmphasis, sky, ground, roughness, metallic, subsurface } = material;
     this.sculptureColorUniformData.set(bodyIdle, 0);
-    this.sculptureColorUniformData.set(bodyEmphasis, 3);
+    // Compare in the theme editor's #RRGGBB precision so resetting the picker restores an exact zero.
+    for (let i = 0; i < 3; i++) {
+      this.sculptureColorUniformData[3 + i] =
+        (Math.round(bodyEmphasis[i] * 255) - Math.round(module.material.bodyEmphasis[i] * 255)) / 255;
+    }
     this.sculptureColorUniformData.set(sky, 6);
     this.sculptureColorUniformData.set(ground, 9);
     const node = programs.node;

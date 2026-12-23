@@ -8,17 +8,17 @@ const origin = "https://keystave.test";
 const assets = new Set(["/index.html", "/workbench-bundle.js", "/workbench-bundle.css",
   "/canvas-compute-worker.js", "/icon.png", "/favicon.ico", "/apple-touch-icon.png"]);
 
-export async function boot(browser, root, output) {
+export async function boot(browser, root, output, dist = path.join(DESKTOP_DIR, "dist")) {
   const host = await HeadlessWorkbenchHost.start(null, root);
   try {
-    return await bindWorkbench(browser, host, output);
+    return await bindWorkbench(browser, host, output, dist);
   } catch (error) {
     await host.close();
     throw error;
   }
 }
 
-async function bindWorkbench(browser, host, output) {
+async function bindWorkbench(browser, host, output, dist) {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai",
     deviceScaleFactor: 1, serviceWorkers: "block",
@@ -35,7 +35,7 @@ async function bindWorkbench(browser, host, output) {
       errors.push("Missing local asset " + url.pathname);
       return route.fulfill({ status: 404 });
     }
-    return route.fulfill({ path: path.join(DESKTOP_DIR, "dist", url.pathname.slice(1)) });
+    return route.fulfill({ path: path.join(dist, url.pathname.slice(1)) });
   });
   async function invokeDesktop(cmd, args = {}) {
     try {

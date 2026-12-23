@@ -221,67 +221,51 @@ export function shouldExpandNodeDetailCard(params: {
   return resolveNodeDetailCardTier(params) !== "none";
 }
 
-type SpotlightEdge = { readonly sClean: string; readonly tClean: string; readonly isBranchVisible: boolean };
+/**
+ * A selection is expressed in clean IDs. Its direct neighbors are the actual
+ * slots of the wires' opposite endpoints, including any fallback to main.
+ * Each static 3D layout owns this index and populates it while mapping wires.
+ */
+export function createSelectionNeighborIndex(cleanIdAt: (slot: number) => string) {
+  const adjacency = new Map<string, number[]>();
+  let seeds = new Set<string>();
+  let neighbors = new Set<number>();
 
-// SceneStatic replaces the array when endpoints or branch visibility change.
-const neighborCache = new WeakMap<readonly SpotlightEdge[], {
-  adjacency: Map<string, string[]>;
-  seeds: Set<string>;
-  neighbors: Set<string>;
-}>();
-
-/** Populate alongside the existing 3D edge mapping pass, once per static edge list. */
-export function createSelectionNeighborIndex(edges: readonly SpotlightEdge[]) {
-  const adjacency = new Map<string, string[]>();
-  const add = (from: string, to: string) => {
+  function add(from: string, to: number) {
     const list = adjacency.get(from);
     if (list) list.push(to);
     else adjacency.set(from, [to]);
-  };
-  const addEdge = ({ sClean, tClean, isBranchVisible }: SpotlightEdge) => {
-    if (!isBranchVisible || sClean === tClean) return;
-    add(sClean, tClean);
-    add(tClean, sClean);
-  };
-  neighborCache.set(edges, { adjacency, seeds: new Set(), neighbors: new Set() });
-  return { adjacency, addEdge };
-}
+  }
 
-export function directSelectionNeighbors(
-  edges: readonly SpotlightEdge[],
-  selected: ReadonlySet<string>,
-  focused: string | null,
-): ReadonlySet<string> {
-  const previous = neighborCache.get(edges);
-  const size = selected.size + (focused && !selected.has(focused) ? 1 : 0);
-  if (previous && previous.seeds.size === size && (!focused || previous.seeds.has(focused))) {
-    let same = true;
-    for (const id of selected) {
-      if (!previous.seeds.has(id)) {
-        same = false;
-        break;
+  function addEdge(source: number, target: number, isBranchVisible: boolean) {
+    if (!isBranchVisible || source < 0 || target < 0 || source === target) return;
+    add(cleanIdAt(source), target);
+    add(cleanIdAt(target), source);
+  }
+
+  function matches(selected: ReadonlySet<string>, focused: string | null) {
+    const size = selected.size + (focused && !selected.has(focused) ? 1 : 0);
+    if (seeds.size !== size || (focused && !seeds.has(focused))) return false;
+    for (const id of selected) if (!seeds.has(id)) return false;
+    return true;
+  }
+
+  function neighborsFor(selected: ReadonlySet<string>, focused: string | null): ReadonlySet<number> {
+    if (matches(selected, focused)) return neighbors;
+    seeds = new Set(selected);
+    if (focused) seeds.add(focused);
+    neighbors = new Set<number>();
+    for (const seed of seeds) {
+      const adjacent = adjacency.get(seed);
+      if (!adjacent) continue;
+      for (const slot of adjacent) {
+        if (!seeds.has(cleanIdAt(slot))) neighbors.add(slot);
       }
     }
-    if (same) return previous.neighbors;
+    return neighbors;
   }
-  const seeds = new Set(selected);
-  if (focused) seeds.add(focused);
-  let adjacency = previous?.adjacency;
-  if (!adjacency) {
-    const index = createSelectionNeighborIndex(edges);
-    for (const edge of edges) index.addEdge(edge);
-    adjacency = index.adjacency;
-  }
-  const neighbors = new Set<string>();
-  for (const seed of seeds) {
-    const adjacent = adjacency.get(seed);
-    if (!adjacent) continue;
-    for (const id of adjacent) {
-      if (!seeds.has(id)) neighbors.add(id);
-    }
-  }
-  neighborCache.set(edges, { adjacency, seeds, neighbors });
-  return neighbors;
+
+  return { addEdge, neighborsFor };
 }
 
 export interface Node3DVisualOpacityInput {

@@ -204,6 +204,7 @@ export interface ModeSceneStatic {
   territoryTotals: Map<string, number>;
   edgeSourceNodeIdx: Int32Array;
   edgeTargetNodeIdx: Int32Array;
+  neighborIndex: ReturnType<typeof createSelectionNeighborIndex> | null;
   /** 3D only: `measureLayoutSceneReach3D` over the layout and dragged nodes; 0 in 2D. */
   sceneReach3D: number;
 }
@@ -478,10 +479,11 @@ function buildModeSceneStatic(
   const edgeCount = base.staticEdges.length;
   const edgeSourceNodeIdx = new Int32Array(edgeCount);
   const edgeTargetNodeIdx = new Int32Array(edgeCount);
-  const neighborIndex = mode === "3d" ? createSelectionNeighborIndex(base.staticEdges) : null;
+  const neighborIndex = mode === "3d"
+    ? createSelectionNeighborIndex((slot) => mappedNodes[slot].meta.cleanId)
+    : null;
   for (let i = 0; i < edgeCount; i++) {
     const em = base.staticEdges[i];
-    neighborIndex?.addEdge(em);
     if (
       !em.isBranchVisible &&
       !nodeIdxByKey.has(em.sourceBranchKey) &&
@@ -495,6 +497,7 @@ function buildModeSceneStatic(
       nodeIdxByKey.get(em.sourceBranchKey) ?? nodeIdxByKey.get(em.sClean) ?? -1;
     edgeTargetNodeIdx[i] =
       nodeIdxByKey.get(em.targetBranchKey) ?? nodeIdxByKey.get(em.tClean) ?? -1;
+    neighborIndex?.addEdge(edgeSourceNodeIdx[i], edgeTargetNodeIdx[i], em.isBranchVisible);
   }
 
   return {
@@ -506,6 +509,7 @@ function buildModeSceneStatic(
     territoryTotals,
     edgeSourceNodeIdx,
     edgeTargetNodeIdx,
+    neighborIndex,
     sceneReach3D:
       mode === "3d"
         ? measureLayoutSceneReach3D(

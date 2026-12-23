@@ -4740,6 +4740,37 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     } as unknown as CanvasRenderingContext2D;
   }
 
+  it("lights only the endpoints used by the 3D wires when a branch step shares a mainline ID", () => {
+    const snap = buildP3TestSnapshot(3, 0, 1);
+    for (const node of snap.scene.nodes) node.node_id = node.node_id.replace("p3-", "branch-");
+    const branch = "what-if/clone";
+    snap.overview.branches.push(branch);
+    const step = { ...snap.scene.nodes[1], branch_id: branch, is_branch_step: true };
+    snap.scene.nodes.push(step);
+    snap.scene.edges.push(
+      { source_id: "#branch-n1", target_id: "#branch-n2", branch_id: branch, polarity: "positive", relation: "causes" },
+      { source_id: "#branch-n2", target_id: "#branch-n3", branch_id: "main", polarity: "positive", relation: "supports" },
+    );
+    setHeadlessTestSnapshot(snap as never, { viewMode: "3d", canvasScopeMode: "project", showAllWhatIf: true });
+    resetSceneStaticCache();
+    try {
+      const frame = stepFrameTheme("cosmos", 1 / 60);
+      const settle = (focus: string) => {
+        wb.focusedNodeId = focus;
+        const scene = prepareSandboxScene3D(snap as never);
+        for (let i = 0; i < 80; i++) placeSandboxNodes3D(frame, null, null, scene);
+        return scene.placedNodesByMappedIdx.map((entry) => entry?.spotMix);
+      };
+      // Mapped slots are main 1, main 2, main 3, then the branch copy of 2.
+      // The branch edge inherits its source on main. The reverse pick uses only the main edge.
+      assert.deepEqual(settle("branch-n1"), [1, 0, 0, 0.5]);
+      assert.deepEqual(settle("branch-n3"), [0, 0.5, 1, 0]);
+    } finally {
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+    }
+  });
+
   it("reuses zoom-independent node projections and invalidates them on orbit and lift", () => {
     const snap = buildP3TestSnapshot(80, 0, 1);
     // Hover lift and emphasis persist by node key across snapshots.

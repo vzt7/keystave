@@ -22,7 +22,7 @@ import {
   selectVisibleRestingCaptions3D,
   type Caption3DDeclutterCandidate,
 } from "./captionDeclutter3d.ts";
-import { createSelectionNeighborIndex, directSelectionNeighbors, compute3DNodeVisualOpacity } from "./nodeRenderModel.ts";
+import { createSelectionNeighborIndex, compute3DNodeVisualOpacity } from "./nodeRenderModel.ts";
 import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 
 /** The edge and caption anchor sits at `wz + 32 * scale` (`scene3d.ts` roof). */
@@ -163,37 +163,37 @@ describe("Canvas2D fallback meshes", () => {
 
 describe("3D selection context", () => {
   it("caches one hop in both directions, ignores hidden branches and invalidates on edited selections", () => {
-    const edges = [
-      { sClean: "a", tClean: "b", isBranchVisible: true },
-      { sClean: "b", tClean: "c", isBranchVisible: true },
-      { sClean: "c", tClean: "d", isBranchVisible: true },
-      { sClean: "b", tClean: "e", isBranchVisible: false },
-    ];
+    const index = createSelectionNeighborIndex((slot) => "abcde"[slot]);
+    index.addEdge(0, 1, true);
+    index.addEdge(1, 2, true);
+    index.addEdge(2, 3, true);
+    index.addEdge(1, 4, false);
+    index.addEdge(1, -1, true);
     const selected = new Set(["b"]);
-    const neighbors = directSelectionNeighbors(edges, selected, "b");
-    assert.deepEqual(neighbors, new Set(["a", "c"]));
-    assert.equal(directSelectionNeighbors(edges, selected, null), neighbors);
+    const neighbors = index.neighborsFor(selected, "b");
+    assert.deepEqual(neighbors, new Set([0, 2]));
+    assert.equal(index.neighborsFor(selected, null), neighbors);
     selected.add("c");
-    assert.deepEqual(directSelectionNeighbors(edges, selected, null), new Set(["a", "d"]));
+    assert.deepEqual(index.neighborsFor(selected, null), new Set([0, 3]));
     selected.delete("b");
-    assert.deepEqual(directSelectionNeighbors(edges, selected, null), new Set(["b", "d"]));
-    assert.deepEqual(directSelectionNeighbors([], selected, null), new Set());
+    assert.deepEqual(index.neighborsFor(selected, null), new Set([1, 3]));
+    selected.clear();
+    assert.deepEqual(index.neighborsFor(selected, null), new Set());
   });
 
   it("uses the static 3D edge index on the first focus without reading the edge list again", () => {
     let reads = 0;
     const edges = [
-      { get sClean() { reads++; return "a"; }, tClean: "b", isBranchVisible: true },
-      { sClean: "a", tClean: "b", isBranchVisible: true },
-      { sClean: "b", tClean: "c", isBranchVisible: true },
-      { sClean: "a", tClean: "c", isBranchVisible: false },
+      { get source() { reads++; return 0; }, target: 1, isBranchVisible: true },
+      { source: 0, target: 1, isBranchVisible: true },
+      { source: 1, target: 2, isBranchVisible: true },
+      { source: 0, target: 2, isBranchVisible: false },
     ];
-    const index = createSelectionNeighborIndex(edges);
-    for (const edge of edges) index.addEdge(edge);
-    const initialReads = reads;
-    assert.deepEqual(directSelectionNeighbors(edges, new Set(), "a"), new Set(["b"]));
-    assert.deepEqual(directSelectionNeighbors(edges, new Set(["a"]), "b"), new Set(["c"]));
-    assert.equal(reads, initialReads);
+    const index = createSelectionNeighborIndex((slot) => "abc"[slot]);
+    for (const edge of edges) index.addEdge(edge.source, edge.target, edge.isBranchVisible);
+    assert.deepEqual(index.neighborsFor(new Set(), "a"), new Set([1]));
+    assert.deepEqual(index.neighborsFor(new Set(["a"]), "b"), new Set([2]));
+    assert.equal(reads, 1);
   });
 
   it("retains the 100/60/20 hierarchy through temporal and branch fades", () => {

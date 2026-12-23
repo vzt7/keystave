@@ -25,7 +25,6 @@ import { statusAccentColor } from "../drawPrimitives.ts";
 import {
   compute3DNodeVisualOpacity,
   computeActiveSpotlightSet,
-  directSelectionNeighbors,
   resolveActiveEntitySpotlightName,
   resolveActiveTerritorySpotlightId,
   resolveEntitySpotlightNodeIds,
@@ -249,6 +248,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     isNodeSelected,
     isoProject,
     mappedNodes,
+    neighborIndex: activeModeStatic.neighborIndex!,
     nodeWeightsMap,
     padCfg,
     placedNodesByMappedIdx,
@@ -323,7 +323,7 @@ export function placeSandboxNodes3D(
   const hasHighlightedEntity = Boolean(activeEntitySpotlightName);
   // A neighbor receives half the spotlight brightness lift, never focus, a halo or a pinned caption.
   const neighbors = hasSelection && !hasHighlightedEntity && !activeTerritorySpotlightId && !wb.pluginSpotlightSet
-    ? directSelectionNeighbors(scene.sceneStatic.staticEdges, wb.selectedNodeIds, scene.selectedCleanId)
+    ? scene.neighborIndex.neighborsFor(wb.selectedNodeIds, scene.selectedCleanId)
     : null;
   // Plain selection uses the same set for spotlight and membership. Transient
   // spotlights and a separately focused node retain their own lookup rules.
@@ -591,7 +591,7 @@ export function placeSandboxNodes3D(
     }
 
     const prevSpotMix = light.spotMix;
-    const targetSpotMix = !docScopeState.isSelectable ? 0 : inSpotlight ? 1 : neighbors?.has(cleanId) ? 0.5 : 0;
+    const targetSpotMix = !docScopeState.isSelectable ? 0 : inSpotlight ? 1 : neighbors?.has(globalIdx) ? 0.5 : 0;
     const nextSpotMix =
       Math.abs(targetSpotMix - prevSpotMix) < 1e-3
         ? targetSpotMix

@@ -43,7 +43,7 @@ import {
   placeCaption3DBadges,
   resolveCaption3DDecorations,
 } from "./captionDecorations3d.ts";
-import { directSelectionNeighbors } from "./nodeRenderModel.ts";
+import { createSelectionNeighborIndex } from "./nodeRenderModel.ts";
 import { hexToOklab } from "./theme/themeColor.ts";
 import { listCanvasThemes } from "./theme/themeRegistry.ts";
 
@@ -303,19 +303,20 @@ describe("calm canvas background", () => {
 
 describe("selection highlights across scene changes", () => {
   it("reuses visible adjacency across selections and rechecks visibility for a new branch", () => {
-    let reads = 0;
-    const edges = [
-      { sClean: "a", tClean: "b", get isBranchVisible() { reads++; return true; } },
-      { sClean: "b", tClean: "c", isBranchVisible: false },
-      { sClean: "c", tClean: "d", isBranchVisible: true },
-    ];
-    assert.deepEqual(directSelectionNeighbors(edges, new Set(["a"]), null), new Set(["b"]));
-    const visible = directSelectionNeighbors(edges, new Set(["b"]), "c");
-    assert.deepEqual(visible, new Set(["a", "d"]));
-    assert.equal(directSelectionNeighbors(edges, new Set(["b", "c"]), null), visible);
-    assert.equal(reads, 1);
-    const next = edges.map((edge) => ({ ...edge, isBranchVisible: edge.tClean !== "b" }));
-    assert.deepEqual(directSelectionNeighbors(next, new Set(["b"]), "c"), new Set(["d"]));
+    const build = (showBranch: boolean) => {
+      const index = createSelectionNeighborIndex((slot) => "abcd"[slot]);
+      index.addEdge(0, 1, !showBranch);
+      index.addEdge(1, 2, showBranch);
+      index.addEdge(2, 3, true);
+      return index;
+    };
+    const index = build(false);
+    assert.deepEqual(index.neighborsFor(new Set(["a"]), null), new Set([1]));
+    const visible = index.neighborsFor(new Set(["b"]), "c");
+    assert.deepEqual(visible, new Set([0, 3]));
+    assert.equal(index.neighborsFor(new Set(["b", "c"]), null), visible);
+    const next = build(true);
+    assert.deepEqual(next.neighborsFor(new Set(["b"]), "c"), new Set([3]));
   });
 
   it("reuses ordered wave routes across origins and drops old routes for a replacement scene", () => {

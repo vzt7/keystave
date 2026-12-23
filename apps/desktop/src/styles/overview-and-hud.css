@@ -311,14 +311,14 @@
     visibility: hidden;
   }
   .ks-workspace[data-sidebar-state="pinned"] .ks-jump-return-pill {
-    left: calc(var(--sidebar-width, 248px) + 12px);
-    max-width: min(260px, calc(100% - var(--sidebar-width, 248px) - 24px));
+    left: calc(var(--sidebar-width) + 12px);
+    max-width: min(260px, calc(100% - var(--sidebar-width) - 24px));
   }
   .ks-entity-filter-pill {
     right: 12px;
   }
   .ks-workspace[data-sidebar-state="pinned"] .ks-entity-filter-pill {
-    max-width: min(260px, calc(100% - var(--sidebar-width, 248px) - 24px));
+    max-width: min(260px, calc(100% - var(--sidebar-width) - 24px));
   }
   .ks-jump-return-pill[hidden],
   .ks-entity-filter-pill[hidden] {

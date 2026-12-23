@@ -235,9 +235,10 @@ Reserve compact, full-color flat SVGs for OS targets, external apps, AI agents a
 
 ### Engineering references
 
-The YAML above follows the [Google DESIGN.md format](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md). It gives tools the default HUD values. Edit the CSS to change those values. Edit the Markdown to explain when to use them.
+The YAML above follows the [Google DESIGN.md format](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md). It describes the default HUD appearance. Edit [tokens.css](apps/desktop/src/styles/tokens.css) to change shared defaults and the Markdown below the YAML to explain when to use them.
 
-- [The generator](scripts/sync-design.mjs) reads the shared palette, font stacks, type scale, control radius and motion defaults from [tokens.css](apps/desktop/src/styles/tokens.css). Component styles in `apps/desktop/src/styles/` supply local measurements and semantic colors. Add new roles to the generator’s mapping. The [React Islands stylesheet](apps/desktop/src/styles/react-islands.css) maps shared tokens into Tailwind. [Canvas theme manifests](docs/standards/schemas-and-modes.md#3-canvas-theme-manifest-schema-1) govern the canvas separately.
+- [The generator](scripts/sync-design.mjs) reads only custom properties in top-level `:root` rules in `tokens.css`. It resolves aliases and ignores component selectors and media overrides. To publish a new default, add its variable and map it in the generator.
+- Share a variable when its consumers should change together. Components can override defaults or use their own CSS, inline styles and Tailwind utilities. For example, settings and project dialogs keep their own spacing. The [React Islands stylesheet](apps/desktop/src/styles/react-islands.css) maps shared tokens into Tailwind. [Canvas theme manifests](docs/standards/schemas-and-modes.md#3-canvas-theme-manifest-schema-1) govern the canvas separately.
 - `pnpm dev` refreshes the YAML at startup and on CSS rebuilds. Run `pnpm design:sync` for a one-off update. `pnpm design:check` checks for drift and runs the official linter without changing the workspace. `pnpm design:lint` prints the CLI report.
 - Find React primitives in `apps/desktop/src/components/ui/` and hooks in `apps/desktop/src/hooks/`. See the [workbench shell](docs/modules/workbench-and-editor.md), [dock](docs/modules/timeline-and-what-if.md), [assistant](docs/modules/assistant.md), [brand assets](assets/brand/) and [CSS watchlist](docs/lessons/watchlist.md) for surface-specific details.
 

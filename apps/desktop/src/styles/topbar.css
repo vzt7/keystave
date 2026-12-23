@@ -149,11 +149,11 @@
     color: var(--text-secondary);
     border: 1px solid var(--border-hairline);
     padding: 4.5px 9px;
-    border-radius: 6px;
+    border-radius: var(--radius-item);
     font-size: var(--fs-xs);
     font-family: var(--font-sans);
-    font-weight: 500;
-    line-height: 1.35;
+    font-weight: var(--weight-medium);
+    line-height: var(--leading-control);
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;

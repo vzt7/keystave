@@ -16,10 +16,10 @@
     border-right: none;
     border-bottom: none;
     border-left: 1px solid transparent;
-    border-radius: 0;
+    border-radius: var(--radius-drawer);
     box-shadow: none;
     transition:
-      width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      width var(--dur-drawer) var(--ease-spatial),
       border-color 0.2s ease,
       opacity 0.2s ease;
   }
@@ -39,7 +39,7 @@
     pointer-events: auto;
   }
   .ks-workspace[data-sidebar-state="pinned"] .unified-main-stage[data-stage-mode="preview"] .ks-editor-pane {
-    width: calc(100% - var(--sidebar-width, 248px));
+    width: calc(100% - var(--sidebar-width));
   }
   .unified-main-stage[data-stage-mode="preview"] .drawer-edge-grip {
     display: none;
@@ -203,10 +203,10 @@
   .obs-doc-title {
     font-family: var(--font-display);
     font-size: var(--fs-lg);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--text-primary);
-    letter-spacing: -0.02em;
-    line-height: 1.32;
+    letter-spacing: var(--tracking-title);
+    line-height: var(--leading-document-title);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

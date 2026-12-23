@@ -58,7 +58,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-[14px] border border-[#1f1f27] bg-[#0b0b0e] p-6 text-sm text-[#f4f4f8] shadow-[0_36px_84px_rgba(0,0,0,0.88),0_12px_32px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.05)] duration-150 outline-none sm:max-w-lg data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-(--radius-dialog) border border-border bg-background p-6 text-sm text-foreground shadow-[0_36px_84px_rgba(0,0,0,0.88),0_12px_32px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.05)] duration-150 outline-none sm:max-w-lg data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}
@@ -70,7 +70,7 @@ function DialogContent({
             render={
               <Button
                 variant="ghost"
-                className="absolute top-4 right-4 size-7 rounded-[6px] text-[#70707c] hover:bg-[#16161e] hover:text-[#f4f4f8]"
+                className="absolute top-4 right-4 size-7 rounded-(--radius-item) text-[#70707c] hover:bg-[#16161e] hover:text-foreground"
                 size="icon-sm"
               />
             }
@@ -126,7 +126,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "text-[15.5px] leading-snug font-semibold tracking-[-0.02em] text-[#f4f4f8]",
+        "text-(length:--fs-dialog-title) leading-snug font-semibold tracking-(--tracking-title) text-foreground",
         className
       )}
       {...props}
@@ -142,7 +142,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-[12.5px] leading-relaxed text-[#8f8f9e] *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-[#f4f4f8]",
+        "text-[12.5px] leading-relaxed text-[#8f8f9e] *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className
       )}
       {...props}

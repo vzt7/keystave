@@ -11,6 +11,15 @@
     --text-secondary: #A1A1AA;
     --text-muted: #71717A;
     --text-faint: #52525B;
+    --tier-case: #38bdf8;
+    --tier-principle: #f59e0b;
+    --tier-source: #818cf8;
+    --status-active: #10B981;
+    --status-stale: #F59E0B;
+    --status-falsified: #F43F5E;
+    --surface-user-message: #16161e;
+    --text-user-message: var(--foreground);
+    --text-assistant-reply: #d4d4df;
     /* English-First Precision Typography Stack */
     --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
     --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
@@ -22,11 +31,45 @@
     --fs-base: 14px;
     --fs-md: 15px;
     --fs-lg: 18px;
+    --fs-dialog-title: 15.5px;
+    --fs-message: 15.5px;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --tracking-body: -0.011em;
+    --tracking-title: -0.02em;
+    --leading-body: 1.5;
+    --leading-document-title: 1.32;
+    --leading-dialog-title: 1.35;
+    --leading-control: 1.35;
+    --leading-assistant-intro: 1.48;
+    --leading-assistant-reply: 1.72;
+    --leading-user-message: 1.62;
+
+    /* Shared defaults. Components can override these locally. */
+    --sidebar-width: 248px;
+    --space-menu-gap: 2px;
+    --space-menu-inset: 5px;
+    --space-action-gap: 4px;
+    --space-ribbon-gap: 6px;
+    --space-label-gap: 8px;
+    --space-header-gap: 12px;
+    --space-settings-gap: 16px;
+    --radius-drawer: 0px;
+    --radius-badge: 4px;
+    --radius-tab: 5px;
+    --radius-item: 6px;
+    --radius-menu: 10px;
+    --radius-dialog: 14px;
+    --radius-bubble: 10px;
+
+    --ease-interactive: ease;
     --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
     --ease-spatial: cubic-bezier(0.22, 1, 0.36, 1);
     --dur-interactive: 140ms;
     --dur-hover-pill: 180ms;
     --dur-tab-slider: 220ms;
+    --dur-sidebar: 200ms;
+    --dur-drawer: 240ms;
     /* Canonical Cool Editorial Obsidian Floating Surfaces & Controls (DESIGN.md, PIT-49) */
     --surface-popover: #0d0d12;
     --border-popover: #23232c;
@@ -51,7 +94,7 @@
     --foreground: #f4f4f8;
     --card: #0d0d12;
     --card-foreground: #f4f4f8;
-    --popover: #0d0d12;
+    --popover: var(--surface-popover);
     --popover-foreground: #f4f4f8;
     --primary: #faf9f5;
     --primary-hover: #e2e1dd;
@@ -64,7 +107,7 @@
     --accent-foreground: #f4f4f8;
     --destructive: #f43f5e;
     --border: #1f1f27;
-    --input: #060608;
+    --input: var(--surface-well);
     --ring: #30303d;
     --radius: 8px;
     /* Base UI popups (#ks-react-portal) stack above every legacy overlay (100–660). */
@@ -131,12 +174,12 @@
     overflow: hidden;
     font-family: var(--font-sans);
     font-size: var(--fs-sm);
-    line-height: 1.5;
+    line-height: var(--leading-body);
     font-optical-sizing: auto;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    letter-spacing: -0.011em;
+    letter-spacing: var(--tracking-body);
   }
 
   .ks-svg-icon, .mgc-icon {
@@ -148,11 +191,11 @@
   /* Unified Editorial Obsidian sliding menu hover pill & tab slider primitives (DESIGN.md). */
   .ks-menu-hover-pill {
     position: absolute;
-    left: 5px;
-    right: 5px;
+    left: var(--space-menu-inset);
+    right: var(--space-menu-inset);
     top: 0;
     height: 30px;
-    border-radius: 6px;
+    border-radius: var(--radius-item);
     background: var(--surface-hover-pill);
     border: 1px solid var(--border-hover-pill);
     opacity: 0;
@@ -163,9 +206,9 @@
       transform var(--dur-hover-pill) var(--ease-spatial),
       height var(--dur-hover-pill) var(--ease-spatial),
       width var(--dur-hover-pill) var(--ease-spatial),
-      opacity var(--dur-interactive) ease,
-      background-color var(--dur-interactive) ease,
-      border-color var(--dur-interactive) ease;
+      opacity var(--dur-interactive) var(--ease-interactive),
+      background-color var(--dur-interactive) var(--ease-interactive),
+      border-color var(--dur-interactive) var(--ease-interactive);
   }
   .ks-menu-hover-pill[data-tone="danger"] {
     background: var(--surface-hover-pill-danger);
@@ -178,7 +221,7 @@
     left: 0;
     width: 0;
     height: 0;
-    border-radius: 5px;
+    border-radius: var(--radius-tab);
     background: var(--surface-hover-pill);
     border: 1px solid rgba(255, 255, 255, 0.08);
     opacity: 0;
@@ -189,9 +232,9 @@
       transform var(--dur-tab-slider) var(--ease-spatial),
       width var(--dur-tab-slider) var(--ease-spatial),
       height var(--dur-tab-slider) var(--ease-spatial),
-      opacity var(--dur-interactive) ease,
-      background-color var(--dur-interactive) ease,
-      border-color var(--dur-interactive) ease;
+      opacity var(--dur-interactive) var(--ease-interactive),
+      background-color var(--dur-interactive) var(--ease-interactive),
+      border-color var(--dur-interactive) var(--ease-interactive);
   }
 
   @media (prefers-reduced-motion: reduce) {

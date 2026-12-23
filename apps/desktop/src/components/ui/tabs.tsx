@@ -38,7 +38,7 @@ function TabsList({ className, children, ...props }: TabsPrimitive.List.Props) {
         ref={sliderRef}
         data-slot="tab-slider"
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 z-0 rounded-md border border-white/[0.08] bg-[#181820] opacity-0 [transition:transform_var(--dur-tab-slider)_var(--ease-spatial),width_var(--dur-tab-slider)_var(--ease-spatial),height_var(--dur-tab-slider)_var(--ease-spatial),opacity_var(--dur-interactive)_ease] motion-reduce:transition-none"
+        className="pointer-events-none absolute top-0 left-0 z-0 rounded-md border border-white/[0.08] bg-(--surface-hover-pill) opacity-0 [transition:transform_var(--dur-tab-slider)_var(--ease-spatial),width_var(--dur-tab-slider)_var(--ease-spatial),height_var(--dur-tab-slider)_var(--ease-spatial),opacity_var(--dur-interactive)_var(--ease-interactive)] motion-reduce:transition-none"
       />
       {children}
     </TabsPrimitive.List>

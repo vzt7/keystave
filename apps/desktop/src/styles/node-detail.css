@@ -215,7 +215,7 @@
   transform: translate3d(16px, 0, 0) scale(0.985);
 }
 .ks-workspace[data-sidebar-state="pinned"] .ks-nd-inspector[data-dock-mode="right"] {
-  max-width: max(0px, calc(100% - var(--sidebar-width, 248px) - 24px));
+  max-width: max(0px, calc(100% - var(--sidebar-width) - 24px));
 }
 .ks-nd-inspector[data-dock-mode="right"][data-below-entity-pill="true"] {
   top: 86px;
@@ -248,9 +248,9 @@
   transform: translate3d(-50%, 14px, 0) scale(0.985);
 }
 .ks-workspace[data-sidebar-state="pinned"] .ks-nd-inspector[data-dock-mode="bottom"] {
-  left: calc(50% + var(--sidebar-width, 248px) * 0.5);
-  width: min(668px, max(0px, calc(100% - var(--sidebar-width, 248px) - 24px)));
-  max-width: max(0px, calc(100% - var(--sidebar-width, 248px) - 24px));
+  left: calc(50% + var(--sidebar-width) * 0.5);
+  width: min(668px, max(0px, calc(100% - var(--sidebar-width) - 24px)));
+  max-width: max(0px, calc(100% - var(--sidebar-width) - 24px));
 }
 .ks-graph-pane[data-bottom-dock-open="true"] .ks-nd-inspector[data-dock-mode="bottom"] {
   bottom: 150px;

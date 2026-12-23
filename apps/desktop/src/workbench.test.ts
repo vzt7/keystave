@@ -4,6 +4,7 @@ import test from "node:test";
 import { defineKeystavePlugin, KeystavePluginHost, type PluginHostEnvironment } from "./pluginSystem.ts";
 import { resetCanvasViewHostForTest } from "./workbench/canvasView/viewHost.ts";
 import { hooks } from "./workbench/core/hooks.ts";
+import { SIDEBAR_DEFAULT_WIDTH } from "./workbench/core/hudModels.ts";
 import {
   HOST_REVISIONS_CHANGED_EVENT,
   listenHostRevisionsChanged,
@@ -294,6 +295,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.equal(WORKBENCH_CSS.includes('.sidebar-resize-handle:hover::after'), false, "left sidebar resize divider uses 1px border without 2px pseudo-element overlay");
   // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 44px;`) that never squeezes canvas width
   assert.equal(WORKBENCH_CSS.includes("flex: 0 0 var(--sidebar-width"), false);
+  assert.ok(WORKBENCH_CSS.includes(`--sidebar-width: ${SIDEBAR_DEFAULT_WIDTH}px;`),
+    "The initial layout and sidebar reset use the same width");
   // Left sidebar uses `overflow-x: clip` to prevent horizontal scrolling or trackpad swipe shake from protruding resize handles
   assert.ok(WORKBENCH_CSS.includes("overflow-x: clip;"));
   assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
@@ -11993,7 +11996,7 @@ test("Jump-return HUD scopes history per canvas view, docks inline in Kanban wit
     assert.ok(
       jumpCssSection.includes('.ks-workspace[data-sidebar-state="pinned"] .ks-jump-return-pill'),
     );
-    assert.ok(jumpCssSection.includes("left: calc(var(--sidebar-width, 248px) + 12px);"));
+    assert.ok(jumpCssSection.includes("left: calc(var(--sidebar-width) + 12px);"));
     assert.ok(jumpCssSection.includes(".pane-tab-context .ks-jump-return-pill"));
     assert.ok(jumpCssSection.includes("position: static;"));
     assert.ok(!jumpCssSection.includes("999px"), "DESIGN.md bans 999px stadium pills");
@@ -13663,6 +13666,7 @@ test("global app UI zoom: presets, clamping, shortcuts, macOS traffic-light inse
 test("New Project & Preferences modals share cool Editorial Obsidian shell, sliding tabs, and zero divider cages", () => {
   const dialogTsx = readFileSync(new URL("./components/ui/dialog.tsx", import.meta.url), "utf8");
   const selectTsx = readFileSync(new URL("./components/ui/select.tsx", import.meta.url), "utf8");
+  const menuTsx = readFileSync(new URL("./components/ui/dropdown-menu.tsx", import.meta.url), "utf8");
   const inputTsx = readFileSync(new URL("./components/ui/input.tsx", import.meta.url), "utf8");
   const projectDialogsTsx = readFileSync(
     new URL("./workbench/ui/ProjectDialogs.tsx", import.meta.url),
@@ -13685,12 +13689,17 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
 
   // 1. Shared Base UI primitives use cool Editorial Obsidian surfaces and unboxed footers
   assert.ok(dialogTsx.includes("bg-[#030305]/78"), "DialogOverlay uses dark frosted obsidian backdrop");
-  assert.ok(dialogTsx.includes("bg-[#0b0b0e]"), "DialogContent defaults to cool obsidian card");
-  assert.ok(dialogTsx.includes("border-[#1f1f27]"), "DialogContent defaults to cool obsidian hairline");
+  assert.ok(dialogTsx.includes("border-border") && dialogTsx.includes("bg-background"), "DialogContent uses the shared card and hairline");
+  assert.ok(dialogTsx.includes("rounded-(--radius-dialog)"), "DialogContent uses the shared dialog radius");
   assert.ok(!dialogTsx.includes("-mx-4 -mb-4"), "DialogFooter avoids legacy boxed negative-margin bar");
-  assert.ok(selectTsx.includes("bg-[#060608]"), "SelectTrigger matches recessed cool obsidian well");
-  assert.ok(selectTsx.includes("bg-[#0d0d12]"), "SelectContent matches cool obsidian portal surface");
-  assert.ok(inputTsx.includes("bg-[#060608]"), "Input matches recessed cool obsidian well");
+  for (const control of [inputTsx, selectTsx]) {
+    assert.ok(control.includes("border-(--border-well)") && control.includes("bg-input"), "Input and SelectTrigger use the shared well");
+  }
+  for (const menu of [menuTsx, selectTsx]) {
+    assert.ok(menu.includes("border-(--border-popover)") && menu.includes("bg-popover"), "Menus share the popover surface");
+    assert.ok(menu.includes("rounded-(--radius-menu)") && menu.includes("p-(--space-menu-inset)"));
+    assert.ok(menu.includes("gap-(--space-menu-gap)") && menu.includes("rounded-(--radius-item)"));
+  }
 
   // 2. CreateProjectDialog uses sliding 4-tab switcher, dot-only 5-layer chain, inline detect dot, unboxed footer, and keyed 1-col/2-col grids (PIT-50, PIT-07)
   assert.ok(projectDialogsTsx.includes("ks-proj-theme-slider"), "CreateProjectDialog uses sliding tab pill");
@@ -13823,7 +13832,6 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
 
   // 4. Base UI Select / Popover / DropdownMenu use fixed positioning + transition-status styles (zero first-frame relayout flash)
   const popoverTsx = readFileSync(new URL("./components/ui/popover.tsx", import.meta.url), "utf8");
-  const menuTsx = readFileSync(new URL("./components/ui/dropdown-menu.tsx", import.meta.url), "utf8");
   assert.ok(selectTsx.includes('align = "start"'), "SelectContent defaults to start alignment to avoid anchor-width jump");
   for (const [name, src] of [
     ["select.tsx", selectTsx],
@@ -14000,7 +14008,9 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   assert.match(tokensCss, /--border-popover:\s*#23232c;/);
   assert.match(tokensCss, /--surface-well:\s*#060608;/);
   assert.match(tokensCss, /--border-well:\s*#1e1e26;/);
-  assert.match(tokensCss, /--popover:\s*#0d0d12;/);
+  assert.match(tokensCss, /--popover:\s*var\(--surface-popover\);/);
+  assert.match(tokensCss, /--input:\s*var\(--surface-well\);/);
+  assert.match(tokensCss, /--background:\s*#0b0b0e;/);
   assert.match(tokensCss, /--border:\s*#1f1f27;/);
   assert.match(tokensCss, /--muted:\s*#060608;/);
   assert.match(tokensCss, /--ring:\s*#30303d;/);
@@ -14024,7 +14034,7 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
     assert.match(body, /border:\s*1px solid (?:var\(--border-popover\)|#23232c);/, `${label} uses cool --border-popover`);
     assert.doesNotMatch(body, warmSurfacePattern, `${label} avoids legacy warm-brown hexes`);
   }
-  assert.ok(popoverTsx.includes("bg-[#0d0d12]") && popoverTsx.includes("border-[#23232c]"), "Base UI PopoverContent matches cool obsidian");
+  assert.ok(popoverTsx.includes("bg-popover") && popoverTsx.includes("border-(--border-popover)"), "Base UI PopoverContent matches cool obsidian");
 
   // 3. Dead legacy overlays/popovers stay removed so they cannot be resurrected
   assert.equal(modalsCss.includes(".ai-convert-confirm-popover"), false, "dead legacy .ai-convert-confirm-popover CSS is removed");
@@ -14431,7 +14441,9 @@ test("Top stage tab switch transitions #ks-editor-pane width from current positi
   const basePane = extractRule(drawerEditorCss, /(?:^|\n)\s*\.ks-editor-pane\s*\{([^}]+)\}/, ".ks-editor-pane");
   assert.match(basePane, /flex:\s*0 0 auto;/);
   assert.match(basePane, /margin-left:\s*0;/);
-  assert.match(basePane, /transition:[\s\S]*width\s+0\.24s cubic-bezier\(0\.22, 1, 0\.36, 1\)/);
+  assert.match(basePane, /transition:[\s\S]*width\s+var\(--dur-drawer\) var\(--ease-spatial\)/);
+  assert.match(WORKBENCH_CSS, /--dur-drawer:\s*240ms;/);
+  assert.match(WORKBENCH_CSS, /--ease-spatial:\s*cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
   assert.match(basePane, /transition:[\s\S]*border-color\s+0\.2s ease/);
   assert.match(basePane, /transition:[\s\S]*opacity\s+0\.2s ease/);
 
@@ -14450,7 +14462,7 @@ test("Top stage tab switch transitions #ks-editor-pane width from current positi
     /\.ks-workspace\[data-sidebar-state="pinned"\]\s+\.unified-main-stage\[data-stage-mode="preview"\]\s+\.ks-editor-pane\s*\{([^}]+)\}/,
     "pinned preview .ks-editor-pane",
   );
-  assert.match(pinnedPreviewPane, /width:\s*calc\(100% - var\(--sidebar-width,\s*248px\)\);/);
+  assert.match(pinnedPreviewPane, /width:\s*calc\(100% - var\(--sidebar-width\)\);/);
   assert.doesNotMatch(pinnedPreviewPane, /\bmargin-left\s*:/);
 
   // 3. Canvas mode and closed state never override `flex` / `flex-basis` or replace the transition list.

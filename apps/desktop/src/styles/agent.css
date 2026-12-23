@@ -215,7 +215,7 @@
   .ap-empty-sub {
     font-size: var(--fs-base);
     color: #9696a3;
-    line-height: 1.48;
+    line-height: var(--leading-assistant-intro);
   }
   .ap-empty-sub:empty {
     display: none;
@@ -323,11 +323,11 @@
   .ap-bubble {
     max-width: 88%;
     padding: 10px 14px;
-    border-radius: 10px;
-    background: #16161e;
-    color: #f4f4f8;
-    font-size: 15.5px;
-    line-height: 1.62;
+    border-radius: var(--radius-bubble);
+    background: var(--surface-user-message);
+    color: var(--text-user-message);
+    font-size: var(--fs-message);
+    line-height: var(--leading-user-message);
     word-break: break-word;
   }
   .ap-bubble p {
@@ -476,9 +476,9 @@
 
   /* Body text and inline reference chips (.ap-ref) */
   .ap-body {
-    font-size: 15.5px;
-    line-height: 1.72;
-    color: #d4d4df;
+    font-size: var(--fs-message);
+    line-height: var(--leading-assistant-reply);
+    color: var(--text-assistant-reply);
     display: flex;
     flex-direction: column;
     gap: 8px;

@@ -294,7 +294,7 @@ export function SettingsDialog() {
         data-zero-left-border-highlight="true"
         data-active-settings-tab={activeTab}
         data-byok-scope-view={byokScopeTab}
-        className="ks-settings-card flex max-w-none flex-col rounded-[14px] border border-[#1f1f27] bg-[#0b0b0e] p-0 gap-0 shadow-[0_36px_84px_rgba(0,0,0,0.88),0_12px_32px_rgba(0,0,0,0.65)] sm:max-w-none"
+        className="ks-settings-card flex max-w-none flex-col p-0 gap-0 shadow-[0_36px_84px_rgba(0,0,0,0.88),0_12px_32px_rgba(0,0,0,0.65)] sm:max-w-none"
       >
         <div className="ks-settings-shell">
           <aside className="ks-settings-rail">

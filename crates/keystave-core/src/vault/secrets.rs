@@ -860,14 +860,14 @@ impl MasterKeyProvider for WindowsDpapiProvider {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 struct SecretToolOutput {
     status: std::process::ExitStatus,
     stdout: Zeroizing<Vec<u8>>,
     stderr: Vec<u8>,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn wait_child_with_timeout(
     mut child: std::process::Child,
     timeout: std::time::Duration,

@@ -15,13 +15,6 @@
 .ks-copy-feedback [data-label]:empty::before {
   content: attr(data-label);
 }
-.ks-copy-feedback[data-copied="true"] {
-  color: var(--copy-success, #8cd8b7);
-}
-.ks-modal-submit-btn,
-.source-extract-confirm-btn.is-primary {
-  --copy-success: #146044;
-}
 .ks-copy-idle[aria-hidden="true"] {
   opacity: 0;
   transform: translateX(-5px);
@@ -47,9 +40,6 @@
   -webkit-user-select: text;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ks-copy-feedback {
-    transition: color var(--dur-interactive) ease;
-  }
   .ks-copy-idle, .ks-copy-result {
     transition: opacity 130ms ease, transform 180ms var(--ease-spatial);
   }

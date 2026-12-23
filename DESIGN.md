@@ -62,7 +62,7 @@ Core traits:
 ### Buttons, dialogs & segmented controls
 
 - **Buttons**: One ivory primary CTA (`.ks-modal-submit-btn`) per dialog, ghost secondary, borderless `×` close (no boxed "Esc" button), borderless zoom readout (`#canvas-zoom-label`), and minimal top canvas HUD pills (`#ks-jump-return-pill`, `#ks-entity-filter-pill`).
-- **Button hover.** Ivory buttons darken from `--primary` to `--primary-hover`. Neutral dark buttons brighten to `--surface-control-hover`. Use the same tokens in Base UI and legacy CSS. Copy confirmation preserves the hover background.
+- **Button hover.** Ivory buttons darken from `--primary` to `--primary-hover`. Neutral dark buttons brighten to `--surface-control-hover`. Use the same tokens in Base UI and legacy CSS.
 - **Agent confirmations.** The [quick confirmation](apps/desktop/src/workbench/ui/AgentLaunchpadIsland.tsx) uses a fixed Base UI positioner anchored to the invoking button. It follows the button during resize, leaves 12px at viewport edges and scrolls vertically when space is tight.
 - **Dialogs**: Cool obsidian Base UI `Dialog` shell with unboxed footers, zero filler subtitles, and never native `alert`/`confirm`/`prompt`. Settings uses a fluid left-rail navigation shell (`clamp()`-scaled across screen sizes) with a vertical sliding indicator, borderless hover-illuminated rows with right-aligned controls (including the zoom stepper), ghost inline actions, compact horizontal theme swatches, progressive disclosure for Mode Library & plugin capabilities, single-client MCP tabs, and a row-aligned Models tab with an inline master switch and unified combobox well; Create Project pairs a clickable folder-inspection well with a 4-tab scenario grid.
   - The standard dialog overlay blurs the workspace by 10px. The legacy plugin fallback (`.ks-modal-backdrop`) uses 12px.
@@ -109,7 +109,7 @@ The [empty canvas guide](apps/desktop/src/workbench/ui/CanvasEmptyIsland.tsx) ce
 
 ### Copy feedback
 
-- In a persistent button, use [CopyFeedback and useCopyFeedback](apps/desktop/src/workbench/ui/CopyFeedback.tsx) with a stable key for the current target. Use `CopyMark` alone when the ID must stay visible. The check draws in place over 310ms and resets after 1.6s. Reduced motion switches instantly.
+- In a persistent button, use [CopyFeedback and useCopyFeedback](apps/desktop/src/workbench/ui/CopyFeedback.tsx) with a stable key for the current target. Use `CopyMark` alone when the ID must stay visible. The label and check inherit the button’s current text color. Keep its background and border colors unchanged. The check draws in place over 310ms and resets after 1.6s. Reduced motion switches instantly.
 - Show success only after [writeClipboardText](apps/desktop/src/workbench/core/clipboard.ts) succeeds. On failure select the source or show the attempted text in `CopyFallback`. Keep the action available for retry. Reserve toasts for menus that close.
 
 ### Shadow transitions

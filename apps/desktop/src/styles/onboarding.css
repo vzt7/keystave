@@ -1954,11 +1954,6 @@
   color: #faf9f5;
 }
 
-.ks-onb-copy-btn.is-copied {
-  color: #6ee7b7;
-  border-color: rgba(110, 231, 183, 0.25);
-}
-
 .ks-onb-code-snippet {
   display: block;
   -webkit-user-select: text;

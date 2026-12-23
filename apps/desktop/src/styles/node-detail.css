@@ -484,9 +484,6 @@
 .ks-nd-id-btn:is(:hover, :focus-visible) {
   color: #faf9f5;
 }
-.ks-nd-id-btn[data-copied="true"] {
-  color: #8cd8b7;
-}
 /* Reserve the translated prefix so neither the ID nor the badges move. */
 .ks-nd-id-feedback {
   padding-left: 6px;

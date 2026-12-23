@@ -3699,6 +3699,38 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   });
 });
 
+test("branch pivots inspect scene ownership only when the host lacks metadata", () => {
+  let branchReads = 0;
+  let idReads = 0;
+  const main = {
+    get branch_id() { branchReads++; return "main"; },
+    get node_id() { idReads++; return "#base"; },
+  };
+  const branch = "what-if/alternative";
+  const detail = {
+    branch_id: branch, parent_branch_id: "main", pivot_node_id: "#base", case_id: "case",
+    title: "Alternative", hypothesis: "Try a different plan", node_count: 1,
+  };
+  const known = resolveWhatIfBranchesByPivot(["main", branch], [detail], [main]);
+  assert.equal(known.byPivotNodeId.get("base")?.[0]?.branch_id, branch);
+  assert.equal(branchReads, 0);
+  assert.equal(idReads, 0);
+
+  const step = { branch_id: branch, node_id: "#new", causes: ["#base"] };
+  const explicit = resolveWhatIfBranchesByPivot([branch], undefined, [
+    main, { ...step, is_branch_step: true },
+  ]);
+  assert.equal(explicit.details[0].pivot_node_id, "base");
+  assert.equal(idReads, 0);
+
+  const legacy = resolveWhatIfBranchesByPivot([branch], undefined, [
+    { branch_id: branch, node_id: "base" }, step, main,
+  ]);
+  assert.equal(legacy.details[0].node_count, 1);
+  assert.equal(legacy.details[0].pivot_node_id, "base");
+  assert.equal(idReads, 1);
+});
+
 test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {
   const html = INDEX_HTML;
 

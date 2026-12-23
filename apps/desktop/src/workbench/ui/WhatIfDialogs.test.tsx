@@ -168,6 +168,35 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+test("pivot labels are built on open and refresh live without clearing the scenario draft", () => {
+  const publish = (snapshot: RuntimeSnapshot) => act(() => {
+    wb.SNAP = snapshot;
+    hudStore.getState().setSnapshot(snapshot);
+  });
+  const snap = makeSnapshot(false);
+  const pivot = snap.scene.nodes[0];
+  let reads = 0;
+  snap.scene.nodes[0] = { ...pivot, get content() { reads++; return pivot.content; } };
+  publish(snap);
+  expect(reads).toBe(0);
+
+  act(() => openCreateWhatIfModal("#n-1"));
+  const picker = document.getElementById("whatif-pivot-select")!;
+  expect(picker.textContent).toContain("Raise enterprise floor price");
+  expect(reads).toBeGreaterThan(0);
+  reads = 0;
+  const title = document.getElementById("whatif-title-input") as HTMLInputElement;
+  fireEvent.change(title, { target: { value: "Unsaved scenario" } });
+  publish({ ...snap, active_file_path: "cases/other.md" });
+  expect(reads).toBe(0);
+
+  const updated = makeSnapshot(false);
+  updated.scene.nodes[0].content = "Reduce enterprise floor price";
+  publish(updated);
+  expect(picker.textContent).toContain("Reduce enterprise floor price");
+  expect(title.value).toBe("Unsaved scenario");
+});
+
 test("CreateWhatIfDialog preselects pivot, updates live slug preview, and dispatches create_what_if_branch", async () => {
   const snap = makeSnapshot(false);
   wb.SNAP = snap;

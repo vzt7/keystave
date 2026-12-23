@@ -259,19 +259,20 @@ export function resolveWhatIfBranchesByPivot(
     });
   }
 
-  const mainIds = new Set(
-    sceneNodes
-      .filter((n) => !n.branch_id || n.branch_id === "main")
-      .map((n) => n.node_id.replace(/^#/, "")),
-  );
-
+  // The host supplies details for current branches. Only a legacy scene
+  // missing both the detail and step ownership needs a mainline ID index.
+  let mainIds: Set<string> | undefined;
   for (const branchId of whatIfBranches) {
     if (!branchId || branchId === "main") continue;
     if (!detailMap.has(branchId)) {
-      const branchNodes = sceneNodes.filter(
-        (n) =>
-          n.branch_id === branchId && (n.is_branch_step ?? !mainIds.has(n.node_id.replace(/^#/, ""))),
-      );
+      const branchNodes = sceneNodes.filter((n) => {
+        if (n.branch_id !== branchId) return false;
+        if (n.is_branch_step != null) return n.is_branch_step;
+        mainIds ??= new Set(sceneNodes
+          .filter((item) => !item.branch_id || item.branch_id === "main")
+          .map((item) => item.node_id.replace(/^#/, "")));
+        return !mainIds.has(n.node_id.replace(/^#/, ""));
+      });
       let pivotId = "";
       for (const bn of branchNodes) {
         const refs = [

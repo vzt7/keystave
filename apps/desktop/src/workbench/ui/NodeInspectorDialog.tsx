@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { Button } from "#components/ui/button";
@@ -113,7 +113,7 @@ function relationLabel(rel: InspectorEdgeRelation, lang: "zh" | "en"): string {
 export function NodeInspectorDialog() {
   const dialog = useStore(dialogStore, (s) => s.nodeInspector);
   const actionConfirmOpen = useStore(dialogStore, (s) => s.actionConfirm.isOpen);
-  const storeSnap = useHudStore((s) => s.snapshot);
+  const storeSnap = useHudStore((s) => dialog.open ? s.snapshot : null);
   const lang = useHudStore((s) => s.lang);
   const snap = storeSnap ?? wb.SNAP;
   const avatarProjectKey = resolveEntityAvatarProjectKey(snap?.active_project_id);
@@ -123,10 +123,11 @@ export function NodeInspectorDialog() {
   const caseId = dialog.caseId;
   const targetCleanId = cleanId(dialog.nodeId);
 
-  const existingNode = useMemo(() => {
-    if (!dialog.open || !snap || dialog.mode !== "edit" || !targetCleanId) return undefined;
-    return inspectorNode(snap, branchId, targetCleanId);
-  }, [dialog.open, dialog.mode, targetCleanId, branchId, snap]);
+  const editSnap = dialog.open && dialog.mode === "edit" ? snap : null;
+  const existingNode = useMemo(
+    () => editSnap && targetCleanId ? inspectorNode(editSnap, branchId, targetCleanId) : undefined,
+    [editSnap?.scene.nodes, targetCleanId, branchId],
+  );
 
   const origNodeId = existingNode ? cleanId(existingNode.node_id) : "";
   const isEditing = dialog.mode === "edit";
@@ -155,30 +156,7 @@ export function NodeInspectorDialog() {
       opts.push({ value: "fact", label: "fact [fact]" });
     }
     return opts;
-  }, [snap, lang, existingNode]);
-
-  const peers = useMemo(() => {
-    const nodes = snap?.scene.nodes ?? [];
-    const byId = new Map(nodes.filter(n => n.branch_id === "main").map(n => [cleanId(n.node_id), n]));
-    if (branchId !== "main") {
-      // A folded local step also shadows the main ID, even without a scene row.
-      for (const step of snap?.scene.what_if_steps?.[branchId] ?? []) byId.delete(cleanId(step.node_id));
-      for (const n of nodes) if (n.branch_id === branchId && n.is_branch_step !== false) {
-        byId.set(cleanId(n.node_id), n);
-      }
-    }
-    return byId;
-  }, [snap, branchId]);
-
-  const candidateTargets = useMemo(() => {
-    const opts: Array<{ value: string; label: string }> = [];
-    for (const [nid, n] of peers) {
-      if (!nid || nid === origNodeId) continue;
-      const snippet = n.content.length > 36 ? `${n.content.slice(0, 36)}…` : n.content;
-      opts.push({ value: nid, label: `${snippet} (#${nid})` });
-    }
-    return opts;
-  }, [peers, origNodeId]);
+  }, [snap?.active_mode_schema, snap?.overview?.active_mode, lang, existingNode?.kind]);
 
   const [nodeIdInput, setNodeIdInput] = useState("");
   const original = useRef<{
@@ -197,8 +175,6 @@ export function NodeInspectorDialog() {
   const [entitiesText, setEntitiesText] = useState("");
   const [content, setContent] = useState("");
   const [draftEdges, setDraftEdges] = useState<DraftEdge[]>([]);
-  const [edgeRel, setEdgeRel] = useState<InspectorEdgeRelation>("causes");
-  const [edgeTargetId, setEdgeTargetId] = useState("");
   const [sourcesText, setSourcesText] = useState("");
   const [isFolded, setIsFolded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -243,9 +219,6 @@ export function NodeInspectorDialog() {
     setEntitiesText(initial.entitiesText);
     setContent(matchedNode?.content ?? "");
     setDraftEdges(initial.edges);
-    setEdgeRel("causes");
-
-    setEdgeTargetId(candidateTargets[0]?.value ?? "");
     setSourcesText(initial.sourcesText);
     setIsFolded(initial.isFolded);
     setSubmitting(false);
@@ -263,26 +236,6 @@ export function NodeInspectorDialog() {
     MATURITY_OPTIONS.find((o) => o.value === maturity)?.labelKey ??
       "inspector.maturityWorking",
   );
-  const selectedEdgeRelLabel = relationLabel(edgeRel, lang);
-  const selectedEdgeTargetLabel =
-    candidateTargets.find((o) => o.value === edgeTargetId)?.label ??
-    (edgeTargetId ? `#${edgeTargetId}` : "");
-
-  const handleAddEdge = () => {
-    const cleanTarget = cleanId(edgeTargetId);
-    if (!cleanTarget) return;
-    setDraftEdges((prev) => {
-      if (prev.some((e) => e.relation === edgeRel && e.targetId === cleanTarget)) {
-        return prev;
-      }
-      return [...prev, { relation: edgeRel, targetId: cleanTarget }];
-    });
-  };
-
-  const handleRemoveEdge = (idx: number) => {
-    setDraftEdges((prev) => prev.filter((_, i) => i !== idx));
-  };
-
   const handleRequestDelete = () => {
     if (!origNodeId || !caseId) return;
     const nodeId = origNodeId;
@@ -653,111 +606,13 @@ export function NodeInspectorDialog() {
             />
           </label>
 
-          <div className="flex flex-col gap-2 text-xs font-medium text-muted-foreground">
-            <span>{t("inspector.edgesLabel")}</span>
-            <div
-              id="node-inspector-edges-list"
-              className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-2"
-            >
-              {draftEdges.length === 0 ? (
-                <span className="text-xs font-normal text-muted-foreground">
-                  {t("inspector.edgesEmpty")}
-                </span>
-              ) : (
-                draftEdges.map((edge, idx) => {
-                  const peer = peers.get(edge.targetId);
-                  const preview = peer ? ` (${peer.content.slice(0, 18)})` : "";
-                  const isNegative =
-                    edge.relation === "falsifies" || edge.relation === "supersedes";
-                  return (
-                    <span
-                      key={`${edge.relation}::${edge.targetId}`}
-                      data-edge-chip="true"
-                      data-edge-negative={isNegative ? "true" : "false"}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-normal",
-                        isNegative
-                          ? "border-[#f43f5e]/40 bg-[#f43f5e]/10 text-[#fda4af]"
-                          : "border-border bg-card text-foreground",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "size-[4.5px] shrink-0 rounded-full",
-                          isNegative ? "bg-[#f43f5e]" : "bg-[#45bf82]",
-                        )}
-                      />
-                      <span className="font-mono text-[11px] font-medium">
-                        {edge.relation}
-                      </span>
-                      <span className="max-w-[180px] truncate font-mono text-[11px] text-muted-foreground">
-                        #{edge.targetId}
-                        {preview}
-                      </span>
-                      <button
-                        type="button"
-                        data-remove-edge-idx={idx}
-                        aria-label="remove"
-                        className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        onClick={() => handleRemoveEdge(idx)}
-                      >
-                        <Icon name="close" className="size-3" />
-                      </button>
-                    </span>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
-              <Select
-                value={edgeRel}
-                onValueChange={(next) =>
-                  setEdgeRel((typeof next === "string" ? next : "causes") as InspectorEdgeRelation)
-                }
-              >
-                <SelectTrigger id="node-inspector-edge-rel" aria-label={t("inspector.edgesLabel")}>
-                  <SelectValue>{() => selectedEdgeRelLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {EDGE_RELATIONS.map((rel) => (
-                    <SelectItem key={rel} value={rel}>
-                      {relationLabel(rel, lang)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select
-                value={edgeTargetId}
-                onValueChange={(next) => setEdgeTargetId(typeof next === "string" ? next : "")}
-              >
-                <SelectTrigger
-                  id="node-inspector-edge-target"
-                  aria-label={t("inspector.addEdgeBtn")}
-                >
-                  <SelectValue>{() => selectedEdgeTargetLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {candidateTargets.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Button
-                id="node-inspector-edge-add-btn"
-                type="button"
-                variant="outline"
-                disabled={!edgeTargetId}
-                onClick={handleAddEdge}
-              >
-                {t("inspector.addEdgeBtn")}
-              </Button>
-            </div>
-          </div>
+          <InspectorEdges
+            key={dialog.seq}
+            branchId={branchId}
+            originalId={origNodeId}
+            draftEdges={draftEdges}
+            setDraftEdges={setDraftEdges}
+          />
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             <span>{t("inspector.sourcesLabel")}</span>
@@ -832,3 +687,174 @@ export function NodeInspectorDialog() {
     </Dialog>
   );
 }
+
+// Keep the draft in the dialog. The portal owns the graph index and the
+// pickers through its exit animation, releasing both when it unmounts.
+const InspectorEdges = memo(function InspectorEdges({
+  branchId, originalId, draftEdges, setDraftEdges,
+}: {
+  branchId: string;
+  originalId: string;
+  draftEdges: DraftEdge[];
+  setDraftEdges: React.Dispatch<React.SetStateAction<DraftEdge[]>>;
+}) {
+  const scene = useHudStore((s) => s.snapshot?.scene) ?? wb.SNAP?.scene;
+  const lang = useHudStore((s) => s.lang);
+  const steps = scene?.what_if_steps?.[branchId];
+  const peers = useMemo(() => {
+    const nodes = scene?.nodes ?? [];
+    const byId = new Map(nodes.filter(n => n.branch_id === "main").map(n => [cleanId(n.node_id), n]));
+    if (branchId !== "main") {
+      // A folded local step also shadows the main ID, even without a scene row.
+      for (const step of steps ?? []) byId.delete(cleanId(step.node_id));
+      for (const n of nodes) if (n.branch_id === branchId && n.is_branch_step !== false) {
+        byId.set(cleanId(n.node_id), n);
+      }
+    }
+    return byId;
+  }, [scene?.nodes, steps, branchId]);
+
+  const candidateTargets = useMemo(() => {
+    const opts: Array<{ value: string; label: string }> = [];
+    for (const [nid, n] of peers) {
+      if (!nid || nid === originalId) continue;
+      const snippet = n.content.length > 36 ? `${n.content.slice(0, 36)}…` : n.content;
+      opts.push({ value: nid, label: `${snippet} (#${nid})` });
+    }
+    return opts;
+  }, [peers, originalId]);
+
+  const [edgeRel, setEdgeRel] = useState<InspectorEdgeRelation>("causes");
+  const [edgeTargetId, setEdgeTargetId] = useState(() => candidateTargets[0]?.value ?? "");
+  const selectedEdgeRelLabel = relationLabel(edgeRel, lang);
+  const selectedEdgeTargetLabel =
+    candidateTargets.find((o) => o.value === edgeTargetId)?.label ??
+    (edgeTargetId ? `#${edgeTargetId}` : "");
+
+  const handleAddEdge = () => {
+    const cleanTarget = cleanId(edgeTargetId);
+    if (!cleanTarget) return;
+    setDraftEdges((prev) => {
+      if (prev.some((e) => e.relation === edgeRel && e.targetId === cleanTarget)) {
+        return prev;
+      }
+      return [...prev, { relation: edgeRel, targetId: cleanTarget }];
+    });
+  };
+
+  const handleRemoveEdge = (idx: number) => {
+    setDraftEdges((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  return (
+    <div className="flex flex-col gap-2 text-xs font-medium text-muted-foreground">
+      <span>{t("inspector.edgesLabel")}</span>
+      <div
+        id="node-inspector-edges-list"
+        className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-2"
+      >
+        {draftEdges.length === 0 ? (
+          <span className="text-xs font-normal text-muted-foreground">
+            {t("inspector.edgesEmpty")}
+          </span>
+        ) : (
+          draftEdges.map((edge, idx) => {
+            const peer = peers.get(edge.targetId);
+            const preview = peer ? ` (${peer.content.slice(0, 18)})` : "";
+            const isNegative =
+              edge.relation === "falsifies" || edge.relation === "supersedes";
+            return (
+              <span
+                key={`${edge.relation}::${edge.targetId}`}
+                data-edge-chip="true"
+                data-edge-negative={isNegative ? "true" : "false"}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-normal",
+                  isNegative
+                    ? "border-[#f43f5e]/40 bg-[#f43f5e]/10 text-[#fda4af]"
+                    : "border-border bg-card text-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-[4.5px] shrink-0 rounded-full",
+                    isNegative ? "bg-[#f43f5e]" : "bg-[#45bf82]",
+                  )}
+                />
+                <span className="font-mono text-[11px] font-medium">
+                  {edge.relation}
+                </span>
+                <span className="max-w-[180px] truncate font-mono text-[11px] text-muted-foreground">
+                  #{edge.targetId}
+                  {preview}
+                </span>
+                <button
+                  type="button"
+                  data-remove-edge-idx={idx}
+                  aria-label="remove"
+                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  onClick={() => handleRemoveEdge(idx)}
+                >
+                  <Icon name="close" className="size-3" />
+                </button>
+              </span>
+            );
+          })
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+        <Select
+          value={edgeRel}
+          onValueChange={(next) =>
+            setEdgeRel((typeof next === "string" ? next : "causes") as InspectorEdgeRelation)
+          }
+        >
+          <SelectTrigger id="node-inspector-edge-rel" aria-label={t("inspector.edgesLabel")}>
+            <SelectValue>{() => selectedEdgeRelLabel}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {EDGE_RELATIONS.map((rel) => (
+              <SelectItem key={rel} value={rel}>
+                {relationLabel(rel, lang)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={edgeTargetId}
+          onValueChange={(next) => setEdgeTargetId(typeof next === "string" ? next : "")}
+        >
+          <SelectTrigger
+            id="node-inspector-edge-target"
+            aria-label={t("inspector.addEdgeBtn")}
+          >
+            <SelectValue>{() => selectedEdgeTargetLabel}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <EdgeTargetItems options={candidateTargets} />
+          </SelectContent>
+        </Select>
+
+        <Button
+          id="node-inspector-edge-add-btn"
+          type="button"
+          variant="outline"
+          disabled={!edgeTargetId}
+          onClick={handleAddEdge}
+        >
+          {t("inspector.addEdgeBtn")}
+        </Button>
+      </div>
+    </div>
+  );
+});
+
+const EdgeTargetItems = memo(function EdgeTargetItems({
+  options,
+}: { options: Array<{ value: string; label: string }> }) {
+  return options.map((opt) => (
+    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+  ));
+});

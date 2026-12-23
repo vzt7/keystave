@@ -184,6 +184,35 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+test("edge candidates follow the mounted inspector and the scene, independent of file switches", () => {
+  const publish = (snapshot: RuntimeSnapshot) => act(() => {
+    wb.SNAP = snapshot;
+    hudStore.getState().setSnapshot(snapshot);
+  });
+  const snap = makeSnapshot();
+  let reads = 0;
+  const first = snap.scene.nodes[0];
+  snap.scene.nodes[0] = { ...first, get content() { reads++; return first.content; } };
+  publish(snap);
+  expect(reads).toBe(0);
+
+  act(() => openNodeInspectorModal({ mode: "create", caseId: "case-alpha" }));
+  const target = document.getElementById("node-inspector-edge-target")!;
+  expect(target.textContent).toContain("Base fact");
+  expect(reads).toBeGreaterThan(0);
+  reads = 0;
+  const content = document.getElementById("node-inspector-content") as HTMLTextAreaElement;
+  fireEvent.change(content, { target: { value: "Unsaved inspector draft" } });
+  publish({ ...snap, active_file_path: "cases/b.md" });
+  expect(reads).toBe(0);
+
+  const updated = makeSnapshot();
+  updated.scene.nodes[0].content = "Revised fact";
+  publish(updated);
+  expect(target.textContent).toContain("Revised fact");
+  expect(content.value).toBe("Unsaved inspector draft");
+});
+
 test("NodeInspectorDialog creates structured nodes with local date, edges, entities, sources, and folded state", async () => {
   const snap = makeSnapshot();
   wb.SNAP = snap;

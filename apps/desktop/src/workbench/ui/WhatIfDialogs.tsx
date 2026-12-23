@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Button } from "#components/ui/button";
 import {
@@ -75,41 +75,13 @@ const INITIAL_RELATION_MODES: Array<{
 
 export function CreateWhatIfDialog() {
   const dialog = useStore(dialogStore, (s) => s.createWhatIf);
-  const storeSnap = useHudStore((s) => s.snapshot);
+  const storeSnap = useHudStore((s) => dialog.open ? s.snapshot : null);
   const lang = useHudStore((s) => s.lang);
   const snap = storeSnap ?? wb.SNAP;
 
-  const existingBranchIds = useMemo(() => snap?.overview?.branches ?? [], [snap]);
-
-  const mainNodes = useMemo(
-    () => (snap?.scene?.nodes ?? []).filter((n) => n.branch_id === "main"),
-    [snap],
-  );
-
-  const pivotOptions = useMemo(() => {
-    const caseTitleById = new Map<string, string>();
-    for (const f of snap?.vault_files ?? []) {
-      if (f.kind === "case") {
-        caseTitleById.set(f.id, f.title || f.rel_path);
-      }
-    }
-    const distinctCaseIds = new Set(mainNodes.map((n) => n.case_id).filter(Boolean));
-    const showDocPrefix = distinctCaseIds.size > 1;
-    return mainNodes.map((n) => {
-      const cid = n.node_id.replace(/^#/, "");
-      const docTitle = caseTitleById.get(n.case_id) ?? n.case_id;
-      const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
-      return {
-        value: `#${cid}`,
-        caseId: n.case_id,
-        docTitle,
-        label: showDocPrefix ? `[${docTitle}] ${shortText} (#${cid})` : `${shortText} (#${cid})`,
-      };
-    });
-  }, [mainNodes, snap]);
+  const existingBranchIds = useMemo(() => snap?.overview?.branches ?? [], [snap?.overview?.branches]);
 
   const [pivotNodeId, setPivotNodeId] = useState("");
-  const [pivotSearch, setPivotSearch] = useState("");
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("scenario-1");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -146,7 +118,6 @@ export function CreateWhatIfDialog() {
     };
     const draft = initialDraft.current;
     setPivotNodeId(draft.pivotNodeId);
-    setPivotSearch("");
     setTitle(draft.title);
     setSlug(draft.slug);
     setSlugTouched(false);
@@ -161,19 +132,6 @@ export function CreateWhatIfDialog() {
     return () => cancelAnimationFrame(raf);
   }, [dialog.open, dialog.seq]);
 
-  const filteredPivotOptions = useMemo(() => {
-    const q = pivotSearch.trim().toLowerCase();
-    if (!q) return pivotOptions;
-    return pivotOptions.filter(
-      (opt) =>
-        opt.label.toLowerCase().includes(q) ||
-        opt.value.toLowerCase().includes(q) ||
-        opt.docTitle.toLowerCase().includes(q),
-    );
-  }, [pivotOptions, pivotSearch]);
-
-  const selectedPivotOpt = pivotOptions.find((opt) => opt.value === pivotNodeId);
-  const selectedPivotLabel = selectedPivotOpt?.label ?? t("whatif.pivotPlaceholder");
   const fallbackAutoSlug = useMemo(
     () =>
       deriveAsciiWhatIfSlug(
@@ -190,7 +148,8 @@ export function CreateWhatIfDialog() {
     ev.preventDefault();
     if (submitting) return;
     const trimmedPivot = pivotNodeId.trim();
-    if (!trimmedPivot && pivotOptions.length > 0) {
+    const nodes = (storeSnap ?? wb.SNAP)?.scene.nodes ?? [];
+    if (!trimmedPivot && nodes.some((n) => n.branch_id === "main")) {
       showToast(t("whatif.pivotRequired"), "WHAT-IF");
       return;
     }
@@ -210,13 +169,15 @@ export function CreateWhatIfDialog() {
           : "What-If hypothesis");
     const resolvedTitle = title.trim() || resolvedHypothesis.slice(0, 48);
     const trimmedDecision = decision.trim();
-    const submitPivotOpt = pivotOptions.find((opt) => opt.value === trimmedPivot);
+    const pivot = nodes.find(
+      (n) => n.branch_id === "main" && "#" + n.node_id.replace(/^#/, "") === trimmedPivot,
+    );
 
     setSubmitting(true);
     try {
       const receipt = await callWriteWithReceipt("create_what_if_branch", {
         branch_slug: cleanSlug,
-        ...(submitPivotOpt?.caseId ? { case_id: submitPivotOpt.caseId } : {}),
+        ...(pivot?.case_id ? { case_id: pivot.case_id } : {}),
         ...(trimmedPivot ? { pivot_node_id: trimmedPivot } : {}),
         title: resolvedTitle,
         hypothesis: resolvedHypothesis,
@@ -271,37 +232,11 @@ export function CreateWhatIfDialog() {
             <DialogDescription>{t("whatif.modalSubtitle")}</DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-            <span>{t("whatif.pivotLabel")}</span>
-            {pivotOptions.length > 0 ? (
-              <Input
-                id="whatif-pivot-search"
-                type="text"
-                value={pivotSearch}
-                onChange={(ev) => setPivotSearch(ev.target.value)}
-                placeholder={t("whatif.pivotSearchPlaceholder")}
-                className="h-7 text-xs"
-              />
-            ) : null}
-            <Select
-              value={pivotNodeId}
-              onValueChange={(next) => setPivotNodeId(typeof next === "string" ? next : "")}
-            >
-              <SelectTrigger id="whatif-pivot-select" aria-label={t("whatif.pivotLabel")}>
-                <SelectValue>{() => selectedPivotLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {pivotOptions.length > 0 ? (
-                  <SelectItem value="">{t("whatif.pivotPlaceholder")}</SelectItem>
-                ) : null}
-                {filteredPivotOptions.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <WhatIfPivotPicker
+            key={dialog.seq}
+            pivotNodeId={pivotNodeId}
+            setPivotNodeId={setPivotNodeId}
+          />
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             <span>{t("whatif.titleLabel")}</span>
@@ -434,6 +369,97 @@ export function CreateWhatIfDialog() {
     </Dialog>
   );
 }
+
+// Base UI keeps the picker mounted through the exit animation. File-only
+// updates reuse the scene and catalog, while actual changes refresh the list.
+const WhatIfPivotPicker = memo(function WhatIfPivotPicker({
+  pivotNodeId, setPivotNodeId,
+}: {
+  pivotNodeId: string;
+  setPivotNodeId: (value: string) => void;
+}) {
+  const nodes = useHudStore((s) => s.snapshot?.scene?.nodes) ?? wb.SNAP?.scene?.nodes;
+  const files = useHudStore((s) => s.snapshot?.vault_files) ?? wb.SNAP?.vault_files;
+  useHudStore((s) => s.lang);
+  const [pivotSearch, setPivotSearch] = useState("");
+  const mainNodes = useMemo(
+    () => (nodes ?? []).filter((n) => n.branch_id === "main"),
+    [nodes],
+  );
+
+  const pivotOptions = useMemo(() => {
+    const caseTitleById = new Map<string, string>();
+    for (const f of files ?? []) {
+      if (f.kind === "case") {
+        caseTitleById.set(f.id, f.title || f.rel_path);
+      }
+    }
+    const distinctCaseIds = new Set(mainNodes.map((n) => n.case_id).filter(Boolean));
+    const showDocPrefix = distinctCaseIds.size > 1;
+    return mainNodes.map((n) => {
+      const cid = n.node_id.replace(/^#/, "");
+      const docTitle = caseTitleById.get(n.case_id) ?? n.case_id;
+      const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
+      return {
+        value: `#${cid}`,
+        docTitle,
+        label: showDocPrefix ? `[${docTitle}] ${shortText} (#${cid})` : `${shortText} (#${cid})`,
+      };
+    });
+  }, [mainNodes, files]);
+
+  const filteredPivotOptions = useMemo(() => {
+    const q = pivotSearch.trim().toLowerCase();
+    if (!q) return pivotOptions;
+    return pivotOptions.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        opt.value.toLowerCase().includes(q) ||
+        opt.docTitle.toLowerCase().includes(q),
+    );
+  }, [pivotOptions, pivotSearch]);
+
+  const selectedPivotOpt = pivotOptions.find((opt) => opt.value === pivotNodeId);
+  const selectedPivotLabel = selectedPivotOpt?.label ?? t("whatif.pivotPlaceholder");
+
+  return (
+    <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+      <span>{t("whatif.pivotLabel")}</span>
+      {pivotOptions.length > 0 ? (
+        <Input
+          id="whatif-pivot-search"
+          type="text"
+          value={pivotSearch}
+          onChange={(ev) => setPivotSearch(ev.target.value)}
+          placeholder={t("whatif.pivotSearchPlaceholder")}
+          className="h-7 text-xs"
+        />
+      ) : null}
+      <Select
+        value={pivotNodeId}
+        onValueChange={(next) => setPivotNodeId(typeof next === "string" ? next : "")}
+      >
+        <SelectTrigger id="whatif-pivot-select" aria-label={t("whatif.pivotLabel")}>
+          <SelectValue>{() => selectedPivotLabel}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {pivotOptions.length > 0 ? (
+            <SelectItem value="">{t("whatif.pivotPlaceholder")}</SelectItem>
+          ) : null}
+          <PivotItems options={filteredPivotOptions} />
+        </SelectContent>
+      </Select>
+    </div>
+  );
+});
+
+const PivotItems = memo(function PivotItems({
+  options,
+}: { options: Array<{ value: string; label: string }> }) {
+  return options.map((opt) => (
+    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+  ));
+});
 
 const RELATION_OPTIONS: Array<{ value: WhatIfStepRelationKind; labelKey: string }> = [
   { value: "causes", labelKey: "whatif.relCauses" },

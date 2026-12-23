@@ -3,7 +3,8 @@ export type {
   OffscreenCanvasSpikeReport,
   OffscreenCanvasWorkerProbePayload,
 } from "./offscreenSpike.ts";
-import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
+import { branchGeneration, matchesScope, projectScope } from "../../core/projectScope.ts";
+import { isVolumetric3DSceneActive, resolveActiveEffectiveLayoutAlgo, wb } from "../../core/state.ts";
 import {
   type EdgeCurveLayout,
   isBuiltinLayoutAlgo,
@@ -96,7 +97,7 @@ export function resetWorkerComputeStatsForTest(): void {
   stats.lastSolvedRoutes2DCount = 0;
   stats.lastSolvedRoutes3DCount = 0;
   stats.lastCacheKey = null;
-  wb.pendingWorkerLayoutKey = null;
+  invalidatePendingWorkerLayout();
 }
 
 let nextRequestId = 1;
@@ -109,7 +110,52 @@ const pendingRequests = new Map<
     reject: (err: Error) => void;
   }
 >();
-let activeLayoutSolvePromise: Promise<WorkerLayoutAndRouteJobResult | null> | null = null;
+
+interface PendingLayout {
+  requestId: number;
+  payload: WorkerLayoutAndRouteJobPayload;
+  isCurrent: () => boolean;
+  promise: Promise<WorkerLayoutAndRouteJobResult | null>;
+  onSettled?: (result: WorkerLayoutAndRouteJobResult) => void;
+}
+
+let pendingLayout: PendingLayout | null = null;
+
+/** A cache key names a preset. Two requests for that preset need not own the same scene. */
+function captureLayoutOwner(): () => boolean {
+  const scope = projectScope(wb.SNAP);
+  const generation = branchGeneration(wb.SNAP, scope.branch_id);
+  // Slim viewport acknowledgements can advance revisions.scene without
+  // replacing any layout inputs. Match the graph and catalog themselves.
+  const files = wb.SNAP?.vault_files;
+  const nodes = wb.SNAP?.scene?.nodes;
+  const edges = wb.SNAP?.scene?.edges;
+  const mode = wb.activeViewMode;
+  const solver = resolveActiveEffectiveLayoutAlgo();
+  const padding = wb.activeTerritoryPadding;
+  const overlay = wb.showAllWhatIfBranches;
+  return () =>
+    matchesScope(scope, wb.SNAP) && branchGeneration(wb.SNAP, scope.branch_id) === generation &&
+    wb.SNAP?.vault_files === files && wb.SNAP?.scene?.nodes === nodes && wb.SNAP?.scene?.edges === edges &&
+    wb.activeViewMode === mode && resolveActiveEffectiveLayoutAlgo() === solver &&
+    wb.activeTerritoryPadding === padding && wb.showAllWhatIfBranches === overlay;
+}
+
+/** Supersede both in-flight solves and queued fallbacks. Never cancel an unrelated capability probe. */
+export function invalidatePendingWorkerLayout(): void {
+  const requestId = pendingLayout?.requestId;
+  pendingLayout = null;
+  wb.pendingWorkerLayoutKey = null;
+  if (requestId === undefined) return;
+  const request = pendingRequests.get(requestId);
+  if (!request) return;
+  pendingRequests.delete(requestId);
+  request.resolve({ type: "worker_error", requestId, error: "superseded" });
+  if (sharedWorkerInstance && pendingRequests.size === 0) {
+    sharedWorkerInstance.terminate();
+    sharedWorkerInstance = null;
+  }
+}
 
 function ensureDedicatedWorker(): Worker | null {
   if (sharedWorkerFailed || typeof Worker === "undefined" || typeof window === "undefined") {
@@ -130,7 +176,9 @@ function ensureDedicatedWorker(): Worker | null {
         entry.resolve(msg);
       }
     };
-    worker.onerror = () => {
+    worker.onerror = worker.onmessageerror = () => {
+      if (sharedWorkerInstance !== worker) return;
+      worker.terminate();
       sharedWorkerFailed = true;
       sharedWorkerInstance = null;
       for (const [id, entry] of pendingRequests.entries()) {
@@ -160,10 +208,15 @@ async function dispatchWorkerRequest(
       });
       return { response, usedDedicatedWorker: true };
     } catch {
-      // Fall back to async microtask execution if the Worker script could not load (e.g. unit test)
+      // A synchronous postMessage failure never reaches either Worker event handler.
+      pendingRequests.delete(req.requestId);
     }
   }
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  if (req.type === "solve_layout_and_routes" &&
+      (pendingLayout?.requestId !== req.requestId || !pendingLayout.isCurrent())) {
+    return { response: { type: "worker_error", requestId: req.requestId, error: "superseded" }, usedDedicatedWorker: false };
+  }
   const response = await handleCanvasComputeWorkerRequest(req);
   return { response, usedDedicatedWorker: false };
 }
@@ -285,6 +338,15 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
     includeAllWhatIfBranches,
   });
 
+  const active = pendingLayout;
+  if (active && active.payload.cacheKey === cacheKey && active.isCurrent() &&
+      active.payload.sceneNodes === rawSceneNodes && active.payload.sceneEdges === rawSceneEdges &&
+      active.payload.vaultFiles === vaultFiles && active.payload.maxRouteSolveMs === options?.maxRouteSolveMs) {
+    // One solve per scene. Only the newest toolbar action owns the deferred camera request.
+    if (options?.onSettled) active.onSettled = options.onSettled;
+    return { scheduled: true, cacheKey, promise: active.promise };
+  }
+
   const files = vaultFiles.filter((f) => f.kind !== "source");
   const existing = wb.canonicalSpatialLayoutCache.get(cacheKey);
   if (
@@ -296,6 +358,7 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
     existing.nodeCount === rawSceneNodes.length &&
     existing.edgeCount === rawSceneEdges.length
   ) {
+    invalidatePendingWorkerLayout();
     wb.lastSettledSpatialLayoutByMode.set(`${projectId}::${mode}`, existing);
     return {
       scheduled: false,
@@ -305,6 +368,7 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
   }
 
   if (!shouldOffloadLayoutSolveToWorker(algo, rawSceneNodes.length) || files.length === 0) {
+    invalidatePendingWorkerLayout();
     return {
       scheduled: false,
       cacheKey,
@@ -312,6 +376,8 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
     };
   }
 
+  invalidatePendingWorkerLayout();
+  const isCurrent = captureLayoutOwner();
   wb.pendingWorkerLayoutKey = cacheKey;
   stats.jobsDispatched += 1;
   const requestId = nextRequestId++;
@@ -338,10 +404,14 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
     requestId,
     payload,
   }).then(({ response, usedDedicatedWorker }) => {
-    if (response.type !== "solve_layout_and_routes_result") {
-      if (wb.pendingWorkerLayoutKey === cacheKey) {
-        wb.pendingWorkerLayoutKey = null;
-      }
+    const owner = pendingLayout;
+    if (owner?.requestId !== requestId) return null;
+    pendingLayout = null;
+    wb.pendingWorkerLayoutKey = null;
+    if (response.type !== "solve_layout_and_routes_result" ||
+        response.payload.cacheKey !== cacheKey || !owner.isCurrent()) {
+      // Release the previous-layout hold and let the foreground solve if necessary.
+      wakeCanvasFrameLoop();
       return null;
     }
 
@@ -373,9 +443,6 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
       wb.edgeSplineSolveCache3D.set(k, memo3d);
     }
 
-    if (wb.pendingWorkerLayoutKey === cacheKey) {
-      wb.pendingWorkerLayoutKey = null;
-    }
     wb.layoutSolveGeneration += 1;
     wakeCanvasFrameLoop();
 
@@ -387,11 +454,11 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
     stats.lastSolvedRoutes3DCount = res.solvedRoutes3D.length;
     stats.lastCacheKey = cacheKey;
 
-    options?.onSettled?.(res);
+    owner.onSettled?.(res);
     return res;
   });
 
-  activeLayoutSolvePromise = promise;
+  pendingLayout = { requestId, payload, isCurrent, promise, onSettled: options?.onSettled };
   return {
     scheduled: true,
     cacheKey,
@@ -403,6 +470,5 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
  * Awaits the currently in-flight Worker layout/routing solve (if any).
  */
 export async function waitForPendingWorkerLayoutSolve(): Promise<WorkerLayoutAndRouteJobResult | null> {
-  if (!activeLayoutSolvePromise) return null;
-  return activeLayoutSolvePromise;
+  return pendingLayout?.promise ?? null;
 }

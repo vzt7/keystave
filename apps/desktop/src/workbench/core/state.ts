@@ -42,6 +42,7 @@ import type { DimensionMorphPlan } from "../canvas/dimensionMorph.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "../canvas/theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "../canvas/viewDimension.ts";
 import { DRAWER_DEFAULT_WIDTH, type RightDrawerOpenState } from "../drawer/drawerModel.ts";
+import { SpatialLayoutCache } from "../layout/layoutCache.ts";
 import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts";
 import {
   createDefaultCollapsedSidebarFolders,
@@ -362,7 +363,7 @@ export class WorkbenchState {
   /** The models.dev catalog for the form's provider (`byok_catalog_models`), keyed by `byokCatalogKey`. */
   byokCatalog: { key: string; providerName: string; models: ByokCatalogModel[] } | null = null;
 
-  canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
+  canonicalSpatialLayoutCache = new SpatialLayoutCache();
   /** Last settled spatial layout per `${projectId}::${mode}`, kept on screen while a Worker cold layout solve is in flight (`T3.2`). */
   lastSettledSpatialLayoutByMode = new Map<string, CanonicalSpatialLayoutCacheEntry>();
   /** Cache key of the cold layout solve currently running in the background Worker (`T3.2`), or `null`. */

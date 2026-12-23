@@ -18,7 +18,7 @@ import {
   resolveActiveTerritorySpotlightId,
   resolveEntitySpotlightNodeIds,
 } from "../nodeRenderModel.ts";
-import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
+import { pruneUnmappedTemporalTransitions, stepNodeTemporalTransition } from "../nodeTemporal.ts";
 import { getOrBuildSceneStatic, type NodeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 
@@ -589,4 +589,5 @@ export function placeWorkflowNodes2D(
     placedNodesByMappedIdx[globalIdx] = entry;
     primaryWorkflowEntries.push(pair);
   }
+  pruneUnmappedTemporalTransitions(wb.nodeTemporalStateMap, scene.sceneStatic.nodeStaticByKey);
 }

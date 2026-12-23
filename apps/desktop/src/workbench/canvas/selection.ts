@@ -11,6 +11,7 @@ import {
   resetNodeDetailStore,
   syncNodeDetailSelection,
 } from "./detailCard/nodeDetailStore.ts";
+import { cancelPendingLayoutFit } from "./layoutFit.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 
 export interface CanvasNodeSelectionState {
@@ -155,6 +156,7 @@ export function resetProjectCanvasInteractions() {
 }
 
 export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
+  cancelPendingLayoutFit();
   const prevFocusedId = wb.focusedNodeKey;
   const focusedKey = next.focusedNodeId ? nodeSelectionKey(next.focusedNodeId) : null;
   if (focusedKey !== prevFocusedId) wb.pendingCanvasEditorJump = null;

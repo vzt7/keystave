@@ -153,6 +153,19 @@ export function stepNodeTemporalTransition(
   return nextState;
 }
 
+/** Run after placement has stepped every mapped node, including hidden ones.
+ * The animation map is then a superset of the scene keys. An equal size means
+ * no cleanup is needed. Visibility is deliberately irrelevant during exits. */
+export function pruneUnmappedTemporalTransitions(
+  map: Map<string, NodeTemporalTransitionState>,
+  mapped: ReadonlyMap<string, unknown>,
+): void {
+  if (map.size <= mapped.size) return;
+  for (const key of map.keys()) {
+    if (!mapped.has(key)) map.delete(key);
+  }
+}
+
 export function hasActiveNodeTemporalTransitions(
   map: ReadonlyMap<string, NodeTemporalTransitionState>,
 ): boolean {

@@ -1,4 +1,5 @@
 // Canvas wheel: cursor-anchored zoom and trackpad pan.
+import { cancelPendingLayoutFit } from "../layoutFit.ts";
 import { applyWheelZoomImpulse, type ZoomDampingSpringState } from "../../../cameraRig3d.ts";
 import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
@@ -13,6 +14,7 @@ export function wireCanvasWheel(canvas: HTMLCanvasElement) {
     "wheel",
     (e) => {
       e.preventDefault();
+      cancelPendingLayoutFit();
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
       suppressHoverPeekForGesture(180);

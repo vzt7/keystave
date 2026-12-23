@@ -22,6 +22,9 @@ import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.
 import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
 import { clearRenderedCanvasHitBoxes } from "./canvas/frameLoop.ts";
 import { selectionBranchId } from "./canvas/nodeIdentity.ts";
+import { resetSceneStaticCache } from "./canvas/sceneStatic.ts";
+import { invalidatePendingWorkerLayout } from "./canvas/worker/canvasComputeWorker.ts";
+import { reconcileSpatialCaches } from "./layout/layoutCache.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import {
   findSelectedCanvasNode,
@@ -342,7 +345,10 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   const projectChanged = projectId !== lastWorkspaceProjectId || projectRoot !== lastWorkspaceProjectRoot;
   const generations = new Map((data.overview.what_if_details ?? []).map((d) => [d.branch_id, d.generation_id]));
   const replacedBranch = [...lastBranchGenerations].some(([id, generation]) => generations.get(id) !== generation);
+  reconcileSpatialCaches(wb, data, projectChanged);
   if (projectChanged) {
+    invalidatePendingWorkerLayout();
+    resetSceneStaticCache();
     lastWorkspaceProjectId = projectId;
     lastWorkspaceProjectRoot = projectRoot;
     wb.lastActiveCanvasDocRelPath = null;

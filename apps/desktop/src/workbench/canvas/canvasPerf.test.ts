@@ -7,6 +7,7 @@ import {
   computeSnapshotUiDigest,
   pollSnapshotIfChanged,
 } from "../core/ipc.ts";
+import { applyReply, beginSnapshotRequest } from "../core/ipcSnapshots.ts";
 import { wb } from "../core/state.ts";
 import {
   KeystaveCameraRig3D,
@@ -45,10 +46,17 @@ import {
   MAX_INTRA_REFINEMENT_WORK,
   shouldRefineIntraTerritoryLayout,
 } from "../layout/layoutCost.ts";
+import { getActiveCanvasViewHandle, revealOnCanvas, setActiveCanvasViewHandle } from "../canvasView/reveal.ts";
 import { setSpatialLayoutAlgorithm } from "../toolbar/viewControls.ts";
-import { batchPreSolveEdgeRoutes } from "./worker/canvasComputeCore.ts";
+import {
+  batchPreSolveEdgeRoutes,
+  type CanvasComputeWorkerRequest,
+  type CanvasComputeWorkerResponse,
+  handleCanvasComputeWorkerRequest,
+} from "./worker/canvasComputeCore.ts";
 import {
   getWorkerComputeStats,
+  invalidatePendingWorkerLayout,
   probeOffscreenCanvasWorkerSupport,
   resetWorkerComputeStatsForTest,
   scheduleWorkerLayoutAndRoutingSolve,
@@ -188,7 +196,9 @@ import {
 } from "./viewCulling.ts";
 import { nodeSelectionKey } from "./nodeIdentity.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
-import { prepareWorkflowScene2D } from "./workflow2d/scene2d.ts";
+import { routeWorkflowEdges2D } from "./workflow2d/edges2d.ts";
+import { placeWorkflowNodes2D, prepareWorkflowScene2D } from "./workflow2d/scene2d.ts";
+import { triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
 import {
   beginFrame,
   computePercentilesFromSamples,
@@ -4828,6 +4838,57 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     } as unknown as CanvasRenderingContext2D;
   }
 
+  it("stops orphaned temporal pulses while allowing both 2D and 3D timeline exits to finish", () => {
+    const branch = "what-if/alt";
+    const frame = stepFrameTheme("cosmos", 1 / 60);
+    const previousEnergy = wb.cameraMotionEnergy;
+    const states = wb.nodeTemporalStateMap;
+    try {
+      for (const mode of ["2d", "3d"] as const) {
+        const snap = buildP3TestSnapshot(2, 0, 1);
+        snap.overview.branches.push(branch);
+        const inherited = { ...snap.scene.nodes[0], branch_id: branch, is_branch_step: false };
+        const local = { ...snap.scene.nodes[1], branch_id: branch, is_branch_step: true };
+        snap.scene.nodes.push(inherited, local);
+        setHeadlessTestSnapshot(snap as never, { viewMode: mode, showAllWhatIf: true });
+        resetSceneStaticCache();
+        states.clear();
+        wb.SNAP!.scrubber_timestamp = "2025-12-31";
+        triggerSmoothTemporalSliceTransition({
+          date: "2025-12-31", label: "", summary: "", nodeIds: ["p3-n1", "p3-n2"],
+          factCount: 0, noteCount: 0, decisionCount: 0, falsifiedCount: 0,
+        }, { prevDate: null, leadDelaySec: 0.08 });
+        assert.equal(states.has("p3-n1::what-if/alt"), false);
+        assert.ok(states.has("p3-n2::what-if/alt"));
+        // Replace one owner without changing the scene size. Neither the old
+        // step nor a stray plugin pulse will be visited by placement again.
+        snap.scene.nodes.pop();
+        snap.scene.nodes.push({ ...local, node_id: "#new" });
+        states.set("missing::main", { presence: 1, pulse: 1, accentHex: "#ffffff" });
+        const place = () => {
+          if (mode === "2d") placeWorkflowNodes2D(frame, null, null, prepareWorkflowScene2D(snap as never));
+          else placeSandboxNodes3D(frame, null, null, prepareSandboxScene3D(snap as never));
+        };
+        place();
+        assert.equal(states.has("p3-n2::what-if/alt"), false);
+        assert.equal(states.has("missing::main"), false);
+        assert.ok(states.has("new::what-if/alt"));
+        assert.ok(hasActiveNodeTemporalTransitions(states));
+        for (let i = 0; i < 12; i++) place();
+        const exiting = states.get("p3-n2::main")!.presence;
+        assert.ok(exiting > 0 && exiting < 1);
+        for (let i = 0; i < 180; i++) place();
+        assert.equal(states.get("p3-n2::main")?.presence, 0);
+        assert.equal(hasActiveNodeTemporalTransitions(states), false);
+      }
+    } finally {
+      states.clear();
+      wb.cameraMotionEnergy = previousEnergy;
+      setHeadlessTestSnapshot(null);
+      resetSceneStaticCache();
+    }
+  });
+
   it("lights only the endpoints used by the 3D wires when a branch step shares a mainline ID", () => {
     const snap = buildP3TestSnapshot(3, 0, 1);
     for (const node of snap.scene.nodes) node.node_id = node.node_id.replace("p3-", "branch-");
@@ -5140,6 +5201,176 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     }
   });
 
+  it("T3.2: coalesces duplicate solves and only publishes the newest scene for the same preset", async () => {
+    const algo = wb.activeLayoutAlgo;
+    const initialGeneration = wb.layoutSolveGeneration;
+    const calls: string[] = [];
+    const schedule = (name: string) => scheduleWorkerLayoutAndRoutingSolve({ onSettled: () => calls.push(name) });
+    setWorkerLayoutNodeThresholdForTest(1);
+    resetWorkerComputeStatsForTest();
+    try {
+      wb.activeLayoutAlgo = "compact_matrix";
+      const snap = buildP3TestSnapshot(6, 4, 1);
+      setHeadlessTestSnapshot(snap as never);
+      const first = schedule("old");
+      const next = { ...snap, scene: { ...snap.scene, nodes: snap.scene.nodes.slice().reverse() } };
+      setHeadlessTestSnapshot(next as never);
+      const second = schedule("second");
+      const duplicate = schedule("latest");
+      assert.equal(first.cacheKey, second.cacheKey);
+      assert.equal(second.promise, duplicate.promise);
+      assert.equal(getWorkerComputeStats().jobsDispatched, 2);
+      assert.equal(await first.promise, null);
+      assert.equal(wb.pendingWorkerLayoutKey, second.cacheKey);
+      assert.ok(await second.promise);
+      assert.deepEqual(calls, ["latest"]);
+      assert.equal(wb.canonicalSpatialLayoutCache.get(second.cacheKey)?.sceneNodesRef, next.scene.nodes);
+      assert.equal(wb.layoutSolveGeneration, initialGeneration + 1);
+      assert.equal(getWorkerComputeStats().jobsCompleted, 1);
+      assert.equal(await waitForPendingWorkerLayoutSolve(), null, "finished jobs must release their results");
+
+      const cold = buildP3TestSnapshot(6, 4, 1);
+      setHeadlessTestSnapshot(cold as never);
+      const superseded = schedule("superseded");
+      setHeadlessTestSnapshot(next as never);
+      assert.equal(schedule("warm").scheduled, false);
+      assert.equal(await superseded.promise, null);
+      setHeadlessTestSnapshot(cold as never);
+      const abandoned = schedule("abandoned");
+      invalidatePendingWorkerLayout();
+      assert.equal(await abandoned.promise, null);
+      assert.equal(wb.pendingWorkerLayoutKey, null);
+      assert.deepEqual(calls, ["latest"]);
+      assert.equal(wb.layoutSolveGeneration, initialGeneration + 1);
+    } finally {
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setHeadlessTestSnapshot(null);
+      wb.activeLayoutAlgo = algo;
+    }
+  });
+
+  it("T3.2: a slim dimension acknowledgement preserves layout ownership, a recreated branch does not", async () => {
+    const preset = wb.activeViewPreset, mode = wb.activeViewMode, algo = wb.activeLayoutAlgo;
+    const snap = buildP3TestSnapshot(6, 4, 1);
+    const branch = "what-if/alternate";
+    const overview = (generation_id: string) => ({
+      ...snap.overview, branches: ["main", branch], what_if_details: [{ branch_id: branch, generation_id }],
+    });
+    setWorkerLayoutNodeThresholdForTest(1);
+    try {
+      setHeadlessTestSnapshot({ ...snap, active_branch_id: branch, overview: overview("1") } as never, { viewMode: "3d" });
+      wb.activeViewPreset = "3d_space_iso";
+      wb.activeLayoutAlgo = "compact_matrix";
+      const request = beginSnapshotRequest();
+      const job = scheduleWorkerLayoutAndRoutingSolve();
+      assert.ok(applyReply({
+        snapshot_omitted: true, revisions: { ...snap.revisions, scene: snap.revisions.scene + 1 },
+        active_dimension: "3d",
+      }, "set_viewport_dimension", request));
+      assert.equal(wb.SNAP?.revisions?.scene, snap.revisions.scene + 1);
+      assert.equal(wb.SNAP?.scene, snap.scene);
+      assert.equal(wb.SNAP?.vault_files, snap.vault_files);
+      assert.equal((await job.promise)?.algo, "3d_lattice");
+
+      wb.activeLayoutAlgo = "radial_hub";
+      const obsolete = scheduleWorkerLayoutAndRoutingSolve();
+      assert.ok(obsolete.scheduled);
+      setHeadlessTestSnapshot({ ...wb.SNAP, overview: overview("2") } as never);
+      assert.equal(await obsolete.promise, null);
+      assert.equal(wb.canonicalSpatialLayoutCache.has(obsolete.cacheKey), false);
+    } finally {
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setHeadlessTestSnapshot(null);
+      wb.activeViewPreset = preset;
+      wb.activeViewMode = mode;
+      wb.activeLayoutAlgo = algo;
+    }
+  });
+
+  it("T3.2: ignores late dedicated Worker replies and cleans up synchronous postMessage failures", async () => {
+    const previousWorker = globalThis.Worker;
+    const previousWindow = globalThis.window;
+    let request!: CanvasComputeWorkerRequest;
+    let worker!: TestWorker;
+    let failPost = false;
+    class TestWorker {
+      terminated = false;
+      onmessage!: (event: { data: CanvasComputeWorkerResponse }) => void;
+      constructor() { worker = this; }
+      postMessage(msg: CanvasComputeWorkerRequest) {
+        if (failPost) throw new Error("structured clone failed");
+        request = msg;
+      }
+      terminate() { this.terminated = true; }
+    }
+    setWorkerLayoutNodeThresholdForTest(1);
+    try {
+      Object.assign(globalThis, { Worker: TestWorker, window: { location: { href: "https://localhost/" } } });
+      const load = () => setHeadlessTestSnapshot(buildP3TestSnapshot(6, 4, 1) as never);
+      load();
+      const delayed = scheduleWorkerLayoutAndRoutingSolve();
+      const lateReply = await handleCanvasComputeWorkerRequest(request);
+      load();
+      worker.onmessage({ data: lateReply });
+      assert.equal(await delayed.promise, null);
+      assert.equal(wb.pendingWorkerLayoutKey, null);
+      failPost = true;
+      assert.ok(await scheduleWorkerLayoutAndRoutingSolve().promise, "falls back to the local solver");
+      assert.equal(getWorkerComputeStats().usedDedicatedWorker, false);
+      failPost = false;
+      load();
+      const abandoned = scheduleWorkerLayoutAndRoutingSolve();
+      invalidatePendingWorkerLayout();
+      assert.ok(worker.terminated, "the failed post must not leave a phantom request holding this worker");
+      assert.equal(await abandoned.promise, null);
+    } finally {
+      Object.assign(globalThis, { Worker: previousWorker, window: previousWindow });
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setHeadlessTestSnapshot(null);
+    }
+  });
+
+  it("T3.2: rejects stale layout results but lets a fresh solve finish after the user takes over the camera", async () => {
+    const view = getActiveCanvasViewHandle();
+    const algo = wb.activeLayoutAlgo;
+    const reveals: string[] = [];
+    setActiveCanvasViewHandle({ reveal(target) { reveals.push(target.kind); return null; } });
+    setWorkerLayoutNodeThresholdForTest(1);
+    try {
+      for (const action of ["none", "reveal", "selection", "document", "root", "branch", "scene"] as const) {
+        const snap = buildP3TestSnapshot(6, 4, 2);
+        setHeadlessTestSnapshot(snap as never);
+        wb.activeLayoutAlgo = "dag_layered";
+        const generation = wb.layoutSolveGeneration;
+        reveals.length = 0;
+        setSpatialLayoutAlgorithm("radial_hub", false);
+        const job = waitForPendingWorkerLayoutSolve();
+        if (action === "reveal") revealOnCanvas({ kind: "node", nodeId: "p3-n1" });
+        if (action === "selection") setSingleCanvasNodeSelection("p3-n1");
+        if (action === "document") setHeadlessTestSnapshot({ ...snap, active_file_path: "cases/p3-c2.md" } as never);
+        if (action === "root") setHeadlessTestSnapshot({ ...snap, active_project_root: "/other" } as never);
+        if (action === "branch") setHeadlessTestSnapshot({ ...snap, active_branch_id: "what-if/other" } as never);
+        if (action === "scene") setHeadlessTestSnapshot({ ...snap, scene: { ...snap.scene, edges: [...snap.scene.edges] } } as never);
+        const stale = action === "root" || action === "branch" || action === "scene";
+        assert.equal(Boolean(await job), !stale, action);
+        assert.equal(wb.layoutSolveGeneration, generation + (stale ? 0 : 1), action);
+        assert.equal(wb.pendingWorkerLayoutKey, null);
+        assert.deepEqual(reveals, action === "none" ? ["fit"] : action === "reveal" ? ["node"] : [], action);
+      }
+    } finally {
+      setActiveCanvasViewHandle(view);
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setSingleCanvasNodeSelection(null);
+      resetCausalWaveForTest();
+      setHeadlessTestSnapshot(null);
+      wb.activeLayoutAlgo = algo;
+    }
+  });
+
   it("T3.3: pre-solves 2D and 3D obstacle-avoiding routes in Worker so frame loop performs zero obstacle checks on layout switch", async () => {
     setWorkerLayoutNodeThresholdForTest(20);
     resetWorkerComputeStatsForTest();
@@ -5246,6 +5477,101 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       setHeadlessTestSnapshot(null);
       wb.activeViewMode = "3d";
       wb.activeLayoutAlgo = "dag_layered";
+    }
+  });
+
+  it("T3.3: uses the volumetric solver for positions and the same semantic arch as the foreground", async () => {
+    const preset = wb.activeViewPreset, mode = wb.activeViewMode, algo = wb.activeLayoutAlgo;
+    setWorkerLayoutNodeThresholdForTest(1);
+    try {
+      for (const [semantic, solver] of [["compact_matrix", "3d_lattice"], ["radial_hub", "3d_force_galaxy"]] as const) {
+        const snap = buildP3TestSnapshot();
+        setHeadlessTestSnapshot(snap as never, { viewMode: "3d" });
+        wb.activeViewPreset = "3d_space_iso";
+        wb.activeLayoutAlgo = semantic;
+        const result = await scheduleWorkerLayoutAndRoutingSolve({ maxRouteSolveMs: Infinity }).promise;
+        assert.equal(result?.algo, solver);
+        assert.equal(result.solvedRoutes3D.length, snap.scene.edges.length);
+        if (semantic === "radial_hub") {
+          assert.ok(result.solvedRoutes3D.some(([, memo]) => memo.target.lateralShift !== 0));
+        }
+        resetEdgeRoutingObstacleCheckCount();
+        const scene = prepareSandboxScene3D(snap as never);
+        placeSandboxNodes3D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
+        const frame = routeSandboxEdges3D(snap as never, scene, {
+          canvasRect3d: { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 },
+          sdfScene: { denseMotion: false },
+        } as never);
+        assert.equal(frame.preparedEdges3d.length, snap.scene.edges.length);
+        assert.equal(getEdgeRoutingObstacleCheckCount(), 0);
+        assert.ok(frame.preparedEdges3d.every(edge => edge.edgeMeta.anim3d.memo?.workerAlgo === semantic));
+      }
+    } finally {
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setHeadlessTestSnapshot(null);
+      wb.activeViewPreset = preset;
+      wb.activeViewMode = mode;
+      wb.activeLayoutAlgo = algo;
+    }
+  });
+
+  it("T3.3: a step sharing a mainline endpoint ID still obstructs its wire in both renderers and Worker", () => {
+    const preset = wb.activeViewPreset, mode = wb.activeViewMode, algo = wb.activeLayoutAlgo;
+    const snap = buildP3TestSnapshot(2, 1, 1);
+    snap.active_project_id = "route-twin";
+    const branch = "what-if/twin";
+    const step = { ...snap.scene.nodes[0], branch_id: branch, is_branch_step: true };
+    snap.scene.nodes.push(step);
+    snap.overview.branches.push(branch);
+    const offsets = new Map([
+      ["p3-n1::main", { dx: 0, dy: 0 }],
+      ["p3-n2::main", { dx: 640, dy: 0 }],
+      [nodeSelectionKey(step.node_id, branch), { dx: 320, dy: 0 }],
+    ]);
+    const territory = { case_id: "p3-c1", kind: "case", title: "Case", rel_path: snap.active_file_path, originX: 0, originY: 0 };
+    const solve = (mode: "2d" | "3d") => batchPreSolveEdgeRoutes({
+      projectId: snap.active_project_id, mode, algo: "dag_layered", activeBranchId: "main",
+      includeAllWhatIfBranches: true, territories: new Map([[territory.case_id, territory]]),
+      nodeOffsets: offsets, sceneNodes: snap.scene.nodes, sceneEdges: snap.scene.edges,
+    });
+    const position = (item: { meta: { nodeKey: string }; wx: number; wy: number; temporalPresence: number }) => {
+      const offset = offsets.get(item.meta.nodeKey)!;
+      item.wx = offset.dx;
+      item.wy = offset.dy;
+      item.temporalPresence = 1;
+    };
+    try {
+      wb.activeLayoutAlgo = "dag_layered";
+      setHeadlessTestSnapshot(snap as never, { viewMode: "2d", showAllWhatIf: true });
+      const theme = stepFrameTheme("cosmos", 1 / 60);
+      const workflow = prepareWorkflowScene2D(snap as never);
+      placeWorkflowNodes2D(theme, null, null, workflow);
+      for (const node of workflow.placedNodesByMappedIdx) if (node) position(node);
+      const edges2d = routeWorkflowEdges2D(snap as never, workflow);
+      const memo2d = solve("2d").solvedRoutes2D[0]![1];
+      assert.ok(Math.abs(memo2d.workerOffsets!.dC1y) > 40);
+      assert.deepEqual(edges2d.preparedEdges2d[0]!.edgeMeta.anim2d.memo?.ctrl, memo2d.ctrl);
+
+      setHeadlessTestSnapshot(snap as never, { viewMode: "3d", showAllWhatIf: true });
+      const sandbox = prepareSandboxScene3D(snap as never);
+      placeSandboxNodes3D(theme, null, null, sandbox);
+      for (const node of sandbox.placedNodesByMappedIdx) if (node) { position(node); node.wz = 0; }
+      const edges3d = routeSandboxEdges3D(snap as never, sandbox, {
+        canvasRect3d: { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 },
+        sdfScene: { denseMotion: false },
+      } as never);
+      const memo3d = solve("3d").solvedRoutes3D[0]![1];
+      assert.deepEqual(edges3d.preparedEdges3d[0]!.edgeMeta.anim3d.memo?.target, memo3d.target);
+      offsets.get(nodeSelectionKey(step.node_id, branch))!.dy = 400;
+      assert.ok(memo3d.target.archLiftZ > solve("3d").solvedRoutes3D[0]![1].target.archLiftZ);
+      assert.equal(solve("2d").solvedRoutes2D[0]![1].workerOffsets!.dC1y, 0);
+    } finally {
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+      wb.activeViewPreset = preset;
+      wb.activeViewMode = mode;
+      wb.activeLayoutAlgo = algo;
     }
   });
 

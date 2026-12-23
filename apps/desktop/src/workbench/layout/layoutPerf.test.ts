@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { anchorEmptyOverview } from "../canvas/sceneBounds.ts";
+import { SpatialLayoutCache } from "./layoutCache.ts";
 import type { EdgeCurveLayout, NodeSpatialLayout } from "../core/types.ts";
 import {
   evaluateIntraTerritoryLayoutCost,
@@ -401,4 +403,33 @@ test("dense volumetric territory placement retains every territory across 3D lay
     assert.equal(solved.placedTerritories.length, 40, `${algo} dropped a territory`);
     assert.equal(new Set(solved.placedTerritories.map((item) => item.id)).size, 40, `${algo} duplicated a territory`);
   }
+});
+
+test("preset cache evicts the least recently used layout, including repeated updates", () => {
+  const cache = new SpatialLayoutCache();
+  const entry = {
+    vaultFilesRef: [], sceneNodesRef: [], sceneEdgesRef: [], placedTerritories: [],
+    fileCount: 0, nodeCount: 0, edgeCount: 0, nodeOffsets: new Map(), territoryBounds: new Map(),
+  };
+  for (let i = 0; i < 6; i++) cache.set(String(i), { ...entry });
+  cache.get("0");
+  cache.set("1", entry);
+  cache.set("6", entry);
+  assert.equal(cache.size, 6);
+  assert.deepEqual([...cache.keys()], ["3", "4", "5", "0", "1", "6"]);
+});
+
+test("clamped overview prefers the open document only when no projected center fits", () => {
+  const bounds = { minX: -20000, maxX: 20000, minY: -100, maxY: 100, centerX: 0, centerY: 0 };
+  const node = (territoryKey: string, centerX: number) =>
+    ({ territoryKey, projectedBounds: { ...bounds, centerX } });
+  const preferred = {
+    info: { case_id: "b", title: "B", rel_path: "cases/b.md", kind: "case", originX: 0, originY: 0 },
+    projectedBounds: { ...bounds, centerX: 15000 }, groundBounds: bounds,
+  };
+  const nodes = [node("a", -7000), node("b", 16000), node("b", 15000)];
+  assert.equal(anchorEmptyOverview(bounds, nodes, 1200, 800, 0.1).centerX, -7000);
+  assert.deepEqual(anchorEmptyOverview(bounds, nodes, 1200, 800, 0.1, preferred), { ...bounds, centerX: 15000 });
+  nodes.push(node("c", -2000));
+  assert.equal(anchorEmptyOverview(bounds, nodes, 1200, 800, 0.1, preferred), bounds);
 });

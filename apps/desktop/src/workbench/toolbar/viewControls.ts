@@ -9,7 +9,8 @@ import {
   targetSandboxSceneReach3D,
 } from "../canvas/sandboxProjection.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
-import { scheduleWorkerLayoutAndRoutingSolve } from "../canvas/worker/canvasComputeWorker.ts";
+import { cancelPendingLayoutFit, guardLayoutFit } from "../canvas/layoutFit.ts";
+import { invalidatePendingWorkerLayout, scheduleWorkerLayoutAndRoutingSolve } from "../canvas/worker/canvasComputeWorker.ts";
 import {
   collectDeterministicSceneWorldGeometry,
   computeSceneTargetWorldBounds,
@@ -185,7 +186,14 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
   }
 }
 
+function requestLayoutFit(motionEnergy: number) {
+  return guardLayoutFit(() => {
+    revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy });
+  });
+}
+
 export function applyViewPreset(preset: ViewPresetId, announce = true) {
+  cancelPendingLayoutFit();
   if (wb.activeCanvasViewId !== "builtin") {
     activateBuiltinCanvasView({ persist: true });
   }
@@ -242,16 +250,13 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
   const volumetricChanged = prevVolumetric !== nextVolumetric;
 
   if (prevMode !== wb.activeViewMode) {
+    invalidatePendingWorkerLayout();
     wb.pluginHost?.emitCameraDimensionChange(wb.activeViewMode);
     beginViewDimensionMorph(prevMode);
     if (volumetricChanged && wb.SNAP && wb.SNAP.scene) {
       scheduleWorkerLayoutAndRoutingSolve({
         mode: wb.activeViewMode,
-        onSettled: () => {
-          if (wb.SNAP && wb.SNAP.scene) {
-            revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.78 });
-          }
-        },
+        onSettled: requestLayoutFit(0.78),
       });
     }
   } else if (volumetricChanged && wb.SNAP && wb.SNAP.scene) {
@@ -259,11 +264,7 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
     // the active semantic layout and smoothly frames the newly arranged scene.
     const workerJob = scheduleWorkerLayoutAndRoutingSolve({
       mode: wb.activeViewMode,
-      onSettled: () => {
-        if (wb.SNAP && wb.SNAP.scene) {
-          revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.78 });
-        }
-      },
+      onSettled: requestLayoutFit(0.78),
     });
     if (!workerJob.scheduled) {
       revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.78 });
@@ -368,14 +369,11 @@ export function setSpatialLayoutAlgorithm(
   // Trigger a gentle camera motion pulse and re-fit the newly arranged layout inside the settled viewport
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.75);
   if (wb.SNAP && wb.SNAP.scene) {
+    const fit = requestLayoutFit(0.75);
     const workerJob = scheduleWorkerLayoutAndRoutingSolve({
       mode: wb.activeViewMode,
       onSettled: () => {
-        if (wb.SNAP && wb.SNAP.scene) {
-          revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.75 });
-        } else {
-          wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.75);
-        }
+        fit();
         scheduleInactiveViewDimensionPrewarm();
       },
     });

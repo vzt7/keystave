@@ -2,6 +2,7 @@
 // built-in canvas to move the canvas. Requests go to the active canvas view, the built-in canvas
 // unless another view has been made active.
 import type { CanvasViewportPersistedState } from "../canvas/canvasTypes.ts";
+import { cancelPendingLayoutFit } from "../canvas/layoutFit.ts";
 import { restoreOrFitProjectCanvasViewport } from "../canvas/cameraFocus.ts";
 import { builtinCanvasView } from "./builtinView.ts";
 import type {
@@ -28,6 +29,7 @@ export function getActiveCanvasViewHandle(): CanvasViewHandle {
 
 /** Makes `view` receive reveal requests; `null` returns them to the built-in canvas. */
 export function setActiveCanvasViewHandle(view: CanvasViewHandle | null): void {
+  cancelPendingLayoutFit();
   activeView = view ?? builtinCanvasView;
 }
 
@@ -39,6 +41,7 @@ export function revealOnCanvas(
   target: CanvasRevealTarget,
   options?: CanvasRevealOptions,
 ): CanvasCameraTarget | null {
+  cancelPendingLayoutFit();
   return activeView.reveal(target, options);
 }
 
@@ -48,5 +51,6 @@ export function revealOnCanvas(
  * the user left it.
  */
 export function restoreCanvasViewportForProject(projectId: string): CanvasViewportPersistedState {
+  cancelPendingLayoutFit();
   return restoreOrFitProjectCanvasViewport(projectId);
 }

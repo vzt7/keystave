@@ -17,6 +17,7 @@ import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine, syncCanvasEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
 import { selectionBranchId, nodeSelectionKey } from "./nodeIdentity.ts";
+import { cancelPendingLayoutFit } from "./layoutFit.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { restoreCanvasScopeMode } from "./scopeSync.ts";
 import { navigateToReturnTarget } from "./returnTarget.ts";
@@ -127,6 +128,7 @@ export async function popJumpReturnPoint() {
   const entry = matchIdx >= 0 ? (wb.jumpReturnStack.splice(matchIdx, 1)[0] ?? null) : null;
   renderJumpReturnBar();
   if (!entry) return null;
+  cancelPendingLayoutFit();
 
   return (await navigateToReturnTarget(entry, entry.fileRelPath, "canvas", (node) => {
     if (activeViewId !== activeJumpViewId()) return null;

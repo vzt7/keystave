@@ -26,7 +26,7 @@ import {
   resolveActiveTerritorySpotlightId,
   resolveEntitySpotlightNodeIds,
 } from "../nodeRenderModel.ts";
-import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
+import { pruneUnmappedTemporalTransitions, stepNodeTemporalTransition } from "../nodeTemporal.ts";
 import { syncSandboxSceneReach3D } from "../sandboxProjection.ts";
 import { getOrBuildSceneStatic, type NodeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
@@ -739,4 +739,5 @@ export function placeSandboxNodes3D(
     placedNodesByMappedIdx[globalIdx] = entry;
     primarySandboxEntries.push(pair);
   }
+  pruneUnmappedTemporalTransitions(wb.nodeTemporalStateMap, scene.sceneStatic.nodeStaticByKey);
 }

@@ -2,7 +2,7 @@
 import { nodeTerritoryKey } from "../layout/territoryIdentity.ts";
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
-import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
+import { evaluateCurrentCanvasDocScope, resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
@@ -749,6 +749,40 @@ export function unionWorldBounds(boxes: WorldBoundsBox[]): WorldBoundsBox | null
   };
 }
 
+// If the minimum zoom leaves only the space between territories on screen,
+// prefer a node in the active document. Keep the full extents for zoom computation.
+export function anchorEmptyOverview(
+  bounds: WorldBoundsBox,
+  nodes: readonly Pick<DeterministicNodeWorldEntry, "territoryKey" | "projectedBounds">[],
+  width: number,
+  height: number,
+  minZoom: number,
+  preferred?: DeterministicTerritoryWorldEntry,
+): WorldBoundsBox {
+  if (width <= 0 || height <= 0 ||
+      ((bounds.maxX - bounds.minX) * minZoom <= width && (bounds.maxY - bounds.minY) * minZoom <= height)) {
+    return bounds;
+  }
+  let nearest: WorldBoundsBox | undefined;
+  let best = Infinity;
+  let preferredFound = false;
+  for (const { territoryKey, projectedBounds: box } of nodes) {
+    const x = (box.centerX - bounds.centerX) * minZoom;
+    const y = (box.centerY - bounds.centerY) * minZoom;
+    if (Math.abs(x) <= width / 2 && Math.abs(y) <= height / 2) return bounds;
+    const matches = preferred?.info.case_id === territoryKey;
+    if (!matches && preferredFound) continue;
+    const center = matches ? preferred.projectedBounds : bounds;
+    const distance = (box.centerX - center.centerX) ** 2 + (box.centerY - center.centerY) ** 2;
+    if (distance < best || (matches && !preferredFound)) {
+      preferredFound = matches;
+      nearest = box;
+      best = distance;
+    }
+  }
+  return nearest ? { ...bounds, centerX: nearest.centerX, centerY: nearest.centerY } : bounds;
+}
+
 /**
  * Computes the deterministic world-space bounding box and geometric center of the scene
  * at the specified `mode` (`"2d"` or `"3d"`) and target 3D camera angles (`targetYaw, targetPitch`).
@@ -759,6 +793,7 @@ export function computeSceneTargetWorldBounds(
   targetYaw = wb.targetCameraYaw,
   targetPitch = wb.targetCameraPitch,
   aspectRatio = 16 / 9,
+  fit?: { viewport: SettledCanvasViewportMetrics; minZoom: number },
 ): WorldBoundsBox {
   const geom = collectDeterministicSceneWorldGeometry({
     mode,
@@ -784,14 +819,15 @@ export function computeSceneTargetWorldBounds(
         )
       : allEntries;
   const targets = activeScoped.length > 0 ? activeScoped : allEntries;
-  return (
-    unionWorldBounds(targets.map((entry) => entry.projectedBounds)) ?? {
-      minX: 0,
-      minY: 0,
-      maxX: 1240,
-      maxY: 640,
-      centerX: 620,
-      centerY: 320,
-    }
-  );
+  const bounds = unionWorldBounds(targets.map((entry) => entry.projectedBounds)) ?? {
+    minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320,
+  };
+  if (fit && wb.canvasScope === "project" && mode === "3d" && isVolumetric3DSceneActive()) {
+    const { viewport, minZoom } = fit;
+    const { activeRelPath } = resolveCurrentActiveCanvasDoc();
+    const preferred = targets.find((entry) => entry.info.rel_path === activeRelPath);
+    return anchorEmptyOverview(bounds, geom.nodes, 2 * (viewport.width - viewport.centerX),
+      viewport.unobstructedHeight, minZoom, preferred);
+  }
+  return bounds;
 }

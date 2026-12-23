@@ -1,4 +1,5 @@
 // Canvas mouse down / up: starts and ends node, territory, swimlane, pan and orbit drags.
+import { cancelPendingLayoutFit } from "../layoutFit.ts";
 import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { callIpc } from "../../core/ipc.ts";
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
@@ -60,6 +61,7 @@ export function wireCanvasMouseDown(
 ) {
   canvas.addEventListener("mousedown", (e) => {
     if (e.button === 0 || e.button === 1 || e.button === 2) {
+      cancelPendingLayoutFit();
       // Suppress browser text/range selection (including Shift+mousedown extending an editor or
       // drawer selection onto the stage, PIT-46), while releasing focus from any prior input.
       e.preventDefault();

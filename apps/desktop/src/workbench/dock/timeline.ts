@@ -1,6 +1,6 @@
 // Timeline dock: keyframes, zoomable multi-LOD ruler, scrubber, hover popover, more menu, and adaptive playback.
 import { previewScrubberTimestamp } from "../core/ipcSnapshots.ts";
-import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
@@ -245,7 +245,13 @@ export function triggerSmoothTemporalSliceTransition(
   const showAllBranches = wb.showAllWhatIfBranches;
   const appearHold = Math.min(hold * 0.62, 0.36);
 
-  for (const n of wb.SNAP.scene.nodes) {
+  // Only owners rendered by the spatial canvas can advance a hold or pulse.
+  // Use the same projected statuses, including inherited effects on main.
+  const nodes = wb.SNAP.scene.nodes;
+  const owners = showAllBranches || (activeBranchId && activeBranchId !== "main")
+    ? filterAndOverlayCounterfactualScene(nodes, [], activeBranchId, showAllBranches).renderableNodes
+    : nodes;
+  for (const n of owners) {
     if (!shouldShowNodeInBranchView(n.branch_id, activeBranchId, showAllBranches)) {
       continue;
     }

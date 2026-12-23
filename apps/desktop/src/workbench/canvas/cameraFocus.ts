@@ -223,6 +223,7 @@ function fitScene(resetOrbit: boolean, options: CameraFocusOptions) {
     wb.targetCameraYaw,
     wb.targetCameraPitch,
     aspect,
+    { viewport: vp, minZoom: 0.1 },
   );
 
   return applyCameraBoundsFocus(bounds, {

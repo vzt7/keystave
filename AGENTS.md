@@ -78,6 +78,8 @@ Local working plans under `docs/plans/` are gitignored and never committed; fini
 
 ## 4. Verification Gates
 
+The [CI workflow](.github/workflows/ci.yml) runs the four Python checks first. Prose-only changes stop there. Changes confined to the desktop webview sources, HTML or `DESIGN.md`, optionally with prose, run frontend checks and the Linux Rust, T1 and Chromium suites. All other changes, including fixture Markdown, run the full matrix with macOS and Windows. Manual runs and unavailable comparison commits also select the full matrix.
+
 ```bash
 python3 scripts/check-docs.py
 python3 scripts/check-version.py

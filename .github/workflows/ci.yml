@@ -20,8 +20,48 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  frontend-and-docs:
-    name: Docs, Format & Frontend
+  checks:
+    name: Repository checks
+    runs-on: ubuntu-24.04
+    outputs:
+      scope: ${{ steps.changes.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Compare the whole push or PR merge without downloading historical file contents.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Verify documentation, dataset manifest & single-source version
+        run: |
+          python3 scripts/check-docs.py
+          python3 scripts/check-version.py
+          python3 scripts/build-updater-manifest.py --self-test
+          python3 scripts/seed-mock-data.py --verify-manifest
+
+      - name: Select test scope
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Fixtures and sample notes are executable test inputs, even when they are Markdown.
+          docs=(':(exclude,glob)docs/**/*.md' ':(exclude)AGENTS.md'
+                ':(exclude)README.md' ':(exclude)SECURITY.md' ':(exclude)tests/datasets/README.md')
+          scope=full
+          if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            if git diff --quiet --no-renames "$BASE_SHA" HEAD -- . "${docs[@]}"; then
+              scope=docs
+            elif git diff --quiet --no-renames "$BASE_SHA" HEAD -- . "${docs[@]}" \
+                ':(exclude)apps/desktop/src/' ':(exclude)apps/desktop/index.html' ':(exclude)DESIGN.md'; then
+              scope=web
+            fi
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
+  frontend:
+    name: Format & Frontend
+    needs: checks
+    if: needs.checks.outputs.scope != 'docs'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -41,13 +81,6 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Verify documentation, dataset manifest & single-source version
-        run: |
-          python3 scripts/check-docs.py
-          python3 scripts/check-version.py
-          python3 scripts/build-updater-manifest.py --self-test
-          python3 scripts/seed-mock-data.py --verify-manifest
-
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
 
@@ -64,18 +97,14 @@ jobs:
         run: pnpm --filter @keystave/desktop test
 
   rust-workspace:
-    name: Rust Workspace (${{ matrix.label }})
+    name: Rust Workspace (${{ matrix.os }})
+    needs: checks
+    if: needs.checks.outputs.scope != 'docs'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: linux-x64
-            os: ubuntu-24.04
-          - label: macos-arm64
-            os: macos-latest
-          - label: windows-x64
-            os: windows-latest
+        os: ${{ fromJSON(needs.checks.outputs.scope == 'web' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -112,7 +141,7 @@ jobs:
       - name: Cache Rust build artifacts
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: ci-rust-${{ matrix.label }}
+          shared-key: ci-rust-${{ matrix.os }}
 
       - name: Install frontend dependencies & build embedded dist
         run: |

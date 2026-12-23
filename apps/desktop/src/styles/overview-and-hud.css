@@ -517,7 +517,7 @@
     gap: 6px;
     min-width: 0;
   }
-  .ks-ht-badge {
+  .ks-ht-badge:not(.ks-status-chip) {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -534,7 +534,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .ks-ht-badge::before {
+  .ks-ht-badge:not(.ks-status-chip)::before {
     content: "";
     width: 4.5px;
     height: 4.5px;
@@ -542,16 +542,9 @@
     background: #70707c;
     flex-shrink: 0;
   }
-  .ks-ht-badge[data-tone="active"]::before {
-    background: #10b981;
-  }
-  .ks-ht-badge[data-tone="stale"]::before,
   .ks-ht-badge[data-tone="principle"]::before,
   .ks-ht-badge[data-tone="date"]::before {
     background: #f59e0b;
-  }
-  .ks-ht-badge[data-tone="falsified"]::before {
-    background: #f43f5e;
   }
   .ks-ht-badge[data-tone="case"]::before,
   .ks-ht-badge[data-tone="entity"]::before {
@@ -567,12 +560,6 @@
     white-space: nowrap;
     flex-shrink: 0;
     color: #9696a3;
-  }
-  .ks-ht-status[data-tone="stale"] {
-    color: #fbbf24;
-  }
-  .ks-ht-status[data-tone="falsified"] {
-    color: #fb7185;
   }
   .ks-ht-status[data-tone="branch"] {
     color: #a5b4fc;

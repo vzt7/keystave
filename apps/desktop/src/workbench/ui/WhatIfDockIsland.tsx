@@ -126,9 +126,6 @@ export function WhatIfDockIsland({
   const branchPillStyle: CSSProperties | undefined = activeToken
     ? ({
         "--wi-active-accent": activeToken.accentHex,
-        "--wi-active-text": activeToken.textHex,
-        "--wi-active-border": activeToken.badgeBorder,
-        "--wi-active-bg": activeToken.badgeBg,
       } as CSSProperties)
     : undefined;
 
@@ -198,7 +195,7 @@ export function WhatIfDockIsland({
         ? createPortal(
             <>
               <span
-                className={`whatif-active-branch-pill${isOnWhatIf || isShowAll ? " is-whatif" : ""}`}
+                className={`whatif-active-branch-pill ks-status-chip${isOnWhatIf || isShowAll ? " is-whatif" : ""}`}
                 id="whatif-active-branch-pill"
                 style={branchPillStyle}
                 title={branchPillTitle}
@@ -207,8 +204,9 @@ export function WhatIfDockIsland({
                   void clickWhatIfStatusPill();
                 }}
               >
-                <i className="wi-led" />
-                <span id="whatif-active-branch-text">{branchPillText}</span>
+                <span id="whatif-active-branch-text" data-ks-tooltip={branchPillText} data-ks-tooltip-mode="overflow">
+                  {branchPillText}
+                </span>
               </span>
               <span
                 className="tl-active-summary-badge"
@@ -435,7 +433,7 @@ export function WhatIfDockIsland({
                             </span>
                             {baselineChanged ? (
                               <span
-                                className="whatif-card-pivot-tag is-baseline-changed"
+                                className="ks-status-chip" data-size="compact" data-tone="warning"
                                 data-baseline-changed="true"
                               >
                                 {zh ? "基线已变" : "Baseline Changed"}
@@ -451,19 +449,22 @@ export function WhatIfDockIsland({
                                 {tf("whatif.metricSteps", { n: stepCount })}
                               </span>
                               <span
-                                className={`whatif-metric-chip${falsifiedCount > 0 ? " is-danger" : ""}`}
+                                className="ks-status-chip" data-size="compact"
+                                data-tone={falsifiedCount > 0 ? "falsified" : "neutral"}
                                 data-metric="falsified"
                               >
                                 {t("whatif.sandboxImpactFalsified")} {falsifiedCount}
                               </span>
                               <span
-                                className={`whatif-metric-chip${staleCount > 0 ? " is-stale" : ""}`}
+                                className="ks-status-chip" data-size="compact"
+                                data-tone={staleCount > 0 ? "stale" : "neutral"}
                                 data-metric="stale"
                               >
                                 {t("whatif.sandboxImpactStale")} {staleCount}
                               </span>
                               <span
-                                className={`whatif-metric-chip ${baselineChanged ? "is-baseline-changed" : "is-ok"}`}
+                                className="ks-status-chip" data-size="compact"
+                                data-tone={baselineChanged ? "warning" : "active"}
                                 data-metric="baseline"
                               >
                                 {baselineChanged
@@ -647,14 +648,14 @@ export function WhatIfDockIsland({
                       {isPromote ? popImpact.targetRelPath : `.keystave/${branchId}.md`}
                     </span>
                     {popImpact.simulatedFalsifiedIds.length > 0 ? (
-                      <span className="whatif-metric-chip is-danger">
+                      <span className="ks-status-chip" data-size="compact" data-tone="falsified">
                         {tf("whatif.impactFalsifiedLabel", {
                           n: popImpact.simulatedFalsifiedIds.length,
                         })}
                       </span>
                     ) : null}
                     {popImpact.simulatedStaleIds.length > 0 ? (
-                      <span className="whatif-metric-chip is-stale">
+                      <span className="ks-status-chip" data-size="compact" data-tone="stale">
                         {tf("whatif.impactStaleLabel", { n: popImpact.simulatedStaleIds.length })}
                       </span>
                     ) : null}
@@ -729,19 +730,19 @@ export function WhatIfDockIsland({
                   <span className="wi-sb-safe-pill">{t("whatif.sandboxBarBadge")}</span>
                   {sbBaselineChanged ? (
                     <span
-                      className="wi-sb-impact-pill is-baseline-changed"
+                      className="ks-status-chip" data-size="compact" data-tone="warning"
                       data-baseline-changed="true"
                     >
                       {zh ? "基线已变" : "Baseline Changed"}
                     </span>
                   ) : null}
                   {activeFiltered.simulatedFalsifiedCount > 0 ? (
-                    <span className="wi-sb-impact-pill">
+                    <span className="ks-status-chip" data-size="compact" data-tone="falsified">
                       {t("whatif.sandboxImpactFalsified")} {activeFiltered.simulatedFalsifiedCount}
                     </span>
                   ) : null}
                   {activeFiltered.simulatedStaleCount > 0 ? (
-                    <span className="wi-sb-impact-pill is-stale">
+                    <span className="ks-status-chip" data-size="compact" data-tone="stale">
                       {t("whatif.sandboxImpactStale")} {activeFiltered.simulatedStaleCount}
                     </span>
                   ) : null}

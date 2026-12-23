@@ -340,7 +340,9 @@ test("WhatIfDockIsland renders compare-all metrics strip and clones branches cle
     '[data-whatif-compare-metrics="what-if/escrow"]',
   )!;
   expect(metricsRow.querySelector('[data-metric="falsified"]')?.textContent).toContain("1");
-  expect(metricsRow.querySelector('[data-metric="baseline"]')).not.toBeNull();
+  expect(metricsRow.querySelector('.ks-status-chip[data-metric="falsified"]')?.getAttribute("data-tone")).toBe("falsified");
+  expect(metricsRow.querySelector('.ks-status-chip[data-metric="stale"]')?.getAttribute("data-tone")).toBe("neutral");
+  expect(metricsRow.querySelector('.ks-status-chip[data-metric="baseline"]')?.getAttribute("data-tone")).toBe("active");
 
   // Click clone button on branch card
   fireEvent.click(document.querySelector('[data-whatif-clone="what-if/escrow"]')!);

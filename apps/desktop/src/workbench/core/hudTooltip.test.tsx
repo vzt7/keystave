@@ -130,7 +130,7 @@ test("wireHudTooltips renders structured Editorial Obsidian node cards and escap
 
   expect(tip.classList.contains("visible")).toBe(true);
   expect(tip.getAttribute("data-layout")).toBe("card");
-  expect(tip.querySelector(".ks-ht-badge")?.getAttribute("data-tone")).toBe("falsified");
+  expect(tip.querySelector(".ks-ht-badge.ks-status-chip")?.getAttribute("data-tone")).toBe("falsified");
   expect(tip.querySelector(".ks-ht-status")?.textContent).toBe("已证伪");
   expect(tip.querySelector(".ks-ht-right")?.textContent).toBe("#c-202");
   expect(tip.querySelector(".ks-ht-body")?.textContent).toBe(
@@ -172,6 +172,7 @@ test("wireHudTooltips renders missing node cards cleanly", () => {
 
   expect(tip.getAttribute("data-layout")).toBe("card");
   expect(tip.querySelector(".ks-ht-badge")?.getAttribute("data-tone")).toBe("missing");
+  expect(tip.querySelector(".ks-status-chip")).toBeNull();
   expect(tip.querySelector(".ks-ht-badge")?.textContent).toBe("Missing Node");
   expect(tip.querySelector(".ks-ht-right")?.textContent).toBe("#n-missing");
   expect(tip.querySelector(".ks-ht-body")?.textContent).toBe("Node #n-missing not found");

@@ -859,16 +859,44 @@ body.ks-board-dragging {
   min-width: 0;
 }
 
+.ks-board-card-meta-left {
+  flex: 1;
+}
+
 .ks-board-card-meta-left,
-.ks-board-card-meta-right {
+.ks-board-badges {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
 }
 
-.ks-board-card-meta-right {
-  flex: 0 0 auto;
+/* Keep status labels clear of the type, document link and date on fixed-height cards. */
+.ks-board-card-tail {
+  display: contents;
+}
+
+.ks-board-badges:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.ks-board-card:has(.ks-board-badge:not([hidden])) {
+  padding-block: 7px;
+  gap: 3px;
+}
+
+.ks-board-root[data-board-density="compact"] .ks-board-card-tail {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.ks-board-root[data-board-density="compact"] .ks-board-card-foot {
+  display: contents;
+}
+
+.ks-board-root[data-board-density="compact"] .ks-board-chips {
+  flex: 1 1 0;
 }
 
 .ks-board-dot {
@@ -883,26 +911,16 @@ body.ks-board-dragging {
   font-size: var(--fs-2xs, 11px);
   color: var(--ks-board-ink-muted, #a09d96);
   white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.ks-board-maturity {
-  padding: 0.5px 4px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  font-family: var(--font-mono, monospace);
-  font-size: 9.5px;
-  color: var(--ks-board-ink-faint, #8f8d87);
-  white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ks-board-maturity[data-maturity="settled"] {
-  color: #6ee7b7;
-  border-color: rgba(16, 185, 129, 0.25);
+  --status-chip-accent: var(--status-active);
 }
 
 .ks-board-doc-tag {
+  flex: 1 1 20px;
   padding: 0.5px 5px;
   border-radius: 4px;
   border: 1px solid rgba(255, 255, 255, 0.07);
@@ -932,31 +950,19 @@ body.ks-board-dragging {
   white-space: nowrap;
 }
 
-.ks-board-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0.5px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.08));
-  background: var(--ks-board-card, #141413);
-  color: var(--ks-board-ink-body, #d4d2ca);
-  font-family: var(--font-mono, monospace);
-  font-size: 10px;
-  line-height: 1.4;
-  white-space: nowrap;
+.ks-board-badge:has(> span) {
+  min-width: 0;
+  flex-shrink: 1;
 }
 
-.ks-board-slice-badge {
-  color: #a5b4fc;
-  border-color: rgba(129, 140, 248, 0.35);
+.ks-board-badge > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.ks-board-badge-dot {
-  width: 4.5px;
-  height: 4.5px;
-  flex: 0 0 4.5px;
-  border-radius: 50%;
+.ks-board-branch,
+.ks-board-decorator {
+  font-family: var(--font-mono);
 }
 
 /* Hover quick actions overlay */

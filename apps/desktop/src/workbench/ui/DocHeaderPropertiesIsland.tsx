@@ -189,8 +189,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                           <span>status</span>
                         </span>
                         <div className="obs-prop-val">
-                          <span className={`obs-status-badge obs-status-${s}`}>
-                            <i className="obs-status-dot" />
+                          <span className="obs-status-badge ks-status-chip" data-tone={s}>
                             {s}
                           </span>
                         </div>

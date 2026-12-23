@@ -826,14 +826,14 @@ export class PluginDomMounter {
       })
       .join("");
     const tone = data.pillTone ?? "neutral";
+    const pillText = escapePluginHtml(data.pillText);
     const summaryTrimmed = (data.summaryText ?? "").trim();
     const summaryHtml = summaryTrimmed
       ? `<span class="tl-active-summary-badge aeon-event-summary" id="plugin-dock-summary-text-${tabId}">${escapePluginHtml(summaryTrimmed)}</span>`
       : "";
     el.innerHTML = `
-      <span class="aeon-date-pill ks-plugin-dock-pill" id="plugin-dock-pill-${tabId}" data-tone="${escapePluginHtml(tone)}">
-        <i class="tl-led"></i>
-        <span class="ks-plugin-dock-pill-text">${escapePluginHtml(data.pillText)}</span>
+      <span class="aeon-date-pill ks-plugin-dock-pill ks-status-chip" id="plugin-dock-pill-${tabId}" data-tone="${escapePluginHtml(tone)}">
+        <span class="ks-plugin-dock-pill-text" data-ks-tooltip="${pillText}" data-ks-tooltip-mode="overflow">${pillText}</span>
       </span>
       ${summaryHtml}
       ${metricsHtml ? `<div class="timeline-metrics-strip">${metricsHtml}</div>` : ""}

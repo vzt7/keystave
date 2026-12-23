@@ -874,6 +874,11 @@ test("switching to boot-mounted Risk Spotlight (risk-radar) plugin tab keeps bot
     expect(wb.bottomDockOpenState.isOpen).toBe(true);
     expect(wb.bottomDockOpenState.pinnedByClick).toBe(true);
     expect(summaryEl.getAttribute("data-has-summary")).toBe("true");
+    const chip = summaryEl.querySelector("#plugin-dock-pill-late-dock.ks-status-chip");
+    expect(chip?.getAttribute("data-tone")).toBe("info");
+    const label = chip?.querySelector('[data-ks-tooltip-mode="overflow"]');
+    expect(label?.textContent).toBe("Late Summary");
+    expect(label?.getAttribute("data-ks-tooltip")).toBe("Late Summary");
 
     dispatchRealMouseClick(lateTabBtn);
     expect(wb.bottomDockOpenState.isOpen).toBe(false);

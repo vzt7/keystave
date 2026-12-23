@@ -95,7 +95,9 @@ test("DocHeaderPropertiesIsland renders frontmatter properties and clean source 
 
   expect(document.getElementById("obs-doc-title")?.textContent).toBe("Interview Note");
   expect(document.querySelectorAll("#obs-properties-grid .obs-tag-pill").length).toBe(2);
-  expect(document.querySelector("#obs-properties-grid .obs-status-active")).not.toBeNull();
+  const status = document.querySelector("#obs-properties-grid .obs-status-badge.ks-status-chip");
+  expect(status?.getAttribute("data-tone")).toBe("active");
+  expect(status?.textContent).toBe("active");
 
   const bar = document.getElementById("source-manuscript-bar")!;
   expect(bar.classList.contains("mode-source")).toBe(true);
@@ -103,6 +105,20 @@ test("DocHeaderPropertiesIsland renders frontmatter properties and clean source 
   expect(document.getElementById("extract-source-to-case-btn")).toBeNull();
   expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
   expect(extractedCalls.length).toBe(0);
+});
+
+test("frontmatter status chips follow the current document without treating custom values as classes", () => {
+  wb.SNAP = makeSnap("sources/note-1.md");
+  hudStore.getState().setSnapshot(wb.SNAP);
+  render(<DocHeaderPropertiesIsland />);
+
+  for (const value of ["stale", "falsified", "pending review"]) {
+    act(() => renderObsidianPropertiesPanel(`---\ntitle: Note\nstatus: ${value}\n---\nBody\n`));
+    const badge = document.querySelector(".obs-status-badge.ks-status-chip");
+    expect(badge?.getAttribute("data-tone")).toBe(value);
+    expect(badge?.textContent).toBe(value);
+    expect(badge?.classList.contains("review")).toBe(false);
+  }
 });
 
 test("DocHeaderPropertiesIsland renders structured provenance chips and inspector actions on case docs", () => {

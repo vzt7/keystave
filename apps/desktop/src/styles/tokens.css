@@ -17,6 +17,7 @@
     --status-active: #10B981;
     --status-stale: #F59E0B;
     --status-falsified: #F43F5E;
+    --status-info: #38BDF8;
     --surface-user-message: #16161e;
     --text-user-message: var(--foreground);
     --text-assistant-reply: #d4d4df;
@@ -186,6 +187,54 @@
     display: inline-block;
     vertical-align: -2px;
     flex-shrink: 0;
+  }
+
+  /* Graphite status labels. A branch or canvas theme can supply its own dot color. */
+  .ks-status-chip {
+    --status-chip-accent: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: 22px;
+    gap: 7px;
+    padding: 0 8px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-item);
+    background: var(--surface-control);
+    color: var(--secondary-foreground);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--weight-medium);
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .ks-status-chip[data-size="compact"] {
+    height: 18px;
+    gap: 5px;
+    padding: 0 6px;
+    border-radius: var(--radius-badge);
+    font-size: var(--fs-2xs);
+  }
+  .ks-status-chip::before {
+    content: "";
+    flex: 0 0 5px;
+    height: 5px;
+    border-radius: 50%;
+    color: var(--status-chip-accent);
+    background: currentColor;
+    box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 14%, transparent);
+  }
+  .ks-status-chip[data-tone="active"] {
+    --status-chip-accent: var(--status-active);
+  }
+  .ks-status-chip:is([data-tone="stale"], [data-tone="warning"]) {
+    --status-chip-accent: var(--status-stale);
+  }
+  .ks-status-chip:is([data-tone="falsified"], [data-tone="danger"]) {
+    --status-chip-accent: var(--status-falsified);
+  }
+  .ks-status-chip[data-tone="info"] {
+    --status-chip-accent: var(--status-info);
   }
 
   /* Unified Editorial Obsidian sliding menu hover pill & tab slider primitives (DESIGN.md). */

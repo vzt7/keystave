@@ -251,7 +251,7 @@ The YAML above follows the [Google DESIGN.md format](https://github.com/google-l
 - **Chrome** uses the near-black `--bg-*` scale, `--text-*` for hierarchy and `--border-*` for hairlines. Keep dialogs, popovers, confirmation cards, flat sidebar rows and settings on the same cool palette.
 - **Floating surfaces** pair `--surface-popover` with `--border-popover` and `--shadow-popover`. Pair `--surface-well` with `--border-well` for recessed fields, and `--surface-control` with `--border-control` for raised controls. See [PIT-49](docs/lessons/pitfalls.md).
 - **Base UI** uses the shadcn variables `--background`, `--card`, `--popover`, `--border`, `--input`, `--ring`, `--primary` and `--radius` through `@theme inline` in [react-islands.css](apps/desktop/src/styles/react-islands.css).
-- **Primary action** uses `--primary-foreground` on ivory `--primary`. The YAML calls the text color `on-primary`. Warm parchment ink remains on inline CodeMirror AST pills, frontmatter badges and canvas detail card text.
+- **Primary action** uses `--primary-foreground` on ivory `--primary`. The YAML calls the text color `on-primary`. Warm parchment ink remains on non-status CodeMirror tokens, frontmatter tags and canvas detail card text.
 
 ### Semantic hues
 
@@ -290,7 +290,7 @@ Keep `#ks-react-portal` (`--z-react-portal`) above menus and autocomplete. Place
 
 Use the named `rounded` values in the YAML. Keep the drawer square. Use `badge` for micro-pills and badges, `tab` for segmented tabs and sliders, `item` for HUD buttons, cards, menu items and chips, and `control` for dialog inputs, buttons and tracks. Menus and user bubbles share a radius. Dialogs have the largest corners. Never give text chips or badges `99px` or `999px` stadium ends.
 
-Use `50%` rounding for dots. Keep chip, badge and pill status dots at `4.5–5px`. Standalone indicators such as the plugin dock LED can reach `6px`.
+Use `50%` rounding for dots. Keep chip, badge and pill status dots at `4.5–5px`. Standalone indicators outside chips can reach `6px`.
 
 Scrollable containers use flush, edge-hugging `4px` WebKit thumbs in [tokens.css](apps/desktop/src/styles/tokens.css). Keep `*::-webkit-scrollbar*` unlayered. Apply `scrollbar-width` and `scrollbar-color` only inside `@supports not selector(::-webkit-scrollbar)`. See [PIT-51](docs/lessons/pitfalls.md).
 
@@ -357,6 +357,8 @@ Consult the implementations for states and behavior beyond the YAML properties.
 ### Chips, badges & flat rows
 
 - Every chip, tag, status badge, and AST pill uses a uniform `1px` 4-sided border, no tinted fill, and a `4.5–5px` circular dot for status.
+- Use [`.ks-status-chip`](apps/desktop/src/styles/tokens.css) for graphite status labels in React and imperative HUD markup. The neutral control surface, hairline and medium-weight sans label stay constant. Set `data-tone` to `active`, `stale` / `warning`, `falsified` / `danger` or `info`. Only the dot and its faint ring carry the hue. Unknown states use gray. Canvas themes, branch palettes and editor plugins can set `--status-chip-accent` on the chip.
+- Use the default height in the dock, document properties and settings. Use `data-size="compact"` for inline statuses, dense cards and comparison rows. Keep dates and identifiers in mono. Ordinary tags, numeric counters and filter buttons retain their own styles.
 - Flat sidebar rows (`.entity-chip`, `.chronicle-node-item`, `.mutation-card`) sit transparent at rest and elevate cleanly on hover/active without nested sub-boxes. Sidebar extraction controls (`#sidebar-batch-extract-btn` without duplicate counts, `.tree-extract-action-btn`) use the borderless `extractNodes` (`mgc_workflow_line`) icon with restrained indigo hover tint ([PIT-49](docs/lessons/pitfalls.md)).
 - Short-identifier chips stay single-line with `text-overflow: ellipsis` paired with `#ks-hud-tooltip` (structured `card` tooltips support `data-interactive` hover-bridge navigation to documents and `@source` citations). Multi-line status/metadata rows flow as inline-block text with leading inline icons.
 

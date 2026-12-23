@@ -770,12 +770,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         return filteredList
           .map((item) => {
             const isExpanded = expandedAuditNodeId === item.cleanId;
-            const statusLabel =
-              item.node.status === "falsified"
-                ? "FALSIFIED"
-                : item.node.status === "stale"
-                  ? "STALE"
-                  : (item.node.class ?? "evidence").toUpperCase();
+            const showStatus = item.node.status === "falsified" || item.node.status === "stale";
+            const statusLabel = (showStatus ? item.node.status : item.node.class ?? "evidence").toUpperCase();
             const reasonsHtml =
               item.reasons.length > 0
                 ? item.reasons
@@ -805,13 +801,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                           .replace(/\s+/g, " ")
                           .trim();
                         const fallbackTip = downContent ? `#${dId} — ${downContent}` : `#${dId}`;
-                        const dotTone =
-                          downStatus === "falsified"
-                            ? "falsified"
-                            : downStatus === "stale"
-                              ? "stale"
-                              : "all";
-                        return `<button type="button" class="ks-plugin-downstream-chip" data-audit-downstream-jump="${escapePluginHtml(dId)}" data-ref-node="${escapePluginHtml(dId)}" data-status="${escapePluginHtml(downStatus)}" data-ks-tooltip="${escapePluginHtml(fallbackTip)}" data-ks-tooltip-mode="always"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="${dotTone}"></span><span>#${escapePluginHtml(dId)}</span></button>`;
+                        return `<button type="button" class="ks-plugin-downstream-chip ks-status-chip" data-size="compact" data-tone="${escapePluginHtml(downStatus)}" data-audit-downstream-jump="${escapePluginHtml(dId)}" data-ref-node="${escapePluginHtml(dId)}" data-status="${escapePluginHtml(downStatus)}" data-ks-tooltip="${escapePluginHtml(fallbackTip)}" data-ks-tooltip-mode="always"><span>#${escapePluginHtml(dId)}</span></button>`;
                       })
                       .join("")}
                   </div>`
@@ -871,7 +861,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                     <span class="ks-plugin-rank-chevron"><svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
                     <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span>
                     <span>#${escapePluginHtml(item.cleanId)}</span>
-                    <span class="ks-plugin-rank-layer-tag" data-status="${escapePluginHtml(item.node.status)}">${escapePluginHtml(statusLabel)}</span>
+                    <span class="${showStatus ? "ks-status-chip" : "ks-plugin-rank-layer-tag"}" data-size="compact" data-tone="${escapePluginHtml(item.node.status)}">${escapePluginHtml(statusLabel)}</span>
                   </span>
                   <span class="ks-plugin-rank-badge" data-level="${item.level}">RISK ${item.riskScore} / ${item.downstreamIds.length}E</span>
                 </div>

@@ -421,6 +421,10 @@ export function renderHudTooltipContent(tipEl: HTMLElement, model: HudTooltipMod
     if (model.badge) {
       const badge = doc.createElement("span");
       badge.className = "ks-ht-badge";
+      if (["active", "stale", "falsified"].includes(model.badge.tone)) {
+        badge.classList.add("ks-status-chip");
+        badge.dataset.size = "compact";
+      }
       badge.setAttribute("data-tone", model.badge.tone);
       badge.textContent = model.badge.label;
       headLeft.appendChild(badge);

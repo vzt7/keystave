@@ -406,18 +406,12 @@ interface MountedCardDom {
   typeEl: HTMLElement;
   maturityEl: HTMLElement;
   docTagBtn: HTMLElement;
-  metaRightEl: HTMLElement;
   causalBadgeEl: HTMLElement;
-  causalDotEl: HTMLElement;
   causalTextEl: HTMLElement;
   statusBadgeEl: HTMLElement;
-  statusDotEl: HTMLElement;
-  statusTextEl: HTMLElement;
   branchBadgeEl: HTMLElement;
-  branchDotEl: HTMLElement;
   branchTextEl: HTMLElement;
   decBadgeEl: HTMLElement;
-  decDotEl: HTMLElement;
   decTextEl: HTMLElement;
   sliceBadgeEl: HTMLElement;
   dateEl: HTMLElement;
@@ -857,6 +851,13 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     };
   };
 
+  const createBadge = (className = "ks-board-badge") => {
+    const badge = createEl("span", `${className} ks-status-chip`);
+    badge.dataset.size = "compact";
+    badge.hidden = true;
+    return badge;
+  };
+
   const createCardDom = (key: string): MountedCardDom => {
     const el = createEl("article", "ks-board-card");
     const headEl = createEl("div", "ks-board-card-head");
@@ -867,54 +868,34 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     dragGripEl.appendChild(createBoardSvgIcon(realDoc, "grip", 11));
     const dotEl = createEl("span", "ks-board-dot");
     const typeEl = createEl("span", "ks-board-type");
-    const maturityEl = createEl("span", "ks-board-maturity");
-    maturityEl.hidden = true;
+    const maturityEl = createBadge("ks-board-maturity");
     const docTagBtn = createEl("button", "ks-board-doc-tag");
     (docTagBtn as HTMLButtonElement).type = "button";
     docTagBtn.hidden = true;
     metaLeftEl.append(dragGripEl, dotEl, typeEl, maturityEl, docTagBtn);
 
-    const metaRightEl = createEl("div", "ks-board-card-meta-right");
-
-    const causalBadgeEl = createEl("span", "ks-board-badge ks-board-causal-badge");
-    causalBadgeEl.hidden = true;
-    const causalDotEl = createEl("span", "ks-board-badge-dot");
+    const badgesEl = createEl("div", "ks-board-badges");
+    const causalBadgeEl = createBadge();
     const causalTextEl = createEl("span");
-    causalBadgeEl.append(causalDotEl, causalTextEl);
+    causalBadgeEl.append(causalTextEl);
 
-    const statusBadgeEl = createEl("span", "ks-board-badge");
-    statusBadgeEl.hidden = true;
-    const statusDotEl = createEl("span", "ks-board-badge-dot");
-    const statusTextEl = createEl("span");
-    statusBadgeEl.append(statusDotEl, statusTextEl);
-
-    const branchBadgeEl = createEl("span", "ks-board-badge");
-    branchBadgeEl.hidden = true;
-    const branchDotEl = createEl("span", "ks-board-badge-dot");
+    const statusBadgeEl = createBadge();
+    const branchBadgeEl = createBadge("ks-board-badge ks-board-branch");
     const branchTextEl = createEl("span");
-    branchBadgeEl.append(branchDotEl, branchTextEl);
+    branchBadgeEl.append(branchTextEl);
 
-    const decBadgeEl = createEl("span", "ks-board-badge");
-    decBadgeEl.hidden = true;
-    const decDotEl = createEl("span", "ks-board-badge-dot");
+    const decBadgeEl = createBadge("ks-board-badge ks-board-decorator");
     const decTextEl = createEl("span");
-    decBadgeEl.append(decDotEl, decTextEl);
+    decBadgeEl.append(decTextEl);
 
-    const sliceBadgeEl = createEl("span", "ks-board-badge ks-board-slice-badge");
-    sliceBadgeEl.hidden = true;
+    const sliceBadgeEl = createBadge();
+    sliceBadgeEl.dataset.tone = "info";
 
     const dateEl = createEl("span", "ks-board-date");
     dateEl.hidden = true;
 
-    metaRightEl.append(
-      causalBadgeEl,
-      decBadgeEl,
-      branchBadgeEl,
-      statusBadgeEl,
-      sliceBadgeEl,
-      dateEl,
-    );
-    headEl.append(metaLeftEl, metaRightEl);
+    badgesEl.append(statusBadgeEl, causalBadgeEl, decBadgeEl, branchBadgeEl, sliceBadgeEl);
+    headEl.append(metaLeftEl, dateEl);
 
     const actionsEl = createEl("div", "ks-board-card-actions");
     const revalidateBtn = createEl("button", "ks-board-card-act-btn valid");
@@ -949,7 +930,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     footRightEl.append(degEl, srcBtn);
     footEl.append(chipsEl, footRightEl);
 
-    el.append(headEl, actionsEl, bodyEl, footEl);
+    const tailEl = createEl("div", "ks-board-card-tail");
+    tailEl.append(badgesEl, footEl);
+    el.append(headEl, actionsEl, bodyEl, tailEl);
 
     return {
       key,
@@ -959,18 +942,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       typeEl,
       maturityEl,
       docTagBtn,
-      metaRightEl,
       causalBadgeEl,
-      causalDotEl,
       causalTextEl,
       statusBadgeEl,
-      statusDotEl,
-      statusTextEl,
       branchBadgeEl,
-      branchDotEl,
       branchTextEl,
       decBadgeEl,
-      decDotEl,
       decTextEl,
       sliceBadgeEl,
       dateEl,
@@ -1241,7 +1218,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         } else {
           causalRel = causalNeighbors.get(card.key) ?? "dim";
         }
-        causalKey = `${causalRel}|${state.lang}`;
+        causalKey = `${causalRel}|${state.lang}|${activeTokens.status.falsified}`;
       }
       if (cardDom.lastCausalKey !== causalKey) {
         cardDom.lastCausalKey = causalKey;
@@ -1258,9 +1235,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
               : causalRel === "upstream"
                 ? "#4F9FB6"
                 : "#758ED4";
-          cardDom.causalDotEl.style.background = badgeColor;
-          cardDom.causalBadgeEl.style.borderColor = badgeColor;
-          cardDom.causalBadgeEl.style.color = badgeColor;
+          cardDom.causalBadgeEl.style.setProperty("--status-chip-accent", badgeColor);
           cardDom.causalTextEl.textContent =
             causalRel === "falsifies"
               ? state.lang === "zh"
@@ -1273,6 +1248,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
                 : state.lang === "zh"
                   ? "→ 下游"
                   : "→ DOWN";
+          cardDom.causalTextEl.title = cardDom.causalTextEl.textContent;
         } else {
           cardDom.causalBadgeEl.hidden = true;
         }
@@ -1295,6 +1271,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.lastLang = state.lang;
         cardDom.lastTypeKey = typeSig;
         cardDom.typeEl.textContent = formatBoardNodeKindLabel(card.kindKey, state.lang, activeMode);
+        cardDom.typeEl.title = cardDom.typeEl.textContent;
       }
 
       const maturityKey =
@@ -1345,10 +1322,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.lastStatusBadgeKey = statusBadgeKey;
         if (stHex) {
           cardDom.statusBadgeEl.hidden = false;
-          cardDom.statusDotEl.style.background = stHex;
-          cardDom.statusBadgeEl.style.borderColor = stHex;
-          cardDom.statusBadgeEl.style.color = stHex;
-          cardDom.statusTextEl.textContent =
+          cardDom.statusBadgeEl.style.setProperty("--status-chip-accent", stHex);
+          cardDom.statusBadgeEl.textContent =
             card.effectiveStatus === "falsified"
               ? state.lang === "zh"
                 ? "已证伪"
@@ -1370,10 +1345,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         if (card.branchId !== "main") {
           const branchHex = resolveBranchAccentHex(card.branchId, activeTokens, branchOrder);
           cardDom.branchBadgeEl.hidden = false;
-          cardDom.branchDotEl.style.background = branchHex;
-          cardDom.branchBadgeEl.style.borderColor = branchHex;
-          cardDom.branchBadgeEl.style.color = branchHex;
+          cardDom.branchBadgeEl.style.setProperty("--status-chip-accent", branchHex);
           cardDom.branchTextEl.textContent = card.branchId.replace(/^what-if\//i, "");
+          cardDom.branchTextEl.title = cardDom.branchTextEl.textContent;
         } else {
           cardDom.branchBadgeEl.hidden = true;
         }
@@ -1394,9 +1368,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         if (decText) {
           cardDom.decBadgeEl.hidden = false;
           cardDom.decTextEl.textContent = decText;
-          cardDom.decDotEl.style.background = decBadgeColor;
-          cardDom.decBadgeEl.style.borderColor = decBadgeColor;
-          cardDom.decBadgeEl.style.color = decBadgeColor;
+          cardDom.decTextEl.title = decText;
+          cardDom.decBadgeEl.style.setProperty("--status-chip-accent", decBadgeColor);
         } else {
           cardDom.decBadgeEl.hidden = true;
         }

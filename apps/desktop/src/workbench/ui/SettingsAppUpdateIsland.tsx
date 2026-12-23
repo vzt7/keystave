@@ -92,11 +92,10 @@ export function SettingsAppUpdateIsland({
               {formatVersionTag(updateState.currentVersion)}
             </code>
             <span
-              className="ks-update-status-pill"
+              className="ks-update-status-pill ks-status-chip"
               id="settings-update-status-pill"
               data-update-state={updateState.phase}
             >
-              <span className="ks-update-status-dot" aria-hidden="true" />
               <span id="settings-update-status-text">{statusText}</span>
             </span>
           </div>

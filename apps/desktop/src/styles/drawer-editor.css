@@ -258,27 +258,6 @@
   }
   .obs-prop-mono { font-family: var(--font-mono); font-size: var(--fs-2xs); color: #d4d2ca; }
   .obs-prop-summary { color: var(--text-secondary); font-size: var(--fs-xs); -webkit-user-select: text; user-select: text; }
-  .obs-status-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 1.5px 7px;
-    border-radius: 4px;
-    font-size: var(--fs-2xs);
-    font-family: var(--font-mono);
-    background: #141413;
-    color: #d4d2ca;
-    border: 1px solid #262522;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .obs-status-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #10b981;
-    flex-shrink: 0;
-  }
   .obs-tag-pill {
     background: #141413;
     border: 1px solid #262522;
@@ -324,6 +303,7 @@
   }
   .wi-sb-title-row {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 7px;
     min-width: 0;
@@ -353,21 +333,6 @@
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: #cbd5e1;
     white-space: nowrap;
-  }
-  .wi-sb-impact-pill {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: rgba(244, 63, 94, 0.14);
-    border: 1px solid rgba(244, 63, 94, 0.36);
-    color: #fda4af;
-    white-space: nowrap;
-  }
-  .wi-sb-impact-pill.is-stale {
-    background: rgba(245, 158, 11, 0.14);
-    border-color: rgba(245, 158, 11, 0.36);
-    color: #fde68a;
   }
   .wi-sb-actions {
     display: inline-flex;
@@ -676,32 +641,39 @@
 
   /* Keystave CodeMirror 6 Blueprint AST Chips (shadcn/ui Badge style — uniform 1px border + circular dot) */
   .cm-ks-pill {
+    margin: 0 2px;
+    cursor: pointer;
+    vertical-align: baseline;
+    -webkit-user-select: none;
+    user-select: none;
+    transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  }
+  .cm-ks-pill:not(:where(.ks-status-chip)) {
     display: inline-flex;
     align-items: center;
     gap: 4.5px;
     padding: 0.5px 6px;
-    margin: 0 2px;
     border-radius: 4px;
     font-size: var(--fs-2xs);
     font-weight: 500;
     font-family: var(--font-mono);
-    cursor: pointer;
-    vertical-align: baseline;
     line-height: 1.45;
     white-space: nowrap;
     background: #141413;
     border: 1px solid #262522;
     color: #d4d2ca;
-    -webkit-user-select: none;
-    user-select: none;
-    transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
   }
-  .cm-ks-pill:hover {
+  .cm-ks-pill.ks-status-chip:hover {
+    background: var(--surface-control-hover);
+    border-color: var(--border-control-hover);
+    color: var(--text-primary);
+  }
+  .cm-ks-pill:not(:where(.ks-status-chip)):hover {
     background: #1c1b19;
     border-color: #363430;
     color: #faf9f5;
   }
-  .cm-ks-pill::before {
+  .cm-ks-pill:not(:where(.ks-status-chip))::before {
     content: "";
     width: 4.5px;
     height: 4.5px;
@@ -757,18 +729,6 @@
     color: #faf9f5;
   }
   .cm-ks-node_id::before {
-    background: #f59e0b;
-  }
-  .cm-ks-status_falsified {
-    color: #fda4af;
-  }
-  .cm-ks-status_falsified::before {
-    background: #f43f5e;
-  }
-  .cm-ks-status_stale {
-    color: #fcd34d;
-  }
-  .cm-ks-status_stale::before {
     background: #f59e0b;
   }
   .cm-ks-date_tag {

@@ -387,6 +387,12 @@ class KeystavePillWidget extends WidgetType {
         : "";
     const hasAvatar = this.token.kind === "entity_tag" && Boolean(this.entityName);
     span.className = `cm-ks-pill cm-ks-${this.token.kind}${subClass}${hasAvatar ? " has-entity-avatar" : ""}`;
+    const isStatus = this.token.kind === "status_stale" || this.token.kind === "status_falsified";
+    if (isStatus) {
+      span.classList.add("ks-status-chip");
+      span.dataset.size = "compact";
+      span.dataset.tone = this.token.kind === "status_stale" ? "stale" : "falsified";
+    }
     if (hasAvatar) {
       const wrap = document.createElement("span");
       wrap.className = "ks-entity-avatar ks-entity-avatar-xs";
@@ -416,8 +422,12 @@ class KeystavePillWidget extends WidgetType {
     }
     if (this.token.colorHex) {
       span.dataset.colorHex = this.token.colorHex;
-      span.style.color = this.token.colorHex;
-      span.style.borderColor = `${this.token.colorHex}55`;
+      if (isStatus) {
+        span.style.setProperty("--status-chip-accent", this.token.colorHex);
+      } else {
+        span.style.color = this.token.colorHex;
+        span.style.borderColor = `${this.token.colorHex}55`;
+      }
     }
     return span;
   }

@@ -14146,7 +14146,7 @@ test("Single-line ellipsis chips expose instant obsidian tooltips while multi-li
   assert.match(hudTipRule, /border:\s*1px solid var\(--border-popover\);/);
   assert.match(hudTipRule, /box-shadow:\s*var\(--shadow-popover\);/);
   assert.match(overviewCss, /\.ks-hud-tooltip\[data-layout="card"\]\s*\{[^}]*padding:\s*9px 11px;/);
-  assert.match(overviewCss, /\.ks-ht-badge\s*\{[^}]*border:\s*1px solid #23232c;/);
+  assert.match(overviewCss, /\.ks-ht-badge:not\(\.ks-status-chip\)\s*\{[^}]*border:\s*1px solid #23232c;/);
   assert.match(overviewCss, /\.ks-ht-foot\s*\{[^}]*border-top:\s*1px solid #1c1c23;/);
   const hudTipSection = overviewCss.slice(overviewCss.indexOf("/* ── Instant Editorial Obsidian HUD Tooltip"));
   assert.doesNotMatch(hudTipSection, /border-left\s*:/i, "HUD tooltip never uses left-border highlights");

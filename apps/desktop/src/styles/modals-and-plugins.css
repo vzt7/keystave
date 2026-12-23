@@ -1431,7 +1431,7 @@
     width: 5px;
     height: 5px;
     border-radius: 50%;
-    background: #38bdf8;
+    background: var(--status-info);
     display: inline-block;
     flex-shrink: 0;
   }
@@ -1439,25 +1439,22 @@
   .ks-plugin-status-dot[data-tone="falsified"],
   .ks-plugin-status-dot[data-tone="critical"],
   .ks-plugin-status-dot.error {
-    background: #f43f5e;
+    background: var(--status-falsified);
   }
   .ks-plugin-status-dot[data-level="warning"],
   .ks-plugin-status-dot[data-tone="stale"],
   .ks-plugin-status-dot[data-tone="warning"],
   .ks-plugin-status-dot.standby {
-    background: #f59e0b;
-  }
-  .ks-plugin-status-dot[data-tone="unverified"],
-  .ks-plugin-status-dot[data-tone="info"] {
-    background: #38bdf8;
+    background: var(--status-stale);
   }
   .ks-plugin-status-dot[data-tone="hubs"] {
     background: #a855f7;
   }
   .ks-plugin-status-dot[data-level="healthy"],
+  .ks-plugin-status-dot[data-tone="active"],
   .ks-plugin-status-dot[data-tone="all"],
   .ks-plugin-status-dot.active {
-    background: #10b981;
+    background: var(--status-active);
   }
   .ks-plugin-status-dot.disabled {
     background: #57534e;
@@ -1571,65 +1568,6 @@
   }
   .aeon-dock-tab-badge[hidden] {
     display: none !important;
-  }
-  .ks-plugin-dock-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 5px;
-    background: #0E0E14;
-    border: 1px solid rgba(255, 255, 255, 0.046);
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    color: var(--text-primary);
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .ks-plugin-dock-pill .tl-led {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--status-active);
-    flex-shrink: 0;
-  }
-  .ks-plugin-dock-pill[data-tone="falsified"],
-  .ks-plugin-dock-pill[data-tone="danger"] {
-    color: #FDA4AF;
-    border-color: rgba(244, 63, 94, 0.36);
-    background: #1C1014;
-  }
-  .ks-plugin-dock-pill[data-tone="falsified"] .tl-led,
-  .ks-plugin-dock-pill[data-tone="danger"] .tl-led {
-    background: var(--status-falsified);
-  }
-  .ks-plugin-dock-pill[data-tone="stale"],
-  .ks-plugin-dock-pill[data-tone="warning"] {
-    color: #FCD34D;
-    border-color: rgba(245, 158, 11, 0.36);
-    background: #1D170C;
-  }
-  .ks-plugin-dock-pill[data-tone="stale"] .tl-led,
-  .ks-plugin-dock-pill[data-tone="warning"] .tl-led {
-    background: var(--status-stale);
-  }
-  .ks-plugin-dock-pill[data-tone="info"] {
-    color: #7DD3FC;
-    border-color: rgba(56, 189, 248, 0.36);
-    background: #0E1922;
-  }
-  .ks-plugin-dock-pill[data-tone="info"] .tl-led {
-    background: #38BDF8;
-  }
-  .ks-plugin-dock-pill[data-tone="active"] {
-    color: #6EE7B7;
-    border-color: rgba(16, 185, 129, 0.32);
-    background: #0E1A16;
-  }
-  .ks-plugin-dock-pill[data-tone="active"] .tl-led {
-    background: var(--status-active);
   }
   .ks-plugin-dock-bar {
     display: flex;
@@ -1990,26 +1928,13 @@
     color: var(--text-muted);
   }
   .ks-plugin-downstream-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
     font-family: var(--font-mono);
-    font-size: 10.5px;
-    padding: 2px 7px;
-    border-radius: 4px;
-    border: 1px solid var(--border-hairline);
-    background: rgba(255, 255, 255, 0.025);
-    color: var(--text-secondary);
     cursor: pointer;
-    transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
-  }
-  .ks-plugin-downstream-chip > .ks-plugin-status-dot {
-    width: 4.5px;
-    height: 4.5px;
+    transition: border-color var(--dur-interactive) ease, background var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
   .ks-plugin-downstream-chip:hover {
-    background: rgba(255, 255, 255, 0.075);
-    border-color: rgba(255, 255, 255, 0.11);
+    background: var(--surface-control-hover);
+    border-color: var(--border-control-hover);
     color: var(--text-primary);
   }
   .ks-plugin-audit-cta-row {
@@ -2119,12 +2044,6 @@
     border: none;
     color: var(--text-muted);
     text-transform: uppercase;
-  }
-  .ks-plugin-rank-layer-tag[data-status="falsified"] {
-    color: #fda4af;
-  }
-  .ks-plugin-rank-layer-tag[data-status="stale"] {
-    color: #fcd34d;
   }
   .ks-plugin-rank-badge {
     font-family: var(--font-mono);

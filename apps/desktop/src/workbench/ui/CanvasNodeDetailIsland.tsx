@@ -986,7 +986,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
               <div className="ks-nd-peek-head-left">
                 <span className="ks-nd-dot" style={{ background: peekDetail.accentHex }} />
                 <span className="ks-nd-type">{peekModel.typeLabel}</span>
-                <span className="ks-nd-status" data-tone={peekModel.statusTone}>
+                <span className="ks-nd-status ks-status-chip" data-size="compact" data-tone={peekDetail.effectiveStatus}>
                   {peekModel.statusLabel}
                 </span>
                 {peekModel.badges.slice(0, 1).map((b) => (
@@ -1113,7 +1113,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
               <div className="ks-nd-header-left">
                 <span className="ks-nd-dot" style={{ background: focusedAccent }} />
                 <span className="ks-nd-type">{focusedModel.typeLabel}</span>
-                <span className="ks-nd-status" data-tone={focusedModel.statusTone}>
+                <span className="ks-nd-status ks-status-chip" data-size="compact" data-tone={focusedDetail?.effectiveStatus}>
                   {focusedModel.statusLabel}
                 </span>
                 {focusedModel.branchBadge ? (

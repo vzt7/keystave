@@ -208,6 +208,16 @@
   .aeon-dock-summary-slot[hidden] {
     display: none !important;
   }
+  .ks-plugin-dock-pill,
+  .whatif-active-branch-pill {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .ks-plugin-dock-pill-text,
+  #whatif-active-branch-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .aeon-dock-layer-content {
     display: grid;
     grid-template-rows: 0fr;
@@ -268,8 +278,15 @@
     justify-content: flex-start;
     gap: 6px;
   }
-  #bottom-dock-panel-whatif .whatif-card-hypo,
+  /* The branch strip scrolls horizontally. Keep each comparison readable as a unit. */
+  #bottom-dock-panel-whatif .whatif-branch-card.is-compare {
+    flex-basis: auto;
+    max-width: none;
+  }
   #bottom-dock-panel-whatif .whatif-compare-metrics {
+    flex: none;
+  }
+  #bottom-dock-panel-whatif .whatif-card-hypo {
     flex: 1 1 180px;
     min-width: 0;
     overflow: hidden;
@@ -411,39 +428,15 @@
   }
 
   #time-scrubber-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+    --status-chip-accent: var(--status-active);
     min-width: 92px;
-    height: 22px;
     justify-content: center;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    color: var(--text-primary);
-    font-weight: 600;
-    padding: 0 8px;
-    border-radius: 5px;
-    background: #0E0E14;
-    border: 1px solid rgba(255, 255, 255, 0.046);
     cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-  }
-  #time-scrubber-label .tl-led {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #10B981;
-    flex-shrink: 0;
   }
   #time-scrubber-label.historical {
-    background: #231B0A;
-    border-color: rgba(217, 119, 6, 0.45);
-    color: #FCD34D;
-  }
-  #time-scrubber-label.historical .tl-led {
-    background: #F59E0B;
+    --status-chip-accent: var(--status-stale);
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
   }
 
   .timeline-metrics-strip {
@@ -1138,36 +1131,11 @@
     color: var(--text-secondary);
   }
   .whatif-active-branch-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 5px;
-    background: #0E0E14;
-    border: 1px solid rgba(255, 255, 255, 0.046);
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    color: var(--text-primary);
+    --status-chip-accent: var(--status-active);
     cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .whatif-active-branch-pill .wi-led {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #10B981;
-    flex-shrink: 0;
   }
   .whatif-active-branch-pill.is-whatif {
-    background: var(--wi-active-bg, #190F28);
-    border-color: var(--wi-active-border, rgba(168, 85, 247, 0.56));
-    color: var(--wi-active-text, #D8B4FE);
-  }
-  .whatif-active-branch-pill.is-whatif .wi-led {
-    background: var(--wi-active-accent, #A855F7);
+    --status-chip-accent: var(--wi-active-accent, #A855F7);
   }
   .wi-branch-dot {
     width: 6px;
@@ -1282,12 +1250,6 @@
     border: 1px solid rgba(255, 255, 255, 0.06);
     color: #A1A1AA;
     flex-shrink: 0;
-  }
-  .whatif-card-pivot-tag.is-baseline-changed,
-  .wi-sb-impact-pill.is-baseline-changed {
-    border-color: rgba(245, 158, 11, 0.45);
-    background: rgba(245, 158, 11, 0.12);
-    color: #fbbf24;
   }
   .whatif-card-footer {
     display: inline-flex;
@@ -1593,26 +1555,6 @@
     color: #a1a1aa;
     white-space: nowrap;
     flex-shrink: 0;
-  }
-  .whatif-metric-chip.is-danger {
-    background: rgba(244, 63, 94, 0.14);
-    border-color: rgba(244, 63, 94, 0.38);
-    color: #fda4af;
-  }
-  .whatif-metric-chip.is-stale {
-    background: rgba(245, 158, 11, 0.12);
-    border-color: rgba(245, 158, 11, 0.38);
-    color: #fde68a;
-  }
-  .whatif-metric-chip.is-ok {
-    background: rgba(16, 185, 129, 0.1);
-    border-color: rgba(16, 185, 129, 0.32);
-    color: #6ee7b7;
-  }
-  .whatif-metric-chip.is-baseline-changed {
-    background: rgba(245, 158, 11, 0.14);
-    border-color: rgba(245, 158, 11, 0.44);
-    color: #fbbf24;
   }
   .whatif-confirm-impact-row {
     display: flex;

@@ -459,10 +459,13 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     assert.equal(NODE_CLASS_COLORS.evidence, "#A29F9B");
 
     // 3. Risk Radar decorator badge/border & spotlight linkage
-    assert.ok(
-      n1El.textContent?.includes("RISK"),
-      "Risk Radar decorator badge must render on falsified root card",
-    );
+    const risk = n1El.querySelector<HTMLElement>(".ks-board-decorator.ks-status-chip:not([hidden])");
+    assert.ok(risk, "falsified card keeps the Risk Radar mark");
+    assert.ok(risk.textContent?.includes("RISK"));
+    assert.ok(risk.style.getPropertyValue("--status-chip-accent"));
+    assert.equal(risk.style.color, "");
+    assert.equal(risk.style.borderColor, "");
+    assert.equal(n1El.querySelectorAll(".ks-board-card-tail .ks-status-chip:not([hidden])").length, 2);
     wb.pluginSpotlightSet = new Set(["n1"]);
     notifyCanvasViewHostChange();
     assert.equal(n1El.getAttribute("data-spotlight-hit"), "true");
@@ -1226,13 +1229,16 @@ test("ext.board-view matches @entity boundaries strictly, pulses branch-specific
 
     const badgeBefore = mainM2.querySelector(".ks-board-badge:not([hidden])") as HTMLElement;
     assert.ok(badgeBefore, "stale card renders visible status badge");
-    const colorBefore = badgeBefore.style.color;
+    assert.ok(badgeBefore.classList.contains("ks-status-chip"));
+    assert.equal(badgeBefore.style.getPropertyValue("--status-chip-accent"), staleHex);
 
     staleHex = "#22D3EE";
     for (const cb of changeListeners) {
       cb({ state: api.getState(), graphChanged: false, themeChanged: true });
     }
-    assert.notEqual(badgeBefore.style.color, colorBefore, "status badge color refreshes when status token changes");
+    assert.equal(badgeBefore.style.getPropertyValue("--status-chip-accent"), staleHex, "the dot follows the canvas theme");
+    assert.equal(badgeBefore.style.color, "");
+    assert.equal(badgeBefore.style.borderColor, "");
   } finally {
     handle.dispose();
     win.close();

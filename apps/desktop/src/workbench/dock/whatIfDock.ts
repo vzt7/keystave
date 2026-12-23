@@ -5,11 +5,7 @@ import {
   stepWhatIfViewState,
   type WhatIfConfirmActionKind,
 } from "../../diffAndWhatIf.ts";
-import {
-  applyCanvasNodeSelection,
-  getCurrentCanvasSelectionState,
-  syncCanvasSelectionState,
-} from "../canvas/selection.ts";
+import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { formatNodeHumanSummary, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -349,8 +345,7 @@ export async function returnToMainlineFromSandboxBar(): Promise<void> {
 export function focusWhatIfSandboxNode(cleanId: string, branchId: string): void {
   if (!cleanId) return;
   revealOnCanvas({ kind: "node", nodeId: cleanId, branchId }, { motionEnergy: 0.52 });
-  const nextSel = applyCanvasNodeSelection(getCurrentCanvasSelectionState(), cleanId, false);
-  syncCanvasSelectionState(nextSel);
+  setSingleCanvasNodeSelection(cleanId, false, branchId);
 }
 
 export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string): void {
@@ -363,13 +358,14 @@ export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string
     title: t("confirm.deleteWhatIfNodeTitle"),
     description: t("confirm.deleteWhatIfNodeDesc"),
     targetBadge: `#${cleanId} (${branchId})`,
-    targetDetail: formatNodeHumanSummary(`#${cleanId}`, 64),
+    targetDetail: formatNodeHumanSummary(`#${cleanId}`, 64, branchId),
     confirmLabel: t("confirm.deleteWhatIfNodeConfirmBtn"),
     onConfirm: async () => {
       const { error } = await callIpcResult("delete_what_if_node", {
         branch_id: branchId,
         node_id: cleanId,
       }, scope);
+      if (!wb.SNAP || !matchesScope(scope, wb.SNAP)) return;
       if (error) {
         showToast(error, "ERROR");
         return;

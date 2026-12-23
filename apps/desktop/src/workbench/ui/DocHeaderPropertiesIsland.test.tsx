@@ -121,3 +121,21 @@ test("DocHeaderPropertiesIsland renders structured provenance chips and inspecto
   fireEvent.click(document.getElementById("doc-edit-node-btn")!);
   expect(inspectorCalls.map((c) => c.mode)).toEqual(["create", "edit"]);
 });
+
+test("a stale sandbox selection never offers to edit its namesake on main", () => {
+  const snap = makeSnap("cases/c1.md");
+  const branch = "what-if/alternate";
+  wb.SNAP = snap;
+  wb.focusedNodeKey = `d-1::${branch}`;
+  wb.selectedNodeIds.add(wb.focusedNodeKey);
+  hudStore.getState().setSnapshot(snap);
+  render(<DocHeaderPropertiesIsland />);
+  expect(document.getElementById("doc-edit-node-btn")).toBeNull();
+
+  const step = { ...snap.scene.nodes[0], branch_id: branch, is_branch_step: true };
+  const next = { ...snap, scene: { ...snap.scene, nodes: [...snap.scene.nodes, step] } };
+  wb.SNAP = next;
+  act(() => hudStore.getState().setSnapshot(next));
+  fireEvent.click(document.getElementById("doc-edit-node-btn")!);
+  expect(inspectorCalls).toEqual([{ mode: "edit", nodeId: "d-1", caseId: "c1", branchId: branch }]);
+});

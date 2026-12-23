@@ -37,6 +37,7 @@ import type {
   WorldTerritoryHitBox,
   WorldWhatIfChipHitBox,
 } from "../canvas/canvasTypes.ts";
+import { selectionNodeId } from "../canvas/nodeIdentity.ts";
 import type { DimensionMorphPlan } from "../canvas/dimensionMorph.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "../canvas/theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "../canvas/viewDimension.ts";
@@ -207,7 +208,15 @@ export class WorkbenchState {
   //   edges/particles without permanently pinning the expanded detail card after hover leaves (`pinnedDetailNodeIds = {}`).
   // - `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles the clicked node in `selectedNodeIds`
   //   AND pins all selected nodes' expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
-  focusedNodeId: string | null = null;
+  // Selection, pins and hover carry canvas keys. Editor and agent code read
+  // and write document IDs via focusedNodeId, backed by the same focus key.
+  focusedNodeKey: string | null = null;
+  get focusedNodeId(): string | null {
+    return this.focusedNodeKey ? selectionNodeId(this.focusedNodeKey) : null;
+  }
+  set focusedNodeId(id: string | null) {
+    this.focusedNodeKey = id;
+  }
   focusedChainMode = false;
   selectedNodeIds = new Set<string>();
   pinnedDetailNodeIds = new Set<string>();
@@ -291,6 +300,7 @@ export class WorkbenchState {
   systemTrayUiState: SystemTrayRuntimeUiState = createInitialSystemTrayRuntimeState();
 
   sourceReturnBreadcrumb: {
+    branchId?: string;
     caseRelPath: string;
     caseId: string;
     nodeId: string;

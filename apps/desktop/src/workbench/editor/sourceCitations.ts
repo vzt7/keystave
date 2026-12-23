@@ -6,13 +6,14 @@ import {
   buildExternalMcpOnboardPrompt,
   resolveProjectOnboardingState,
 } from "../agent/agentOnboardingModel.ts";
+import { nodeSelectionKey, selectionBranchId } from "../canvas/nodeIdentity.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
-import { resolveCanvasDocVaultFile } from "../core/canvasScope.ts";
+import { nodeDocumentPath } from "../core/canvasScope.ts";
 import { writeClipboardText } from "../core/clipboard.ts";
 import { cleanNodeIdOf, findSnapNode, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { navigateDocument } from "../core/ipc.ts";
 import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { bumpDocHeaderRev, setSourceExtractPopoverView } from "../drawer/drawerStore.ts";
@@ -21,16 +22,28 @@ import type { SourceExtractionState } from "../sidebar/fileTreeModel.ts";
 import { buildSourceExtractionAgentPrompt, parseSourceCitationSpec } from "./citationModel.ts";
 import { jumpToEditorLine, setNewlyWovenLinesEffect } from "./editorCore.ts";
 
-export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
+export async function openSourceCitation(rawSourceRef: string, originNodeId?: string, originBranchId?: string) {
   const spec = parseSourceCitationSpec(rawSourceRef);
   if (!spec.relPath) return;
   expandRightDrawer({ view: "doc" });
   if (!wb.SNAP) return;
   const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : wb.focusedNodeId;
-  const currentNode = currentNodeId ? findSnapNode(currentNodeId) : undefined;
+  const branchId = originBranchId ?? (currentNodeId === wb.focusedNodeId && wb.focusedNodeKey
+    ? selectionBranchId(wb.focusedNodeKey) : undefined);
+  const currentNode = currentNodeId ? findSnapNode(currentNodeId, branchId) : undefined;
 
   const activePath = wb.SNAP.active_file_path || "";
-  if (activePath.startsWith("cases/") || activePath.startsWith("principles/")) {
+  // Selection changes before a cross-document open completes. A citation on
+  // that node must return to its own document, even while the old body shows.
+  if (currentNode) {
+    wb.sourceReturnBreadcrumb = {
+      caseRelPath: nodeDocumentPath(currentNode),
+      caseId: currentNode.case_id,
+      nodeId: cleanNodeIdOf(currentNode.node_id),
+      lineNumber: currentNode.line_number,
+      branchId: currentNode.branch_id,
+    };
+  } else if (activePath.startsWith("cases/") || activePath.startsWith("principles/")) {
     const matchedActive = wb.SNAP.vault_files.find((f) => f.rel_path === activePath);
     wb.sourceReturnBreadcrumb = {
       caseRelPath: activePath,
@@ -38,24 +51,14 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
         matchedActive?.id ??
         activePath.replace(/^(cases|principles)\//, "").replace(/\.md$/, ""),
       nodeId: currentNodeId ?? "",
-      lineNumber: currentNode?.line_number ?? 1,
-    };
-  } else if (currentNode) {
-    const resolvedDoc = resolveCanvasDocVaultFile(currentNode.case_id, wb.SNAP, currentNode.tier);
-    const fallbackRelPath =
-      resolvedDoc?.rel_path ??
-      (currentNode.tier === "principle"
-        ? `principles/${currentNode.case_id}.md`
-        : `cases/${currentNode.case_id}.md`);
-    wb.sourceReturnBreadcrumb = {
-      caseRelPath: fallbackRelPath,
-      caseId: resolvedDoc?.id ?? currentNode.case_id,
-      nodeId: cleanNodeIdOf(currentNode.node_id),
-      lineNumber: currentNode.line_number,
+      lineNumber: 1,
     };
   }
 
-  await callIpc("open_markdown_file", { rel_path: spec.relPath });
+  return navigateDocument(spec.relPath, "reload", () => showCitation(spec));
+}
+
+function showCitation(spec: ReturnType<typeof parseSourceCitationSpec>) {
   expandRightDrawer({ view: "doc" });
 
   if (spec.startLine !== null && wb.editorView) {
@@ -437,14 +440,15 @@ export function confirmSourceExtractPopover(): void {
 export async function returnFromSourceBreadcrumb(): Promise<void> {
   const crumb = wb.sourceReturnBreadcrumb;
   if (!crumb) return;
-  await callIpc("open_markdown_file", { rel_path: crumb.caseRelPath });
-  if (crumb.nodeId) {
-    wb.focusedNodeId = crumb.nodeId;
-    revealOnCanvas({ kind: "node", nodeId: crumb.nodeId });
-    jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
-  } else if (crumb.caseId) {
-    revealOnCanvas({ kind: "territory", caseId: crumb.caseId, widenScope: false });
-  }
+  return navigateDocument(crumb.caseRelPath, "reload", () => {
+    if (crumb.nodeId) {
+      wb.focusedNodeKey = nodeSelectionKey(crumb.nodeId, crumb.branchId);
+      revealOnCanvas({ kind: "node", nodeId: crumb.nodeId, branchId: crumb.branchId });
+      jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
+    } else if (crumb.caseId) {
+      revealOnCanvas({ kind: "territory", caseId: crumb.caseId, widenScope: false });
+    }
+  });
 }
 
 export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, string | string[]>): void {

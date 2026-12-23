@@ -100,6 +100,7 @@ export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusE
   }
 
   if (nodeId) {
-    wb.focusedNodeId = nodeId.replace(/^#/, "");
+    const cleanId = nodeId.replace(/^#/, "");
+    if (wb.focusedNodeId !== cleanId) wb.focusedNodeId = cleanId;
   }
 }

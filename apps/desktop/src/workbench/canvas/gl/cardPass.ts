@@ -958,6 +958,7 @@ export function enqueueRestNodeCardGl2D(
       whatIfHits.push({
         key: `whatif-node-badge-2d::${cleanId}::${node.branch_id}`,
         node_id: cleanId,
+        owner_branch_id: node.branch_id,
         branch_id: node.branch_id,
         action: "switch-branch",
         wx: footerRightTagX,
@@ -1000,6 +1001,7 @@ export function enqueueRestNodeCardGl2D(
       whatIfHits.push({
         key: `whatif-badge-2d::${cleanId}`,
         node_id: cleanId,
+        owner_branch_id: node.branch_id,
         branch_id: pivotBranches[0]!.branch_id,
         action: "switch-branch",
         wx: footerRightTagX,

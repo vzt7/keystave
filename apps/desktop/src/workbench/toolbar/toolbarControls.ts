@@ -2,13 +2,13 @@ import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/r
 import { activateCanvasView, restoreCanvasViewForProject } from "../canvasView/viewHost.ts";
 import { hasCustomDraggedPositionsForActiveLayout } from "../canvas/customPositions.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
+import { focusDocumentScope } from "../canvas/scopeSync.ts";
 import { pruneOutOfScopeCanvasSelection } from "../canvas/selection.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
 import { showToast } from "../core/dom.ts";
 import { toggleCanvasDocScope } from "../core/hudModels.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
 import { isImeKey } from "../core/keyboard.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
@@ -22,7 +22,6 @@ import {
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
 import { openRelocateProjectModal, switchToRegisteredProject } from "../project/createProjectModal.ts";
-import { setOptimisticActiveFilePath } from "../sidebar/sidebarStore.ts";
 import { syncWorkspaceUi } from "../workspaceSync.ts";
 import { refreshAllCustomSelects } from "./customSelect.ts";
 import {
@@ -235,36 +234,24 @@ export async function focusCanvasScopeDocument(relPath: string, caseId?: string)
   wrapEl?.classList.remove("search-focused");
   resetScopeDocSearchQuery();
 
-  wb.canvasScope = "file";
-  wb.lastActiveCanvasDocRelPath = cleanRel;
-  wb.sourceReturnBreadcrumb = null;
-  wb.hoveredNodeId = null;
-  wb.hoveredTerritoryId = null;
-  wb.hoveredTerritoryHeaderId = null;
-  wb.hoveredEdgeBundleKey = null;
+  return focusDocumentScope(cleanRel, () => {
+    if (typeof document !== "undefined") {
+      document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", "file");
+    }
+    wakeCanvasFrameLoop();
+    syncWorkspaceUi();
 
-  if (wb.SNAP?.active_file_path !== cleanRel) {
-    setOptimisticActiveFilePath(cleanRel);
-    await callIpc("open_markdown_file", { rel_path: cleanRel });
-  }
-  pruneOutOfScopeCanvasSelection();
-  if (typeof document !== "undefined") {
-    document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", "file");
-  }
-  saveCanvasViewportStateToStorage();
-  wakeCanvasFrameLoop();
-  syncWorkspaceUi();
-
-  const matchedDoc = wb.SNAP?.vault_files.find((f) => f.rel_path === cleanRel);
-  const targetCaseId = caseId || matchedDoc?.id;
-  revealOnCanvas(
-    targetCaseId
-      ? { kind: "territory", caseId: targetCaseId, widenScope: false }
-      : { kind: "fit", resetOrbit: false },
-    { motionEnergy: 0.42 },
-  );
-  const title = matchedDoc?.title?.trim() || targetCaseId || t("canvas.currentDoc");
-  showToast(`${t("canvas.currentDoc")} · ${title}`, "SCOPE");
+    const matchedDoc = wb.SNAP?.vault_files.find((f) => f.rel_path === cleanRel);
+    const targetCaseId = caseId || matchedDoc?.id;
+    revealOnCanvas(
+      targetCaseId
+        ? { kind: "territory", caseId: targetCaseId, widenScope: false }
+        : { kind: "fit", resetOrbit: false },
+      { motionEnergy: 0.42 },
+    );
+    const title = matchedDoc?.title?.trim() || targetCaseId || t("canvas.currentDoc");
+    showToast(`${t("canvas.currentDoc")} · ${title}`, "SCOPE");
+  });
 }
 
 export function wireCanvasDocScopeToggle(): void {

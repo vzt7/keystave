@@ -10,7 +10,7 @@ import {
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { callIpc, callIpcResult, navigateDocument } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { undoConfirmedMutation } from "../core/undo.ts";
 import { projectScope } from "../core/projectScope.ts";
@@ -75,7 +75,7 @@ export function activateAgentContextItem(item: AgentContextItem): void {
   if (item.kind === "node") {
     focusNodeFromAgent(item.value);
   } else if (item.kind === "doc") {
-    void callIpc("open_markdown_file", { rel_path: item.value });
+    void navigateDocument(item.value, "reload");
     setRightPanelView("doc");
   } else if (item.kind === "entity") {
     void executeAgentActionChip("highlight_entity", item.value, "");
@@ -427,11 +427,11 @@ async function executeAgentActionChip(
     return;
   }
   if (kind === "open_doc") {
-    await callIpc("open_markdown_file", { rel_path: val });
-    expandRightDrawer({ view: "doc" });
-    const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === val);
-    if (vf && vf.kind !== "source") revealOnCanvas({ kind: "territory", caseId: vf.id });
-    return;
+    return navigateDocument(val, "reload", () => {
+      expandRightDrawer({ view: "doc" });
+      const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === val);
+      if (vf && vf.kind !== "source") revealOnCanvas({ kind: "territory", caseId: vf.id });
+    });
   }
   if (kind === "open_canvas") {
     openCanvasLensFromAgent();

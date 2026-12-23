@@ -1,4 +1,5 @@
 // Creates the bundled plugin host and bridges it to the workbench.
+import { selectedDocumentIds, selectionNodeId } from "./canvas/nodeIdentity.ts";
 import { refreshDynamicTokensEffect, setDynamicEditorTokenRules } from "../codemirrorKeystavePlugin.ts";
 import { reassembleMarkdownFrontmatterAndBody, splitMarkdownFrontmatterAndBody } from "../frontmatterParser.ts";
 import {
@@ -18,21 +19,20 @@ import { piAgentRuntime } from "./agent/agentRuntime.ts";
 import type { RightPanelView } from "./agent/agentTypes.ts";
 import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { handleCanvasViewUnregistered, syncCanvasViewsWithHost } from "./canvasView/viewHost.ts";
-import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import { widenCanvasScopeToProject } from "./canvas/scopeSync.ts";
-import { syncCanvasSelectionState } from "./canvas/selection.ts";
+import { canvasKeyForDocumentId, syncCanvasSelectionState } from "./canvas/selection.ts";
 import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
-import { evaluateCurrentCanvasDocScope } from "./core/canvasScope.ts";
-import { cleanNodeIdOf, showToast } from "./core/dom.ts";
+import { evaluateCurrentCanvasDocScope, nodeDocumentPath } from "./core/canvasScope.ts";
+import { cleanNodeIdOf, findSnapNode, showToast } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
 import { previewSnapshot } from "./core/ipcSnapshots.ts";
 import { t } from "./core/i18n.ts";
 import {
-  callIpc,
   callIpcResult,
+  navigateDocument,
   isNativeTauriWindow,
   loadPluginHostState,
   mergeSemanticSourceIndexConsent,
@@ -139,8 +139,8 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       return wb.SNAP?.active_file_content ?? "";
     },
     getLang: () => (wb.currentLang === "en" ? "en" : "zh"),
-    getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
-    getHoveredNodeId: () => wb.hoveredNodeId,
+    getSelectedNodeIds: () => selectedDocumentIds(wb.selectedNodeIds),
+    getHoveredNodeId: () => wb.hoveredNodeId ? selectionNodeId(wb.hoveredNodeId) : null,
     getViewportState: () => ({
       mode: wb.activeViewMode === "3d" ? "3d" : "2d",
       zoom: wb.zoom,
@@ -155,29 +155,17 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         expandRightDrawer({ exitPreviewToCanvas: true });
       }
       if (options?.select !== false) {
-        wb.selectedNodeIds.clear();
-        wb.selectedNodeIds.add(cleanId);
-        if (options?.pinDetailCard) {
-          wb.pinnedDetailNodeIds.clear();
-          wb.pinnedDetailNodeIds.add(cleanId);
-        }
+        const key = canvasKeyForDocumentId(cleanId);
         syncCanvasSelectionState({
-          selectedNodeIds: Array.from(wb.selectedNodeIds),
-          pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
-          focusedNodeId: cleanId,
+          selectedNodeIds: [key],
+          pinnedDetailNodeIds: options?.pinDetailCard ? [key] : [],
+          focusedNodeId: key,
         });
       }
       if (options?.openDoc) {
-        const node = wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+        const node = findSnapNode(cleanId);
         if (node?.case_id) {
-          const expectedKind = node.tier === "principle" ? "principle" : "case";
-          const targetFile =
-            wb.SNAP?.vault_files?.find((f) => f.id === node.case_id && f.kind === expectedKind) ??
-            findVaultFileForCaseId(node.case_id);
-          const relPath =
-            targetFile?.rel_path ??
-            (node.tier === "principle" ? `principles/${node.case_id}.md` : `cases/${node.case_id}.md`);
-          void callIpc("open_markdown_file", { rel_path: relPath });
+          void navigateDocument(nodeDocumentPath(node), "reload");
           expandRightDrawer({ view: "doc" });
         }
       }
@@ -190,18 +178,11 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       revealOnCanvas({ kind: "territory", caseId }, { motionEnergy: 0.85 });
     },
     selectNodes: (nodeIds, options) => {
-      wb.selectedNodeIds.clear();
-      for (const nid of nodeIds) {
-        wb.selectedNodeIds.add(cleanNodeIdOf(nid));
-      }
-      if (options?.pinDetailCard && nodeIds.length === 1) {
-        wb.pinnedDetailNodeIds.clear();
-        wb.pinnedDetailNodeIds.add(cleanNodeIdOf(nodeIds[0]));
-      }
+      const keys = nodeIds.map(canvasKeyForDocumentId);
       syncCanvasSelectionState({
-        selectedNodeIds: Array.from(wb.selectedNodeIds),
-        pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
-        focusedNodeId: nodeIds[0] ? cleanNodeIdOf(nodeIds[0]) : null,
+        selectedNodeIds: keys,
+        pinnedDetailNodeIds: options?.pinDetailCard && keys.length === 1 ? keys : [],
+        focusedNodeId: keys[0] ?? null,
       });
     },
     pulseNodes: (nodeIds, colorHex) => {
@@ -257,8 +238,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     setLayoutAlgorithm: (algoId) => {
       setSpatialLayoutAlgorithm(algoId as LayoutAlgorithmId, true);
     },
-    openFile: async (relPath, options) => {
-      await callIpc("open_markdown_file", { rel_path: relPath });
+    openFile: (relPath, options) => navigateDocument(relPath, "reload", () => {
       if (options?.expandDrawer !== false) {
         setRightPanelView("doc");
         expandRightDrawer({ view: "doc" });
@@ -266,20 +246,15 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       if (typeof options?.line === "number" && Number.isFinite(options.line)) {
         jumpToEditorLine(options.line, undefined, options?.expandDrawer !== false);
       }
-    },
+    }),
     scrollToNode: (nodeId) => {
       const cleanId = cleanNodeIdOf(nodeId);
-      const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+      const node = findSnapNode(cleanId);
       if (node) {
         expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
-        const targetFile = findVaultFileForCaseId(node.case_id);
-        if (targetFile && targetFile.rel_path !== wb.SNAP?.active_file_path) {
-          void callIpc("open_markdown_file", { rel_path: targetFile.rel_path }).then(() => {
-            jumpToEditorLine(node.line_number, cleanId, true);
-          });
-        } else {
+        void navigateDocument(nodeDocumentPath(node), "ensure", () => {
           jumpToEditorLine(node.line_number, cleanId, true);
-        }
+        });
       }
       revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.7 });
     },

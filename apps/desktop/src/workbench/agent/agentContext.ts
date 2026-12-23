@@ -1,4 +1,5 @@
 // Agent context items, intents, slash lookup and feed bookkeeping.
+import { selectedDocumentIds } from "../canvas/nodeIdentity.ts";
 import { Icons } from "../../icons.ts";
 import { cleanNodeIdOf, formatNodeHumanSummary } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -54,7 +55,7 @@ export function computeAgentContextItems(): AgentContextItem[] {
   const items: AgentContextItem[] = [];
   const activeNodeIds = wb.agentFollowCanvas
     ? wb.selectedNodeIds.size > 0
-      ? Array.from(wb.selectedNodeIds)
+      ? selectedDocumentIds(wb.selectedNodeIds)
       : wb.focusedNodeId
         ? [cleanNodeIdOf(wb.focusedNodeId)]
         : []

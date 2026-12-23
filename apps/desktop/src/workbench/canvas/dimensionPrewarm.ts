@@ -1,7 +1,7 @@
 // Idle-time warm-up of the view dimension that is not on screen, so the first 2D <-> 3D switch
 // does not pay its cold costs (layout solve, SDF shader compile) inside the transition frames.
 import { sharedSdfStudioRenderer } from "../../sdfStudioRenderer.ts";
-import { prewarmCausalWaveIndex } from "./causalWave.ts";
+import { canvasWaveEdges, prewarmCausalWaveIndex } from "./causalWave.ts";
 import { wb } from "../core/state.ts";
 import { computeProjectSpatialLayout } from "../layout/projectLayout.ts";
 
@@ -49,7 +49,7 @@ export function scheduleInactiveViewDimensionPrewarm(): void {
     // construct it synchronously if there was no idle budget.
     if (inactive === "2d" && wb.activeStageMode === "canvas" &&
         deadline && deadline.timeRemaining() >= 8 && wb.SNAP?.scene.edges.length) {
-      prewarmCausalWaveIndex(wb.SNAP.scene.edges);
+      prewarmCausalWaveIndex(canvasWaveEdges(wb.SNAP, wb.showAllWhatIfBranches));
     }
   };
   if (typeof window.requestIdleCallback === "function") {

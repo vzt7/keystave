@@ -65,7 +65,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "cameraIsMoving",
     "cameraTimelineLeadSec",
     "cameraTimelineOmegaScale",
-    "focusedNodeId",
+    "focusedNodeKey",
     "focusedChainMode",
     "selectedNodeIds",
     "pinnedDetailNodeIds",

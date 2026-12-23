@@ -100,6 +100,15 @@ export function toggleCanvasDocScope(current: CanvasDocScopeMode): CanvasDocScop
   return current === "project" ? "file" : "project";
 }
 
+/** File content can change independently of the ordered catalog shared by the sidebar and layout. */
+export function sameVaultFileCatalog(a: readonly VaultFileEntry[], b: readonly VaultFileEntry[]): boolean {
+  return a === b || (a.length === b.length && a.every((file, i) => {
+    const other = b[i]!;
+    return file.id === other.id && file.kind === other.kind &&
+      file.rel_path === other.rel_path && file.title === other.title;
+  }));
+}
+
 export function isCanvasDocVaultFile(file: { rel_path?: string; kind?: string } | null | undefined): boolean {
   if (!file) return false;
   if (file.kind === "source") return false;

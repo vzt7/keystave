@@ -1,8 +1,7 @@
 // Nested `sources/` Explorer view model, context menu actions, inline creation/rename, OS Trash, and 3-way DnD.
 import { Icons } from "../../icons.ts";
 import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
-import { pruneOutOfScopeCanvasSelection } from "../canvas/selection.ts";
-import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
+import { focusDocumentScope } from "../canvas/scopeSync.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import {
   escapeHtml,
@@ -16,9 +15,9 @@ import { hooks } from "../core/hooks.ts";
 import { buildCanvasDocCounts } from "../core/hudModels.ts";
 import { t, tf } from "../core/i18n.ts";
 import {
-  callIpc,
   callIpcResult,
   listenExternalFileDrop,
+  navigateDocument,
   revealInFileManager,
 } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
@@ -545,7 +544,7 @@ export function openExplorerDocument(relPath: string, caseId: string, kind: stri
     if (kind !== "source" && !relPath.startsWith("sources/")) {
       wb.lastActiveCanvasDocRelPath = relPath;
     }
-    void callIpc("open_markdown_file", { rel_path: relPath });
+    void navigateDocument(relPath, "reload");
     expandRightDrawer(kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {});
   }
   if (caseId && kind !== "source") {
@@ -617,20 +616,7 @@ export function openExplorerDocumentContextMenu(
       {
         iconName: "locate",
         label: t("tree.ctxFocusOnlyDoc"),
-        onSelect: async () => {
-          wb.canvasScope = "file";
-          wb.lastActiveCanvasDocRelPath = relPath;
-          wb.hoveredNodeId = null;
-          wb.hoveredTerritoryId = null;
-          wb.hoveredTerritoryHeaderId = null;
-          wb.hoveredEdgeBundleKey = null;
-          wb.sourceReturnBreadcrumb = null;
-          if (wb.SNAP?.active_file_path !== relPath) {
-            setOptimisticActiveFilePath(relPath);
-            await callIpc("open_markdown_file", { rel_path: relPath });
-          }
-          pruneOutOfScopeCanvasSelection();
-          saveCanvasViewportStateToStorage();
+        onSelect: () => focusDocumentScope(relPath, () => {
           hooks.syncWorkspaceUi();
           const caseId = wb.SNAP?.vault_files.find((f) => f.rel_path === relPath)?.id;
           revealOnCanvas(
@@ -639,7 +625,7 @@ export function openExplorerDocumentContextMenu(
               : { kind: "fit", resetOrbit: false },
           );
           showToast(t("canvas.currentDoc"), "SCOPE");
-        },
+        }),
       },
       {
         iconName: "chat",

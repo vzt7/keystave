@@ -22,7 +22,13 @@ import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.
 import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
 import { clearRenderedCanvasHitBoxes } from "./canvas/frameLoop.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
-import { pruneOutOfScopeCanvasSelection, resetProjectCanvasInteractions } from "./canvas/selection.ts";
+import {
+  findSelectedCanvasNode,
+  pruneCanvasNodeSelection,
+  pruneOutOfScopeCanvasSelection,
+  resetProjectCanvasInteractions,
+  shouldPruneByActiveFile,
+} from "./canvas/selection.ts";
 import {
   applyCanvasThemeCatalog,
   getCanvasThemeDiagnostics,
@@ -68,8 +74,9 @@ let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 let lastWorkspaceProjectId: string | null | undefined;
 let lastWorkspaceProjectRoot: string | undefined;
+let lastWorkspaceNodes: RuntimeSnapshot["scene"]["nodes"] | undefined;
 let lastPrewarmedAvatarSig = "";
-let lastProjectPanelInputs: { scene: RuntimeSnapshot["scene"]; key: string } | undefined;
+let lastProjectPanelInputs: ReturnType<typeof projectPanelInputs>;
 
 // Only an installed delta with the same scene can take this path. A file
 // open may also carry an external edit or a project/branch switch.
@@ -78,6 +85,7 @@ function projectPanelInputs(snap: RuntimeSnapshot) {
   if (!revisions || wb.canvasScope !== "project" || !snap.active_project_id) return;
   return {
     scene: snap.scene,
+    files: snap.vault_files,
     key: JSON.stringify([
       snap.active_project_id, snap.active_project_root, snap.active_branch_id,
       revisions.scene, revisions.mutations, revisions.config, revisions.tray,
@@ -153,7 +161,8 @@ export function syncWorkspaceUi(command?: string) {
   if (!wb.SNAP) return;
   const inputs = projectPanelInputs(wb.SNAP);
   const fileOnly = command === "open_markdown_file" && !!inputs && !!lastProjectPanelInputs &&
-    inputs.scene === lastProjectPanelInputs.scene && inputs.key === lastProjectPanelInputs.key;
+    inputs.scene === lastProjectPanelInputs.scene && inputs.files === lastProjectPanelInputs.files &&
+    inputs.key === lastProjectPanelInputs.key;
   lastProjectPanelInputs = inputs;
 
   const hasActiveProj = wb.SNAP.has_active_project !== false;
@@ -341,7 +350,12 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
     clearRenderedCanvasHitBoxes();
     resetProjectCanvasInteractions();
     void wb.pluginHost?.switchPersistenceProject(projectId, projectRoot);
+  } else if (lastWorkspaceNodes !== data.scene.nodes && !shouldPruneByActiveFile()) {
+    // File scope already checks identity while pruning out-of-scope nodes.
+    // File-only deltas reuse the same nodes and need no selection reconciliation.
+    pruneCanvasNodeSelection((key) => !!findSelectedCanvasNode(key, data));
   }
+  lastWorkspaceNodes = data.scene.nodes;
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
     restoreCanvasViewportForProject(data.active_project_id);
   }

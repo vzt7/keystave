@@ -133,6 +133,9 @@ beforeEach(() => {
             command: String(args.command ?? ""),
             payload: (args.payload ?? {}) as Record<string, unknown>,
           });
+          if (args.command === "open_markdown_file") {
+            return makeSampleSnap(String((args.payload as { rel_path: string }).rel_path));
+          }
           if (args.command === "move_source_entry" && moveFailure) {
             if (moveFailure instanceof Error) throw moveFailure;
             return { snapshot_omitted: true, result: null, error: moveFailure };
@@ -803,8 +806,10 @@ test("case document context menu includes Focus Only This Doc action", async () 
   );
   expect(focusItem).toBeDefined();
   fireEvent.click(focusItem!);
-  expect(wb.canvasScope).toBe("file");
+  expect(wb.canvasScope).toBe("project");
   await waitFor(() => {
+    expect(wb.SNAP?.active_file_path).toBe("cases/01-kickoff.md");
+    expect(wb.canvasScope).toBe("file");
     expect(
       calls.some(
         (c) => c.command === "open_markdown_file" && c.payload.rel_path === "cases/01-kickoff.md",

@@ -94,7 +94,7 @@ export function resolveEntitySpotlightNodeIds(entityName: string | null): Set<st
  * Never runs a whole-graph BFS so `Shift + Click` multi-selection never lights up unselected nodes across the graph.
  */
 export function computeActiveSpotlightSet(
-  seedNodeId: string | null = wb.focusedNodeId,
+  seedNodeId: string | null = wb.focusedNodeKey,
   territorySpotlightId: string | null = wb.hoveredTerritoryHeaderId,
   hoveredEntityName: string | null = wb.hoveredEntityName,
 ): Set<string> | null {
@@ -222,11 +222,11 @@ export function shouldExpandNodeDetailCard(params: {
 }
 
 /**
- * A selection is expressed in clean IDs. Its direct neighbors are the actual
+ * Selection keys distinguish main from same-ID what-if steps. Direct neighbors are the actual
  * slots of the wires' opposite endpoints, including any fallback to main.
  * Each static 3D layout owns this index and populates it while mapping wires.
  */
-export function createSelectionNeighborIndex(cleanIdAt: (slot: number) => string) {
+export function createSelectionNeighborIndex(selectionKeyAt: (slot: number) => string) {
   const adjacency = new Map<string, number[]>();
   let seeds = new Set<string>();
   let neighbors = new Set<number>();
@@ -239,8 +239,8 @@ export function createSelectionNeighborIndex(cleanIdAt: (slot: number) => string
 
   function addEdge(source: number, target: number, isBranchVisible: boolean) {
     if (!isBranchVisible || source < 0 || target < 0 || source === target) return;
-    add(cleanIdAt(source), target);
-    add(cleanIdAt(target), source);
+    add(selectionKeyAt(source), target);
+    add(selectionKeyAt(target), source);
   }
 
   function matches(selected: ReadonlySet<string>, focused: string | null) {
@@ -259,7 +259,7 @@ export function createSelectionNeighborIndex(cleanIdAt: (slot: number) => string
       const adjacent = adjacency.get(seed);
       if (!adjacent) continue;
       for (const slot of adjacent) {
-        if (!seeds.has(cleanIdAt(slot))) neighbors.add(slot);
+        if (!seeds.has(selectionKeyAt(slot))) neighbors.add(slot);
       }
     }
     return neighbors;

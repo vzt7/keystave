@@ -1,6 +1,7 @@
 // Selecting a node on the canvas, opening its source location, and multi-step jump return history.
 import { Icons } from "../../icons.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { findNodeDocument, nodeDocumentPath } from "../core/canvasScope.ts";
 import {
   cleanNodeIdOf,
   findSnapNode,
@@ -9,15 +10,13 @@ import {
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
-import { openCanvasDocument } from "../core/ipc.ts";
-import { matchesScope, projectScope } from "../core/projectScope.ts";
+import { navigateDocument } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import type { VaultFileEntry } from "../core/types.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine, syncCanvasEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
-import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
+import { selectionBranchId, selectionNodeId } from "./nodeIdentity.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { restoreCanvasScopeMode } from "./scopeSync.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
@@ -32,7 +31,6 @@ interface JumpReturnPillRefs {
 }
 
 const pillRefsByElement = new WeakMap<HTMLElement, JumpReturnPillRefs>();
-let navigationSequence = 0;
 
 export function formatJumpReturnDisplayLabel(rawLabel: string): string {
   const trimmed = (rawLabel ?? "").trim();
@@ -55,13 +53,11 @@ export function hasJumpReturnForActiveView(): boolean {
 }
 
 export function pushJumpReturnPoint(customLabel?: string) {
-  const activeNodeId =
-    wb.focusedNodeId ??
-    (wb.selectedNodeIds.size > 0 ? Array.from(wb.selectedNodeIds)[0] ?? null : null);
-  const cleanNodeId = activeNodeId ? cleanNodeIdOf(activeNodeId) : null;
-  const snapNode = cleanNodeId ? findSnapNode(cleanNodeId) : undefined;
-  const fileRelPath =
-    wb.SNAP?.active_file_path || (snapNode ? `cases/${snapNode.case_id}.md` : "");
+  const activeKey = wb.focusedNodeKey ?? wb.selectedNodeIds.values().next().value;
+  const cleanNodeId = activeKey ? cleanNodeIdOf(selectionNodeId(activeKey)) : null;
+  const branchId = activeKey ? selectionBranchId(activeKey) : wb.SNAP?.active_branch_id || "main";
+  const snapNode = cleanNodeId ? findSnapNode(cleanNodeId, branchId) : undefined;
+  const fileRelPath = snapNode ? nodeDocumentPath(snapNode) : wb.SNAP?.active_file_path || "";
   const caseId =
     snapNode?.case_id ||
     fileRelPath
@@ -72,7 +68,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
   const originViewId = activeJumpViewId();
   const label =
     customLabel?.trim() ||
-    (cleanNodeId ? formatNodeHumanSummary(cleanNodeId, 16) : formatDocHumanTitle(fileRelPath));
+    (cleanNodeId ? formatNodeHumanSummary(cleanNodeId, 16, branchId) : formatDocHumanTitle(fileRelPath));
   let topForView: (typeof wb.jumpReturnStack)[number] | undefined;
   for (let i = wb.jumpReturnStack.length - 1; i >= 0; i--) {
     if (entryOriginViewId(wb.jumpReturnStack[i]!) === originViewId) {
@@ -83,6 +79,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
   if (
     topForView &&
     topForView.nodeId === cleanNodeId &&
+    topForView.branchId === branchId &&
     topForView.fileRelPath === fileRelPath &&
     topForView.label === label
   ) {
@@ -99,7 +96,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
     fileRelPath,
     nodeId: cleanNodeId,
     lineNumber: snapNode?.line_number ?? 1,
-    branchId: wb.SNAP?.active_branch_id || "main",
+    branchId,
     originViewId,
     canvasScope: wb.canvasScope,
     panX: wb.targetPanX,
@@ -124,7 +121,6 @@ export async function popJumpReturnPoint() {
   const entry = matchIdx >= 0 ? (wb.jumpReturnStack.splice(matchIdx, 1)[0] ?? null) : null;
   renderJumpReturnBar();
   if (!entry) return null;
-  const sequence = ++navigationSequence;
 
   if (wb.activeCanvasViewId === "builtin") {
     wb.targetPanX = entry.panX;
@@ -134,34 +130,28 @@ export async function popJumpReturnPoint() {
     wakeCanvasFrameLoop();
   }
 
-  if (entry.fileRelPath && wb.SNAP) {
-    const scope = projectScope(wb.SNAP);
-    const pending = openCanvasDocument(entry.fileRelPath);
-    if (pending) {
-      const { error } = await pending;
-      if (error || sequence !== navigationSequence || !matchesScope(scope, wb.SNAP) ||
-          wb.SNAP?.active_file_path !== entry.fileRelPath || activeViewId !== activeJumpViewId()) return null;
+  return (await navigateDocument(entry.fileRelPath, "canvas", () => {
+    if (activeViewId !== activeJumpViewId()) return null;
+    if (entry.canvasScope && entry.canvasScope !== wb.canvasScope) {
+      restoreCanvasScopeMode(entry.canvasScope);
     }
-  }
-  if (entry.canvasScope && entry.canvasScope !== wb.canvasScope) {
-    restoreCanvasScopeMode(entry.canvasScope);
-  }
-  if (entry.nodeId) {
-    setSingleCanvasNodeSelection(entry.nodeId, false);
-    jumpToEditorLine(entry.lineNumber, entry.nodeId, false);
-  }
-  if (wb.activeCanvasViewId !== "builtin") {
     if (entry.nodeId) {
-      revealOnCanvas({ kind: "node", nodeId: entry.nodeId, branchId: entry.branchId });
-    } else if (entry.caseId) {
-      revealOnCanvas({ kind: "territory", caseId: entry.caseId, widenScope: false });
+      setSingleCanvasNodeSelection(entry.nodeId, false, entry.branchId);
+      jumpToEditorLine(entry.lineNumber, entry.nodeId, false);
     }
-  }
-  hooks.syncCanvasViewState();
-  if (typeof document !== "undefined") {
-    renderSourceAndProvenanceBar();
-  }
-  return entry;
+    if (wb.activeCanvasViewId !== "builtin") {
+      if (entry.nodeId) {
+        revealOnCanvas({ kind: "node", nodeId: entry.nodeId, branchId: entry.branchId });
+      } else if (entry.caseId) {
+        revealOnCanvas({ kind: "territory", caseId: entry.caseId, widenScope: false });
+      }
+    }
+    hooks.syncCanvasViewState();
+    if (typeof document !== "undefined") {
+      renderSourceAndProvenanceBar();
+    }
+    return entry;
+  })) ?? null;
 }
 
 export function clearJumpReturnStack(options?: { activeViewOnly?: boolean }) {
@@ -264,7 +254,7 @@ export function renderJumpReturnBar() {
 
   const displayLabel = formatJumpReturnDisplayLabel(top.label);
   const fullTarget =
-    (top.nodeId ? formatNodeHumanSummary(top.nodeId, 42) : formatDocHumanTitle(top.fileRelPath)) ||
+    (top.nodeId ? formatNodeHumanSummary(top.nodeId, 42, top.branchId) : formatDocHumanTitle(top.fileRelPath)) ||
     displayLabel;
   const backTitle = tf("canvas.jumpBackTip", { target: fullTarget || displayLabel });
   const clearTitle = t("canvas.jumpClearTip");
@@ -290,49 +280,27 @@ export async function selectNodeOnCanvas(
   expandImmediately = false,
   chainMode = false,
   preserveMultiSelect = false,
+  branchId?: string,
 ) {
-  const sequence = ++navigationSequence;
   closeMutationDiffInDrawer();
   const cleanId = nodeId.replace(/^#/, "");
-  if (preserveMultiSelect) {
-    wb.focusedNodeId = cleanId;
-    wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
-    syncNodeDetailSelection({
-      selectedNodeIds: Array.from(wb.selectedNodeIds),
-      focusedNodeId: wb.focusedNodeId,
-    });
-  } else {
-    setSingleCanvasNodeSelection(cleanId, chainMode);
-  }
+  // Pointer selection was already synchronized, including the branch and any shift-pins.
+  if (!preserveMultiSelect) setSingleCanvasNodeSelection(cleanId, chainMode, branchId);
+  const focusedKey = wb.focusedNodeKey;
 
-  if (wb.SNAP) {
-    const targetFile = findVaultFileForCaseId(caseId);
-    const pending = targetFile && openCanvasDocument(targetFile.rel_path);
-    if (pending) {
-      const scope = projectScope(wb.SNAP);
-      const { error } = await pending;
-      if (error || sequence !== navigationSequence || !matchesScope(scope, wb.SNAP) ||
-          wb.SNAP?.active_file_path !== targetFile.rel_path || wb.focusedNodeId !== cleanId) return;
+  const targetFile = findNodeDocument(caseId, findSnapNode(cleanId, branchId)?.tier);
+  return navigateDocument(targetFile?.rel_path ?? "", "canvas", () => {
+    if (wb.focusedNodeKey !== focusedKey) return;
+    if (expandImmediately) {
+      expandRightDrawer();
+      jumpToEditorLine(fileLineNumber, nodeId, true);
+    } else {
+      syncCanvasEditorLine(fileLineNumber, cleanId);
     }
-  }
-
-  if (expandImmediately) {
-    expandRightDrawer();
-    jumpToEditorLine(fileLineNumber, nodeId, true);
-  } else {
-    syncCanvasEditorLine(fileLineNumber, cleanId);
-  }
-  renderSourceAndProvenanceBar();
+    renderSourceAndProvenanceBar();
+  });
 }
 
 export async function jumpToNodeInProject(caseId: string, fileLineNumber: number, nodeId: string) {
   await selectNodeOnCanvas(caseId, fileLineNumber, nodeId, false);
-}
-
-export function findVaultFileForCaseId(caseId: string): VaultFileEntry | undefined {
-  if (!wb.SNAP) return undefined;
-  return (
-    wb.SNAP.vault_files.find((f) => f.id === caseId) ??
-    wb.SNAP.vault_files.find((f) => caseId.includes(f.id) || f.id.includes(caseId))
-  );
 }

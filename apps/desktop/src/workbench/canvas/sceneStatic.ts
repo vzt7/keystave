@@ -13,7 +13,7 @@ import {
   shouldShowNodeInBranchView,
 } from "../../diffAndWhatIf.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
-import { evaluateResolvedCanvasDocScopeItem, resolveActiveCanvasDocMatch } from "../core/hudModels.ts";
+import { evaluateResolvedCanvasDocScopeItem, resolveActiveCanvasDocMatch, sameVaultFileCatalog } from "../core/hudModels.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type {
   CanvasDocScopeMode,
@@ -47,6 +47,7 @@ import type {
   EdgeSplineSolveMemo2D,
   EdgeSplineSolveMemo3D,
 } from "./canvasTypes.ts";
+import { nodeSelectionKey } from "./nodeIdentity.ts";
 import { createSelectionNeighborIndex } from "./nodeRenderModel.ts";
 import { statusAccentColor } from "./drawPrimitives.ts";
 import { type EdgeBundle, groupEdgeBundles, resolveEdgeBundleKey } from "./edgeBundling.ts";
@@ -84,6 +85,7 @@ export function orderNodeEntitiesForDisplay(
 export interface NodeStaticMeta {
   cleanId: string;
   nodeKey: string;
+  selectionKey: string;
   territoryKey: string;
   isBranchVisible: boolean;
   isReachedAtScrubber: boolean;
@@ -218,7 +220,7 @@ export interface SceneStatic {
   staticEdges: EdgeStaticMeta[];
   edgeBundles: readonly EdgeBundle[];
   nodeWeightsMap: Map<string, NodeStructuralWeightProfile>;
-  nodeByCleanId: Map<string, NodeSpatialLayout>;
+  nodeBySelectionKey: Map<string, NodeSpatialLayout>;
   nodeStaticByKey: Map<string, NodeStaticMeta>;
   entitiesByCleanId: Map<string, readonly string[]>;
   entityHighlightSet: Set<string>;
@@ -369,6 +371,7 @@ function buildModeSceneStatic(
       meta = {
         cleanId,
         nodeKey,
+        selectionKey: n.branch_id && n.branch_id !== "main" ? nodeKey : cleanId,
         territoryKey,
         isBranchVisible,
         isReachedAtScrubber,
@@ -480,7 +483,7 @@ function buildModeSceneStatic(
   const edgeSourceNodeIdx = new Int32Array(edgeCount);
   const edgeTargetNodeIdx = new Int32Array(edgeCount);
   const neighborIndex = mode === "3d"
-    ? createSelectionNeighborIndex((slot) => mappedNodes[slot].meta.cleanId)
+    ? createSelectionNeighborIndex((slot) => mappedNodes[slot].meta.selectionKey)
     : null;
   for (let i = 0; i < edgeCount; i++) {
     const em = base.staticEdges[i];
@@ -525,15 +528,9 @@ function buildModeSceneStatic(
 // File opens advance the file revision but reuse the scene in delta snapshots.
 // Recheck the actual layout inputs once per replacement, never once per frame.
 function canReuseScene(previous: RuntimeSnapshot, next: RuntimeSnapshot) {
-  if (!next.revisions || previous.scene !== next.scene ||
-      previous.show_what_if_overlay !== next.show_what_if_overlay ||
-      previous.vault_files.length !== next.vault_files.length) return false;
-  if (previous.vault_files === next.vault_files) return true;
-  return previous.vault_files.every((file, i) => {
-    const other = next.vault_files[i]!;
-    return file.id === other.id && file.kind === other.kind &&
-      file.rel_path === other.rel_path && file.title === other.title;
-  });
+  return !!next.revisions && previous.scene === next.scene &&
+    previous.show_what_if_overlay === next.show_what_if_overlay &&
+    sameVaultFileCatalog(previous.vault_files, next.vault_files);
 }
 
 function resolveSceneDocument(snap: RuntimeSnapshot) {
@@ -581,7 +578,7 @@ export function getOrBuildSceneStatic(
       filteredScene.renderableNodes,
       filteredScene.renderableEdges,
     );
-    const nodeByCleanId = new Map<string, NodeSpatialLayout>();
+    const nodeBySelectionKey = new Map<string, NodeSpatialLayout>();
     const entitiesByCleanId = new Map<string, string[]>();
     const ribbons = snap.scene.entity_ribbons;
     if (ribbons && !Array.isArray(ribbons)) {
@@ -620,8 +617,9 @@ export function getOrBuildSceneStatic(
     };
     for (const nd of snap.scene.nodes) {
       const cleanId = nd.node_id.replace(/^#/, "");
-      if (!nodeByCleanId.has(cleanId) || nd.branch_id === "main") {
-        nodeByCleanId.set(cleanId, nd);
+      if (nd.branch_id && nd.branch_id !== "main") nodeBySelectionKey.set(nodeSelectionKey(cleanId, nd.branch_id), nd);
+      if (!nodeBySelectionKey.has(cleanId) || nd.branch_id === "main") {
+        nodeBySelectionKey.set(cleanId, nd);
       }
       if (matchesHighlighted(nd)) {
         entityHighlightSet.add(cleanId);
@@ -629,8 +627,8 @@ export function getOrBuildSceneStatic(
     }
     for (const nd of filteredScene.renderableNodes) {
       const cleanId = nd.node_id.replace(/^#/, "");
-      if (!nodeByCleanId.has(cleanId)) {
-        nodeByCleanId.set(cleanId, nd);
+      if (!nodeBySelectionKey.has(cleanId)) {
+        nodeBySelectionKey.set(cleanId, nd);
       }
       if (matchesHighlighted(nd)) {
         entityHighlightSet.add(cleanId);
@@ -646,7 +644,7 @@ export function getOrBuildSceneStatic(
       snap.scene.nodes,
     ).byPivotNodeId;
     const projectPrefix = `${snap.active_project_id ?? "default"}::`;
-    const caseIdOf = (nodeId: string) => nodeByCleanId.get(nodeId.replace(/^#/, ""))?.case_id;
+    const caseIdOf = (nodeId: string) => nodeBySelectionKey.get(nodeId.replace(/^#/, ""))?.case_id;
     const isNegativeEdge = (e: EdgeCurveLayout) => e.polarity === "negative" || e.polarity === "-";
     const { bundles: edgeBundles, bundleIdxByEdge } = groupEdgeBundles(
       filteredScene.renderableEdges.map((e) =>
@@ -718,7 +716,7 @@ export function getOrBuildSceneStatic(
       staticEdges,
       edgeBundles,
       nodeWeightsMap,
-      nodeByCleanId,
+      nodeBySelectionKey,
       nodeStaticByKey: new Map(),
       entitiesByCleanId,
       entityHighlightSet,

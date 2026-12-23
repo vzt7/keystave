@@ -512,6 +512,55 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(stemMatch.activeRelPath).toBe("cases/case-b.md");
   });
 
+  it.each(["delete_structured_node", "delete_what_if_node", "discard_what_if_branch", "snapshot_state"])(
+    "drops only the deleted branch step and keeps a same-ID mainline pin after %s", (command) => {
+      const snap = makeSnapshot();
+      const branch = "what-if/alternate";
+      const selected = `f-a1::${branch}`;
+      const step = { ...makeNode("f-a1", "case-a"), branch_id: branch, is_branch_step: true };
+      snap.overview.branches.push(branch);
+      snap.scene.nodes.push(step);
+      applyWorkspaceSnapshot(snap, "snapshot_state");
+      syncCanvasSelectionState({
+        selectedNodeIds: ["f-a1", selected], pinnedDetailNodeIds: ["f-a1", selected], focusedNodeId: selected,
+      });
+      wb.hoveredNodeId = selected;
+      const next = makeSnapshot();
+      if (command !== "discard_what_if_branch") {
+        next.overview.branches.push(branch);
+        // Deleting the step can uncover a baseline copy under exactly the same branch key.
+        next.scene.nodes.push({ ...step, is_branch_step: false });
+      }
+      applyWorkspaceSnapshot(next, command);
+      expect([...wb.selectedNodeIds]).toEqual(["f-a1"]);
+      expect([...wb.pinnedDetailNodeIds]).toEqual(["f-a1"]);
+      expect(wb.focusedNodeKey).toBe("f-a1");
+      expect(wb.hoveredNodeId).toBeNull();
+      expect(nodeDetailStore.getState().focusedBranchId).toBe("main");
+    },
+  );
+
+  it.each(["project", "file"] as const)("promotion does not transfer a sandbox selection to main in %s scope", (scope) => {
+    const snap = makeSnapshot();
+    const branch = "what-if/promote";
+    const selected = `new-step::${branch}`;
+    snap.overview.branches.push(branch);
+    snap.scene.nodes.push({ ...makeNode("new-step", "case-a"), branch_id: branch, is_branch_step: true });
+    applyWorkspaceSnapshot(snap, "snapshot_state");
+    wb.canvasScope = scope;
+    syncCanvasSelectionState({
+      selectedNodeIds: [selected], pinnedDetailNodeIds: [selected], focusedNodeId: selected,
+    });
+    const promoted = makeSnapshot();
+    promoted.scene.nodes.push(makeNode("new-step", "case-a"));
+    applyWorkspaceSnapshot(promoted, "promote_what_if_branch");
+    expect(wb.selectedNodeIds.size).toBe(0);
+    expect(wb.pinnedDetailNodeIds.size).toBe(0);
+    expect(wb.focusedNodeKey).toBeNull();
+    expect(nodeDetailStore.getState().focusedNodeId).toBeNull();
+    expect(computeActiveSpotlightSet()).toBeNull();
+  });
+
   it.each([
     ["switch_project", { active_project_id: "other", active_project_root: "/tmp/other" }],
     ["open_or_init_project_directory", { active_project_root: "/tmp/another-copy" }],

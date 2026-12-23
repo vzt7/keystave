@@ -1,17 +1,22 @@
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { popJumpReturnPoint, pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
-import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
+import { pruneOutOfScopeCanvasSelection, setSingleCanvasNodeSelection } from "../canvas/selection.ts";
+import { setActiveCanvasViewHandle, type CanvasViewHandle } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
+import { openExplorerDocument } from "../sidebar/sidebarExplorer.ts";
+import { focusCanvasScopeDocument } from "../toolbar/toolbarControls.ts";
 import { enterLightweightMode } from "../tray/systemTray.ts";
 import { syncEditorDocument } from "../workspaceSync.ts";
 import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
 import { flushCanvasEditorLine } from "./editorCore.ts";
 import { prepareEditorRelease, resetDocumentSessionForTest, saveMarkdownNow } from "./documentSession.ts";
+import { openSourceCitation, returnFromSourceBreadcrumb } from "./sourceCitations.ts";
 import { listenForWindowRelease } from "./windowRelease.ts";
 
 const invoke = vi.fn();
@@ -23,6 +28,7 @@ function snapshot(project: string, body: string, changes: Partial<RuntimeSnapsho
     active_project_id: project, active_project_root: "/" + project, active_branch_id: "main",
     active_file_path: path, active_file_content: body,
     projects: [], entity_names: [], vault_files: [], scene: { nodes: [], edges: [] },
+    overview: { branches: ["main"], recent_mutations: [] },
     ...changes,
   } as unknown as RuntimeSnapshot;
 }
@@ -55,7 +61,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setActiveCanvasViewHandle(null);
   setSingleCanvasNodeSelection(null);
+  wb.sourceReturnBreadcrumb = null;
   wb.pendingCanvasEditorJump = null;
   window.removeEventListener("selectionchange", stopSynchronousSelection, true);
   resetDocumentSessionForTest();
@@ -136,15 +144,197 @@ test("canvas clicks share an opening file and reveal only the last line without 
 });
 
 function canvasFiles() {
+  const reveal = vi.fn<CanvasViewHandle["reveal"]>(() => null);
+  setActiveCanvasViewHandle({ reveal });
   const files = ["a", "b", "c"].map(id => ({ id, rel_path: `cases/${id}.md`, title: id, kind: "case" as const }));
   const file = (id: string) => snapshot("navigation", `${id}-1\n${id}-2`, {
     active_file_path: `cases/${id}.md`, vault_files: files,
   });
   const click = (id: string, line = 1) => selectNodeOnCanvas(id, line, `${id}-${line}`);
-  const paths = () => invoke.mock.calls.map(([, args]) => args.payload.rel_path);
+  const paths = () => invoke.mock.calls
+    .filter(([, args]) => args?.command === "open_markdown_file")
+    .map(([, args]) => args.payload.rel_path);
   open(file("a"));
-  return { file, click, paths };
+  return { file, click, paths, reveal };
 }
+
+test("a delayed source return cannot take focus or move the camera after a later canvas click", async () => {
+  const { file, click, paths, reveal } = canvasFiles();
+  open({ ...file("a"), active_file_path: path });
+  wb.sourceReturnBreadcrumb = { caseRelPath: "cases/a.md", caseId: "a", nodeId: "a-2", lineNumber: 2 };
+  invoke.mockResolvedValueOnce(file("a")).mockResolvedValueOnce(file("b"));
+  await Promise.all([returnFromSourceBreadcrumb(), click("b", 2)]);
+  expect(paths()).toEqual(["cases/a.md", "cases/b.md"]);
+  expect(reveal).not.toHaveBeenCalled();
+  expect(wb.focusedNodeId).toBe("b-2");
+  expect([...wb.selectedNodeIds]).toEqual(["b-2"]);
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ path: "cases/b.md", line: 2, nodeId: "b-2" });
+  expect(body()).toBe("b-1\nb-2");
+});
+
+test("a citation and jump history use the selected principle's file while its body is still loading", async () => {
+  const { file, click, paths } = canvasFiles();
+  const a = file("a");
+  const target = "principles/custom-name.md";
+  a.vault_files.push({ id: "b", title: "Principle B", rel_path: target, kind: "principle" });
+  a.scene.nodes = [{
+    node_id: "b-2", case_id: "b", tier: "principle", branch_id: "main", line_number: 2, content: "B",
+  }] as typeof a.scene.nodes;
+  const b = { ...a, active_file_path: target, active_file_content: "b-1\nb-2" };
+  const source = { ...a, active_file_path: path, active_file_content: "note\nreference" };
+  const panel = wb.rightPanelView;
+  const stage = wb.activeStageMode;
+  const drawer = wb.canvasDrawerState;
+  try {
+    open(a);
+    invoke.mockResolvedValueOnce(b).mockResolvedValueOnce(source).mockResolvedValueOnce(b);
+    const clicking = click("b", 2);
+    pushJumpReturnPoint("B");
+    expect(wb.jumpReturnStack.at(-1)?.fileRelPath).toBe(target);
+    await Promise.all([clicking, openSourceCitation("@source:sources/notes.md#L2", "b-2")]);
+    expect(wb.sourceReturnBreadcrumb?.caseRelPath).toBe(target);
+    expect(body()).toBe("note\nreference");
+    await returnFromSourceBreadcrumb();
+    expect(paths()).toEqual([target, path, target]);
+    const state = wb.editorView!.state;
+    expect(state.sliceDoc(state.selection.main.from, state.selection.main.to)).toBe("b-2");
+  } finally {
+    wb.jumpReturnStack = [];
+    wb.rightPanelView = panel;
+    wb.activeStageMode = stage;
+    wb.canvasDrawerState = drawer;
+  }
+});
+
+test("an unsuccessful source return does not move the camera or cursor", async () => {
+  const { file, reveal } = canvasFiles();
+  wb.sourceReturnBreadcrumb = { caseRelPath: "cases/b.md", caseId: "b", nodeId: "b-2", lineNumber: 2 };
+  invoke.mockResolvedValueOnce({ snapshot: file("b"), error: "failed" }).mockResolvedValueOnce(file("c"));
+  await returnFromSourceBreadcrumb();
+  await returnFromSourceBreadcrumb();
+  expect(reveal).not.toHaveBeenCalled();
+  expect(wb.focusedNodeId).toBeNull();
+  expect(wb.editorView!.state.selection.main.empty).toBe(true);
+});
+
+test("a missing document cancels an older return without jumping in a partial ID match", async () => {
+  const { click, file, paths, reveal } = canvasFiles();
+  await click("a", 2);
+  expect(wb.pendingCanvasEditorJump?.nodeId).toBe("a-2");
+  await click("a-missing", 2);
+  expect(wb.pendingCanvasEditorJump).toBeNull();
+  expect(paths()).toEqual([]);
+  wb.sourceReturnBreadcrumb = { caseRelPath: "cases/b.md", caseId: "b", nodeId: "b-2", lineNumber: 2 };
+  invoke.mockResolvedValueOnce(file("b"));
+  await Promise.all([returnFromSourceBreadcrumb(), click("a-missing")]);
+  expect(paths()).toEqual(["cases/b.md"]);
+  expect(wb.focusedNodeId).toBe("a-missing-1");
+  expect(wb.pendingCanvasEditorJump).toBeNull();
+  expect(wb.editorView!.state.selection.main.empty).toBe(true);
+  expect(reveal).not.toHaveBeenCalled();
+});
+
+test("a later explorer open suppresses the scope menu's pending reveal", async () => {
+  const { file, paths, reveal } = canvasFiles();
+  const previousScope = wb.canvasScope;
+  const previousPath = wb.lastActiveCanvasDocRelPath;
+  const drawer = wb.canvasDrawerState;
+  const panel = wb.rightPanelView;
+  const stage = wb.activeStageMode;
+  try {
+    invoke.mockResolvedValueOnce(file("b")).mockResolvedValueOnce(file("c"));
+    const scoping = focusCanvasScopeDocument("cases/b.md", "b");
+    openExplorerDocument("cases/c.md", "c", "case");
+    await scoping;
+    await vi.waitFor(() => expect(wb.SNAP?.active_file_path).toBe("cases/c.md"));
+    expect(paths()).toEqual(["cases/b.md", "cases/c.md"]);
+    expect(reveal.mock.calls.map(([target]) => target)).toEqual([
+      { kind: "territory", caseId: "c", widenScope: false },
+    ]);
+  } finally {
+    wb.canvasScope = previousScope;
+    wb.lastActiveCanvasDocRelPath = previousPath;
+    wb.canvasDrawerState = drawer;
+    wb.rightPanelView = panel;
+    wb.activeStageMode = stage;
+  }
+});
+
+test.each(["project", "file"] as const)("a superseded scope change cannot prune a newer click in %s scope", async (scope) => {
+  const { file, click, paths, reveal } = canvasFiles();
+  const previousScope = wb.canvasScope;
+  const previousPath = wb.lastActiveCanvasDocRelPath;
+  try {
+    wb.canvasScope = scope;
+    const a = file("a");
+    a.scene.nodes = [{
+      node_id: "a-2", case_id: "a", tier: "case", branch_id: "main", line_number: 2, content: "A",
+    }] as typeof a.scene.nodes;
+    const b = { ...file("b"), scene: a.scene };
+    open(a);
+    vi.mocked(hooks.onSnapshotApplied).mockImplementation(snap => {
+      open(snap);
+      pruneOutOfScopeCanvasSelection();
+    });
+    invoke.mockResolvedValueOnce(b).mockResolvedValueOnce(a);
+    await Promise.all([focusCanvasScopeDocument("cases/b.md", "b"), click("a", 2)]);
+    expect(paths()).toEqual(["cases/b.md", "cases/a.md"]);
+    expect(reveal).not.toHaveBeenCalled();
+    expect(wb.canvasScope).toBe(scope);
+    expect(wb.focusedNodeId).toBe("a-2");
+    expect(wb.pendingCanvasEditorJump).toMatchObject({ path: "cases/a.md", nodeId: "a-2", line: 2 });
+  } finally {
+    wb.canvasScope = previousScope;
+    wb.lastActiveCanvasDocRelPath = previousPath;
+  }
+});
+
+test("the scope menu can return to the active document while a click is opening another file", async () => {
+  const { file, click, paths, reveal } = canvasFiles();
+  const previousScope = wb.canvasScope;
+  const previousPath = wb.lastActiveCanvasDocRelPath;
+  try {
+    invoke.mockResolvedValueOnce(file("b")).mockResolvedValueOnce(file("a"));
+    await Promise.all([click("b"), focusCanvasScopeDocument("cases/a.md", "a")]);
+    expect(paths()).toEqual(["cases/b.md", "cases/a.md"]);
+    expect(wb.canvasScope).toBe("file");
+    expect(wb.SNAP?.active_file_path).toBe("cases/a.md");
+    expect(body()).toBe("a-1\na-2");
+    expect(wb.pendingCanvasEditorJump).toBeNull();
+    expect(reveal.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "territory", caseId: "a" });
+  } finally {
+    wb.canvasScope = previousScope;
+    wb.lastActiveCanvasDocRelPath = previousPath;
+  }
+});
+
+test("an explicit open supersedes an older jump even when both target the same file", async () => {
+  const { file, paths, reveal } = canvasFiles();
+  wb.sourceReturnBreadcrumb = { caseRelPath: "cases/b.md", caseId: "b", nodeId: "b-2", lineNumber: 2 };
+  invoke.mockResolvedValueOnce(file("b")).mockResolvedValueOnce(file("b"));
+  const returning = returnFromSourceBreadcrumb();
+  const explicit = callIpcResult("open_markdown_file", { rel_path: "cases/b.md" });
+  await Promise.all([returning, explicit]);
+  expect(paths()).toEqual(["cases/b.md", "cases/b.md"]);
+  expect(reveal).not.toHaveBeenCalled();
+  expect(wb.focusedNodeId).toBeNull();
+  expect(wb.editorView!.state.selection.main.empty).toBe(true);
+});
+
+test("a diff loading in the drawer cannot reopen over a later canvas selection", async () => {
+  const { file, click } = canvasFiles();
+  const a = file("a");
+  a.overview.recent_mutations.push({
+    mutation_id: "edit", case_id: "b", file_path: "cases/b.md", summary: "edit #b-1",
+    previous_markdown: "before", source_channel: "ui", undone: false, created_at: "",
+  });
+  open(a);
+  invoke.mockResolvedValueOnce({ ...file("b"), overview: a.overview }).mockResolvedValueOnce(file("c"));
+  await Promise.all([openMutationDiffInDrawer("edit"), click("c")]);
+  expect(wb.activeDiffMutationId).toBeNull();
+  expect(wb.focusedNodeId).toBe("c-1");
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ path: "cases/c.md", line: 1 });
+});
 
 test("returning to B while C is pending restores the last B line, even after B replaced the snapshot", async () => {
   const { file, click, paths } = canvasFiles();

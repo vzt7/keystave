@@ -1,8 +1,11 @@
 // Canvas node selection state machine and its sync into `wb`.
 import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
+import { findSceneNode, findSnapNode } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
+import { isSwitchingCanvasDocument } from "../core/ipc.ts";
 import { resetCanvasFrameHoverState, wb } from "../core/state.ts";
-import { triggerCausalSelectionWave } from "./causalWave.ts";
+import { nodeSelectionKey, selectedDocumentIds, selectionBranchId, selectionNodeId } from "./nodeIdentity.ts";
+import { canvasWaveEdges, triggerCausalSelectionWave } from "./causalWave.ts";
 import {
   notifyCanvasNodePointerLeave,
   resetNodeDetailStore,
@@ -97,11 +100,23 @@ export function applyCanvasNodeSelection(
   };
 }
 
+/** A single key comparison is enough for the common single-focus path. */
+export function canvasFrameSelection() {
+  const { selectedNodeIds, pinnedDetailNodeIds } = wb;
+  const focusedKey = wb.focusedNodeKey?.replace(/^#/, "") ?? null;
+  const hasSelection = selectedNodeIds.size > 0 || focusedKey !== null;
+  const onlyFocused = focusedKey !== null &&
+    (selectedNodeIds.size === 0 || (selectedNodeIds.size === 1 && selectedNodeIds.has(focusedKey)));
+  const isNodeSelected = (key: string) =>
+    key === focusedKey || (!onlyFocused && selectedNodeIds.has(key));
+  return { selectedNodeIds, pinnedDetailNodeIds, focusedKey, hasSelection, isNodeSelected };
+}
+
 export function getCurrentCanvasSelectionState(): CanvasNodeSelectionState {
   return {
     selectedNodeIds: Array.from(wb.selectedNodeIds),
     pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
-    focusedNodeId: wb.focusedNodeId,
+    focusedNodeId: wb.focusedNodeKey,
   };
 }
 
@@ -140,49 +155,73 @@ export function resetProjectCanvasInteractions() {
 }
 
 export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
-  const prevFocusedId = wb.focusedNodeId;
-  if (next.focusedNodeId !== prevFocusedId) wb.pendingCanvasEditorJump = null;
+  const prevFocusedId = wb.focusedNodeKey;
+  const focusedKey = next.focusedNodeId ? nodeSelectionKey(next.focusedNodeId) : null;
+  if (focusedKey !== prevFocusedId) wb.pendingCanvasEditorJump = null;
+
   wb.selectedNodeIds.clear();
-  for (const id of next.selectedNodeIds) {
-    wb.selectedNodeIds.add(id.replace(/^#/, ""));
-  }
+  for (const id of next.selectedNodeIds) wb.selectedNodeIds.add(nodeSelectionKey(id));
   wb.pinnedDetailNodeIds.clear();
-  for (const id of next.pinnedDetailNodeIds) {
-    wb.pinnedDetailNodeIds.add(id.replace(/^#/, ""));
-  }
-  wb.focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
+  for (const id of next.pinnedDetailNodeIds) wb.pinnedDetailNodeIds.add(nodeSelectionKey(id));
+  wb.focusedNodeKey = focusedKey;
   wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
+  const focusedBranch = focusedKey ? selectionBranchId(focusedKey) : null;
   syncNodeDetailSelection({
     selectedNodeIds: Array.from(wb.selectedNodeIds),
-    focusedNodeId: wb.focusedNodeId,
+    focusedNodeId: focusedKey,
+    focusedBranchId: focusedBranch,
   });
-  if (wb.focusedNodeId && wb.focusedNodeId !== prevFocusedId) {
-    triggerCausalSelectionWave(wb.focusedNodeId, wb.SNAP?.scene?.edges ?? []);
-  } else if (!wb.focusedNodeId && prevFocusedId) {
-    triggerCausalSelectionWave(null, []);
+  if (focusedKey !== prevFocusedId) {
+    triggerCausalSelectionWave(focusedKey, focusedKey && wb.SNAP ? canvasWaveEdges(wb.SNAP, wb.showAllWhatIfBranches) : []);
   }
   wakeCanvasFrameLoop();
   if (wb.pluginHost) {
     const selNode = wb.focusedNodeId
-      ? (wb.SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === wb.focusedNodeId) ?? null)
+      ? findSnapNode(wb.focusedNodeId, focusedBranch) ?? null
       : null;
-    wb.pluginHost.emitNodeSelect(Array.from(wb.selectedNodeIds), selNode);
+    wb.pluginHost.emitNodeSelect(selectedDocumentIds(wb.selectedNodeIds), selNode);
     wb.pluginHost.refreshActiveDynamicPanels();
   }
   hooks.syncCanvasViewState({ skipGraphHash: true });
 }
 
-export function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) {
+/** Resolve callers with only a document ID against the current view. Inherited
+ * baseline copies have no separate canvas node. Explicit hit-box keys bypass this. */
+export function canvasKeyForDocumentId(id: string): string {
+  const cleanId = nodeSelectionKey(id);
+  if (!wb.SNAP || (wb.SNAP.overview?.branches?.length ?? 0) <= 1) return cleanId;
+  const match = findSnapNode(cleanId);
+  if (!match || match.branch_id === "main" || match.is_branch_step === false) return cleanId;
+  if (match.is_branch_step === undefined && findSnapNode(cleanId, "main")?.branch_id === "main") return cleanId;
+  return nodeSelectionKey(cleanId, match.branch_id);
+}
+
+export function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false, branchId?: string) {
   if (!nodeId) {
     syncCanvasSelectionState({ selectedNodeIds: [], pinnedDetailNodeIds: [], focusedNodeId: null });
     return;
   }
-  const cleanId = nodeId.replace(/^#/, "");
+  const key = branchId ? nodeSelectionKey(nodeId, branchId) : canvasKeyForDocumentId(nodeId);
   syncCanvasSelectionState({
-    selectedNodeIds: [cleanId],
-    pinnedDetailNodeIds: pinDetail ? [cleanId] : [],
-    focusedNodeId: cleanId,
+    selectedNodeIds: [key],
+    pinnedDetailNodeIds: pinDetail ? [key] : [],
+    focusedNodeId: key,
   });
+}
+
+/** A selection belongs to one rendered branch. After a deletion or promotion
+ * the same ID may still exist on main or as an inherited baseline copy. */
+export function findSelectedCanvasNode(key: string, snap = wb.SNAP) {
+  if (!snap?.scene?.nodes) return;
+  const branch = selectionBranchId(key);
+  const node = findSceneNode(snap.scene.nodes, selectionNodeId(key), branch, snap.active_branch_id, "tooltip");
+  if (!node || (node.branch_id || "main") !== branch) return;
+  if (branch !== "main" && node.is_branch_step === false) return;
+  return node;
+}
+
+export function shouldPruneByActiveFile() {
+  return wb.canvasScope === "file" && !isSwitchingCanvasDocument();
 }
 
 /**
@@ -191,22 +230,35 @@ export function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = 
  * so floating inspectors, multi-select bars, and agent context chips never linger on dimmed docs.
  */
 export function pruneOutOfScopeCanvasSelection(): boolean {
-  if (wb.canvasScope !== "file" || !wb.SNAP?.scene?.nodes) return false;
+  if (!shouldPruneByActiveFile() || !wb.SNAP?.scene?.nodes) return false;
 
-  const nodeByCleanId = new Map<string, { case_id: string; tier?: string }>();
-  for (const n of wb.SNAP.scene.nodes) {
-    const cleanId = n.node_id.replace(/^#/, "");
-    if (!nodeByCleanId.has(cleanId) || n.branch_id === "main") {
-      nodeByCleanId.set(cleanId, n);
-    }
-  }
-
-  const isNodeSelectable = (cleanId: string): boolean => {
-    const node = nodeByCleanId.get(cleanId);
-    if (!node) return true;
+  const isNodeSelectable = (key: string): boolean => {
+    const node = findSelectedCanvasNode(key);
+    if (!node) return false;
     return evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP, "file").isSelectable;
   };
 
+  const prunedSelection = pruneCanvasNodeSelection(isNodeSelectable);
+  if (
+    wb.hoveredTerritoryId &&
+    !evaluateCurrentCanvasDocScope(wb.hoveredTerritoryId, undefined, wb.SNAP, "file").isSelectable
+  ) {
+    wb.hoveredTerritoryId = null;
+  }
+  if (
+    wb.hoveredTerritoryHeaderId &&
+    !evaluateCurrentCanvasDocScope(wb.hoveredTerritoryHeaderId, undefined, wb.SNAP, "file").isSelectable
+  ) {
+    wb.hoveredTerritoryHeaderId = null;
+  }
+  if (wb.hoveredEdgeBundleKey) {
+    wb.hoveredEdgeBundleKey = null;
+  }
+
+  return prunedSelection;
+}
+
+export function pruneCanvasNodeSelection(isNodeSelectable: (key: string) => boolean): boolean {
   let prunedSelection = false;
   const nextSelected: string[] = [];
   for (const selId of wb.selectedNodeIds) {
@@ -226,7 +278,7 @@ export function pruneOutOfScopeCanvasSelection(): boolean {
       prunedSelection = true;
     }
   }
-  let nextFocused = wb.focusedNodeId ? wb.focusedNodeId.replace(/^#/, "") : null;
+  let nextFocused = wb.focusedNodeKey?.replace(/^#/, "") ?? null;
   if (nextFocused && !isNodeSelectable(nextFocused)) {
     nextFocused = nextSelected.length > 0 ? nextSelected[nextSelected.length - 1]! : null;
     prunedSelection = true;
@@ -240,22 +292,6 @@ export function pruneOutOfScopeCanvasSelection(): boolean {
       notifyCanvasNodePointerLeave(true);
     }
   }
-  if (
-    wb.hoveredTerritoryId &&
-    !evaluateCurrentCanvasDocScope(wb.hoveredTerritoryId, undefined, wb.SNAP, "file").isSelectable
-  ) {
-    wb.hoveredTerritoryId = null;
-  }
-  if (
-    wb.hoveredTerritoryHeaderId &&
-    !evaluateCurrentCanvasDocScope(wb.hoveredTerritoryHeaderId, undefined, wb.SNAP, "file").isSelectable
-  ) {
-    wb.hoveredTerritoryHeaderId = null;
-  }
-  if (wb.hoveredEdgeBundleKey) {
-    wb.hoveredEdgeBundleKey = null;
-  }
-
   if (prunedSelection) {
     syncCanvasSelectionState({
       selectedNodeIds: nextSelected,

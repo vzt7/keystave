@@ -17,6 +17,7 @@ import {
   focusWhatIfScenarioOnCanvas,
 } from "../cameraFocus.ts";
 import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvasNavigation.ts";
+import { nodeSelectionKey, selectionNodeId } from "../nodeIdentity.ts";
 import { formatEdgeBundleFocusToast } from "../edgeBundleBadges.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import {
@@ -55,7 +56,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
     if (hitChip) {
       e.stopPropagation();
       pushJumpReturnPoint();
-      void openSourceCitation(hitChip.raw_source, hitChip.node_id);
+      void openSourceCitation(hitChip.raw_source, hitChip.node_id, hitChip.owner_branch_id);
       return;
     }
 
@@ -136,7 +137,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
       e.stopPropagation();
       wb.hoveredCardRelationKey = null;
       pushJumpReturnPoint();
-      void selectNodeOnCanvas(hitRelation.peer_case_id, hitRelation.peer_line_number, hitRelation.peer_id);
+      void selectNodeOnCanvas(hitRelation.peer_case_id, hitRelation.peer_line_number, hitRelation.peer_id, false, false, false, hitRelation.peer_branch_id);
       centerCameraOnNode(hitRelation.peer_id, { branchId: hitRelation.peer_branch_id });
       wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
       renderAgentContextBar();
@@ -178,24 +179,25 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
         // `Shift + Click` (`e.shiftKey`) -> Multi-Select (`多选`): toggles/adds `b.node_id` in `selectedNodeIds`
         // AND pins all selected nodes' expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
         const isShiftClick = Boolean(e.shiftKey);
+        const clickedKey = nodeSelectionKey(b.node_id, b.branch_id);
         const nextSel = applyCanvasNodeSelection(
           getCurrentCanvasSelectionState(),
-          b.node_id,
+          clickedKey,
           isShiftClick,
         );
         syncCanvasSelectionState(nextSel);
         wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.52);
-        if (nextSel.focusedNodeId === b.node_id.replace(/^#/, "")) {
-          void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftClick, true);
+        if (nextSel.focusedNodeId === clickedKey) {
+          void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftClick, true, b.branch_id);
         } else {
           renderSourceAndProvenanceBar();
         }
         renderAgentContextBar();
         if (wb.rightPanelView === "doc") {
-          const count = wb.selectedNodeIds.size;
+          const count = nextSel.selectedNodeIds.length;
           showToast(
             count > 1
-              ? `${count} NODES: #${Array.from(wb.selectedNodeIds).join(", #")}`
+              ? `${count} NODES: #${nextSel.selectedNodeIds.map(selectionNodeId).join(", #")}`
               : isShiftClick
                 ? `#${b.node_id} (L${b.line_number}, PINNED)`
                 : `#${b.node_id} (L${b.line_number})`,

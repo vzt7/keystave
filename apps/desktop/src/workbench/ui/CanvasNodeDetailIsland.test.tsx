@@ -12,6 +12,10 @@ import {
   suppressHoverPeekForGesture,
   syncNodeDetailSelection,
 } from "../canvas/detailCard/nodeDetailStore.ts";
+import { wireCanvasClick } from "../canvas/interaction/canvasClick.ts";
+import { CanvasPointerState } from "../canvas/interaction/pointerState.ts";
+import { findNodeHitBox, nodeSelectionKey, selectedDocumentIds, selectionBranchId } from "../canvas/nodeIdentity.ts";
+import { getCurrentCanvasSelectionState } from "../canvas/selection.ts";
 import { resolveStaleReviewActions, resolveStructuredInspectorActions } from "../canvas/detailCard/detailCardModel.ts";
 import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
 import { findSceneNode, findSnapNode } from "../core/dom.ts";
@@ -208,6 +212,64 @@ test("relation text and hover titles follow the focused branch and same-size sce
     expect(row().title).toContain("Revised reason");
   } finally {
     wb.SNAP = prev;
+    act(() => { hudStore.setState({ snapshot: prevHud }); });
+  }
+});
+
+test("a canvas click and Shift-click preserve same-ID branch steps across inspector tabs", () => {
+  const { SNAP, renderedNodeHitBoxes, showAllWhatIfBranches, zoom, panX, panY } = wb;
+  const prevHud = hudStore.getState().snapshot;
+  try {
+    const { pane } = mountStageDom();
+    const snap = buildFixtureSnapshot();
+    const main = snap.scene.nodes[0];
+    const branch = "what-if/clone";
+    const clone = { ...main, branch_id: branch, is_branch_step: true, content: "Simulated decision" };
+    snap.scene.nodes.push(clone, { ...snap.scene.nodes[1], branch_id: branch, is_branch_step: false });
+    snap.scene.edges.push({ ...snap.scene.edges[0], branch_id: branch });
+    snap.overview.branches.push(branch);
+    wb.SNAP = snap;
+    wb.showAllWhatIfBranches = true;
+    wb.zoom = 1;
+    wb.panX = wb.panY = 0;
+    wb.renderedNodeHitBoxes = [main, clone].map((node, i) => ({
+      ...node, wx: i * 100, wy: 0, ww: 80, wh: 80, nodeWx: 0, nodeWy: 0, isActiveDoc: true, isSelectable: true,
+    }));
+    hudStore.getState().setSnapshot(snap);
+    render(<CanvasNodeDetailIsland />);
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+    const canvas = document.createElement("canvas");
+    pane.append(canvas);
+    wireCanvasClick(canvas, new CanvasPointerState());
+    const click = (clientX: number, shiftKey = false) => fireEvent.click(canvas, { clientX, clientY: 20, shiftKey });
+    click(120);
+    expect(inspector.textContent).toContain(clone.content);
+    expect(wb.focusedNodeId).toBe(main.node_id);
+    const pivot = () => findNodeHitBox(wb.renderedNodeHitBoxes, wb.focusedNodeId!, selectionBranchId(wb.focusedNodeKey!));
+    expect(pivot()?.wx).toBe(100);
+    expect(findNodeHitBox(wb.renderedNodeHitBoxes, main.node_id, "what-if/absent")).toBeUndefined();
+    click(20, true);
+    expect(pivot()?.wx).toBe(0);
+    expect(getCurrentCanvasSelectionState().pinnedDetailNodeIds).toHaveLength(2);
+    expect(selectedDocumentIds(wb.selectedNodeIds)).toEqual([main.node_id]);
+    const tabs = inspector.querySelectorAll("[data-nd-tab]");
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]?.textContent).toContain("Simulated");
+    expect(tabs[1]?.getAttribute("data-active")).toBe("true");
+    fireEvent.click(tabs[0]!);
+    expect(inspector.textContent).toContain(clone.content);
+    click(120, true);
+    expect(inspector.textContent).toContain(main.content);
+    expect(getCurrentCanvasSelectionState().pinnedDetailNodeIds).toEqual([main.node_id]);
+    click(120, true);
+    fireEvent.click(inspector.querySelector(".ks-nd-tab-remove")!);
+    expect(wb.focusedNodeKey).toBe(nodeSelectionKey(main.node_id, branch));
+    expect(getCurrentCanvasSelectionState().pinnedDetailNodeIds).toEqual([wb.focusedNodeKey]);
+    click(20);
+    expect(wb.focusedNodeKey).toBe(main.node_id);
+    expect(wb.pinnedDetailNodeIds.size).toBe(0);
+  } finally {
+    Object.assign(wb, { SNAP, renderedNodeHitBoxes, showAllWhatIfBranches, zoom, panX, panY });
     act(() => { hudStore.setState({ snapshot: prevHud }); });
   }
 });

@@ -60,7 +60,7 @@ export function drawWorkflowNodeCards2D(
     hasSelection,
     isNodeSelected,
     primaryWorkflowEntries,
-    selectedCleanId,
+    focusedKey,
     whatIfByPivotMap,
   } = scene;
   const {
@@ -95,9 +95,9 @@ export function drawWorkflowNodeCards2D(
     const cleanId = item.cleanId;
     const isOtherDoc = item.isOtherDoc;
     const forceKeep = shouldKeepNodeUnculled({
-      isSelected: !isOtherDoc && isNodeSelected(cleanId),
-      isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
-      isFocused: !isOtherDoc && cleanId === selectedCleanId,
+      isSelected: !isOtherDoc && isNodeSelected(item.meta.selectionKey),
+      isHovered: !isOtherDoc && wb.hoveredNodeId === item.meta.selectionKey,
+      isFocused: !isOtherDoc && item.meta.selectionKey === focusedKey,
       expandMix: item.expandMix,
       isActivelyDragged: activelyDraggedNodeId === cleanId,
     });
@@ -111,13 +111,13 @@ export function drawWorkflowNodeCards2D(
   const orderedWorkflowEntries = orderItemsByCanvasLayerRank(
     visibleWorkflowEntries,
     ([, entry]) => {
-      const cleanId = entry.cleanId;
+      const selectionKey = entry.meta.selectionKey;
       return {
         isSelectable: entry.isSelectable,
         isOtherDoc: entry.isOtherDoc,
-        isSelected: !entry.isOtherDoc && isNodeSelected(cleanId),
-        isFocused: !entry.isOtherDoc && cleanId === selectedCleanId,
-        isHovered: !entry.isOtherDoc && cleanId === wb.hoveredNodeId,
+        isSelected: !entry.isOtherDoc && isNodeSelected(selectionKey),
+        isFocused: !entry.isOtherDoc && selectionKey === focusedKey,
+        isHovered: !entry.isOtherDoc && selectionKey === wb.hoveredNodeId,
         isHighlightedEntity: entry.isHighlightedEntity,
         inSpotlight: entry.inSpotlight,
         expandMix: entry.expandMix,
@@ -152,9 +152,9 @@ export function drawWorkflowNodeCards2D(
     }
     const cleanId = item.cleanId;
     const isOtherDoc = item.isOtherDoc;
-    const isSelected = !isOtherDoc && isNodeSelected(cleanId);
-    const isHovered = !isOtherDoc && wb.hoveredNodeId === cleanId;
-    const isFocused = !isOtherDoc && cleanId === selectedCleanId;
+    const isSelected = !isOtherDoc && isNodeSelected(item.meta.selectionKey);
+    const isHovered = !isOtherDoc && wb.hoveredNodeId === item.meta.selectionKey;
+    const isFocused = !isOtherDoc && item.meta.selectionKey === focusedKey;
     const isEmphasized = isSelected || isHovered || item.emphMix > 0.35;
     const forceKeep = shouldKeepNodeUnculled({
       isSelected,
@@ -689,6 +689,7 @@ function drawRestCardContent2D(
       opts.whatIfHits.push({
         key: `whatif-node-badge-2d::${cleanId}::${item.node.branch_id}`,
         node_id: cleanId,
+        owner_branch_id: item.node.branch_id,
         branch_id: item.node.branch_id,
         action: "switch-branch",
         wx: originX + footerRightTagX * localScale,
@@ -711,6 +712,7 @@ function drawRestCardContent2D(
       opts.whatIfHits.push({
         key: `whatif-badge-2d::${cleanId}`,
         node_id: cleanId,
+        owner_branch_id: item.node.branch_id,
         branch_id: pivotBranches[0].branch_id,
         action: "switch-branch",
         wx: originX + footerRightTagX * localScale,

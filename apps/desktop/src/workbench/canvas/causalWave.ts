@@ -3,11 +3,53 @@
 // When the user selects or focuses a node, launches a brief multi-hop optical wave along its
 // downstream causal edges (and a soft 1-hop upstream echo) so cause-to-effect flow is felt
 // physically across sculptures and liquid-fiber wires without changing constant particle velocity (PIT-26).
+import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { nodeSelectionKey } from "./nodeIdentity.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 
 export interface CausalWaveEdgeRef {
   readonly source_id: string;
   readonly target_id: string;
+}
+
+// Main-only scenes keep the raw array and their O(1) warm path. In a branch
+// view a wire can inherit either endpoint from main. Resolve once per topology
+// and visibility change, preserving the order of the actually rendered edges.
+const branchWaveEdges = new WeakMap<RuntimeSnapshot["scene"]["edges"], {
+  nodes: RuntimeSnapshot["scene"]["nodes"];
+  activeBranch: string;
+  showAll: boolean;
+  edges: CausalWaveEdgeRef[];
+}>();
+
+export function canvasWaveEdges(snap: RuntimeSnapshot, showAll: boolean): readonly CausalWaveEdgeRef[] {
+  const { nodes, edges } = snap.scene;
+  const activeBranch = snap.active_branch_id || "main";
+  if (!edges.length || (!showAll && activeBranch === "main" && !snap.overview?.branches?.some(id => id !== "main"))) return edges;
+  const cached = branchWaveEdges.get(edges);
+  if (cached?.nodes === nodes && cached.activeBranch === activeBranch && cached.showAll === showAll) return cached.edges;
+  const view = filterAndOverlayCounterfactualScene(nodes, edges, activeBranch, showAll);
+  const steps = new Set<string>();
+  for (const n of view.renderableNodes) {
+    if (n.branch_id !== "main") steps.add(nodeSelectionKey(n.node_id, n.branch_id));
+  }
+  const endpoint = (id: string, branchId: string) => {
+    const key = nodeSelectionKey(id, branchId);
+    return steps.has(key) ? key : id;
+  };
+  const resolved: CausalWaveEdgeRef[] = [];
+  for (const edge of view.renderableEdges) {
+    if (edge.branch_id === "main") resolved.push(edge);
+    else if (shouldShowNodeInBranchView(edge.branch_id, activeBranch, showAll)) {
+      resolved.push({
+        source_id: endpoint(edge.source_id, edge.branch_id),
+        target_id: endpoint(edge.target_id, edge.branch_id),
+      });
+    }
+  }
+  branchWaveEdges.set(edges, { nodes, activeBranch, showAll, edges: resolved });
+  return resolved;
 }
 
 export const CAUSAL_WAVE_MAX_HOPS = 2;

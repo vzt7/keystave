@@ -1,6 +1,7 @@
 // Pure hover-intent state machine, smart peek placement, and adaptive A1 inspector layout store.
 // Kept `.ts`-only (imports only `zustand/vanilla`) so the module graph stays strictly acyclic
 // and loadable under `node --test`.
+import { nodeSelectionKey } from "../nodeIdentity.ts";
 import { createStore } from "zustand/vanilla";
 
 export const HOVER_PEEK_COLD_DELAY_MS = 130;
@@ -48,6 +49,7 @@ export interface NodeDetailStoreState {
   peekSeq: number;
   selectedNodeIds: string[];
   focusedNodeId: string | null;
+  focusedBranchId?: string | null;
   gestureSuppressed: boolean;
 }
 
@@ -181,6 +183,7 @@ const INITIAL_STATE: NodeDetailStoreState = {
   peekSeq: 0,
   selectedNodeIds: [],
   focusedNodeId: null,
+  focusedBranchId: null,
   gestureSuppressed: false,
 };
 
@@ -373,6 +376,7 @@ export function releaseHoverPeekGestureSuppression(): void {
 export function syncNodeDetailSelection(params: {
   selectedNodeIds: readonly string[];
   focusedNodeId: string | null;
+  focusedBranchId?: string | null;
 }): void {
   const nextSelected: string[] = [];
   const seen = new Set<string>();
@@ -388,11 +392,11 @@ export function syncNodeDetailSelection(params: {
   const sameSelected =
     cur.selectedNodeIds.length === nextSelected.length &&
     cur.selectedNodeIds.every((id, idx) => id === nextSelected[idx]);
-  if (sameSelected && cur.focusedNodeId === nextFocused) {
+  if (sameSelected && cur.focusedNodeId === nextFocused && cur.focusedBranchId === params.focusedBranchId) {
     return;
   }
   // If the user just clicked the currently hovered node, clear its duplicate peek immediately.
-  const clearDuplicatePeek = nextFocused !== null && cur.peekNodeId === nextFocused;
+  const clearDuplicatePeek = cur.peekNodeId !== null && nodeSelectionKey(cur.peekNodeId, cur.peekBranchId) === nextFocused;
   if (clearDuplicatePeek) {
     clearDwellTimer();
     clearExitTimer();
@@ -401,6 +405,7 @@ export function syncNodeDetailSelection(params: {
   nodeDetailStore.setState({
     selectedNodeIds: nextSelected,
     focusedNodeId: nextFocused,
+    focusedBranchId: params.focusedBranchId,
     ...(clearDuplicatePeek ? { peekNodeId: null, peekBranchId: null, peekAnchor: null } : {}),
   });
 }

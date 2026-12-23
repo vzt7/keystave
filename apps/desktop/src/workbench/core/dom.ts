@@ -476,10 +476,10 @@ export function formatNodeIdHoverTooltip(
  * Returns a concise human-readable text snippet for `nodeId` from the active scene,
  * falling back to `#<id>` only when the node is not present in the current snapshot.
  */
-export function formatNodeHumanSummary(nodeId: string, maxChars = 18): string {
+export function formatNodeHumanSummary(nodeId: string, maxChars = 18, preferredBranchId?: string): string {
   const clean = cleanNodeIdOf(nodeId);
   if (!clean) return "";
-  const node = findSnapNode(clean);
+  const node = findSnapNode(clean, preferredBranchId);
   const raw = stripInlineSourceRefs(node?.content ?? "");
   if (!raw) return `#${clean}`;
   if (raw.length <= maxChars) return raw;

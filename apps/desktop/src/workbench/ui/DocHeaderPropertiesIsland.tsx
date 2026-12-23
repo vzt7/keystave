@@ -1,10 +1,10 @@
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { findSelectedCanvasNode } from "../canvas/selection.ts";
 import {
   cleanNodeIdOf,
   fileBaseName,
-  findSnapNode,
   formatDocHumanTitle,
   formatNodeHumanBadge,
   formatNodeHumanSummary,
@@ -87,22 +87,22 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
       .replace(/^what-if\//, "")
       .replace(/\.md$/, "");
     const activeBranchId = snap.active_branch_id || "main";
-    const activeSelIds =
+    const activeSelKeys =
       wb.selectedNodeIds.size > 0
         ? Array.from(wb.selectedNodeIds)
-        : wb.focusedNodeId
-          ? [cleanNodeIdOf(wb.focusedNodeId)]
+        : wb.focusedNodeKey
+          ? [wb.focusedNodeKey]
           : [];
-    const focusedNode = activeSelIds
-      .map((id) => findSnapNode(id))
-      .find((n) => n && n.tier !== "principle");
+    const activeNodes = activeSelKeys.map(key => findSelectedCanvasNode(key, snap));
+    const focused = wb.focusedNodeKey ? activeNodes[activeSelKeys.indexOf(wb.focusedNodeKey)] : undefined;
+    const focusedNode = focused && focused.tier !== "principle"
+      ? focused : activeNodes.find((n) => n && n.tier !== "principle");
 
-    const citationEntries: Array<{ nodeId: string; raw: string }> = [];
-    for (const selId of activeSelIds) {
-      const selNode = findSnapNode(selId);
+    const citationEntries: Array<{ nodeId: string; branchId: string; raw: string }> = [];
+    for (const selNode of activeNodes) {
       if (selNode && (selNode.sources?.length ?? 0) > 0) {
         for (const src of selNode.sources ?? []) {
-          citationEntries.push({ nodeId: cleanNodeIdOf(selNode.node_id), raw: src });
+          citationEntries.push({ nodeId: cleanNodeIdOf(selNode.node_id), branchId: selNode.branch_id, raw: src });
         }
       }
     }
@@ -110,7 +110,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
       for (const n of snap.scene.nodes) {
         if (n.branch_id === "main" && n.case_id === activeCaseStem && (n.sources?.length ?? 0) > 0) {
           for (const src of n.sources ?? []) {
-            citationEntries.push({ nodeId: cleanNodeIdOf(n.node_id), raw: src });
+            citationEntries.push({ nodeId: cleanNodeIdOf(n.node_id), branchId: n.branch_id, raw: src });
           }
         }
       }
@@ -131,7 +131,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
       citations: citationEntries.slice(0, 4).map((entry) => ({
         ...entry,
         spec: parseSourceCitationSpec(entry.raw),
-        nodeLabel: formatNodeHumanSummary(entry.nodeId, 12),
+        nodeLabel: formatNodeHumanSummary(entry.nodeId, 12, entry.branchId),
       })),
       readOnlyNewerFormat,
       canInspectStructured,
@@ -292,7 +292,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                             data-ks-tooltip-mono="true"
                             onClick={(ev) => {
                               ev.stopPropagation();
-                              void openSourceCitation(c.raw, c.nodeId);
+                              void openSourceCitation(c.raw, c.nodeId, c.branchId);
                             }}
                           >
                             <Icon name="paperclip" />

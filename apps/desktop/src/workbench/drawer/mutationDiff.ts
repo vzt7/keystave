@@ -4,7 +4,7 @@ import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpcResult } from "../core/ipc.ts";
+import { navigateDocument } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { undoConfirmedMutation } from "../core/undo.ts";
 import { matchesScope, projectScope } from "../core/projectScope.ts";
@@ -46,16 +46,18 @@ export async function openMutationDiffInDrawer(
   mutationId: string, scope = projectScope(wb.SNAP),
 ): Promise<void> {
   if (!wb.SNAP || !matchesScope(scope, wb.SNAP)) return;
-  let recentMuts = wb.SNAP.overview.recent_mutations ?? [];
-  let mut = recentMuts.find((m) => m.mutation_id === mutationId);
-  if (!mut) return;
+  const mutation = wb.SNAP.overview.recent_mutations?.find((m) => m.mutation_id === mutationId);
+  if (!mutation) return;
+  return navigateDocument(mutation.file_path || wb.SNAP.active_file_path, "ensure", () => {
+    showMutationDiff(mutationId, scope);
+  });
+}
 
-  if (mut.file_path && mut.file_path !== wb.SNAP.active_file_path) {
-    const { error } = await callIpcResult("open_markdown_file", { rel_path: mut.file_path });
-    if (error || !matchesScope(scope, wb.SNAP)) return;
-    recentMuts = wb.SNAP.overview.recent_mutations ?? [];
-    mut = recentMuts.find((m) => m.mutation_id === mutationId) ?? mut;
-  }
+function showMutationDiff(mutationId: string, scope: ReturnType<typeof projectScope>) {
+  if (!wb.SNAP) return;
+  const recentMuts = wb.SNAP.overview.recent_mutations ?? [];
+  const mut = recentMuts.find((m) => m.mutation_id === mutationId);
+  if (!mut) return;
 
   wb.activeDiffMutationId = mutationId;
   setActiveDiffMutationId(mutationId);

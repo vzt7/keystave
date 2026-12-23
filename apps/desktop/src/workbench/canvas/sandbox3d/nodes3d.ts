@@ -39,16 +39,16 @@ export function orderSandboxCaptions3D(
   scene: SandboxScene3D,
   gpuPass: SandboxGpuPass3D,
 ) {
-  const { selectedCleanId } = scene;
+  const { focusedKey } = scene;
   const { visibleModels } = gpuPass;
   const captionModels = orderItemsByCanvasLayerRank(visibleModels, ([, entry]) => {
-    const cleanId = entry.cleanId;
+    const selectionKey = entry.meta.selectionKey;
     return {
       isSelectable: entry.isSelectable,
       isOtherDoc: entry.isDimmedOtherDoc,
       isSelected: entry.isSelectable && entry.selectionMember,
-      isFocused: entry.isSelectable && cleanId === selectedCleanId,
-      isHovered: entry.isSelectable && cleanId === wb.hoveredNodeId,
+      isFocused: entry.isSelectable && selectionKey === focusedKey,
+      isHovered: entry.isSelectable && selectionKey === wb.hoveredNodeId,
       isHighlightedEntity: entry.isHighlightedEntity,
       inSpotlight: entry.inSpotlight,
       expandMix: entry.expandMix,
@@ -125,14 +125,13 @@ export function drawSandboxNodes3D(
   let maxCaptionDepth = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < captionModels.length; i++) {
     const item = captionModels[i]![1];
-    const cleanId = item.cleanId;
     if (item.depth < minCaptionDepth) minCaptionDepth = item.depth;
     if (item.depth > maxCaptionDepth) maxCaptionDepth = item.depth;
     const isOtherDoc = item.isDimmedOtherDoc;
     const isForceKeep =
       !isOtherDoc &&
       (item.selectionMember ||
-        wb.hoveredNodeId === cleanId ||
+        wb.hoveredNodeId === item.meta.selectionKey ||
         item.expandMix > 0.01 ||
         item.isHighlightedEntity ||
         item.temporalPulse > 0.28 ||
@@ -143,7 +142,7 @@ export function drawSandboxNodes3D(
     const estW = Math.min(138, Math.max(76, 86 + item.nodeWeight * 28));
     const estH = Math.round(20.5 + item.nodeWeight * 2.0);
     reusableDeclutterCandidates3d.push({
-      cleanId,
+      cleanId: item.meta.selectionKey,
       topX: item.topX,
       topY: item.topY,
       depth: item.depth,
@@ -166,7 +165,7 @@ export function drawSandboxNodes3D(
     const isEmphasized =
       !isOtherDoc &&
       (item.selectionMember ||
-        wb.hoveredNodeId === cleanId ||
+        wb.hoveredNodeId === item.meta.selectionKey ||
         item.temporalPulse > 0.28 ||
         (Boolean(spotlightSet) && item.inSpotlight));
     const isHighlightedEntity = item.isHighlightedEntity;
@@ -175,7 +174,7 @@ export function drawSandboxNodes3D(
       flushedBackgroundRestCaptions = true;
     }
 
-    const showCaptionPill = visibleRestingCaptions.has(cleanId);
+    const showCaptionPill = visibleRestingCaptions.has(item.meta.selectionKey);
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
     const sculptureOnly = gpuNodesRendered && !showCaptionPill && smoothExpand <= 0.01;
     // Unlabelled sculptures keep the same world-space hit box across zooms.

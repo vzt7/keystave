@@ -303,7 +303,7 @@ export function routeSandboxEdges3D(
     placedNodesByMappedIdx,
     primarySandboxEntries,
     sceneStatic,
-    selectedCleanId,
+    focusedKey,
     spotlightSet,
   } = scene;
   const { edgeSourceNodeIdx, edgeTargetNodeIdx } = sceneStatic.activeModeStatic;
@@ -372,7 +372,7 @@ export function routeSandboxEdges3D(
       previous.status = item.effectiveStatus;
       previous.crown = item.crownTopZ;
     } else if (replayOverview && item.smoothAccent && !item.waveSource &&
-               !item.selectionMember && item.cleanId !== wb.hoveredNodeId &&
+               !item.selectionMember && item.meta.selectionKey !== wb.hoveredNodeId &&
                item.roofX >= canvasRect3d.minX && item.roofX <= canvasRect3d.maxX &&
                item.roofY >= canvasRect3d.minY && item.roofY <= canvasRect3d.maxY) {
       item.wireFlags = STABLE;
@@ -471,7 +471,7 @@ export function routeSandboxEdges3D(
   const controlCache3dEmpty = wb.edgeSplineControlCache3D.size === 0;
 
   const effectiveSelectedCount3d =
-    wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
+    scene.selection.selectedNodeIds.size || (focusedKey ? 1 : 0);
   let candidates3d: PreparedEdge3D[] = [];
   // The short selection pulse moves crowns and invalidates the global obstacle
   // digest every frame. Reproject all arches, solving foreground routes now and
@@ -644,9 +644,9 @@ export function routeSandboxEdges3D(
     const isSourceSelected = s.selectionMember;
     const isTargetSelected = tNode.selectionMember;
     const isSourceHovered =
-      !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && sClean === wb.hoveredNodeId;
+      !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && s.meta.selectionKey === wb.hoveredNodeId;
     const isTargetHovered =
-      !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
+      !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && tNode.meta.selectionKey === wb.hoveredNodeId;
 
     const bundleIdx = edgeMeta.bundleIdx;
     const isBundleHovered =
@@ -1463,7 +1463,7 @@ export function drawSandboxEdges3D(
       } = edgeProfile;
       const edgeWave =
         causalWaveActive && s.waveSource && !isEdgeOutsideActiveFile
-          ? sampleCausalWaveEdgeEnergy(s.cleanId, tNode.cleanId, waveNowSec)
+          ? sampleCausalWaveEdgeEnergy(s.meta.selectionKey, tNode.meta.selectionKey, waveNowSec)
           : 0;
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);

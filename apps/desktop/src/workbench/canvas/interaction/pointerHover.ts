@@ -1,6 +1,6 @@
 // Canvas mouse move: drag updates, pan / orbit, and hover state for nodes, territories and chips.
 import { applySwimlaneDragDelta } from "../../../diffAndWhatIf.ts";
-import { cleanNodeIdOf, hideCanvasHoverTooltip, showCanvasHoverTooltip } from "../../core/dom.ts";
+import { findSnapNode, hideCanvasHoverTooltip, showCanvasHoverTooltip } from "../../core/dom.ts";
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import { leftSidebarVisibleWidth } from "../../drawer/drawerMetrics.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
@@ -10,6 +10,7 @@ import {
   notifyCanvasNodePointerLeave,
   suppressHoverPeekForGesture,
 } from "../detailCard/nodeDetailStore.ts";
+import { findNodeHitBox, nodeSelectionKey, selectionBranchId } from "../nodeIdentity.ts";
 import { formatEdgeBundleTooltip } from "../edgeBundleBadges.ts";
 import {
   type CachedCanvasRect,
@@ -358,9 +359,10 @@ export function wireCanvasMouseMove(
           const visCenterX = getVisibleCanvasCenterX(rect.width, leftInset);
           const visCenterY = rect.height * 0.48;
           let lockedToSelected = false;
-          if (wb.focusedNodeId) {
-            const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
-            const focusBox = wb.renderedNodeHitBoxes.find((b) => b.node_id === cleanFocus);
+          if (wb.focusedNodeKey && wb.focusedNodeId) {
+            const focusBox = findNodeHitBox(
+              wb.renderedNodeHitBoxes, wb.focusedNodeId.replace(/^#/, ""), selectionBranchId(wb.focusedNodeKey),
+            );
             if (focusBox) {
               const focusWz = focusBox.nodeWz ?? 0;
               const proj = wb.activeSandboxCameraRig.projectPoint(
@@ -510,20 +512,10 @@ export function wireCanvasMouseMove(
       return;
     }
 
-    let foundHover: string | null = hitChip
-      ? hitChip.node_id
-      : hitWhatIf
-        ? hitWhatIf.node_id
-        : hitPlugin
-          ? hitPlugin.node_id
-          : hitRelation
-            ? hitRelation.node_id
-            : hitEntityChip
-              ? hitEntityChip.node_id
-              : null;
-    let foundHitBox = foundHover
-      ? (wb.renderedNodeHitBoxes.find((b) => b.isSelectable && b.node_id === foundHover) ?? null)
-      : null;
+    const action = hitChip ?? hitWhatIf ?? hitPlugin ?? hitRelation ?? hitEntityChip;
+    let foundHover = action?.node_id ?? null;
+    const owner = action && findNodeHitBox(wb.renderedNodeHitBoxes, action.node_id, action.owner_branch_id);
+    let foundHitBox = owner?.isSelectable ? owner : null;
     if (!foundHover) {
       for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = wb.renderedNodeHitBoxes[i];
@@ -541,7 +533,8 @@ export function wireCanvasMouseMove(
       }
     }
     const prevHoverNodeId = wb.hoveredNodeId;
-    wb.hoveredNodeId = foundHover;
+    const hoverBranch = foundHitBox?.branch_id ?? action?.owner_branch_id;
+    wb.hoveredNodeId = foundHover ? nodeSelectionKey(foundHover, hoverBranch) : null;
     if (foundHover && foundHitBox) {
       const paneEl = typeof document !== "undefined" ? document.getElementById("ks-graph-pane") : null;
       const paneRect = paneEl?.getBoundingClientRect();
@@ -566,10 +559,7 @@ export function wireCanvasMouseMove(
       notifyCanvasNodePointerLeave();
     }
     if (prevHoverNodeId !== wb.hoveredNodeId && wb.pluginHost) {
-      const hovId = wb.hoveredNodeId;
-      const hovNode = hovId
-        ? (wb.SNAP?.scene?.nodes.find((nd) => cleanNodeIdOf(nd.node_id) === cleanNodeIdOf(hovId)) ?? null)
-        : null;
+      const hovNode = foundHover ? findSnapNode(foundHover, hoverBranch) ?? null : null;
       wb.pluginHost.emitNodeHover(hovNode);
     }
 

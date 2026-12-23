@@ -50,7 +50,7 @@ interface SceneEdgeLike {
 
 type SceneNodeLike = Pick<
   NodeSpatialLayout,
-  "node_id" | "branch_id" | "case_id" | "line_number" | "content"
+  "node_id" | "branch_id" | "case_id" | "line_number" | "content" | "is_branch_step"
 >;
 
 export interface NodeCardRelation {
@@ -126,7 +126,11 @@ function toCardRelations(
     const dedupeKey = `${peerId}::${relation}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
-    const peer = findSceneNode(index.nodes, peerId, branchId, null, "relation");
+    let peer = findSceneNode(index.nodes, peerId, branchId, null, "relation");
+    // A copied baseline is rendered on main, even when its simulated status differs.
+    if (peer?.is_branch_step === false && peer.branch_id !== "main") {
+      peer = findSceneNode(index.nodes, peerId, "main", null, "relation");
+    }
     const polarity = (e.polarity || "").trim().toLowerCase();
     const peerMissing = !peer;
     out.push({

@@ -346,6 +346,7 @@ export function drawNodeSandboxCaption3D(
             targetWhatIfChipHitBoxes.push({
               key: `whatif-pill-3d::${cleanId}`,
               node_id: cleanId,
+              owner_branch_id: item.node.branch_id,
               branch_id: pivotBranches[0]!.branch_id,
               action: "switch-branch",
               wx: wiX,
@@ -478,6 +479,7 @@ export function drawNodeSandboxCaption3D(
           targetWhatIfChipHitBoxes.push({
             key: `whatif-pill-3d::${cleanId}`,
             node_id: cleanId,
+            owner_branch_id: item.node.branch_id,
             branch_id: pivotBranches[0].branch_id,
             action: "switch-branch",
             wx: wiX,

@@ -4,7 +4,7 @@ import { createInitialWhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
 import { IPC_CONTRACT, type WorkbenchIpcCommand } from "./ipcContracts.ts";
 import { dialogStore } from "./dialogStore.ts";
 import { hooks } from "./hooks.ts";
-import { createInitialActionConfirmModalState } from "./hudModels.ts";
+import { createInitialActionConfirmModalState, sameVaultFileCatalog } from "./hudModels.ts";
 import { hudStore } from "./hudStore.ts";
 import { wb } from "./state.ts";
 import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
@@ -312,12 +312,7 @@ export function applyReply(
         snapshot.scene === current.scene && sameProject(current, snapshot) &&
         current.active_branch_id === snapshot.active_branch_id &&
         snapshot.vault_files !== current.vault_files &&
-        current.vault_files.length === snapshot.vault_files.length &&
-        snapshot.vault_files.every((file, i) => {
-          const old = current.vault_files[i]!;
-          return old.id === file.id && old.kind === file.kind && old.title === file.title &&
-            old.rel_path === file.rel_path;
-        })) {
+        sameVaultFileCatalog(current.vault_files, snapshot.vault_files)) {
       snapshot = { ...snapshot, vault_files: current.vault_files };
     }
   }

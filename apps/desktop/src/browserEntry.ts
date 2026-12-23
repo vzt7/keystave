@@ -48,6 +48,7 @@ import { hooks, installWorkbenchHooks } from "./workbench/core/hooks.ts";
 import { wireHudTooltips } from "./workbench/core/hudTooltip.ts";
 import {
   callIpc,
+  navigateDocument,
   listenHostRevisionsChanged,
   pollSnapshotIfChanged,
   syncSnapshotOnHostRevisions,
@@ -809,15 +810,16 @@ function wireHudControls(): void {
         return;
       }
       if (action.kind === "open_doc") {
-        await callIpc("open_markdown_file", { rel_path: action.relPath });
-        expandRightDrawer({ view: "doc" });
-        if (action.lineNumber && action.lineNumber > 0) {
-          jumpToEditorLine(action.lineNumber, action.nodeId, true);
-        }
-        const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === action.relPath);
-        if (vf && vf.kind !== "source") {
-          revealOnCanvas({ kind: "territory", caseId: vf.id });
-        }
+        return navigateDocument(action.relPath, "reload", () => {
+          expandRightDrawer({ view: "doc" });
+          if (action.lineNumber && action.lineNumber > 0) {
+            jumpToEditorLine(action.lineNumber, action.nodeId, true);
+          }
+          const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === action.relPath);
+          if (vf && vf.kind !== "source") {
+            revealOnCanvas({ kind: "territory", caseId: vf.id });
+          }
+        });
       }
     },
   });

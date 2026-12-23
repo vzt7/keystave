@@ -34,7 +34,7 @@ export function drawWorkflowTerritories2D(
   const {
     branchFocusCtx,
     getTerritoryScope,
-    selectedCleanId,
+    focusedKey,
     territoryBounds,
     territoryWhatIfLanes,
     whatIfDetailsByBranch,
@@ -102,7 +102,7 @@ export function drawWorkflowTerritories2D(
         ? activeTerritorySpotlightId === tid
         : bnd.hasFocusedOrHoveredNode ||
           wb.hoveredTerritoryId === tid ||
-          (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+          (wb.hoveredTerritoryId === null && focusedKey === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = wb.territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
     const targetFocus =

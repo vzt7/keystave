@@ -46,7 +46,7 @@ export function renderSandboxGpuBase3D(
   territoryLayout: SandboxTerritoryLayout3D,
   activelyDraggedNodeId: string | null = null,
 ) {
-  const { primarySandboxEntries, rig, selectedCleanId } = scene;
+  const { primarySandboxEntries, rig, focusedKey } = scene;
   const { preparedTerritories } = territoryLayout;
   const canvasRect3d = computeVisibleCanvasRect3D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   // Filter visible 3D node models first, then depth-sort only the visible subset
@@ -70,11 +70,11 @@ export function renderSandboxGpuBase3D(
     const cleanId = item.cleanId;
     const isOtherDoc = item.isDimmedOtherDoc;
     const isFocused = !isOtherDoc && item.selectionMember;
-    const isHovered = !isOtherDoc && wb.hoveredNodeId === cleanId;
+    const isHovered = !isOtherDoc && wb.hoveredNodeId === item.meta.selectionKey;
     if (!renderCompleteScene && !is3DNodeVisible(rig, item, canvasRect3d, undefined, shouldKeepNodeUnculled({
       isSelected: isFocused,
       isHovered,
-      isFocused: !isOtherDoc && cleanId === selectedCleanId,
+      isFocused: !isOtherDoc && item.meta.selectionKey === focusedKey,
       expandMix: item.expandMix,
       isActivelyDragged: activelyDraggedNodeId === cleanId,
     }))) continue;

@@ -1,7 +1,6 @@
 // 2D workflow frame preparation: layout, scope dimming, selection and node placement.
 import type { NodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { evaluateCurrentCanvasDocScope } from "../../core/canvasScope.ts";
-import { hooks } from "../../core/hooks.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
@@ -9,11 +8,8 @@ import { getTerritoryPaddingConfig } from "../../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedNodeWorldPos } from "../../layout/projectLayout.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
-import {
-  isDomNodeDetailOverlayActive,
-  notifyCanvasNodePointerLeave,
-  syncNodeDetailSelection,
-} from "../detailCard/nodeDetailStore.ts";
+import { isDomNodeDetailOverlayActive } from "../detailCard/nodeDetailStore.ts";
+import { canvasFrameSelection, pruneCanvasNodeSelection, shouldPruneByActiveFile } from "../selection.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
 import {
   computeActiveSpotlightSet,
@@ -33,7 +29,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     activeModeStatic,
     filteredScene: filteredScene2d,
     nodeWeightsMap,
-    nodeByCleanId,
+    nodeBySelectionKey,
     whatIfDetailsByBranch,
     whatIfByPivotMap,
   } = sceneStatic;
@@ -55,41 +51,11 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     return evaluateCurrentCanvasDocScope(caseId, undefined, snap, wb.canvasScope).isSelectable;
   };
 
-  if (wb.canvasScope === "file") {
-    let prunedSelection = false;
-    for (const selId of Array.from(wb.selectedNodeIds)) {
-      const sNode = nodeByCleanId.get(selId);
-      if (sNode && !isCaseSelectableInFileScope(sNode.case_id)) {
-        wb.selectedNodeIds.delete(selId);
-        wb.pinnedDetailNodeIds.delete(selId);
-        prunedSelection = true;
-      }
-    }
-    if (wb.focusedNodeId) {
-      const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
-      const fNode = nodeByCleanId.get(cleanFocus);
-      if (fNode && !isCaseSelectableInFileScope(fNode.case_id)) {
-        const remaining = Array.from(wb.selectedNodeIds);
-        wb.focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
-        wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
-        prunedSelection = true;
-      }
-    }
-    if (prunedSelection) {
-      syncNodeDetailSelection({
-        selectedNodeIds: Array.from(wb.selectedNodeIds),
-        focusedNodeId: wb.focusedNodeId,
-      });
-      hooks.renderAgentContextBar();
-    }
-    if (wb.hoveredNodeId) {
-      const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
-      const hNode = nodeByCleanId.get(cleanHover);
-      if (hNode && !isCaseSelectableInFileScope(hNode.case_id)) {
-        wb.hoveredNodeId = null;
-        notifyCanvasNodePointerLeave(true);
-      }
-    }
+  if (shouldPruneByActiveFile()) {
+    pruneCanvasNodeSelection((key) => {
+      const node = nodeBySelectionKey.get(key);
+      return !node || isCaseSelectableInFileScope(node.case_id);
+    });
     if (wb.hoveredTerritoryId) {
       const hTerr = territories.get(wb.hoveredTerritoryId);
       if (hTerr && !getTerritoryScope(hTerr).isSelectable) {
@@ -107,13 +73,8 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     }
   }
 
-  // Normal Click (`!shiftKey`) selects ONLY the clicked node (`selectedNodeIds = {id}`, unpinned detail card).
-  // `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles nodes in `selectedNodeIds`
-  // and pins their expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
-  const selectedCleanId = wb.focusedNodeId ? wb.focusedNodeId.replace(/^#/, "") : null;
-  const hasSelection = wb.selectedNodeIds.size > 0 || selectedCleanId !== null;
-  const isNodeSelected = (cleanId: string) =>
-    wb.selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
+  const selection = canvasFrameSelection();
+  const { focusedKey, hasSelection, isNodeSelected } = selection;
   const territorySpotlightId = resolveActiveTerritorySpotlightId(null, wb.hoveredTerritoryHeaderId);
   const hoveredEntitySpotlightName = territorySpotlightId
     ? null
@@ -125,7 +86,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     ? resolveEntitySpotlightNodeIds(activeEntitySpotlightName)
     : null;
   const spotlightSet = computeActiveSpotlightSet(
-    selectedCleanId,
+    focusedKey,
     territorySpotlightId,
     hoveredEntitySpotlightName,
   );
@@ -211,6 +172,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     filteredScene2d,
     getTerritoryScope,
     hasSelection,
+    selection,
     isNodeSelected,
     mappedNodes,
     nodeWeightsMap,
@@ -220,7 +182,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     primaryWorkflowEntries,
     sceneStatic,
     scrubDate,
-    selectedCleanId,
+    focusedKey,
     spatialLayout2d,
     activeEntitySpotlightName,
     activeEntitySpotlightSet,
@@ -330,9 +292,9 @@ export function placeWorkflowNodes2D(
     const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 5.5 : 0;
     const entranceLift = (1.0 - smoothPresence) * 12.5;
 
-    const isHovered = !isOtherDoc && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
-    const isSelected = !isOtherDoc && isReachedAtScrubber && isNodeSelected(cleanId);
-    const isShiftPinned = !isOtherDoc && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
+    const isHovered = !isOtherDoc && isReachedAtScrubber && meta.selectionKey === wb.hoveredNodeId;
+    const isSelected = !isOtherDoc && isReachedAtScrubber && isNodeSelected(meta.selectionKey);
+    const isShiftPinned = !isOtherDoc && isReachedAtScrubber && scene.selection.pinnedDetailNodeIds.has(meta.selectionKey);
 
     if (!animCache.initialized) {
       animCache.lift = wb.nodeHoverLiftMap.get(mixKey) ?? 0;
@@ -353,7 +315,8 @@ export function placeWorkflowNodes2D(
       !isOtherDoc &&
       (activeTerritorySpotlightId !== null
         ? inTerritorySpotlight
-        : !spotlightSet || spotlightSet.has(cleanId));
+        : !spotlightSet || spotlightSet.has(meta.selectionKey) ||
+          (meta.selectionKey !== cleanId && (activeEntitySpotlightSet ?? wb.pluginSpotlightSet)?.has(cleanId) === true));
     const isHighlightedEntity =
       !isOtherDoc &&
       activeTerritorySpotlightId === null &&

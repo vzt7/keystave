@@ -264,6 +264,7 @@ export function drawNodeDetailCardContent(
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const toWorld = (x: number, y: number, w: number, h: number) => ({
+    owner_branch_id: model.branchId,
     wx: hits.originX + (opts.left + x) * hits.scale,
     wy: hits.originY + (opts.top + y) * hits.scale,
     ww: w * hits.scale,

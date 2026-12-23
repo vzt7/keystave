@@ -56,9 +56,14 @@ export interface WorldNodeHitBox {
   isSelectable: boolean;
 }
 
-export interface WorldSourceChipHitBox {
-  key: string;
+/** A what-if action can switch to a different branch from the card it sits on. */
+interface NodeActionOwner {
   node_id: string;
+  owner_branch_id: string;
+}
+
+export interface WorldSourceChipHitBox extends NodeActionOwner {
+  key: string;
   case_id: string;
   raw_source: string;
   rel_path: string;
@@ -69,9 +74,8 @@ export interface WorldSourceChipHitBox {
   wh: number;
 }
 
-export interface WorldWhatIfChipHitBox {
+export interface WorldWhatIfChipHitBox extends NodeActionOwner {
   key: string;
-  node_id: string;
   branch_id: string;
   action: "switch-branch" | "create-branch" | "append-step";
   wx: number;
@@ -80,10 +84,9 @@ export interface WorldWhatIfChipHitBox {
   wh: number;
 }
 
-export interface WorldPluginChipHitBox {
+export interface WorldPluginChipHitBox extends NodeActionOwner {
   key: string;
   chip_id: string;
-  node_id: string;
   wx: number;
   wy: number;
   ww: number;
@@ -92,9 +95,8 @@ export interface WorldPluginChipHitBox {
 }
 
 /** Causal-link row on an inspect-tier node detail card; clicking it focuses the peer node. */
-export interface WorldCardRelationHitBox {
+export interface WorldCardRelationHitBox extends NodeActionOwner {
   key: string;
-  node_id: string;
   peer_id: string;
   peer_branch_id: string;
   peer_case_id: string;
@@ -106,9 +108,8 @@ export interface WorldCardRelationHitBox {
 }
 
 /** Clickable `@entity` chip on an inspect-tier node detail card; toggles `highlight_entity_thread` in place. */
-export interface WorldCardEntityHitBox {
+export interface WorldCardEntityHitBox extends NodeActionOwner {
   key: string;
-  node_id: string;
   entity_name: string;
   wx: number;
   wy: number;

@@ -2,7 +2,6 @@
 import type { SdfNodeSculptureInput } from "../../../sdfStudioRenderer.ts";
 import type { NodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { evaluateCurrentCanvasDocScope } from "../../core/canvasScope.ts";
-import { hooks } from "../../core/hooks.ts";
 import { NODE_FORM_TOP_Z, selectNodeMeshArchetype } from "../../../sdf/nodeForms.ts";
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
@@ -15,11 +14,8 @@ import {
   sampleCausalWaveNodeEnergy,
 } from "../causalWave.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
-import {
-  isDomNodeDetailOverlayActive,
-  notifyCanvasNodePointerLeave,
-  syncNodeDetailSelection,
-} from "../detailCard/nodeDetailStore.ts";
+import { isDomNodeDetailOverlayActive } from "../detailCard/nodeDetailStore.ts";
+import { canvasFrameSelection, pruneCanvasNodeSelection, shouldPruneByActiveFile } from "../selection.ts";
 import type { WorldNodeHitBox } from "../canvasTypes.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
 import {
@@ -42,7 +38,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     activeModeStatic,
     filteredScene: filteredScene3d,
     nodeWeightsMap,
-    nodeByCleanId,
+    nodeBySelectionKey,
     whatIfDetailsByBranch: whatIfDetailsByBranch3d,
     whatIfByPivotMap,
   } = sceneStatic;
@@ -66,41 +62,11 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     return evaluateCurrentCanvasDocScope(caseId, undefined, snap, wb.canvasScope).isSelectable;
   };
 
-  if (wb.canvasScope === "file") {
-    let prunedSelection = false;
-    for (const selId of Array.from(wb.selectedNodeIds)) {
-      const sNode = nodeByCleanId.get(selId);
-      if (sNode && !isCaseSelectableInFileScope(sNode.case_id)) {
-        wb.selectedNodeIds.delete(selId);
-        wb.pinnedDetailNodeIds.delete(selId);
-        prunedSelection = true;
-      }
-    }
-    if (wb.focusedNodeId) {
-      const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
-      const fNode = nodeByCleanId.get(cleanFocus);
-      if (fNode && !isCaseSelectableInFileScope(fNode.case_id)) {
-        const remaining = Array.from(wb.selectedNodeIds);
-        wb.focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
-        wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
-        prunedSelection = true;
-      }
-    }
-    if (prunedSelection) {
-      syncNodeDetailSelection({
-        selectedNodeIds: Array.from(wb.selectedNodeIds),
-        focusedNodeId: wb.focusedNodeId,
-      });
-      hooks.renderAgentContextBar();
-    }
-    if (wb.hoveredNodeId) {
-      const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
-      const hNode = nodeByCleanId.get(cleanHover);
-      if (hNode && !isCaseSelectableInFileScope(hNode.case_id)) {
-        wb.hoveredNodeId = null;
-        notifyCanvasNodePointerLeave(true);
-      }
-    }
+  if (shouldPruneByActiveFile()) {
+    pruneCanvasNodeSelection((key) => {
+      const node = nodeBySelectionKey.get(key);
+      return !node || isCaseSelectableInFileScope(node.case_id);
+    });
     if (wb.hoveredTerritoryId) {
       const hTerr = territories.get(wb.hoveredTerritoryId);
       if (hTerr && !getTerritoryScope(hTerr).isSelectable) {
@@ -118,15 +84,8 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     }
   }
 
-  // Normal Click (`!shiftKey`) selects ONLY the clicked node (`selectedNodeIds = {id}`, unpinned detail card).
-  // `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles nodes in `selectedNodeIds`
-  // and pins their expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
-  const selectedCleanId = wb.focusedNodeId ? wb.focusedNodeId.replace(/^#/, "") : null;
-  const hasSelection = wb.selectedNodeIds.size > 0 || selectedCleanId !== null;
-  const onlyFocused = selectedCleanId !== null &&
-    (wb.selectedNodeIds.size === 0 || (wb.selectedNodeIds.size === 1 && wb.selectedNodeIds.has(selectedCleanId)));
-  const isNodeSelected = (cleanId: string) =>
-    cleanId === selectedCleanId || (!onlyFocused && wb.selectedNodeIds.has(cleanId));
+  const selection = canvasFrameSelection();
+  const { focusedKey, hasSelection, isNodeSelected } = selection;
   const territorySpotlightId = resolveActiveTerritorySpotlightId(null, wb.hoveredTerritoryHeaderId);
   const hoveredEntitySpotlightName = territorySpotlightId
     ? null
@@ -138,7 +97,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     ? resolveEntitySpotlightNodeIds(activeEntitySpotlightName)
     : null;
   const spotlightSet = computeActiveSpotlightSet(
-    selectedCleanId,
+    focusedKey,
     territorySpotlightId,
     hoveredEntitySpotlightName,
   );
@@ -245,6 +204,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     filteredScene3d,
     getTerritoryScope,
     hasSelection,
+    selection,
     isNodeSelected,
     isoProject,
     mappedNodes,
@@ -258,7 +218,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     sandboxNodes,
     sceneStatic,
     scrubDate,
-    selectedCleanId,
+    focusedKey,
     spatialLayout3d,
     activeEntitySpotlightName,
     activeEntitySpotlightSet,
@@ -323,18 +283,18 @@ export function placeSandboxNodes3D(
   const hasHighlightedEntity = Boolean(activeEntitySpotlightName);
   // A neighbor receives half the spotlight brightness lift, never focus, a halo or a pinned caption.
   const neighbors = hasSelection && !hasHighlightedEntity && !activeTerritorySpotlightId && !wb.pluginSpotlightSet
-    ? scene.neighborIndex.neighborsFor(wb.selectedNodeIds, scene.selectedCleanId)
+    ? scene.neighborIndex.neighborsFor(scene.selection.selectedNodeIds, scene.focusedKey)
     : null;
   // Plain selection uses the same set for spotlight and membership. Transient
   // spotlights and a separately focused node retain their own lookup rules.
   const spotlightMatchesSelection = neighbors !== null && spotlightSet !== null &&
-    (wb.selectedNodeIds.size === 0 || !scene.selectedCleanId || wb.selectedNodeIds.has(scene.selectedCleanId));
+    (scene.selection.selectedNodeIds.size === 0 || !scene.focusedKey || scene.selection.selectedNodeIds.has(scene.focusedKey));
   const lightMixes = wb.nodeLightMix3DMap;
   const resetLights = lightMixes.size === 0;
   updateProjectionVersion(scene.rig);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const domDetailOverlay = isDomNodeDetailOverlayActive();
-  const checkPinned = !domDetailOverlay && wb.pinnedDetailNodeIds.size > 0;
+  const checkPinned = !domDetailOverlay && scene.selection.pinnedDetailNodeIds.size > 0;
   const frameDt = Math.max(0.004, Math.min(0.05, wb.lastFrameDt || 1 / 60));
   const liftAlpha = 1 - Math.exp(-15.0 * frameDt);
   const emphAlpha = 1 - Math.exp(-15.0 * frameDt);
@@ -414,7 +374,7 @@ export function placeSandboxNodes3D(
         : 0;
     const nodeWaveEnergy =
       causalWaveActive && docScopeState.isSelectable
-        ? sampleCausalWaveNodeEnergy(cleanId, waveNowSec)
+        ? sampleCausalWaveNodeEnergy(meta.selectionKey, waveNowSec)
         : 0;
     const waveLift = nodeWaveEnergy * 6.5;
     const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 11.0 : 0;
@@ -425,11 +385,11 @@ export function placeSandboxNodes3D(
     const effectiveScale3d =
       scale3d * (smoothPresence < 0.999 ? 0.78 + 0.22 * smoothPresence : 1.0) * morphExtrusionScale;
 
-    const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
-    const selectionMember = hasSelection && isNodeSelected(cleanId);
+    const isHovered = docScopeState.isSelectable && isReachedAtScrubber && meta.selectionKey === wb.hoveredNodeId;
+    const selectionMember = hasSelection && isNodeSelected(meta.selectionKey);
     const isSelected = docScopeState.isSelectable && isReachedAtScrubber && selectionMember;
     const isShiftPinned =
-      checkPinned && docScopeState.isSelectable && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
+      checkPinned && docScopeState.isSelectable && isReachedAtScrubber && scene.selection.pinnedDetailNodeIds.has(meta.selectionKey);
 
     if (!animCache.initialized) {
       animCache.lift = wb.nodeHoverLiftMap.get(temporalKey) ?? 0;
@@ -460,7 +420,8 @@ export function placeSandboxNodes3D(
       docScopeState.isSelectable &&
       (activeTerritorySpotlightId !== null
         ? inTerritorySpotlight
-        : spotlightMatchesSelection ? selectionMember : !spotlightSet || spotlightSet.has(cleanId));
+        : spotlightMatchesSelection ? selectionMember : !spotlightSet || spotlightSet.has(meta.selectionKey) ||
+          (meta.selectionKey !== cleanId && (activeEntitySpotlightSet ?? wb.pluginSpotlightSet)?.has(cleanId) === true));
     const isHighlightedEntity =
       docScopeState.isSelectable &&
       activeTerritorySpotlightId === null &&
@@ -720,7 +681,7 @@ export function placeSandboxNodes3D(
         smoothAccent: temporalState.accentHex,
         temporalPresence: smoothPresence,
         temporalPulse: temporalState.pulse,
-        waveSource: causalWaveActive && hasCausalWaveTargets(cleanId),
+        waveSource: causalWaveActive && hasCausalWaveTargets(meta.selectionKey),
         branchFocus,
         inSpotlight,
         isHighlightedEntity,
@@ -743,7 +704,7 @@ export function placeSandboxNodes3D(
       entry.smoothAccent = temporalState.accentHex;
       entry.temporalPresence = smoothPresence;
       entry.temporalPulse = temporalState.pulse;
-      entry.waveSource = causalWaveActive && hasCausalWaveTargets(cleanId);
+      entry.waveSource = causalWaveActive && hasCausalWaveTargets(meta.selectionKey);
       entry.branchFocus = branchFocus;
       entry.inSpotlight = inSpotlight;
       entry.isHighlightedEntity = isHighlightedEntity;

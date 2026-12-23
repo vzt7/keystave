@@ -125,7 +125,7 @@ export function routeWorkflowEdges2D(
     placedNodesByMappedIdx,
     primaryWorkflowEntries,
     sceneStatic,
-    selectedCleanId,
+    focusedKey,
     spotlightSet,
   } = scene;
   const { edgeSourceNodeIdx, edgeTargetNodeIdx, mappedNodes } = sceneStatic.activeModeStatic;
@@ -324,7 +324,7 @@ export function routeWorkflowEdges2D(
   const controlCache2dEmpty = wb.edgeSplineControlCache2D.size === 0;
 
   const effectiveSelectedCount2d =
-    wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
+    scene.selection.selectedNodeIds.size || (focusedKey ? 1 : 0);
   type PreparedEdge2D = {
     orderIdx: number;
     sIdx: number;
@@ -402,12 +402,12 @@ export function routeWorkflowEdges2D(
     const touchesOtherDoc = s.isOtherDoc || tNode.isOtherDoc;
     const bothOtherDoc = s.isOtherDoc && tNode.isOtherDoc;
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
-    const isSourceSelected = isNodeSelected(sClean);
-    const isTargetSelected = isNodeSelected(tClean);
+    const isSourceSelected = isNodeSelected(s.meta.selectionKey);
+    const isTargetSelected = isNodeSelected(tNode.meta.selectionKey);
     const isSourceHovered =
-      !touchesOtherDoc && wb.hoveredNodeId !== null && sClean === wb.hoveredNodeId;
+      !touchesOtherDoc && wb.hoveredNodeId !== null && s.meta.selectionKey === wb.hoveredNodeId;
     const isTargetHovered =
-      !touchesOtherDoc && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
+      !touchesOtherDoc && wb.hoveredNodeId !== null && tNode.meta.selectionKey === wb.hoveredNodeId;
 
     const portPair = resolvedPortPairByEdgeIdx[orderIdx];
     const sx = portPair ? portPair.sx : s.outPortX;
@@ -1137,7 +1137,7 @@ export function drawWorkflowEdges2D(
       } = edgeProfile;
       const edgeWave =
         causalWaveActive && !touchesOtherDoc
-          ? sampleCausalWaveEdgeEnergy(s.cleanId, tNode.cleanId, waveNowSec)
+          ? sampleCausalWaveEdgeEnergy(s.meta.selectionKey, tNode.meta.selectionKey, waveNowSec)
           : 0;
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);

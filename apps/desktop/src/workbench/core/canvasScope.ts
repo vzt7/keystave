@@ -7,7 +7,21 @@ import {
   resolveActiveCanvasDocEntry,
 } from "./hudModels.ts";
 import { wb } from "./state.ts";
-import type { CanvasDocScopeMode, RuntimeSnapshot, VaultFileEntry } from "./types.ts";
+import type { CanvasDocScopeMode, NodeSpatialLayout, RuntimeSnapshot, VaultFileEntry } from "./types.ts";
+
+// Navigation must not use the scope filter's substring fallback. A note, a
+// case and a principle can share an ID. Use the project's actual file name.
+export function findNodeDocument(id: string, tier?: string) {
+  if (!id) return;
+  const principle = tier === "principle";
+  return wb.SNAP?.vault_files?.find((entry) =>
+    (entry.id === id || entry.rel_path === id) && isCanvasDocVaultFile(entry) &&
+    (!tier || (entry.kind === "principle" || entry.rel_path.startsWith("principles/")) === principle));
+}
+
+export function nodeDocumentPath({ case_id: id, tier }: Pick<NodeSpatialLayout, "case_id" | "tier">): string {
+  return findNodeDocument(id, tier)?.rel_path ?? `${tier === "principle" ? "principles" : "cases"}/${id}.md`;
+}
 
 /** Resolves the vault file entry for a `case_id` across both `cases/` and `principles/` (never hardcoding `cases/`). */
 export function resolveCanvasDocVaultFile(

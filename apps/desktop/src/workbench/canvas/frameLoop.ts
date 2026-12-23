@@ -124,7 +124,7 @@ export function startCanvasFrameLoop(
       wb.activeTerritoryPadding,
       wb.layoutSolveGeneration,
       wb.canvasScope,
-      wb.focusedNodeId ?? "",
+      wb.focusedNodeKey ?? "",
       wb.selectedNodeIds.size,
       wb.pinnedDetailNodeIds.size,
       wb.hoveredNodeId ?? "",

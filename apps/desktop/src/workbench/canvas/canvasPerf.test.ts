@@ -100,6 +100,7 @@ import {
 } from "./gl/textAtlas.ts";
 import { CanvasGlHdrBloomPass } from "./gl/bloomPass.ts";
 import {
+  canvasWaveEdges,
   CAUSAL_WAVE_HOP_DELAY_SEC,
   CAUSAL_WAVE_MAX_EDGES,
   CAUSAL_WAVE_MAX_NODES,
@@ -185,6 +186,8 @@ import {
   isPointBeyondHorizon3D,
   shouldKeepNodeUnculled,
 } from "./viewCulling.ts";
+import { nodeSelectionKey } from "./nodeIdentity.ts";
+import { setSingleCanvasNodeSelection } from "./selection.ts";
 import { prepareWorkflowScene2D } from "./workflow2d/scene2d.ts";
 import {
   beginFrame,
@@ -4816,8 +4819,8 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     resetSceneStaticCache();
     try {
       const frame = stepFrameTheme("cosmos", 1 / 60);
-      const settle = (focus: string) => {
-        wb.focusedNodeId = focus;
+      const settle = (focus?: string) => {
+        if (focus) wb.focusedNodeId = focus;
         const scene = prepareSandboxScene3D(snap as never);
         for (let i = 0; i < 80; i++) placeSandboxNodes3D(frame, null, null, scene);
         return scene.placedNodesByMappedIdx.map((entry) => entry?.spotMix);
@@ -4826,7 +4829,38 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       // The branch edge inherits its source on main. The reverse pick uses only the main edge.
       assert.deepEqual(settle("branch-n1"), [1, 0, 0, 0.5]);
       assert.deepEqual(settle("branch-n3"), [0, 0.5, 1, 0]);
+
+      const key = nodeSelectionKey(step.node_id, branch);
+      for (const [branchId, expectedMix, expectedWires] of [
+        [branch, [0.5, 0, 0, 1], [branch]],
+        ["main", [0, 1, 0.5, 0], ["main"]],
+      ] as const) {
+        setSingleCanvasNodeSelection(step.node_id, false, branchId);
+        assert.deepEqual(settle(), expectedMix);
+        const scene = prepareSandboxScene3D(snap as never);
+        placeSandboxNodes3D(frame, null, null, scene);
+        const route = () => routeSandboxEdges3D(snap as never, scene, {
+          canvasRect3d: { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 },
+          sdfScene: { denseMotion: false },
+        } as never).preparedEdges3d;
+        assert.deepEqual(route().filter(e => e.edgeProfile.isDirectSelected).map(e => e.edgeMeta.edge.branch_id), expectedWires);
+        for (let i = 0; i < 40; i++) route();
+        assert.deepEqual(route().filter(e => e.isEdgeHighlighted).map(e => e.edgeMeta.edge.branch_id), expectedWires);
+        const workflow = prepareWorkflowScene2D(snap as never);
+        assert.equal(workflow.isNodeSelected(key), branchId === branch);
+        assert.equal(workflow.isNodeSelected("branch-n2"), branchId === "main");
+      }
+
+      const edges = canvasWaveEdges(snap as never, true);
+      assert.equal(canvasWaveEdges(snap as never, true), edges);
+      triggerCausalSelectionWave(key, edges, 10);
+      assert.ok(sampleCausalWaveEdgeEnergy("branch-n1", key, 10.18) > 0);
+      assert.equal(sampleCausalWaveEdgeEnergy("branch-n2", "branch-n3", 10.18), 0);
+      assert.equal(sampleCausalWaveNodeEnergy("branch-n2", 10.18), 0);
+      assert.deepEqual(canvasWaveEdges(snap as never, false), [snap.scene.edges[1]]);
     } finally {
+      setSingleCanvasNodeSelection(null);
+      resetCausalWaveForTest();
       resetSceneStaticCache();
       setHeadlessTestSnapshot(null);
     }

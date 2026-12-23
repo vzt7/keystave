@@ -11,6 +11,7 @@ import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "./asOfTime.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
+import { findNodeHitBox, nodeSelectionKey } from "./nodeIdentity.ts";
 import { resolveEntitySpotlightNodeIds } from "./nodeRenderModel.ts";
 import {
   collectDeterministicSceneWorldGeometry,
@@ -368,7 +369,8 @@ export function centerCameraOnNode(
 
   let targetBounds = nodeEntry?.projectedBounds ?? null;
   if (!targetBounds) {
-    const box = wb.renderedNodeHitBoxes.find((b) => b.node_id === cleanId);
+    const box = findNodeHitBox(wb.renderedNodeHitBoxes, cleanId, preferredBranch) ??
+      (preferredBranch !== "main" ? findNodeHitBox(wb.renderedNodeHitBoxes, cleanId, "main") : undefined);
     if (box) {
       let cx = box.wx + box.ww * 0.5;
       let cy = box.wy + box.wh * 0.5;
@@ -765,7 +767,7 @@ export function focusNodeSetOnCanvas(
   });
   if (!geom) return null;
 
-  const matched = geom.nodes.filter((e) => targetSet.has(e.cleanId));
+  const matched = geom.nodes.filter((e) => targetSet.has(nodeSelectionKey(e.cleanId, e.node.branch_id)));
   if (matched.length === 0) return null;
 
   if (

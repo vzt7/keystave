@@ -41,6 +41,7 @@ import {
   type AdaptiveInspectorDockMode,
 } from "../canvas/detailCard/nodeDetailStore.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { selectionBranchId, selectionNodeId } from "../canvas/nodeIdentity.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import {
   setSingleCanvasNodeSelection,
@@ -118,7 +119,9 @@ function resolveSceneNode(
   preferredBranchId?: string | null,
 ): NodeSpatialLayout | null {
   if (!targetCleanId || !snap.scene?.nodes) return null;
-  return findSceneNode(snap.scene.nodes, targetCleanId, preferredBranchId, snap.active_branch_id, "inspector") ?? null;
+  const node = findSceneNode(snap.scene.nodes, selectionNodeId(targetCleanId), preferredBranchId, snap.active_branch_id, "inspector");
+  if (preferredBranchId && (node?.branch_id || "main") !== preferredBranchId) return null;
+  return node ?? null;
 }
 
 function readStageMetrics(paneEl: HTMLElement | null): CanvasStageMetrics {
@@ -446,8 +449,8 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     metrics.stageMode === "canvas";
 
   const focusedNode = useMemo(
-    () => (isCanvasVisible && snap ? resolveSceneNode(snap, detailState.focusedNodeId) : null),
-    [isCanvasVisible, snap, detailState.focusedNodeId],
+    () => (isCanvasVisible && snap ? resolveSceneNode(snap, detailState.focusedNodeId, detailState.focusedBranchId) : null),
+    [isCanvasVisible, snap, detailState.focusedNodeId, detailState.focusedBranchId],
   );
   const focusedDetail = useMemo(
     () => (focusedNode && snap ? buildResolvedDetailData(snap, focusedNode) : null),
@@ -459,7 +462,8 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     if (!isCanvasVisible || !snap || detailState.gestureSuppressed || !detailState.peekNodeId) {
       return null;
     }
-    if (focusedNode && cleanNodeId(focusedNode.node_id) === detailState.peekNodeId) {
+    if (focusedNode && cleanNodeId(focusedNode.node_id) === detailState.peekNodeId &&
+        (focusedNode.branch_id || "main") === (detailState.peekBranchId || "main")) {
       return null;
     }
     return resolveSceneNode(snap, detailState.peekNodeId, detailState.peekBranchId);
@@ -578,7 +582,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
   const handleJumpToRelation = (rel: NodeCardRelation) => {
     if (rel.peerCaseId === null || rel.peerLineNumber === null) return;
     pushJumpReturnPoint();
-    void selectNodeOnCanvas(rel.peerCaseId, rel.peerLineNumber, rel.peerId);
+    void selectNodeOnCanvas(rel.peerCaseId, rel.peerLineNumber, rel.peerId, false, false, false, rel.peerBranchId);
     revealOnCanvas(
       { kind: "node", nodeId: rel.peerId, branchId: rel.peerBranchId },
       { motionEnergy: 0.85 },
@@ -600,13 +604,13 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     renderAgentContextBar();
   };
 
-  const handleOpenSource = (rawSource: string, nodeId: string) => {
+  const handleOpenSource = (rawSource: string, nodeId: string, branchId: string) => {
     pushJumpReturnPoint();
-    void openSourceCitation(rawSource, nodeId);
+    void openSourceCitation(rawSource, nodeId, branchId);
   };
 
   const handleOpenInDoc = (model: NodeDetailCardModel) => {
-    void selectNodeOnCanvas(model.caseId, model.lineNumber, model.cleanId, true);
+    void selectNodeOnCanvas(model.caseId, model.lineNumber, model.cleanId, true, false, false, model.branchId);
   };
 
   const renderAvatarImg = (entityName: string, size = 14) => {
@@ -744,7 +748,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 className="ks-nd-source-row"
                 data-nd-source={spec.raw}
                 title={spec.label}
-                onClick={() => handleOpenSource(spec.raw, model.cleanId)}
+                onClick={() => handleOpenSource(spec.raw, model.cleanId, model.branchId)}
               >
                 <span className="ks-nd-dot" style={{ background: "#818cf8" }} />
                 <span className="ks-nd-source-label">{spec.label}</span>
@@ -943,7 +947,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     detailState.selectedNodeIds.length > 1 && snap
       ? detailState.selectedNodeIds
           .map((id) => {
-            const nd = resolveSceneNode(snap, id);
+            const nd = resolveSceneNode(snap, id, selectionBranchId(id));
             if (!nd) return null;
             const st = statusAsOf(nd, snap.scrubber_timestamp);
             const dot = statusAccentColor(
@@ -953,8 +957,8 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
               nd.class || nd.kind,
               "#9A9892",
             );
-            const summary = formatNodeHumanSummary(id, 10);
-            const tooltip = formatNodeIdHoverTooltip(id, {
+            const summary = formatNodeHumanSummary(nd.node_id, 10, nd.branch_id);
+            const tooltip = formatNodeIdHoverTooltip(nd.node_id, {
               includeContent: true,
               includePurpose: true,
               preferredBranchId: nd.branch_id,
@@ -1086,7 +1090,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
               <div ref={ndTabsRef} className="ks-nd-tabs" role="tablist">
                 <span className="ks-tab-slider ks-nd-tab-slider" data-slot="tab-slider" aria-hidden="true" />
                 {multiSelectNodes.map((item) => {
-                  const isActive = item.id === focusedModel.cleanId;
+                  const isActive = item.id === detailState.focusedNodeId;
                   return (
                     <div
                       key={item.id}
@@ -1104,7 +1108,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                         type="button"
                         className="ks-nd-tab-remove"
                         aria-label={tf("card.removeSelectedTip", { id: item.summary })}
-                        title={tf("card.removeSelectedTip", { id: `#${item.id}` })}
+                        title={tf("card.removeSelectedTip", { id: `#${selectionNodeId(item.id)}` })}
                         onClick={(ev) => handleRemoveMultiTab(ev, item.id)}
                       >
                         <Icon name="close" />

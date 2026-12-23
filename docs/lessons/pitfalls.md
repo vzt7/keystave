@@ -155,7 +155,7 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 ## Drawer and editor
 
 ### [PIT-72] Rapid B → C → B clicks leave C open
-- Keep file opens ordered across snapshots. Guarded by `documentSession.test.tsx`.
+- Order opens across views. Apply focus and jump effects only for the latest destination. Guarded by `documentSession.test.tsx`.
 
 ### [PIT-55] Cross-project undo
 - Reset history on [document switches](../modules/workbench-and-editor.md). Guarded by `documentSession.test.tsx` and `ipc_contract_tests.rs`.
@@ -260,10 +260,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 - **Rule**: Hoist whole-scene work behind signatures (`createNodeDecoratorResolver`, `resolveObstacleAware2DSplineMemoized`) and prewarm the inactive dimension (`dimensionPrewarm.ts`) ([canvas-engine.md](../modules/canvas-engine.md), [plugin-kernel.md](../modules/plugin-kernel.md)).
 - **Guard**: `pluginSystem.test.ts` and `workbench.test.ts` memoization & prewarm tests.
 
-### [PIT-41] Per-frame whole-scene maps, sorts and unbounded obstacle routing freeze 1k–10k graphs
-- **Cause**: Per-frame whole-graph maps/sorts and `O(E × V)` obstacle scans ran inside `rAF`.
-- **Rule**: Cache snapshot state in `SceneStatic` (`sceneStatic.ts`), cull before bucketed draw order, route via `UniformSpatialGrid` within `ROUTE_BUDGET_MS`, and grow GPU buffers unboundedly ([canvas-engine.md](../modules/canvas-engine.md)).
-- **Guard**: `canvasPerf.test.ts` `SceneStatic`, spatial grid, and buffer capacity tests.
+### [PIT-41] Per-frame scans stall large graphs
+- Cache `SceneStatic`, cull before bucket sorting and budget spatial queries ([canvas-engine.md](../modules/canvas-engine.md)). `canvasPerf.test.ts` guards scene reuse, deferred routes and buffer growth.
 
 ### [PIT-42] Background snapshot polling causes periodic stalls on large vaults
 - **Cause**: 2 s polls serialized multi-MB `snapshot_state` payloads and re-synced unchanged vaults.
@@ -402,3 +400,6 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ### [PIT-71] False copy confirmation
 - Await the [clipboard write](../../DESIGN.md#copy-feedback). Guarded by `CopyFeedback.test.tsx` and `sidebarExplorerDom.test.tsx`.
+
+### [PIT-73] Selecting a branch step lights its mainline twin
+- Match selected endpoints by branch and ID. Guarded by `canvasPerf.test.ts` and `CanvasNodeDetailIsland.test.tsx`.

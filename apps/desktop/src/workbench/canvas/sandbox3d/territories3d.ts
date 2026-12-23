@@ -79,7 +79,7 @@ export function layoutSandboxTerritories3D(
   activelyDraggedTerritoryId: string | null,
   scene: SandboxScene3D,
 ) {
-  const { getTerritoryScope, isoProject, rig, selectedCleanId, territoryBounds } = scene;
+  const { getTerritoryScope, isoProject, rig, focusedKey, territoryBounds } = scene;
   // World-space center of the current visible viewport
   const viewCenterWorldX = (getVisibleCanvasCenterX(viewportW) - wb.panX) / wb.zoom;
   const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
@@ -198,7 +198,7 @@ export function layoutSandboxTerritories3D(
         ? activeTerritorySpotlightId === tid
         : bnd.hasFocusedOrHoveredNode ||
           wb.hoveredTerritoryId === tid ||
-          (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+          (wb.hoveredTerritoryId === null && focusedKey === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = wb.territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
     const targetFocus =

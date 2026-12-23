@@ -1,4 +1,5 @@
 // Canvas click: chips, swimlane / territory headers, node selection and background clicks.
+import { territoryDocumentId } from "../../layout/territoryIdentity.ts";
 import { renderAgentContextBar } from "../../agent/agentRender.ts";
 import { showToast } from "../../core/dom.ts";
 import { t } from "../../core/i18n.ts";
@@ -283,7 +284,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
     const clickedTerritoryHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
     if (clickedTerritoryHeader) {
       wb.pluginHost?.emitTerritoryClick({
-        caseId: clickedTerritoryHeader.case_id,
+        caseId: territoryDocumentId(clickedTerritoryHeader.case_id),
         relPath: clickedTerritoryHeader.rel_path,
       });
       // Do not center or pan the camera on territory title click so zoomed viewports never lose context

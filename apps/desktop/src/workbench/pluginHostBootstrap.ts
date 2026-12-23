@@ -22,11 +22,11 @@ import { handleCanvasViewUnregistered, syncCanvasViewsWithHost } from "./canvasV
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import { widenCanvasScopeToProject } from "./canvas/scopeSync.ts";
-import { canvasKeyForDocumentId, syncCanvasSelectionState } from "./canvas/selection.ts";
+import { canvasKeyForDocumentId, findSelectedCanvasNode, syncCanvasSelectionState } from "./canvas/selection.ts";
 import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { evaluateCurrentCanvasDocScope, nodeDocumentPath } from "./core/canvasScope.ts";
-import { cleanNodeIdOf, findSnapNode, showToast } from "./core/dom.ts";
+import { cleanNodeIdOf, showToast } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
 import { previewSnapshot } from "./core/ipcSnapshots.ts";
 import { t } from "./core/i18n.ts";
@@ -154,8 +154,8 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       if (wb.activeStageMode === "preview") {
         expandRightDrawer({ exitPreviewToCanvas: true });
       }
+      const key = canvasKeyForDocumentId(cleanId);
       if (options?.select !== false) {
-        const key = canvasKeyForDocumentId(cleanId);
         syncCanvasSelectionState({
           selectedNodeIds: [key],
           pinnedDetailNodeIds: options?.pinDetailCard ? [key] : [],
@@ -163,11 +163,9 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         });
       }
       if (options?.openDoc) {
-        const node = findSnapNode(cleanId);
-        if (node?.case_id) {
-          void navigateDocument(nodeDocumentPath(node), "reload");
-          expandRightDrawer({ view: "doc" });
-        }
+        const node = findSelectedCanvasNode(key);
+        const path = node ? nodeDocumentPath(node) : "";
+        void navigateDocument(path, "reload", () => expandRightDrawer({ view: "doc" }));
       }
       revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.85 });
     },
@@ -249,13 +247,15 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     }),
     scrollToNode: (nodeId) => {
       const cleanId = cleanNodeIdOf(nodeId);
-      const node = findSnapNode(cleanId);
-      if (node) {
+      const key = canvasKeyForDocumentId(cleanId);
+      const node = findSelectedCanvasNode(key);
+      const path = node ? nodeDocumentPath(node) : "";
+      void navigateDocument(path, "ensure", () => {
+        const current = findSelectedCanvasNode(key);
+        if (!current || nodeDocumentPath(current) !== path) return;
         expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
-        void navigateDocument(nodeDocumentPath(node), "ensure", () => {
-          jumpToEditorLine(node.line_number, cleanId, true);
-        });
-      }
+        jumpToEditorLine(current.line_number, cleanId, true);
+      });
       revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.7 });
     },
     replaceActiveFileBody: (newBodyOrFullMarkdown) => {

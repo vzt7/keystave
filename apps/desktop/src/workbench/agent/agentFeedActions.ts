@@ -430,7 +430,9 @@ async function executeAgentActionChip(
     return navigateDocument(val, "reload", () => {
       expandRightDrawer({ view: "doc" });
       const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === val);
-      if (vf && vf.kind !== "source") revealOnCanvas({ kind: "territory", caseId: vf.id });
+      if (vf && vf.kind !== "source") {
+        revealOnCanvas({ kind: "territory", caseId: vf.id, relPath: vf.rel_path, widenScope: false });
+      }
     });
   }
   if (kind === "open_canvas") {

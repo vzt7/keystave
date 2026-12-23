@@ -1,7 +1,7 @@
 // Settled viewport metrics and deterministic scene world bounds for camera framing.
+import { nodeTerritoryKey } from "../layout/territoryIdentity.ts";
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
-import { isPrincipleTierNode } from "../../modeCatalog.ts";
 import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
@@ -534,17 +534,7 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     if (!isNodeKnownAsOf(n, scrubDate)) {
       continue;
     }
-    let territoryKey = n.case_id;
-    if (!territories.has(territoryKey)) {
-      const matched = Array.from(territories.values()).find(
-        (tItem) =>
-          tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && isPrincipleTierNode(n)),
-      );
-      if (matched) {
-        territoryKey = matched.case_id;
-      }
-    }
+    const territoryKey = nodeTerritoryKey(n, territories);
     if (!territories.has(territoryKey)) continue;
     visibleNodes.push({ n, territoryKey });
     territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);

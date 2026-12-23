@@ -244,11 +244,14 @@ test("a canvas click and Shift-click preserve same-ID branch steps across inspec
     const click = (clientX: number, shiftKey = false) => fireEvent.click(canvas, { clientX, clientY: 20, shiftKey });
     click(120);
     expect(inspector.textContent).toContain(clone.content);
+    expect(inspector.querySelector('[data-nd-action="open-doc"], [data-nd-open-doc]')).toBeNull();
+    expect(wb.pendingCanvasEditorJump).toBeNull();
     expect(wb.focusedNodeId).toBe(main.node_id);
     const pivot = () => findNodeHitBox(wb.renderedNodeHitBoxes, wb.focusedNodeId!, selectionBranchId(wb.focusedNodeKey!));
     expect(pivot()?.wx).toBe(100);
     expect(findNodeHitBox(wb.renderedNodeHitBoxes, main.node_id, "what-if/absent")).toBeUndefined();
     click(20, true);
+    expect(inspector.querySelector('[data-nd-action="open-doc"]')).not.toBeNull();
     expect(pivot()?.wx).toBe(0);
     expect(getCurrentCanvasSelectionState().pinnedDetailNodeIds).toHaveLength(2);
     expect(selectedDocumentIds(wb.selectedNodeIds)).toEqual([main.node_id]);

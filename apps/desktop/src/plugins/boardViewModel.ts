@@ -1,3 +1,6 @@
+import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../diffAndWhatIf.ts";
+import { nodeSelectionKey, resolveEdgeEndpointIndex } from "../workbench/canvas/nodeIdentity.ts";
+import { indexTerritoryFiles, nodeTerritoryKey } from "../workbench/layout/territoryIdentity.ts";
 import {
   DEFAULT_CLASS_LABELS,
   isNodeClass,
@@ -10,7 +13,6 @@ import type {
   NodeClass,
   NodeMaturity,
   NodeSpatialLayout,
-  VaultFileEntry,
   WorkbenchSnapshot,
 } from "../types.ts";
 import type {
@@ -80,6 +82,8 @@ export type BoardCausalRelationKind = "upstream" | "downstream" | "falsifies";
 
 export interface BoardIndexedCard {
   readonly node: NodeSpatialLayout;
+  /** A simulated status must never authorize a write to its mainline owner. */
+  readonly projectedStatus: boolean;
   readonly cleanId: string;
   readonly branchId: string;
   readonly key: string;
@@ -383,19 +387,24 @@ function resolveFirstSource(node: NodeSpatialLayout): { count: number; first: st
 /** Builds the structural document/card index in Markdown document order (`cases` then `principles`). */
 export function buildBoardProjectIndex(
   snapshot: WorkbenchSnapshot | null | undefined,
+  view?: Pick<CanvasViewState, "branchId" | "showAllWhatIfBranches">,
 ): BoardProjectIndex {
   const vaultFiles = snapshot?.vault_files ?? [];
-  const sceneNodes = snapshot?.scene?.nodes ?? [];
-  const sceneEdges = snapshot?.scene?.edges ?? [];
+  const nodes = snapshot?.scene?.nodes ?? [];
+  const edges = snapshot?.scene?.edges ?? [];
+  const branch = view?.branchId ?? snapshot?.active_branch_id ?? "main";
+  const compare = view?.showAllWhatIfBranches ?? true;
+  // Only the selected branch can override the status of an inherited mainline card.
+  const projected = nodes.some(n => n.branch_id && n.branch_id !== "main")
+    ? filterAndOverlayCounterfactualScene(nodes, edges, branch, compare)
+    : null;
+  const sceneNodes = projected?.renderableNodes ?? nodes;
+  const sceneEdges = projected?.renderableEdges ?? edges;
   const entityNames = snapshot?.entity_names ?? [];
 
   const sourceFileCount = vaultFiles.filter((vf) => vf.kind === "source").length;
-  const orderedDocFiles: VaultFileEntry[] = [
-    ...vaultFiles.filter((vf) => vf.kind === "case"),
-    ...vaultFiles.filter((vf) => vf.kind === "principle"),
-  ];
+  const orderedDocFiles = indexTerritoryFiles(vaultFiles);
   const hasCases = vaultFiles.some((vf) => vf.kind === "case");
-  const firstPrinciple = orderedDocFiles.find((vf) => vf.kind === "principle");
 
   const docMetaMap = new Map<
     string,
@@ -410,18 +419,17 @@ export function buildBoardProjectIndex(
   const docTitleById = new Map<string, string>();
   const orderedDocIds: string[] = [];
 
-  for (const vf of orderedDocFiles) {
-    if (docMetaMap.has(vf.id)) continue;
+  for (const [docKey, vf] of orderedDocFiles) {
     const title = vf.title?.trim() || vf.id;
-    docMetaMap.set(vf.id, {
-      id: vf.id,
+    docMetaMap.set(docKey, {
+      id: docKey,
       relPath: vf.rel_path,
       title,
       kind: vf.kind === "principle" ? "principle" : "case",
       rawCards: [],
     });
-    docTitleById.set(vf.id, title);
-    orderedDocIds.push(vf.id);
+    docTitleById.set(docKey, title);
+    orderedDocIds.push(docKey);
   }
 
   // Single O(E) pass for causal neighbor lookup, degree metrics, and positive ground presence.
@@ -443,10 +451,22 @@ export function buildBoardProjectIndex(
     }
   };
 
+  const positions = new Map<string, number>();
+  if (projected) {
+    sceneNodes.forEach((n, i) => positions.set(nodeSelectionKey(n.node_id, n.branch_id), i));
+  }
+  const endpoint = (id: string, branchId: string) => {
+    const clean = nodeSelectionKey(id);
+    if (!branchId || branchId === "main") return clean;
+    const index = resolveEdgeEndpointIndex(positions, clean, branchId);
+    return index < 0 ? "" : nodeSelectionKey(clean, sceneNodes[index].branch_id);
+  };
+
   for (let i = 0; i < sceneEdges.length; i++) {
     const e = sceneEdges[i];
-    const u = e.source_id.replace(/^#/, "");
-    const v = e.target_id.replace(/^#/, "");
+    if (!shouldShowNodeInBranchView(e.branch_id, branch, compare)) continue;
+    const u = endpoint(e.source_id, e.branch_id);
+    const v = endpoint(e.target_id, e.branch_id);
     if (!u || !v) continue;
 
     const pol = (e.polarity || "").toLowerCase();
@@ -473,37 +493,30 @@ export function buildBoardProjectIndex(
 
   for (let i = 0; i < sceneNodes.length; i++) {
     const node = sceneNodes[i];
-    let targetDocId = node.case_id;
+    const targetDocId = nodeTerritoryKey(node, orderedDocFiles) || "default";
     if (!docMetaMap.has(targetDocId)) {
-      if (firstPrinciple && isPrincipleTierNode(node)) {
-        targetDocId = firstPrinciple.id;
-      } else {
-        const isPrinciple = isPrincipleTierNode(node);
-        const kind: "case" | "principle" = isPrinciple ? "principle" : "case";
-        const fallbackId = targetDocId || "default";
-        targetDocId = fallbackId;
-        if (!docMetaMap.has(fallbackId)) {
-          docMetaMap.set(fallbackId, {
-            id: fallbackId,
-            relPath: `${kind === "principle" ? "principles" : "cases"}/${fallbackId}.md`,
-            title: fallbackId,
-            kind,
-            rawCards: [],
-          });
-          docTitleById.set(fallbackId, fallbackId);
-          orderedDocIds.push(fallbackId);
-        }
-      }
+      const kind = isPrincipleTierNode(node) ? "principle" : "case";
+      const id = node.case_id || "default";
+      docMetaMap.set(targetDocId, {
+        id: targetDocId,
+        relPath: `${kind === "principle" ? "principles" : "cases"}/${id}.md`,
+        title: id,
+        kind,
+        rawCards: [],
+      });
+      docTitleById.set(targetDocId, id);
+      orderedDocIds.push(targetDocId);
     }
 
     const bucket = docMetaMap.get(targetDocId)!;
     const cleanId = node.node_id.replace(/^#/, "");
     const branchId = node.branch_id && node.branch_id.trim() ? node.branch_id : "main";
+    const key = nodeSelectionKey(cleanId, branchId);
     const kindKey = String(node.kind || "evidence").trim();
     const nodeClass = normalizeBoardNodeClass(node.class);
     const { entities, allEntities } = extractBoardCardEntities(node.content ?? "", entityNames);
     const { count: sourceCount, first: firstSource } = resolveFirstSource(node);
-    const hasPositiveGround = groundedIds.has(cleanId) || sourceCount > 0;
+    const hasPositiveGround = groundedIds.has(key) || sourceCount > 0;
     const isUngrounded =
       (nodeClass === "decision" || nodeClass === "claim" || nodeClass === "principle") &&
       !hasPositiveGround;
@@ -522,9 +535,10 @@ export function buildBoardProjectIndex(
 
     bucket.rawCards.push({
       node,
+      projectedStatus: branchId === "main" && !!projected?.counterfactualMainStatusOverrides.has(cleanId),
       cleanId,
       branchId,
-      key: `${cleanId}::${branchId}`,
+      key,
       docId: bucket.id,
       docRelPath: bucket.relPath,
       docTitle: bucket.title,
@@ -539,8 +553,8 @@ export function buildBoardProjectIndex(
       allEntities,
       sourceCount,
       firstSource,
-      inDegree: inDegreeMap.get(cleanId) ?? 0,
-      outDegree: outDegreeMap.get(cleanId) ?? 0,
+      inDegree: inDegreeMap.get(key) ?? 0,
+      outDegree: outDegreeMap.get(key) ?? 0,
       hasPositiveGround,
       isUngrounded,
       searchBlob: searchParts.join("\n").toLowerCase(),
@@ -651,16 +665,22 @@ function matchesSearchTokens(blob: string, tokens: readonly string[]): boolean {
   return true;
 }
 
-export function projectBoardColumns(params: ProjectBoardColumnsParams): BoardSliceProjection {
-  const { index, api, structuralVersion, state, groupBy, quickFilter, searchQuery, sortBy, modeSchema } =
-    params;
-  const trimmedSearch = searchQuery.trim().toLowerCase();
+/** Both the cache lookup and the projection must include the same scope and filter inputs. */
+export function boardSliceKey(params: ProjectBoardColumnsParams): string {
+  const { structuralVersion, state, groupBy, quickFilter, searchQuery, sortBy, modeSchema } = params;
   const modeId = typeof modeSchema === "string" ? modeSchema : (modeSchema?.id ?? "");
-  const scopeKey =
-    state.scope === "file"
-      ? `file:${state.activeCanvasDocRelPath ?? state.activeFilePath ?? ""}`
-      : "project";
-  const sliceKey = `${structuralVersion}|${scopeKey}|${state.branchId}|${state.showAllWhatIfBranches ? 1 : 0}|${state.scrubberTimestamp ?? ""}|${groupBy}|${quickFilter}|${trimmedSearch}|${sortBy}|${state.lang}|${modeId}`;
+  return JSON.stringify([
+    structuralVersion, state.scope,
+    state.scope === "file" ? state.activeCanvasDocRelPath ?? state.activeFilePath : "",
+    state.branchId, state.showAllWhatIfBranches, state.scrubberTimestamp,
+    groupBy, quickFilter, searchQuery.trim().toLowerCase(), sortBy, state.lang, modeId,
+  ]);
+}
+
+export function projectBoardColumns(params: ProjectBoardColumnsParams): BoardSliceProjection {
+  const { index, api, state, groupBy, quickFilter, searchQuery, sortBy, modeSchema } = params;
+  const trimmedSearch = searchQuery.trim().toLowerCase();
+  const sliceKey = boardSliceKey(params);
 
   const scrubberDay = normalizeIsoDate(state.scrubberTimestamp);
   const searchTokens = trimmedSearch ? trimmedSearch.split(/\s+/).filter(Boolean) : [];
@@ -701,7 +721,7 @@ export function projectBoardColumns(params: ProjectBoardColumnsParams): BoardSli
     }
     if (
       state.scope === "file" &&
-      !api.evaluateDocScope(card.node.case_id, card.docRelPath).isSelectable
+      !api.evaluateDocScope(card.node.case_id, card.docRelPath, card.node.tier).isSelectable
     ) {
       continue;
     }

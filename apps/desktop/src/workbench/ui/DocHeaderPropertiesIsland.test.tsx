@@ -139,3 +139,23 @@ test("a stale sandbox selection never offers to edit its namesake on main", () =
   fireEvent.click(document.getElementById("doc-edit-node-btn")!);
   expect(inspectorCalls).toEqual([{ mode: "edit", nodeId: "d-1", caseId: "c1", branchId: branch }]);
 });
+
+test("document titles, implicit citations and node creation use the exact tier and authored ID", () => {
+  const snap = makeSnap("principles/c1.md");
+  snap.vault_files.push({ id: "c1", rel_path: snap.active_file_path, title: "Rule set", kind: "principle" });
+  snap.scene.nodes.push({ ...snap.scene.nodes[0], node_id: "#p-1", tier: "principle", sources: ["sources/p.md"] });
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  render(<DocHeaderPropertiesIsland />);
+  expect(document.getElementById("active-tab-filename")?.textContent).toContain("Rule set");
+  const citations = () => Array.from(document.querySelectorAll(".smb-source-chip"), el => el.getAttribute("data-source-node"));
+  expect(citations()).toEqual(["p-1"]);
+  const renamed = { ...snap, active_file_path: "cases/custom-name.md", vault_files: snap.vault_files.map(
+    file => file.kind === "case" ? { ...file, rel_path: "cases/custom-name.md" } : file,
+  ) };
+  wb.SNAP = renamed;
+  act(() => hudStore.getState().setSnapshot(renamed));
+  expect(citations()).toEqual(["d-1"]);
+  fireEvent.click(document.getElementById("doc-add-node-btn")!);
+  expect(inspectorCalls).toEqual([{ mode: "create", caseId: "c1", branchId: "main" }]);
+});

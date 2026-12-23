@@ -88,7 +88,6 @@ import type { WorkflowScene2D } from "./scene2d.ts";
 const obstacleGrid2d = new UniformSpatialGrid<CardObstacleBox2D>();
 const reusableLocalObstacles2d: CardObstacleBox2D[] = [];
 const reusableSceneCardObstacles2D: CardObstacleBox2D[] = [];
-const reusableCardObstacleByCleanId = new Map<string, CardObstacleBox2D>();
 const reusableCardObstacleByMappedIdx: Array<CardObstacleBox2D | undefined> = [];
 const reusableResolvedPortPairByEdgeIdx: Array<AdaptiveEdgePortPair2D | undefined> = [];
 const reusableOutgoingEdgesByNodePort = new Map<
@@ -156,7 +155,6 @@ export function routeWorkflowEdges2D(
   geometryDigest2d >>>= 0;
 
   const sceneCardObstacles2D = reusableSceneCardObstacles2D;
-  const cardObstacleByCleanId = reusableCardObstacleByCleanId;
   const cardObstacleByMappedIdx = reusableCardObstacleByMappedIdx;
   const resolvedPortPairByEdgeIdx = reusableResolvedPortPairByEdgeIdx;
 
@@ -166,7 +164,6 @@ export function routeWorkflowEdges2D(
     lastGeometryDigest2d = geometryDigest2d;
 
     sceneCardObstacles2D.length = 0;
-    cardObstacleByCleanId.clear();
     cardObstacleByMappedIdx.length = mappedNodes.length;
     for (let i = 0; i < mappedNodes.length; i++) {
       const item = placedNodesByMappedIdx[i];
@@ -174,11 +171,10 @@ export function routeWorkflowEdges2D(
         cardObstacleByMappedIdx[i] = undefined;
         continue;
       }
-      const cleanId = item.cleanId;
       const restOffsetX = (CARD_W - item.restCardW) * 0.5;
       const restOffsetY = (CARD_H - item.restCardH) * 0.5;
       const box: CardObstacleBox2D = {
-        id: cleanId,
+        id: item.meta.selectionKey,
         x: item.wx + restOffsetX,
         y: item.wy + restOffsetY,
         w: item.restCardW,
@@ -186,9 +182,6 @@ export function routeWorkflowEdges2D(
       };
       sceneCardObstacles2D.push(box);
       cardObstacleByMappedIdx[i] = box;
-      if (!cardObstacleByCleanId.has(cleanId) || item.node.branch_id === "main") {
-        cardObstacleByCleanId.set(cleanId, box);
-      }
     }
     obstacleGrid2d.rebuild(sceneCardObstacles2D, cardObstacleBounds2D);
 
@@ -219,16 +212,15 @@ export function routeWorkflowEdges2D(
         resolvedPortPairByEdgeIdx[orderIdx] = undefined;
         continue;
       }
-      const { sClean, tClean } = staticEdges[orderIdx];
       const sBox = cardObstacleByMappedIdx[sIdx] ?? {
-        id: sClean,
+        id: s.meta.selectionKey,
         x: s.wx + (CARD_W - s.restCardW) * 0.5,
         y: s.wy + (CARD_H - s.restCardH) * 0.5,
         w: s.restCardW,
         h: s.restCardH,
       };
       const tBox = cardObstacleByMappedIdx[tIdx] ?? {
-        id: tClean,
+        id: tNode.meta.selectionKey,
         x: tNode.wx + (CARD_W - tNode.restCardW) * 0.5,
         y: tNode.wy + (CARD_H - tNode.restCardH) * 0.5,
         w: tNode.restCardW,
@@ -237,7 +229,7 @@ export function routeWorkflowEdges2D(
       const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, wb.activeLayoutAlgo);
       resolvedPortPairByEdgeIdx[orderIdx] = portPair;
 
-      const outKey = `${sClean}::${portPair.sourceSide}`;
+      const outKey = `${s.meta.selectionKey}::${portPair.sourceSide}`;
       let outList = outgoingEdgesByNodePort.get(outKey);
       if (!outList) {
         outList = [];
@@ -248,7 +240,7 @@ export function routeWorkflowEdges2D(
         sortCoord: portFanSortCoord(portPair.sourceSide, portPair.tx, portPair.ty),
       });
 
-      const inKey = `${tClean}::${portPair.targetSide}`;
+      const inKey = `${tNode.meta.selectionKey}::${portPair.targetSide}`;
       let inList = incomingEdgesByNodePort.get(inKey);
       if (!inList) {
         inList = [];
@@ -337,8 +329,6 @@ export function routeWorkflowEdges2D(
     e: EdgeCurveLayout;
     s: NonNullable<typeof placedNodesByMappedIdx[number]>;
     tNode: NonNullable<typeof placedNodesByMappedIdx[number]>;
-    sClean: string;
-    tClean: string;
     fanEdgeId: string;
     ctrlCacheKey: string;
     sx: number;
@@ -374,8 +364,6 @@ export function routeWorkflowEdges2D(
     const edgeMeta = staticEdges[orderIdx];
     const {
       edge: e,
-      sClean,
-      tClean,
       fanEdgeId,
       edgeKey2d: edgeKey,
       ctrlCacheKey2d: ctrlCacheKey,
@@ -403,7 +391,7 @@ export function routeWorkflowEdges2D(
 
     const touchesOtherDoc = s.isOtherDoc || tNode.isOtherDoc;
     const bothOtherDoc = s.isOtherDoc && tNode.isOtherDoc;
-    const isCrossDoc = s.node.case_id !== tNode.node.case_id;
+    const isCrossDoc = s.meta.territoryKey !== tNode.meta.territoryKey;
     const isSourceSelected = isNodeSelected(s.meta.selectionKey);
     const isTargetSelected = isNodeSelected(tNode.meta.selectionKey);
     const isSourceHovered =
@@ -541,8 +529,6 @@ export function routeWorkflowEdges2D(
       e,
       s,
       tNode,
-      sClean,
-      tClean,
       fanEdgeId,
       ctrlCacheKey,
       sx,
@@ -587,8 +573,6 @@ export function routeWorkflowEdges2D(
       sIdx,
       tIdx,
       edgeMeta,
-      sClean,
-      tClean,
       ctrlCacheKey,
       sx,
       sy,
@@ -597,6 +581,8 @@ export function routeWorkflowEdges2D(
       isEdgeHighlighted,
     } = item;
     const { anim2d } = edgeMeta;
+    const sourceId = item.s.meta.selectionKey;
+    const targetId = item.tNode.meta.selectionKey;
     const portPair = resolvedPortPairByEdgeIdx[orderIdx];
     const prevOffsets = anim2d.offsets;
     const prevMemo = anim2d.memo;
@@ -732,8 +718,8 @@ export function routeWorkflowEdges2D(
         solveMemo = resolveObstacleAware2DSplineMemoized(
           prevMemo,
           {
-            sourceId: sClean,
-            targetId: tClean,
+            sourceId,
+            targetId,
             sx,
             sy,
             tx,
@@ -742,8 +728,8 @@ export function routeWorkflowEdges2D(
             sourceSide: portPair?.sourceSide ?? "right",
             targetSide: portPair?.targetSide ?? "left",
             obstacles: localObstacles,
-            sourceBox: cardObstacleByMappedIdx[sIdx] ?? cardObstacleByCleanId.get(sClean),
-            targetBox: cardObstacleByMappedIdx[tIdx] ?? cardObstacleByCleanId.get(tClean),
+            sourceBox: cardObstacleByMappedIdx[sIdx],
+            targetBox: cardObstacleByMappedIdx[tIdx],
             outFanOffsetY: outFanOffsetByEdgeIdx[orderIdx] ?? 0,
             inFanOffsetY: inFanOffsetByEdgeIdx[orderIdx] ?? 0,
             prevOffsets,
@@ -832,7 +818,7 @@ export function routeWorkflowEdges2D(
       const candCurve = { sx, sy, c1x: candC1x, c1y: candC1y, c2x: candC2x, c2y: candC2y, tx, ty };
       for (let oi = 0; oi < trunkObs.length; oi++) {
         const ob = trunkObs[oi]!;
-        if (ob.id === sClean || ob.id === tClean) continue;
+        if (ob.id === sourceId || ob.id === targetId) continue;
         if (doesCubicBezierIntersectCardBox2D(candCurve, ob, false, 4, 6)) {
           hitAny = true;
           if (ob.y < hitMinY) hitMinY = ob.y;
@@ -854,7 +840,7 @@ export function routeWorkflowEdges2D(
         let liftedBlocked = false;
         for (let oi = 0; oi < trunkObs.length; oi++) {
           const ob = trunkObs[oi]!;
-          if (ob.id === sClean || ob.id === tClean) continue;
+          if (ob.id === sourceId || ob.id === targetId) continue;
           if (doesCubicBezierIntersectCardBox2D(liftedCurve, ob, false, 4, 6)) {
             liftedBlocked = true;
             break;

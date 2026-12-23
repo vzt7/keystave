@@ -394,7 +394,7 @@ export interface CanvasCardActionChipExtension {
 /** Something the workbench or host wants the active canvas view to bring into view. */
 export type CanvasRevealTarget =
   | { readonly kind: "node"; readonly nodeId: string; readonly branchId?: string }
-  | { readonly kind: "territory"; readonly caseId: string; readonly widenScope?: boolean }
+  | { readonly kind: "territory"; readonly caseId: string; readonly relPath?: string; readonly widenScope?: boolean }
   | { readonly kind: "whatIf"; readonly focus: WhatIfFocusTarget }
   | { readonly kind: "entity"; readonly entity: string }
   | {
@@ -449,6 +449,12 @@ export interface CanvasViewSize {
   readonly dpr: number;
 }
 
+/** Stable identity of a rendered node. Main and a local step may share a document ID. */
+export interface CanvasViewNodeRef {
+  readonly nodeId: string;
+  readonly branchId: string;
+}
+
 /** Shared workbench state observed by an active `canvas.view` plugin. */
 export interface CanvasViewState {
   readonly projectId: string | null;
@@ -463,6 +469,10 @@ export interface CanvasViewState {
   readonly selectedNodeIds: readonly string[];
   readonly focusedNodeId: string | null;
   readonly hoveredNodeId: string | null;
+  /** Exact identities when supported by the host. The ID-only fields remain document-scoped. */
+  readonly selectedNodes?: readonly CanvasViewNodeRef[];
+  readonly focusedNode?: CanvasViewNodeRef | null;
+  readonly hoveredNode?: CanvasViewNodeRef | null;
   readonly spotlight: readonly string[] | null;
   readonly lang: "zh" | "en";
   /** Monotonic counter bumped when user-selected built-in entity avatars change for the active project. */
@@ -504,14 +514,16 @@ export interface CanvasViewApi {
   getState(): CanvasViewState;
   onChange(cb: (event: CanvasViewChangeEvent) => void): Disposable;
   select(nodeIds: readonly string[], options?: { pinDetail?: boolean }): void;
-  hover(nodeId: string | null): void;
-  openNode(nodeId: string): Promise<void>;
+  selectNodes?(nodes: readonly CanvasViewNodeRef[], options?: { pinDetail?: boolean }): void;
+  hover(nodeId: string | null, branchId?: string): void;
+  openNode(nodeId: string, branchId?: string): Promise<void>;
   openDocument(relPath: string, line?: number): Promise<void>;
   getTokens(): CanvasViewTokens;
   getNodeDecorators(node: NodeSpatialLayout): CanvasNodeDecoratorResult[];
   evaluateDocScope(
     caseId: string,
     relPath?: string,
+    tier?: string,
   ): { isActiveDoc: boolean; isDimmedOtherDoc: boolean; isSelectable: boolean };
   isNodeKnownAtCurrentTime(node: NodeSpatialLayout): boolean;
   isNodeVisibleInActiveBranch(node: NodeSpatialLayout): boolean;
@@ -521,7 +533,7 @@ export interface CanvasViewApi {
   /** Returns an offline `data:image/svg+xml` URI for the entity's built-in avatar in the active project. */
   getEntityAvatarDataUri?(entityName: string, size?: number): string;
   toggleEntityFilter?(entityName: string): void;
-  openSourceCitation?(rawSourceRef: string, originNodeId?: string): Promise<void>;
+  openSourceCitation?(rawSourceRef: string, originNodeId?: string, originBranchId?: string): Promise<void>;
   openNodeInspector?(opts: {
     mode: "create" | "edit";
     nodeId?: string;
@@ -545,6 +557,7 @@ export interface CanvasViewApi {
   }): Promise<boolean>;
   discussNodesWithAgent?(nodeIds: readonly string[]): void;
   locateOnSpatialCanvas?(nodeIds: readonly string[]): void;
+  locateNodesOnSpatialCanvas?(nodes: readonly CanvasViewNodeRef[]): void;
   openSidebarDocs?(): void;
   openAgentStage?(): void;
   hoverPeek?(nodeId: string | null, branchId?: string, anchor?: CanvasViewHoverAnchor): void;
@@ -1221,6 +1234,8 @@ export function computeSnapshotStructuralHash(snap: WorkbenchSnapshot | null | u
     feedStr(n.node_id);
     feedSep();
     feedStr(n.branch_id ?? "main");
+    feedSep();
+    feedStr(n.is_branch_step === undefined ? "" : n.is_branch_step ? "step" : "base");
     feedSep();
     feedStr(n.case_id);
     feedSep();

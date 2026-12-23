@@ -1,11 +1,12 @@
 // Pure Worker compute core for P3 (`T3.1` OffscreenCanvas probe, `T3.2` spatial layout, `T3.3` full routing).
+import { edgeRouteId } from "../../layout/layoutCache.ts";
 import {
   filterAndOverlayCounterfactualScene,
   shouldShowNodeInBranchView,
 } from "../../../diffAndWhatIf.ts";
-import { isPrincipleTierNode } from "../../../modeCatalog.ts";
 import {
   isVolumetric3DLayoutAlgo,
+  normalizeSemanticLayoutAlgo,
   type EdgeCurveLayout,
   type LayoutAlgorithmId,
   type NodeSpatialLayout,
@@ -21,6 +22,7 @@ import {
   scaleLayoutStep2D,
 } from "../../layout/layoutGeometry.ts";
 import type { TerritoryIntrinsicBounds, TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
+import { nodeTerritoryKey } from "../../layout/territoryIdentity.ts";
 import { solveCanonicalSpatialLayoutCore } from "../../layout/projectLayout.ts";
 import type {
   CardObstacleBox2D,
@@ -35,6 +37,7 @@ import {
   resolveElevatedArch3DMemoized,
   resolveObstacleAware2DSplineMemoized,
 } from "../edgeSplines.ts";
+import { nodeSelectionKey, resolveEdgeEndpointIndex } from "../nodeIdentity.ts";
 import { computeEdgeWeightSalience, computeSceneNodeWeights } from "../edgeStyling.ts";
 import {
   cardObstacleBounds2D,
@@ -168,12 +171,10 @@ export function batchPreSolveEdgeRoutes(params: {
   const renderableNodes = filteredScene.renderableNodes;
   const renderableEdges = filteredScene.renderableEdges;
   const nodeWeightsMap = computeSceneNodeWeights(renderableNodes, renderableEdges);
-  const territoryList = Array.from(territories.values());
 
   interface PlacedTargetNode {
-    node: NodeSpatialLayout;
-    cleanId: string;
-    nodeKey: string;
+    territoryKey: string;
+    selectionKey: string;
     wx: number;
     wy: number;
     wz: number;
@@ -194,15 +195,7 @@ export function batchPreSolveEdgeRoutes(params: {
     if (!shouldShowNodeInBranchView(n.branch_id, activeBranchId, includeAllWhatIfBranches)) {
       continue;
     }
-    let territoryKey = n.case_id;
-    if (!territories.has(territoryKey)) {
-      const matched = territoryList.find(
-        (tItem) =>
-          tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && isPrincipleTierNode(n)),
-      );
-      if (matched) territoryKey = matched.case_id;
-    }
+    const territoryKey = nodeTerritoryKey(n, territories);
     if (!territories.has(territoryKey)) continue;
     territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
   }
@@ -212,20 +205,13 @@ export function batchPreSolveEdgeRoutes(params: {
     if (!shouldShowNodeInBranchView(n.branch_id, activeBranchId, includeAllWhatIfBranches)) {
       continue;
     }
-    let territoryKey = n.case_id;
-    if (!territories.has(territoryKey)) {
-      const matched = territoryList.find(
-        (tItem) =>
-          tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && isPrincipleTierNode(n)),
-      );
-      if (matched) territoryKey = matched.case_id;
-    }
+    const territoryKey = nodeTerritoryKey(n, territories);
     const tinfo = territories.get(territoryKey);
     if (!tinfo) continue;
 
     const cleanId = n.node_id.replace(/^#/, "");
     const nodeKey = `${cleanId}::${n.branch_id}`;
+    const selectionKey = nodeSelectionKey(cleanId, n.branch_id);
     const localIdx = territoryLocalIdx.get(territoryKey) ?? 0;
     territoryLocalIdx.set(territoryKey, localIdx + 1);
     const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
@@ -267,7 +253,7 @@ export function batchPreSolveEdgeRoutes(params: {
     const restOffsetX = (CARD_W_2D - restCardW) * 0.5;
     const restOffsetY = (CARD_H_2D - restCardH) * 0.5;
     const box2d: CardObstacleBox2D = {
-      id: cleanId,
+      id: selectionKey,
       x: wx + restOffsetX,
       y: wy + restOffsetY,
       w: restCardW,
@@ -276,9 +262,8 @@ export function batchPreSolveEdgeRoutes(params: {
 
     const idx = placedNodes.length;
     placedNodes.push({
-      node: n,
-      cleanId,
-      nodeKey,
+      territoryKey,
+      selectionKey,
       wx,
       wy,
       wz,
@@ -290,7 +275,7 @@ export function batchPreSolveEdgeRoutes(params: {
       box2d,
     });
     nodeIdxByKey.set(nodeKey, idx);
-    if (!nodeIdxByKey.has(cleanId) || n.branch_id === "main") {
+    if (!n.branch_id || n.branch_id === "main") {
       nodeIdxByKey.set(cleanId, idx);
     }
   }
@@ -332,17 +317,18 @@ export function batchPreSolveEdgeRoutes(params: {
 
     for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
       const e = renderableEdges[orderIdx];
+      if (!shouldShowNodeInBranchView(e.branch_id, activeBranchId, includeAllWhatIfBranches)) continue;
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");
-      const sIdx = nodeIdxByKey.get(`${sClean}::${e.branch_id}`) ?? nodeIdxByKey.get(sClean);
-      const tIdx = nodeIdxByKey.get(`${tClean}::${e.branch_id}`) ?? nodeIdxByKey.get(tClean);
-      if (sIdx === undefined || tIdx === undefined) continue;
+      const sIdx = resolveEdgeEndpointIndex(nodeIdxByKey, sClean, e.branch_id);
+      const tIdx = resolveEdgeEndpointIndex(nodeIdxByKey, tClean, e.branch_id);
+      if (sIdx < 0 || tIdx < 0) continue;
       const s = placedNodes[sIdx];
       const tNode = placedNodes[tIdx];
       const portPair = resolveAdaptive2DEdgePorts(s.box2d, tNode.box2d, algo);
       portPairs[orderIdx] = portPair;
 
-      const outKey = `${sClean}::${portPair.sourceSide}`;
+      const outKey = `${s.selectionKey}::${portPair.sourceSide}`;
       let outList = outgoingByPort.get(outKey);
       if (!outList) {
         outList = [];
@@ -350,7 +336,7 @@ export function batchPreSolveEdgeRoutes(params: {
       }
       outList.push({ orderIdx, sortCoord: portFanSortCoord(portPair.sourceSide, portPair.tx, portPair.ty) });
 
-      const inKey = `${tClean}::${portPair.targetSide}`;
+      const inKey = `${tNode.selectionKey}::${portPair.targetSide}`;
       let inList = incomingByPort.get(inKey);
       if (!inList) {
         inList = [];
@@ -379,12 +365,13 @@ export function batchPreSolveEdgeRoutes(params: {
     const localObstacles: CardObstacleBox2D[] = [];
     for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
       const e = renderableEdges[orderIdx];
+      if (!shouldShowNodeInBranchView(e.branch_id, activeBranchId, includeAllWhatIfBranches)) continue;
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");
-      const sIdx = nodeIdxByKey.get(`${sClean}::${e.branch_id}`) ?? nodeIdxByKey.get(sClean);
-      const tIdx = nodeIdxByKey.get(`${tClean}::${e.branch_id}`) ?? nodeIdxByKey.get(tClean);
+      const sIdx = resolveEdgeEndpointIndex(nodeIdxByKey, sClean, e.branch_id);
+      const tIdx = resolveEdgeEndpointIndex(nodeIdxByKey, tClean, e.branch_id);
       const portPair = portPairs[orderIdx];
-      if (sIdx === undefined || tIdx === undefined || !portPair) continue;
+      if (sIdx < 0 || tIdx < 0 || !portPair) continue;
       const s = placedNodes[sIdx];
       const tNode = placedNodes[tIdx];
       const { sx, sy, tx, ty, sourceSide, targetSide } = portPair;
@@ -416,8 +403,8 @@ export function batchPreSolveEdgeRoutes(params: {
       const memo = resolveObstacleAware2DSplineMemoized(
         undefined,
         {
-          sourceId: sClean,
-          targetId: tClean,
+          sourceId: s.selectionKey,
+          targetId: tNode.selectionKey,
           sx,
           sy,
           tx,
@@ -447,16 +434,19 @@ export function batchPreSolveEdgeRoutes(params: {
           dC2y: memo.ctrl.c2y - ty,
         };
       }
-      const ctrlCacheKey2d = `${projectPrefix}2d::${sClean}->${tClean}::${e.branch_id}`;
+      const ctrlCacheKey2d = `${projectPrefix}2d::${edgeRouteId(sClean, tClean, e.branch_id)}`;
       solvedRoutes2D.push([ctrlCacheKey2d, memo]);
     }
   } else {
+    // Placement needs the concrete 3D solver (e.g. 3d_force_galaxy), while the
+    // foreground arch shape, signature and geometry digest use the semantic layout.
+    const routeAlgo = normalizeSemanticLayoutAlgo(algo);
     let geometryDigest3d = 0x811c9dc5;
     const feedGeom3d = (v: number) => {
       geometryDigest3d = Math.imul(geometryDigest3d ^ v, 0x01000193);
     };
-    for (let i = 0; i < algo.length; i++) {
-      feedGeom3d(algo.charCodeAt(i));
+    for (let i = 0; i < routeAlgo.length; i++) {
+      feedGeom3d(routeAlgo.charCodeAt(i));
     }
     feedGeom3d(placedNodes.length);
     const obstacles3d: SculptureObstacle3D[] = [];
@@ -467,7 +457,7 @@ export function batchPreSolveEdgeRoutes(params: {
       feedGeom3d(Math.round(p.wz * 2));
       feedGeom3d(Math.round(p.scale3d * 100));
       obstacles3d.push({
-        id: p.cleanId,
+        id: p.selectionKey,
         wx: p.wx,
         wy: p.wy,
         wz: p.wz,
@@ -482,11 +472,12 @@ export function batchPreSolveEdgeRoutes(params: {
     const localObstacles3d: SculptureObstacle3D[] = [];
     for (let orderIdx = 0; orderIdx < renderableEdges.length; orderIdx++) {
       const e = renderableEdges[orderIdx];
+      if (!shouldShowNodeInBranchView(e.branch_id, activeBranchId, includeAllWhatIfBranches)) continue;
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");
-      const sIdx = nodeIdxByKey.get(`${sClean}::${e.branch_id}`) ?? nodeIdxByKey.get(sClean);
-      const tIdx = nodeIdxByKey.get(`${tClean}::${e.branch_id}`) ?? nodeIdxByKey.get(tClean);
-      if (sIdx === undefined || tIdx === undefined) continue;
+      const sIdx = resolveEdgeEndpointIndex(nodeIdxByKey, sClean, e.branch_id);
+      const tIdx = resolveEdgeEndpointIndex(nodeIdxByKey, tClean, e.branch_id);
+      if (sIdx < 0 || tIdx < 0) continue;
       const s = placedNodes[sIdx];
       const tNode = placedNodes[tIdx];
 
@@ -518,8 +509,8 @@ export function batchPreSolveEdgeRoutes(params: {
       const memo3d = resolveElevatedArch3DMemoized(
         undefined,
         {
-          sourceId: sClean,
-          targetId: tClean,
+          sourceId: s.selectionKey,
+          targetId: tNode.selectionKey,
           sWx: s.wx,
           sWy: s.wy,
           sWz: s.wz,
@@ -528,8 +519,8 @@ export function batchPreSolveEdgeRoutes(params: {
           tWy: tNode.wy,
           tWz: tNode.wz,
           tScale3d: tNode.scale3d,
-          algo,
-          isCrossDoc: s.node.case_id !== tNode.node.case_id,
+          algo: routeAlgo,
+          isCrossDoc: s.territoryKey !== tNode.territoryKey,
           backboneWeight: salience.backboneWeight,
           obstacles3d: localObstacles3d,
         },
@@ -538,9 +529,9 @@ export function batchPreSolveEdgeRoutes(params: {
       if (!budgetExceeded) {
         memo3d.settled = true;
         memo3d.geometryDigest = geometryDigest3d;
-        memo3d.workerAlgo = algo;
+        memo3d.workerAlgo = routeAlgo;
       }
-      const ctrlCacheKey3d = `${projectPrefix}3d::${sClean}->${tClean}::${e.branch_id}`;
+      const ctrlCacheKey3d = `${projectPrefix}3d::${edgeRouteId(sClean, tClean, e.branch_id)}`;
       solvedRoutes3D.push([ctrlCacheKey3d, memo3d]);
     }
   }
@@ -573,10 +564,10 @@ export function executeWorkerLayoutAndRouteJob(
   const customNodePosMap = new Map(payload.customNodePositions);
   const territories = new Map<string, TerritoryLayoutInfo>();
   for (const item of layoutSolved.placedTerritories) {
-    const customKey = `${payload.projectId}::${payload.algo}::${payload.mode}::${item.vf.id}`;
+    const customKey = `${payload.projectId}::${payload.algo}::${payload.mode}::${item.id}`;
     const customOffset = territoryOffsetMap.get(customKey);
-    territories.set(item.vf.id, {
-      case_id: item.vf.id,
+    territories.set(item.id, {
+      case_id: item.id,
       rel_path: item.vf.rel_path,
       title: item.vf.title,
       kind: item.vf.kind,

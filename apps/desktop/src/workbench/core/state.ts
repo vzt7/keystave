@@ -301,6 +301,7 @@ export class WorkbenchState {
 
   sourceReturnBreadcrumb: {
     branchId?: string;
+    branchGeneration?: string;
     caseRelPath: string;
     caseId: string;
     nodeId: string;
@@ -314,6 +315,7 @@ export class WorkbenchState {
     nodeId: string | null;
     lineNumber: number;
     branchId: string;
+    branchGeneration?: string;
     originViewId?: string;
     canvasScope?: CanvasDocScopeMode;
     panX: number;

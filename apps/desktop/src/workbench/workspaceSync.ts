@@ -21,6 +21,7 @@ import {
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
 import { clearRenderedCanvasHitBoxes } from "./canvas/frameLoop.ts";
+import { selectionBranchId } from "./canvas/nodeIdentity.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import {
   findSelectedCanvasNode,
@@ -75,6 +76,7 @@ let lastTreeAutoExpandedFilePath = "";
 let lastWorkspaceProjectId: string | null | undefined;
 let lastWorkspaceProjectRoot: string | undefined;
 let lastWorkspaceNodes: RuntimeSnapshot["scene"]["nodes"] | undefined;
+let lastBranchGenerations = new Map<string, string | undefined>();
 let lastPrewarmedAvatarSig = "";
 let lastProjectPanelInputs: ReturnType<typeof projectPanelInputs>;
 
@@ -337,7 +339,10 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   setOptimisticActiveFilePath(undefined);
   const projectId = data.has_active_project === false ? null : (data.active_project_id || null);
   const projectRoot = projectId ? data.active_project_root : undefined;
-  if (projectId !== lastWorkspaceProjectId || projectRoot !== lastWorkspaceProjectRoot) {
+  const projectChanged = projectId !== lastWorkspaceProjectId || projectRoot !== lastWorkspaceProjectRoot;
+  const generations = new Map((data.overview.what_if_details ?? []).map((d) => [d.branch_id, d.generation_id]));
+  const replacedBranch = [...lastBranchGenerations].some(([id, generation]) => generations.get(id) !== generation);
+  if (projectChanged) {
     lastWorkspaceProjectId = projectId;
     lastWorkspaceProjectRoot = projectRoot;
     wb.lastActiveCanvasDocRelPath = null;
@@ -350,11 +355,14 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
     clearRenderedCanvasHitBoxes();
     resetProjectCanvasInteractions();
     void wb.pluginHost?.switchPersistenceProject(projectId, projectRoot);
-  } else if (lastWorkspaceNodes !== data.scene.nodes && !shouldPruneByActiveFile()) {
-    // File scope already checks identity while pruning out-of-scope nodes.
-    // File-only deltas reuse the same nodes and need no selection reconciliation.
-    pruneCanvasNodeSelection((key) => !!findSelectedCanvasNode(key, data));
+  } else if (replacedBranch || (lastWorkspaceNodes !== data.scene.nodes && !shouldPruneByActiveFile())) {
+    // A branch can be deleted and recreated between two host snapshots.
+    pruneCanvasNodeSelection((key) => {
+      const branch = selectionBranchId(key);
+      return lastBranchGenerations.get(branch) === generations.get(branch) && !!findSelectedCanvasNode(key, data);
+    });
   }
+  lastBranchGenerations = generations;
   lastWorkspaceNodes = data.scene.nodes;
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
     restoreCanvasViewportForProject(data.active_project_id);

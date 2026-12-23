@@ -2,8 +2,11 @@
 // Precomputes filtered counterfactual graphs, structural node weights, spatial layouts,
 // mapped territory nodes, pivot branch lookups, and per-node static metadata once when
 // the snapshot or view configuration changes instead of rebuilding them on every rAF tick.
+import { sourceReturnAnchor } from "../core/canvasScope.ts";
+import { indexTerritoryFiles, nodeTerritoryKey } from "../layout/territoryIdentity.ts";
+import { edgeRouteId } from "../layout/layoutCache.ts";
 import { contentMentionsEntity, extractEntityNameFromToken } from "../../entityAvatar.ts";
-import { isPrincipleTierNode, resolveNodeKindLabel } from "../../modeCatalog.ts";
+import { resolveNodeKindLabel } from "../../modeCatalog.ts";
 import {
   computeNodeBranchFocusProfile,
   type FilteredCounterfactualSceneResult,
@@ -47,7 +50,7 @@ import type {
   EdgeSplineSolveMemo2D,
   EdgeSplineSolveMemo3D,
 } from "./canvasTypes.ts";
-import { nodeSelectionKey } from "./nodeIdentity.ts";
+import { nodeSelectionKey, resolveEdgeEndpointIndex } from "./nodeIdentity.ts";
 import { createSelectionNeighborIndex } from "./nodeRenderModel.ts";
 import { statusAccentColor } from "./drawPrimitives.ts";
 import { type EdgeBundle, groupEdgeBundles, resolveEdgeBundleKey } from "./edgeBundling.ts";
@@ -309,7 +312,6 @@ function buildModeSceneStatic(
     string,
     ReturnType<typeof evaluateResolvedCanvasDocScopeItem>
   >();
-  const territoryList = Array.from(territories.values());
 
   for (const [tid, tinfo] of territories.entries()) {
     territoryScopeById.set(
@@ -323,17 +325,7 @@ function buildModeSceneStatic(
   const mappedNodes: MappedSceneNodeEntry[] = [];
 
   for (const n of filteredScene.renderableNodes) {
-    let territoryKey = n.case_id;
-    if (!territories.has(territoryKey)) {
-      const matched = territoryList.find(
-        (tItem) =>
-          tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && isPrincipleTierNode(n)),
-      );
-      if (matched) {
-        territoryKey = matched.case_id;
-      }
-    }
+    const territoryKey = nodeTerritoryKey(n, territories);
     if (!territories.has(territoryKey)) continue;
 
     const cleanId = n.node_id.replace(/^#/, "");
@@ -474,7 +466,7 @@ function buildModeSceneStatic(
     item.animCache.cachedTargetAccentHex = initAccent;
 
     nodeIdxByKey.set(meta.nodeKey, i);
-    if (!nodeIdxByKey.has(meta.cleanId) || n.branch_id === "main") {
+    if (!n.branch_id || n.branch_id === "main") {
       nodeIdxByKey.set(meta.cleanId, i);
     }
   }
@@ -497,9 +489,9 @@ function buildModeSceneStatic(
       continue;
     }
     edgeSourceNodeIdx[i] =
-      nodeIdxByKey.get(em.sourceBranchKey) ?? nodeIdxByKey.get(em.sClean) ?? -1;
+      resolveEdgeEndpointIndex(nodeIdxByKey, em.sClean, em.edge.branch_id, em.sourceBranchKey);
     edgeTargetNodeIdx[i] =
-      nodeIdxByKey.get(em.targetBranchKey) ?? nodeIdxByKey.get(em.tClean) ?? -1;
+      resolveEdgeEndpointIndex(nodeIdxByKey, em.tClean, em.edge.branch_id, em.targetBranchKey);
     neighborIndex?.addEdge(edgeSourceNodeIdx[i], edgeTargetNodeIdx[i], em.isBranchVisible);
   }
 
@@ -537,7 +529,7 @@ function resolveSceneDocument(snap: RuntimeSnapshot) {
   return resolveActiveCanvasDocMatch(
     snap.active_file_path ?? "",
     snap.vault_files,
-    wb.sourceReturnBreadcrumb?.caseId,
+    sourceReturnAnchor(),
     wb.lastActiveCanvasDocRelPath,
   );
 }
@@ -561,7 +553,7 @@ export function getOrBuildSceneStatic(
 ): SceneStatic & { activeModeStatic: ModeSceneStatic } {
   const key = computeSceneStaticKey(snap);
   const documentKey = JSON.stringify([
-    snap.active_file_path, wb.sourceReturnBreadcrumb?.caseId, wb.lastActiveCanvasDocRelPath,
+    snap.active_file_path, sourceReturnAnchor(), wb.lastActiveCanvasDocRelPath,
   ]);
   if (!cachedSceneStatic || cachedSceneStatic.key !== key ||
       (cachedSceneStatic.snap !== snap && !canReuseScene(cachedSceneStatic.snap, snap))) {
@@ -617,19 +609,13 @@ export function getOrBuildSceneStatic(
     };
     for (const nd of snap.scene.nodes) {
       const cleanId = nd.node_id.replace(/^#/, "");
-      if (nd.branch_id && nd.branch_id !== "main") nodeBySelectionKey.set(nodeSelectionKey(cleanId, nd.branch_id), nd);
-      if (!nodeBySelectionKey.has(cleanId) || nd.branch_id === "main") {
-        nodeBySelectionKey.set(cleanId, nd);
-      }
+      nodeBySelectionKey.set(nodeSelectionKey(cleanId, nd.branch_id), nd);
       if (matchesHighlighted(nd)) {
         entityHighlightSet.add(cleanId);
       }
     }
     for (const nd of filteredScene.renderableNodes) {
       const cleanId = nd.node_id.replace(/^#/, "");
-      if (!nodeBySelectionKey.has(cleanId)) {
-        nodeBySelectionKey.set(cleanId, nd);
-      }
       if (matchesHighlighted(nd)) {
         entityHighlightSet.add(cleanId);
       }
@@ -644,7 +630,11 @@ export function getOrBuildSceneStatic(
       snap.scene.nodes,
     ).byPivotNodeId;
     const projectPrefix = `${snap.active_project_id ?? "default"}::`;
-    const caseIdOf = (nodeId: string) => nodeBySelectionKey.get(nodeId.replace(/^#/, ""))?.case_id;
+    const territoryFiles = indexTerritoryFiles(snap.vault_files);
+    const caseIdOf = (nodeId: string) => {
+      const node = nodeBySelectionKey.get(nodeId.replace(/^#/, ""));
+      return node && nodeTerritoryKey(node, territoryFiles);
+    };
     const isNegativeEdge = (e: EdgeCurveLayout) => e.polarity === "negative" || e.polarity === "-";
     const { bundles: edgeBundles, bundleIdxByEdge } = groupEdgeBundles(
       filteredScene.renderableEdges.map((e) =>
@@ -660,7 +650,7 @@ export function getOrBuildSceneStatic(
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");
       const bundleIdx = bundleIdxByEdge[orderIdx] ?? -1;
-      const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
+      const fanEdgeId = edgeRouteId(sClean, tClean, e.branch_id);
       const edgeKey2d = `2d::${fanEdgeId}`;
       const edgeKey3d = `3d::${fanEdgeId}`;
       const isWhatIf = e.branch_id !== "main";

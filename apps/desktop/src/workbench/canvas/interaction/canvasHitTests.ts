@@ -1,5 +1,7 @@
 // Canvas pointer hit-testing and drag snapshots (territory, swimlane, source / what-if / plugin chips,
 // detail-card causal rows).
+import { resolveCanvasDocVaultFile } from "../../core/canvasScope.ts";
+import { nodeTerritoryKey } from "../../layout/territoryIdentity.ts";
 import {
   filterAndOverlayCounterfactualScene,
   shouldShowNodeInBranchView,
@@ -59,17 +61,7 @@ export const collectSwimlaneDragSnapshot = (
       isBranchVisible: boolean;
     }> = [];
     for (const n of filteredDrag.renderableNodes) {
-      let territoryKey = n.case_id;
-      if (!territories.has(territoryKey)) {
-        const matched = Array.from(territories.values()).find(
-          (tItem) =>
-            tItem.case_id === n.case_id ||
-            (tItem.kind === "principle" && n.tier === "principle"),
-        );
-        if (matched) {
-          territoryKey = matched.case_id;
-        }
-      }
+      const territoryKey = nodeTerritoryKey(n, territories);
       if (!territories.has(territoryKey)) continue;
       const isBranchVisible = shouldShowNodeInBranchView(
         n.branch_id,
@@ -162,17 +154,7 @@ export const collectTerritoryCustomNodeSnapshot = (
   if (wb.SNAP && wb.SNAP.scene) {
     const territories = computeProjectTerritories(mode);
     for (const n of wb.SNAP.scene.nodes) {
-      let nodeTerritoryId = n.case_id;
-      if (!territories.has(nodeTerritoryId)) {
-        const matched = Array.from(territories.values()).find(
-          (tItem) =>
-            tItem.case_id === n.case_id ||
-            (tItem.kind === "principle" && n.tier === "principle"),
-        );
-        if (matched) {
-          nodeTerritoryId = matched.case_id;
-        }
-      }
+      const nodeTerritoryId = nodeTerritoryKey(n, territories);
       if (nodeTerritoryId !== caseId) continue;
       const cleanId = n.node_id.replace(/^#/, "");
       const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
@@ -343,10 +325,5 @@ export const hitTestEdgeBundleBadge = (
 
 /** Resolves a human-readable document title for a bundle's `case_id` from the active snapshot. */
 export const resolveBundleDocumentTitle = (caseId: string): string => {
-  const files = wb.SNAP?.vault_files;
-  if (files) {
-    const match = files.find((f) => f.id === caseId);
-    if (match?.title) return match.title;
-  }
-  return caseId;
+  return resolveCanvasDocVaultFile(caseId)?.title || caseId;
 };

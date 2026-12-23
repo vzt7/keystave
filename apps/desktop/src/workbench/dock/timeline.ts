@@ -251,7 +251,7 @@ export function triggerSmoothTemporalSliceTransition(
     }
     if (
       wb.canvasScope === "file" &&
-      !evaluateCurrentCanvasDocScope(n.case_id, undefined, wb.SNAP, "file").isSelectable
+      !evaluateCurrentCanvasDocScope(n.case_id, undefined, wb.SNAP, "file", n.tier).isSelectable
     ) {
       continue;
     }
@@ -937,7 +937,7 @@ function ensureTimelinePointsUpToDate(): void {
   const scopedNodes =
     wb.canvasScope === "file"
       ? nodes.filter(
-          (n) => evaluateCurrentCanvasDocScope(n.case_id, undefined, wb.SNAP, "file").isSelectable,
+          (n) => evaluateCurrentCanvasDocScope(n.case_id, undefined, wb.SNAP, "file", n.tier).isSelectable,
         )
       : nodes;
   wb.timelinePoints = buildTimelinePoints(scopedNodes, {

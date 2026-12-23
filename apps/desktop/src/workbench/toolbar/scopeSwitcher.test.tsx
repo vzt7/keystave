@@ -10,7 +10,7 @@ import {
   SCOPE_SWITCHER_MAX_VISIBLE,
   SCOPE_SWITCHER_SEARCH_THRESHOLD,
 } from "../core/hudModels.ts";
-import { rememberActiveCanvasDocIfApplicable } from "../core/canvasScope.ts";
+import { evaluateCurrentCanvasDocScope, rememberActiveCanvasDocIfApplicable, resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -21,6 +21,8 @@ import { getActiveCausalWaveOriginId } from "../canvas/causalWave.ts";
 import { computeActiveSpotlightSet } from "../canvas/nodeRenderModel.ts";
 import { getOrBuildSceneStatic, resetSceneStaticCache } from "../canvas/sceneStatic.ts";
 import { pruneOutOfScopeCanvasSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
+import { prepareWorkflowScene2D } from "../canvas/workflow2d/scene2d.ts";
+import { prepareSandboxScene3D } from "../canvas/sandbox3d/scene3d.ts";
 import { centerCameraOnTerritory, focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
 import { loadCanvasViewportStateFromStorage } from "../canvas/viewport.ts";
 import { renderAeonTimelineRuler } from "../dock/timeline.ts";
@@ -483,6 +485,49 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     }
   });
 
+  it("keeps same-ID cases and principles separate in both layouts, file selections and source anchors", () => {
+    resetSceneStaticCache();
+    const snap = makeSnapshot({ active_file_path: "principles/custom-name.md" });
+    const principle = { id: "case-a", rel_path: snap.active_file_path, title: "Principle A", kind: "principle" };
+    snap.vault_files.push(principle);
+    snap.scene.nodes.push(makeNode("p-a", "case-a", { tier: "principle" }));
+    wb.SNAP = snap;
+    wb.canvasScope = "file";
+    try {
+      expect(resolveCurrentActiveCanvasDoc().activeEntry).toBe(principle);
+      expect(evaluateCurrentCanvasDocScope("case-a", "cases/case-a.md").isSelectable).toBe(false);
+      expect(evaluateCurrentCanvasDocScope("case-a", undefined, snap, "file", "principle").isSelectable).toBe(true);
+      for (const mode of ["2d", "3d"] as const) {
+        syncCanvasSelectionState({ selectedNodeIds: ["f-a1", "p-a"], pinnedDetailNodeIds: ["f-a1", "p-a"], focusedNodeId: "p-a" });
+        const scene = getOrBuildSceneStatic(snap, mode).activeModeStatic;
+        const a = scene.mappedNodes.find((item) => item.meta.cleanId === "f-a1")!;
+        const p = scene.mappedNodes.find((item) => item.meta.cleanId === "p-a")!;
+        expect(a.territoryKey).not.toBe(p.territoryKey);
+        expect(a.tinfo.rel_path).toBe("cases/case-a.md");
+        expect(p.tinfo.rel_path).toBe(principle.rel_path);
+        expect(a.scopeInfo.isSelectable).toBe(false);
+        expect(p.scopeInfo.isSelectable).toBe(true);
+        expect(computeActiveSpotlightSet(null, p.territoryKey)).toEqual(new Set(["p-a"]));
+        if (mode === "2d") prepareWorkflowScene2D(snap);
+        else prepareSandboxScene3D(snap);
+        expect([...wb.selectedNodeIds]).toEqual(["p-a"]);
+        expect([...wb.pinnedDetailNodeIds]).toEqual(["p-a"]);
+        expect(pruneOutOfScopeCanvasSelection()).toBe(false);
+      }
+      wb.SNAP = { ...snap, active_file_path: "sources/raw-1.md" };
+      wb.sourceReturnBreadcrumb = { caseId: "case-a", caseRelPath: principle.rel_path, nodeId: "p-a", lineNumber: 5 };
+      const scene = getOrBuildSceneStatic(wb.SNAP, "3d").activeModeStatic;
+      const p = scene.mappedNodes.find((item) => item.meta.cleanId === "p-a")!;
+      expect(p.scopeInfo.isSelectable).toBe(true);
+      wb.sourceReturnBreadcrumb = { caseId: "case-a", caseRelPath: "cases/case-a.md", nodeId: "f-a1", lineNumber: 5 };
+      expect(getOrBuildSceneStatic(wb.SNAP, "3d").activeModeStatic).toBe(scene);
+      expect(p.scopeInfo.isSelectable).toBe(false);
+      expect(pruneOutOfScopeCanvasSelection()).toBe(true);
+    } finally {
+      resetSceneStaticCache();
+    }
+  });
+
   it("preserves lastActiveCanvasDocRelPath when opening a sources/ note instead of jumping to the 1st case", () => {
     wb.SNAP = makeSnapshot({ active_file_path: "cases/case-b.md" });
     rememberActiveCanvasDocIfApplicable(wb.SNAP);
@@ -510,6 +555,31 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
       "cases/case-b.md",
     );
     expect(stemMatch.activeRelPath).toBe("cases/case-b.md");
+  });
+
+  it.each(["project", "file"] as const)("drops stale identities after a branch is recreated in %s scope", (scope) => {
+    const branch = "what-if/reused";
+    const key = "f-a1::" + branch;
+    const snapshot = (generation: string) => {
+      const s = makeSnapshot({ active_branch_id: branch });
+      s.overview.branches.push(branch);
+      s.overview.what_if_details = [{
+        branch_id: branch, parent_branch_id: "main", case_id: "case-a", title: "Alternate",
+        hypothesis: "Test", pivot_node_id: "f-a2", node_count: 1, generation_id: generation,
+      }];
+      s.scene.nodes.push({ ...makeNode("f-a1", "case-a"), branch_id: branch, is_branch_step: true });
+      return s;
+    };
+    wb.canvasScope = scope;
+    applyWorkspaceSnapshot(snapshot("first"), "snapshot_state");
+    syncCanvasSelectionState({
+      selectedNodeIds: ["f-a1", key], pinnedDetailNodeIds: ["f-a1", key], focusedNodeId: key,
+    });
+    applyWorkspaceSnapshot(snapshot("first"), "snapshot_state");
+    expect(wb.focusedNodeKey).toBe(key);
+    applyWorkspaceSnapshot(snapshot("replacement"), "snapshot_state");
+    expect([...wb.pinnedDetailNodeIds]).toEqual(["f-a1"]);
+    expect(wb.focusedNodeKey).toBe("f-a1");
   });
 
   it.each(["delete_structured_node", "delete_what_if_node", "discard_what_if_branch", "snapshot_state"])(

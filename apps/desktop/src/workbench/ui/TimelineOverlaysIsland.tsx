@@ -109,7 +109,7 @@ export function TimelineOverlaysIsland({
     falsifiedCount = 0;
     for (const n of snap.scene?.nodes ?? []) {
       if (!shouldShowNodeInBranchView(n.branch_id, activeBranch, showAll)) continue;
-      if (!evaluateCurrentCanvasDocScope(n.case_id, undefined, snap, "file").isSelectable) continue;
+      if (!evaluateCurrentCanvasDocScope(n.case_id, undefined, snap, "file", n.tier).isSelectable) continue;
       if (n.status === "falsified") falsifiedCount += 1;
       if (!isNodeKnownAsOf(n, scrubDate)) continue;
       visCount += 1;

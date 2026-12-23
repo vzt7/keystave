@@ -266,27 +266,29 @@ export function centerCameraOnTerritory(
     aspectRatio: aspect,
   });
 
-  let matchedTerritoryInfo = geom?.territories.get(caseId)?.info ?? null;
-  let targetBounds = geom?.territories.get(caseId)?.projectedBounds ?? null;
+  const anchoredPath = options?.widenScope === false && wb.lastActiveCanvasDocRelPath;
+  const anchor = anchoredPath && wb.SNAP?.vault_files?.find((file) =>
+    file.rel_path === anchoredPath && file.id === caseId);
+  const targetId = anchor ? anchor.rel_path : caseId;
+  let matchedTerritoryInfo = geom?.territories.get(targetId)?.info ?? null;
+  let targetBounds = geom?.territories.get(targetId)?.projectedBounds ?? null;
   if (!targetBounds && geom) {
-    const cleanCaseId = caseId
-      .replace(/\.(md|markdown)$/i, "")
-      .replace(/^(cases|principles)\//, "");
-    const matched = Array.from(geom.territories.values()).find(
-      (entry) =>
-        entry.info.case_id === caseId ||
-        entry.info.case_id === cleanCaseId ||
-        entry.info.rel_path === caseId ||
-        entry.info.rel_path === `cases/${cleanCaseId}.md` ||
-        entry.info.rel_path === `principles/${cleanCaseId}.md`,
-    );
+    const entries = Array.from(geom.territories.values());
+    const cleanCaseId = targetId.replace(/\.(md|markdown)$/i, "").replace(/^(cases|principles)\//, "");
+    const matched = entries.find((entry) => entry.info.rel_path === targetId) ??
+      (!/^(cases|principles)\//.test(targetId) && entries.find(
+        (entry) =>
+          entry.info.case_id === cleanCaseId ||
+          entry.info.rel_path === `cases/${cleanCaseId}.md` ||
+          entry.info.rel_path === `principles/${cleanCaseId}.md`,
+      ));
     if (matched) {
       matchedTerritoryInfo = matched.info;
       targetBounds = matched.projectedBounds;
     }
   }
   if (!targetBounds) {
-    const fallbackBox = wb.renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
+    const fallbackBox = wb.renderedTerritoryHitBoxes.find((b) => b.case_id === targetId || b.rel_path === targetId);
     if (fallbackBox) {
       targetBounds = {
         minX: fallbackBox.wx,
@@ -398,7 +400,7 @@ export function centerCameraOnNode(
     nodeEntry &&
     wb.SNAP &&
     wb.canvasScope === "file" &&
-    !evaluateCurrentCanvasDocScope(nodeEntry.node.case_id, undefined, wb.SNAP, wb.canvasScope)
+    !evaluateCurrentCanvasDocScope(nodeEntry.node.case_id, undefined, wb.SNAP, wb.canvasScope, nodeEntry.node.tier)
       .isSelectable
   ) {
     widenCanvasScopeToProject({ persist: false });
@@ -495,7 +497,7 @@ export function focusWhatIfScenarioOnCanvas(
       wb.canvasScope === "file" &&
       focusEntries.some(
         (e) =>
-          !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+          !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope, e.node.tier)
             .isSelectable,
       )
     ) {
@@ -580,7 +582,7 @@ export function focusWhatIfScenarioOnCanvas(
       wb.canvasScope === "file" &&
       focusEntries.some(
         (e) =>
-          !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+          !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope, e.node.tier)
             .isSelectable,
       )
     ) {
@@ -692,7 +694,7 @@ export function focusEntityThreadOnCanvas(
     wb.canvasScope === "file" &&
     matched.some(
       (e) =>
-        !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+        !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope, e.node.tier)
           .isSelectable,
     )
   ) {
@@ -774,7 +776,7 @@ export function focusNodeSetOnCanvas(
     wb.canvasScope === "file" &&
     matched.some(
       (e) =>
-        !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+        !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope, e.node.tier)
           .isSelectable,
     )
   ) {
@@ -892,7 +894,7 @@ export function focusTimelineSliceOnCanvas(
   const scopedNodes =
     wb.canvasScope === "file"
       ? geom.nodes.filter(
-          (e) => evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, "file").isSelectable,
+          (e) => evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, "file", e.node.tier).isSelectable,
         )
       : geom.nodes;
   if (scopedNodes.length === 0) return null;

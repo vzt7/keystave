@@ -3,6 +3,7 @@
 // cross-column causal spotlight, Hover Peek + Floating Inspector integration, safe maturity/role
 // drag-and-drop, and dual-axis DOM windowing (`<16ms` on `stress-10k`).
 // Constructs all DOM safely via `createElement` + `textContent` and SVG via `createElementNS`.
+import { nodeSelectionKey, selectionNodeId, selectionNodeRef } from "../workbench/canvas/nodeIdentity.ts";
 import { matchesScope, projectScope, type ProjectScope } from "../workbench/core/projectScope.ts";
 import { isNodeClass, resolveNodeKindLabel } from "../modeCatalog.ts";
 import type {
@@ -20,6 +21,7 @@ import {
   type BoardSortBy,
   type BoardVisibleCard,
   type BoardVisibleColumn,
+  boardSliceKey,
   buildBoardProjectIndex,
   consumePendingBoardViewIntent,
   loadBoardViewPrefs,
@@ -521,6 +523,20 @@ function resolveBranchAccentHex(
   return palette[(h >>> 0) % palette.length].accent;
 }
 
+function selectedKeys(state: CanvasViewState) {
+  return state.selectedNodes?.map(n => nodeSelectionKey(n.nodeId, n.branchId)) ?? state.selectedNodeIds;
+}
+
+function focusKey(state: CanvasViewState) {
+  const ref = state.focusedNode;
+  return ref ? nodeSelectionKey(ref.nodeId, ref.branchId) : state.focusedNodeId;
+}
+
+function hoverKey(state: CanvasViewState) {
+  const ref = state.hoveredNode;
+  return ref ? nodeSelectionKey(ref.nodeId, ref.branchId) : state.hoveredNodeId;
+}
+
 function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle {
   const realDoc =
     (host as { ownerDocument?: Document | null }).ownerDocument ??
@@ -532,12 +548,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   };
 
   let disposed = false;
-  let structuralBuildCount = 0;
-  let projectIndex: BoardProjectIndex = buildBoardProjectIndex(api.getSnapshot());
-  structuralBuildCount = 1;
-  let sliceProjection: BoardSliceProjection | null = null;
-
   const initState = api.getState();
+  let structuralBuildCount = 1;
+  let indexedBranch = initState.branchId;
+  let indexedCompare = initState.showAllWhatIfBranches;
+  let projectIndex: BoardProjectIndex = buildBoardProjectIndex(api.getSnapshot(), initState);
+  let sliceProjection: BoardSliceProjection | null = null;
+  const selectKeys = (keys: readonly string[], pinDetail = false) => {
+    if (api.selectNodes) api.selectNodes(keys.map(selectionNodeRef), { pinDetail });
+    else api.select(keys.map(selectionNodeId), { pinDetail });
+  };
+  const locateKeys = (keys: readonly string[]) => {
+    if (api.locateNodesOnSpatialCanvas) api.locateNodesOnSpatialCanvas(keys.map(selectionNodeRef));
+    else api.locateOnSpatialCanvas?.(keys.map(selectionNodeId));
+  };
+
   let lastProjectId = initState.projectId ?? "";
   let prefs = loadBoardViewPrefs(initState.projectId);
   let groupBy: BoardGroupBy = prefs.groupBy;
@@ -557,10 +582,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   let viewportW = host.clientWidth > 0 ? host.clientWidth : DEFAULT_VIEWPORT_W;
   let viewportH = host.clientHeight > 0 ? host.clientHeight : DEFAULT_VIEWPORT_H;
-  let pulsedNodeId: string | null = null;
   let pulsedCardKey: string | null = null;
   let pulseTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingDroppedNodeId: string | null = null;
+  let pendingDroppedKey: string | null = null;
   let tabTransitionTimer: ReturnType<typeof setTimeout> | null = null;
   let mountRafId: number | null = null;
   let suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
@@ -782,10 +806,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     saveBoardViewPrefs(projectId, prefs);
   };
 
-  let activeHoveredNodeId: string | null = null;
+  let activeHoveredKey: string | null = null;
   const clearBoardHover = () => {
-    if (activeHoveredNodeId !== null || api.getState().hoveredNodeId !== null) {
-      activeHoveredNodeId = null;
+    if (activeHoveredKey !== null || api.getState().hoveredNodeId !== null) {
+      activeHoveredKey = null;
       api.hover(null);
     }
     api.hoverPeek?.(null);
@@ -797,21 +821,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       snap?.active_mode_schema ??
       snap?.projects?.find((p) => p.project_id === snap?.active_project_id)?.mode ??
       "decision_os";
-    const modeKey = typeof activeMode === "string" ? activeMode : activeMode.id;
-    const trimmedSearch = searchQuery.trim().toLowerCase();
-    const expectedKey = `${structuralBuildCount}|${state.branchId}|${state.showAllWhatIfBranches ? 1 : 0}|${state.scrubberTimestamp ?? ""}|${groupBy}|${quickFilter}|${trimmedSearch}|${sortBy}|${state.lang}|${modeKey}`;
-    if (!sliceProjection || sliceProjection.key !== expectedKey) {
-      sliceProjection = projectBoardColumns({
-        index: projectIndex,
-        api,
-        structuralVersion: structuralBuildCount,
-        state,
-        groupBy,
-        quickFilter,
-        searchQuery,
-        sortBy,
-        modeSchema: activeMode,
-      });
+    const params = {
+      index: projectIndex, api, structuralVersion: structuralBuildCount,
+      state, groupBy, quickFilter, searchQuery, sortBy, modeSchema: activeMode,
+    };
+    if (!sliceProjection || sliceProjection.key !== boardSliceKey(params)) {
+      sliceProjection = projectBoardColumns(params);
     }
     return sliceProjection;
   };
@@ -1116,7 +1131,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
 
       // Per-card file scope (especially critical in cross-doc modes: flow, triage, maturity)
-      const cardScope = api.evaluateDocScope(card.node.case_id, card.docRelPath);
+      const cardScope = api.evaluateDocScope(card.node.case_id, card.docRelPath, card.node.tier);
       if (cardScope.isSelectable) hasAnySelectable = true;
       const selectableStr = cardScope.isSelectable ? "true" : "false";
       if (cardDom.lastSelectableStr !== selectableStr) {
@@ -1163,11 +1178,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         }
       }
 
-      const isSelected = selectedSet.has(card.cleanId);
-      const isFocused = state.focusedNodeId === card.cleanId;
-      const isHovered = state.hoveredNodeId === card.cleanId;
-      const isPulsed =
-        pulsedCardKey !== null ? card.key === pulsedCardKey : pulsedNodeId === card.cleanId;
+      const isSelected = selectedSet.has(state.selectedNodes ? card.key : card.cleanId);
+      const isFocused = focusKey(state) === (state.focusedNode ? card.key : card.cleanId);
+      const isHovered = hoverKey(state) === (state.hoveredNode ? card.key : card.cleanId);
+      const isPulsed = card.key === pulsedCardKey;
 
       const selectedStr = isSelected ? "true" : "false";
       if (cardDom.lastSelectedStr !== selectedStr) {
@@ -1222,10 +1236,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       let causalKey = "";
       let causalRel: "self" | "upstream" | "downstream" | "falsifies" | "dim" | "" = "";
       if (!spotlightSet && !cleanHighlightedEntity && causalAnchorId && causalNeighbors && causalNeighbors.size > 0) {
-        if (card.cleanId === causalAnchorId) {
+        if (card.key === causalAnchorId) {
           causalRel = "self";
         } else {
-          causalRel = causalNeighbors.get(card.cleanId) ?? "dim";
+          causalRel = causalNeighbors.get(card.key) ?? "dim";
         }
         causalKey = `${causalRel}|${state.lang}`;
       }
@@ -1421,11 +1435,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.bodyEl.textContent = card.displayText;
       }
 
-      const actionsKey = `${card.effectiveStatus}|${isHistoricalScrub ? 1 : 0}|${readOnlyVault ? 1 : 0}|${state.lang}`;
+      const canRevalidate = card.effectiveStatus === "stale" && !card.projectedStatus &&
+        !isHistoricalScrub && !readOnlyVault && card.docKind !== "principle";
+      const actionsKey = `${canRevalidate}|${state.lang}`;
       if (cardDom.lastActionsKey !== actionsKey) {
         cardDom.lastActionsKey = actionsKey;
-        const canRevalidate =
-          card.effectiveStatus === "stale" && !isHistoricalScrub && !readOnlyVault && card.docKind !== "principle";
         cardDom.revalidateBtn.hidden = !canRevalidate;
         cardDom.revalidateBtn.title = state.lang === "zh" ? "确认仍然有效" : "Mark still valid";
         cardDom.locateBtn.title = state.lang === "zh" ? "在空间画布定位" : "Locate on spatial canvas";
@@ -1532,7 +1546,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       // Check whole column selectability lazily if visible slice didn't contain a selectable card
       if (!hasAnySelectable && cards.length > 0) {
         for (let i = 0; i < cards.length; i++) {
-          if (api.evaluateDocScope(cards[i].node.case_id, cards[i].docRelPath).isSelectable) {
+          if (api.evaluateDocScope(cards[i].node.case_id, cards[i].docRelPath, cards[i].node.tier).isSelectable) {
             hasAnySelectable = true;
             break;
           }
@@ -1654,7 +1668,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       const snap = api.getSnapshot();
       const readOnlyVault = Boolean((snap as { read_only_newer_format?: boolean }).read_only_newer_format);
       const resolveDec = api.createNodeDecoratorResolver();
-      const selectedSet = new Set(curState.selectedNodeIds);
+      const selectedSet = new Set(selectedKeys(curState));
       const spotlightSet =
         curState.spotlight && curState.spotlight.length > 0 ? new Set(curState.spotlight) : null;
       const cleanEntity = curState.highlightedEntity
@@ -1662,7 +1676,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         : "";
       const branchOrder = api.getWhatIfBranches().map((d) => d.branch_id);
       const anchorId =
-        curState.hoveredNodeId ?? curState.focusedNodeId ?? curState.selectedNodeIds[0] ?? null;
+        hoverKey(curState) ?? focusKey(curState) ?? selectedSet.values().next().value ?? null;
       const causalNeighbors = anchorId ? (projectIndex.causalNeighborsById.get(anchorId) ?? null) : null;
       const canDragInColSlice =
         (groupBy === "maturity" || groupBy === "flow") &&
@@ -1804,7 +1818,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
 
     // Floating multi-select action bar
-    const selCount = state.selectedNodeIds.length;
+    const selCount = state.selectedNodes?.length ?? state.selectedNodeIds.length;
     if (selCount >= 2) {
       selectionBarEl.hidden = false;
       selectionCountEl.textContent =
@@ -1947,7 +1961,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const isHistoricalScrub = Boolean(state.scrubberTimestamp);
     const firstCaseId = snap?.vault_files?.find((f) => f.kind === "case")?.id ?? "";
     const resolveDecorators = api.createNodeDecoratorResolver();
-    const selectedSet = new Set(state.selectedNodeIds);
+    const selectedSet = new Set(selectedKeys(state));
     const spotlightSet =
       state.spotlight && state.spotlight.length > 0 ? new Set(state.spotlight) : null;
     const cleanHighlightedEntity = state.highlightedEntity
@@ -1955,7 +1969,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       : "";
     const branchOrder = api.getWhatIfBranches().map((b) => b.branch_id);
     const causalAnchorId =
-      state.hoveredNodeId ?? state.focusedNodeId ?? state.selectedNodeIds[0] ?? null;
+      hoverKey(state) ?? focusKey(state) ?? selectedSet.values().next().value ?? null;
     const causalNeighbors = causalAnchorId
       ? (projectIndex.causalNeighborsById.get(causalAnchorId) ?? null)
       : null;
@@ -2283,9 +2297,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     renderWindow();
   };
 
-  const triggerPulse = (nodeId: string, cardKey?: string) => {
-    pulsedNodeId = nodeId;
-    pulsedCardKey = cardKey ?? null;
+  const triggerPulse = (cardKey: string) => {
+    pulsedCardKey = cardKey;
     if (pulseTimer !== null) {
       clearTimeout(pulseTimer);
       pulseTimer = null;
@@ -2294,7 +2307,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     pulseTimer = setTimeout(() => {
       pulseTimer = null;
       if (disposed) return;
-      pulsedNodeId = null;
       pulsedCardKey = null;
       renderWindow();
     }, PULSE_DURATION_MS);
@@ -2468,11 +2480,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const act = btn?.getAttribute("data-board-sel-action");
     if (!act) return;
     ev.stopPropagation();
-    const ids = api.getState().selectedNodeIds;
+    const state = api.getState();
     if (act === "discuss") {
-      api.discussNodesWithAgent?.(ids);
+      api.discussNodesWithAgent?.(state.selectedNodeIds);
     } else if (act === "locate") {
-      api.locateOnSpatialCanvas?.(ids);
+      locateKeys(selectedKeys(state));
     } else if (act === "clear") {
       api.select([]);
     }
@@ -2718,7 +2730,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const col = proj.columns.find((c) => c.id === targetColId);
     if (!col || (!col.dropMaturity && !col.dropKind)) return;
 
-    pendingDroppedNodeId = moved.cleanId;
+    pendingDroppedKey = nodeSelectionKey(moved.cleanId, moved.branchId);
     const updatePromise = api.updateNodeField?.({
       caseId: moved.caseId,
       nodeId: moved.cleanId,
@@ -2728,12 +2740,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     });
     if (updatePromise && typeof updatePromise.then === "function") {
       void updatePromise.then((ok) => {
-        if (!ok && pendingDroppedNodeId === moved.cleanId) {
-          pendingDroppedNodeId = null;
+        if (!ok && pendingDroppedKey === nodeSelectionKey(moved.cleanId, moved.branchId)) {
+          pendingDroppedKey = null;
         }
       });
     } else {
-      pendingDroppedNodeId = null;
+      pendingDroppedKey = null;
     }
   };
 
@@ -2889,7 +2901,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           const card = col.cards[r]!;
           if (
             card.effectiveStatus === targetStatus &&
-            api.evaluateDocScope(card.node.case_id, card.docRelPath).isSelectable
+            api.evaluateDocScope(card.node.case_id, card.docRelPath, card.node.tier).isSelectable
           ) {
             matches.push({ rowIdx: r, card });
           }
@@ -2900,8 +2912,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           const hit = matches[nextCursor % matches.length]!;
           statusCycleCursorByCol.set(cursorKey, nextCursor);
           scrollLocationIntoView(colIdx, hit.rowIdx);
-          triggerPulse(hit.card.cleanId, hit.card.key);
-          api.select([hit.card.cleanId], { pinDetail: false });
+          triggerPulse(hit.card.key);
+          selectKeys([hit.card.key]);
         }
       }
       return;
@@ -2930,6 +2942,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const docTagBtn = targetEl?.closest?.(".ks-board-doc-tag") as HTMLElement | null;
     if (docTagBtn) {
       ev.stopPropagation();
+      const card = docTagBtn.closest<HTMLElement>(".ks-board-card");
+      if (card?.dataset.nodeId && card.dataset.branchId && card.dataset.branchId !== "main") {
+        void api.openNode(card.dataset.nodeId, card.dataset.branchId);
+        return;
+      }
       const relPath = docTagBtn.getAttribute("data-doc-rel-path");
       const line = Number(docTagBtn.getAttribute("data-doc-line") || "1");
       if (relPath) void api.openDocument(relPath, Number.isFinite(line) ? line : undefined);
@@ -2950,7 +2967,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       const rawSrc = srcBtn.getAttribute("data-source-ref");
       const parentCard = srcBtn.closest?.(".ks-board-card") as HTMLElement | null;
       const nodeId = parentCard?.dataset.nodeId;
-      if (rawSrc) void api.openSourceCitation?.(rawSrc, nodeId);
+      if (rawSrc) void api.openSourceCitation?.(rawSrc, nodeId, parentCard?.dataset.branchId);
       return;
     }
 
@@ -2964,12 +2981,13 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       const branchId = parentCard?.dataset.branchId ?? "main";
       if (!nodeId) return;
       if (act === "revalidate") {
+        if (cardActBtn.hidden) return;
         const bodyText = parentCard?.querySelector(".ks-board-card-body")?.textContent ?? "";
         api.revalidateStaleNode?.({ caseId, nodeId, branchId, content: bodyText });
       } else if (act === "locate") {
-        api.locateOnSpatialCanvas?.([nodeId]);
+        locateKeys([nodeSelectionKey(nodeId, branchId)]);
       } else if (act === "open-doc") {
-        void api.openNode(nodeId);
+        void api.openNode(nodeId, branchId);
       }
       return;
     }
@@ -2987,16 +3005,13 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       viewportEl.focus?.({ preventScroll: true });
       const nodeId = cardEl.dataset.nodeId ?? "";
       if (!nodeId) return;
-      const mouseEv = ev as MouseEvent;
-      if (mouseEv.shiftKey) {
-        const curSelected = api.getState().selectedNodeIds;
-        const nextSet = new Set(curSelected);
-        if (nextSet.has(nodeId)) nextSet.delete(nodeId);
-        else nextSet.add(nodeId);
-        const nextList = Array.from(nextSet);
-        api.select(nextList, { pinDetail: nextList.length > 0 });
+      const key = nodeSelectionKey(nodeId, cardEl.dataset.branchId);
+      if ((ev as MouseEvent).shiftKey) {
+        const nextSet = new Set(selectedKeys(api.getState()));
+        if (!nextSet.delete(key)) nextSet.add(key);
+        selectKeys(Array.from(nextSet), nextSet.size > 0);
       } else {
-        api.select([nodeId], { pinDetail: false });
+        selectKeys([key]);
       }
       return;
     }
@@ -3023,7 +3038,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
     const nodeId = cardEl?.dataset.nodeId;
     if (nodeId) {
-      void api.openNode(nodeId);
+      void api.openNode(nodeId, cardEl?.dataset.branchId);
     }
   });
 
@@ -3041,9 +3056,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       cardEl.getAttribute("data-selectable") !== "false"
     ) {
       const nextNodeId = cardEl.dataset.nodeId;
-      if (activeHoveredNodeId !== nextNodeId || api.getState().hoveredNodeId !== nextNodeId) {
-        activeHoveredNodeId = nextNodeId;
-        api.hover(nextNodeId);
+      const nextKey = nodeSelectionKey(nextNodeId, cardEl.dataset.branchId);
+      if (activeHoveredKey !== nextKey || hoverKey(api.getState()) !== nextKey) {
+        activeHoveredKey = nextKey;
+        api.hover(nextNodeId, cardEl.dataset.branchId);
       }
       if (targetEl?.closest?.(".ks-board-card-actions")) {
         api.hoverPeek?.(null);
@@ -3140,23 +3156,20 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (proj.columns.length === 0) return;
 
     const isCardSelectable = (card: BoardVisibleCard): boolean =>
-      api.evaluateDocScope(card.node.case_id, card.docRelPath).isSelectable;
+      api.evaluateDocScope(card.node.case_id, card.docRelPath, card.node.tier).isSelectable;
     const isColSelectable = (col: BoardVisibleColumn): boolean =>
       groupBy === "document"
         ? api.evaluateDocScope(col.id, col.relPath).isSelectable
         : col.cards.some(isCardSelectable);
 
-    const currentId = state.focusedNodeId ?? state.selectedNodeIds[0] ?? null;
-
+    const currentKey = focusKey(state) ?? selectedKeys(state)[0];
+    const locations = state.selectedNodes ? proj.cardLocationByKey : proj.cardLocationById;
+    const loc = currentKey ? locations.get(currentKey) : undefined;
+    const curCard = loc ? proj.columns[loc.colIdx]?.cards[loc.rowIdx] : undefined;
     if (keyEv.key === "Enter") {
-      if (currentId) {
-        const curLoc = proj.cardLocationById.get(currentId);
-        const curCard = curLoc ? proj.columns[curLoc.colIdx]?.cards[curLoc.rowIdx] : undefined;
-        if (curCard && !isCardSelectable(curCard)) {
-          return;
-        }
+      if (curCard && isCardSelectable(curCard)) {
         keyEv.preventDefault();
-        void api.openNode(currentId);
+        void api.openNode(curCard.cleanId, curCard.branchId);
       }
       return;
     }
@@ -3174,15 +3187,13 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (!dir) return;
 
     keyEv.preventDefault();
-    const loc = currentId ? proj.cardLocationById.get(currentId) : undefined;
-    const curCard = loc ? proj.columns[loc.colIdx]?.cards[loc.rowIdx] : undefined;
     if (!loc || !curCard || !isCardSelectable(curCard)) {
       for (let c = 0; c < proj.columns.length; c++) {
         const row = proj.columns[c].cards.findIndex(isCardSelectable);
         if (row >= 0) {
           const firstCard = proj.columns[c].cards[row]!;
           scrollLocationIntoView(c, row);
-          api.select([firstCard.cleanId], { pinDetail: false });
+          selectKeys([firstCard.key]);
           return;
         }
       }
@@ -3247,12 +3258,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const targetCard = proj.columns[nextColIdx]?.cards[nextRowIdx];
     if (!targetCard) return;
     scrollLocationIntoView(nextColIdx, nextRowIdx);
-    api.select([targetCard.cleanId], { pinDetail: false });
+    selectKeys([targetCard.key]);
   });
 
   const sub = api.onChange((event) => {
     if (disposed) return;
-    activeHoveredNodeId = event.state.hoveredNodeId;
+    activeHoveredKey = hoverKey(event.state);
     const nextProjectId = event.state.projectId ?? "";
     if (nextProjectId !== lastProjectId) {
       lastProjectId = nextProjectId;
@@ -3276,8 +3287,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         if (pending.focusColumnId) pendingFocusColumnId = pending.focusColumnId;
       }
     }
-    if (event.graphChanged) {
-      projectIndex = buildBoardProjectIndex(api.getSnapshot());
+    if (event.graphChanged || indexedBranch !== event.state.branchId ||
+        indexedCompare !== event.state.showAllWhatIfBranches) {
+      indexedBranch = event.state.branchId;
+      indexedCompare = event.state.showAllWhatIfBranches;
+      projectIndex = buildBoardProjectIndex(api.getSnapshot(), event.state);
       structuralBuildCount++;
       viewportEl.setAttribute("data-structural-builds", String(structuralBuildCount));
       sliceProjection = null;
@@ -3287,15 +3301,14 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
     renderWindow();
     applyPendingFocusColumn();
-    if (event.graphChanged && pendingDroppedNodeId) {
-      const droppedId = pendingDroppedNodeId;
-      pendingDroppedNodeId = null;
+    if (event.graphChanged && pendingDroppedKey) {
+      const droppedKey = pendingDroppedKey;
+      pendingDroppedKey = null;
       const proj = ensureSliceProjection(api.getState());
-      const loc = proj.cardLocationById.get(droppedId);
+      const loc = proj.cardLocationByKey.get(droppedKey);
       if (loc) {
-        const card = proj.columns[loc.colIdx]?.cards[loc.rowIdx];
         scrollLocationIntoView(loc.colIdx, loc.rowIdx);
-        triggerPulse(droppedId, card?.key);
+        triggerPulse(droppedKey);
       }
     }
   });
@@ -3319,9 +3332,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
       if (target.kind === "node") {
         const cleanId = target.nodeId.replace(/^#/, "");
-        const targetKey = target.branchId ? `${cleanId}::${target.branchId}` : null;
+        const targetKey = target.branchId ? nodeSelectionKey(cleanId, target.branchId) : null;
         let loc = targetKey
-          ? (proj.cardLocationByKey.get(targetKey) ?? proj.cardLocationById.get(cleanId))
+          ? proj.cardLocationByKey.get(targetKey)
           : proj.cardLocationById.get(cleanId);
         if (!loc && (quickFilter !== "all" || searchQuery.trim() !== "")) {
           quickFilter = "all";
@@ -3330,22 +3343,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           sliceProjection = null;
           proj = ensureSliceProjection(state);
           loc = targetKey
-            ? (proj.cardLocationByKey.get(targetKey) ?? proj.cardLocationById.get(cleanId))
+            ? proj.cardLocationByKey.get(targetKey)
             : proj.cardLocationById.get(cleanId);
         }
         if (loc) {
           const card = proj.columns[loc.colIdx]?.cards[loc.rowIdx];
           scrollLocationIntoView(loc.colIdx, loc.rowIdx);
-          triggerPulse(cleanId, targetKey && card?.key === targetKey ? targetKey : card?.key);
+          if (card) triggerPulse(card.key);
         }
         return;
       }
 
       if (target.kind === "territory") {
-        const byId = proj.columnIndexById.get(target.caseId);
-        const idx =
-          byId ??
-          proj.columns.findIndex(
+        const idx = target.relPath
+          ? proj.columns.findIndex((c) => c.relPath === target.relPath)
+          : proj.columnIndexById.get(target.caseId) ?? proj.columns.findIndex(
             (c) =>
               c.id === target.caseId ||
               c.relPath === target.caseId ||
@@ -3359,9 +3371,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         for (let c = 0; c < proj.columns.length; c++) {
           const cards = proj.columns[c].cards;
           for (let r = 0; r < cards.length; r++) {
-            if (cards[r].docId === target.caseId || cards[r].docRelPath === target.caseId) {
+            if (target.relPath ? cards[r].docRelPath === target.relPath :
+                cards[r].docId === target.caseId || cards[r].docRelPath === target.caseId) {
               scrollLocationIntoView(c, r);
-              triggerPulse(cards[r].cleanId, cards[r].key);
+              triggerPulse(cards[r].key);
               return;
             }
           }
@@ -3377,7 +3390,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           for (let r = 0; r < cards.length; r++) {
             if (cards[r].allEntities.has(cleanEntity)) {
               scrollLocationIntoView(c, r);
-              triggerPulse(cards[r].cleanId);
+              triggerPulse(cards[r].key);
               return;
             }
           }
@@ -3386,16 +3399,16 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
 
       if (target.kind === "whatIf") {
-        let targetId = "";
+        let targetKey = "";
         if (target.focus.kind === "branch") {
           const branchId = target.focus.branchId;
           const detail = api.getWhatIfBranches().find((b) => b.branch_id === branchId);
-          targetId = (target.focus.pivotNodeId ?? detail?.pivot_node_id ?? "").replace(/^#/, "");
-          if (!targetId) {
+          targetKey = (target.focus.pivotNodeId ?? detail?.pivot_node_id ?? "").replace(/^#/, "");
+          if (!targetKey) {
             for (const col of proj.columns) {
               const found = col.cards.find((card) => card.branchId === branchId);
               if (found) {
-                targetId = found.cleanId;
+                targetKey = found.key;
                 break;
               }
             }
@@ -3404,19 +3417,19 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           for (const col of proj.columns) {
             const found = col.cards.find((card) => card.branchId !== "main");
             if (found) {
-              targetId = found.cleanId;
+              targetKey = found.key;
               break;
             }
           }
         } else if (target.focus.kind === "main") {
-          targetId = (target.focus.pivotNodeId ?? "").replace(/^#/, "");
+          targetKey = (target.focus.pivotNodeId ?? "").replace(/^#/, "");
         }
 
-        if (targetId) {
-          const loc = proj.cardLocationById.get(targetId);
+        if (targetKey) {
+          const loc = proj.cardLocationByKey.get(targetKey);
           if (loc) {
             scrollLocationIntoView(loc.colIdx, loc.rowIdx);
-            triggerPulse(targetId);
+            triggerPulse(targetKey);
           }
         } else if (target.focus.kind === "main") {
           viewportEl.scrollLeft = 0;
@@ -3445,9 +3458,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     dispose() {
       if (disposed) return;
       disposed = true;
-      pulsedNodeId = null;
       pulsedCardKey = null;
-      pendingDroppedNodeId = null;
+      pendingDroppedKey = null;
       suppressNextClick = false;
       if (suppressClickTimer !== null) {
         clearTimeout(suppressClickTimer);

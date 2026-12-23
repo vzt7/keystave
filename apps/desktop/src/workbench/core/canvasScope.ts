@@ -1,49 +1,60 @@
 // Single-source-of-truth helpers for `wb.canvasScope` ("project" vs "file") and anchored active canvas docs.
-// Strictly leaf-layer (imports only `hudModels`, `state`, `types`) so every canvas, dock, sidebar, and toolbar module can share it without cycles.
+import { territoryDocumentId } from "../layout/territoryIdentity.ts";
 import {
   evaluateCanvasDocScopeItem,
   isCanvasDocVaultFile,
-  listCanvasDocVaultFiles,
   resolveActiveCanvasDocEntry,
 } from "./hudModels.ts";
 import { wb } from "./state.ts";
 import type { CanvasDocScopeMode, NodeSpatialLayout, RuntimeSnapshot, VaultFileEntry } from "./types.ts";
 
-// Navigation must not use the scope filter's substring fallback. A note, a
-// case and a principle can share an ID. Use the project's actual file name.
-export function findNodeDocument(id: string, tier?: string) {
-  if (!id) return;
-  const principle = tier === "principle";
-  return wb.SNAP?.vault_files?.find((entry) =>
-    (entry.id === id || entry.rel_path === id) && isCanvasDocVaultFile(entry) &&
-    (!tier || (entry.kind === "principle" || entry.rel_path.startsWith("principles/")) === principle));
+// A sandbox step's line is relative to its private delta file. Its parent
+// case determines canvas scope, but does not contain that line.
+type DocumentNode = Pick<NodeSpatialLayout, "case_id" | "tier"> &
+  Partial<Pick<NodeSpatialLayout, "branch_id" | "is_branch_step">>;
+
+export function isLocalBranchStep(node: Pick<DocumentNode, "branch_id" | "is_branch_step">): boolean {
+  return !!node.branch_id && node.branch_id !== "main" && node.is_branch_step !== false;
 }
 
-export function nodeDocumentPath({ case_id: id, tier }: Pick<NodeSpatialLayout, "case_id" | "tier">): string {
-  return findNodeDocument(id, tier)?.rel_path ?? `${tier === "principle" ? "principles" : "cases"}/${id}.md`;
-}
-
-/** Resolves the vault file entry for a `case_id` across both `cases/` and `principles/` (never hardcoding `cases/`). */
 export function resolveCanvasDocVaultFile(
   caseId: string,
   snap: RuntimeSnapshot | null | undefined = wb.SNAP,
   preferredTier?: string | null,
 ): VaultFileEntry | undefined {
   const files = snap?.vault_files;
-  if (!files || !caseId) return undefined;
-  const canvasDocs = listCanvasDocVaultFiles(files);
-  if (preferredTier === "principle") {
-    const principleMatch = canvasDocs.find(
-      (f) =>
-        (f.kind === "principle" || f.rel_path.startsWith("principles/")) &&
-        (f.id === caseId || f.rel_path === caseId),
-    );
-    if (principleMatch) return principleMatch;
+  if (!files || !caseId) return;
+  const id = territoryDocumentId(caseId);
+  const tier = id !== caseId ? "principle" : preferredTier;
+  let match: VaultFileEntry | undefined;
+  for (const file of files) {
+    if (file.id !== id && file.rel_path !== id) continue;
+    if (!isCanvasDocVaultFile(file)) continue;
+    const principle = file.kind === "principle" || file.rel_path.startsWith("principles/");
+    if (tier && principle !== (tier === "principle")) continue;
+    if (file.rel_path === id || tier || !principle) return file;
+    match = file;
   }
-  return (
-    canvasDocs.find((f) => f.id === caseId || f.rel_path === caseId) ??
-    canvasDocs.find((f) => caseId.includes(f.id) || f.id.includes(caseId))
-  );
+  return match;
+}
+
+export function findNodeDocument(id: string, tier?: string) {
+  return resolveCanvasDocVaultFile(id, wb.SNAP, tier);
+}
+
+export function nodeDocumentPath(node: DocumentNode): string {
+  if (!node.case_id || isLocalBranchStep(node)) return "";
+  const file = findNodeDocument(node.case_id, node.tier);
+  if (file) return file.rel_path;
+  // Legacy plugin snapshots can omit a file. Never infer a path already
+  // claimed by a different principle set or pass a private path to the host.
+  const fallback = `${node.tier === "principle" ? "principles" : "cases"}/${node.case_id}.md`;
+  return wb.SNAP?.vault_files?.some((f) => f.rel_path === fallback) ? "" : fallback;
+}
+
+export function sourceReturnAnchor() {
+  const crumb = wb.sourceReturnBreadcrumb;
+  return crumb?.caseRelPath || crumb?.caseId;
 }
 
 /** Resolves the active non-source canvas document (`cases/` or `principles/`) respecting breadcrumb & last active anchor. */
@@ -58,7 +69,7 @@ export function resolveCurrentActiveCanvasDoc(
   return resolveActiveCanvasDocEntry(
     snap?.active_file_path ?? "",
     snap?.vault_files ?? [],
-    wb.sourceReturnBreadcrumb?.caseId,
+    sourceReturnAnchor(),
     wb.lastActiveCanvasDocRelPath,
   );
 }
@@ -69,20 +80,21 @@ export function evaluateCurrentCanvasDocScope(
   itemRelPath?: string,
   snap: RuntimeSnapshot | null | undefined = wb.SNAP,
   scopeOverride: CanvasDocScopeMode = wb.canvasScope,
+  tier?: string,
 ): {
   isActiveDoc: boolean;
   isDimmedOtherDoc: boolean;
   isSelectable: boolean;
 } {
   const resolvedRelPath =
-    itemRelPath ?? resolveCanvasDocVaultFile(itemCaseId, snap)?.rel_path;
+    itemRelPath ?? resolveCanvasDocVaultFile(itemCaseId, snap, tier)?.rel_path;
   return evaluateCanvasDocScopeItem(
     scopeOverride,
     itemCaseId,
     resolvedRelPath,
     snap?.active_file_path ?? "",
     snap?.vault_files ?? [],
-    wb.sourceReturnBreadcrumb?.caseId,
+    sourceReturnAnchor(),
     wb.lastActiveCanvasDocRelPath,
   );
 }

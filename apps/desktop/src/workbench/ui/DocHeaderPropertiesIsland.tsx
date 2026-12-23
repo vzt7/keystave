@@ -65,7 +65,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
     const crumb = wb.sourceReturnBreadcrumb;
     const returnTargetLabel = crumb
       ? crumb.nodeId
-        ? formatNodeHumanBadge(crumb.nodeId, 14)
+        ? formatNodeHumanBadge(crumb.nodeId, 14, crumb.branchId)
         : formatDocHumanTitle(crumb.caseRelPath) || fileBaseName(crumb.caseRelPath)
       : "";
     return {
@@ -86,6 +86,8 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
       .replace(/^principles\//, "")
       .replace(/^what-if\//, "")
       .replace(/\.md$/, "");
+    const activeDocumentId = snap.vault_files.find((file) => file.rel_path === activePath)?.id ?? activeCaseStem;
+    const isPrincipleDoc = activePath.startsWith("principles/");
     const activeBranchId = snap.active_branch_id || "main";
     const activeSelKeys =
       wb.selectedNodeIds.size > 0
@@ -108,7 +110,8 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
     }
     if (citationEntries.length === 0) {
       for (const n of snap.scene.nodes) {
-        if (n.branch_id === "main" && n.case_id === activeCaseStem && (n.sources?.length ?? 0) > 0) {
+        if (n.branch_id === "main" && n.case_id === activeDocumentId &&
+            (n.tier === "principle") === isPrincipleDoc && (n.sources?.length ?? 0) > 0) {
           for (const src of n.sources ?? []) {
             citationEntries.push({ nodeId: cleanNodeIdOf(n.node_id), branchId: n.branch_id, raw: src });
           }
@@ -119,7 +122,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
     const readOnlyNewerFormat = Boolean(snap.read_only_newer_format);
     const canInspectStructured = (isCaseDoc || isWhatIfDoc) && !readOnlyNewerFormat;
     const targetCaseForCreate = isCaseDoc
-      ? activeCaseStem
+      ? activeDocumentId
       : (snap.overview.what_if_details?.find((d) => d.branch_id === `what-if/${activeCaseStem}`)
           ?.case_id ?? "");
 

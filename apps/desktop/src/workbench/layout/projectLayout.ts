@@ -1,6 +1,6 @@
 // Project-wide spatial layout (territories + nodes), cached per snapshot, with interpolation.
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
-import { isPrincipleTierNode } from "../../modeCatalog.ts";
+import { indexTerritoryFiles, nodeTerritoryKey } from "./territoryIdentity.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
   type EdgeCurveLayout,
@@ -308,7 +308,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
   const {
     mode,
     algo,
-    files,
+    files: vaultFiles,
     rawSceneNodes,
     rawSceneEdges,
     paddingPreset,
@@ -329,28 +329,20 @@ export function solveCanonicalSpatialLayoutCore(params: {
   const nodeOffsets = new Map<string, { dx: number; dy: number; dz?: number }>();
   const territoryBounds = new Map<string, TerritoryIntrinsicBounds>();
 
-  const fileById = new Map<string, VaultFileEntry>();
+  const fileById = indexTerritoryFiles(vaultFiles);
   const nodesByTerritory = new Map<string, NodeSpatialLayout[]>();
-  for (const vf of files) {
-    fileById.set(vf.id, vf);
-    nodesByTerritory.set(vf.id, []);
-  }
+  // Layout algorithms work on territory IDs. Keep the original vault entries
+  // for consumers of the solved layout, including the Worker response.
+  const files = Array.from(fileById, ([id, file]) => {
+    nodesByTerritory.set(id, []);
+    return id === file.id ? file : { ...file, id };
+  });
 
   for (const n of sceneNodes) {
     if (!shouldShowNodeInBranchView(n.branch_id, activeBranchId, includeAllWhatIfBranches)) {
       continue;
     }
-    let territoryKey = n.case_id;
-    if (!fileById.has(territoryKey)) {
-      const matched = files.find(
-        (tItem) =>
-          tItem.id === n.case_id ||
-          (tItem.kind === "principle" && isPrincipleTierNode(n)),
-      );
-      if (matched) {
-        territoryKey = matched.id;
-      }
-    }
+    const territoryKey = nodeTerritoryKey(n, fileById);
     if (!nodesByTerritory.has(territoryKey)) continue;
     nodesByTerritory.get(territoryKey)!.push(n);
   }
@@ -1035,6 +1027,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
 
   // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
   enforceTerritoryAABBNonOverlap(placedTerritories, interGapX, interGapY);
+  for (const item of placedTerritories) item.vf = fileById.get(item.id)!;
 
   return {
     placedTerritories,
@@ -1052,10 +1045,10 @@ function materializeSpatialLayoutFromCacheEntry(
 ): ProjectSpatialLayoutResult {
   const territories = new Map<string, TerritoryLayoutInfo>();
   for (const item of entry.placedTerritories) {
-    const customKey = `${projectId}::${algo}::${mode}::${item.vf.id}`;
+    const customKey = `${projectId}::${algo}::${mode}::${item.id}`;
     const customOffset = territoryOffsetMap.get(customKey);
-    territories.set(item.vf.id, {
-      case_id: item.vf.id,
+    territories.set(item.id, {
+      case_id: item.id,
       rel_path: item.vf.rel_path,
       title: item.vf.title,
       kind: item.vf.kind,

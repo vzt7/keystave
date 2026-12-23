@@ -235,7 +235,7 @@ export function pruneOutOfScopeCanvasSelection(): boolean {
   const isNodeSelectable = (key: string): boolean => {
     const node = findSelectedCanvasNode(key);
     if (!node) return false;
-    return evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP, "file").isSelectable;
+    return evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP, "file", node.tier).isSelectable;
   };
 
   const prunedSelection = pruneCanvasNodeSelection(isNodeSelectable);

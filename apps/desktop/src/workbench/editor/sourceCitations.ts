@@ -7,14 +7,16 @@ import {
   resolveProjectOnboardingState,
 } from "../agent/agentOnboardingModel.ts";
 import { nodeSelectionKey, selectionBranchId } from "../canvas/nodeIdentity.ts";
+import { navigateToReturnTarget } from "../canvas/returnTarget.ts";
+import { canvasKeyForDocumentId, findSelectedCanvasNode, setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
-import { nodeDocumentPath } from "../core/canvasScope.ts";
+import { findNodeDocument, isLocalBranchStep } from "../core/canvasScope.ts";
 import { writeClipboardText } from "../core/clipboard.ts";
-import { cleanNodeIdOf, findSnapNode, showToast } from "../core/dom.ts";
+import { cleanNodeIdOf, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { navigateDocument } from "../core/ipc.ts";
-import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
+import { branchGeneration, matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { bumpDocHeaderRev, setSourceExtractPopoverView } from "../drawer/drawerStore.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
@@ -30,18 +32,22 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
   const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : wb.focusedNodeId;
   const branchId = originBranchId ?? (currentNodeId === wb.focusedNodeId && wb.focusedNodeKey
     ? selectionBranchId(wb.focusedNodeKey) : undefined);
-  const currentNode = currentNodeId ? findSnapNode(currentNodeId, branchId) : undefined;
+  const currentNode = currentNodeId ? findSelectedCanvasNode(
+    branchId ? nodeSelectionKey(currentNodeId, branchId) : canvasKeyForDocumentId(currentNodeId),
+  ) : undefined;
 
   const activePath = wb.SNAP.active_file_path || "";
   // Selection changes before a cross-document open completes. A citation on
   // that node must return to its own document, even while the old body shows.
   if (currentNode) {
     wb.sourceReturnBreadcrumb = {
-      caseRelPath: nodeDocumentPath(currentNode),
+      // A branch step retains its parent as the scope anchor only.
+      caseRelPath: findNodeDocument(currentNode.case_id, currentNode.tier)?.rel_path ?? "",
+      branchGeneration: branchGeneration(wb.SNAP, currentNode.branch_id),
       caseId: currentNode.case_id,
       nodeId: cleanNodeIdOf(currentNode.node_id),
       lineNumber: currentNode.line_number,
-      branchId: currentNode.branch_id,
+      branchId: currentNode.branch_id || "main",
     };
   } else if (activePath.startsWith("cases/") || activePath.startsWith("principles/")) {
     const matchedActive = wb.SNAP.vault_files.find((f) => f.rel_path === activePath);
@@ -50,7 +56,7 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
       caseId:
         matchedActive?.id ??
         activePath.replace(/^(cases|principles)\//, "").replace(/\.md$/, ""),
-      nodeId: currentNodeId ?? "",
+      nodeId: "",
       lineNumber: 1,
     };
   }
@@ -440,15 +446,22 @@ export function confirmSourceExtractPopover(): void {
 export async function returnFromSourceBreadcrumb(): Promise<void> {
   const crumb = wb.sourceReturnBreadcrumb;
   if (!crumb) return;
-  return navigateDocument(crumb.caseRelPath, "reload", () => {
-    if (crumb.nodeId) {
-      wb.focusedNodeKey = nodeSelectionKey(crumb.nodeId, crumb.branchId);
-      revealOnCanvas({ kind: "node", nodeId: crumb.nodeId, branchId: crumb.branchId });
-      jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
+  const dismiss = () => {
+    if (wb.sourceReturnBreadcrumb !== crumb) return;
+    wb.sourceReturnBreadcrumb = null;
+    bumpDocHeaderRev();
+  };
+  return navigateToReturnTarget(crumb, crumb.caseRelPath, "reload", (node) => {
+    if (node) {
+      setSingleCanvasNodeSelection(node.node_id, false, node.branch_id);
+      revealOnCanvas({ kind: "node", nodeId: crumb.nodeId, branchId: node.branch_id });
+      if (!isLocalBranchStep(node)) jumpToEditorLine(node.line_number, crumb.nodeId, false);
     } else if (crumb.caseId) {
-      revealOnCanvas({ kind: "territory", caseId: crumb.caseId, widenScope: false });
+      revealOnCanvas({ kind: "territory", caseId: crumb.caseId, relPath: crumb.caseRelPath, widenScope: false });
     }
-  });
+    if (crumb.caseRelPath) wb.lastActiveCanvasDocRelPath = crumb.caseRelPath;
+    dismiss();
+  }, dismiss);
 }
 
 export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, string | string[]>): void {

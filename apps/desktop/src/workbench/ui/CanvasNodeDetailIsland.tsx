@@ -17,6 +17,7 @@ import {
   renderEntityAvatarDataUri,
 } from "../../entityAvatar.ts";
 import { renderAgentContextBar } from "../agent/agentRender.ts";
+import { isLocalBranchStep, resolveCanvasDocVaultFile } from "../core/canvasScope.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { statusAsOf } from "../canvas/asOfTime.ts";
 import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
@@ -80,20 +81,6 @@ interface CanvasStageMetrics {
 
 function cleanNodeId(id: string | null | undefined): string {
   return (id ?? "").replace(/^#/, "").trim();
-}
-
-function resolveCaseFileMeta(
-  snap: RuntimeSnapshot,
-  caseId: string,
-): { relPath: string | null; title: string | null } {
-  const files = snap.vault_files ?? [];
-  const file =
-    files.find((f) => f.id === caseId) ??
-    files.find((f) => caseId.includes(f.id) || f.id.includes(caseId));
-  return {
-    relPath: file?.rel_path ?? null,
-    title: file?.title?.trim() || null,
-  };
 }
 
 function resolveNodeOriginChannel(
@@ -205,7 +192,8 @@ function buildResolvedDetailData(
       ? allWhatIfDetails.filter((d) => cleanNodeId(d.pivot_node_id) === cleanId)
       : [];
 
-  const caseFileMeta = resolveCaseFileMeta(snap, node.case_id);
+  const file = resolveCanvasDocVaultFile(node.case_id, snap, node.tier);
+  const fileRelPath = isLocalBranchStep(node) ? null : file?.rel_path ?? null;
   const model = buildNodeDetailCardModel({
     node,
     effectiveStatus,
@@ -216,9 +204,9 @@ function buildResolvedDetailData(
     pivotBranches,
     activeSimBranchId,
     activeSimBranchTitle,
-    fileRelPath: caseFileMeta.relPath,
-    docTitle: caseFileMeta.title,
-    originChannel: resolveNodeOriginChannel(snap, cleanId, node.case_id, caseFileMeta.relPath),
+    fileRelPath,
+    docTitle: file?.title?.trim() || null,
+    originChannel: resolveNodeOriginChannel(snap, cleanId, node.case_id, fileRelPath),
     isHistoricalScrub: Boolean(snap.scrubber_timestamp),
     branchBadge: branchToken
       ? {
@@ -925,16 +913,18 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
             <span>{act.label}</span>
           </button>
         ))}
-        <button
-          type="button"
-          className="ks-nd-action-btn"
-          data-nd-action="open-doc"
-          title={t("card.openInDocTip")}
-          onClick={() => handleOpenInDoc(model)}
-        >
-          <Icon name="fileText" className="ks-nd-action-icon" style={{ color: "#818cf8" }} />
-          <span>{t("card.openInDoc")}</span>
-        </button>
+        {model.locationLabel ? (
+          <button
+            type="button"
+            className="ks-nd-action-btn"
+            data-nd-action="open-doc"
+            title={t("card.openInDocTip")}
+            onClick={() => handleOpenInDoc(model)}
+          >
+            <Icon name="fileText" className="ks-nd-action-icon" style={{ color: "#818cf8" }} />
+            <span>{t("card.openInDoc")}</span>
+          </button>
+        ) : null}
       </>
     );
   };

@@ -10,6 +10,7 @@ import {
   BOARD_PAD_X,
   buildBoardProjectIndex,
   type CanvasViewApi,
+  computeSnapshotStructuralHash,
   computeBoardVisibleCardRange,
   computeBoardVisibleColumnRange,
   createBoardViewExtensionPlugin,
@@ -32,6 +33,7 @@ import { syncCanvasSelectionState } from "../workbench/canvas/selection.ts";
 import { revealOnCanvas } from "../workbench/canvasView/reveal.ts";
 import {
   activateCanvasView,
+  buildCanvasViewState,
   notifyCanvasViewHostChange,
   resetCanvasViewHostForTest,
   setCanvasViewHostElementForTest,
@@ -697,6 +699,100 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
   }
 });
 
+test("board separates case and principle documents with the same ID and tracks ownership-only changes", () => {
+  const snap = buildSampleBoardSnapshot();
+  snap.vault_files!.find(f => f.kind === "principle")!.id = "case-1";
+  snap.scene!.nodes.find(n => n.tier === "principle")!.case_id = "case-1";
+  const cards = buildBoardProjectIndex(snap).allCards;
+  assert.equal(cards.find(c => c.cleanId === "p1")?.docRelPath, "principles/core.md");
+  assert.equal(cards.find(c => c.cleanId === "f1")?.docRelPath, "cases/case-1.md");
+  const step = snap.scene!.nodes.find(n => n.node_id === "#w1")!;
+  step.is_branch_step = true;
+  const before = computeSnapshotStructuralHash(snap);
+  step.is_branch_step = false;
+  assert.notEqual(computeSnapshotStructuralHash(snap), before);
+});
+
+test("board and host keep mainline and local twins separate through hover, selection, open and locate", () => {
+  const win = new Window({ width: 1280, height: 720 });
+  const hostEl = win.document.createElement("div") as unknown as HTMLElement;
+  setElementDimensions(hostEl, 1280, 720);
+  const previous = { host: wb.pluginHost, snap: wb.SNAP, hover: wb.hoveredNodeId };
+  const branch = "what-if/alt";
+  const snap = buildSampleBoardSnapshot();
+  const { nodes, edges } = snap.scene!;
+  snap.vault_files!.find(f => f.kind === "principle")!.id = "case-1";
+  nodes.find(n => n.tier === "principle")!.case_id = "case-1";
+  const twin = makeNode({
+    node_id: "#f1", case_id: "case-1", branch_id: branch, is_branch_step: true, line_number: 9,
+  });
+  nodes.push(twin, makeNode({
+    node_id: "#f2", case_id: "case-2", branch_id: branch, is_branch_step: false, status: "stale",
+  }));
+  edges.push({ source_id: "#f2", target_id: "#f1", branch_id: branch, relation: "supports", polarity: "positive" });
+  const selectedBranch = buildBoardProjectIndex(snap, { branchId: branch, showAllWhatIfBranches: false });
+  assert.equal(selectedBranch.allCards.filter(c => c.cleanId === "f2").length, 1);
+  assert.equal(selectedBranch.allCards.find(c => c.cleanId === "f2")?.node.status, "stale");
+  assert.equal(selectedBranch.causalNeighborsById.get("f1::what-if/alt")?.get("f2"), "upstream");
+  assert.equal(selectedBranch.causalNeighborsById.get("f1")?.get("f2"), "downstream");
+  try {
+    setCanvasViewHostElementForTest(hostEl);
+    setHeadlessTestSnapshot(snap as never, { showAllWhatIf: true, canvasScopeMode: "project" });
+    const host = new KeystavePluginHost(createHostEnv());
+    wb.pluginHost = host;
+    host.registerBuiltinPlugins([createBoardViewExtensionPlugin()]);
+    assert.ok(activateCanvasView("ext.board-view", { persist: false, announce: false }));
+    const viewport = hostEl.querySelector<HTMLElement>(".ks-board-viewport")!;
+    const main = viewport.querySelector<HTMLElement>('[data-node-id="f1"][data-branch-id="main"]')!;
+    const step = viewport.querySelector<HTMLElement>('[data-node-id="f1"][data-branch-id="what-if/alt"]')!;
+    const principle = viewport.querySelector<HTMLElement>('[data-node-id="p1"]')!;
+    revealOnCanvas({ kind: "territory", caseId: "case-1", relPath: "principles/core.md", widenScope: false });
+    assert.equal(principle.dataset.pulsed, "true");
+    assert.equal(main.dataset.pulsed, "false");
+    revealOnCanvas({ kind: "territory", caseId: "case-1" });
+    assert.equal(main.dataset.pulsed, "true");
+    assert.equal(principle.dataset.pulsed, "false");
+    const mouse = (el: HTMLElement, type: string, shiftKey = false) =>
+      el.dispatchEvent(new win.MouseEvent(type, { bubbles: true, shiftKey }) as unknown as MouseEvent);
+    mouse(main, "mouseover");
+    mouse(step, "mouseover");
+    assert.equal(main.dataset.hovered, "false");
+    assert.equal(step.dataset.hovered, "true");
+    assert.equal(main.dataset.causalRel, "dim");
+    assert.equal(step.dataset.causalRel, "self");
+    assert.deepEqual(buildCanvasViewState().hoveredNode, { nodeId: "f1", branchId: branch });
+    assert.equal(buildCanvasViewState().hoveredNodeId, "f1");
+    mouse(main, "click");
+    mouse(step, "click");
+    assert.equal(main.dataset.selected, "false");
+    assert.equal(step.dataset.focused, "true");
+    assert.equal(wb.focusedNodeKey, "f1::what-if/alt");
+    viewport.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }) as unknown as KeyboardEvent);
+    assert.equal(wb.focusedNodeKey, "f1");
+    mouse(step, "dblclick");
+    assert.deepEqual([...wb.pinnedDetailNodeIds], ["f1::what-if/alt"]);
+    mouse(main, "click", true);
+    const state = buildCanvasViewState();
+    assert.deepEqual(state.selectedNodeIds, ["f1"]);
+    assert.deepEqual(state.selectedNodes, [
+      { nodeId: "f1", branchId: branch }, { nodeId: "f1", branchId: "main" },
+    ]);
+    assert.match(hostEl.querySelector(".ks-board-sel-count")!.textContent!, /2/);
+    mouse(hostEl.querySelector<HTMLElement>('[data-board-sel-action="locate"]')!, "click");
+    assert.equal(wb.activeCanvasViewId, "builtin");
+    assert.deepEqual([...wb.selectedNodeIds], ["f1::what-if/alt", "f1"]);
+    assert.deepEqual([...wb.pinnedDetailNodeIds], ["f1::what-if/alt", "f1"]);
+  } finally {
+    resetCanvasViewHostForTest();
+    setHeadlessTestSnapshot(null);
+    resetNodeDetailStore();
+    wb.pluginHost = previous.host;
+    wb.SNAP = previous.snap;
+    wb.hoveredNodeId = previous.hover;
+    win.close();
+  }
+});
+
 test("ext.board-view keeps DOM bounded and responsive (<16ms per interaction) on stress-10k (120 columns / 10,000 nodes)", () => {
   const win = new Window({ width: 1280, height: 720 });
   const doc = win.document as unknown as Document;
@@ -1007,6 +1103,7 @@ test("ext.board-view matches @entity boundaries strictly, pulses branch-specific
           node_id: "#m2",
           case_id: "case-1",
           branch_id: "what-if/alt",
+          is_branch_step: true,
           line_number: 12,
           status: "stale",
           content: "Branch variant for @Al.",
@@ -1236,6 +1333,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
   const fieldUpdates: any[] = [];
   const discussedGroups: Array<readonly string[]> = [];
   const locatedGroups: Array<readonly string[]> = [];
+  let visibilityChecks = 0;
 
   const api: CanvasViewApi = {
     vault: {} as any,
@@ -1311,7 +1409,10 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     }),
     getNodeDecorators: () => [],
     evaluateDocScope: () => ({ isActiveDoc: true, isDimmedOtherDoc: false, isSelectable: true }),
-    isNodeKnownAtCurrentTime: () => true,
+    isNodeKnownAtCurrentTime: () => {
+      visibilityChecks++;
+      return true;
+    },
     isNodeVisibleInActiveBranch: () => true,
     getNodeStatusAtCurrentTime: (n) => n.status,
     createNodeDecoratorResolver: () => () => [],
@@ -1339,6 +1440,8 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     assert.ok(hostEl.querySelector(".ks-board-filter-slider"));
 
     // 1. Causal spotlight on hovering #n1 marks #f1 (falsifies), #d1 (downstream), and dims #f2
+    const checksAfterMount = visibilityChecks;
+    assert.ok(checksAfterMount > 0);
     const n1Card = viewport.querySelector('.ks-board-card[data-node-id="n1"]') as HTMLElement;
     n1Card.dispatchEvent(new (win as any).MouseEvent("mouseover", { bubbles: true }));
     assert.equal(n1Card.getAttribute("data-causal-rel"), "self");
@@ -1349,6 +1452,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     const f2Card = viewport.querySelector('.ks-board-card[data-node-id="f2"]') as HTMLElement;
     assert.equal(f2Card.getAttribute("data-causal-rel"), "dim");
     assert.equal(viewport.getAttribute("data-structural-builds"), "1", "causal spotlight never rebuilds index");
+    assert.equal(visibilityChecks, checksAfterMount, "hover reuses the projected columns");
 
     // 2. Interactive sub-elements: @entity chip, @SRC button, hover revalidate, + create
     const aliceChip = f1Card.querySelector(".ks-board-chip") as HTMLElement;
@@ -1375,6 +1479,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     // 3. Multi-select floating bar (Shift+click -> discussNodesWithAgent & locateOnSpatialCanvas)
     f1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
     d1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true, shiftKey: true }));
+    assert.equal(visibilityChecks, checksAfterMount, "selection reuses the projected columns");
     const selBar = hostEl.querySelector(".ks-board-selection-bar") as HTMLElement;
     assert.equal(selBar.hidden, false);
     (selBar.querySelector('[data-board-sel-action="discuss"]') as HTMLElement).dispatchEvent(
@@ -1686,6 +1791,74 @@ test("Causal Board hover highlights clear reliably on every exit path without bu
     else (globalThis as any).window = origWin;
     if (origDoc === undefined) delete (globalThis as any).document;
     else (globalThis as any).document = origDoc;
+    win.close();
+  }
+});
+
+test("a simulated stale card cannot revalidate main, and opening a branch step cancels a delayed line jump", async () => {
+  const win = new Window({ width: 1280, height: 720 });
+  const hostEl = win.document.createElement("div") as unknown as HTMLElement;
+  setElementDimensions(hostEl, 1280, 720);
+  const previous = {
+    pluginHost: wb.pluginHost, SNAP: wb.SNAP, editorView: wb.editorView, actionConfirmModalState: wb.actionConfirmModalState,
+    actionConfirmPendingCallback: wb.actionConfirmPendingCallback, canvasScope: wb.canvasScope,
+    showAllWhatIfBranches: wb.showAllWhatIfBranches, pendingScrubberTimestamp: wb.pendingScrubberTimestamp,
+  };
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const snap = buildSampleBoardSnapshot();
+  snap.active_branch_id = "what-if/alt";
+  const main = snap.scene!.nodes.find(n => n.node_id === "#f2")!;
+  snap.scene!.nodes.push({ ...main, branch_id: "what-if/alt", is_branch_step: false, status: "stale" });
+  try {
+    wb.pendingScrubberTimestamp = undefined;
+    setCanvasViewHostElementForTest(hostEl);
+    setHeadlessTestSnapshot(snap as never, { showAllWhatIf: false, canvasScopeMode: "project" });
+    const host = new KeystavePluginHost(createHostEnv());
+    wb.pluginHost = host;
+    host.registerBuiltinPlugins([createBoardViewExtensionPlugin()]);
+    assert.ok(activateCanvasView("ext.board-view", { persist: false, announce: false }));
+    const card = (id: string) => hostEl.querySelector<HTMLElement>(`[data-node-id="${id}"]`)!;
+    const action = (id: string) => card(id).querySelector<HTMLElement>('[data-card-action="revalidate"]')!;
+    const mouse = (el: HTMLElement, type: string) =>
+      el.dispatchEvent(new win.MouseEvent(type, { bubbles: true }) as unknown as MouseEvent);
+    assert.equal(card("f2").dataset.status, "stale");
+    assert.equal(action("d1").hidden, false, "authored stale state remains actionable");
+    assert.equal(action("f2").hidden, true);
+    // Even a recycled or stale DOM button cannot authorize the host action.
+    action("f2").hidden = false;
+    mouse(action("f2"), "click");
+    assert.equal(wb.actionConfirmPendingCallback, previous.actionConfirmPendingCallback);
+
+    let finish!: (snapshot: WorkbenchSnapshot) => void;
+    let opens = 0;
+    const invoke = () => {
+      opens++;
+      return new Promise<WorkbenchSnapshot>(resolve => { finish = resolve; });
+    };
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI__: { core: { invoke } } } });
+    let jumps = 0;
+    wb.editorView = {
+      state: { doc: { lines: 1, line: () => ({ from: 0, to: 1 }) } },
+      dispatch: () => { jumps++; },
+      focus: () => {},
+    } as unknown as typeof wb.editorView;
+    mouse(card("f2"), "dblclick");
+    assert.equal(opens, 1);
+    mouse(card("w1"), "dblclick");
+    finish({ ...snap, active_file_path: "cases/case-2.md" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(wb.SNAP?.active_file_path, "cases/case-2.md", "the older host reply was received");
+    assert.equal(jumps, 0);
+    assert.equal(opens, 1);
+    assert.equal(wb.focusedNodeKey, "w1::what-if/alt");
+    assert.deepEqual([...wb.pinnedDetailNodeIds], ["w1::what-if/alt"]);
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+    resetCanvasViewHostForTest();
+    setHeadlessTestSnapshot(null);
+    resetNodeDetailStore();
+    Object.assign(wb, previous);
     win.close();
   }
 });

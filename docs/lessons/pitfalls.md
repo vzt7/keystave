@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Keep published IDs stable. Each recurrence gets the next free ID and a regression test. Unguarded constraints live in [watchlist.md](watchlist.md).
+Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -401,5 +401,8 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 ### [PIT-71] False copy confirmation
 - Await the [clipboard write](../../DESIGN.md#copy-feedback). Guarded by `CopyFeedback.test.tsx` and `sidebarExplorerDom.test.tsx`.
 
-### [PIT-73] Selecting a branch step lights its mainline twin
-- Match selected endpoints by branch and ID. Guarded by `canvasPerf.test.ts` and `CanvasNodeDetailIsland.test.tsx`.
+### [PIT-73] Selection lights a mainline twin
+- Match branch and ID. Guards include `canvasPerf.test.ts` and `CanvasNodeDetailIsland.test.tsx`.
+
+### [PIT-74] Returns revive deleted steps
+- Recheck branch generation and node on return. Guarded by `documentSession.test.tsx`.

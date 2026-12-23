@@ -245,7 +245,7 @@ export async function focusCanvasScopeDocument(relPath: string, caseId?: string)
     const targetCaseId = caseId || matchedDoc?.id;
     revealOnCanvas(
       targetCaseId
-        ? { kind: "territory", caseId: targetCaseId, widenScope: false }
+        ? { kind: "territory", caseId: targetCaseId, relPath: cleanRel, widenScope: false }
         : { kind: "fit", resetOrbit: false },
       { motionEnergy: 0.42 },
     );

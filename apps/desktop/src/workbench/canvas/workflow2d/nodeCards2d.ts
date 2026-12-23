@@ -227,7 +227,7 @@ export function drawWorkflowNodeCards2D(
     }
 
     const isOutsideTerritorySpotlight =
-      scene.territorySpotlightId !== null && item.node.case_id !== scene.territorySpotlightId;
+      scene.territorySpotlightId !== null && item.meta.territoryKey !== scene.territorySpotlightId;
     const isOutsideTransientSpotlight =
       isOutsideTerritorySpotlight ||
       (scene.hoveredEntitySpotlightName !== null && !item.inSpotlight);

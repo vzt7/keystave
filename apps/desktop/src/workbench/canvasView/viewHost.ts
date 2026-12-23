@@ -1,7 +1,7 @@
 // Canvas view host (`docs/modules/canvas-engine.md`): mounts `canvas.view` plugins inside
 // `#ks-canvas-view-host`, suspends the built-in canvas, persists per-project view choices,
 // preserves workbench reveal linkages, and handles faults / `headless_mcp` fallback.
-import { selectedDocumentIds, selectionNodeId } from "../canvas/nodeIdentity.ts";
+import { nodeSelectionKey, selectedDocumentIds, selectionNodeId, selectionNodeRef } from "../canvas/nodeIdentity.ts";
 import {
   contentMentionsEntity,
   extractEntityNameFromToken,
@@ -17,6 +17,7 @@ import {
   type CanvasViewChangeEvent,
   type CanvasViewExtension,
   type CanvasViewHandle as PluginCanvasViewHandle,
+  type CanvasViewNodeRef,
   type CanvasViewSize,
   type CanvasViewState,
   type CanvasViewTokens,
@@ -49,7 +50,7 @@ import { resolveEdgeRelationStyle } from "../canvas/edgeStyling.ts";
 import { clearRenderedCanvasHitBoxes } from "../canvas/frameLoop.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { restoreCanvasScopeMode, widenCanvasScopeToProject } from "../canvas/scopeSync.ts";
-import { canvasKeyForDocumentId, setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
+import { canvasKeyForDocumentId, findSelectedCanvasNode, setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
 import {
   evaluateCurrentCanvasDocScope,
@@ -287,6 +288,15 @@ export function buildCanvasViewTokens(themeId?: string): CanvasViewTokens {
   };
 }
 
+function viewNodeKey(nodeId: string, branchId?: string): string {
+  return branchId ? nodeSelectionKey(nodeId, branchId) : canvasKeyForDocumentId(nodeId);
+}
+
+function exactViewKeys(nodes: readonly CanvasViewNodeRef[]): string[] {
+  const keys = nodes.map(({ nodeId, branchId }) => nodeSelectionKey(nodeId, branchId));
+  return Array.from(new Set(keys.filter(key => key && findSelectedCanvasNode(key))));
+}
+
 export function buildCanvasViewState(): CanvasViewState {
   const activeCanvasDoc = resolveCurrentActiveCanvasDoc(wb.SNAP);
   return {
@@ -298,6 +308,9 @@ export function buildCanvasViewState(): CanvasViewState {
     scope: wb.canvasScope === "file" ? "file" : "project",
     activeFilePath: wb.SNAP?.active_file_path ?? "",
     activeCanvasDocRelPath: activeCanvasDoc.activeRelPath || undefined,
+    selectedNodes: Array.from(wb.selectedNodeIds, selectionNodeRef),
+    focusedNode: wb.focusedNodeKey ? selectionNodeRef(wb.focusedNodeKey) : null,
+    hoveredNode: wb.hoveredNodeId ? selectionNodeRef(wb.hoveredNodeId) : null,
     selectedNodeIds: selectedDocumentIds(wb.selectedNodeIds),
     focusedNodeId: wb.focusedNodeId,
     hoveredNodeId: wb.hoveredNodeId ? cleanNodeIdOf(selectionNodeId(wb.hoveredNodeId)) : null,
@@ -332,9 +345,9 @@ function captureChangeTrackingState(skipGraphHash = false): {
     state.scope,
     state.activeFilePath,
     state.activeCanvasDocRelPath ?? "",
-    state.selectedNodeIds,
-    state.focusedNodeId,
-    state.hoveredNodeId,
+    state.selectedNodes,
+    state.focusedNode,
+    state.hoveredNode,
     state.spotlight,
     state.lang,
     state.entityAvatarVersion ?? 0,
@@ -417,10 +430,10 @@ function widenDocScopeToProject(): void {
   widenCanvasScopeToProject({ notifyView: false });
 }
 
-function areAllNodesSelectableInFileScope(nodes: readonly { case_id: string }[]): boolean {
+function areAllNodesSelectableInFileScope(nodes: readonly NodeSpatialLayout[]): boolean {
   if (!wb.SNAP || wb.canvasScope !== "file") return true;
   return nodes.every(
-    (node) => evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP!, "file").isSelectable,
+    (node) => evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP!, "file", node.tier).isSelectable,
   );
 }
 
@@ -437,10 +450,7 @@ function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
   const sceneNodes = wb.SNAP?.scene?.nodes ?? [];
   if (target.kind === "node") {
     const cleanId = cleanNodeIdOf(target.nodeId);
-    const matched = sceneNodes.find(
-      (n) =>
-        cleanNodeIdOf(n.node_id) === cleanId && (!target.branchId || n.branch_id === target.branchId),
-    );
+    const matched = findSelectedCanvasNode(viewNodeKey(cleanId, target.branchId));
     if (matched && !areAllNodesSelectableInFileScope([matched])) {
       widenDocScopeToProject();
     }
@@ -452,7 +462,7 @@ function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
       target.widenScope !== false &&
       wb.SNAP &&
       wb.canvasScope === "file" &&
-      !evaluateCurrentCanvasDocScope(target.caseId, undefined, wb.SNAP, "file").isSelectable
+      !evaluateCurrentCanvasDocScope(target.caseId, target.relPath, wb.SNAP, "file").isSelectable
     ) {
       widenDocScopeToProject();
     }
@@ -467,7 +477,7 @@ function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
       const cleanPivot = cleanNodeIdOf(
         target.focus.pivotNodeId || matchedDetail?.pivot_node_id || "",
       );
-      const branchNodes = sceneNodes.filter((n) => n.branch_id === targetBranchId);
+      const branchNodes = sceneNodes.filter((n) => n.branch_id === targetBranchId && n.is_branch_step !== false);
       const pivotNode = cleanPivot
         ? sceneNodes.find(
             (n) => (!n.branch_id || n.branch_id === "main") && cleanNodeIdOf(n.node_id) === cleanPivot,
@@ -477,9 +487,9 @@ function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
       if (focusNodes.length > 0 && !areAllNodesSelectableInFileScope(focusNodes)) {
         widenDocScopeToProject();
       }
-      const selectionId = cleanPivot || (branchNodes[0] ? cleanNodeIdOf(branchNodes[0].node_id) : "");
-      if (selectionId) {
-        setSingleCanvasNodeSelection(selectionId, false);
+      const targetNode = pivotNode ?? branchNodes[0];
+      if (targetNode) {
+        setSingleCanvasNodeSelection(targetNode.node_id, false, targetNode.branch_id || "main");
       }
       return;
     }
@@ -581,19 +591,49 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
     () => (wb.SNAP ?? {}) as unknown as WorkbenchSnapshot,
   );
 
-  async function openInView(path: string, line?: number, nodeId?: string) {
+  async function openInView(path: string, line?: number, key?: string) {
     if (!path || store.disposed) return;
     return navigateDocument(path, "ensure", () => {
       if (store.disposed) return;
+      const node = key ? findSelectedCanvasNode(key) : undefined;
+      if (key && (!node || nodeDocumentPath(node) !== path)) return;
+      const currentLine = node?.line_number ?? line;
       if (typeof document !== "undefined") {
         setRightPanelView("doc");
         expandRightDrawer({ view: "doc" });
       }
-      if (typeof line === "number" && Number.isFinite(line) && line > 0) {
-        jumpToEditorLine(line, nodeId, true);
+      if (typeof currentLine === "number" && Number.isFinite(currentLine) && currentLine > 0) {
+        jumpToEditorLine(currentLine, node?.node_id, true);
       }
       if (typeof document !== "undefined") renderSourceAndProvenanceBar();
     });
+  }
+
+  function selectKeys(keys: string[], pinDetail = false) {
+    // A board selection can supersede an open without opening another file,
+    // particularly when the new destination is a private sandbox step.
+    void navigateDocument("", "canvas");
+    syncCanvasSelectionState({
+      selectedNodeIds: keys,
+      pinnedDetailNodeIds: pinDetail ? keys : [],
+      focusedNodeId: keys.at(-1) ?? null,
+    });
+    if (typeof document !== "undefined") {
+      renderSourceAndProvenanceBar();
+      hooks.renderAgentContextBar();
+    }
+  }
+
+  function locateKeys(keys: string[]) {
+    activateBuiltinCanvasView({ persist: true });
+    if (keys.length > 0) selectKeys(keys, true);
+    if (keys.length === 1) {
+      revealOnCanvas({ kind: "node", ...selectionNodeRef(keys[0]) }, { motionEnergy: 0.85 });
+    } else if (keys.length > 1) {
+      revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.72 });
+    } else {
+      revealOnCanvas({ kind: "fit", resetOrbit: false });
+    }
   }
 
   return {
@@ -610,51 +650,37 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
         dispose: () => reg.dispose(),
       };
     },
-    select: (nodeIds, options) => {
-      const normalized = Array.from(
-        new Set(nodeIds.map(canvasKeyForDocumentId).filter(Boolean)),
-      );
-      syncCanvasSelectionState({
-        selectedNodeIds: normalized,
-        pinnedDetailNodeIds: options?.pinDetail ? normalized : [],
-        focusedNodeId: normalized.length > 0 ? normalized[normalized.length - 1] : null,
-      });
-      if (typeof document !== "undefined") {
-        renderSourceAndProvenanceBar();
-        hooks.renderAgentContextBar();
-      }
+    select: (ids, options) =>
+      selectKeys(Array.from(new Set(ids.map(canvasKeyForDocumentId).filter(Boolean))), options?.pinDetail),
+    selectNodes: (nodes, options) => selectKeys(exactViewKeys(nodes), options?.pinDetail),
+    hover: (nodeId, branchId) => {
+      const key = nodeId ? viewNodeKey(nodeId, branchId) : null;
+      const node = key ? findSelectedCanvasNode(key) : undefined;
+      const next = branchId && !node ? null : key;
+      const changed = wb.hoveredNodeId !== next;
+      wb.hoveredNodeId = next;
+      if (changed) wb.pluginHost?.emitNodeHover(node ?? null);
+      if (changed || next === null) notifyCanvasViewHostChange({ skipGraphHash: true });
     },
-    hover: (nodeId) => {
-      const cleanId = nodeId ? cleanNodeIdOf(nodeId) : null;
-      const changed = wb.hoveredNodeId !== cleanId;
-      wb.hoveredNodeId = cleanId;
-      if (changed) {
-        const node = cleanId
-          ? (wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId) ?? null)
-          : null;
-        wb.pluginHost?.emitNodeHover(node as NodeSpatialLayout | null);
-      }
-      if (changed || cleanId === null) {
-        notifyCanvasViewHostChange({ skipGraphHash: true });
-      }
-    },
-    openNode: async (nodeId) => {
-      const cleanId = cleanNodeIdOf(nodeId);
-      if (!cleanId) return;
-      const activeBranch = wb.SNAP?.active_branch_id || "main";
-      const candidates =
-        wb.SNAP?.scene?.nodes.filter((n) => cleanNodeIdOf(n.node_id) === cleanId) ?? [];
-      const node =
-        candidates.find((n) => (n.branch_id || "main") === activeBranch) ?? candidates[0];
+    openNode: async (nodeId, branchId) => {
+      if (!nodeId || store.disposed) return;
+      const key = viewNodeKey(nodeId, branchId);
+      const node = findSelectedCanvasNode(key);
       if (!node) return;
-      return openInView(nodeDocumentPath(node), node.line_number, cleanId);
+      const path = nodeDocumentPath(node);
+      if (!path) {
+        // A local step has no editor line in the mainline document.
+        selectKeys([key], true);
+        return;
+      }
+      return openInView(path, undefined, key);
     },
     openDocument: (relPath, line) => openInView(relPath, line),
     getTokens: () => buildCanvasViewTokens(),
     getNodeDecorators: (node) =>
       wb.pluginHost ? wb.pluginHost.evaluateNodeDecorators(node) : [],
-    evaluateDocScope: (caseId, relPath) =>
-      evaluateCurrentCanvasDocScope(caseId, relPath, wb.SNAP, wb.canvasScope),
+    evaluateDocScope: (caseId, relPath, tier) =>
+      evaluateCurrentCanvasDocScope(caseId, relPath, wb.SNAP, wb.canvasScope, tier),
     isNodeKnownAtCurrentTime: (node) =>
       isNodeKnownAsOf(node, wb.pendingScrubberTimestamp ?? wb.SNAP?.scrubber_timestamp ?? null),
     isNodeVisibleInActiveBranch: (node) =>
@@ -688,17 +714,22 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
       showToast(next ? `@${clean}` : t("canvas.allDocs"), "ENTITY");
       hooks.renderAgentContextBar();
     },
-    openSourceCitation: async (rawSourceRef, originNodeId) => {
+    openSourceCitation: async (rawSourceRef, originNodeId, originBranchId) => {
       if (!rawSourceRef) return;
       pushJumpReturnPoint();
-      await openSourceCitation(rawSourceRef, originNodeId);
+      await openSourceCitation(rawSourceRef, originNodeId, originBranchId);
     },
     openNodeInspector: (opts) => {
       hooks.openNodeInspector(opts);
     },
     revalidateStaleNode: ({ caseId, nodeId, branchId = "main", content }) => {
       const cleanId = cleanNodeIdOf(nodeId);
-      if (!cleanId || !caseId) return;
+      if (!cleanId || !caseId || wb.SNAP?.read_only_newer_format ||
+          (wb.pendingScrubberTimestamp ?? wb.SNAP?.scrubber_timestamp)) return;
+      // A branch preview may show an active mainline node as stale. Only
+      // the stored status of this exact owner can enable revalidation.
+      const owner = findSelectedCanvasNode(nodeSelectionKey(cleanId, branchId));
+      if (!owner || owner.case_id !== caseId || owner.tier === "principle" || owner.status !== "stale") return;
       const actions = resolveStaleReviewActions({
         cleanId,
         caseId,
@@ -793,24 +824,9 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
     discussNodesWithAgent: (nodeIds) => {
       hooks.discussNodesWithAgent(nodeIds);
     },
-    locateOnSpatialCanvas: (nodeIds) => {
-      const cleanIds = Array.from(new Set(nodeIds.map((id) => cleanNodeIdOf(id)).filter(Boolean)));
-      activateBuiltinCanvasView({ persist: true });
-      if (cleanIds.length === 1) {
-        setSingleCanvasNodeSelection(cleanIds[0], true);
-        revealOnCanvas({ kind: "node", nodeId: cleanIds[0] }, { motionEnergy: 0.85 });
-      } else if (cleanIds.length > 1) {
-        const keys = cleanIds.map(canvasKeyForDocumentId);
-        syncCanvasSelectionState({
-          selectedNodeIds: keys,
-          pinnedDetailNodeIds: keys,
-          focusedNodeId: keys[keys.length - 1],
-        });
-        revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.72 });
-      } else {
-        revealOnCanvas({ kind: "fit", resetOrbit: false });
-      }
-    },
+    locateOnSpatialCanvas: (ids) =>
+      locateKeys(Array.from(new Set(ids.map(canvasKeyForDocumentId).filter(Boolean)))),
+    locateNodesOnSpatialCanvas: (nodes) => locateKeys(exactViewKeys(nodes)),
     openSidebarDocs: () => {
       setActiveSidebarTab("docs", true);
       setSidebarPinnedState(true, true);

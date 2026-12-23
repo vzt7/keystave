@@ -136,11 +136,11 @@ export function routeSandboxEdges3D(
     // The grid indexes XY footprints, but its corridor results point at these
     // objects. Keep height current through selection lifts without re-binning.
     const previous = sceneSculptureObstacles3D[obstacleCount];
-    if (!previous || previous.id !== item.cleanId || previous.wx !== item.wx ||
+    if (!previous || previous.id !== item.meta.selectionKey || previous.wx !== item.wx ||
         previous.wy !== item.wy || previous.scale3d !== item.scale3d) {
       rebuildGrid = true;
       sceneSculptureObstacles3D[obstacleCount] = {
-        id: item.cleanId, wx: item.wx, wy: item.wy, wz: item.wz, scale3d: item.scale3d,
+        id: item.meta.selectionKey, wx: item.wx, wy: item.wy, wz: item.wz, scale3d: item.scale3d,
         accent: item.smoothAccent, status: item.effectiveStatus, crown: item.crownTopZ,
       };
     } else if (previous.wz !== item.wz || previous.accent !== item.smoothAccent ||
@@ -402,7 +402,7 @@ export function routeSandboxEdges3D(
       if (solveCache3dEmpty) anim3d.memo = undefined;
     }
 
-    const isCrossDoc = s.node.case_id !== tNode.node.case_id;
+    const isCrossDoc = s.meta.territoryKey !== tNode.meta.territoryKey;
     const isEdgeOutsideActiveFile =
       wb.canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
     const isSourceSelected = s.selectionMember;
@@ -656,8 +656,6 @@ export function routeSandboxEdges3D(
       edgeMeta,
       s,
       tNode,
-      sClean,
-      tClean,
       isCrossDoc,
       edgeSalience,
       ctrlCacheKey3D,
@@ -713,8 +711,8 @@ export function routeSandboxEdges3D(
         solveMemo3D = resolveElevatedArch3DMemoized(
           prevMemo3D,
           {
-            sourceId: sClean,
-            targetId: tClean,
+            sourceId: s.meta.selectionKey,
+            targetId: tNode.meta.selectionKey,
             sWx: s.wx,
             sWy: s.wy,
             sWz: s.wz,

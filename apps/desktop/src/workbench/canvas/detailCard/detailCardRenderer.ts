@@ -1,6 +1,7 @@
 // Node detail card renderer shared by 2D workflow cards and 3D captions: builds the card model
 // from the live snapshot, caches its layout, draws the peek / inspect content and publishes the
 // card's click targets (source rows, causal rows, what-if and plugin buttons).
+import { nodeDocumentPath } from "../../core/canvasScope.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout } from "../../core/types.ts";
@@ -77,13 +78,6 @@ function cardLayoutSignature(model: NodeDetailCardModel): string {
   ]);
 }
 
-function resolveCaseFileRelPath(caseId: string): string | null {
-  const files = wb.SNAP?.vault_files ?? [];
-  const file =
-    files.find((f) => f.id === caseId) ?? files.find((f) => caseId.includes(f.id) || f.id.includes(caseId));
-  return file?.rel_path ?? null;
-}
-
 /** Builds the detail-card model for a node from the live snapshot and returns its (cached) layout. */
 export function resolveNodeDetailCard(
   ctx: CanvasRenderingContext2D,
@@ -107,7 +101,7 @@ export function resolveNodeDetailCard(
     entityRibbons: snap.scene.entity_ribbons,
     pivotBranches: [...pivotBranches],
     activeSimBranchId,
-    fileRelPath: resolveCaseFileRelPath(node.case_id),
+    fileRelPath: nodeDocumentPath(node) || null,
     isHistoricalScrub: Boolean(snap.scrubber_timestamp),
     branchBadge: branchToken
       ? { text: `⑂ ${branchToken.shortLabel}`, accentHex: branchToken.accentHex, textHex: branchToken.textHex }

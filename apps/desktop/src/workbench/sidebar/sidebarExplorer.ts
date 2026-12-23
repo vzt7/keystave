@@ -548,7 +548,7 @@ export function openExplorerDocument(relPath: string, caseId: string, kind: stri
     expandRightDrawer(kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {});
   }
   if (caseId && kind !== "source") {
-    revealOnCanvas({ kind: "territory", caseId, widenScope: false });
+    revealOnCanvas({ kind: "territory", caseId, relPath, widenScope: false });
   }
 }
 
@@ -621,7 +621,7 @@ export function openExplorerDocumentContextMenu(
           const caseId = wb.SNAP?.vault_files.find((f) => f.rel_path === relPath)?.id;
           revealOnCanvas(
             caseId
-              ? { kind: "territory", caseId, widenScope: false }
+              ? { kind: "territory", caseId, relPath, widenScope: false }
               : { kind: "fit", resetOrbit: false },
           );
           showToast(t("canvas.currentDoc"), "SCOPE");

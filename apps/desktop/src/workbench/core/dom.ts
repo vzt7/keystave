@@ -12,6 +12,7 @@ import {
   resolveKindFromModeSchema,
   resolveNodeKindLabel,
 } from "../../modeCatalog.ts";
+import { findNodeDocument, isLocalBranchStep } from "./canvasScope.ts";
 import { resolveI18nText } from "./i18n.ts";
 import { wb } from "./state.ts";
 import type { LangCode, NodeClass, NodeSpatialLayout, OpenTargetId } from "./types.ts";
@@ -347,18 +348,9 @@ export function resolveNodeDisplayMeta(
     DEFAULT_CLASS_LABELS[nodeClass][lang];
   const classLabel = DEFAULT_CLASS_LABELS[nodeClass][lang];
 
-  const files = wb.SNAP?.vault_files ?? [];
-  const matchedFile =
-    files.find((f) => f.id === node.case_id) ??
-    files.find((f) => f.rel_path === `cases/${node.case_id}.md`) ??
-    files.find((f) => f.rel_path === `principles/${node.case_id}.md`);
-  const docRelPath =
-    matchedFile?.rel_path ??
-    (node.case_id
-      ? node.tier === "principle"
-        ? `principles/${node.case_id}.md`
-        : `cases/${node.case_id}.md`
-      : null);
+  const matchedFile = findNodeDocument(node.case_id, node.tier);
+  const local = isLocalBranchStep(node);
+  const docRelPath = local ? null : matchedFile?.rel_path ?? null;
   const docTitle =
     matchedFile?.title?.trim() || (docRelPath ? formatDocHumanTitle(docRelPath) : node.case_id);
   const sources = Array.isArray(node.sources)
@@ -376,7 +368,7 @@ export function resolveNodeDisplayMeta(
     nodeClass,
     docTitle,
     docRelPath,
-    lineNumber: node.line_number || null,
+    lineNumber: local ? null : node.line_number || null,
     branchId: node.branch_id || "main",
     status: node.status || "active",
     sources,
@@ -490,10 +482,11 @@ export function formatNodeHumanSummary(nodeId: string, maxChars = 18, preferredB
  * Formats a node reference with its human-readable content snippet primary and `#id` secondary
  * (`「<节点摘要>」(#id)`), so users never have to memorize opaque IDs.
  */
-export function formatNodeHumanBadge(nodeId: string, maxChars = 16): string {
+export function formatNodeHumanBadge(nodeId: string, maxChars = 16, branchId?: string): string {
   const clean = cleanNodeIdOf(nodeId);
   if (!clean) return "";
-  const node = findSnapNode(clean);
+  const node = findSnapNode(clean, branchId);
+  if (branchId && branchId !== (node?.branch_id || "main")) return `#${clean}`;
   const raw = stripInlineSourceRefs(node?.content ?? "");
   if (!raw) return `#${clean}`;
   const snippet = raw.length <= maxChars ? raw : `${raw.slice(0, Math.max(4, maxChars))}…`;
@@ -510,15 +503,11 @@ export function formatDocHumanTitle(relPathOrCaseId: string): string {
   const cleanStem = raw
     .replace(/^(cases|principles|sources)\//, "")
     .replace(/\.(md|markdown|txt)$/i, "");
-  const matched = wb.SNAP?.vault_files.find(
-    (f) =>
-      f.rel_path === raw ||
-      f.id === raw ||
-      f.id === cleanStem ||
-      f.rel_path === `cases/${cleanStem}.md` ||
-      f.rel_path === `principles/${cleanStem}.md` ||
-      f.rel_path === `sources/${cleanStem}.md`,
-  );
+  const files = wb.SNAP?.vault_files;
+  const matched = files?.find((f) => f.rel_path === raw) ??
+    (!/^(cases|principles|sources)\//.test(raw)
+      ? files?.find((f) => f.id === raw || f.id === cleanStem)
+      : undefined);
   if (matched?.title?.trim()) {
     return matched.title.trim();
   }

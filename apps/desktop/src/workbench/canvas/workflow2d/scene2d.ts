@@ -1,4 +1,5 @@
 // 2D workflow frame preparation: layout, scope dimming, selection and node placement.
+import { nodeTerritoryKey } from "../../layout/territoryIdentity.ts";
 import type { NodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { evaluateCurrentCanvasDocScope } from "../../core/canvasScope.ts";
 import { wb } from "../../core/state.ts";
@@ -45,16 +46,12 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     territoryScopeById.get(tinfo.case_id) ??
     evaluateCurrentCanvasDocScope(tinfo.case_id, tinfo.rel_path, snap, wb.canvasScope);
 
-  const isCaseSelectableInFileScope = (caseId: string): boolean => {
-    const tinfo = territories.get(caseId);
-    if (tinfo) return getTerritoryScope(tinfo).isSelectable;
-    return evaluateCurrentCanvasDocScope(caseId, undefined, snap, wb.canvasScope).isSelectable;
-  };
-
   if (shouldPruneByActiveFile()) {
     pruneCanvasNodeSelection((key) => {
       const node = nodeBySelectionKey.get(key);
-      return !node || isCaseSelectableInFileScope(node.case_id);
+      if (!node) return true;
+      const scope = territoryScopeById.get(nodeTerritoryKey(node, territories));
+      return scope?.isSelectable ?? evaluateCurrentCanvasDocScope(node.case_id, undefined, snap, wb.canvasScope, node.tier).isSelectable;
     });
     if (wb.hoveredTerritoryId) {
       const hTerr = territories.get(wb.hoveredTerritoryId);

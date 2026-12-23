@@ -174,31 +174,16 @@ export function resolveActiveCanvasDocMatch(
     .replace(/\.md$/, "");
   const canvasDocs = listCanvasDocVaultFiles(vaultFiles);
 
-  if (cleanPath && !isSourcePath) {
-    const directMatch = canvasDocs.find(
-      (f) => f.rel_path === cleanPath || (Boolean(stem) && f.id === stem),
-    );
-    if (directMatch) {
-      return { activeRelPath: directMatch.rel_path, activeCaseId: directMatch.id };
-    }
-  }
-  if (fallbackCaseId) {
-    const cleanFallback = fallbackCaseId.trim();
-    const fb = canvasDocs.find(
-      (f) => f.rel_path === cleanFallback || f.id === cleanFallback,
-    );
-    if (fb) {
-      return { activeRelPath: fb.rel_path, activeCaseId: fb.id };
-    }
-  }
-  if (lastActiveCanvasDocRelPath) {
-    const cleanLast = lastActiveCanvasDocRelPath.trim();
-    const lastMatch = canvasDocs.find(
-      (f) => f.rel_path === cleanLast || f.id === cleanLast,
-    );
-    if (lastMatch) {
-      return { activeRelPath: lastMatch.rel_path, activeCaseId: lastMatch.id };
-    }
+  // Paths are authoritative. An unqualified ID can anchor the canvas only
+  // when it names one file across both structured tiers.
+  for (const candidate of [isSourcePath ? "" : cleanPath, fallbackCaseId, lastActiveCanvasDocRelPath]) {
+    const key = candidate?.trim();
+    if (!key) continue;
+    const direct = canvasDocs.find((f) => f.rel_path === key);
+    if (direct) return { activeRelPath: direct.rel_path, activeCaseId: direct.id };
+    if (/^(cases|principles)\//.test(key)) continue;
+    const matches = canvasDocs.filter((f) => f.id === key);
+    if (matches.length === 1) return { activeRelPath: matches[0].rel_path, activeCaseId: matches[0].id };
   }
   const firstCanvasDoc = canvasDocs[0];
   return {
@@ -228,7 +213,7 @@ export function resolveActiveCanvasDocEntry<
     lastActiveCanvasDocRelPath,
   );
   const activeEntry =
-    canvasDocs.find((f) => f.rel_path === activeRelPath || f.id === activeCaseId) ?? null;
+    canvasDocs.find((f) => f.rel_path === activeRelPath) ?? null;
   return {
     canvasDocs,
     activeRelPath,
@@ -266,9 +251,9 @@ export function evaluateResolvedCanvasDocScopeItem(
   itemRelPath: string | undefined,
   { activeRelPath, activeCaseId }: ReturnType<typeof resolveActiveCanvasDocMatch>,
 ) {
-  const isActiveDoc =
-    (Boolean(itemRelPath) && itemRelPath === activeRelPath) ||
-    (Boolean(activeCaseId) && itemCaseId === activeCaseId);
+  const isActiveDoc = itemRelPath && activeRelPath
+    ? itemRelPath === activeRelPath
+    : Boolean(activeCaseId) && itemCaseId === activeCaseId;
   const isDimmedOtherDoc = scope === "file" && !isActiveDoc;
   const isSelectable = !isDimmedOtherDoc;
   return {

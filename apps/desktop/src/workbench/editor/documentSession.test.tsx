@@ -1,5 +1,6 @@
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { popJumpReturnPoint, pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import { pruneOutOfScopeCanvasSelection, setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { setActiveCanvasViewHandle, type CanvasViewHandle } from "../canvasView/reveal.ts";
@@ -206,6 +207,116 @@ test("a citation and jump history use the selected principle's file while its bo
   }
 });
 
+function branchNavigation() {
+  const { file, paths, reveal } = canvasFiles();
+  const branch = "what-if/clone";
+  const snap = file("a");
+  const main = { node_id: "same", case_id: "a", tier: "case", branch_id: "main", line_number: 1, content: "Original" };
+  const step = { ...main, branch_id: branch, is_branch_step: true, line_number: 17, content: "Scenario" };
+  snap.scene.nodes = [main, step] as typeof snap.scene.nodes;
+  snap.overview.branches.push(branch);
+  snap.overview.what_if_details = [{
+    branch_id: branch, generation_id: "first", parent_branch_id: "main", case_id: "a",
+    pivot_node_id: "same", title: "Clone", hypothesis: "Clone", node_count: 1,
+  }];
+  const previous = {
+    showAllWhatIfBranches: wb.showAllWhatIfBranches, jumpReturnStack: wb.jumpReturnStack,
+    rightPanelView: wb.rightPanelView, activeStageMode: wb.activeStageMode, canvasDrawerState: wb.canvasDrawerState,
+    lastActiveCanvasDocRelPath: wb.lastActiveCanvasDocRelPath, targetPanX: wb.targetPanX,
+  };
+  wb.showAllWhatIfBranches = true;
+  wb.jumpReturnStack = [];
+  open(snap);
+  const selectStep = () => selectNodeOnCanvas(step.case_id, step.line_number, step.node_id, true, false, false, branch);
+  const restore = () => Object.assign(wb, previous);
+  return { paths, reveal, snap, branch, selectStep, restore };
+}
+
+test("canvas, history and citation returns never use a branch step's line in its parent case", async () => {
+  const { paths, reveal, snap, branch, selectStep, restore } = branchNavigation();
+  try {
+    await selectStep();
+    expect(wb.focusedNodeKey).toBe(`same::${branch}`);
+    expect(wb.pendingCanvasEditorJump).toBeNull();
+    expect(wb.editorView!.state.selection.main.empty).toBe(true);
+    pushJumpReturnPoint("Scenario");
+    setSingleCanvasNodeSelection("same", false, "main");
+    await popJumpReturnPoint();
+    expect(wb.focusedNodeKey).toBe(`same::${branch}`);
+    expect(paths()).toEqual([]);
+    expect(wb.editorView!.state.selection.main.empty).toBe(true);
+    invoke.mockResolvedValueOnce({ ...snap, active_file_path: path, active_file_content: "Source" });
+    await openSourceCitation("@source:sources/notes.md", "same", branch);
+    setSingleCanvasNodeSelection("same", false, "main");
+    await returnFromSourceBreadcrumb();
+    expect(paths()).toEqual([path]);
+    expect(reveal).toHaveBeenCalledWith({ kind: "node", nodeId: "same", branchId: branch }, undefined);
+    expect([...wb.selectedNodeIds]).toEqual([`same::${branch}`]);
+    expect(wb.sourceReturnBreadcrumb).toBeNull();
+    expect(body()).toBe("Source");
+  } finally {
+    restore();
+  }
+});
+
+test.each(["deleted", "recreated", "hidden"])("history and citations ignore a %s branch step even with a mainline twin", async (change) => {
+  const { paths, reveal, snap, branch, selectStep, restore } = branchNavigation();
+  try {
+    await selectStep();
+    pushJumpReturnPoint("Clone");
+    invoke.mockResolvedValueOnce({ ...snap, active_file_path: path, active_file_content: "Source" });
+    await openSourceCitation("@source:sources/notes.md", "same", branch);
+    setSingleCanvasNodeSelection("same", false, "main");
+    wb.targetPanX = 12345;
+    const current = wb.SNAP!;
+    if (change === "deleted") {
+      current.scene = { ...current.scene, nodes: [current.scene.nodes[0]] };
+      current.overview.what_if_details = [];
+    } else if (change === "recreated") {
+      current.overview.what_if_details![0].generation_id = "replacement";
+    } else {
+      wb.showAllWhatIfBranches = false;
+    }
+    expect(await popJumpReturnPoint()).toBeNull();
+    await returnFromSourceBreadcrumb();
+    expect(wb.targetPanX).toBe(12345);
+    expect(wb.sourceReturnBreadcrumb).toBeNull();
+    expect([...wb.selectedNodeIds]).toEqual(["same"]);
+    expect(wb.focusedNodeKey).toBe("same");
+    expect(reveal).not.toHaveBeenCalled();
+    expect(paths()).toEqual([path]);
+    expect(body()).toBe("Source");
+  } finally {
+    restore();
+  }
+});
+
+test("a jump back follows moved lines and never restores camera or selection after removal during the open", async () => {
+  const { paths, snap, restore } = branchNavigation();
+  try {
+    setSingleCanvasNodeSelection("same", false, "main");
+    const other = { ...snap, active_file_path: "cases/b.md", active_file_content: "Other" };
+    const moved = { ...snap, scene: { ...snap.scene, nodes: [{ ...snap.scene.nodes[0], line_number: 2 }] } };
+    pushJumpReturnPoint("A");
+    open(other);
+    invoke.mockResolvedValueOnce(moved);
+    await popJumpReturnPoint();
+    const state = wb.editorView!.state;
+    expect(state.sliceDoc(state.selection.main.from, state.selection.main.to)).toBe("a-2");
+    pushJumpReturnPoint("A");
+    open(other);
+    setSingleCanvasNodeSelection(null);
+    wb.targetPanX = 12345;
+    invoke.mockResolvedValueOnce({ ...snap, scene: { ...snap.scene, nodes: [] } });
+    expect(await popJumpReturnPoint()).toBeNull();
+    expect(wb.targetPanX).toBe(12345);
+    expect(wb.focusedNodeKey).toBeNull();
+    expect(paths()).toEqual(["cases/a.md", "cases/a.md"]);
+  } finally {
+    restore();
+  }
+});
+
 test("an unsuccessful source return does not move the camera or cursor", async () => {
   const { file, reveal } = canvasFiles();
   wb.sourceReturnBreadcrumb = { caseRelPath: "cases/b.md", caseId: "b", nodeId: "b-2", lineNumber: 2 };
@@ -234,6 +345,30 @@ test("a missing document cancels an older return without jumping in a partial ID
   expect(reveal).not.toHaveBeenCalled();
 });
 
+test("explorer and agent document reveals retain the path of a same-ID principle", async () => {
+  const { file, reveal } = canvasFiles();
+  const relPath = "principles/renamed.md";
+  const snap = file("a");
+  snap.vault_files.push({ kind: "principle", id: "a", rel_path: relPath, title: "Principle" });
+  const target = { ...snap, active_file_path: relPath };
+  const previous = {
+    lastActiveCanvasDocRelPath: wb.lastActiveCanvasDocRelPath,
+    canvasDrawerState: wb.canvasDrawerState, rightPanelView: wb.rightPanelView, activeStageMode: wb.activeStageMode,
+  };
+  try {
+    open(snap);
+    invoke.mockResolvedValueOnce(target).mockResolvedValueOnce(target);
+    openExplorerDocument(relPath, "a", "principle");
+    await navigateForAgent("open_document", relPath);
+    expect(reveal.mock.calls.map(([target]) => target)).toEqual([
+      { kind: "territory", caseId: "a", relPath, widenScope: false },
+      { kind: "territory", caseId: "a", relPath, widenScope: false },
+    ]);
+  } finally {
+    Object.assign(wb, previous);
+  }
+});
+
 test("a later explorer open suppresses the scope menu's pending reveal", async () => {
   const { file, paths, reveal } = canvasFiles();
   const previousScope = wb.canvasScope;
@@ -249,7 +384,7 @@ test("a later explorer open suppresses the scope menu's pending reveal", async (
     await vi.waitFor(() => expect(wb.SNAP?.active_file_path).toBe("cases/c.md"));
     expect(paths()).toEqual(["cases/b.md", "cases/c.md"]);
     expect(reveal.mock.calls.map(([target]) => target)).toEqual([
-      { kind: "territory", caseId: "c", widenScope: false },
+      { kind: "territory", caseId: "c", relPath: "cases/c.md", widenScope: false },
     ]);
   } finally {
     wb.canvasScope = previousScope;

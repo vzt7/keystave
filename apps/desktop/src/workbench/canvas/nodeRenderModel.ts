@@ -1,10 +1,12 @@
 // Node draw-order, spotlight, detail-card and cursor decisions (pure).
+import { indexTerritoryFiles, nodeTerritoryKey } from "../layout/territoryIdentity.ts";
 import { contentMentionsEntity, extractEntityNameFromToken } from "../../entityAvatar.ts";
 import { wb } from "../core/state.ts";
 import { resolveNodeDetailCardTier } from "./detailCard/detailCardModel.ts";
 
 let cachedTerritorySpotlightCaseId: string | null = null;
 let cachedTerritorySpotlightNodesRef: unknown = null;
+let cachedTerritorySpotlightFilesRef: unknown = null;
 let cachedTerritorySpotlightSet: Set<string> = new Set();
 
 let cachedEntitySpotlightName: string | null = null;
@@ -102,16 +104,19 @@ export function computeActiveSpotlightSet(
     const nodesRef = wb.SNAP.scene.nodes;
     if (
       cachedTerritorySpotlightCaseId !== territorySpotlightId ||
+      cachedTerritorySpotlightFilesRef !== wb.SNAP.vault_files ||
       cachedTerritorySpotlightNodesRef !== nodesRef
     ) {
       const nextSet = new Set<string>();
+      const files = indexTerritoryFiles(wb.SNAP.vault_files ?? []);
       for (const n of nodesRef) {
-        if (n.case_id === territorySpotlightId) {
+        if (nodeTerritoryKey(n, files) === territorySpotlightId) {
           nextSet.add(n.node_id.replace(/^#/, ""));
         }
       }
       cachedTerritorySpotlightCaseId = territorySpotlightId;
       cachedTerritorySpotlightNodesRef = nodesRef;
+      cachedTerritorySpotlightFilesRef = wb.SNAP.vault_files;
       cachedTerritorySpotlightSet = nextSet;
     }
     return cachedTerritorySpotlightSet;

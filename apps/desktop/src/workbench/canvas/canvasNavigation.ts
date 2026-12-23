@@ -1,25 +1,26 @@
 // Selecting a node on the canvas, opening its source location, and multi-step jump return history.
 import { Icons } from "../../icons.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
-import { findNodeDocument, nodeDocumentPath } from "../core/canvasScope.ts";
+import { evaluateCurrentCanvasDocScope, findNodeDocument, isLocalBranchStep, nodeDocumentPath } from "../core/canvasScope.ts";
 import {
   cleanNodeIdOf,
-  findSnapNode,
   formatDocHumanTitle,
   formatNodeHumanSummary,
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { navigateDocument } from "../core/ipc.ts";
+import { branchGeneration } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine, syncCanvasEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
-import { selectionBranchId, selectionNodeId } from "./nodeIdentity.ts";
+import { selectionBranchId, nodeSelectionKey } from "./nodeIdentity.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { restoreCanvasScopeMode } from "./scopeSync.ts";
-import { setSingleCanvasNodeSelection } from "./selection.ts";
+import { navigateToReturnTarget } from "./returnTarget.ts";
+import { canvasKeyForDocumentId, findSelectedCanvasNode, setSingleCanvasNodeSelection } from "./selection.ts";
 
 const LEGACY_JUMP_BADGE_RE = /^「(.+)」\s*(?:·\s*#[A-Za-z0-9._:-]+|\(#[A-Za-z0-9._:-]+\))$/;
 
@@ -54,12 +55,14 @@ export function hasJumpReturnForActiveView(): boolean {
 
 export function pushJumpReturnPoint(customLabel?: string) {
   const activeKey = wb.focusedNodeKey ?? wb.selectedNodeIds.values().next().value;
-  const cleanNodeId = activeKey ? cleanNodeIdOf(selectionNodeId(activeKey)) : null;
+  const snapNode = activeKey ? findSelectedCanvasNode(activeKey) : undefined;
+  const cleanNodeId = snapNode ? cleanNodeIdOf(snapNode.node_id) : null;
   const branchId = activeKey ? selectionBranchId(activeKey) : wb.SNAP?.active_branch_id || "main";
-  const snapNode = cleanNodeId ? findSnapNode(cleanNodeId, branchId) : undefined;
+  const generation = branchGeneration(wb.SNAP, branchId);
   const fileRelPath = snapNode ? nodeDocumentPath(snapNode) : wb.SNAP?.active_file_path || "";
   const caseId =
     snapNode?.case_id ||
+    wb.SNAP?.vault_files?.find((file) => file.rel_path === fileRelPath)?.id ||
     fileRelPath
       .replace(/^(cases|principles|sources)\//, "")
       .replace(/\.(md|markdown)$/i, "");
@@ -80,9 +83,11 @@ export function pushJumpReturnPoint(customLabel?: string) {
     topForView &&
     topForView.nodeId === cleanNodeId &&
     topForView.branchId === branchId &&
+    topForView.branchGeneration === generation &&
     topForView.fileRelPath === fileRelPath &&
     topForView.label === label
   ) {
+    topForView.lineNumber = snapNode?.line_number ?? 1;
     topForView.panX = wb.targetPanX;
     topForView.panY = wb.targetPanY;
     topForView.zoom = wb.targetZoom;
@@ -97,6 +102,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
     nodeId: cleanNodeId,
     lineNumber: snapNode?.line_number ?? 1,
     branchId,
+    branchGeneration: generation,
     originViewId,
     canvasScope: wb.canvasScope,
     panX: wb.targetPanX,
@@ -122,28 +128,29 @@ export async function popJumpReturnPoint() {
   renderJumpReturnBar();
   if (!entry) return null;
 
-  if (wb.activeCanvasViewId === "builtin") {
-    wb.targetPanX = entry.panX;
-    wb.targetPanY = entry.panY;
-    wb.targetZoom = entry.zoom;
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
-    wakeCanvasFrameLoop();
-  }
-
-  return (await navigateDocument(entry.fileRelPath, "canvas", () => {
+  return (await navigateToReturnTarget(entry, entry.fileRelPath, "canvas", (node) => {
     if (activeViewId !== activeJumpViewId()) return null;
-    if (entry.canvasScope && entry.canvasScope !== wb.canvasScope) {
-      restoreCanvasScopeMode(entry.canvasScope);
+    if (wb.activeCanvasViewId === "builtin") {
+      wb.targetPanX = entry.panX;
+      wb.targetPanY = entry.panY;
+      wb.targetZoom = entry.zoom;
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+      wakeCanvasFrameLoop();
     }
-    if (entry.nodeId) {
-      setSingleCanvasNodeSelection(entry.nodeId, false, entry.branchId);
-      jumpToEditorLine(entry.lineNumber, entry.nodeId, false);
+    if (entry.canvasScope) {
+      const outsideFile = node && isLocalBranchStep(node) && entry.canvasScope === "file" &&
+        !evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP, "file", node.tier).isSelectable;
+      restoreCanvasScopeMode(outsideFile ? "project" : entry.canvasScope);
+    }
+    if (node) {
+      setSingleCanvasNodeSelection(node.node_id, false, node.branch_id);
+      if (!isLocalBranchStep(node)) jumpToEditorLine(node.line_number, node.node_id, false);
     }
     if (wb.activeCanvasViewId !== "builtin") {
       if (entry.nodeId) {
         revealOnCanvas({ kind: "node", nodeId: entry.nodeId, branchId: entry.branchId });
       } else if (entry.caseId) {
-        revealOnCanvas({ kind: "territory", caseId: entry.caseId, widenScope: false });
+        revealOnCanvas({ kind: "territory", caseId: entry.caseId, relPath: entry.fileRelPath, widenScope: false });
       }
     }
     hooks.syncCanvasViewState();
@@ -284,18 +291,22 @@ export async function selectNodeOnCanvas(
 ) {
   closeMutationDiffInDrawer();
   const cleanId = nodeId.replace(/^#/, "");
+  const key = branchId ? nodeSelectionKey(cleanId, branchId) : canvasKeyForDocumentId(cleanId);
+  const node = findSelectedCanvasNode(key);
+  if (!node && branchId) return navigateDocument("", "canvas");
   // Pointer selection was already synchronized, including the branch and any shift-pins.
-  if (!preserveMultiSelect) setSingleCanvasNodeSelection(cleanId, chainMode, branchId);
-  const focusedKey = wb.focusedNodeKey;
-
-  const targetFile = findNodeDocument(caseId, findSnapNode(cleanId, branchId)?.tier);
-  return navigateDocument(targetFile?.rel_path ?? "", "canvas", () => {
-    if (wb.focusedNodeKey !== focusedKey) return;
+  if (!preserveMultiSelect) setSingleCanvasNodeSelection(cleanId, chainMode, selectionBranchId(key));
+  const path = node ? nodeDocumentPath(node) : findNodeDocument(caseId)?.rel_path ?? "";
+  return navigateDocument(path, "canvas", () => {
+    if (wb.focusedNodeKey !== key) return;
+    const current = node ? findSelectedCanvasNode(key) : undefined;
+    if (node && (!current || nodeDocumentPath(current) !== path)) return;
+    const line = current?.line_number ?? fileLineNumber;
     if (expandImmediately) {
       expandRightDrawer();
-      jumpToEditorLine(fileLineNumber, nodeId, true);
+      jumpToEditorLine(line, nodeId, true);
     } else {
-      syncCanvasEditorLine(fileLineNumber, cleanId);
+      syncCanvasEditorLine(line, cleanId);
     }
     renderSourceAndProvenanceBar();
   });

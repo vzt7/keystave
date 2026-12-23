@@ -12,7 +12,8 @@ import {
   setActiveEditorProjectId,
 } from "../../codemirrorKeystavePlugin.ts";
 import { wireCanvasMouseDown, wireCanvasPointerRelease } from "../canvas/interaction/pointerDrag.ts";
-import { CanvasPointerState } from "../canvas/interaction/pointerState.ts";
+import { wireCanvasMouseMove } from "../canvas/interaction/pointerHover.ts";
+import { CanvasPointerState, syncCanvasDragStyles } from "../canvas/interaction/pointerState.ts";
 import { wb } from "../core/state.ts";
 import { wireTimelineControls } from "../dock/timelineControls.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
@@ -71,21 +72,14 @@ beforeAll(() => {
   const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
   if (!host || !canvasEl) throw new Error("editor or canvas host missing");
   const pointer = new CanvasPointerState();
-  const syncCanvasCursor = () => {
-    const anyDrag =
-      pointer.isDragging ||
-      pointer.isOrbitDragging ||
-      Boolean(pointer.draggingNode) ||
-      Boolean(pointer.draggingTerritory) ||
-      Boolean(pointer.draggingSwimlane);
-    document.body.classList.toggle("ks-canvas-dragging", anyDrag);
-  };
+  const syncCanvasCursor = () => syncCanvasDragStyles(canvasEl, pointer);
   // Same order as `mountPanels()` then `wireHudControls()`: editor, drawer, canvas/timeline, global shortcuts last.
   resetByokSettingsStoreForTest();
   byokIslandRender = render(<SettingsByokIsland />);
   initCodeMirrorEditor(host, "");
   initPureDocumentDrawerInteractions();
   wireCanvasMouseDown(canvasEl, syncCanvasCursor, pointer);
+  wireCanvasMouseMove(canvasEl, syncCanvasCursor, pointer);
   wireCanvasPointerRelease(canvasEl, syncCanvasCursor, pointer);
   wireTimelineControls();
   wireGlobalShortcuts();
@@ -324,6 +318,45 @@ test("switching language refreshes open CodeMirror Live-Preview node_type pills 
   applyLanguage("zh");
   const zhPill = document.querySelector<HTMLElement>("#cm6-editor-host .cm-ks-node_type");
   expect(zhPill?.textContent).toBe("痛点");
+});
+
+test("node presses keep drag feedback on the canvas until the first move past the drag threshold", () => {
+  const canvas = document.querySelector<HTMLCanvasElement>("#bitemporal-graph-canvas")!;
+  const boxes = wb.renderedNodeHitBoxes;
+  const positions = wb.customNodePosMap;
+  const energy = wb.cameraMotionEnergy;
+  const mode = wb.activeViewMode;
+  try {
+    wb.customNodePosMap = new Map();
+    wb.activeViewMode = "2d";
+    wb.renderedNodeHitBoxes = [{
+      node_id: "a", branch_id: "main", case_id: "c", line_number: 1,
+      nodeWx: 0, nodeWy: 0, wx: -5000, wy: -5000, ww: 10000, wh: 10000,
+      isActiveDoc: true, isSelectable: true,
+    }];
+    const press = { button: 0, clientX: 60, clientY: 70 };
+    expect(fireEvent.mouseDown(canvas, press)).toBe(false);
+    expect(canvas.dataset.dragging).toBe("true");
+    expect(document.body.classList.contains("ks-canvas-dragging")).toBe(false);
+    fireEvent.mouseUp(canvas, press);
+    expect(canvas.dataset.dragging).toBeUndefined();
+    fireEvent.mouseDown(canvas, press);
+    fireEvent.mouseMove(canvas, { ...press, clientX: 64 });
+    expect(document.body.classList.contains("ks-canvas-dragging")).toBe(false);
+    expect(wb.customNodePosMap.size).toBe(0);
+    fireEvent.mouseMove(canvas, { ...press, clientX: 65 });
+    expect(document.body.classList.contains("ks-canvas-dragging")).toBe(true);
+    expect(wb.customNodePosMap.size).toBe(1);
+    window.dispatchEvent(new Event("blur"));
+    expect(document.body.classList.contains("ks-canvas-dragging")).toBe(false);
+    expect(canvas.dataset.dragging).toBeUndefined();
+  } finally {
+    window.dispatchEvent(new Event("blur"));
+    wb.renderedNodeHitBoxes = boxes;
+    wb.customNodePosMap = positions;
+    wb.activeViewMode = mode;
+    wb.cameraMotionEnergy = energy;
+  }
 });
 
 test("clicking or Shift-dragging the canvas, timeline or grip prevents DOM range selection and cleans up on blur (PIT-46)", () => {

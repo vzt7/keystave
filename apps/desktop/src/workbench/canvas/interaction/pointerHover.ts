@@ -256,13 +256,13 @@ export function wireCanvasMouseMove(
       }
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
-      syncCanvasCursor();
       let dxScreen = e.clientX - pointer.draggingNode.startClientX;
       let dyScreen = e.clientY - pointer.draggingNode.startClientY;
       if (Math.hypot(dxScreen, dyScreen) > 4) {
         pointer.draggingNode.moved = true;
         pointer.dragMoved = true;
       }
+      syncCanvasCursor();
       if (pointer.draggingNode.moved) {
         if (e.shiftKey) {
           // Best practice: holding Shift while dragging a node constrains movement to horizontal or vertical axis

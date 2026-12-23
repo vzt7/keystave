@@ -50,3 +50,13 @@ export class CanvasPointerState {
     moved: boolean;
   } | null = null;
 }
+
+/** Keep press feedback local. The body rule retargets every descendant, including
+ * the editor, so apply it to node gestures only once the drag has actually begun. */
+export function syncCanvasDragStyles(canvas: HTMLCanvasElement, pointer: CanvasPointerState) {
+  const otherDrag = pointer.isDragging || pointer.isOrbitDragging ||
+    !!pointer.draggingTerritory || !!pointer.draggingSwimlane;
+  if (otherDrag || pointer.draggingNode) canvas.setAttribute("data-dragging", "true");
+  else canvas.removeAttribute("data-dragging");
+  document.body.classList.toggle("ks-canvas-dragging", otherDrag || !!pointer.draggingNode?.moved);
+}

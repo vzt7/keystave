@@ -7,7 +7,7 @@ import { wireCanvasClick } from "./interaction/canvasClick.ts";
 import { wireCanvasWheel } from "./interaction/canvasWheel.ts";
 import { wireCanvasMouseDown, wireCanvasPointerRelease } from "./interaction/pointerDrag.ts";
 import { wireCanvasMouseMove } from "./interaction/pointerHover.ts";
-import { CanvasPointerState } from "./interaction/pointerState.ts";
+import { CanvasPointerState, syncCanvasDragStyles } from "./interaction/pointerState.ts";
 import { resolveCanvasCursorStyle } from "./nodeRenderModel.ts";
 
 /**
@@ -27,12 +27,6 @@ export function startDioramaAndBoardLoop() {
   const pointer = new CanvasPointerState();
 
   const syncCanvasCursor = () => {
-    const isAnyDrag =
-      pointer.isDragging ||
-      pointer.isOrbitDragging ||
-      Boolean(pointer.draggingNode) ||
-      Boolean(pointer.draggingTerritory) ||
-      Boolean(pointer.draggingSwimlane);
     const cursorStyle = resolveCanvasCursorStyle({
       isDraggingCanvas: pointer.isDragging,
       isOrbitDragging: pointer.isOrbitDragging,
@@ -51,13 +45,7 @@ export function startDioramaAndBoardLoop() {
       isHoveringNode: wb.hoveredNodeId !== null,
     });
     canvas.style.cursor = cursorStyle;
-    if (isAnyDrag) {
-      canvas.setAttribute("data-dragging", "true");
-      document.body.classList.add("ks-canvas-dragging");
-    } else {
-      canvas.removeAttribute("data-dragging");
-      document.body.classList.remove("ks-canvas-dragging");
-    }
+    syncCanvasDragStyles(canvas, pointer);
   };
 
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());

@@ -6170,6 +6170,11 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
   assert.ok(lightWordmarkSvg.includes('fill="#141413"'));
   assert.ok(bannerSvg.includes('viewBox="0 0 1200 184"'));
   assert.ok(bannerSvg.includes('fill="#08080A"'));
+  const tagline = `Keystave — ${I18N.en["settings.aboutTagline"]}`;
+  const readme = fs.readFileSync(path.resolve(repoRoot, "README.md"), "utf8");
+  assert.ok(bannerSvg.includes(`<title>${tagline}</title>`));
+  assert.ok(bannerSvg.includes(`aria-label="${tagline}"`));
+  assert.ok(readme.includes(`alt="${tagline}"`));
 
   const pathMatch = darkWordmarkSvg.match(/<path d="([^"]+)"/);
   assert.ok(pathMatch && pathMatch[1].length > 5000, "Optima Bold KEYSTAVE vector path exists");
@@ -14271,8 +14276,8 @@ test("Sidebar Mutations merges Activity features cleanly, obeys Editorial Obsidi
 });
 
 test("copy alignment: brand tagline, secret-store paths, inspector labels, and index.html tooltips stay synchronized", () => {
-  assert.equal(I18N.en["settings.aboutTagline"], "Agent-first personal causal memory");
-  assert.equal(I18N.zh["settings.aboutTagline"], "Agent 优先的个人因果记忆");
+  assert.equal(I18N.en["settings.aboutTagline"], "You capture. Your agent organizes. Explore together.");
+  assert.equal(I18N.zh["settings.aboutTagline"], "随手记录，Agent 整理，一起探索。");
 
   for (const [langCode, dict] of Object.entries(I18N)) {
     const joined = Object.values(dict).join("\n");

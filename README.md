@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/keystave-banner.svg" alt="Keystave" width="100%" />
+  <img src="assets/brand/keystave-banner.svg" alt="Keystave — You capture. Your agent organizes. Explore together." width="100%" />
 </p>
 
 <p align="center">
@@ -11,27 +11,28 @@
 
 # Keystave
 
-**An agent-first notes app that keeps your files local and connects evidence to decisions.**
+**Jot down a thought. Your agent keeps your notes organized. Explore on your own or with your agent.**
 
-Keystave turns a folder of notes into a searchable map you can revisit over time. Follow the reasoning behind a decision, test an alternative in a `what-if` branch, and keep your original files as plain Markdown.
+Keystave is a local knowledge workspace. Start with a few words in chat, a quick note, or a folder of documents. Your agent can write the Markdown for you, update it as things change, and connect new ideas to earlier notes. Open the canvas anytime to see how they fit together.
+
+## Two ways to explore the same canvas
+
+You tell your agent, “Book club starts Friday at 7:30. Three people work until 7.” Later, you add, “The last bus leaves at 9. Update the plan.” Your agent can link both notes to the meeting time.
+
+- **Explore on your own.** Follow the links from the meeting time to the original notes. Use the timeline to see what you knew when you chose 7:30.
+- **Let your agent guide you.** Select the meeting time and ask the built-in agent, “Show me why we picked 7:30.” It can focus the relevant nodes and open the original notes. To explore another connection, Shift-click a second node. With **Follow canvas selection** on, you can check the references above your message before you send it.
+
+Want to try a Saturday afternoon instead? Compare the two plans in a **What-If** branch without changing the original. If a premise later proves wrong, mark it as disproven to see which decisions need another look.
 
 ## Start here
 
 1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows, or Linux.
-2. **Open a folder** containing your notes, a Git repository, or an empty directory. Keystave leaves your files in place and adds a local `.keystave/` folder for its index and structured views.
-3. **Choose a first action.** Existing notes can be scanned read-only with **Scan All Notes & Propose Plan**. Empty folders can start with **Start 3-Question Kickoff**.
-
-After that, use the canvas or Markdown editor to trace evidence, review a timeline, compare alternatives, and undo writes from Mutation History.
-
-## What you get
-
-- **Connected decisions**. See the evidence, options, dependencies, and outcomes behind a decision.
-- **Timeline and what-if branches**. Inspect earlier states or explore another path without changing the main notes.
-- **Optional AI assistance**. Use built-in chat or connect an external client through MCP.
+2. **Choose how to work.** Set up the built-in agent for guided exploration in **Chat** and **Canvas**, connect an external agent through MCP, or use both. The canvas can follow your external agent’s edits. You can also skip setup and browse or edit locally.
+3. **Open a local folder.** Use an empty folder, existing notes, or a Git repository. Ask your agent to save a thought, or have it scan existing notes and propose a plan. Review the plan before it writes the connections.
 
 ## Your files stay yours
 
-Plain Markdown is the source of truth. Keep using your editor, Git, backups, and existing folder structure. Keystave's local `.keystave/` folder stores the derived graph, structured cases, reusable principles, and an index that can be rebuilt from Markdown.
+Keystave leaves your original files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios, and a searchable index that can be rebuilt from Markdown. Keep using your editor, Git, and backups. Review and undo recorded changes in **History**.
 
 Keystave works without AI. If you connect a local model, an API, or an external client, project content is sent to that model only when you use the connection. API keys stay in the desktop host rather than your project folder or browser storage.
 

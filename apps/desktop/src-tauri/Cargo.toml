@@ -6,7 +6,7 @@ license-file.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Agent-first notes workspace that keeps project files local and connects evidence to decisions"
+description = "A local knowledge workspace where agents organize your notes and guide you through their connections"
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }

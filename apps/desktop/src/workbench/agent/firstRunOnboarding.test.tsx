@@ -850,11 +850,11 @@ test("MCP-only setup ignores an existing built-in model and points back to the a
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   expect(summarySections()).toEqual(["mcp", "mcp-perm"]);
   expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')?.hidden).toBe(true);
-  expect(byId("onboarding-ready-project-hint").textContent).toBe("继续在「研究笔记」中整理文档。");
+  expect(byId("onboarding-ready-project-hint").textContent).toBe("回到「研究笔记」随手记录，或在画布上探索关联。");
   expect(byId("onboarding-finish-label").textContent).toBe("打开当前项目");
   expect(byId("onboarding-finish-open-project-btn").hidden).toBe(true);
   fireEvent.click(byId("onboarding-lang-toggle-btn"));
-  expect(byId("onboarding-ready-project-hint").textContent).toBe("Continue working in 研究笔记.");
+  expect(byId("onboarding-ready-project-hint").textContent).toBe("Return to “研究笔记” to jot down an idea or explore the canvas.");
   expect(byId("onboarding-finish-label").textContent).toBe("Open current project");
 });
 

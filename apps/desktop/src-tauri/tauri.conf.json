@@ -34,8 +34,8 @@
     "homepage": "https://keystave.app",
     "license": "LicenseRef-MITNC-1.0",
     "licenseFile": "../../../LICENSE",
-    "shortDescription": "Agent-first notes workspace with local files",
-    "longDescription": "An agent-first notes app that keeps project files local, connects evidence to decisions, tracks change over time, and explores what-if scenarios with optional AI assistance.",
+    "shortDescription": "Local notes organized by your AI agent",
+    "longDescription": "Jot down ideas and let your agent organize and update your local Markdown notes. Explore connections on the canvas yourself or ask the built-in agent to guide you through the sources behind a decision.",
     "category": "Productivity",
     "icon": [
       "icons/32x32.png",

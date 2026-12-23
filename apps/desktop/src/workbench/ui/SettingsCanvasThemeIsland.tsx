@@ -1,4 +1,4 @@
-import { type CSSProperties, useRef } from "react";
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#components/ui/select";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { listModuleParamSpecs } from "../canvas/theme/moduleParams.ts";
 import { listCanvasStyleModuleIds } from "../canvas/theme/styleRegistry.ts";
 import { getCanvasTheme, listCanvasThemes } from "../canvas/theme/themeRegistry.ts";
@@ -61,7 +62,7 @@ const TOKEN_FIELDS: ReadonlyArray<{
   { token: "surface.card", id: "theme-custom-card", labelKey: "themeCustom.card" },
 ];
 
-const MODULE_FIELDS: ReadonlyArray<{
+const MODULE_FIELDS_3D: ReadonlyArray<{
   slot: CustomizableThemeModule;
   id: string;
   labelKey: string;
@@ -76,8 +77,23 @@ const MODULE_FIELDS: ReadonlyArray<{
     labelKey: "themeCustom.moduleProps",
   },
   { slot: "mesh_family", id: "theme-custom-mesh-family", labelKey: "themeCustom.moduleMesh" },
+];
+
+const MODULE_FIELDS_2D: ReadonlyArray<{
+  slot: CustomizableThemeModule;
+  id: string;
+  labelKey: string;
+}> = [
   { slot: "backdrop2d", id: "theme-custom-backdrop2d", labelKey: "themeCustom.moduleBackdrop2d" },
   { slot: "card", id: "theme-custom-card-style", labelKey: "themeCustom.moduleCard" },
+];
+
+type ThemeCustomizeTabId = "base" | "3d" | "2d";
+
+const THEME_CUSTOMIZE_TABS: ReadonlyArray<{ id: ThemeCustomizeTabId; labelKey: string }> = [
+  { id: "base", labelKey: "themeCustom.tabBase" },
+  { id: "3d", labelKey: "themeCustom.tab3d" },
+  { id: "2d", labelKey: "themeCustom.tab2d" },
 ];
 
 const NUMBER_FIELDS: ReadonlyArray<{
@@ -106,11 +122,14 @@ const NUMBER_FIELDS: ReadonlyArray<{
   },
 ];
 
-const PARAM_GROUP_SLOTS: ReadonlyArray<{ slot: CustomizableThemeModule; labelKey: string }> = [
+const PARAM_GROUP_SLOTS_3D: ReadonlyArray<{ slot: CustomizableThemeModule; labelKey: string }> = [
   { slot: "backdrop3d", labelKey: "themeCustom.moduleBackdrop" },
   { slot: "territory3d", labelKey: "themeCustom.moduleTerritory" },
   { slot: "sculpture3d", labelKey: "themeCustom.moduleSculpture" },
   { slot: "edge", labelKey: "themeCustom.moduleEdge" },
+];
+
+const PARAM_GROUP_SLOTS_2D: ReadonlyArray<{ slot: CustomizableThemeModule; labelKey: string }> = [
   { slot: "backdrop2d", labelKey: "themeCustom.moduleBackdrop2d" },
   { slot: "card", labelKey: "themeCustom.moduleCard" },
 ];
@@ -139,8 +158,33 @@ export function SettingsCanvasThemeIsland({
   const lang = wb.currentLang === "en" ? "en" : hudLang === "en" ? "en" : "zh";
 
   const customizeRef = useRef<HTMLDivElement>(null);
+  const customizeTabsRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const [customizeTab, setCustomizeTab] = useState<ThemeCustomizeTabId>("base");
+  const prevPanelStateRef = useRef(s.panelState);
+
+  useLayoutEffect(() => {
+    if (prevPanelStateRef.current === "closed" && s.panelState !== "closed") {
+      setCustomizeTab("base");
+    }
+    prevPanelStateRef.current = s.panelState;
+  }, [s.panelState]);
+
+  const customizeTabsSlider = useSlidingTabIndicator(
+    customizeTabsRef,
+    {
+      activeSelector: ".ks-theme-tab-btn.active",
+      axis: "x",
+      isVisible: s.panelState !== "closed",
+    },
+    [customizeTab, lang, s.panelState],
+  );
+
+  const selectCustomizeTab = (next: ThemeCustomizeTabId) => {
+    setCustomizeTab(next);
+    requestAnimationFrame(() => customizeTabsSlider.current?.sync());
+  };
 
   const targetEl = inline
     ? null
@@ -382,7 +426,10 @@ export function SettingsCanvasThemeIsland({
           </span>
         </div>
 
-        <div className="ks-theme-customize-grid">
+        <div
+          className="ks-theme-identity-grid"
+          hidden={!isCreate && baseIsBuiltin}
+        >
           <label
             className="ks-theme-field ks-theme-field-identity"
             id="theme-custom-name-field"
@@ -427,151 +474,328 @@ export function SettingsCanvasThemeIsland({
               </SelectContent>
             </Select>
           </div>
+        </div>
 
-          <label className="ks-theme-field ks-theme-field-identity" id="theme-custom-id-field" hidden>
-            <span>{t("themeCustom.id")}</span>
-            <input
-              type="text"
-              id="theme-custom-id"
-              maxLength={40}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={t("themeCustom.idPlaceholder")}
-              value={s.form.id}
-              onChange={(ev) => setThemeDraftId(ev.target.value)}
-            />
-          </label>
+        <label className="ks-theme-field ks-theme-field-identity" id="theme-custom-id-field" hidden>
+          <span>{t("themeCustom.id")}</span>
+          <input
+            type="text"
+            id="theme-custom-id"
+            maxLength={40}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={t("themeCustom.idPlaceholder")}
+            value={s.form.id}
+            onChange={(ev) => setThemeDraftId(ev.target.value)}
+          />
+        </label>
 
-          {TOKEN_FIELDS.map((field) => (
-            <label key={field.token} className="ks-theme-field">
-              <span>{t(field.labelKey)}</span>
-              <input
-                type="color"
-                id={field.id}
-                data-theme-token={field.token}
-                value={(s.form.tokens[field.token] || "#000000").toLowerCase()}
-                onChange={(ev) => setThemeDraftToken(field.token, ev.target.value)}
-              />
-            </label>
-          ))}
-
-          {MODULE_FIELDS.map((field) => {
-            const options = listCanvasStyleModuleIds(field.slot);
-            const current = s.form.modules[field.slot] ?? options[0] ?? "";
+        <div
+          ref={customizeTabsRef}
+          className="ks-theme-tabs"
+          id="theme-custom-tabs"
+          role="tablist"
+          aria-label={t("themeCustom.tabsLabel")}
+          data-active-theme-tab={customizeTab}
+          onKeyDown={(ev) => {
+            const idx = THEME_CUSTOMIZE_TABS.findIndex((item) => item.id === customizeTab);
+            if (idx < 0) return;
+            let nextIdx = idx;
+            if (ev.key === "ArrowRight") nextIdx = (idx + 1) % THEME_CUSTOMIZE_TABS.length;
+            else if (ev.key === "ArrowLeft")
+              nextIdx = (idx - 1 + THEME_CUSTOMIZE_TABS.length) % THEME_CUSTOMIZE_TABS.length;
+            else if (ev.key === "Home") nextIdx = 0;
+            else if (ev.key === "End") nextIdx = THEME_CUSTOMIZE_TABS.length - 1;
+            else return;
+            ev.preventDefault();
+            const nextTab = THEME_CUSTOMIZE_TABS[nextIdx]!;
+            selectCustomizeTab(nextTab.id);
+            customizeTabsRef.current
+              ?.querySelector<HTMLButtonElement>(`[data-theme-custom-tab="${nextTab.id}"]`)
+              ?.focus();
+          }}
+        >
+          <span className="ks-theme-tab-slider" data-slot="tab-slider" aria-hidden="true" />
+          {THEME_CUSTOMIZE_TABS.map((tab) => {
+            const isActive = customizeTab === tab.id;
             return (
-              <div key={field.slot} className="ks-theme-field">
-                <span>{t(field.labelKey)}</span>
-                <Select
-                  value={current}
-                  onValueChange={(next) => {
-                    if (typeof next === "string") setThemeDraftModule(field.slot, next);
-                  }}
-                >
-                  <SelectTrigger
-                    id={field.id}
-                    data-theme-module={field.slot}
-                    aria-label={t(field.labelKey)}
-                  >
-                    <SelectValue>{() => current}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {options.map((optId) => (
-                      <SelectItem key={optId} value={optId}>
-                        {optId}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            );
-          })}
-
-          {NUMBER_FIELDS.map((field) => {
-            const val = s.form.numberTokens[field.token];
-            const formatted = formatNumber(val);
-            return (
-              <label key={field.token} className="ks-theme-field ks-theme-field-number">
-                <span className="ks-theme-field-label">
-                  <span>{t(field.labelKey)}</span>
-                  <span className="ks-theme-field-value" data-theme-number-value={field.token}>
-                    {field.token === "motion.transitionSec" ? `${formatted} s` : formatted}
-                  </span>
-                </span>
-                <input
-                  type="range"
-                  id={field.id}
-                  data-theme-number-token={field.token}
-                  min={field.min}
-                  max={field.max}
-                  step={field.step}
-                  value={val}
-                  onChange={(ev) => setThemeDraftNumberToken(field.token, Number(ev.target.value))}
-                />
-              </label>
+              <button
+                key={tab.id}
+                type="button"
+                id={`theme-custom-tab-${tab.id}`}
+                className={`ks-theme-tab-btn${isActive ? " active" : ""}`}
+                role="tab"
+                aria-selected={isActive ? "true" : "false"}
+                aria-controls={`theme-custom-panel-${tab.id}`}
+                tabIndex={isActive ? 0 : -1}
+                data-theme-custom-tab={tab.id}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  selectCustomizeTab(tab.id);
+                }}
+              >
+                <span>{t(tab.labelKey)}</span>
+              </button>
             );
           })}
         </div>
 
-        <div className="ks-theme-params" id="theme-custom-params">
-          <span className="ks-theme-params-title">{t("themeCustom.params")}</span>
-          {PARAM_GROUP_SLOTS.map(({ slot, labelKey }) => {
-            const moduleId = s.form.modules[slot] ?? "";
-            const specs = listModuleParamSpecs(slot, moduleId);
-            const slotValues = s.form.params[slot] ?? {};
-            return (
-              <details
-                key={slot}
-                className="ks-theme-param-group"
-                data-theme-params={slot}
-                hidden={specs.length === 0}
-              >
-                <summary>{t(labelKey)}</summary>
-                <div className="ks-theme-param-rows">
-                  {specs.map((spec) => {
-                    const val = slotValues[spec.key] ?? spec.defaultValue;
-                    return (
-                      <label
-                        key={spec.key}
-                        className="ks-theme-param-row"
-                        data-theme-param-slot={slot}
-                        data-theme-param-key={spec.key}
-                        data-theme-param-kind={spec.kind}
-                      >
-                        <span className="ks-theme-param-label">
-                          {lang === "en" ? spec.label.en : spec.label.zh}
-                        </span>
-                        {spec.kind === "number" ? (
-                          <>
-                            <input
-                              type="range"
-                              className="ks-theme-param-range"
-                              min={spec.min ?? 0}
-                              max={spec.max ?? 1}
-                              step={spec.step ?? 0.01}
-                              value={Number(val)}
-                              onChange={(ev) =>
-                                setThemeDraftParam(slot, spec.key, Number(ev.target.value))
-                              }
-                            />
-                            <span className="ks-theme-param-value">
-                              {formatNumber(Number(val))}
-                            </span>
-                          </>
-                        ) : (
-                          <input
-                            type="color"
-                            className="ks-theme-param-color"
-                            value={String(val).toLowerCase()}
-                            onChange={(ev) => setThemeDraftParam(slot, spec.key, ev.target.value)}
-                          />
-                        )}
-                      </label>
-                    );
-                  })}
+        {/* Panel 1: Colors & Motion */}
+        <div
+          className="ks-theme-tab-panel"
+          id="theme-custom-panel-base"
+          role="tabpanel"
+          aria-labelledby="theme-custom-tab-base"
+          hidden={customizeTab !== "base"}
+        >
+          <div className="ks-theme-customize-grid">
+            {TOKEN_FIELDS.map((field) => (
+              <label key={field.token} className="ks-theme-field">
+                <span>{t(field.labelKey)}</span>
+                <input
+                  type="color"
+                  id={field.id}
+                  data-theme-token={field.token}
+                  value={(s.form.tokens[field.token] || "#000000").toLowerCase()}
+                  onChange={(ev) => setThemeDraftToken(field.token, ev.target.value)}
+                />
+              </label>
+            ))}
+          </div>
+          <div className="ks-theme-numbers-grid">
+            {NUMBER_FIELDS.map((field) => {
+              const val = s.form.numberTokens[field.token];
+              const formatted = formatNumber(val);
+              return (
+                <label key={field.token} className="ks-theme-field ks-theme-field-number">
+                  <span className="ks-theme-field-label">
+                    <span>{t(field.labelKey)}</span>
+                    <span className="ks-theme-field-value" data-theme-number-value={field.token}>
+                      {field.token === "motion.transitionSec" ? `${formatted} s` : formatted}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    id={field.id}
+                    data-theme-number-token={field.token}
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={val}
+                    onChange={(ev) => setThemeDraftNumberToken(field.token, Number(ev.target.value))}
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Panel 2: 3D Modules & Parameters */}
+        <div
+          className="ks-theme-tab-panel"
+          id="theme-custom-panel-3d"
+          role="tabpanel"
+          aria-labelledby="theme-custom-tab-3d"
+          hidden={customizeTab !== "3d"}
+        >
+          <div className="ks-theme-customize-grid">
+            {MODULE_FIELDS_3D.map((field) => {
+              const options = listCanvasStyleModuleIds(field.slot);
+              const current = s.form.modules[field.slot] ?? options[0] ?? "";
+              return (
+                <div key={field.slot} className="ks-theme-field">
+                  <span>{t(field.labelKey)}</span>
+                  <Select
+                    value={current}
+                    onValueChange={(next) => {
+                      if (typeof next === "string") setThemeDraftModule(field.slot, next);
+                    }}
+                  >
+                    <SelectTrigger
+                      id={field.id}
+                      data-theme-module={field.slot}
+                      aria-label={t(field.labelKey)}
+                    >
+                      <SelectValue>{() => current}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.map((optId) => (
+                        <SelectItem key={optId} value={optId}>
+                          {optId}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-              </details>
-            );
-          })}
+              );
+            })}
+          </div>
+
+          <div className="ks-theme-params" id="theme-custom-params">
+            <span className="ks-theme-params-title">{t("themeCustom.params")}</span>
+            {PARAM_GROUP_SLOTS_3D.map(({ slot, labelKey }) => {
+              const moduleId = s.form.modules[slot] ?? "";
+              const specs = listModuleParamSpecs(slot, moduleId);
+              const slotValues = s.form.params[slot] ?? {};
+              return (
+                <details
+                  key={slot}
+                  className="ks-theme-param-group"
+                  data-theme-params={slot}
+                  hidden={specs.length === 0}
+                >
+                  <summary>{t(labelKey)}</summary>
+                  <div className="ks-theme-param-rows">
+                    {specs.map((spec) => {
+                      const val = slotValues[spec.key] ?? spec.defaultValue;
+                      return (
+                        <label
+                          key={spec.key}
+                          className="ks-theme-param-row"
+                          data-theme-param-slot={slot}
+                          data-theme-param-key={spec.key}
+                          data-theme-param-kind={spec.kind}
+                        >
+                          <span className="ks-theme-param-label">
+                            {lang === "en" ? spec.label.en : spec.label.zh}
+                          </span>
+                          {spec.kind === "number" ? (
+                            <>
+                              <input
+                                type="range"
+                                className="ks-theme-param-range"
+                                min={spec.min ?? 0}
+                                max={spec.max ?? 1}
+                                step={spec.step ?? 0.01}
+                                value={Number(val)}
+                                onChange={(ev) =>
+                                  setThemeDraftParam(slot, spec.key, Number(ev.target.value))
+                                }
+                              />
+                              <span className="ks-theme-param-value">
+                                {formatNumber(Number(val))}
+                              </span>
+                            </>
+                          ) : (
+                            <input
+                              type="color"
+                              className="ks-theme-param-color"
+                              value={String(val).toLowerCase()}
+                              onChange={(ev) => setThemeDraftParam(slot, spec.key, ev.target.value)}
+                            />
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Panel 3: 2D Modules & Parameters */}
+        <div
+          className="ks-theme-tab-panel"
+          id="theme-custom-panel-2d"
+          role="tabpanel"
+          aria-labelledby="theme-custom-tab-2d"
+          hidden={customizeTab !== "2d"}
+        >
+          <div className="ks-theme-customize-grid ks-theme-customize-grid-2">
+            {MODULE_FIELDS_2D.map((field) => {
+              const options = listCanvasStyleModuleIds(field.slot);
+              const current = s.form.modules[field.slot] ?? options[0] ?? "";
+              return (
+                <div key={field.slot} className="ks-theme-field">
+                  <span>{t(field.labelKey)}</span>
+                  <Select
+                    value={current}
+                    onValueChange={(next) => {
+                      if (typeof next === "string") setThemeDraftModule(field.slot, next);
+                    }}
+                  >
+                    <SelectTrigger
+                      id={field.id}
+                      data-theme-module={field.slot}
+                      aria-label={t(field.labelKey)}
+                    >
+                      <SelectValue>{() => current}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.map((optId) => (
+                        <SelectItem key={optId} value={optId}>
+                          {optId}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="ks-theme-params" id="theme-custom-params-2d">
+            <span className="ks-theme-params-title">{t("themeCustom.params")}</span>
+            {PARAM_GROUP_SLOTS_2D.map(({ slot, labelKey }) => {
+              const moduleId = s.form.modules[slot] ?? "";
+              const specs = listModuleParamSpecs(slot, moduleId);
+              const slotValues = s.form.params[slot] ?? {};
+              return (
+                <details
+                  key={slot}
+                  className="ks-theme-param-group"
+                  data-theme-params={slot}
+                  hidden={specs.length === 0}
+                >
+                  <summary>{t(labelKey)}</summary>
+                  <div className="ks-theme-param-rows">
+                    {specs.map((spec) => {
+                      const val = slotValues[spec.key] ?? spec.defaultValue;
+                      return (
+                        <label
+                          key={spec.key}
+                          className="ks-theme-param-row"
+                          data-theme-param-slot={slot}
+                          data-theme-param-key={spec.key}
+                          data-theme-param-kind={spec.kind}
+                        >
+                          <span className="ks-theme-param-label">
+                            {lang === "en" ? spec.label.en : spec.label.zh}
+                          </span>
+                          {spec.kind === "number" ? (
+                            <>
+                              <input
+                                type="range"
+                                className="ks-theme-param-range"
+                                min={spec.min ?? 0}
+                                max={spec.max ?? 1}
+                                step={spec.step ?? 0.01}
+                                value={Number(val)}
+                                onChange={(ev) =>
+                                  setThemeDraftParam(slot, spec.key, Number(ev.target.value))
+                                }
+                              />
+                              <span className="ks-theme-param-value">
+                                {formatNumber(Number(val))}
+                              </span>
+                            </>
+                          ) : (
+                            <input
+                              type="color"
+                              className="ks-theme-param-color"
+                              value={String(val).toLowerCase()}
+                              onChange={(ev) => setThemeDraftParam(slot, spec.key, ev.target.value)}
+                            />
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
         </div>
 
         <div className="ks-theme-manage" id="theme-custom-manage" hidden={!showCustomManage}>

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CANVAS_LEGEND_CLASS_ITEMS, CANVAS_LEGEND_STATUS_COLORS } from "../canvas/canvasLegendModel.ts";
 import { NODE_CLASS_COLORS } from "../canvas/drawPrimitives.ts";
@@ -22,10 +22,22 @@ describe("CanvasHelpPopoverIsland", () => {
     cleanup();
   });
 
-  it("renders all 8 semantic classes, 3 statuses, 6 edge relations, controls, and shortcuts cleanly", () => {
+  it("renders tabbed legend and controls/shortcuts panels and switches cleanly", () => {
     render(<CanvasHelpPopoverIsland />);
 
     const pop = document.getElementById("canvas-help-popover")!;
+    const legendTab = document.getElementById("canvas-help-tab-legend")!;
+    const controlsTab = document.getElementById("canvas-help-tab-controls")!;
+    const legendPanel = document.getElementById("canvas-help-panel-legend")!;
+    const controlsPanel = document.getElementById("canvas-help-panel-controls")!;
+
+    // Defaults to Legend tab with Controls & Shortcuts hidden
+    expect(legendTab.getAttribute("aria-selected")).toBe("true");
+    expect(controlsTab.getAttribute("aria-selected")).toBe("false");
+    expect(legendPanel.hidden).toBe(false);
+    expect(controlsPanel.hidden).toBe(true);
+    expect(pop.querySelector('[data-slot="tab-slider"]')).not.toBeNull();
+
     expect(pop.querySelectorAll("[data-legend-class]").length).toBe(8);
     for (const item of CANVAS_LEGEND_CLASS_ITEMS) {
       const dot = pop.querySelector<HTMLElement>(`[data-legend-class="${item.cls}"]`);
@@ -49,9 +61,21 @@ describe("CanvasHelpPopoverIsland", () => {
       resolveEdgeRelationStyle("SUPERSEDES").fixedHex,
     );
 
+    // Clicking the Controls & Shortcuts tab reveals controls & shortcuts and hides Legend
+    fireEvent.click(controlsTab);
+    expect(legendTab.getAttribute("aria-selected")).toBe("false");
+    expect(controlsTab.getAttribute("aria-selected")).toBe("true");
+    expect(legendPanel.hidden).toBe(true);
+    expect(controlsPanel.hidden).toBe(false);
+
     expect(pop.querySelector('[data-i18n="help.space3d"]')).not.toBeNull();
     expect(pop.querySelector('[data-i18n="help.rotate3d"]')).not.toBeNull();
     expect(pop.querySelector('[data-i18n="help.panZoom"]')).not.toBeNull();
+
+    // Keyboard ArrowLeft switches back to Legend
+    fireEvent.keyDown(document.getElementById("canvas-help-tabs")!, { key: "ArrowLeft" });
+    expect(legendPanel.hidden).toBe(false);
+    expect(controlsPanel.hidden).toBe(true);
 
     // Language switch updates copy reactively
     const zhTitle = pop.querySelector('[data-i18n="help.legendTitle"]')?.textContent ?? "";

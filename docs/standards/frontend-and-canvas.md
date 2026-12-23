@@ -68,7 +68,7 @@ The floating inspector, hover previews, tooltips and relation rows share a lazy 
 | `principle` / `goal` | Ivory `#F3E6BD` | Solid / bullseye |
 | `unclassified` | `ink.muted` | Hollow ring |
 
-`maturity: "draft"` softens 2D card alpha while keeping solid borders (dashes remain exclusive to negative edges and what-if). `#canvas-help-popover` derives its legend directly from `NODE_CLASS_COLORS` and `resolveEdgeRelationStyle` (`canvasLegendModel.ts`).
+`maturity: "draft"` softens 2D card alpha while keeping solid borders (dashes remain exclusive to negative edges and what-if). `#canvas-help-popover` switches `Legend` and `Controls & Keys` tabs with a sliding underline indicator and derives its legend directly from `NODE_CLASS_COLORS` and `resolveEdgeRelationStyle` (`canvasLegendModel.ts`).
 
 ### 3.2 Node Forms
 

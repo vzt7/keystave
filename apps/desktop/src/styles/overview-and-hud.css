@@ -75,10 +75,12 @@
     bottom: calc(100% + 8px);
     right: 0;
     width: 356px;
+    max-height: min(440px, calc(100vh - 110px));
+    overflow-y: auto;
     background: var(--surface-popover);
     border: 1px solid var(--border-popover);
     border-radius: 12px;
-    padding: 12px 13px;
+    padding: 10px 13px 12px;
     box-shadow: var(--shadow-popover);
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
@@ -98,10 +100,81 @@
     pointer-events: auto;
     transform: translateY(0) scale(1);
   }
+  .chp-tabs {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    border-bottom: 1px solid var(--border-hairline);
+    margin-bottom: 10px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .chp-tab-slider {
+    position: absolute;
+    bottom: -1px;
+    left: 0;
+    width: 0;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--primary);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 1;
+    transition:
+      transform var(--dur-tab-slider) var(--ease-spatial),
+      width var(--dur-tab-slider) var(--ease-spatial),
+      opacity var(--dur-interactive) ease;
+  }
+  .chp-tabs[data-slider-ready="true"] .chp-tab-slider {
+    opacity: 1;
+  }
+  .chp-tab-btn {
+    position: relative;
+    z-index: 1;
+    padding: 3px 1px 8px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color var(--dur-interactive) ease;
+  }
+  .chp-tab-btn:hover:not(.active) {
+    color: var(--text-secondary);
+  }
+  .chp-tab-btn:focus-visible {
+    outline: 1px solid var(--border-strong);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  .chp-tab-btn.active {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .chp-tabs:not([data-slider-ready="true"]) .chp-tab-btn.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--primary);
+  }
+  .chp-panel[hidden] {
+    display: none;
+  }
   .chp-section + .chp-section {
     margin-top: 10px;
     padding-top: 10px;
     border-top: 1px solid var(--border-hairline);
+  }
+  .chp-section > .chp-legend-label:first-child {
+    margin-top: 0;
   }
   .chp-title {
     font-size: 10.5px;

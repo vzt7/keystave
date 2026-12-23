@@ -48,19 +48,19 @@ const MCP_CLIENT_ROWS: readonly McpClientRowSpec[] = [
     name: "DSH (DeepSeek Harness)",
     shortName: "DSH",
     hintKey: "settings.mcpHintDsh",
-    copyLabelKey: "agent.copyCmd",
+    copyLabelKey: "agent.copyCliCmd",
   },
   {
     kind: "opencode",
     name: "OpenCode",
     hintKey: "settings.mcpHintOpenCode",
-    copyLabelKey: "agent.copyCmd",
+    copyLabelKey: "agent.copyCliCmd",
   },
   {
     kind: "codex",
     name: "Codex CLI",
     hintKey: "settings.mcpHintCodex",
-    copyLabelKey: "agent.copyCmd",
+    copyLabelKey: "agent.copyCliCmd",
   },
   {
     kind: "pi",

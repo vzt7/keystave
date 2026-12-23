@@ -182,6 +182,12 @@ describe("WorkspaceOverlaysIsland", () => {
     expect(document.getElementById("lightweight-mcp-stdio-code")?.textContent).toBe(
       "keystave-desktop-tauri --mcp --vault /tmp/demo",
     );
+    expect(
+      document.getElementById("lightweight-copy-mcp-btn")?.closest(".ks-lw-code-box"),
+    ).not.toBeNull();
+    expect(
+      document.getElementById("lightweight-wake-workbench-btn")?.classList.contains("ks-modal-submit-btn"),
+    ).toBe(true);
 
     await act(async () => {
       fireEvent.click(document.getElementById("lightweight-test-mcp-btn")!);

@@ -148,7 +148,7 @@ test("SettingsCanvasThemeIsland renders built-in gallery, creates custom theme d
   expect(document.getElementById("canvas-theme-customize")?.hidden).toBe(true);
 });
 
-test("SettingsCanvasThemeIsland edit mode toggles open/closed and updates active theme in place", async () => {
+test("SettingsCanvasThemeIsland edit mode toggles open/closed and switches Colors / 3D / 2D tabs", async () => {
   fireEvent.click(document.getElementById("theme-action-edit-btn")!);
   expect(document.getElementById("canvas-theme-customize")?.hidden).toBe(false);
   expect(document.getElementById("theme-custom-mode-badge")?.getAttribute("data-mode")).toBe(
@@ -156,7 +156,32 @@ test("SettingsCanvasThemeIsland edit mode toggles open/closed and updates active
   );
   expect(document.getElementById("theme-custom-base-field")?.hidden).toBe(true);
 
-  // Clicking edit again closes the panel
+  const panelBase = document.getElementById("theme-custom-panel-base")!;
+  const panel3d = document.getElementById("theme-custom-panel-3d")!;
+  const panel2d = document.getElementById("theme-custom-panel-2d")!;
+  expect(panelBase.hidden).toBe(false);
+  expect(panel3d.hidden).toBe(true);
+  expect(panel2d.hidden).toBe(true);
+
+  // Switch to 3D Style tab and confirm only 3D modules & parameter groups show
+  fireEvent.click(document.getElementById("theme-custom-tab-3d")!);
+  expect(panelBase.hidden).toBe(true);
+  expect(panel3d.hidden).toBe(false);
+  expect(panel2d.hidden).toBe(true);
+  expect(panel3d.querySelector('[data-theme-module="backdrop3d"]')).not.toBeNull();
+  expect(panel3d.querySelector('[data-theme-module="backdrop2d"]')).toBeNull();
+
+  // Switch to 2D Style tab via keyboard ArrowRight
+  fireEvent.keyDown(document.getElementById("theme-custom-tabs")!, { key: "ArrowRight" });
+  expect(panel3d.hidden).toBe(true);
+  expect(panel2d.hidden).toBe(false);
+  expect(panel2d.querySelector('[data-theme-module="backdrop2d"]')).not.toBeNull();
+  expect(panel2d.querySelector('[data-theme-module="card"]')).not.toBeNull();
+
+  // Clicking edit again closes the panel, and reopening resets back to Colors & Motion tab
   fireEvent.click(document.getElementById("theme-action-edit-btn")!);
   expect(document.getElementById("canvas-theme-customize")?.hidden).toBe(true);
+  fireEvent.click(document.getElementById("theme-action-edit-btn")!);
+  expect(panelBase.hidden).toBe(false);
+  expect(panel2d.hidden).toBe(true);
 });

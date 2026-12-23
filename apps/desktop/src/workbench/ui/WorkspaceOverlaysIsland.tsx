@@ -66,16 +66,29 @@ function LightweightMcpHudIsland() {
         {t("tray.lwDesc")}
       </p>
       <div className="ks-lw-code-box">
-        <span className="ks-lw-code-label" data-i18n="tray.lwStdioLabel">
-          {t("tray.lwStdioLabel")}
-        </span>
+        <div className="ks-lw-code-head">
+          <span className="ks-lw-code-label" data-i18n="tray.lwStdioLabel">
+            {t("tray.lwStdioLabel")}
+          </span>
+          <button
+            type="button"
+            className="ks-btn ks-lw-copy-btn"
+            id="lightweight-copy-mcp-btn"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              void copy("command", stdioCmd);
+            }}
+          >
+            <CopyFeedback icon copied={copiedKind === "command"} label={t("tray.copyMcpCmd")} />
+          </button>
+        </div>
         <code ref={code} id="lightweight-mcp-stdio-code">{stdioCmd}</code>
-        {manual && <span role="alert">{t("copy.failed")}</span>}
+        {manual && <span className="ks-lw-copy-alert" role="alert">{t("copy.failed")}</span>}
       </div>
       <div className="ks-lw-actions">
         <button
           type="button"
-          className="ks-btn cmdk-trigger"
+          className="ks-modal-submit-btn ks-lw-wake-btn"
           id="lightweight-wake-workbench-btn"
           data-ipc="wake_workbench_from_tray"
           onClick={(ev) => {
@@ -85,41 +98,32 @@ function LightweightMcpHudIsland() {
         >
           <span data-i18n="tray.wakeWorkbench">{t("tray.wakeWorkbench")}</span>
         </button>
-        <button
-          type="button"
-          className="ks-btn"
-          id="lightweight-test-mcp-btn"
-          data-ipc="dispatch_builtin_mcp_rpc"
-          onClick={(ev) => {
-            ev.stopPropagation();
-            void checkBuiltinMcpConnection();
-          }}
-        >
-          <span data-i18n="tray.testMcpCall">{t("tray.testMcpCall")}</span>
-        </button>
-        <button
-          type="button"
-          className="ks-btn"
-          id="lightweight-copy-mcp-btn"
-          onClick={(ev) => {
-            ev.stopPropagation();
-            void copy("command", stdioCmd);
-          }}
-        >
-          <CopyFeedback copied={copiedKind === "command"} label={t("tray.copyMcpCmd")} />
-        </button>
-        <button
-          type="button"
-          className="ks-btn"
-          id="lightweight-undo-btn"
-          data-ipc="undo_last_mutation"
-          onClick={(ev) => {
-            ev.stopPropagation();
-            undoLastMcpMutation();
-          }}
-        >
-          <span data-i18n="tray.undoLastWrite">{t("tray.undoLastWrite")}</span>
-        </button>
+        <div className="ks-lw-secondary-actions">
+          <button
+            type="button"
+            className="ks-btn"
+            id="lightweight-test-mcp-btn"
+            data-ipc="dispatch_builtin_mcp_rpc"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              void checkBuiltinMcpConnection();
+            }}
+          >
+            <span data-i18n="tray.testMcpCall">{t("tray.testMcpCall")}</span>
+          </button>
+          <button
+            type="button"
+            className="ks-btn"
+            id="lightweight-undo-btn"
+            data-ipc="undo_last_mutation"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              undoLastMcpMutation();
+            }}
+          >
+            <span data-i18n="tray.undoLastWrite">{t("tray.undoLastWrite")}</span>
+          </button>
+        </div>
       </div>
     </div>,
     container,

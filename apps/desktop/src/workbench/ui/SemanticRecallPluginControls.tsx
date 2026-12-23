@@ -22,6 +22,7 @@ export interface SemanticRecallPluginControlsProps {
   lang: "zh" | "en";
   enabled: boolean;
   settingsRevision: number;
+  isExpanded?: boolean;
   onBeforeAction?: () => boolean | void;
 }
 
@@ -102,6 +103,7 @@ export function SemanticRecallPluginControls({
   lang,
   enabled,
   settingsRevision,
+  isExpanded = true,
   onBeforeAction,
 }: SemanticRecallPluginControlsProps) {
   const zh = lang === "zh";
@@ -174,7 +176,8 @@ export function SemanticRecallPluginControls({
   ]);
 
   useEffect(() => {
-    const immediateKey = `${activeProjectId}|${sceneRev}|${enabled ? 1 : 0}`;
+    if (!isExpanded) return;
+    const immediateKey = `${activeProjectId}|${sceneRev}|${enabled ? 1 : 0}|${isExpanded ? 1 : 0}`;
     if (lastImmediateKeyRef.current !== immediateKey) {
       lastImmediateKeyRef.current = immediateKey;
       void refreshStatus();
@@ -186,6 +189,7 @@ export function SemanticRecallPluginControls({
     return () => window.clearTimeout(timer);
   }, [
     refreshStatus,
+    isExpanded,
     activeProjectId,
     sceneRev,
     enabled,
@@ -198,12 +202,12 @@ export function SemanticRecallPluginControls({
   ]);
 
   useEffect(() => {
-    if (!status?.indexing_in_progress) return;
+    if (!isExpanded || !status?.indexing_in_progress) return;
     const timer = window.setInterval(() => {
       void refreshStatus();
     }, 1200);
     return () => window.clearInterval(timer);
-  }, [status?.indexing_in_progress, refreshStatus]);
+  }, [isExpanded, status?.indexing_in_progress, refreshStatus]);
 
   const recoverIfCircuitBroken = async () => {
     if (wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state === "circuit-broken") {

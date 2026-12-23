@@ -561,8 +561,6 @@ export const I18N_ZH: Record<string, string> = {
   "settings.pluginsTitle": "内置插件",
   "settings.pluginsDesc": "随应用打包的扩展模块，可按需启用或停用。",
   "settings.pluginCapabilities": "{n} 项扩展能力",
-  "settings.pluginConfigureBtn": "配置",
-  "settings.pluginCollapseBtn": "收起",
   "settings.groupGeneral": "外观",
   "settings.groupGeneralDesc": "界面语言、缩放与引导",
   "settings.groupSandbox": "画布",

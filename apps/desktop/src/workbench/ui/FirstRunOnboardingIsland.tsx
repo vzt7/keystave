@@ -1297,16 +1297,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             icon
                             copied={s.copyFlashing}
                             labelId="onboarding-copy-mcp-label"
-                            label={t(
-                              s.mcpClient === "prompt"
-                                ? "onboarding.copyPromptBtn"
-                                : s.mcpClient === "codex" ||
-                                    s.mcpClient === "dsh" ||
-                                    s.mcpClient === "opencode" ||
-                                    s.mcpClient === "gemini_cli"
-                                  ? "agent.copyCliCmd"
-                                  : "agent.copyCmd",
-                            )}
+                            label={t(s.mcpClient === "prompt" ? "onboarding.copyPromptBtn" : "agent.copyCmd")}
                           />
                         </button>
                       </div>

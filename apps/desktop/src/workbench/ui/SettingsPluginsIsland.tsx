@@ -63,7 +63,6 @@ export function SettingsPluginsIsland({
   const zh = lang === "zh";
   const [semanticDrafts, setSemanticDrafts] = useState<Record<string, string>>({});
   const semanticDraftsRef = useRef<Record<string, string>>({});
-  const [expandedPlugins, setExpandedPlugins] = useState<Record<string, boolean>>({});
 
   const updateSemanticDraft = useCallback((key: string, value: string | undefined) => {
     const next = { ...semanticDraftsRef.current };
@@ -272,12 +271,6 @@ export function SettingsPluginsIsland({
       );
       return;
     }
-    const hasConfig =
-      (rec.definition.manifest.settingsSchema?.length ?? 0) > 0 ||
-      pid === SEMANTIC_RECALL_PLUGIN_ID;
-    if (hasConfig) {
-      setExpandedPlugins((prev) => ({ ...prev, [pid]: targetEnabled }));
-    }
     showToast(
       targetEnabled
         ? zh
@@ -369,11 +362,6 @@ export function SettingsPluginsIsland({
           const deps = def.dependencies ?? [];
           const settingsSchema = def.settingsSchema ?? [];
           const hasTags = slots.length > 0 || deps.length > 0 || activationEvents.length > 0;
-          const hasConfig =
-            (record.active || record.enabled) &&
-            Boolean(wb.pluginHost) &&
-            (settingsSchema.length > 0 || def.id === SEMANTIC_RECALL_PLUGIN_ID);
-          const isConfigOpen = hasConfig && (Boolean(expandedPlugins[def.id]) || canRetry);
 
           return (
             <div
@@ -407,45 +395,6 @@ export function SettingsPluginsIsland({
                 </div>
 
                 <div className="ks-plugin-card-actions plugin-item-actions">
-                  {hasConfig ? (
-                    <button
-                      type="button"
-                      className="ks-btn ks-settings-ghost-btn ks-plugin-config-toggle plugin-ctrl-btn"
-                      data-plugin-config-toggle={def.id}
-                      aria-expanded={isConfigOpen ? "true" : "false"}
-                      aria-controls={`plugin-config-panel-${def.id}`}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        if (isConfigOpen && def.id === SEMANTIC_RECALL_PLUGIN_ID) {
-                          if (!commitAllSemanticDrafts()) return;
-                        }
-                        setExpandedPlugins((prev) => ({ ...prev, [def.id]: !isConfigOpen }));
-                      }}
-                    >
-                      <span>
-                        {t(
-                          isConfigOpen
-                            ? "settings.pluginCollapseBtn"
-                            : "settings.pluginConfigureBtn",
-                        )}
-                      </span>
-                      <svg
-                        className="ks-svg-icon"
-                        width="11"
-                        height="11"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="m6 9 6 6 6-6" />
-                      </svg>
-                    </button>
-                  ) : null}
-
                   {isBuiltin ? (
                     <button
                       type="button"
@@ -525,178 +474,169 @@ export function SettingsPluginsIsland({
                 </div>
               ) : null}
 
-              {hasConfig && wb.pluginHost ? (
-                <div
-                  className="ks-plugin-config-collapse"
-                  id={`plugin-config-panel-${def.id}`}
-                  data-plugin-config-panel={def.id}
-                  data-expanded={isConfigOpen ? "true" : "false"}
-                  aria-hidden={!isConfigOpen}
-                >
-                  <div className="ks-plugin-config-collapse-inner">
-                    {settingsSchema.length > 0 ? (
-                      <div className="ks-plugin-card-settings" data-plugin-settings-for={def.id}>
-                        {settingsSchema.map((field) => {
-                          if (
-                            def.id === SEMANTIC_RECALL_PLUGIN_ID &&
-                            (field.key === "reuseByokKey" || field.key === "apiKeyEnv") &&
-                            wb.pluginHost!.getPluginSetting<string>(def.id, "provider", "ollama") !==
-                              "openai_compat"
-                          ) {
-                            return null;
+              {(record.active || record.enabled) &&
+              settingsSchema.length > 0 &&
+              wb.pluginHost ? (
+                <div className="ks-plugin-card-settings" data-plugin-settings-for={def.id}>
+                  {settingsSchema.map((field) => {
+                    if (
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID &&
+                      (field.key === "reuseByokKey" || field.key === "apiKeyEnv") &&
+                      wb.pluginHost!.getPluginSetting<string>(def.id, "provider", "ollama") !==
+                        "openai_compat"
+                    ) {
+                      return null;
+                    }
+                    const fLabel = resolveLocalizedText(field.label, lang);
+                    const rawCurVal = wb.pluginHost!.getPluginSetting(
+                      def.id,
+                      field.key,
+                      field.default,
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
+                        ? { scope: "project" }
+                        : undefined,
+                    );
+                    const curVal =
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
+                        ? Boolean(rawCurVal) &&
+                          hasSemanticSourceIndexConsent(
+                            wb.pluginHost,
+                            wb.SNAP?.active_project_root,
+                          )
+                        : rawCurVal;
+                    if (field.type === "boolean") {
+                      return (
+                        <label key={field.key} className="ks-plugin-setting-item">
+                          <span>{fLabel}</span>
+                          <input
+                            type="checkbox"
+                            data-plugin-setting-plugin={def.id}
+                            data-plugin-setting-key={field.key}
+                            data-plugin-setting-type="boolean"
+                            checked={Boolean(curVal)}
+                            onChange={(ev) =>
+                              handleSettingChange(def.id, field.key, ev.target.checked)
+                            }
+                          />
+                        </label>
+                      );
+                    }
+                    if (field.type === "select" && field.options) {
+                      return (
+                        <label key={field.key} className="ks-plugin-setting-item">
+                          <span>{fLabel}</span>
+                          <select
+                            className="ks-input"
+                            data-plugin-setting-plugin={def.id}
+                            data-plugin-setting-key={field.key}
+                            data-plugin-setting-type="select"
+                            value={String(curVal)}
+                            onChange={(ev) =>
+                              handleSettingChange(def.id, field.key, ev.target.value)
+                            }
+                          >
+                            {field.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {resolveLocalizedText(opt.label, lang)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    }
+                    if (field.type === "string") {
+                      const ph = resolveLocalizedText(field.placeholder, lang);
+                      const isSemanticDeferred = def.id === SEMANTIC_RECALL_PLUGIN_ID;
+                      const displayVal =
+                        isSemanticDeferred &&
+                        Object.prototype.hasOwnProperty.call(semanticDrafts, field.key)
+                          ? semanticDrafts[field.key]
+                          : String(curVal ?? field.default);
+                      return (
+                        <label key={field.key} className="ks-plugin-setting-item">
+                          <span>{fLabel}</span>
+                          <input
+                            type="text"
+                            className="ks-input ks-plugin-setting-text"
+                            data-plugin-setting-plugin={def.id}
+                            data-plugin-setting-key={field.key}
+                            data-plugin-setting-type="string"
+                            value={displayVal}
+                            placeholder={ph || undefined}
+                            onChange={(ev) => {
+                              if (isSemanticDeferred) {
+                                updateSemanticDraft(field.key, ev.target.value);
+                              } else {
+                                handleSettingChange(def.id, field.key, ev.target.value);
+                              }
+                            }}
+                            onBlur={() => {
+                              if (isSemanticDeferred) {
+                                commitSemanticStringDraft(field.key);
+                              }
+                            }}
+                            onKeyDown={(ev) => {
+                              if (!isSemanticDeferred || isImeKey(ev.nativeEvent)) return;
+                              if (ev.key === "Enter") {
+                                ev.preventDefault();
+                                commitSemanticStringDraft(field.key);
+                                (ev.currentTarget as HTMLInputElement).blur();
+                              } else if (ev.key === "Escape") {
+                                ev.preventDefault();
+                                ev.stopPropagation();
+                                updateSemanticDraft(field.key, undefined);
+                              }
+                            }}
+                          />
+                        </label>
+                      );
+                    }
+                    return (
+                      <label key={field.key} className="ks-plugin-setting-item">
+                        <span>{fLabel}</span>
+                        <input
+                          type="number"
+                          className="ks-input ks-plugin-setting-number"
+                          data-plugin-setting-plugin={def.id}
+                          data-plugin-setting-key={field.key}
+                          data-plugin-setting-type="number"
+                          value={String(curVal ?? field.default)}
+                          min={typeof field.min === "number" ? field.min : undefined}
+                          max={typeof field.max === "number" ? field.max : undefined}
+                          step={typeof field.step === "number" ? field.step : undefined}
+                          onChange={(ev) =>
+                            handleSettingChange(def.id, field.key, Number(ev.target.value))
                           }
-                          const fLabel = resolveLocalizedText(field.label, lang);
-                          const rawCurVal = wb.pluginHost!.getPluginSetting(
-                            def.id,
-                            field.key,
-                            field.default,
-                            def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
-                              ? { scope: "project" }
-                              : undefined,
-                          );
-                          const curVal =
-                            def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
-                              ? Boolean(rawCurVal) &&
-                                hasSemanticSourceIndexConsent(
-                                  wb.pluginHost,
-                                  wb.SNAP?.active_project_root,
-                                )
-                              : rawCurVal;
-                          if (field.type === "boolean") {
-                            return (
-                              <label key={field.key} className="ks-plugin-setting-item">
-                                <span>{fLabel}</span>
-                                <input
-                                  type="checkbox"
-                                  data-plugin-setting-plugin={def.id}
-                                  data-plugin-setting-key={field.key}
-                                  data-plugin-setting-type="boolean"
-                                  checked={Boolean(curVal)}
-                                  onChange={(ev) =>
-                                    handleSettingChange(def.id, field.key, ev.target.checked)
-                                  }
-                                />
-                              </label>
-                            );
-                          }
-                          if (field.type === "select" && field.options) {
-                            return (
-                              <label key={field.key} className="ks-plugin-setting-item">
-                                <span>{fLabel}</span>
-                                <select
-                                  className="ks-input"
-                                  data-plugin-setting-plugin={def.id}
-                                  data-plugin-setting-key={field.key}
-                                  data-plugin-setting-type="select"
-                                  value={String(curVal)}
-                                  onChange={(ev) =>
-                                    handleSettingChange(def.id, field.key, ev.target.value)
-                                  }
-                                >
-                                  {field.options.map((opt) => (
-                                    <option key={opt.value} value={opt.value}>
-                                      {resolveLocalizedText(opt.label, lang)}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                            );
-                          }
-                          if (field.type === "string") {
-                            const ph = resolveLocalizedText(field.placeholder, lang);
-                            const isSemanticDeferred = def.id === SEMANTIC_RECALL_PLUGIN_ID;
-                            const displayVal =
-                              isSemanticDeferred &&
-                              Object.prototype.hasOwnProperty.call(semanticDrafts, field.key)
-                                ? semanticDrafts[field.key]
-                                : String(curVal ?? field.default);
-                            return (
-                              <label key={field.key} className="ks-plugin-setting-item">
-                                <span>{fLabel}</span>
-                                <input
-                                  type="text"
-                                  className="ks-input ks-plugin-setting-text"
-                                  data-plugin-setting-plugin={def.id}
-                                  data-plugin-setting-key={field.key}
-                                  data-plugin-setting-type="string"
-                                  value={displayVal}
-                                  placeholder={ph || undefined}
-                                  onChange={(ev) => {
-                                    if (isSemanticDeferred) {
-                                      updateSemanticDraft(field.key, ev.target.value);
-                                    } else {
-                                      handleSettingChange(def.id, field.key, ev.target.value);
-                                    }
-                                  }}
-                                  onBlur={() => {
-                                    if (isSemanticDeferred) {
-                                      commitSemanticStringDraft(field.key);
-                                    }
-                                  }}
-                                  onKeyDown={(ev) => {
-                                    if (!isSemanticDeferred || isImeKey(ev.nativeEvent)) return;
-                                    if (ev.key === "Enter") {
-                                      ev.preventDefault();
-                                      commitSemanticStringDraft(field.key);
-                                      (ev.currentTarget as HTMLInputElement).blur();
-                                    } else if (ev.key === "Escape") {
-                                      ev.preventDefault();
-                                      ev.stopPropagation();
-                                      updateSemanticDraft(field.key, undefined);
-                                    }
-                                  }}
-                                />
-                              </label>
-                            );
-                          }
-                          return (
-                            <label key={field.key} className="ks-plugin-setting-item">
-                              <span>{fLabel}</span>
-                              <input
-                                type="number"
-                                className="ks-input ks-plugin-setting-number"
-                                data-plugin-setting-plugin={def.id}
-                                data-plugin-setting-key={field.key}
-                                data-plugin-setting-type="number"
-                                value={String(curVal ?? field.default)}
-                                min={typeof field.min === "number" ? field.min : undefined}
-                                max={typeof field.max === "number" ? field.max : undefined}
-                                step={typeof field.step === "number" ? field.step : undefined}
-                                onChange={(ev) =>
-                                  handleSettingChange(def.id, field.key, Number(ev.target.value))
-                                }
-                              />
-                            </label>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          className="ks-btn ks-settings-ghost-btn plugin-ctrl-btn"
-                          data-plugin-settings-reset={def.id}
-                          title={
-                            zh ? "恢复此插件默认参数" : "Reset plugin settings to defaults"
-                          }
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            handleRequestReset(def.id, name);
-                          }}
-                        >
-                          {zh ? "恢复默认" : "Reset"}
-                        </button>
-                      </div>
-                    ) : null}
-
-                    {def.id === SEMANTIC_RECALL_PLUGIN_ID ? (
-                      <SemanticRecallPluginControls
-                        lang={lang}
-                        enabled={isEnabled}
-                        settingsRevision={settingsRevision}
-                        isExpanded={isConfigOpen}
-                        onBeforeAction={commitAllSemanticDrafts}
-                      />
-                    ) : null}
-                  </div>
+                        />
+                      </label>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="ks-btn ks-settings-ghost-btn plugin-ctrl-btn"
+                    data-plugin-settings-reset={def.id}
+                    title={
+                      zh ? "恢复此插件默认参数" : "Reset plugin settings to defaults"
+                    }
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      handleRequestReset(def.id, name);
+                    }}
+                  >
+                    {zh ? "恢复默认" : "Reset"}
+                  </button>
                 </div>
+              ) : null}
+
+              {def.id === SEMANTIC_RECALL_PLUGIN_ID &&
+              (record.active || record.enabled) &&
+              wb.pluginHost ? (
+                <SemanticRecallPluginControls
+                  lang={lang}
+                  enabled={isEnabled}
+                  settingsRevision={settingsRevision}
+                  onBeforeAction={commitAllSemanticDrafts}
+                />
               ) : null}
 
               {hasTags ? (

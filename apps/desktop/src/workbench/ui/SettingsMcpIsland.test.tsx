@@ -132,18 +132,14 @@ test("SettingsMcpIsland renders 7 MCP copy rows without project rules and enters
   expect(promptRow.hidden).toBe(true);
   expect(cursorRow.hidden).toBe(false);
 
-  // Client snippet renders cleanly and copies to clipboard; CLI clients distinguish "Copy command" vs JSON "Copy config"
+  // Client snippet renders cleanly and copies to clipboard
   const cursorBtn = paneEl.querySelector<HTMLButtonElement>('[data-copy-mcp="cursor"]')!;
-  expect(cursorBtn.textContent).toContain("复制配置");
   const cursorSnippet = '{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }';
   expect(cursorBtn.closest(".ks-mcp-row")?.querySelector("code")?.textContent).toBe(cursorSnippet);
   fireEvent.click(cursorBtn);
   await waitFor(() => {
     expect(writeText).toHaveBeenCalledWith(cursorSnippet);
   });
-
-  fireEvent.click(paneEl.querySelector('[data-mcp-client-tab="codex"]')!);
-  expect(paneEl.querySelector('[data-copy-mcp="codex"]')?.textContent).toContain("复制命令");
 
   // Enter lightweight mode dispatches IPC
   fireEvent.click(document.getElementById("settings-enter-lightweight-btn")!);

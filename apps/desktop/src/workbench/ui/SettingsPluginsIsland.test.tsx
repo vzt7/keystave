@@ -135,15 +135,6 @@ test("SettingsPluginsIsland renders builtin/official plugins, toggles, edits set
   expect(detailsEls.every((el) => el.open === false)).toBe(true);
   expect(paneEl.querySelectorAll(".ks-plugin-slot-pill").length).toBeGreaterThan(0);
 
-  // Plugin settings start collapsed by default and open via the Configure button
-  const configToggle = paneEl.querySelector<HTMLButtonElement>('[data-plugin-config-toggle="risk-radar"]')!;
-  const configPanel = paneEl.querySelector<HTMLElement>('[data-plugin-config-panel="risk-radar"]')!;
-  expect(configToggle.getAttribute("aria-expanded")).toBe("false");
-  expect(configPanel.getAttribute("data-expanded")).toBe("false");
-  fireEvent.click(configToggle);
-  expect(configToggle.getAttribute("aria-expanded")).toBe("true");
-  expect(configPanel.getAttribute("data-expanded")).toBe("true");
-
   // Edit numeric setting
   const numInput = paneEl.querySelector<HTMLInputElement>(
     '[data-plugin-setting-key="threshold"]',
@@ -163,17 +154,10 @@ test("SettingsPluginsIsland renders builtin/official plugins, toggles, edits set
     paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="threshold"]')?.value,
   ).toBe("2");
 
-  // Toggle official plugin off collapses/removes config drawer; toggling back on auto-expands it
+  // Toggle official plugin off
   fireEvent.click(paneEl.querySelector('[data-plugin-toggle="risk-radar"]')!);
   await waitFor(() => {
     expect(setPluginEnabled).toHaveBeenCalledWith("risk-radar", false);
-  });
-  fireEvent.click(paneEl.querySelector('[data-plugin-toggle="risk-radar"]')!);
-  await waitFor(() => {
-    expect(setPluginEnabled).toHaveBeenCalledWith("risk-radar", true);
-    expect(
-      paneEl.querySelector('[data-plugin-config-panel="risk-radar"]')?.getAttribute("data-expanded"),
-    ).toBe("true");
   });
 
   // Switch to EN updates localized titles
@@ -240,17 +224,6 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   });
 
   expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
-  expect(
-    paneEl
-      .querySelector(`[data-plugin-config-panel="${SEMANTIC_RECALL_PLUGIN_ID}"]`)
-      ?.getAttribute("data-expanded"),
-  ).toBe("false");
-  fireEvent.click(paneEl.querySelector(`[data-plugin-config-toggle="${SEMANTIC_RECALL_PLUGIN_ID}"]`)!);
-  expect(
-    paneEl
-      .querySelector(`[data-plugin-config-panel="${SEMANTIC_RECALL_PLUGIN_ID}"]`)
-      ?.getAttribute("data-expanded"),
-  ).toBe("true");
   expect(paneEl.querySelector('[data-semantic-recall-controls="true"]')).not.toBeNull();
   expect(paneEl.querySelector('[data-plugin-setting-key="reuseByokKey"]')).toBeNull();
   expect(paneEl.querySelector('[data-semantic-key-row="true"]')).toBeNull();
@@ -359,23 +332,12 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     paneEl.querySelector('[data-semantic-privacy-provider="ollama"]')?.textContent,
   ).toContain("192.168.1.50:11434");
 
-  // P2-12: `circuit-broken` enabled plugin must auto-expand its settings & controls for recovery even if collapsed
-  fireEvent.click(paneEl.querySelector(`[data-plugin-config-toggle="${SEMANTIC_RECALL_PLUGIN_ID}"]`)!);
-  expect(
-    paneEl
-      .querySelector(`[data-plugin-config-panel="${SEMANTIC_RECALL_PLUGIN_ID}"]`)
-      ?.getAttribute("data-expanded"),
-  ).toBe("false");
+  // P2-12: `circuit-broken` enabled plugin must keep its settings & controls visible for recovery
   records[0].state = "circuit-broken";
   records[0].error = "provider timed out 3 times";
   await act(async () => {
     renderSettingsPluginsManager();
   });
-  expect(
-    paneEl
-      .querySelector(`[data-plugin-config-panel="${SEMANTIC_RECALL_PLUGIN_ID}"]`)
-      ?.getAttribute("data-expanded"),
-  ).toBe("true");
   expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
   expect(paneEl.querySelector('[data-semantic-recall-controls="true"]')).not.toBeNull();
   expect(paneEl.querySelector(`[data-plugin-reload="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
@@ -460,7 +422,6 @@ test("project source indexing requires host consent and remembers it outside pro
   );
   unmountRoot = () => root.unmount();
 
-  fireEvent.click(paneEl.querySelector(`[data-plugin-config-toggle="${SEMANTIC_RECALL_PLUGIN_ID}"]`)!);
   const sourceToggle = paneEl.querySelector<HTMLInputElement>(
     `[data-plugin-setting-plugin="${SEMANTIC_RECALL_PLUGIN_ID}"][data-plugin-setting-key="indexSources"]`,
   )!;

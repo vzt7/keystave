@@ -562,8 +562,6 @@ export const I18N_EN: Record<string, string> = {
   "settings.pluginsTitle": "Plugins",
   "settings.pluginsDesc": "Bundled extension modules.",
   "settings.pluginCapabilities": "{n} capabilities",
-  "settings.pluginConfigureBtn": "Configure",
-  "settings.pluginCollapseBtn": "Hide",
   "settings.groupGeneral": "Appearance",
   "settings.groupGeneralDesc": "Language, zoom, and setup",
   "settings.groupSandbox": "Canvas",

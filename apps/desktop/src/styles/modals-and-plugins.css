@@ -2786,37 +2786,6 @@
     color: #828290;
     line-height: 1.5;
   }
-  .ks-plugin-config-toggle svg {
-    transition: transform 0.2s var(--ease-spatial);
-  }
-  .ks-plugin-config-toggle[aria-expanded="true"] svg {
-    transform: rotate(180deg);
-  }
-  .ks-plugin-config-collapse {
-    display: grid;
-    grid-template-rows: 0fr;
-    opacity: 0;
-    margin-top: 0;
-    transition:
-      grid-template-rows 0.22s var(--ease-spatial),
-      opacity 0.16s ease,
-      margin-top 0.22s var(--ease-spatial);
-  }
-  .ks-plugin-config-collapse[data-expanded="true"] {
-    grid-template-rows: 1fr;
-    opacity: 1;
-    margin-top: 4px;
-  }
-  .ks-plugin-config-collapse[data-expanded="false"] {
-    pointer-events: none;
-  }
-  .ks-plugin-config-collapse-inner {
-    min-height: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
   .ks-plugin-card-settings {
     display: flex;
     align-items: center;
@@ -3641,9 +3610,7 @@
       animation: none;
     }
     #create-project-modal .ks-proj-theme-slider,
-    #create-project-modal .ks-proj-mode-check,
-    #ks-settings-modal .ks-plugin-config-collapse,
-    #ks-settings-modal .ks-plugin-config-toggle svg {
+    #create-project-modal .ks-proj-mode-check {
       transition: none;
     }
   }

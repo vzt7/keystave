@@ -369,6 +369,7 @@ impl WorkbenchController {
             source_dirs,
             active_file_content,
             overview,
+            projects,
         ) = if let Some(ref vault) = self.vault {
             let root = vault.root().to_path_buf();
             let root_str = fs::canonicalize(&root)
@@ -392,8 +393,8 @@ impl WorkbenchController {
                     .unwrap_or_default();
                 (files, dirs, content)
             };
-            let ov = vault.overview()?;
-            (true, root_str, files, dirs, content, ov)
+            let (ov, projects) = vault.overview_with_projects(&self.home_dir)?;
+            (true, root_str, files, dirs, content, ov, projects)
         } else {
             self.active_file_path.clear();
             (
@@ -403,6 +404,7 @@ impl WorkbenchController {
                 Vec::new(),
                 String::new(),
                 empty_overview_response(),
+                list_projects_in_home(&self.home_dir, None),
             )
         };
 
@@ -418,7 +420,6 @@ impl WorkbenchController {
             self.last_frame = frame.clone();
             frame
         };
-        let projects = list_projects_in_home(&self.home_dir, self.active_project_root());
         let byok = self.resolve_byok_snapshot();
         let system_tray = self.resolve_system_tray_snapshot();
         let active_mode_schema = self.active_mode_schema();

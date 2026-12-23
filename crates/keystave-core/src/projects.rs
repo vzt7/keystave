@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ProjectSummary, Vault};
+use crate::{OverviewResponse, ProjectSummary, Vault};
 
 mod home;
 mod metadata;
@@ -330,6 +330,15 @@ pub fn read_project_summary(
     default_id: &str,
     default_name: &str,
 ) -> ProjectSummary {
+    project_summary(project_root, default_id, default_name, None)
+}
+
+fn project_summary(
+    project_root: &Path,
+    default_id: &str,
+    default_name: &str,
+    current: Option<(&str, &OverviewResponse)>,
+) -> ProjectSummary {
     let root_path = canonical_path_string(project_root);
     let path_missing = !is_initialized_vault_dir(project_root);
     let metadata = read_project_metadata(project_root);
@@ -341,11 +350,14 @@ pub fn read_project_summary(
             .unwrap_or(fallback)
             .to_owned()
     };
-    let overview = if path_missing {
-        None
-    } else {
+    let active = current
+        .and_then(|(root, overview)| (!path_missing && root_path == root).then_some(overview));
+    let loaded = if !path_missing && active.is_none() {
         Vault::open(project_root).and_then(|v| v.overview()).ok()
+    } else {
+        None
     };
+    let overview = active.or(loaded.as_ref());
     ProjectSummary {
         project_id: field("project_id", default_id),
         name: field("name", default_name),
@@ -355,11 +367,9 @@ pub fn read_project_summary(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
-        case_count: overview.as_ref().map_or(0, |v| v.total_cases),
-        node_count: overview
-            .as_ref()
-            .map_or(0, |v| v.active_nodes + v.falsified_nodes + v.stale_nodes),
-        edge_count: overview.as_ref().map_or(0, |v| v.total_edges),
+        case_count: overview.map_or(0, |v| v.total_cases),
+        node_count: overview.map_or(0, |v| v.active_nodes + v.falsified_nodes + v.stale_nodes),
+        edge_count: overview.map_or(0, |v| v.total_edges),
         root_path,
         path_missing,
     }
@@ -372,6 +382,31 @@ pub fn list_projects_in_home(
     ks_home: &Path,
     current_vault_root: Option<&Path>,
 ) -> Vec<ProjectSummary> {
+    project_list(ks_home, current_vault_root, None)
+}
+
+impl Vault {
+    /// Read this vault's overview once for both the workspace and its project row.
+    /// The result never survives the request as a cache of disk state.
+    pub fn overview_with_projects(
+        &self,
+        ks_home: &Path,
+    ) -> crate::error::Result<(OverviewResponse, Vec<ProjectSummary>)> {
+        let overview = self.overview()?;
+        let projects = project_list(ks_home, Some(self.root()), Some(&overview));
+        Ok((overview, projects))
+    }
+}
+
+fn project_list(
+    ks_home: &Path,
+    current_vault_root: Option<&Path>,
+    overview: Option<&OverviewResponse>,
+) -> Vec<ProjectSummary> {
+    // IDs can collide across copies and survive relocation. Only reuse counts for
+    // the same directory. Read metadata and membership afresh for every row.
+    let current = current_vault_root.map(canonical_path_string);
+    let active = current.as_deref().zip(overview);
     let entries = read_registered_projects_in_home(ks_home);
     let mut list: Vec<ProjectSummary> = entries
         .into_iter()
@@ -383,7 +418,7 @@ pub fn list_projects_in_home(
                 } else {
                     &entry.name
                 };
-                let mut summary = read_project_summary(&p, &entry.project_id, fallback_name);
+                let mut summary = project_summary(&p, &entry.project_id, fallback_name, active);
                 summary.project_id = entry.project_id;
                 summary.root_path = entry.path;
                 summary.path_missing = false;
@@ -412,13 +447,12 @@ pub fn list_projects_in_home(
         })
         .collect();
 
-    if let Some(vr) = current_vault_root {
-        let canon_vr = canonical_path_string(vr);
-        let already = list.iter().any(|p| paths_match(&p.root_path, &canon_vr));
+    if let (Some(vr), Some(canon_vr)) = (current_vault_root, current.as_deref()) {
+        let already = list.iter().any(|p| paths_match(&p.root_path, canon_vr));
         if !already && is_initialized_vault_dir(vr) {
             let folder_name = vr.file_name().and_then(|s| s.to_str()).unwrap_or("project");
             let pid = resolve_vault_project_id_from_root(vr);
-            list.push(read_project_summary(vr, &pid, folder_name));
+            list.push(project_summary(vr, &pid, folder_name, active));
         }
     }
     list
@@ -496,6 +530,43 @@ mod workspace_resolution_tests {
             !is_initialized_vault_dir(tmp.path()),
             "initializing ~/my-notes still leaves ~ itself not a vault"
         );
+    }
+
+    #[test]
+    fn only_the_current_root_reuses_counts_for_one_snapshot() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let a = temp.path().join("a");
+        let b = temp.path().join("b");
+        let vault = Vault::init(&a).unwrap();
+        Vault::init(&b).unwrap();
+        let other = register_project_in_home(&home, &b).unwrap();
+        let mut observed = vault.overview().unwrap();
+        // Distinct counts prove the list did not reopen A, even before registration.
+        observed.total_cases = 12;
+        observed.active_nodes = 3;
+        observed.falsified_nodes = 2;
+        observed.stale_nodes = 1;
+        observed.total_principles = 20;
+        observed.total_edges = 42;
+        for registered in [false, true] {
+            if registered {
+                register_project_in_home(&home, &a).unwrap();
+            }
+            let rows = project_list(&home, Some(&a.join(".")), Some(&observed));
+            assert_eq!(rows.len(), 2);
+            assert!(rows.contains(&other));
+            let row = rows
+                .iter()
+                .find(|r| r.root_path == canonical_path_string(&a))
+                .unwrap();
+            assert_eq!(
+                (row.case_count, row.node_count, row.edge_count),
+                (12, 6, 42)
+            );
+            let (_, fresh) = vault.overview_with_projects(&home).unwrap();
+            assert_eq!(fresh, list_projects_in_home(&home, Some(&a)));
+        }
     }
 
     #[test]

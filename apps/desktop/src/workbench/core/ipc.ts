@@ -401,9 +401,86 @@ export async function callIpcResult(
  * Dynamic variant of `callIpcResult` for bridges (`agentRuntime.ts`) that forward validated
  * command strings chosen at runtime.
  */
-export async function callDynamicIpcResult(
+export function callDynamicIpcResult(
   command: string,
   payload: Record<string, unknown> = {},
+  origin?: ProjectScope,
+): Promise<IpcCallResult> {
+  if (command === "open_markdown_file") return scheduleFileOpen(payload, origin, false);
+  return dispatchIpc(command, payload, origin);
+}
+
+// An open changes the host's active file. Serialize these requests across the
+// canvas, explorer and other callers, even if a poll replaces wb.SNAP meanwhile.
+// Only a queued canvas destination may be superseded. Explicit opens keep their
+// ordering, replies and editor navigation checks.
+let lastOpen: {
+  scope: ProjectScope;
+  canvas: { path: string; started: boolean } | null;
+  result: Promise<IpcCallResult>;
+} | undefined;
+
+export function openCanvasDocument(path: string) {
+  // Keep same-file line jumps synchronous when there is no open to overtake.
+  if (!lastOpen && wb.SNAP?.active_file_path === path) return;
+  return scheduleFileOpen({ rel_path: path }, undefined, true);
+}
+
+// Give the already selected node a frame before starting another overlapping
+// document load. A backgrounded window may stop delivering animation frames.
+function nextSelectionFrame() {
+  return new Promise<void>((resolve) => {
+    const frame = requestAnimationFrame(() => {
+      clearTimeout(timeout);
+      resolve();
+    });
+    const timeout = setTimeout(() => {
+      cancelAnimationFrame(frame);
+      resolve();
+    }, 50);
+  });
+}
+
+function scheduleFileOpen(payload: Record<string, unknown>, origin: ProjectScope | undefined, fromCanvas: boolean) {
+  const previous = lastOpen;
+  const scope = projectScope(wb.SNAP);
+  const canvas = fromCanvas ? { path: String(payload.rel_path), started: false } : null;
+  if (canvas && previous?.canvas && matchesScope(previous.scope, wb.SNAP) &&
+      (!previous.canvas.started || previous.canvas.path === canvas.path)) {
+    previous.canvas.path = canvas.path;
+    return previous.result;
+  }
+
+  async function start(): Promise<IpcCallResult> {
+    if (canvas && previous?.canvas && canvas.path !== wb.SNAP?.active_file_path &&
+        typeof document !== "undefined" && !document.hidden) {
+      await nextSelectionFrame();
+    }
+    if (!matchesScope(scope, wb.SNAP)) {
+      return { snapshot: wb.SNAP as RuntimeSnapshot, error: t("doc.saveScopeChanged"), result: null };
+    }
+    if (canvas) {
+      canvas.started = true;
+      if (wb.SNAP?.active_file_path === canvas.path) {
+        return { snapshot: wb.SNAP, error: null, result: null };
+      }
+      payload = { rel_path: canvas.path };
+    }
+    return dispatchIpc("open_markdown_file", payload, origin);
+  }
+
+  // A rejected bridge call must not block the next destination.
+  const request = previous ? previous.result.then(start, start) : start();
+  const result = request.finally(() => {
+    if (lastOpen?.result === result) lastOpen = undefined;
+  });
+  lastOpen = { scope, canvas, result };
+  return result;
+}
+
+async function dispatchIpc(
+  command: string,
+  payload: Record<string, unknown>,
   origin?: ProjectScope,
 ): Promise<IpcCallResult> {
   if (command === "snapshot_revisions") {

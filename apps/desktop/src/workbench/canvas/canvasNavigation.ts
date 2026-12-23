@@ -9,10 +9,10 @@ import {
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { openCanvasDocument } from "../core/ipc.ts";
 import { matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
-import type { RuntimeSnapshot, VaultFileEntry } from "../core/types.ts";
+import type { VaultFileEntry } from "../core/types.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine, syncCanvasEditorLine } from "../editor/editorCore.ts";
@@ -32,6 +32,7 @@ interface JumpReturnPillRefs {
 }
 
 const pillRefsByElement = new WeakMap<HTMLElement, JumpReturnPillRefs>();
+let navigationSequence = 0;
 
 export function formatJumpReturnDisplayLabel(rawLabel: string): string {
   const trimmed = (rawLabel ?? "").trim();
@@ -123,6 +124,7 @@ export async function popJumpReturnPoint() {
   const entry = matchIdx >= 0 ? (wb.jumpReturnStack.splice(matchIdx, 1)[0] ?? null) : null;
   renderJumpReturnBar();
   if (!entry) return null;
+  const sequence = ++navigationSequence;
 
   if (wb.activeCanvasViewId === "builtin") {
     wb.targetPanX = entry.panX;
@@ -132,8 +134,14 @@ export async function popJumpReturnPoint() {
     wakeCanvasFrameLoop();
   }
 
-  if (entry.fileRelPath && wb.SNAP && entry.fileRelPath !== wb.SNAP.active_file_path) {
-    await callIpc("open_markdown_file", { rel_path: entry.fileRelPath });
+  if (entry.fileRelPath && wb.SNAP) {
+    const scope = projectScope(wb.SNAP);
+    const pending = openCanvasDocument(entry.fileRelPath);
+    if (pending) {
+      const { error } = await pending;
+      if (error || sequence !== navigationSequence || !matchesScope(scope, wb.SNAP) ||
+          wb.SNAP?.active_file_path !== entry.fileRelPath || activeViewId !== activeJumpViewId()) return null;
+    }
   }
   if (entry.canvasScope && entry.canvasScope !== wb.canvasScope) {
     restoreCanvasScopeMode(entry.canvasScope);
@@ -275,11 +283,6 @@ export function renderJumpReturnBar() {
   }
 }
 
-// Clicking another node in the same opening document only changes the line
-// destination. A new snapshot or intervening destination needs its own open.
-let pendingOpen: { base: RuntimeSnapshot; path: string; result: Promise<RuntimeSnapshot> } | undefined;
-let navigationSequence = 0;
-
 export async function selectNodeOnCanvas(
   caseId: string,
   fileLineNumber: number,
@@ -304,22 +307,12 @@ export async function selectNodeOnCanvas(
 
   if (wb.SNAP) {
     const targetFile = findVaultFileForCaseId(caseId);
-    const pending = pendingOpen?.base === wb.SNAP ? pendingOpen : undefined;
-    if (targetFile && (pending || targetFile.rel_path !== wb.SNAP.active_file_path)) {
+    const pending = targetFile && openCanvasDocument(targetFile.rel_path);
+    if (pending) {
       const scope = projectScope(wb.SNAP);
-      const path = targetFile.rel_path;
-      // Returning to the current file while a different open is pending
-      // must also notify the host, even though the old snapshot still shows it.
-      const request = pending?.path === path ? pending :
-        { base: wb.SNAP, path, result: callIpc("open_markdown_file", { rel_path: path }) };
-      pendingOpen = request;
-      try {
-        await request.result;
-      } finally {
-        if (pendingOpen === request) pendingOpen = undefined;
-      }
-      if (sequence !== navigationSequence || !matchesScope(scope, wb.SNAP) ||
-          wb.SNAP?.active_file_path !== path || wb.focusedNodeId !== cleanId) return;
+      const { error } = await pending;
+      if (error || sequence !== navigationSequence || !matchesScope(scope, wb.SNAP) ||
+          wb.SNAP?.active_file_path !== targetFile.rel_path || wb.focusedNodeId !== cleanId) return;
     }
   }
 

@@ -154,6 +154,9 @@ Keep published IDs stable. Each recurrence gets the next free ID and a regressio
 
 ## Drawer and editor
 
+### [PIT-72] Rapid B → C → B clicks leave C open
+- Keep file opens ordered across snapshots. Guarded by `documentSession.test.tsx`.
+
 ### [PIT-55] Cross-project undo
 - Reset history on [document switches](../modules/workbench-and-editor.md). Guarded by `documentSession.test.tsx` and `ipc_contract_tests.rs`.
 

@@ -1,6 +1,6 @@
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
+import { popJumpReturnPoint, pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
@@ -55,6 +55,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setSingleCanvasNodeSelection(null);
+  wb.pendingCanvasEditorJump = null;
   window.removeEventListener("selectionchange", stopSynchronousSelection, true);
   resetDocumentSessionForTest();
   vi.useRealTimers();
@@ -131,6 +133,154 @@ test("canvas clicks share an opening file and reveal only the last line without 
     wb.canvasDrawerState = drawer;
     setSingleCanvasNodeSelection(null);
   }
+});
+
+function canvasFiles() {
+  const files = ["a", "b", "c"].map(id => ({ id, rel_path: `cases/${id}.md`, title: id, kind: "case" as const }));
+  const file = (id: string) => snapshot("navigation", `${id}-1\n${id}-2`, {
+    active_file_path: `cases/${id}.md`, vault_files: files,
+  });
+  const click = (id: string, line = 1) => selectNodeOnCanvas(id, line, `${id}-${line}`);
+  const paths = () => invoke.mock.calls.map(([, args]) => args.payload.rel_path);
+  open(file("a"));
+  return { file, click, paths };
+}
+
+test("returning to B while C is pending restores the last B line, even after B replaced the snapshot", async () => {
+  const { file, click, paths } = canvasFiles();
+  let finishC!: (value: RuntimeSnapshot) => void;
+  invoke.mockResolvedValueOnce(file("b"))
+    .mockReturnValueOnce(new Promise<RuntimeSnapshot>(resolve => { finishC = resolve; }))
+    .mockResolvedValueOnce(file("b"));
+  const first = click("b");
+  const second = click("c");
+  await first;
+  await vi.waitFor(() => expect(paths()).toEqual(["cases/b.md", "cases/c.md"]));
+  expect(wb.SNAP?.active_file_path).toBe("cases/b.md");
+  const last = click("b", 2);
+  finishC(file("c"));
+  await Promise.all([second, last]);
+  expect(paths()).toEqual(["cases/b.md", "cases/c.md", "cases/b.md"]);
+  expect(wb.focusedNodeId).toBe("b-2");
+  expect(wb.SNAP?.active_file_path).toBe("cases/b.md");
+  expect(body()).toBe("b-1\nb-2");
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ path: "cases/b.md", line: 2, nodeId: "b-2" });
+});
+
+test("an unrelated snapshot does not hide an outstanding open when returning to the active path", async () => {
+  const { file, click, paths } = canvasFiles();
+  invoke.mockResolvedValueOnce(file("b")).mockResolvedValueOnce(file("a"));
+  const first = click("b");
+  open(file("a"));
+  await Promise.all([first, click("a", 2)]);
+  expect(paths()).toEqual(["cases/b.md", "cases/a.md"]);
+  expect(wb.SNAP?.active_file_path).toBe("cases/a.md");
+  expect(wb.focusedNodeId).toBe("a-2");
+});
+
+test("rapid clicks replace only the unsent canvas destination and reuse the file that just opened", async () => {
+  const { file, click, paths } = canvasFiles();
+  invoke.mockResolvedValueOnce(file("b"));
+  await Promise.all([click("b"), click("c"), click("a"), click("b", 2)]);
+  expect(paths()).toEqual(["cases/b.md"]);
+  expect(body()).toBe("b-1\nb-2");
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ nodeId: "b-2", line: 2 });
+});
+
+test("an overlapping canvas destination stays replaceable until the next frame", async () => {
+  const { file, click, paths } = canvasFiles();
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout"] });
+  invoke.mockResolvedValueOnce(file("b"));
+  const first = click("b");
+  const second = click("c");
+  await first;
+  expect(paths()).toEqual(["cases/b.md"]);
+  const last = click("b", 2);
+  vi.advanceTimersToNextFrame();
+  await Promise.all([second, last]);
+  expect(paths()).toEqual(["cases/b.md"]);
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ nodeId: "b-2", line: 2 });
+});
+
+test("a suspended animation frame cannot strand a queued document open", async () => {
+  const { file, click, paths } = canvasFiles();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal("requestAnimationFrame", () => 123);
+  invoke.mockResolvedValueOnce(file("b")).mockResolvedValueOnce(file("c"));
+  const first = click("b");
+  const second = click("c");
+  await first;
+  expect(paths()).toEqual(["cases/b.md"]);
+  await vi.advanceTimersByTimeAsync(50);
+  await second;
+  expect(paths()).toEqual(["cases/b.md", "cases/c.md"]);
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ nodeId: "c-1" });
+});
+
+test("explicit opens keep their own replies and precede the latest queued canvas click", async () => {
+  const { file, click, paths } = canvasFiles();
+  invoke.mockResolvedValueOnce(file("b")).mockResolvedValueOnce(file("c")).mockResolvedValueOnce(file("a"));
+  const first = click("b");
+  const explorer = callIpcResult("open_markdown_file", { rel_path: "cases/c.md" });
+  const last = click("a");
+  expect(paths()).toEqual(["cases/b.md"]);
+  expect((await explorer).snapshot.active_file_path).toBe("cases/c.md");
+  await Promise.all([first, last]);
+  expect(paths()).toEqual(["cases/b.md", "cases/c.md", "cases/a.md"]);
+  expect(wb.SNAP?.active_file_path).toBe("cases/a.md");
+  expect(wb.focusedNodeId).toBe("a-1");
+});
+
+test("a queued click cannot open the same relative path on a different branch", async () => {
+  const { file, click, paths } = canvasFiles();
+  invoke.mockResolvedValueOnce({ ...file("b"), active_branch_id: "what-if/other" });
+  await Promise.all([click("b"), click("c")]);
+  expect(paths()).toEqual(["cases/b.md"]);
+  expect(wb.SNAP?.active_branch_id).toBe("what-if/other");
+  expect(wb.pendingCanvasEditorJump).toBeNull();
+});
+
+test("a delayed jump back cannot restore a previous selection over a later canvas click", async () => {
+  const { file, click, paths } = canvasFiles();
+  await click("a");
+  pushJumpReturnPoint("A");
+  open(file("b"));
+  invoke.mockResolvedValueOnce(file("a")).mockResolvedValueOnce(file("c"));
+  const returning = popJumpReturnPoint();
+  const last = click("c", 2);
+  expect(await returning).toBeNull();
+  await last;
+  expect(paths()).toEqual(["cases/a.md", "cases/c.md"]);
+  expect(wb.focusedNodeId).toBe("c-2");
+  expect(wb.SNAP?.active_file_path).toBe("cases/c.md");
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ nodeId: "c-2" });
+});
+
+test("the last queued destination still opens after a bridge rejection", async () => {
+  const { file, click, paths } = canvasFiles();
+  invoke.mockRejectedValueOnce(new Error("bridge")).mockResolvedValueOnce(file("c"));
+  const first = click("b");
+  const last = click("c");
+  await expect(first).rejects.toThrow("bridge");
+  await last;
+  expect(paths()).toEqual(["cases/b.md", "cases/c.md"]);
+  expect(wb.SNAP?.active_file_path).toBe("cases/c.md");
+});
+
+test("clicks during a save drain the original draft once before opening files", async () => {
+  const { file, click } = canvasFiles();
+  const source = snapshot("navigation", "before", { vault_files: file("a").vault_files });
+  open(source);
+  edit("draft");
+  invoke.mockResolvedValueOnce({ ...source, active_file_content: "draft" })
+    .mockResolvedValueOnce(file("b")).mockResolvedValueOnce(file("a"));
+  await Promise.all([click("b"), click("c"), click("a", 2)]);
+  expect(invoke.mock.calls.map(([, args]) => [args.command, args.payload.rel_path])).toEqual([
+    ["save_markdown_file", path], ["open_markdown_file", "cases/b.md"], ["open_markdown_file", "cases/a.md"],
+  ]);
+  expect(invoke.mock.calls[0][1].payload).toMatchObject({ expected_content: "before", content: "draft" });
+  expect(body()).toBe("a-1\na-2");
+  expect(wb.pendingCanvasEditorJump).toMatchObject({ nodeId: "a-2", line: 2 });
 });
 
 test("the outgoing completion cannot be accepted into the next document", () => {

@@ -21,6 +21,7 @@ pnpm test:projects                                   # 16 templates + archive + 
 pnpm test:projects:medium --keep                     # seeded 120-node / 135-edge 2D + 3D probe with orbit screenshots
 pnpm exec playwright install chromium               # full browser for the optional hardware run
 pnpm test:projects:webgl                             # hardware WebGL2, 1K / 3K / 10K, two wires per node
+node tests/project-e2e/webgl.mjs --lifecycle         # same build, automatic layouts, branch idle and project switches
 pnpm test:projects --stress                          # also 1K and dense 3K in the browser
 KS_PERF_HARD_BUDGET=1 pnpm test:projects --stress    # enforce dense 3K interaction P95 <= 16.6ms
 pnpm test:projects:scale                             # Rust host smoke for all five large scales
@@ -45,6 +46,8 @@ Each run prints an offline HTML gallery and JSON results path. Failures record t
 The [WebGL2 probe](../project-e2e/webgl.mjs) requires GPU acceleration. It seeds unfolded graphs (seed 42, including three principles in each node total), fits a deterministic document layout at 0.10 zoom, and drives [canvas input](../project-e2e/webglPage.mjs) through actual hit boxes. Each group checks final focus, host path, editor content and visible or deferred line. Rapid groups schedule eight clicks 75, 100 or 125 ms apart. A separate race repeats the first destination during snapshot publication. The closed drawer run also checks orbit and wheel zoom.
 
 The probe instruments the production bundle only in the isolated browser. Under `target/project-e2e/` it records screenshots, the bundle hash, hardware, per-draw submission timestamps, input times and final states. It rejects missing nodes, missing wire strips and software fallback. Timing includes main-thread stalls. These are local Chromium observations with the Rust stdio test host, distinct from native WebView presentation and GPU query durations.
+
+The [lifecycle probe](../project-e2e/webglLifecycle.mjs) records the time from a project open request to a mapped volumetric frame after view transition and pending solve. Coordinates stay automatic. Counts for scene membership and actual submissions are separate because viewport culling remains active. It creates an isolated 10K branch, changes the time slice, waits 4.5 seconds and checks that no scene draws occur for 1.2 seconds. It holds a real Worker result across a view and project switch, then checks two cycles through the three projects for stale publication and retained scene references. The report includes Chromium page task time and collected JS heap, excluding GPU and Worker memory.
 
 With `--keep`, each batch under `demo-projects/ks-projects-*/` contains sibling `projects/`, `ks-home/` and `report/` directories. The [desktop launcher](../project-e2e/open.mjs) pins this home and uses the normal project switcher. Project edits persist. [WebView preferences](../../docs/arch/system-and-host.md#2-host-layout--run-modes) reset when the window is destroyed. Reruns leave prior batches in place. Each report includes the specific `--run` argument for reopening its own batch.
 

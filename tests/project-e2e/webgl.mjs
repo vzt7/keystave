@@ -12,7 +12,9 @@ import { summarizeWebgl } from "./webglMetrics.mjs";
 import { boot } from "./workbench.mjs";
 import { openFolder, submit } from "./scenarios.mjs";
 import { camera, compact, installProbe, prepare, run } from "./webglPage.mjs";
+import { installLifecycle, lifecycle } from "./webglLifecycle.mjs";
 
+const checkLifecycle = process.argv.includes("--lifecycle");
 function instrument(source) {
   // Fail explicitly if the production build changes a probe point.
   const hooks = [
@@ -20,6 +22,10 @@ function instrument(source) {
     [/window\.__ksPerf = api;/g, "(" + installProbe.toString() + ")();"],
     [/hooks\d*\.onSnapshotApplied\(snapshot, command\d*\);/g, "window.lab?.afterApply?.();"],
   ];
+  if (checkLifecycle) {
+    hooks[0][1] += "window.lab.onScene();";
+    hooks[1][1] += "(" + installLifecycle.toString() + ")();";
+  }
   for (const [pattern, probe] of hooks) {
     assert.equal(source.match(pattern)?.length, 1, "missing or ambiguous WebGL probe point " + pattern);
     source = source.replace(pattern, (line) => line + probe);
@@ -142,6 +148,7 @@ async function exercise(n, opened, data) {
 }
 
 try {
+  const data = new Map();
   for (const n of [1000, 3000, 10000]) {
     const preset = "stress-" + n / 1000 + "k";
     execFileSync(
@@ -163,15 +170,22 @@ try {
       ],
       { cwd: REPO_ROOT },
     );
-    for (const opened of [false, true]) await exercise(n, opened, path.join(root, "proj-" + preset));
+    data.set(n, path.join(root, "proj-" + preset));
   }
-  const metrics = summarizeWebgl(results);
-  fs.writeFileSync(path.join(output, "metrics.json"), JSON.stringify(metrics, null, 2));
-  console.table(metrics);
-  assert.ok(
-    results.every((group) => group.runs.every((run) => run.correct)),
-    "Wrong final selection. See " + output,
-  );
+  if (checkLifecycle) {
+    await lifecycle({ browser, root, output, dist, bundle, hash, data });
+  } else {
+    for (const [n, dir] of data) {
+      for (const opened of [false, true]) await exercise(n, opened, dir);
+    }
+    const metrics = summarizeWebgl(results);
+    fs.writeFileSync(path.join(output, "metrics.json"), JSON.stringify(metrics, null, 2));
+    console.table(metrics);
+    assert.ok(
+      results.every((group) => group.runs.every((run) => run.correct)),
+      "Wrong final selection. See " + output,
+    );
+  }
 } finally {
   await browser.close();
   fs.rmSync(root, { recursive: true, force: true });

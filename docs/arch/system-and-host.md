@@ -28,6 +28,7 @@ Keystave enforces four strict architectural layers:
 - **[`plugin_storage.rs`](../../apps/desktop/src-tauri/src/plugin_storage.rs)**: atomically persists global (`~/.keystave/plugins.json`) and per-project (`.keystave/plugin-state.json`) plugin state ([`plugin-kernel.md` §2](../modules/plugin-kernel.md#2-19-extension-slots--7-domain-bridges)).
 - **[`open_targets.rs`](../../apps/desktop/src-tauri/src/open_targets.rs)**: probes installed non-IDE apps (file manager, Obsidian, Typora, terminals) and launches them via direct argv or `obsidian://open` without shell interpolation.
 - **[`app_updater.rs`](../../apps/desktop/src-tauri/src/app_updater.rs)**: verifies Minisign-signed desktop updates against `latest.json` (built by [`build-updater-manifest.py`](../../scripts/build-updater-manifest.py)). Release SemVer has a single source of truth in root [`Cargo.toml`](../../Cargo.toml) (`[workspace.package] version`, guarded by [`check-version.py`](../../scripts/check-version.py); JSON manifests omit `"version"`).
+  The [release workflow](../../.github/workflows/release.yml) uploads desktop bundles and CLI archives directly to the draft GitHub Release. It builds the updater manifest and checksums from those assets and keeps no additional Actions artifacts.
 
 ## 3. Zero-TCP UI & Security Boundary
 

@@ -358,7 +358,8 @@ jobs:
           args: ${{ matrix.tauri_args }}
           uploadUpdaterJson: ${{ steps.signing.outputs.has_updater_key == 'true' }}
           updaterJsonPreferNsis: true
-          uploadWorkflowArtifacts: true
+          # The publish job reads the draft release assets directly.
+          uploadWorkflowArtifacts: false
           retryAttempts: 2
 
       - name: Clean up temporary Apple API key
@@ -414,15 +415,6 @@ jobs:
             --data-binary "@${ARCHIVE_NAME}" \
             "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${ARCHIVE_NAME}" \
             > /dev/null
-
-          echo "archive_name=${ARCHIVE_NAME}" >> "${GITHUB_ENV}"
-
-      - name: Upload CLI Workflow Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-${{ matrix.label }}
-          path: ${{ env.archive_name }}
-          if-no-files-found: error
 
   publish-release:
     name: Tag, Checksums & Publish Release
@@ -534,10 +526,3 @@ jobs:
             )"
             echo "Published release ${TAG}: ${HTML_URL}"
           fi
-
-      - name: Upload SHA256SUMS Workflow Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sha256sums
-          path: SHA256SUMS.txt
-          if-no-files-found: error

@@ -8,7 +8,7 @@ import {
   setActiveEditorModeSchema,
   setActiveEditorProjectId,
 } from "../codemirrorKeystavePlugin.ts";
-import { renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
+import { renderAgentContextBar, renderAgentIntentHint, renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
 import { restoreCanvasViewportForProject } from "./canvasView/reveal.ts";
 import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
@@ -87,7 +87,7 @@ let lastProjectPanelInputs: ReturnType<typeof projectPanelInputs>;
 // open may also carry an external edit or a project/branch switch.
 function projectPanelInputs(snap: RuntimeSnapshot) {
   const revisions = snap.revisions;
-  if (!revisions || wb.canvasScope !== "project" || !snap.active_project_id) return;
+  if (!revisions || wb.canvasScope !== "project" || !snap.active_project_id || snap.has_active_project === false) return;
   return {
     scene: snap.scene,
     files: snap.vault_files,
@@ -97,6 +97,8 @@ function projectPanelInputs(snap: RuntimeSnapshot) {
       snap.active_mode_schema?.id, snap.active_theme_id, snap.canvas_theme_catalog?.revision,
       snap.show_what_if_overlay, snap.scrubber_timestamp, snap.highlighted_entity, snap.active_dimension,
       wb.currentLang, wb.activeLayoutAlgo, wb.activeViewPreset, wb.activeCanvasViewId,
+      wb.activeStageMode, wb.showAllWhatIfBranches, snap.read_only_newer_format,
+      snap.overview.recent_mutations?.[0]?.mutation_id, snap.source_dirs,
     ]),
   };
 }
@@ -162,15 +164,8 @@ export function syncEditorDocument(snapshot: RuntimeSnapshot) {
   }
 }
 
-export function syncWorkspaceUi(command?: string) {
-  if (!wb.SNAP) return;
-  const inputs = projectPanelInputs(wb.SNAP);
-  const fileOnly = command === "open_markdown_file" && !!inputs && !!lastProjectPanelInputs &&
-    inputs.scene === lastProjectPanelInputs.scene && inputs.files === lastProjectPanelInputs.files &&
-    inputs.key === lastProjectPanelInputs.key;
-  lastProjectPanelInputs = inputs;
-
-  const hasActiveProj = wb.SNAP.has_active_project !== false;
+function syncProjectControls(snap: RuntimeSnapshot) {
+  const hasActiveProj = snap.has_active_project !== false;
   const emptyOverlayEl = document.getElementById("ks-empty-workspace-overlay");
   if (emptyOverlayEl) {
     emptyOverlayEl.hidden = hasActiveProj;
@@ -188,51 +183,51 @@ export function syncWorkspaceUi(command?: string) {
   }
   if (!hasActiveProj) {
     closeOpenTargetMenu();
-  } else if ((wb.SNAP.active_project_root ?? null) !== wb.openTargetsProjectRoot) {
-    wb.openTargetsProjectRoot = wb.SNAP.active_project_root ?? null;
+  } else if ((snap.active_project_root ?? null) !== wb.openTargetsProjectRoot) {
+    wb.openTargetsProjectRoot = snap.active_project_root ?? null;
     void refreshAvailableOpenTargets();
   }
 
   const activeProjEntry =
-    wb.SNAP.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id) ??
-    (hasActiveProj ? wb.SNAP.projects?.[0] : undefined);
+    snap.projects?.find((p) => p.project_id === snap.active_project_id) ??
+    (hasActiveProj ? snap.projects?.[0] : undefined);
   const prevEditorMode = getActiveEditorDomainMode();
   const prevSchemaId = getActiveEditorModeSchema()?.id ?? "";
   const prevEditorProjectId = getActiveEditorProjectId();
-  const nextEditorProjectId = hasActiveProj ? wb.SNAP.active_project_id || "" : "";
+  const nextEditorProjectId = hasActiveProj ? snap.active_project_id || "" : "";
   setActiveEditorProjectId(nextEditorProjectId);
   const nextEditorMode =
-    wb.SNAP.active_mode_schema?.id ?? activeProjEntry?.mode ?? "decision_os";
-  if (wb.SNAP.active_mode_schema) {
-    setActiveEditorModeSchema(wb.SNAP.active_mode_schema);
+    snap.active_mode_schema?.id ?? activeProjEntry?.mode ?? "decision_os";
+  if (snap.active_mode_schema) {
+    setActiveEditorModeSchema(snap.active_mode_schema);
   } else {
     setActiveEditorDomainMode(nextEditorMode);
   }
   if (
     prevEditorMode !== nextEditorMode ||
-    prevSchemaId !== (wb.SNAP.active_mode_schema?.id ?? "") ||
+    prevSchemaId !== (snap.active_mode_schema?.id ?? "") ||
     prevEditorProjectId !== nextEditorProjectId
   ) {
     wb.editorView?.dispatch({
       effects: refreshDynamicTokensEffect.of(Date.now()),
     });
   }
-  if (hasActiveProj && wb.SNAP.entity_names && wb.SNAP.entity_names.length > 0) {
-    const prewarmSig = `${nextEditorProjectId}|${wb.SNAP.entity_names.length}|${wb.SNAP.entity_names[0] ?? ""}|${wb.SNAP.entity_names[wb.SNAP.entity_names.length - 1] ?? ""}`;
+  if (hasActiveProj && snap.entity_names && snap.entity_names.length > 0) {
+    const prewarmSig = `${nextEditorProjectId}|${snap.entity_names.length}|${snap.entity_names[0] ?? ""}|${snap.entity_names[snap.entity_names.length - 1] ?? ""}`;
     if (prewarmSig !== lastPrewarmedAvatarSig) {
       lastPrewarmedAvatarSig = prewarmSig;
-      prewarmProjectEntityAvatars(nextEditorProjectId, wb.SNAP.entity_names);
+      prewarmProjectEntityAvatars(nextEditorProjectId, snap.entity_names);
     }
   }
 
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
-  if (projSelect && wb.SNAP.projects) {
+  if (projSelect && snap.projects) {
     const placeholderOpt = !hasActiveProj
       ? `<option value="" selected disabled>${escapeHtml(t("top.noActiveProject"))}</option>`
       : "";
-    const projOpts = wb.SNAP.projects
+    const projOpts = snap.projects
       .map((p) => {
-        const isSelected = hasActiveProj && p.project_id === wb.SNAP?.active_project_id;
+        const isSelected = hasActiveProj && p.project_id === snap.active_project_id;
         const label = p.path_missing
           ? `[${escapeHtml(t("top.projectPathMissingTag"))}] ${escapeHtml(p.name)}`
           : `${escapeHtml(p.name)} (${p.case_count})`;
@@ -245,9 +240,11 @@ export function syncWorkspaceUi(command?: string) {
       projSelect.innerHTML = nextProjHtml;
     }
   }
+}
 
-  const activeProjId = hasActiveProj ? wb.SNAP.active_project_id || "" : "";
-  const activeFilePath = wb.SNAP.active_file_path || "";
+function syncDocumentUi(snap: RuntimeSnapshot, fileOnly: boolean) {
+  const activeProjId = snap.has_active_project !== false ? snap.active_project_id || "" : "";
+  const activeFilePath = snap.active_file_path || "";
   if (activeProjId !== lastTreeProjectId) {
     lastTreeProjectId = activeProjId;
     lastTreeAutoExpandedFilePath = activeFilePath;
@@ -255,7 +252,7 @@ export function syncWorkspaceUi(command?: string) {
   } else if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
     lastTreeAutoExpandedFilePath = activeFilePath;
     const expandedAncestors = autoExpandActiveSourceAncestors(activeFilePath);
-    const activeEntry = wb.SNAP.vault_files.find((f) => f.rel_path === activeFilePath);
+    const activeEntry = snap.vault_files.find((f) => f.rel_path === activeFilePath);
     const activeTier = resolveVaultFileFolderTier(activeEntry?.kind ?? "", activeFilePath);
     const uncollapsedTier = wb.collapsedSidebarFolders.delete(activeTier);
     if (wb.activeSidebarFolderFilter !== "all" && wb.activeSidebarFolderFilter !== activeTier) {
@@ -265,7 +262,7 @@ export function syncWorkspaceUi(command?: string) {
       saveSidebarStateToStorage();
     }
   }
-  rememberActiveCanvasDocIfApplicable(wb.SNAP);
+  rememberActiveCanvasDocIfApplicable(snap);
   if (wb.canvasScope === "file") {
     pruneOutOfScopeCanvasSelection();
   }
@@ -277,10 +274,11 @@ export function syncWorkspaceUi(command?: string) {
     syncModeLibrarySettings();
     refreshAllCustomSelects();
   }
-  bumpSidebarDocsRev();
+  // SidebarDocsIsland already subscribes to the published snapshot.
+  if (!fileOnly) bumpSidebarDocsRev();
   bumpDocHeaderRev();
 
-  syncEditorDocument(wb.SNAP);
+  syncEditorDocument(snap);
   syncEditorReadOnlyState();
 
   const graphPaneEl = document.getElementById("ks-graph-pane");
@@ -289,10 +287,14 @@ export function syncWorkspaceUi(command?: string) {
   }
 
   if (!fileOnly) {
-    renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);
+    renderAeonTimelineRuler(snap.scrubber_timestamp);
     renderWhatIfBottomDock();
   }
+  renderJumpReturnBar();
+}
 
+function syncProjectPanels() {
+  if (!wb.SNAP) return;
   // Close active diff view if its mutation is no longer in recent history (list renders in <SidebarMutationsIsland />)
   const recentMuts = wb.SNAP.overview.recent_mutations ?? [];
   if (
@@ -303,10 +305,19 @@ export function syncWorkspaceUi(command?: string) {
   }
 
   detectExternalAgentMutationAndFollow();
-  renderJumpReturnBar();
-  if (!fileOnly) syncSystemTrayAndLightweightUi();
+  syncSystemTrayAndLightweightUi();
   syncAgentWorkbenchUi();
   wb.pluginHost?.syncDynamicDomSlots();
+}
+
+// Explicit refreshes (language, scope, manual tree actions) still refresh every
+// panel. Only a validated host file delta can take the document-only path.
+export function syncWorkspaceUi() {
+  if (!wb.SNAP) return;
+  lastProjectPanelInputs = projectPanelInputs(wb.SNAP);
+  syncProjectControls(wb.SNAP);
+  syncDocumentUi(wb.SNAP, false);
+  syncProjectPanels();
   wb.pluginHost?.refreshActiveDynamicPanels();
   hooks.syncCanvasViewState();
   wakeCanvasFrameLoop();
@@ -376,15 +387,29 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   if (data.active_project_id && wb.lastRestoredCanvasViewProjectId !== data.active_project_id) {
     restoreCanvasViewForProject(data.active_project_id);
   }
-  if (applyCanvasThemeCatalog(data.canvas_theme_catalog)) {
-    reportCanvasThemeLoadErrors();
+  const inputs = projectPanelInputs(data);
+  const fileOnly = command === "open_markdown_file" && !projectChanged && !!inputs && !!lastProjectPanelInputs &&
+    inputs.scene === lastProjectPanelInputs.scene && inputs.files === lastProjectPanelInputs.files &&
+    inputs.key === lastProjectPanelInputs.key;
+  lastProjectPanelInputs = inputs;
+
+  if (fileOnly) {
+    syncDocumentUi(data, true);
+    renderAgentContextBar();
+    renderAgentIntentHint();
+    wb.pluginHost?.refreshActiveDynamicPanels();
+  } else {
+    if (applyCanvasThemeCatalog(data.canvas_theme_catalog)) reportCanvasThemeLoadErrors();
+    syncProjectControls(data);
+    syncDocumentUi(data, false);
+    syncProjectPanels();
+    if (command === "set_scrubber_timestamp") {
+      wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
+    }
+    // The graph event itself refreshes mounted plugin panels.
+    wb.pluginHost?.emitGraphChange(wb.SNAP ?? data);
+    scheduleInactiveViewDimensionPrewarm();
   }
-  syncWorkspaceUi(command);
-  if (command === "set_scrubber_timestamp") {
-    wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
-  }
-  wb.pluginHost?.emitGraphChange(wb.SNAP ?? data);
   hooks.syncCanvasViewState();
-  scheduleInactiveViewDimensionPrewarm();
   wakeCanvasFrameLoop();
 }

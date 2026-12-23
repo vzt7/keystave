@@ -12,6 +12,8 @@ import {
 } from "../core/hudModels.ts";
 import { evaluateCurrentCanvasDocScope, rememberActiveCanvasDocIfApplicable, resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
 import { wb } from "../core/state.ts";
+import { hooks } from "../core/hooks.ts";
+import { computeProjectSpatialLayout } from "../layout/projectLayout.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { initKeystavePluginSystem } from "../pluginHostBootstrap.ts";
@@ -409,6 +411,43 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(fireEvent.keyDown(search, { key: "Escape", keyCode: 229 })).toBe(true);
     expect(wb.SNAP.active_file_path).toBe("cases/doc-10.md");
     expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
+  });
+
+  it("publishes only document updates on an unchanged graph and releases project caches on root changes", () => {
+    const prevHost = wb.pluginHost;
+    const base = makeSnapshot({ revisions: { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 } });
+    applyWorkspaceSnapshot(base, "snapshot_state");
+    computeProjectSpatialLayout({ mode: "3d" });
+    const layout = [...wb.canonicalSpatialLayoutCache.values()][0];
+    expect(layout?.sceneNodesRef).toBe(base.scene.nodes);
+    const docs = sidebarStore.getState().docsRev;
+    const syncView = vi.spyOn(hooks, "syncCanvasViewState");
+    try {
+      const host = initKeystavePluginSystem();
+      const graphEvent = vi.spyOn(host, "emitGraphChange");
+      const panels = vi.spyOn(host, "refreshActiveDynamicPanels");
+      const slots = vi.spyOn(host, "syncDynamicDomSlots");
+      syncView.mockClear();
+      const next = { ...base, active_file_path: "cases/case-b.md", active_file_content: "Beta" };
+      applyWorkspaceSnapshot(next, "open_markdown_file");
+      expect(graphEvent).not.toHaveBeenCalled();
+      expect(slots).not.toHaveBeenCalled();
+      expect(panels).toHaveBeenCalledTimes(1);
+      expect(syncView).toHaveBeenCalledTimes(1);
+      expect(sidebarStore.getState().docsRev).toBe(docs);
+      expect(wb.fileContentByRelPathCache.get(next.active_file_path)).toBe("Beta");
+      applyWorkspaceSnapshot({ ...next, scene: { ...base.scene, nodes: [...base.scene.nodes] } }, "open_markdown_file");
+      expect(graphEvent).toHaveBeenCalledOnce();
+      expect([...wb.canonicalSpatialLayoutCache.values()]).not.toContain(layout);
+    } finally {
+      wb.pluginHost = prevHost;
+    }
+    computeProjectSpatialLayout({ mode: "2d" });
+    wb.edgeSplineControlCache3D.set("old", { archLiftZ: 3, lateralShift: 0 });
+    applyWorkspaceSnapshot({ ...base, active_project_root: "/tmp/copied" }, "switch_project");
+    expect(wb.canonicalSpatialLayoutCache.size).toBe(0);
+    expect(wb.lastSettledSpatialLayoutByMode.size).toBe(0);
+    expect(wb.edgeSplineControlCache3D.size).toBe(0);
   });
 
   it("keeps project panels stable for a file delta and refreshes them on a changed scene or file scope", () => {

@@ -19,7 +19,7 @@ This document covers the desktop shell surrounding the canvas—boot & snapshot 
 
 After [snapshot publication](../standards/frontend-and-canvas.md), `applySnapshotToWorkspace` (`workspaceSync.ts`) restores the project viewport, installs `canvas_theme_catalog`, reconciles controls without disturbing scroll or focus on unchanged polls ([PIT-21](../lessons/pitfalls.md)), reloads externally changed documents under `wb.isApplyingRemoteDoc` and emits plugin events with the restored view.
 
-In project scope, opening a file updates the document switcher, sidebar, editor and agent context immediately. When the scene reference, other revision counters and view settings are unchanged, the workbench skips refreshing unrelated toolbar controls, settings, tray and bottom dock. The closed switcher updates its current document marker without measuring the unchanged project row. File scope always refreshes the timeline for the new document.
+In project scope, opening a file updates the document switcher, sidebar, editor and agent context immediately. When the scene reference, other revision counters and view settings are unchanged, only document controls, editor binding, composer context, active plugin panels and the view state need refresh. This path skips graph notifications, plugin slot remounts, layout prewarming and project panel refresh. A changed catalog, configuration, mutation, branch or scene still takes the full path. The closed switcher updates its current document marker without measuring the unchanged project row. File scope always refreshes the timeline for the new document.
 
 ---
 

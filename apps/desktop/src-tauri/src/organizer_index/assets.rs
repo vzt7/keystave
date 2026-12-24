@@ -65,13 +65,14 @@ fn cache_directory(home: &Path) -> Result<PathBuf> {
     let mut dir = home.to_path_buf();
     for part in ["models", MODEL] {
         dir.push(part);
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let created = {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        if let Err(err) = builder.create(&dir) {
+            fs::DirBuilder::new().mode(0o700).create(&dir)
+        };
+        #[cfg(not(unix))]
+        let created = fs::create_dir(&dir);
+        if let Err(err) = created {
             if err.kind() != ErrorKind::AlreadyExists {
                 return Err(err.into());
             }

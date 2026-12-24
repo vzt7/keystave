@@ -12,10 +12,14 @@ import {
   suppressHoverPeekForGesture,
   syncNodeDetailSelection,
 } from "../canvas/detailCard/nodeDetailStore.ts";
+import { computeAgentContextItems } from "../agent/agentContext.ts";
+import { piAgentRuntime } from "../agent/agentRuntime.ts";
+import { filterAndOverlayCounterfactualScene } from "../../diffAndWhatIf.ts";
+import { statusAsOf } from "../canvas/asOfTime.ts";
 import { wireCanvasClick } from "../canvas/interaction/canvasClick.ts";
 import { CanvasPointerState } from "../canvas/interaction/pointerState.ts";
 import { findNodeHitBox, nodeSelectionKey, selectedDocumentIds, selectionBranchId } from "../canvas/nodeIdentity.ts";
-import { getCurrentCanvasSelectionState } from "../canvas/selection.ts";
+import { getCurrentCanvasSelectionState, pruneHistoricalSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { resolveStaleReviewActions, resolveStructuredInspectorActions } from "../canvas/detailCard/detailCardModel.ts";
 import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
 import { findSceneNode, findSnapNode } from "../core/dom.ts";
@@ -176,6 +180,89 @@ test("inspector and tooltips share lookups and resolve branches at read time", (
     expect(reads).toHaveBeenCalledTimes(2);
   } finally {
     wb.SNAP = prev;
+  }
+});
+
+test("a simulated cascade on a mainline node has the same history in canvas, inspector and agent", () => {
+  const { SNAP, showAllWhatIfBranches } = wb;
+  const prevHud = hudStore.getState().snapshot;
+  try {
+    mountStageDom();
+    const snap = buildFixtureSnapshot();
+    const main = snap.scene.nodes[0];
+    const branch = "what-if/alternate";
+    snap.scene.nodes.push({
+      ...main, branch_id: branch, is_branch_step: false, status: "stale",
+      status_changes: [{ day: "2026-09-10", status: "stale" }],
+    });
+    wb.showAllWhatIfBranches = false;
+    wb.SNAP = { ...snap, active_branch_id: branch };
+    hudStore.getState().setSnapshot(wb.SNAP);
+    syncCanvasSelectionState({ selectedNodeIds: ["d-301"], pinnedDetailNodeIds: ["d-301"], focusedNodeId: "d-301" });
+    render(<CanvasNodeDetailIsland />);
+    const check = (active: string, day: string | null, expected: string) => {
+      act(() => {
+        wb.SNAP = { ...snap, active_branch_id: active, scrubber_timestamp: day };
+        hudStore.getState().setSnapshot(wb.SNAP);
+      });
+      const tone = document.querySelector("#ks-node-detail-inspector .ks-nd-status")?.getAttribute("data-tone");
+      expect(tone).toBe(expected);
+      const { renderableNodes } = filterAndOverlayCounterfactualScene(snap.scene.nodes, [], active, false);
+      expect(statusAsOf(renderableNodes[0], day)).toBe(expected);
+      const chip = computeAgentContextItems().find(item => item.kind === "node");
+      expect(chip).toMatchObject({ key: "node:d-301", branchId: "main", status: expected });
+      const prompt = piAgentRuntime.describeEvalSurface().systemPrompt;
+      expect(prompt).toContain(`Focused node: #d-301 [decision, ${expected},`);
+    };
+    check(branch, null, "stale");
+    check(branch, "2026-09-09", "active");
+    check(branch, "2026-09-10", "stale");
+    check("main", null, "active");
+    expect(main.status).toBe("active");
+  } finally {
+    wb.SNAP = SNAP;
+    wb.showAllWhatIfBranches = showAllWhatIfBranches;
+    act(() => { hudStore.setState({ snapshot: prevHud }); });
+  }
+});
+
+test("rewinding removes future inspector tabs, future peers and the later invalidation date", () => {
+  const prev = wb.SNAP;
+  const prevHud = hudStore.getState().snapshot;
+  try {
+    mountStageDom();
+    const snap = buildFixtureSnapshot();
+    const decision = snap.scene.nodes[0];
+    decision.invalidated_at = "2026-09-10";
+    decision.status = "falsified";
+    snap.scene.nodes[1].recorded_at = "2026-09-10";
+    snap.scene.nodes[5].event_time = "2026-09-11";
+    wb.SNAP = snap;
+    hudStore.getState().setSnapshot(snap);
+    const ids = ["d-301", "o-405"];
+    syncCanvasSelectionState({ selectedNodeIds: ids, pinnedDetailNodeIds: ids, focusedNodeId: ids[1] });
+    render(<CanvasNodeDetailIsland />);
+    const inspector = () => document.querySelector<HTMLElement>("#ks-node-detail-inspector")!;
+    expect(inspector().dataset.nodeId).toBe("o-405");
+    act(() => {
+      wb.SNAP = { ...snap, scrubber_timestamp: "2026-09-09" };
+      hudStore.getState().setSnapshot(wb.SNAP);
+      pruneHistoricalSelection();
+    });
+    expect([...wb.selectedNodeIds]).toEqual(["d-301"]);
+    expect([...wb.pinnedDetailNodeIds]).toEqual(["d-301"]);
+    expect(wb.focusedNodeKey).toBe("d-301");
+    expect(inspector().dataset.nodeId).toBe("d-301");
+    expect(inspector().textContent).not.toMatch(/Upstream reason 1|Downstream stale|2026-09-10/);
+    expect(inspector().textContent).toContain("Upstream reason 2");
+    act(() => {
+      wb.SNAP = snap;
+      hudStore.getState().setSnapshot(snap);
+    });
+    expect(inspector().textContent).toContain("Upstream reason 1");
+  } finally {
+    wb.SNAP = prev;
+    act(() => { hudStore.setState({ snapshot: prevHud }); });
   }
 });
 

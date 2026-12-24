@@ -3,6 +3,7 @@ import {
   KeystavePiAgentRuntime,
   type PiSessionStore,
 } from "../../piAgentRuntime.ts";
+import { nodeSelectionKey } from "../canvas/nodeIdentity.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
@@ -124,9 +125,12 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     const activeProj =
       wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP?.projects[0];
     const ctxItems = computeAgentContextItems();
-    const ctxNodeId = ctxItems.find((c) => c.kind === "node")?.value ?? wb.focusedNodeId;
-    const ctxEntity = ctxItems.find((c) => c.kind === "entity")?.value ?? wb.SNAP?.highlighted_entity ?? null;
-    const ctxSlice = ctxItems.find((c) => c.kind === "slice")?.value ?? wb.SNAP?.scrubber_timestamp ?? null;
+    const nodes = ctxItems.filter(item => item.kind === "node");
+    const focus = nodes.find(item => item.focused);
+    const branches = [...new Set(nodes.map(item => item.branchId ?? "main"))];
+    const activeBranch = wb.SNAP?.active_branch_id || "main";
+    const entities = ctxItems.filter(item => item.kind === "entity").map(item => item.value);
+    const highlighted = entities.find(entity => entity === wb.SNAP?.highlighted_entity);
     const entityNames = wb.SNAP?.entity_names ?? [];
 
     return {
@@ -137,14 +141,18 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       project_mode: activeProj?.mode ?? "decision_os",
       active_mode_schema: wb.SNAP?.active_mode_schema ?? null,
       active_file_path: wb.SNAP?.active_file_path ?? "cases/index.md",
-      active_branch_id: wb.SNAP?.active_branch_id ?? "main",
+      active_branch_id: activeBranch,
+      comparison_branch_ids: activeBranch === "main" && branches.some(id => id !== "main") ? branches : undefined,
       what_if_generations: Object.fromEntries((wb.SNAP?.overview?.what_if_details ?? []).map(
         branch => [branch.branch_id, branch.generation_id],
       )),
-      scrubber_timestamp: ctxSlice,
-      highlighted_entity: ctxEntity,
-      focused_node_id: ctxNodeId,
-      pinned_node_ids: ctxItems.filter((c) => c.kind === "node").map((c) => c.value),
+      scrubber_timestamp: ctxItems.find(item => item.kind === "slice")?.value ?? null,
+      highlighted_entity: highlighted ?? null,
+      referenced_entities: entities.filter(entity => entity !== highlighted),
+      referenced_documents: ctxItems.filter(item => item.kind === "doc").map(item => item.value),
+      focused_node_id: focus?.value ?? null,
+      focused_node_branch_id: focus?.branchId,
+      pinned_node_ids: nodes.map(item => nodeSelectionKey(item.value, item.branchId)),
       active_view: wb.activeCanvasViewId === "builtin" ? wb.activeViewMode : wb.activeCanvasViewId,
       available_views: listAvailableCanvasViewsForAgent(),
       canvas_scope: wb.canvasScope,
@@ -159,6 +167,8 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
         maturity: n.maturity,
         rank: n.rank,
         status: n.status,
+        status_changes: n.status_changes,
+        is_branch_step: n.is_branch_step,
         event_time: n.event_time,
         recorded_at: n.recorded_at,
         invalidated_at: n.invalidated_at,

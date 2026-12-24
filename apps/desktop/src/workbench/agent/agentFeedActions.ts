@@ -1,4 +1,5 @@
 // Agent feed and context bar click/input handlers.
+import { selectionNodeRef } from "../canvas/nodeIdentity.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateCanvasView, listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import {
@@ -57,7 +58,7 @@ import { applyViewPreset } from "../toolbar/viewControls.ts";
 /** The composer's follow-canvas button: canvas selection becomes context, or the current node stays. */
 export function toggleAgentFollowCanvas() {
   wb.agentFollowCanvas = !wb.agentFollowCanvas;
-  wb.agentLockedNodeId = wb.agentFollowCanvas ? null : wb.focusedNodeId;
+  wb.agentLockedNodeId = wb.agentFollowCanvas ? null : wb.focusedNodeKey;
   renderAgentContextBar(true);
 }
 
@@ -65,15 +66,15 @@ export function removeAgentContextKey(key: string): void {
   const pinnedIdx = wb.agentPinnedContext.findIndex((p) => p.key === key);
   if (pinnedIdx >= 0) {
     wb.agentPinnedContext.splice(pinnedIdx, 1);
-  } else {
-    wb.agentDismissedContext.add(key);
   }
+  // A manual pin may also be followed. Removing the visible chip dismisses both.
+  wb.agentDismissedContext.add(key);
   renderAgentContextBar(true);
 }
 
 export function activateAgentContextItem(item: AgentContextItem): void {
   if (item.kind === "node") {
-    focusNodeFromAgent(item.value);
+    focusNodeFromAgent(item.value, item.branchId);
   } else if (item.kind === "doc") {
     void navigateDocument(item.value, "reload");
     setRightPanelView("doc");
@@ -542,28 +543,33 @@ export function discussNodesWithAgent(nodeIds: readonly string[]): void {
     return;
   }
   expandRightDrawer({ view: "agent" });
-  for (const nodeId of cleanIds) {
-    const ctxKey = `node:${nodeId}`;
+  const refs = cleanIds.map(selectionNodeRef);
+  for (const [i, { nodeId, branchId }] of refs.entries()) {
+    const ctxKey = `node:${cleanIds[i]}`;
     wb.agentDismissedContext.delete(ctxKey);
     if (!wb.agentPinnedContext.some((item) => item.key === ctxKey)) {
       wb.agentPinnedContext.push({
         key: ctxKey,
         kind: "node",
         value: nodeId,
-        label: formatNodeHumanSummary(nodeId, 14),
+        branchId,
+        label: formatNodeHumanSummary(nodeId, 14, branchId),
         removable: true,
         pinned: true,
       });
     }
   }
   renderAgentContextBar(true);
+  const labels = refs.map(({ nodeId, branchId }) =>
+    branchId === "main" ? `#${nodeId}` : `#${nodeId} (${branchId})`,
+  );
   const prompt =
     cleanIds.length === 1
       ? wb.currentLang === "zh"
-        ? `请结合上下游因果链与原文依据，分析并评估 #${cleanIds[0]}（${formatNodeHumanSummary(cleanIds[0], 24)}）：`
-        : `Analyze #${cleanIds[0]} (${formatNodeHumanSummary(cleanIds[0], 24)}) with its causal links and source evidence:`
+        ? `请结合上下游因果链与原文依据，分析并评估 ${labels[0]}（${formatNodeHumanSummary(refs[0].nodeId, 24, refs[0].branchId)}）：`
+        : `Analyze ${labels[0]} (${formatNodeHumanSummary(refs[0].nodeId, 24, refs[0].branchId)}) with its causal links and source evidence:`
       : wb.currentLang === "zh"
-        ? `请对比并梳理这 ${cleanIds.length} 个节点的因果关联、潜在冲突与下一步推演方向（${cleanIds.map((id) => `#${id}`).join("、")}）：`
-        : `Compare these ${cleanIds.length} nodes across causal links, conflicts, and next steps (${cleanIds.map((id) => `#${id}`).join(", ")}):`;
+        ? `请对比并梳理这 ${cleanIds.length} 个节点的因果关联、潜在冲突与下一步推演方向（${labels.join("、")}）：`
+        : `Compare these ${cleanIds.length} nodes across causal links, conflicts, and next steps (${labels.join(", ")}):`;
   prefillAgentComposer(prompt, { intentOverride: "ask" });
 }

@@ -311,9 +311,12 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - **Rule**: Style `<pi-*>` custom elements (`piWebUiComponents.ts`) exclusively in `agent.css` ([assistant.md](../modules/assistant.md)).
 - **Guard**: `workbench.test.ts` flex-gap check.
 
+### [PIT-76] Agent sees dismissed or future nodes
+- Use the sent chips, day and branch keys through recall. Re-reading live selection loses those constraints. Guarded by `agentSelection.test.tsx` and `piHostTools.test.ts`.
+
 ### [PIT-48] Long LLM turns fail with `relay request '<id>' is already streaming`
-- **Cause**: Awaiting the entire LLM stream inside `byok_proxy_stream` left Tauri's `fetch("ipc://localhost/byok_proxy_stream")` without HTTP response headers past macOS `WKWebView`'s ~60 s timeout; WebKit dropped the `WKURLSchemeTask` without cancelling the Rust worker, and Tauri's custom-protocol IPC fallback replayed the exact same `requestId` over `window.ipc.postMessage`, colliding in `RelayStreams::begin`.
-- **Rule**: Return immediately from `byok_proxy_stream` after `streams.begin(&request_id)` and spawning the blocking worker; deliver all SSE chunks and terminal `done` / `error` outcomes over `Channel<RelayEvent>` (`agentRelay.ts`), cleaning up `RelayStreams` via a `Drop` guard (`RelayWorkerGuard`) ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md), [assistant.md](../modules/assistant.md)).
+- On macOS, awaiting the stream delayed IPC headers past WKWebView’s ~60 s timeout. WebKit dropped the `WKURLSchemeTask` while Rust kept running. Tauri replayed the same ID via `window.ipc.postMessage`, hitting `RelayStreams::begin`.
+- Return from `byok_proxy_stream` after `streams.begin(&request_id)` and spawning the blocking worker. Send SSE chunks and terminal `done` / `error` over `Channel<RelayEvent>` in `agentRelay.ts`. Drop `RelayWorkerGuard` for cleanup ([IPC](../standards/ipc-and-mcp-contracts.md), [assistant](../modules/assistant.md)).
 - **Guard**: `desktop_shell.rs` `byok_proxy_stream_returns_immediately_and_delivers_events_via_channel`; `agentRelay.test.ts`.
 
 ## Vault writes, dates and MCP

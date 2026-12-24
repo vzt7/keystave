@@ -1107,11 +1107,24 @@ export function stepWhatIfConfirmPopoverState(
 }
 
 export interface CounterfactualSceneNodeProbe {
+  status_changes?: readonly { day: string; status: string }[];
   node_id: string;
   is_branch_step?: boolean;
   branch_id?: string;
   status?: string;
   invalidated_at?: string | null;
+}
+
+/** Inherited copies supply the scenario's status history. The document, ID and geometry stay on main. */
+export function overlayBranchStatus<T extends CounterfactualSceneNodeProbe>(main: T, inherited: T): T {
+  if (inherited.status === main.status && inherited.invalidated_at === main.invalidated_at &&
+      !inherited.status_changes?.length && !main.status_changes?.length) return main;
+  return {
+    ...main,
+    status: inherited.status ?? main.status,
+    invalidated_at: inherited.invalidated_at === undefined ? main.invalidated_at : inherited.invalidated_at,
+    status_changes: inherited.status_changes,
+  };
 }
 
 export interface CounterfactualSceneEdgeProbe {
@@ -1167,6 +1180,7 @@ export function filterAndOverlayCounterfactualScene<
     }
   }
 
+  const inheritedById = new Map<string, TNode>();
   const counterfactualMainStatusOverrides = new Map<string, CounterfactualStatusOverride>();
   let simulatedFalsifiedCount = 0;
   let simulatedStaleCount = 0;
@@ -1177,6 +1191,7 @@ export function filterAndOverlayCounterfactualScene<
       if (bid !== activeBranch || n.is_branch_step) continue;
       const cleanId = n.node_id.replace(/^#/, "");
       if (!mainNodeIds.has(cleanId)) continue;
+      inheritedById.set(cleanId, n);
       const baselineStatus = mainStatusByCleanId.get(cleanId) ?? "active";
       const nextStatus = n.status ?? baselineStatus;
       if (nextStatus !== baselineStatus) {
@@ -1200,16 +1215,8 @@ export function filterAndOverlayCounterfactualScene<
     const bid = !n.branch_id || n.branch_id.trim() === "" ? "main" : n.branch_id.trim();
     const cleanId = n.node_id.replace(/^#/, "");
     if (bid === "main") {
-      const override = counterfactualMainStatusOverrides.get(cleanId);
-      if (override) {
-        renderableNodes.push({
-          ...n,
-          status: override.status,
-          invalidated_at: override.invalidated_at ?? n.invalidated_at,
-        });
-      } else {
-        renderableNodes.push(n);
-      }
+      const inherited = inheritedById.get(cleanId);
+      renderableNodes.push(inherited ? overlayBranchStatus(n, inherited) : n);
       continue;
     }
     // Only old snapshots lack ownership. A promoted sibling may now share

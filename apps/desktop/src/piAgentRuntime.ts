@@ -24,6 +24,8 @@ import {
   applySummary,
   contextBudget,
   describeCanvasContext,
+  projectAgentScene,
+  type CanvasContextInput,
   estimateMessagesTokens,
   findCompactionCut,
   prepareTranscriptForSave,
@@ -57,11 +59,12 @@ import {
 } from "./piAgentPermissions.ts";
 import { buildUserActionTools, type NavigateAction } from "./piUserActions.ts";
 import type { ModeSchemaManifest } from "./types.ts";
+import type { AsOfTimeNode } from "./workbench/canvas/asOfTime.ts";
 import type { ProjectScope } from "./workbench/core/projectScope.ts";
 
 // ── Keystave Domain Types for Pi Agent Runtime ──
 
-export interface PiRuntimeNodeSummary {
+export interface PiRuntimeNodeSummary extends AsOfTimeNode {
   node_id: string;
   case_id: string;
   tier?: string;
@@ -69,10 +72,7 @@ export interface PiRuntimeNodeSummary {
   class: string;
   maturity?: string;
   rank: number;
-  status: string;
-  event_time: string | null;
-  recorded_at: string;
-  invalidated_at: string | null;
+  is_branch_step?: boolean;
   entities: string[];
   branch_id: string;
   content: string;
@@ -88,25 +88,12 @@ export interface PiRuntimeEdgeSummary {
   branch_id: string;
 }
 
-export interface PiRuntimeVaultContext {
-  project_id: string;
+export interface PiRuntimeVaultContext extends CanvasContextInput {
   project_root?: string;
   config_revision?: number;
-  project_name: string;
-  project_mode: string;
   active_mode_schema?: ModeSchemaManifest | null;
-  active_file_path: string;
-  active_branch_id: string;
   /** Branch management tools can target a sandbox other than the active one. */
   what_if_generations?: Readonly<Record<string, string | undefined>>;
-  scrubber_timestamp: string | null;
-  highlighted_entity: string | null;
-  focused_node_id: string | null;
-  pinned_node_ids: string[];
-  active_view?: string;
-  available_views?: string[];
-  canvas_scope?: "project" | "file";
-  focused_canvas_doc?: string | null;
   nodes: PiRuntimeNodeSummary[];
   edges: PiRuntimeEdgeSummary[];
 }
@@ -304,7 +291,10 @@ interface RunningTurnState {
   intentOverride: "auto" | "ask" | "weave";
   readonly readOnly: boolean;
   readonly selectedSource?: PiSourceSelection;
-  readonly activeFilePath: string;
+  /** Pin the user-visible context before any asynchronous session restoration.
+   * Tools still validate writes against live data and the original write scope. */
+  readonly canvas: Omit<PiRuntimeVaultContext, "nodes" | "edges">;
+  readonly canvasPrompt: string;
   confirm?: PiConfirmHandler;
   ref: SessionRef;
   initialUserText: string;
@@ -680,6 +670,13 @@ export class KeystavePiAgentRuntime {
     return () => this.busyListeners.delete(listener);
   }
 
+  private projectedVaultContext(sessionKey: string, date?: string): PiRuntimeVaultContext {
+    const view = this.sessionVaultContext(sessionKey);
+    const scrubber_timestamp = date ?? view.scrubber_timestamp;
+    const { nodes, edges } = projectAgentScene({ ...view, scrubber_timestamp });
+    return { ...view, nodes, edges, scrubber_timestamp };
+  }
+
   private sessionVaultContext(sessionKey: string): PiRuntimeVaultContext {
     const live = this.adapter.getVaultContext();
     const ref = this.sessionRefs.get(sessionKey);
@@ -688,7 +685,10 @@ export class KeystavePiAgentRuntime {
       return live;
     }
     if (live.project_id === ref.projectId) {
-      return { ...live, active_branch_id: ref.branchId };
+      const canvas = this.runningTurns.get(sessionKey)?.canvas;
+      return canvas
+        ? { ...canvas, nodes: live.nodes, edges: live.edges }
+        : { ...live, active_branch_id: ref.branchId };
     }
     return {
       ...live,
@@ -793,7 +793,7 @@ export class KeystavePiAgentRuntime {
       }
       if (ctx.toolCall.name === "keystave_upsert") {
         const view = this.sessionVaultContext(sessionKey);
-        prepareUpsert(turn ? { ...view, active_file_path: turn.activeFilePath } : view, args);
+        prepareUpsert(view, args);
       } else if (ctx.toolCall.name === "keystave_invalidate" && args.apply === true) {
         prepareInvalidation(this.sessionVaultContext(sessionKey), args);
       } else if (ctx.toolCall.name === "keystave_branch_what_if" && args.auto_execute === true) {
@@ -1499,12 +1499,28 @@ export class KeystavePiAgentRuntime {
     }
 
     const turnModelId = this.endpointConfig.modelId;
+    const { nodes, edges, ...canvas } = ctx;
+    if (canvas.active_branch_id !== turnRef.branchId) {
+      // An explicitly addressed background conversation cannot borrow the viewer's references.
+      canvas.active_branch_id = turnRef.branchId;
+      canvas.active_file_path = "";
+      canvas.focused_canvas_doc = null;
+      canvas.canvas_scope = undefined;
+      canvas.comparison_branch_ids = undefined;
+      canvas.focused_node_id = null;
+      canvas.pinned_node_ids = [];
+      canvas.referenced_documents = [];
+      canvas.referenced_entities = [];
+      canvas.highlighted_entity = null;
+      canvas.scrubber_timestamp = null;
+    }
     const turnState: RunningTurnState = {
       lang: turnLang,
       intentOverride: turnIntent,
       readOnly: opts?.readOnly === true,
       selectedSource: opts?.selectedSource && { ...opts.selectedSource },
-      activeFilePath: ctx.active_file_path,
+      canvas,
+      canvasPrompt: describeCanvasContext({ ...canvas, nodes, edges }),
       confirm: opts?.confirmToolCall,
       ref: turnRef,
       initialUserText: userText.replace(/\s+/g, " ").trim(),
@@ -1658,7 +1674,7 @@ export class KeystavePiAgentRuntime {
         params: Static<typeof RecallParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
         if (this.adapter.callTool) return hostRecall(this.hostDeps(sessionKey), params);
-        const vctx = this.sessionVaultContext(sessionKey);
+        const vctx = this.projectedVaultContext(sessionKey, params.as_of_time);
         const seedId = params.seed_node_id ? cleanId(params.seed_node_id) : vctx.focused_node_id;
         const entityFilter = params.entity?.replace(/^@/, "") || vctx.highlighted_entity;
         const asOfTime = params.as_of_time || vctx.scrubber_timestamp;
@@ -1771,7 +1787,7 @@ export class KeystavePiAgentRuntime {
           if (!this.adapter.callTool) throw new Error("Falsifying needs the desktop host.");
           return hostInvalidate(this.hostDeps(sessionKey), params);
         }
-        const vctx = this.sessionVaultContext(sessionKey);
+        const vctx = this.projectedVaultContext(sessionKey);
         const falsified = vctx.nodes.filter((n) => n.status === "falsified");
         const stale = vctx.nodes.filter((n) => n.status === "stale");
         const negEdges = vctx.edges.filter(
@@ -1995,14 +2011,15 @@ export class KeystavePiAgentRuntime {
 
   private streamResponse(sessionKey: string, model: any, transcript: any, options: any): AssistantMessageEventStream {
     const stream = new AssistantMessageEventStream();
-    const api = this.runningTurns.get(sessionKey)?.api;
+    const turn = this.runningTurns.get(sessionKey);
+    const api = turn?.api;
     const context = toProviderContext(transcript);
 
     void (async () => {
       if (api) {
         const withCanvas = {
           ...context,
-          systemPrompt: `${context.systemPrompt}\n\n${describeCanvasContext(this.sessionVaultContext(sessionKey))}\n${describePermission(this.turnPermission(sessionKey))}`,
+          systemPrompt: `${context.systemPrompt}\n\n${turn.canvasPrompt}\n${describePermission(this.turnPermission(sessionKey))}`,
         };
         await this.streamFromProvider(sessionKey, api, model, withCanvas, options?.signal, stream);
         return;
@@ -2287,7 +2304,7 @@ export class KeystavePiAgentRuntime {
       }
     }
 
-    const vctx = this.sessionVaultContext(sessionKey);
+    const vctx = this.projectedVaultContext(sessionKey);
     const toolNames = toolResultMsgs.map((m) => m.toolName || "keystave_recall").join(" → ");
     const thinkingSummary =
       turnLang === "en"
@@ -2333,7 +2350,7 @@ export class KeystavePiAgentRuntime {
     turnLang: "zh" | "en",
     turnIntent: "auto" | "ask" | "weave",
   ): ToolCall[] {
-    const vctx = this.sessionVaultContext(sessionKey);
+    const vctx = this.projectedVaultContext(sessionKey);
     const lower = rawText.toLowerCase();
     const callId = () => `pi-tc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -2598,7 +2615,7 @@ export class KeystavePiAgentRuntime {
     toolResultMsgs: any[],
     turnLang: "zh" | "en",
   ): string {
-    const vctx = this.sessionVaultContext(sessionKey);
+    const vctx = this.projectedVaultContext(sessionKey);
     const isZh = turnLang === "zh";
     const lower = userText.toLowerCase();
 

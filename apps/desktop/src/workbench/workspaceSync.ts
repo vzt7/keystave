@@ -29,6 +29,7 @@ import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import {
   findSelectedCanvasNode,
   pruneCanvasNodeSelection,
+  pruneHistoricalSelection,
   pruneOutOfScopeCanvasSelection,
   resetProjectCanvasInteractions,
   shouldPruneByActiveFile,
@@ -379,6 +380,7 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
       return lastBranchGenerations.get(branch) === generations.get(branch) && !!findSelectedCanvasNode(key, data);
     });
   }
+  pruneHistoricalSelection();
   lastBranchGenerations = generations;
   lastWorkspaceNodes = data.scene.nodes;
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {

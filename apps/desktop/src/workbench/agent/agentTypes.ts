@@ -112,6 +112,10 @@ export interface AgentContextItem {
   label: string;
   removable: boolean;
   pinned?: boolean;
+  branchId?: string;
+  /** The displayed node status at send time, including historical projections. */
+  status?: string;
+  focused?: boolean;
 }
 
 export interface AgentPopoverItem {

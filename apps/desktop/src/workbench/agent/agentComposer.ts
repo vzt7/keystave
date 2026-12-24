@@ -5,6 +5,7 @@ import {
   composerTargetHeight,
   resolveComposerContentHeight,
 } from "./agentComposerModel.ts";
+import { isNodeKnownAsOf } from "../canvas/asOfTime.ts";
 import { renderEntityAvatarHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
@@ -28,6 +29,7 @@ import {
 import { getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
 import { evaluateSourceExtractionStatus } from "../sidebar/fileTreeModel.ts";
 import {
+  agentContextDate,
   computeAgentContextItems,
   detectAgentIntent,
   findSlashCommand,
@@ -351,13 +353,14 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
     }
   }
   const seen = new Set<string>();
+  const day = agentContextDate();
   for (const n of wb.SNAP.scene.nodes) {
     const id = cleanNodeIdOf(n.node_id);
-    if (seen.has(id) || n.branch_id !== "main") continue;
+    if (seen.has(id) || n.branch_id !== "main" || !isNodeKnownAsOf(n, day)) continue;
     seen.add(id);
     if (!q || id.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)) {
-      const summary = formatNodeHumanSummary(id, 18);
-      const chipLabel = formatNodeHumanSummary(id, 14);
+      const summary = formatNodeHumanSummary(id, 18, "main");
+      const chipLabel = formatNodeHumanSummary(id, 14, "main");
       const docTitle = formatDocHumanTitle(n.case_id);
       out.push({
         key: `m-node:${id}`,

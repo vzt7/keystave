@@ -9,15 +9,18 @@
 //    counts are estimates (CJK ≈ 1 token per character, other text ≈ 4 characters per token).
 // Messages are never mutated; system messages (prompt + tool declarations) are always kept.
 
-interface CanvasNode {
+import { filterAndOverlayCounterfactualScene, type CounterfactualSceneEdgeProbe } from "./diffAndWhatIf.ts";
+import { nodeSelectionKey, resolveEdgeEndpointIndex } from "./workbench/canvas/nodeIdentity.ts";
+import { isNodeKnownAsOf, statusAsOf, type AsOfTimeNode } from "./workbench/canvas/asOfTime.ts";
+
+interface CanvasNode extends AsOfTimeNode {
   node_id: string;
   kind: string;
   class?: string;
   maturity?: string;
-  status: string;
-  event_time: string | null;
   content: string;
   branch_id?: string;
+  is_branch_step?: boolean;
 }
 
 /** The parts of `PiRuntimeVaultContext` the block reads. */
@@ -30,19 +33,23 @@ export interface CanvasContextInput {
   scrubber_timestamp: string | null;
   highlighted_entity: string | null;
   focused_node_id: string | null;
+  focused_node_branch_id?: string;
+  /** Selection keys (ordinary IDs on main, id::branch for local steps). */
   pinned_node_ids: string[];
+  referenced_documents?: string[];
+  referenced_entities?: string[];
+  comparison_branch_ids?: readonly string[];
   active_view?: string;
   available_views?: string[];
   canvas_scope?: "project" | "file";
   focused_canvas_doc?: string | null;
   nodes: CanvasNode[];
-  edges: unknown[];
+  edges: CounterfactualSceneEdgeProbe[];
 }
 
 type TranscriptMessage = { role: string; content?: unknown; [key: string]: unknown };
 
 const MAX_NODE_CHARS = 160;
-const MAX_PINNED = 8;
 const TOOL_RESULT_KEEP_CHARS = 1200;
 const SUMMARY_LINE_CHARS = 2000;
 const MESSAGE_OVERHEAD_TOKENS = 4;
@@ -67,21 +74,56 @@ function describeNode(node: CanvasNode): string {
     node.status,
     node.event_time ? `@${node.event_time}` : "",
   ].filter(Boolean);
+  if (node.branch_id && node.branch_id !== "main") facts.push(`branch=${node.branch_id}`);
   return `#${cleanId(node.node_id)} [${facts.join(", ")}] ${quoteVaultText(node.content)}`;
+}
+
+/** Use the same timeline projection as the inspector without changing the live scene. */
+export function projectCanvasTime<T extends AsOfTimeNode>(nodes: T[], day: string | null): T[] {
+  if (!day) return nodes;
+  const visible: T[] = [];
+  for (const node of nodes) {
+    if (!isNodeKnownAsOf(node, day)) continue;
+    const status = statusAsOf(node, day);
+    visible.push(status === node.status ? node : { ...node, status });
+  }
+  return visible;
+}
+
+/** Project only the session and explicitly compared branches. Inherited baseline
+ * copies contribute to the single-branch overlay but are not extra canvas nodes. */
+export function projectAgentScene<N extends CanvasNode, E extends CounterfactualSceneEdgeProbe>(
+  ctx: Pick<CanvasContextInput, "active_branch_id" | "comparison_branch_ids" | "scrubber_timestamp"> &
+    { nodes: N[]; edges: E[] },
+) {
+  const branch = ctx.active_branch_id || "main";
+  const allowed = new Set(["main", branch, ...(ctx.comparison_branch_ids ?? [])]);
+  const inBranch = (item: { branch_id?: string }) => allowed.has(item.branch_id || "main");
+  const { renderableNodes: nodes, renderableEdges } = filterAndOverlayCounterfactualScene(
+    projectCanvasTime(ctx.nodes.filter(inBranch), ctx.scrubber_timestamp),
+    ctx.edges.filter(inBranch), branch, Boolean(ctx.comparison_branch_ids?.length),
+  );
+  const indices = new Map(nodes.map((n, i) => [nodeSelectionKey(n.node_id, n.branch_id), i]));
+  const edges = renderableEdges.filter((edge) =>
+    resolveEdgeEndpointIndex(indices, cleanId(edge.source_id), edge.branch_id || "main") >= 0 &&
+    resolveEdgeEndpointIndex(indices, cleanId(edge.target_id), edge.branch_id || "main") >= 0,
+  );
+  return { nodes, edges, indices };
 }
 
 export function describeCanvasContext(ctx: CanvasContextInput): string {
   const branch = ctx.active_branch_id || "main";
-  // What the user sees: mainline plus the active what-if branch, not other branches' steps.
-  const visible = ctx.nodes.filter((n) => !n.branch_id || n.branch_id === "main" || n.branch_id === branch);
-  const byId = new Map(visible.map((n) => [cleanId(n.node_id), n]));
-  const focusedId = ctx.focused_node_id ? cleanId(ctx.focused_node_id) : null;
-  const focused = focusedId ? byId.get(focusedId) : undefined;
+  const { nodes: visible, edges, indices } = projectAgentScene(ctx);
+  const resolve = (key: string) => {
+    const index = indices.get(key);
+    return index === undefined ? undefined : visible[index];
+  };
+  const focusedKey = ctx.focused_node_id ? nodeSelectionKey(ctx.focused_node_id, ctx.focused_node_branch_id) : null;
+  const focused = focusedKey ? resolve(focusedKey) : undefined;
   const pinned = [...new Set(ctx.pinned_node_ids.map(cleanId))]
-    .filter((id) => id !== focusedId)
-    .map((id) => byId.get(id))
-    .filter((n): n is CanvasNode => Boolean(n))
-    .slice(0, MAX_PINNED);
+    .filter((id) => id !== focusedKey)
+    .map(resolve)
+    .filter((n): n is CanvasNode => Boolean(n));
   const count = (status: string) => visible.filter((n) => n.status === status).length;
 
   const availableViews =
@@ -103,15 +145,18 @@ export function describeCanvasContext(ctx: CanvasContextInput): string {
     branch === "main"
       ? "Branch: main"
       : `Branch: ${branch} (what-if scenario sandbox: steps persist in .keystave/what-if/*.md and replay into SQLite; mainline documents are read-only here)`,
+    ctx.comparison_branch_ids?.length ? `Compare branches: ${ctx.comparison_branch_ids.join(", ")}` : "",
     `Time slice: ${ctx.scrubber_timestamp ?? "live"}`,
     `Active doc: ${ctx.active_file_path}`,
+    ...(ctx.referenced_documents ?? []).map(path => `Referenced doc: ${path}`),
     scopeLine,
     viewLine,
     ctx.highlighted_entity ? `Highlighted entity: @${quoteVaultText(ctx.highlighted_entity)}` : "",
+    ...(ctx.referenced_entities ?? []).map(entity => `Referenced entity: @${entity}`),
     focused ? `Focused node: ${describeNode(focused)}` : "",
     ...pinned.map((n) => `Pinned: ${describeNode(n)}`),
-    `Graph: ${visible.length} nodes (${count("active")} active, ${count("stale")} stale, ${count("falsified")} falsified), ${ctx.edges.length} edges`,
-  ].filter(Boolean);
+    `Graph: ${visible.length} nodes (${count("active")} active, ${count("stale")} stale, ${count("falsified")} falsified), ${edges.length} edges`,
+  ].filter(Boolean).map(line => line.replace(/[\r\n]/g, " ").replace(/</g, "‹").replace(/>/g, "›"));
   return `<keystave_context>\n${lines.join("\n")}\n</keystave_context>`;
 }
 

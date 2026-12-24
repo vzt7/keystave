@@ -8187,7 +8187,7 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
     pivotBranches: [],
     activeSimBranchId: null,
     fileRelPath: "cases/2026-q1-pricing-reset.md",
-    isHistoricalScrub: true,
+    asOf: "2026-04-01",
   });
   assert.equal(staleScrubbedModel.pluginActions.length, 0);
 

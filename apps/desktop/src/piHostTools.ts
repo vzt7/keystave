@@ -8,6 +8,7 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type, type Static } from "typebox";
 import type { ModeSchemaManifest } from "./types.ts";
+import { dayOf, isNodeKnownAsOf } from "./workbench/canvas/asOfTime.ts";
 
 /** Model-visible tool output is clipped here; the request budget trims further if needed. */
 const RESULT_CHARS = 12000;
@@ -22,6 +23,8 @@ interface HostNode {
   class?: string;
   content: string;
   branch_id: string;
+  event_time?: string | null;
+  recorded_at?: string;
 }
 
 interface HostEdge {
@@ -32,6 +35,8 @@ interface HostEdge {
 export interface HostVaultView {
   project_id?: string;
   active_branch_id: string;
+  /** Read scopes of explicitly referenced comparison steps. Writes always use the active branch. */
+  comparison_branch_ids?: readonly string[];
   active_file_path: string;
   scrubber_timestamp: string | null;
   project_mode?: string;
@@ -139,12 +144,66 @@ export const HostRecallParamsSchema = Type.Object({
   include_principles: Type.Optional(Type.Boolean({ description: "Include matching principles (default true)" })),
 });
 
-export async function hostRecall(
+type RecallParams = Static<typeof HostRecallParamsSchema> & { seed_node_id?: string; entity?: string };
+
+type RecallPoint = {
+  id?: string;
+  content?: string;
+  status: string;
+  invalidated_at?: string | null;
+  status_changes?: unknown;
+  is_folded?: boolean;
+};
+type CaseRef = { case_id: string };
+type RecallResult = {
+  nodes?: RecallPoint[];
+  edges?: unknown[];
+  entity_trajectories?: Record<string, RecallPoint[]>;
+  related_cases?: CaseRef[];
+  vault_hints?: { cases?: CaseRef[]; available_tags?: string[] };
+  matched_principles?: unknown[];
+  as_of_time?: string;
+  omitted?: string[];
+};
+
+/** Core slices nodes and trajectories, but a current case summary can disclose a later outcome. */
+function historicalRecall(result: RecallResult, asOf: string): RecallResult {
+  const point = ({ status_changes, is_folded, invalidated_at, ...rest }: RecallPoint) => ({
+    ...rest,
+    ...(rest.status === "falsified" && invalidated_at && dayOf(invalidated_at) <= dayOf(asOf)
+      ? { invalidated_at } : {}),
+  });
+  const caseIds = (cases: CaseRef[] = []) => cases.map(({ case_id }) => ({ case_id }));
+  const { available_tags, cases, ...hints } = result.vault_hints ?? {};
+  return {
+    as_of_time: asOf,
+    omitted: ["unversioned case metadata", "matched_principles", "source_hits"],
+    nodes: (result.nodes ?? []).map(point),
+    edges: result.edges,
+    entity_trajectories: Object.fromEntries(
+      Object.entries(result.entity_trajectories ?? {}).map(([entity, points]) => [entity, points.map(point)]),
+    ),
+    related_cases: caseIds(result.related_cases),
+    ...(result.vault_hints ? { vault_hints: { ...hints, cases: caseIds(cases) } } : {}),
+  };
+}
+
+function recallSeedQuery(view: HostVaultView, branchId: string, seedId: string, asOfTime?: string) {
+  const id = cleanId(seedId);
+  const matches = view.nodes.filter((n) => cleanId(n.node_id) === id);
+  const seed = matches.find((n) => n.branch_id === branchId) ?? matches.find((n) => n.branch_id === "main");
+  // Unknown or future IDs can still be looked up by the host without disclosing their text to a seed provider.
+  if (!seed) return seedId;
+  const dates = { recorded_at: seed.recorded_at ?? "", event_time: seed.event_time ?? null };
+  return isNodeKnownAsOf(dates, asOfTime ?? null) ? seed.content : seedId;
+}
+
+async function recallBranch(
   deps: HostToolDeps,
-  params: Static<typeof HostRecallParamsSchema> & { seed_node_id?: string; entity?: string },
-): Promise<AgentToolResult<any>> {
-  const view = deps.getVaultContext();
-  const seed = params.seed_node_id ? view.nodes.find((n) => cleanId(n.node_id) === cleanId(params.seed_node_id!)) : undefined;
+  params: RecallParams,
+  view: HostVaultView,
+  branchId: string,
+) {
   const entities = params.entities ?? (params.entity ? [params.entity.replace(/^@/, "")] : []);
   const queries = Array.isArray(params.queries)
     ? params.queries.map((q) => String(q).trim()).filter(Boolean)
@@ -152,9 +211,10 @@ export async function hostRecall(
   const tags = Array.isArray(params.tags)
     ? params.tags.map((t) => String(t).trim()).filter(Boolean)
     : [];
-  const primaryQuery = params.query?.trim() || seed?.content;
-  const branchId = view.active_branch_id || "main";
-  const asOfTime = params.as_of_time ?? view.scrubber_timestamp ?? undefined;
+  const asOfTime = params.as_of_time?.trim() || view.scrubber_timestamp || undefined;
+  const includePrinciples = asOfTime ? false : params.include_principles ?? true;
+  const primaryQuery = params.query?.trim() ||
+    (params.seed_node_id ? recallSeedQuery(view, branchId, params.seed_node_id, asOfTime) : undefined);
 
   const safeHopDepth =
     typeof params.hop_depth === "number" && Number.isFinite(params.hop_depth)
@@ -180,7 +240,7 @@ export async function hostRecall(
         ...(params.maturity?.length ? { maturity: params.maturity } : {}),
         as_of_time: asOfTime,
         hop_depth: safeHopDepth,
-        include_principles: params.include_principles ?? true,
+        include_principles: includePrinciples,
         limit: safeSeedLimit ?? 24,
       });
       if (Array.isArray(collected)) {
@@ -212,10 +272,11 @@ export async function hostRecall(
     hop_depth: safeHopDepth,
     ...(safeSeedLimit ? { seed_limit: safeSeedLimit } : {}),
     ...(externalSeeds.length ? { external_seeds: externalSeeds } : {}),
-    include_principles: params.include_principles ?? true,
+    include_principles: includePrinciples,
     branch_id: branchId,
   };
-  const result: any = await deps.callTool("keystave_recall", args);
+  const raw = await deps.callTool("keystave_recall", args) as RecallResult;
+  const result = asOfTime ? historicalRecall(raw, asOfTime) : raw;
   const nodes = Array.isArray(result?.nodes) ? result.nodes.length : 0;
   const principles = Array.isArray(result?.matched_principles) ? result.matched_principles.length : 0;
   const hasVaultHints = Boolean(result?.vault_hints);
@@ -225,15 +286,53 @@ export async function hostRecall(
     entities.length ? `entities=${entities.join(",")}` : "",
     externalSeeds.length ? `pluginSeeds=${externalSeeds.length}` : "",
     args.as_of_time ? `as_of=${args.as_of_time}` : "",
-    isWhatIf(String(args.branch_id)) ? `branch=${args.branch_id}` : "",
+    isWhatIf(branchId) || view.comparison_branch_ids?.length ? `branch=${branchId}` : "",
   ].filter(Boolean);
-  return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
+  return { branchId, result, trace, nodes, principles, externalSeedCount: externalSeeds.length, hasVaultHints };
+}
+
+/** Keep each branch identifiable even when the first branch alone exceeds the tool budget. */
+function comparisonResult(branches: Awaited<ReturnType<typeof recallBranch>>[]): string {
+  const budget = Math.floor((RESULT_CHARS - '{"branches":[]}'.length) / branches.length) - 1;
+  const groups = branches.map(({ branchId, result }) => {
+    const group = { branch_id: branchId, ...result };
+    if (JSON.stringify(group).length <= budget) return group;
+    const compact = {
+      branch_id: branchId, as_of_time: result.as_of_time, omitted: result.omitted, clipped: true, nodes: [] as RecallPoint[],
+    };
+    let remaining = budget - JSON.stringify(compact).length;
+    for (const node of result.nodes ?? []) {
+      const summary = { id: node.id, status: node.status, content: clipLine(node.content ?? "") };
+      remaining -= JSON.stringify(summary).length + 1;
+      if (remaining < 0) break;
+      compact.nodes.push(summary);
+    }
+    return compact;
+  });
+  return JSON.stringify({ branches: groups });
+}
+
+export async function hostRecall(deps: HostToolDeps, params: RecallParams): Promise<AgentToolResult<any>> {
+  const view = deps.getVaultContext();
+  const branch = view.active_branch_id || "main";
+  const comparison = branch === "main" && Boolean(view.comparison_branch_ids?.length);
+  const branches = comparison ? new Set(view.comparison_branch_ids) : [branch];
+  const results = [];
+  for (const branchId of branches) {
+    results.push(await recallBranch(deps, params, view, branchId));
+  }
+  const nodes = results.reduce((sum, r) => sum + r.nodes, 0);
+  const principles = results.reduce((sum, r) => sum + r.principles, 0);
+  const hasVaultHints = results.some((r) => r.hasVaultHints);
+  const trace = new Set(results.flatMap((r) => r.trace));
+  const text = comparison ? comparisonResult(results) : clip(JSON.stringify(results[0].result), RESULT_CHARS);
+  return textResult(text, {
     kind: "recall",
-    traceDetail: trace.join(" ") || "vault",
+    traceDetail: [...trace].join(" ") || "vault",
     traceResult: `${nodes} nodes, ${principles} principles${hasVaultHints ? " (+hints)" : ""}`,
     recalledCount: nodes,
     principlesRecalled: principles,
-    externalSeedCount: externalSeeds.length,
+    externalSeedCount: results.reduce((sum, r) => sum + r.externalSeedCount, 0),
     hasVaultHints,
   });
 }

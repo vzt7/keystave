@@ -1,7 +1,9 @@
 // Agent context items, intents, slash lookup and feed bookkeeping.
-import { selectedDocumentIds } from "../canvas/nodeIdentity.ts";
+import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
+import { nodeSelectionKey, selectionNodeRef } from "../canvas/nodeIdentity.ts";
+import { findSelectedCanvasNode, withActiveBranchStatus } from "../canvas/selection.ts";
 import { Icons } from "../../icons.ts";
-import { cleanNodeIdOf, formatNodeHumanSummary } from "../core/dom.ts";
+import { formatNodeHumanSummary } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
@@ -50,49 +52,61 @@ export function ensureCanvasStageForAgentAction() {
   }
 }
 
+export function agentContextDate(): string | null {
+  const day = wb.SNAP?.scrubber_timestamp;
+  return day && !wb.agentDismissedContext.has(`slice:${day}`) ? day : null;
+}
+
+/** Keep canvas identities until the tool boundary. A lock holds a selection key too. */
 export function computeAgentContextItems(): AgentContextItem[] {
-  if (!wb.SNAP) return [];
+  const snap = wb.SNAP;
+  if (!snap) return [];
   const items: AgentContextItem[] = [];
-  const activeNodeIds = wb.agentFollowCanvas
-    ? wb.selectedNodeIds.size > 0
-      ? selectedDocumentIds(wb.selectedNodeIds)
-      : wb.focusedNodeId
-        ? [cleanNodeIdOf(wb.focusedNodeId)]
-        : []
-    : wb.agentLockedNodeId
-      ? [cleanNodeIdOf(wb.agentLockedNodeId)]
-      : [];
-  for (const rawId of activeNodeIds) {
-    const cleanId = cleanNodeIdOf(rawId);
+  const day = agentContextDate();
+  const focus = wb.agentFollowCanvas ? wb.focusedNodeKey : wb.agentLockedNodeId;
+  const selected = wb.agentFollowCanvas && wb.selectedNodeIds.size
+    ? wb.selectedNodeIds : focus ? [focus] : [];
+  const pinned = new Map(wb.agentPinnedContext.map(item => [item.key, item]));
+  const addNode = (id: string) => {
+    const key = `node:${id}`;
+    const { nodeId, branchId } = selectionNodeRef(id);
+    const node = findSelectedCanvasNode(id, snap);
+    if (!node || !isNodeKnownAsOf(node, day)) return;
+    const active = snap.active_branch_id || "main";
+    if (branchId !== "main" && branchId !== active && !(active === "main" && wb.showAllWhatIfBranches)) return;
+    const effective = withActiveBranchStatus(node, snap);
+    const summary = formatNodeHumanSummary(nodeId, 14, branchId);
     items.push({
-      key: `node:${cleanId}`,
-      kind: "node",
-      value: cleanId,
-      label: formatNodeHumanSummary(cleanId, 14),
+      key, kind: "node", value: nodeId, branchId,
+      label: branchId === "main" ? summary : `${branchId.replace(/^what-if\//, "")} · ${summary}`,
+      status: statusAsOf(effective, day),
+      focused: focus === id,
       removable: true,
+      pinned: pinned.has(key),
     });
-  }
-  if (wb.SNAP.highlighted_entity) {
+  };
+  for (const id of selected) addNode(nodeSelectionKey(id));
+  if (snap.highlighted_entity) {
     items.push({
-      key: `entity:${wb.SNAP.highlighted_entity}`,
+      key: `entity:${snap.highlighted_entity}`,
       kind: "entity",
-      value: wb.SNAP.highlighted_entity,
-      label: `@${wb.SNAP.highlighted_entity}`,
+      value: snap.highlighted_entity,
+      label: `@${snap.highlighted_entity}`,
       removable: true,
     });
   }
-  if (wb.SNAP.scrubber_timestamp) {
+  if (snap.scrubber_timestamp) {
     items.push({
-      key: `slice:${wb.SNAP.scrubber_timestamp}`,
+      key: `slice:${snap.scrubber_timestamp}`,
       kind: "slice",
-      value: wb.SNAP.scrubber_timestamp,
-      label: `${t("agent.ctxSlice")} ${wb.SNAP.scrubber_timestamp}`,
+      value: snap.scrubber_timestamp,
+      label: `${t("agent.ctxSlice")} ${snap.scrubber_timestamp}`,
       removable: true,
     });
   }
-  if (wb.SNAP.active_branch_id && wb.SNAP.active_branch_id !== "main") {
-    const activeBranch = wb.SNAP.active_branch_id;
-    const branchDetail = wb.SNAP.overview?.what_if_details?.find(
+  if (snap.active_branch_id && snap.active_branch_id !== "main") {
+    const activeBranch = snap.active_branch_id;
+    const branchDetail = snap.overview?.what_if_details?.find(
       (d) => d.branch_id === activeBranch,
     );
     const branchLabel =
@@ -105,10 +119,10 @@ export function computeAgentContextItems(): AgentContextItem[] {
       removable: false,
     });
   }
-  for (const p of wb.agentPinnedContext) {
-    if (!items.some((it) => it.key === p.key)) {
-      items.push(p);
-    }
+  for (const item of items) pinned.delete(item.key);
+  for (const p of pinned.values()) {
+    if (p.kind === "node") addNode(nodeSelectionKey(p.value, p.branchId));
+    else items.push(p);
   }
   return items.filter((it) => !wb.agentDismissedContext.has(it.key));
 }

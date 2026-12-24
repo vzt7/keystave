@@ -12,6 +12,7 @@ import { branchScope, matchesScope, projectScope } from "../../core/projectScope
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout } from "../../core/types.ts";
 import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../../editor/citationModel.ts";
+import { dayOf, isNodeKnownAsOf } from "../asOfTime.ts";
 import type { WorldWhatIfChipHitBox } from "../canvasTypes.ts";
 import type { DetailCardStatusTone } from "./detailCardTokens.ts";
 
@@ -51,7 +52,7 @@ interface SceneEdgeLike {
 type SceneNodeLike = Pick<
   NodeSpatialLayout,
   "node_id" | "branch_id" | "case_id" | "line_number" | "content" | "is_branch_step"
->;
+> & Partial<Pick<NodeSpatialLayout, "event_time" | "recorded_at">>;
 
 export interface NodeCardRelation {
   direction: "in" | "out";
@@ -117,6 +118,7 @@ function toCardRelations(
   edges: ReadonlyArray<SceneEdgeLike>,
   direction: "in" | "out",
   branchId: string,
+  asOf: string | null,
 ): NodeCardRelation[] {
   const seen = new Set<string>();
   const out: NodeCardRelation[] = [];
@@ -131,6 +133,9 @@ function toCardRelations(
     if (peer?.is_branch_step === false && peer.branch_id !== "main") {
       peer = findSceneNode(index.nodes, peerId, "main", null, "relation");
     }
+    if (asOf && (!peer || !isNodeKnownAsOf({
+      recorded_at: peer.recorded_at ?? "", event_time: peer.event_time ?? null,
+    }, asOf))) continue;
     const polarity = (e.polarity || "").trim().toLowerCase();
     const peerMissing = !peer;
     out.push({
@@ -156,12 +161,13 @@ export function collectNodeCardRelations(
   cleanId: string,
   branchId: string,
   limit = 3,
+  asOf: string | null = null,
 ): NodeCardRelations {
   const index = relationIndexFor(scene);
   const branch = normalizeBranch(branchId);
   const key = `${cleanNodeId(cleanId)}::${branch}`;
-  const incoming = toCardRelations(index, index.incoming.get(key) ?? [], "in", branch);
-  const outgoing = toCardRelations(index, index.outgoing.get(key) ?? [], "out", branch);
+  const incoming = toCardRelations(index, index.incoming.get(key) ?? [], "in", branch, asOf);
+  const outgoing = toCardRelations(index, index.outgoing.get(key) ?? [], "out", branch, asOf);
   return {
     upstream: incoming.slice(0, limit),
     downstream: outgoing.slice(0, limit),
@@ -439,7 +445,7 @@ export interface NodeDetailCardModelInput {
   fileRelPath: string | null;
   docTitle?: string | null;
   originChannel?: string | null;
-  isHistoricalScrub?: boolean;
+  asOf?: string | null;
   sources?: LinkedSourceChipSpec[];
   branchBadge?: DetailCardBranchBadge | null;
   badges?: DetailCardBadge[];
@@ -633,7 +639,7 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
   const branchId = normalizeBranch(node.branch_id);
   const status = resolveStatus(input.effectiveStatus);
   const staleActions =
-    input.effectiveStatus === "stale" && !input.isHistoricalScrub
+    input.effectiveStatus === "stale" && !input.asOf
       ? resolveStaleReviewActions({ cleanId, caseId: node.case_id, branchId, content: node.content })
       : [];
   const customActions = (input.pluginActions ?? []).filter(
@@ -664,11 +670,12 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
     statusTone: status.tone,
     dateLabel: formatCardDate(node.event_time) ?? formatCardDate(node.recorded_at),
     recordedLabel: formatCardDate(node.recorded_at),
-    invalidatedLabel: formatCardDate(node.invalidated_at),
+    invalidatedLabel: input.asOf && node.invalidated_at && dayOf(node.invalidated_at) > dayOf(input.asOf)
+      ? null : formatCardDate(node.invalidated_at),
     content: stripInlineSourceTokens(node.content),
     isContentMuted: input.effectiveStatus === "falsified",
     entities: collectNodeCardEntities(input.entityRibbons, cleanId),
-    relations: collectNodeCardRelations(input.scene, cleanId, branchId),
+    relations: collectNodeCardRelations(input.scene, cleanId, branchId, 3, input.asOf),
     sources: resolvedSources,
     branchBadge: input.branchBadge ?? null,
     pivotCount: branchId === "main" ? input.pivotBranches.length : 0,

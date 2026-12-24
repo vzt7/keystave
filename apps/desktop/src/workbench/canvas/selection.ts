@@ -1,9 +1,12 @@
 // Canvas node selection state machine and its sync into `wb`.
+import { overlayBranchStatus } from "../../diffAndWhatIf.ts";
+import type { NodeSpatialLayout, RuntimeSnapshot } from "../core/types.ts";
 import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { findSceneNode, findSnapNode } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { isSwitchingCanvasDocument } from "../core/ipc.ts";
 import { resetCanvasFrameHoverState, wb } from "../core/state.ts";
+import { isNodeKnownAsOf } from "./asOfTime.ts";
 import { nodeSelectionKey, selectedDocumentIds, selectionBranchId, selectionNodeId } from "./nodeIdentity.ts";
 import { canvasWaveEdges, triggerCausalSelectionWave } from "./causalWave.ts";
 import {
@@ -220,6 +223,24 @@ export function findSelectedCanvasNode(key: string, snap = wb.SNAP) {
   if (!node || (node.branch_id || "main") !== branch) return;
   if (branch !== "main" && node.is_branch_step === false) return;
   return node;
+}
+
+/** Resolve the same simulated status as the rendered canvas without treating a local twin as an overlay. */
+export function withActiveBranchStatus(node: NodeSpatialLayout, snap: RuntimeSnapshot) {
+  const active = snap.active_branch_id;
+  if (!active || active === "main" || wb.showAllWhatIfBranches || node.branch_id !== "main") return node;
+  const inherited = findSceneNode(snap.scene.nodes, nodeSelectionKey(node.node_id), active, active, "inspector");
+  return inherited?.branch_id === active && !inherited.is_branch_step ? overlayBranchStatus(node, inherited) : node;
+}
+
+/** Do not let a future tab remain the inspector focus after a rewind. */
+export function pruneHistoricalSelection() {
+  const day = wb.SNAP?.scrubber_timestamp;
+  if (!day) return;
+  pruneCanvasNodeSelection(key => {
+    const node = findSelectedCanvasNode(key);
+    return !!node && isNodeKnownAsOf(node, day);
+  });
 }
 
 export function shouldPruneByActiveFile() {

@@ -39,6 +39,7 @@ import {
   setCanvasViewHostElementForTest,
   syncCanvasViewsWithHost,
 } from "../workbench/canvasView/viewHost.ts";
+import { hooks } from "../workbench/core/hooks.ts";
 import { wb } from "../workbench/core/state.ts";
 import {
   resetEntityAvatarStoreForTest,
@@ -781,6 +782,15 @@ test("board and host keep mainline and local twins separate through hover, selec
       { nodeId: "f1", branchId: branch }, { nodeId: "f1", branchId: "main" },
     ]);
     assert.match(hostEl.querySelector(".ks-board-sel-count")!.textContent!, /2/);
+    const discuss = hooks.discussNodesWithAgent;
+    const discussed: Array<readonly string[]> = [];
+    try {
+      hooks.discussNodesWithAgent = ids => discussed.push(ids);
+      mouse(hostEl.querySelector<HTMLElement>('[data-board-sel-action="discuss"]')!, "click");
+      assert.deepEqual(discussed, [["f1::what-if/alt", "f1"]]);
+    } finally {
+      hooks.discussNodesWithAgent = discuss;
+    }
     mouse(hostEl.querySelector<HTMLElement>('[data-board-sel-action="locate"]')!, "click");
     assert.equal(wb.activeCanvasViewId, "builtin");
     assert.deepEqual([...wb.selectedNodeIds], ["f1::what-if/alt", "f1"]);

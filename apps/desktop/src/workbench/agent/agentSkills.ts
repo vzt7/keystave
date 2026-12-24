@@ -3,6 +3,8 @@ import { deriveAsciiWhatIfSlug } from "../../diffAndWhatIf.ts";
 import type { PiSourceSelection } from "../../piAgentRuntime.ts";
 import { sanitizeVisibleModelLabel, sanitizeVisibleProviderLabel } from "../../piWebUiComponents.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { isNodeKnownAsOf } from "../canvas/asOfTime.ts";
+import { nodeSelectionKey } from "../canvas/nodeIdentity.ts";
 import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import {
   cleanNodeIdOf,
@@ -86,13 +88,13 @@ function formatLocateNodeChipLabel(nodeId: string): string {
 }
 
 /** Camera-safe focus: keeps the panel open, resolves branch/time-slice mismatch, and notifies on missing IDs. */
-export function focusNodeFromAgent(nodeId: string) {
+export function focusNodeFromAgent(nodeId: string, branchId?: string) {
   const cleanId = cleanNodeIdOf(nodeId);
   if (!cleanId) return;
   const snap = wb.SNAP;
   const allMatches = (snap?.scene.nodes ?? []).filter((n) => cleanNodeIdOf(n.node_id) === cleanId);
-  const nodeObj = findSnapNode(cleanId);
-  if (snap && !nodeObj) {
+  const nodeObj = findSnapNode(cleanId, branchId);
+  if (snap && (!nodeObj || (branchId && (nodeObj.branch_id || "main") !== branchId))) {
     showToast(tf("node.missingInProject", { id: `#${cleanId}` }), "NODE");
     return;
   }
@@ -111,19 +113,15 @@ export function focusNodeFromAgent(nodeId: string) {
     nodeBranch !== activeBranch &&
     nodeBranch !== "main" &&
     !wb.showAllWhatIfBranches &&
-    !hasVisibleBranchMatch;
+    (branchId !== undefined || !hasVisibleBranchMatch);
 
-  const slice = snap?.scrubber_timestamp;
-  const nodeDay = (nodeObj?.event_time || nodeObj?.recorded_at || "").slice(0, 10);
-  const needsSliceReset = Boolean(
-    slice && nodeDay && nodeDay !== "1970-01-01" && nodeDay > slice.slice(0, 10),
-  );
+  const needsSliceReset = nodeObj && !isNodeKnownAsOf(nodeObj, snap?.scrubber_timestamp ?? null);
 
   const finishFocus = () => {
-    wb.focusedNodeId = cleanId;
+    wb.focusedNodeKey = nodeSelectionKey(cleanId, nodeBranch);
     revealOnCanvas({ kind: "node", nodeId: cleanId, branchId: nodeBranch }, { motionEnergy: 0.85 });
     if (nodeObj) {
-      void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false);
+      void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false, false, false, nodeBranch);
     }
     renderAgentContextBar();
   };
@@ -756,6 +754,7 @@ export async function runOnboardingScanPlan(
   if (shouldPinContext) {
     for (const relPath of picked) {
       const key = `doc:${relPath}`;
+      wb.agentDismissedContext.delete(key);
       if (!wb.agentPinnedContext.some((p) => p.key === key)) {
         wb.agentPinnedContext.push({
           key,

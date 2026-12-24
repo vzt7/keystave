@@ -264,8 +264,9 @@ export function toggleAgentContextExpanded() {
 
 /** One context chip: `pinned` (added with `@`) or following the canvas; `removable` adds the × button. */
 export function renderContextChipHtml(it: AgentContextItem, extraClass = "", removable = it.removable): string {
-  const node = it.kind === "node" ? findSnapNode(it.value) : undefined;
-  const statusCls = node ? ` st-${node.status}` : "";
+  const node = it.kind === "node" ? findSnapNode(it.value, it.branchId) : undefined;
+  const status = it.status ?? node?.status;
+  const statusCls = status ? ` st-${status}` : "";
   const origin = it.pinned ? "pinned" : "followed";
   const leading =
     it.kind === "entity"
@@ -278,7 +279,7 @@ export function renderContextChipHtml(it: AgentContextItem, extraClass = "", rem
       : contextChipIcon(it.kind);
   const chipTitle =
     it.kind === "node"
-      ? formatNodeIdHoverTooltip(it.value, { includeContent: true, includePurpose: true })
+      ? formatNodeIdHoverTooltip(it.value, { preferredBranchId: it.branchId, includeContent: true, includePurpose: true })
       : it.value;
   const tipMode = it.kind === "node" || it.kind === "doc" ? "always" : "overflow";
   const tipMono =
@@ -303,7 +304,7 @@ export function renderAgentContextBar(force = false) {
   if (!bar || !wb.SNAP) return;
   const items = computeAgentContextItems();
   if (items.length <= CONTEXT_CHIP_LIMIT) contextChipsExpanded = false;
-  const sig = `${wb.currentLang}|${contextChipsExpanded}|${items.map((i) => i.key).join(",")}`;
+  const sig = `${wb.currentLang}|${contextChipsExpanded}|${JSON.stringify(items)}`;
   if (!force && sig === wb.agentContextSignature) return;
   wb.agentContextSignature = sig;
 

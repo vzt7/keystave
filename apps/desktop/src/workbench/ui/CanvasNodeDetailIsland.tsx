@@ -19,7 +19,7 @@ import {
 import { renderAgentContextBar } from "../agent/agentRender.ts";
 import { isLocalBranchStep, resolveCanvasDocVaultFile } from "../core/canvasScope.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
-import { statusAsOf } from "../canvas/asOfTime.ts";
+import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import {
   buildNodeDetailCardModel,
@@ -47,6 +47,7 @@ import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import {
   setSingleCanvasNodeSelection,
   syncCanvasSelectionState,
+  withActiveBranchStatus,
 } from "../canvas/selection.ts";
 import { findSceneNode, formatNodeHumanSummary, formatNodeIdHoverTooltip, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -108,7 +109,7 @@ function resolveSceneNode(
   if (!targetCleanId || !snap.scene?.nodes) return null;
   const node = findSceneNode(snap.scene.nodes, selectionNodeId(targetCleanId), preferredBranchId, snap.active_branch_id, "inspector");
   if (preferredBranchId && (node?.branch_id || "main") !== preferredBranchId) return null;
-  return node ?? null;
+  return node && isNodeKnownAsOf(node, snap.scrubber_timestamp) ? withActiveBranchStatus(node, snap) : null;
 }
 
 function readStageMetrics(paneEl: HTMLElement | null): CanvasStageMetrics {
@@ -207,7 +208,7 @@ function buildResolvedDetailData(
     fileRelPath,
     docTitle: file?.title?.trim() || null,
     originChannel: resolveNodeOriginChannel(snap, cleanId, node.case_id, fileRelPath),
-    isHistoricalScrub: Boolean(snap.scrubber_timestamp),
+    asOf: snap.scrubber_timestamp,
     branchBadge: branchToken
       ? {
           text: `⑂ ${branchToken.shortLabel}`,

@@ -17,7 +17,10 @@ export function dayOf(date: string): string {
  * before that day and, when it has an event time, happened on or before it. A node written today
  * about last month stays hidden before today ([PIT-36]).
  */
-export function isNodeKnownAsOf(node: AsOfTimeNode, scrubDate: string | null): boolean {
+export function isNodeKnownAsOf(
+  node: Pick<AsOfTimeNode, "recorded_at" | "event_time">,
+  scrubDate: string | null,
+): boolean {
   if (!scrubDate) return true;
   const day = dayOf(scrubDate);
   if (!day) return true;

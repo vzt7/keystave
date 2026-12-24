@@ -46,13 +46,14 @@ function AgentContextBarIsland() {
   return createPortal(
     <div className="ap-ctx-chips">
       {ctx.shown.map(({ item, isNew }) => {
-        const node = item.kind === "node" ? findSnapNode(item.value) : undefined;
-        const statusCls = node ? ` st-${node.status}` : "";
+        const node = item.kind === "node" ? findSnapNode(item.value, item.branchId) : undefined;
+        const status = item.status ?? node?.status;
+        const statusCls = status ? ` st-${status}` : "";
         const origin = item.pinned ? "pinned" : "followed";
         const newCls = isNew ? " is-new" : "";
         const chipTitle =
           item.kind === "node"
-            ? formatNodeIdHoverTooltip(item.value, { includeContent: true, includePurpose: true })
+            ? formatNodeIdHoverTooltip(item.value, { preferredBranchId: item.branchId, includeContent: true, includePurpose: true })
             : item.value;
         return (
           <span

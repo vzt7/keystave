@@ -3,6 +3,7 @@ import { previewScrubberTimestamp } from "../core/ipcSnapshots.ts";
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { pruneHistoricalSelection } from "../canvas/selection.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { evaluateCurrentCanvasDocScope, resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
@@ -403,6 +404,7 @@ export function triggerSmoothTemporalSliceTransition(
 
 function scheduleScrubberTimestampIpc(targetDate: string | null): void {
   previewScrubberTimestamp(targetDate);
+  pruneHistoricalSelection();
   wakeCanvasFrameLoop();
   if (scrubberIpcInFlight) {
     queuedScrubberDate = targetDate;

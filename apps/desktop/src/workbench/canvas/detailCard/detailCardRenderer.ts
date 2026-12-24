@@ -102,7 +102,7 @@ export function resolveNodeDetailCard(
     pivotBranches: [...pivotBranches],
     activeSimBranchId,
     fileRelPath: nodeDocumentPath(node) || null,
-    isHistoricalScrub: Boolean(snap.scrubber_timestamp),
+    asOf: snap.scrubber_timestamp,
     branchBadge: branchToken
       ? { text: `⑂ ${branchToken.shortLabel}`, accentHex: branchToken.accentHex, textHex: branchToken.textHex }
       : null,

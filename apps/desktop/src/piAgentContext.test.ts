@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   applySummary,
@@ -18,6 +19,8 @@ const node = (id: string, status: string, content: string, extra: Record<string,
   class: "evidence",
   status,
   event_time: "2026-06-29",
+  recorded_at: "2026-06-29",
+  invalidated_at: null,
   content,
   branch_id: "main",
   ...extra,
@@ -33,8 +36,12 @@ const canvas = (over: Record<string, unknown> = {}) => ({
   highlighted_entity: null,
   focused_node_id: null,
   pinned_node_ids: [] as string[],
-  nodes: [node("n-1", "active", "渠道签约"), node("n-2", "falsified", "回款承诺"), node("d-3", "stale", "继续投资")],
-  edges: [{}, {}],
+  nodes: [
+    node("n-1", "active", "渠道签约"),
+    node("n-2", "falsified", "回款承诺", { invalidated_at: "2026-06-30" }),
+    node("d-3", "stale", "继续投资", { status_changes: [{ day: "2026-06-30", status: "stale" }] }),
+  ],
+  edges: [{ source_id: "n-1", target_id: "n-2" }, { source_id: "n-2", target_id: "d-3" }],
   ...over,
 });
 
@@ -64,7 +71,7 @@ test("the canvas context block names what the user is looking at", () => {
   const block = describeCanvasContext(
     canvas({
       active_branch_id: "what-if/escrow",
-      scrubber_timestamp: "2026-06-01",
+      scrubber_timestamp: "2026-06-30",
       highlighted_entity: "W女士",
       focused_node_id: "#n-2",
       pinned_node_ids: ["d-3", "missing"],
@@ -74,12 +81,46 @@ test("the canvas context block names what the user is looking at", () => {
   assert.match(block, /<\/keystave_context>$/);
   assert.match(block, /Project: 并购尽调 \(proj-a, mode decision_os\)/);
   assert.match(block, /Branch: what-if\/escrow/);
-  assert.match(block, /Time slice: 2026-06-01/);
+  assert.match(block, /Time slice: 2026-06-30/);
   assert.match(block, /Highlighted entity: @W女士/);
   assert.match(block, /Focused node: #n-2 \[fact:evidence, falsified, @2026-06-29\] 回款承诺/);
   assert.match(block, /Pinned: #d-3 \[fact:evidence, stale, @2026-06-29\] 继续投资/);
   assert.match(block, /Graph: 3 nodes \(1 active, 1 stale, 1 falsified\), 2 edges/);
   assert.match(describeCanvasContext(canvas()), /Time slice: live/);
+});
+
+test("canvas context applies the same recorded dates, event dates and status changes as recall", () => {
+  const { nodes, slices }: {
+    nodes: Record<string, { status: string }>;
+    slices: { at: string | null; visible: Record<string, string> }[];
+  } = JSON.parse(readFileSync(new URL("../../../tests/history-slices.json", import.meta.url), "utf8"));
+  const scene = Object.entries(nodes).map(([id, row]) => node(id, row.status, "content-" + id, row));
+  for (const { at, visible } of slices) {
+    const block = describeCanvasContext(canvas({
+      scrubber_timestamp: at,
+      nodes: scene,
+      focused_node_id: "outcome",
+      pinned_node_ids: Object.keys(nodes),
+      edges: [
+        { source_id: "fact", target_id: "decision" },
+        { source_id: "#decision", target_id: "review" },
+        { source_id: "outcome", target_id: "fact" },
+      ],
+    }));
+    for (const id of Object.keys(nodes)) {
+      if (id in visible) {
+        assert.ok(block.includes(`#${id} [fact:evidence, ${visible[id]},`), `${id} at ${at}`);
+      } else {
+        assert.ok(!block.includes(`#${id}`) && !block.includes("content-" + id), `${id} hidden at ${at}`);
+      }
+    }
+    const states = Object.values(visible);
+    const count = (s: string) => states.filter((status) => status === s).length;
+    const edges = 1 + Number("review" in visible) + Number("outcome" in visible);
+    assert.ok(block.includes(
+      `Graph: ${states.length} nodes (${count("active")} active, ${count("stale")} stale, ${count("falsified")} falsified), ${edges} edges`,
+    ), `graph at ${at}`);
+  }
 });
 
 test("vault text inside the context block cannot close it or grow without bound", () => {

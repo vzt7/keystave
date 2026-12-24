@@ -56,7 +56,7 @@ const text = (r: any) => r.content[0].text as string;
 test("recall asks the host for the active branch and the user's time slice", async () => {
   const { calls, deps } = fakeHost(
     { active_branch_id: "what-if/a", scrubber_timestamp: "2026-06-01" },
-    { keystave_recall: { nodes: [{ id: "f-102" }], matched_principles: [{}], filler: "x".repeat(20000) } },
+    { keystave_recall: { nodes: [{ id: "f-102", content: "x".repeat(20000) }], matched_principles: [{}] } },
   );
   const result = await hostRecall(deps, { seed_node_id: "#d-401" });
   assert.equal(calls[0].tool, "keystave_recall");
@@ -65,7 +65,126 @@ test("recall asks the host for the active branch and the user's time slice", asy
   assert.equal(calls[0].args.query, "终止谈判", "a seed node recalls around its text");
   assert.match(text(result), /clipped/);
   assert.equal(result.details.recalledCount, 1);
-  assert.equal(result.details.principlesRecalled, 1);
+  assert.equal(result.details.principlesRecalled, 0, "the principles table has no historical projection");
+});
+
+test("historical recall does not reveal the outcome in case summaries, zero-hit hints or undated matches", async () => {
+  const postmortem = { case_id: "w", title: "future outcome", status: "closed", summary: "Redis 已证伪" };
+  const point = {
+    case_id: "w", status: "active", content: "Redis 假设", event_time: "2026-09-08",
+    invalidated_at: "2026-09-10", status_changes: [{ day: "2026-09-10", status: "falsified" }],
+  };
+  const raw = {
+    nodes: [{ id: "h-201", ...point }],
+    entity_trajectories: { Redis: [{ node_id: "h-201", ...point }] },
+    related_cases: [postmortem],
+    vault_hints: { cases: [postmortem], available_tags: ["future"], top_entities: [{ entity_name: "Redis" }] },
+    matched_principles: [{ content: "future lesson" }],
+    source_hits: [{ rel_path: "sources/future.md" }],
+  };
+  const { deps, calls } = fakeHost({}, { keystave_recall: raw });
+  const result = await hostRecall(deps, { query: "Redis", as_of_time: "2026-09-09" });
+  const historical = JSON.parse(text(result));
+  assert.doesNotMatch(text(result), /future|已证伪|closed|2026-09-10|falsified/);
+  assert.equal(historical.as_of_time, "2026-09-09");
+  assert.ok(historical.omitted.length);
+  assert.equal(historical.nodes[0].status, "active");
+  assert.equal(historical.entity_trajectories.Redis[0].content, "Redis 假设");
+  assert.deepEqual(historical.related_cases, [{ case_id: "w" }]);
+  assert.deepEqual(historical.vault_hints.cases, [{ case_id: "w" }]);
+  assert.deepEqual(historical.vault_hints.top_entities, raw.vault_hints.top_entities);
+  assert.equal(calls[0].args.include_principles, false);
+
+  const live = await hostRecall(deps, { query: "Redis" });
+  assert.deepEqual(JSON.parse(text(live)), raw, "the historical view must leave live responses intact");
+  assert.equal(live.details.principlesRecalled, 1);
+  assert.equal(calls[1].args.include_principles, true);
+
+  deps.callTool = async () => ({ nodes: [{ ...point, id: "h-201", status: "falsified" }] });
+  const after = await hostRecall(deps, { query: "Redis", as_of_time: "2026-09-10" });
+  assert.equal(JSON.parse(text(after)).nodes[0].invalidated_at, "2026-09-10");
+});
+
+test("a comparison recalls each referenced branch with its own seed and keeps same-ID results separate", async () => {
+  const branches = ["what-if/a", "what-if/a-copy"];
+  const { deps } = fakeHost({
+    scrubber_timestamp: "2026-09-09",
+    comparison_branch_ids: [...branches, branches[0]],
+    nodes: ["main", ...branches, "what-if/unselected"].map((branch_id) => ({
+      node_id: "w-hyp-01", case_id: "w", kind: "hypothesis", content: `premise in ${branch_id}`, branch_id,
+    })),
+  });
+  const plugins: string[] = [];
+  deps.collectRecallSeeds = async ({ branch_id, query }) => {
+    plugins.push(branch_id);
+    return [{ node_id: String(query), score: 1 }];
+  };
+  const calls: Record<string, unknown>[] = [];
+  deps.callTool = async (tool, args) => {
+    assert.equal(tool, "keystave_recall");
+    calls.push(args);
+    return {
+      nodes: [{ id: "w-hyp-01", content: args.query }],
+      edges: [{ source_id: "w-hyp-01", target_id: "d-401" }],
+    };
+  };
+  const result = await hostRecall(deps, { seed_node_id: "#w-hyp-01" });
+  assert.deepEqual(plugins, branches);
+  assert.deepEqual(calls.map((args) => args.branch_id), branches);
+  const grouped = JSON.parse(text(result)).branches;
+  for (const [i, branch] of branches.entries()) {
+    assert.equal(calls[i].as_of_time, "2026-09-09");
+    assert.equal(calls[i].query, `premise in ${branch}`);
+    assert.deepEqual(calls[i].external_seeds, [{ node_id: `premise in ${branch}`, score: 1 }]);
+    assert.equal(grouped[i].branch_id, branch);
+    assert.equal(grouped[i].nodes[0].content, `premise in ${branch}`);
+    assert.equal(grouped[i].edges[0].source_id, "w-hyp-01");
+  }
+  assert.equal(result.details.recalledCount, 2);
+  assert.equal(result.details.externalSeedCount, 2);
+});
+
+test("a lone comparison step never falls back to main, even with zero hits and an explicit query and date", async () => {
+  const { deps, calls } = fakeHost(
+    { comparison_branch_ids: ["what-if/a"], scrubber_timestamp: "2026-09-09" },
+    { keystave_recall: { nodes: [], vault_hints: { cases: [] } } },
+  );
+  const result = await hostRecall(deps, { query: "限流", seed_node_id: "#d-401", as_of_time: "2026-09-11" });
+  assert.deepEqual(calls.map(({ args }) => [args.branch_id, args.query, args.as_of_time]), [
+    ["what-if/a", "限流", "2026-09-11"],
+  ]);
+  assert.equal(JSON.parse(text(result)).branches[0].branch_id, "what-if/a");
+  assert.equal(result.details.hasVaultHints, true);
+});
+
+test("a large mainline result cannot crowd a second branch out of the comparison", async () => {
+  const { deps, calls } = fakeHost(
+    { comparison_branch_ids: ["main", "what-if/b"] },
+    { keystave_recall: { nodes: [{ id: "d-401", content: "x".repeat(20000) }] } },
+  );
+  const result = await hostRecall(deps, { query: "test" });
+  assert.deepEqual(calls.map(({ args }) => args.branch_id), ["main", "what-if/b"]);
+  assert.ok(text(result).length <= 12000);
+  const groups = JSON.parse(text(result)).branches;
+  assert.deepEqual(groups.map((b: { branch_id: string }) => b.branch_id), ["main", "what-if/b"]);
+  assert.ok(groups.every((b: { nodes: { id: string }[] }) => b.nodes[0].id === "d-401"));
+  assert.match(text(result), /clipped/);
+});
+
+test("historical seed lookup cannot borrow future text or a same-ID step from another branch", async () => {
+  const { deps, calls } = fakeHost({
+    scrubber_timestamp: "2026-09-09",
+    comparison_branch_ids: [],
+    nodes: [
+      { ...view().nodes[0], branch_id: "what-if/unselected", content: "unrelated step" },
+      { ...view().nodes[0], recorded_at: "2026-09-11", event_time: "2026-09-08" },
+    ],
+  });
+  await hostRecall(deps, { seed_node_id: "#d-401" });
+  assert.equal(calls[0].args.branch_id, "main");
+  assert.equal(calls[0].args.query, "#d-401");
+  await hostRecall(deps, { seed_node_id: "#d-401", as_of_time: "2026-09-11" });
+  assert.equal(calls[1].args.query, "终止谈判");
 });
 
 test("upsert on main writes structured nodes into the open case", async () => {

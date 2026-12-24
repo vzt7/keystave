@@ -2455,7 +2455,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     ev.stopPropagation();
     const state = api.getState();
     if (act === "discuss") {
-      api.discussNodesWithAgent?.(state.selectedNodeIds);
+      api.discussNodesWithAgent?.(selectedKeys(state));
     } else if (act === "locate") {
       locateKeys(selectedKeys(state));
     } else if (act === "clear") {

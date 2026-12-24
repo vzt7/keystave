@@ -22,7 +22,7 @@ export function selectionNodeRef(key: string) {
   return { nodeId: selectionNodeId(key), branchId: selectionBranchId(key) };
 }
 
-/** Legacy plugin and agent lists accept each document ID once, even in compare mode. */
+/** Legacy plugin lists accept each document ID once, even in compare mode. */
 export function selectedDocumentIds(keys: ReadonlySet<string>): string[] {
   const ids = Array.from(keys, selectionNodeId);
   return ids.length > 1 ? Array.from(new Set(ids)) : ids;

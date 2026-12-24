@@ -502,33 +502,58 @@ test("a fresh branch session still sends the system prompt and tools", async () 
   assert.ok(requests[0].body.tools.length >= 5, "the five Keystave tools stay declared");
 });
 
-test("agent requests carry the canvas context the user is looking at", async () => {
-  const { requests, relayLlmStream } = sseResponder([[delta({ content: "ok" }), delta({}, "stop")]]);
-  const runtime = runtimeWith(relayLlmStream, {
+test("the request, default recall and follow-up share the historical canvas slice", async () => {
+  const { requests, relayLlmStream } = sseResponder([
+    [
+      delta({ tool_calls: [{ index: 0, id: "c1", function: { name: "keystave_recall", arguments: '{"query":"投资"}' } }] }),
+      delta({}, "tool_calls"),
+    ],
+    [delta({ content: "ok" }), delta({}, "stop")],
+  ]);
+  const decision = {
+    node_id: "n-7",
+    case_id: "a",
+    kind: "decision",
+    class: "decision",
+    rank: 4,
+    status: "stale",
+    status_changes: [{ day: "2026-05-02", status: "stale" }] as const,
+    event_time: "2026-04-02",
+    recorded_at: "2026-04-02",
+    invalidated_at: null,
+    entities: [],
+    branch_id: "main",
+    content: "继续追加投资",
+    line_number: 3,
+  };
+  const calls: unknown[][] = [];
+  const live = {
     focused_node_id: "#n-7",
+    pinned_node_ids: ["n-8"],
     scrubber_timestamp: "2026-05-01",
     nodes: [
-      {
-        node_id: "n-7",
-        case_id: "a",
-        kind: "decision",
-        class: "decision",
-        rank: 4,
-        status: "stale",
-        event_time: "2026-04-02",
-        recorded_at: "2026-04-02",
-        invalidated_at: null,
-        entities: [],
-        branch_id: "main",
-        content: "继续追加投资",
-        line_number: 3,
-      },
+      decision,
+      { ...decision, node_id: "n-8", event_time: "2026-05-03", content: "暂缓追加投资" },
     ],
+  };
+  const runtime = runtimeWith(async (api, body, onData) => {
+    // The user can keep exploring while a tool call is in flight.
+    live.focused_node_id = "n-8";
+    live.scrubber_timestamp = "2026-05-04";
+    return relayLlmStream(api, body, onData);
+  }, live, async (tool, args) => {
+    calls.push([tool, args.as_of_time]);
+    return { nodes: [{ id: "n-7", status: "active" }] };
   });
   await runtime.runPrompt("这个决定还成立吗？");
-  const prompt: string = requests[0].body.messages[0].content;
-  assert.match(prompt, /<keystave_context>[\s\S]*Focused node: #n-7 \[decision, stale, @2026-04-02\] 继续追加投资/);
-  assert.match(prompt, /Time slice: 2026-05-01/);
+  assert.deepEqual(calls, [["keystave_recall", "2026-05-01"]]);
+  assert.equal(requests.length, 2);
+  for (const { body } of requests) {
+    const prompt: string = body.messages[0].content;
+    assert.match(prompt, /<keystave_context>[\s\S]*Focused node: #n-7 \[decision, active, @2026-04-02\] 继续追加投资/);
+    assert.match(prompt, /Time slice: 2026-05-01/);
+    assert.doesNotMatch(prompt, /#n-8|暂缓追加投资/);
+  }
 });
 
 /** Answers summary requests (no tools) with `summarize(body)` and agent turns with a long reply. */

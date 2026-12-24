@@ -515,6 +515,8 @@ export class HeadlessWorkbenchHost {
             maturity: n.maturity,
             rank: n.rank,
             status: n.status,
+            status_changes: n.status_changes,
+            is_branch_step: n.is_branch_step,
             event_time: n.event_time ?? null,
             recorded_at: n.recorded_at ?? "",
             invalidated_at: n.invalidated_at ?? null,

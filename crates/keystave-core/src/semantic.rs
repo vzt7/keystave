@@ -25,6 +25,7 @@ mod config;
 mod credentials;
 mod documents;
 mod index;
+mod organizer_pairs;
 mod provider;
 mod scheduler;
 mod search;
@@ -53,6 +54,7 @@ pub use config::{
     SEMANTIC_RECALL_PLUGIN_ID, SOURCE_INDEX_CONSENT_SETTING,
 };
 pub use index::{vectors_db_path, VECTORS_DB_FILE};
+pub use organizer_pairs::{organizer_pairs, organizer_vector_stamp, OrganizerPairs};
 pub use provider::{prefetch_mcp_recall_seeds, PrecomputedSemanticRecall, SemanticSeedProvider};
 pub(crate) use scheduler::{schedule_cli_background_sync, schedule_cli_source_check};
 pub use search::{

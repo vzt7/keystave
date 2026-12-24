@@ -51,7 +51,7 @@ fn f32_to_f16(value: f32) -> u16 {
 }
 
 /// Converts IEEE-754 binary16 (`f16`) bits back into `f32`.
-fn f16_to_f32(bits: u16) -> f32 {
+pub(super) fn f16_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits & 0x8000) << 16;
     let exp = u32::from((bits >> 10) & 0x1f);
     let mant = u32::from(bits & 0x03ff);

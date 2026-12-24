@@ -1,0 +1,235 @@
+//! Cold-start candidate selection over the complete extracted point set.
+use std::collections::BTreeMap;
+use std::fs;
+
+use keystave_core::{
+    semantic::{
+        organizer_pairs, organizer_vector_stamp, OrganizerPairs, SEMANTIC_RECALL_PLUGIN_ID,
+    },
+    vault::{OrganizerContextNode, OrganizerEdge},
+    Vault,
+};
+use serde_json::json;
+use tempfile::TempDir;
+
+type Hints = BTreeMap<String, Vec<String>>;
+
+fn point(id: &str, text: &str) -> OrganizerContextNode {
+    OrganizerContextNode {
+        id: id.into(),
+        kind: "fact".into(),
+        owned: true,
+        content: text.into(),
+        sources: vec![format!("sources/notes/{id}.md#L1")],
+        edges: vec![],
+    }
+}
+
+fn local(points: &[OrganizerContextNode], hints: &Hints) -> OrganizerPairs {
+    let d = TempDir::new().unwrap();
+    let root = d.path().join("project");
+    let home = d.path().join("home");
+    assert!(organizer_vector_stamp(&root, &home).is_none());
+    let found = organizer_pairs(&root, &home, points, hints, |_, _| false).unwrap();
+    assert!(found.vectors.is_none());
+    assert!(!root.exists() && !home.exists());
+    found
+}
+
+fn has(found: &OrganizerPairs, a: &str, b: &str) -> bool {
+    found
+        .pairs
+        .iter()
+        .any(|(x, y)| (x == a && y == b) || (x == b && y == a))
+}
+
+#[test]
+fn distant_paraphrases_match_in_both_orders_without_a_vector_index() {
+    let mut points = vec![
+        point("policy", "接口应按业务流水号保证幂等。"),
+        point("tea", "临睡前喝了浓茶，那一夜我躺到凌晨还睁着眼。"),
+        point("tool", "Dashboard logs are archived in a separate bucket."),
+    ];
+    for i in 0..2048 {
+        let topic = ["修整草坪", "景区停车", "图书借阅", "小组出勤"][i % 4];
+        points.push(point(
+            &format!("n-{i}"),
+            &format!("第 {i} 次工作记录，{topic}统计。"),
+        ));
+    }
+    points.extend([
+        point("double-click", "我按了两次付款按钮，卡里只扣了一笔。"),
+        point("sleep", "Caffeine in the evening can delay sleep onset."),
+        point(
+            "manual",
+            &format!(
+                "{}CypressBlueprint{}",
+                "甲".repeat(4_000),
+                "乙".repeat(4_000)
+            ),
+        ),
+    ]);
+    let hints = BTreeMap::from([
+        ("policy".into(), vec!["支付幂等".into(), "重复扣款".into()]),
+        (
+            "double-click".into(),
+            vec!["重复扣款".into(), "支付幂等".into(), "重复扣款".into()],
+        ),
+        (
+            "tea".into(),
+            vec!["咖啡因".into(), "ＣＡＦＦＥＩＮＥ".into()],
+        ),
+        ("tool".into(), vec!["Cypress Blueprint".into()]),
+    ]);
+    let found = local(&points, &hints);
+    assert!(has(&found, "policy", "double-click"));
+    assert!(has(&found, "tea", "sleep"));
+    assert!(has(&found, "tool", "manual"));
+    assert_eq!(
+        found.pairs.len(),
+        3,
+        "repeated templates should not flood the queue"
+    );
+    points.reverse();
+    assert_eq!(local(&points, &hints), found);
+    points.rotate_left(179);
+    assert_eq!(local(&points, &hints), found);
+}
+
+#[test]
+fn cross_note_candidates_respect_source_scope_ownership_and_both_edge_directions() {
+    let mut a = point("a", "每日检查平板电池电量。");
+    let mut b = point("b", "平板电池需要更换。");
+    b.owned = false;
+    let run = |a: &OrganizerContextNode, b: &OrganizerContextNode| {
+        local(&[a.clone(), b.clone()], &Hints::new()).pairs
+    };
+    assert_eq!(run(&a, &b), vec![("a".into(), "b".into())]);
+    a.owned = false;
+    assert!(run(&a, &b).is_empty());
+    a.owned = true;
+    b.sources
+        .push("sources/notes/a.md#L8-L10 \"Extract\"".into());
+    assert!(run(&a, &b).is_empty());
+    b.sources.pop();
+    b.edges.push(OrganizerEdge {
+        relation: "falsifies".into(),
+        target: "a".into(),
+    });
+    assert!(run(&a, &b).is_empty());
+    b.edges.clear();
+    a.edges.push(OrganizerEdge {
+        relation: "links".into(),
+        target: "b".into(),
+    });
+    assert!(run(&a, &b).is_empty());
+}
+
+#[test]
+fn common_neighbors_boost_weak_terms_but_not_an_entire_star_graph() {
+    let neighbor = point("central", "周五会议日程");
+    let mut left = point("a", "Schedule backup");
+    let mut right = point("b", "Manual backup");
+    let mut other = point("c", "摄影展改期");
+    for node in [&mut left, &mut right, &mut other] {
+        node.edges.push(OrganizerEdge {
+            relation: "depends_on".into(),
+            target: "central".into(),
+        });
+    }
+    let points = [neighbor, left, right, other];
+    let found = local(&points, &Hints::new());
+    assert_eq!(found.pairs.len(), 1);
+    assert!(has(&found, "a", "b"));
+    // If one spoke was written by a previous review, rebuilding the same
+    // index must not treat that output as a new reason to review a and b.
+    let tmp = TempDir::new().unwrap();
+    let reranked = organizer_pairs(
+        tmp.path(),
+        tmp.path(),
+        &points,
+        &Hints::new(),
+        |from, to| from == "a" && to == "central",
+    )
+    .unwrap();
+    assert!(reranked.pairs.is_empty());
+}
+
+#[test]
+fn a_within_note_edge_combines_weak_clues_without_cross_note_feedback() {
+    let a = point("a", "Nightly backup stalled during resume");
+    let mut b = point("b", "Cannot start backup");
+    let mut c = point("c", "Resume failed");
+    let mut d = point("d", "Library opening hours");
+    let found = |b: &OrganizerContextNode, c: &OrganizerContextNode, d: &OrganizerContextNode| {
+        local(&[a.clone(), b.clone(), c.clone(), d.clone()], &Hints::new())
+    };
+    b.edges.push(OrganizerEdge {
+        relation: "links".into(),
+        target: "c".into(),
+    });
+    assert!(found(&b, &c, &d).pairs.is_empty());
+    c.sources = b.sources.clone();
+    d.sources = b.sources.clone();
+    c.edges.push(OrganizerEdge {
+        relation: "links".into(),
+        target: "d".into(),
+    });
+    let ranked = found(&b, &c, &d);
+    assert_eq!(ranked.pairs.len(), 2);
+    assert!(has(&ranked, "a", "b") && has(&ranked, "a", "c"));
+}
+
+#[test]
+fn plugin_requires_both_permissions_and_stamps_follow_model_and_cache_changes() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let root = tmp.path().join("project");
+    let _vault = Vault::init_bare(&root).unwrap();
+    let key = root.canonicalize().unwrap();
+    let points = [point("left", "电动自行车"), point("right", "自行车锁坏了")];
+    let stamp = || organizer_vector_stamp(&root, &home);
+    let pairs = || organizer_pairs(&root, &home, &points, &Hints::new(), |_, _| false).unwrap();
+    let config = |enabled, consent, model: &str, top_k| {
+        fs::write(home.join("plugins.json"),json!({
+            "enabled_map":{SEMANTIC_RECALL_PLUGIN_ID:enabled},
+            "settings":{SEMANTIC_RECALL_PLUGIN_ID:{
+                "model":model,"topK":top_k,"indexSourcesConsent":{(key.to_str().unwrap()):consent}
+            }}
+        }).to_string()).unwrap();
+    };
+    config(true, true, "a", 4);
+    assert!(stamp().is_none());
+    fs::write(
+        root.join(".keystave/plugin-state.json"),
+        json!({
+            "settings":{SEMANTIC_RECALL_PLUGIN_ID:{"indexSources":true}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let on = stamp().unwrap();
+    assert_eq!(pairs().vectors, Some((0, 2)));
+    assert!(has(&pairs(), "left", "right"));
+    config(true, true, "b", 4);
+    let changed = stamp().unwrap();
+    assert_ne!(changed, on);
+    config(true, true, "b", 5);
+    let tuned = stamp().unwrap();
+    assert_ne!(tuned, changed);
+    fs::write(root.join(".keystave/vectors.sqlite"), b"broken cache").unwrap();
+    let corrupted = stamp().unwrap();
+    assert_ne!(corrupted, tuned);
+    assert!(has(&pairs(), "left", "right"));
+    fs::write(
+        root.join(".keystave/vectors.sqlite-wal"),
+        b"simulated delayed write",
+    )
+    .unwrap();
+    assert_ne!(stamp().unwrap(), corrupted);
+    config(true, false, "a", 4);
+    assert!(stamp().is_none() && pairs().vectors.is_none());
+    config(false, true, "a", 4);
+    assert!(stamp().is_none() && pairs().vectors.is_none());
+}

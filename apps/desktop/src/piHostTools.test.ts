@@ -341,6 +341,27 @@ test("invalidate finds the case of its target and reports the cascade", async ()
   await assert.rejects(hostInvalidate(deps, { target_node_id: "x-1" }), /not in this project/);
 });
 
+test("document reads preserve the entire Markdown including a long UTF-8 tail", async () => {
+  const content = "文".repeat(70_001) + "\r\n末尾𠮷\n";
+  const { deps } = fakeHost({}, { keystave_read_document: { content, truncated: false } });
+  const [read] = buildHostDocumentTools(deps);
+  const result = await read.execute("1", { path: "sources/long.md" });
+  assert.equal(text(result), `sources/long.md (${Buffer.byteLength(content)} bytes)\n\n${content}`);
+});
+
+test("large source lists and project overviews remain complete, parseable JSON", async () => {
+  const sources = Array.from({ length: 250 }, (_, index) => ({
+    rel_path: `sources/notes/document-${index}.md`, extracted: false, citation_count: 0,
+  }));
+  const inventory = { total_sources: sources.length, sources };
+  const summary = { cases: [], schema_findings: [{ message: "文".repeat(12_001) }] };
+  const { calls, deps } = fakeHost({}, { keystave_list_sources: inventory, keystave_overview: summary });
+  const [, , overview, list] = buildHostDocumentTools(deps);
+  assert.deepEqual(JSON.parse(text(await list.execute("1", { limit: 0 }))), inventory);
+  assert.deepEqual(calls[0].args, { limit: 0 });
+  assert.deepEqual(JSON.parse(text(await overview.execute("2", { include_findings: true }))), summary);
+});
+
 test("document tools read, edit with an undoable diff, list sources, and give an overview", async () => {
   const { calls, deps } = fakeHost({}, {
     keystave_read_document: { content: "---\ntitle: W\n---\n- [fact] #f-102 失约", bytes: 40, truncated: false },

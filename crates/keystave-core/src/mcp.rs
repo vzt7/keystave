@@ -1542,7 +1542,7 @@ fn execute_single_vault_tool(
             let limit = args
                 .get("limit")
                 .and_then(Value::as_u64)
-                .map(|n| (n as usize).min(200))
+                .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
                 .unwrap_or(50);
             let sources = vault.list_sources(dir, unextracted_only, query, limit)?;
             let inventory = vault.source_inventory_summary(0)?;
@@ -1559,12 +1559,13 @@ fn execute_single_vault_tool(
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow::anyhow!("Missing 'path' string"))?;
-            let (clean_rel, content, truncated) = vault.read_document(path, 200_000)?;
-            Ok(json!({
+            let (clean_rel, content, truncated) = vault.read_document(path, 0)?;
+            let mut result = json!({
                 "path": clean_rel,
-                "content": content,
                 "truncated": truncated,
-            }))
+            });
+            result["content"] = Value::String(content);
+            Ok(result)
         }
         _ => anyhow::bail!("Unknown MCP tool: {tool_name}"),
     }
@@ -1997,7 +1998,7 @@ pub fn mcp_tool_definitions() -> Value {
                     "dir": { "type": "string", "description": "Optional subdirectory under sources/ to filter by" },
                     "unextracted_only": { "type": "boolean", "default": false, "description": "Return only source documents not yet cited by any case node" },
                     "query": { "type": "string", "description": "Optional case-insensitive substring filter on path or title" },
-                    "limit": { "type": "integer", "default": 50, "description": "Maximum number of source entries to return (1..200)" }
+                    "limit": { "type": "integer", "minimum": 0, "default": 50, "description": "Maximum number of matching notes to return. Use 0 for all matches." }
                 }
             }
         },
@@ -2005,7 +2006,7 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_read_document",
             "title": "Read a vault document",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            "description": "Call when you need the full text of a source note, case, or principle in the project. Reads a Markdown or text document by logical rel_path (`sources/<subpath>`, `cases/<slug>.md`, or `principles/<slug>.md`), capped at 200 KB.",
+            "description": "Call when you need the full text of a source note, case, or principle in the project. Reads a Markdown or text document by logical rel_path (`sources/<subpath>`, `cases/<slug>.md`, or `principles/<slug>.md`).",
             "inputSchema": {
                 "type": "object",
                 "required": ["path"],

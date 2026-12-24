@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::helpers::{default_active_file, normalize_rel_path_slashes, same_path};
 use super::types::{
     AgentToolOutcome, BuiltinMcpDispatchResult, WorkbenchRevisions, AGENT_CHANNEL,
-    AGENT_DIFF_PREVIEW_CHARS, AGENT_READ_LIMIT_BYTES,
+    AGENT_DIFF_PREVIEW_CHARS,
 };
 use super::WorkbenchController;
 
@@ -112,8 +112,8 @@ impl WorkbenchController {
         Ok(serde_json::to_value(outcome)?)
     }
 
-    /// Reads a project-relative document (`cases/...`, `sources/...`, `principles/...`,
-    /// `what-if/...`) under `vault_root`, truncating safely at `AGENT_READ_LIMIT_BYTES`.
+    /// Reads a complete UTF-8 document (`cases/...`, `sources/...`, `principles/...`,
+    /// `what-if/...`) under `vault_root`.
     pub fn read_document_in_root(vault_root: &Path, args: &Value) -> Result<Value> {
         let rel_path = args
             .get("path")
@@ -123,17 +123,13 @@ impl WorkbenchController {
         let abs_path = Vault::resolve_rel_path_in_root(vault_root, &clean_rel)?;
         let text =
             fs::read_to_string(&abs_path).with_context(|| format!("{clean_rel} does not exist"))?;
-        let truncated = text.len() > AGENT_READ_LIMIT_BYTES;
-        let mut end = text.len().min(AGENT_READ_LIMIT_BYTES);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        Ok(json!({
+        let mut result = json!({
             "path": clean_rel,
-            "content": &text[..end],
-            "truncated": truncated,
+            "truncated": false,
             "bytes": text.len(),
-        }))
+        });
+        result["content"] = Value::String(text);
+        Ok(result)
     }
 
     fn agent_read_document(&self, args: &Value) -> Result<Value> {

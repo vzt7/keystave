@@ -49,16 +49,36 @@ function oneLine(text: string): string {
 
 function errorText(err: unknown): string {
   if (typeof err === "string") return oneLine(err);
-  const e = err as { message?: unknown; error?: unknown } | null;
-  if (typeof e?.message === "string") return oneLine(e.message);
-  if (e?.error !== undefined) return errorText(e.error);
-  return "";
+  const e = err as { message?: unknown; error?: unknown; code?: unknown; type?: unknown } | null;
+  if (typeof e?.message === "string" && e.message.trim()) return oneLine(e.message);
+  if (e?.error != null) return errorText(e.error);
+  return oneLine([e?.code, e?.type].find(v => typeof v === "string") ?? "");
+}
+
+// Inspect structured codes as well as messages. Some compatible providers return
+// a generic message with a specific code, or only a code in an SSE error event.
+export function isContextOverflow(body: unknown): boolean {
+  const e = body as { error?: unknown; message?: unknown; code?: unknown; type?: unknown } | null;
+  if (e?.error != null && isContextOverflow(e.error)) return true;
+  return [body, e?.code, e?.type, e?.message].some(value => {
+    if (typeof value !== "string") return false;
+    const s = value.replace(/[_-]+/g, " ");
+    if (/rate limit|tokens per (?:minute|second)|tokens?\/min/i.test(s)) return false;
+    return /context (?:length|window|size|limit|overflow|exceeded)|(?:prompt|input|messages?) (?:is |are )?too long/i.test(s) ||
+      /too many (?:input |prompt )?tokens|(?:prompt|input|request).{0,60}(?:exceed|longer than).{0,65}(?:tokens?|n ctx)/i.test(s) ||
+      /上下文.{0,20}(?:超|长度|窗口)|(?:超出|超过).{0,20}上下文|输入过长/.test(s);
+  });
 }
 
 /** `HTTP <status>: <provider message>` for a non-2xx provider response. */
 export function describeHttpError(status: number, body: unknown): string {
-  const detail = errorText(body);
+  const detail = providerErrorText(body);
   return detail ? `HTTP ${status}: ${detail}` : `HTTP ${status}`;
+}
+
+function providerErrorText(body: unknown): string {
+  const detail = errorText(body);
+  return isContextOverflow(body) && !isContextOverflow(detail) ? "Model context window exceeded." : detail;
 }
 
 const TRANSIENT_STATUS = /^HTTP (408|409|425|429|500|502|503|504|520|522|524|529)\b/;
@@ -70,6 +90,7 @@ const TRANSIENT_TEXT =
  * or a dropped connection. A refused request (bad key, malformed body) is reported at once.
  */
 export function isTransientProviderError(message: string): boolean {
+  if (isContextOverflow(message)) return false;
   if (/^HTTP 4\d\d\b/.test(message) && !TRANSIENT_STATUS.test(message)) return false;
   return TRANSIENT_STATUS.test(message) || TRANSIENT_TEXT.test(message);
 }
@@ -170,6 +191,10 @@ export class AssistantStreamBuilder {
 
   finish(reason: StreamStopReason = "stop") {
     if (this.closed) return;
+    if (reason === "length") {
+      this.fail("The model reached its output limit. The response is incomplete.");
+      return;
+    }
     this.closeOpenBlock();
     if (this.message.content.length === 0) {
       this.fail("The model returned an empty reply.");
@@ -305,7 +330,7 @@ class ThinkTagSplitter {
   }
 }
 
-const OPENAI_FINISH: Record<string, StreamStopReason> = { length: "length", tool_calls: "toolUse" };
+const OPENAI_FINISH: Record<string, StreamStopReason> = { length: "length", max_tokens: "length", tool_calls: "toolUse" };
 
 /** OpenAI-compatible `/chat/completions` (OpenAI, DeepSeek, OpenRouter, Ollama, magpie...). */
 export function createOpenAiChatDecoder(builder: AssistantStreamBuilder): ProviderStreamDecoder {
@@ -314,7 +339,7 @@ export function createOpenAiChatDecoder(builder: AssistantStreamBuilder): Provid
 
   const applyChunk = (chunk: any) => {
     if (chunk?.error) {
-      builder.fail(errorText(chunk.error) || "Provider stream error");
+      builder.fail(providerErrorText(chunk.error) || "Provider stream error");
       return;
     }
     if (chunk?.usage) {
@@ -322,6 +347,10 @@ export function createOpenAiChatDecoder(builder: AssistantStreamBuilder): Provid
     }
     const choice = chunk?.choices?.[0];
     if (!choice) return;
+    if (choice.error || choice.finish_reason === "error" || isContextOverflow(choice.finish_reason)) {
+      builder.fail(providerErrorText(choice.error ?? choice.finish_reason) || "Provider stream error");
+      return;
+    }
     const d = choice.delta ?? choice.message ?? {};
     const reasoning = d.reasoning_content ?? d.reasoning;
     if (typeof reasoning === "string") builder.appendThinking(reasoning);

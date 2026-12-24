@@ -210,8 +210,6 @@ pub const AGENT_CHANNEL: &str = "agent";
 /// write creates it; nothing ever falls back to the starter sample `2025-w-partnership`.
 pub(super) const INBOX_CASE_ID: &str = "inbox-dump";
 
-/// A document read by the assistant is cut here (the request budget is smaller still).
-pub(super) const AGENT_READ_LIMIT_BYTES: usize = 200 * 1024;
 pub(super) const AGENT_DIFF_PREVIEW_CHARS: usize = 400;
 
 #[derive(Debug, Clone, Serialize)]

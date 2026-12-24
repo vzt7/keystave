@@ -1063,3 +1063,33 @@ test("abortSession stops an in-flight turn via AbortSignal, preserves partial ma
   assert.equal(followResult.errorMessage, undefined);
   assert.equal(followResult.assistantMarkdown, "新问题回答完成");
 });
+
+test("explicit document reads reach the current provider turn in full before a real context refusal", async () => {
+  const source = "较长的章节\n".repeat(60_000) + "这是文件的最后一行";
+  const { requests, relayLlmStream } = sseResponder([
+    [delta({ tool_calls: [{ index: 0, id: "c1", function: {
+      name: "keystave_read_document", arguments: '{"path":"sources/book.md"}',
+    } }] }, "tool_calls")],
+    [{ error: { code: "context_length_exceeded", message: "Please try again" } }],
+  ]);
+  const runtime = runtimeWith(relayLlmStream, {}, async () => ({ content: source, truncated: false }));
+  const result = await runtime.runPrompt("阅读整篇笔记");
+  assert.equal(requests.length, 2);
+  assert.ok(requests[1].body.messages.at(-1).content.endsWith(source));
+  assert.match(result.errorMessage ?? "", /context window/i);
+  assert.match(describeHttpError(400, { error: { code: "context_length_exceeded" } }), /context_length_exceeded/);
+});
+
+test("chat surfaces output limits and never runs a truncated tool call", async () => {
+  const { requests, relayLlmStream } = sseResponder([[
+    delta({ tool_calls: [{ index: 0, id: "c1", function: {
+      name: "keystave_read_document", arguments: '{"path":"sources/book.md"}',
+    } }] }, "length"),
+  ]]);
+  let calls = 0;
+  const runtime = runtimeWith(relayLlmStream, {}, async () => { calls++; return {}; });
+  const result = await runtime.runPrompt("检查笔记");
+  assert.equal(calls, 0);
+  assert.equal(requests.length, 1);
+  assert.match(result.errorMessage ?? "", /output limit/);
+});

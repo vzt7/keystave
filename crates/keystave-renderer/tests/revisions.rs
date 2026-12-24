@@ -4,6 +4,19 @@ use serde_json::json;
 use tempfile::TempDir;
 
 #[test]
+fn assistant_reads_long_utf8_source_in_full() {
+    let tmp = TempDir::new().expect("tempdir");
+    let content = format!("{}\r\n末尾𠮷\n", "文".repeat(70_001));
+    std::fs::write(tmp.path().join("long.md"), &content).expect("write note");
+
+    let args = json!({ "path": "sources/long.md" });
+    let doc = WorkbenchController::read_document_in_root(tmp.path(), &args).expect("read note");
+    assert_eq!(doc["truncated"], false);
+    assert_eq!(doc["bytes"], content.len());
+    assert_eq!(doc["content"], content);
+}
+
+#[test]
 fn revision_counters_stay_constant_across_read_only_calls() {
     let tmp = TempDir::new().expect("tempdir");
     let vault = Vault::init(tmp.path()).expect("init vault");

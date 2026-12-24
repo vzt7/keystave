@@ -13,13 +13,13 @@
 //! on the workbench), and they hand back model ids or a status line, never a raw response body.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Result};
+use anyhow::{bail, ensure, Result};
 use keystave_core::RouterSection;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -34,7 +34,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REQUEST_ID_CHARS: usize = 64;
 /// Listing models and the connection test are interactive, so they give up sooner.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+/// Memory guard on one decoded SSE payload or one non-streaming body. SSE
+/// framing can dwarf the generated text, and events are forwarded individually.
+const MAX_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ERROR_CHARS: usize = 240;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LlmApi {
@@ -115,11 +117,7 @@ pub fn relay_stream(
             body: Some(body),
         });
     }
-    let reader = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_RESPONSE_BYTES)
-        .reader();
+    let reader = response.body_mut().as_reader();
     for_each_sse_data(BufReader::new(reader), |data| {
         !cancelled.load(Ordering::Relaxed) && on_data(data)
     })?;
@@ -131,24 +129,38 @@ pub fn relay_stream(
 fn for_each_sse_data(
     mut reader: impl BufRead,
     mut on_data: impl FnMut(String) -> bool,
-) -> std::io::Result<()> {
+) -> Result<()> {
+    const MAX_LINE_BYTES: usize = MAX_BUFFER_BYTES + b"data: \r\n".len();
+    const TOO_LARGE: &str =
+        "Provider response too large. A single SSE event exceeded the 16 MiB buffer limit.";
     let mut raw = Vec::new();
-    let mut data: Vec<String> = Vec::new();
+    let mut data: Option<String> = None;
     loop {
         raw.clear();
-        let n = reader.read_until(b'\n', &mut raw)?;
+        // Bound read_until itself in case the server never sends a newline.
+        let n = reader
+            .by_ref()
+            .take((MAX_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut raw)?;
+        ensure!(n <= MAX_LINE_BYTES, TOO_LARGE);
         let line = String::from_utf8_lossy(&raw);
         let line = line.trim_end_matches(['\n', '\r']);
         if n == 0 || line.is_empty() {
-            if !data.is_empty() && !on_data(data.join("\n")) {
+            if data.take().is_some_and(|event| !on_data(event)) {
                 return Ok(());
             }
-            data.clear();
             if n == 0 {
                 return Ok(());
             }
         } else if let Some(rest) = line.strip_prefix("data:") {
-            data.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            let payload = rest.strip_prefix(' ').unwrap_or(rest);
+            let preceding = data.as_ref().map_or(0, |s| s.len() + 1);
+            ensure!(preceding + payload.len() <= MAX_BUFFER_BYTES, TOO_LARGE);
+            let event = data.get_or_insert_default();
+            if preceding > 0 {
+                event.push('\n');
+            }
+            event.push_str(payload);
         }
     }
 }
@@ -284,12 +296,21 @@ fn authorized<B>(
 }
 
 fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String> {
-    Ok(response
+    // Count decoded bytes, including for compressed and chunked responses.
+    // One extra byte distinguishes an exact fit from a truncated body.
+    let mut bytes = Vec::new();
+    response
         .body_mut()
         .with_config()
-        .limit(MAX_RESPONSE_BYTES)
         .lossy_utf8(true)
-        .read_to_string()?)
+        .reader()
+        .take((MAX_BUFFER_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_BUFFER_BYTES,
+        "Provider response too large. A non-streaming response exceeded the 16 MiB buffer limit."
+    );
+    Ok(String::from_utf8(bytes)?)
 }
 
 /// The smallest request that proves the key, endpoint and model id all work. OpenAI's own
@@ -1184,6 +1205,74 @@ mod tests {
     }
 
     #[test]
+    fn relay_stream_does_not_limit_cumulative_sse_bytes() {
+        let chunk = "x".repeat(4096);
+        let count = MAX_BUFFER_BYTES / chunk.len() + 1;
+        let mut body = format!("data: {chunk}\n\n").repeat(count);
+        body.push_str("data: [DONE]\n\n");
+        let (port, server) = serve_once_with("200 OK", "text/event-stream", body);
+        let mut received = 0;
+        let outcome = relay_stream(
+            &draft("openai", port, "sk-test"),
+            LlmApi::OpenAiChat,
+            &json!({ "model": "m", "stream": true }),
+            &AtomicBool::new(false),
+            |event| {
+                if received < count {
+                    assert_eq!(event, chunk);
+                } else {
+                    assert_eq!(event, "[DONE]");
+                }
+                received += 1;
+                true
+            },
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert!(outcome.body.is_none());
+        assert_eq!(received, count + 1);
+    }
+
+    #[test]
+    fn sse_buffer_guard_handles_exact_fit_unterminated_and_multiline_events() {
+        for tail in ["\r\n\r\n", "excess without newline", "\ndata:\n\n"] {
+            let input = "data: "
+                .as_bytes()
+                .chain(std::io::repeat(b'x').take(MAX_BUFFER_BYTES as u64))
+                .chain(tail.as_bytes());
+            let mut seen = Vec::new();
+            let result = for_each_sse_data(BufReader::new(input), |event| {
+                seen.push(event.len());
+                true
+            });
+            if tail == "\r\n\r\n" {
+                result.unwrap();
+                assert_eq!(seen, [MAX_BUFFER_BYTES]);
+            } else {
+                let error = result.unwrap_err().to_string();
+                assert!(error.starts_with("Provider response too large"));
+                assert!(error.contains("SSE event"));
+                assert!(seen.is_empty(), "never dispatch a partial event");
+            }
+        }
+    }
+
+    #[test]
+    fn nonstreaming_buffer_guard_accepts_exact_fit_and_reports_overflow() {
+        let response = |len| {
+            ureq::http::Response::new(ureq::Body::builder().reader(std::io::repeat(b'x').take(len)))
+        };
+        let bytes = MAX_BUFFER_BYTES as u64;
+        assert_eq!(
+            read_body(&mut response(bytes)).unwrap().len(),
+            MAX_BUFFER_BYTES
+        );
+        let error = read_body(&mut response(bytes + 1)).unwrap_err().to_string();
+        assert!(error.starts_with("Provider response too large"));
+        assert!(error.contains("non-streaming response"));
+    }
+
+    #[test]
     fn relay_stream_returns_errors_and_unstreamed_answers_whole() {
         let (port, server) = serve_once("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
         let outcome = relay_stream(
@@ -1303,8 +1392,9 @@ mod tests {
     fn serve_once_with(
         status: &'static str,
         content_type: &'static str,
-        body: &'static str,
+        body: impl Into<String>,
     ) -> (u16, std::thread::JoinHandle<String>) {
+        let body = body.into();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let server = std::thread::spawn(move || {

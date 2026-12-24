@@ -57,6 +57,57 @@ fn text(response: &Value) -> String {
 }
 
 #[test]
+fn list_sources_honors_default_large_and_unlimited_filtered_requests() {
+    let (tmp, mut vault) = fresh_vault();
+    let dir = tmp.path().join("batch");
+    fs::create_dir(&dir).expect("create source folder");
+    for i in 0..202 {
+        fs::write(dir.join(format!("note-{i}.md")), "原文").expect("write source");
+    }
+    fs::write(tmp.path().join("outside.md"), "other").expect("write unrelated source");
+
+    for (limit, expected) in [(None, 50), (Some(201), 201), (Some(0), 202)] {
+        let mut args = json!({ "dir": "batch" });
+        if let Some(limit) = limit {
+            args["limit"] = json!(limit);
+        }
+        let reply = rpc(
+            &mut vault,
+            "tools/call",
+            json!({ "name": "keystave_list_sources", "arguments": args }),
+        );
+        assert_eq!(reply["result"]["isError"], false, "{}", text(&reply));
+        let result = &reply["result"]["structuredContent"];
+        assert_eq!(result["returned"], expected);
+        let sources = result["sources"].as_array().expect("sources");
+        assert_eq!(sources.len(), expected);
+        assert!(sources.iter().all(|s| s["rel_path"]
+            .as_str()
+            .unwrap()
+            .starts_with("sources/batch/")));
+    }
+}
+
+#[test]
+fn read_document_returns_complete_utf8_in_both_mcp_representations() {
+    let (tmp, mut vault) = fresh_vault();
+    let content = format!("{}\r\n末尾𠮷\n", "文".repeat(70_001));
+    fs::write(tmp.path().join("long.md"), &content).expect("write note");
+
+    let reply = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_read_document", "arguments": { "path": "sources/long.md" } }),
+    );
+    assert_eq!(reply["result"]["isError"], false, "{}", text(&reply));
+    let doc = &reply["result"]["structuredContent"];
+    assert_eq!(doc["truncated"], false);
+    assert_eq!(doc["content"], content);
+    let plain: Value = serde_json::from_str(&text(&reply)).expect("JSON text");
+    assert_eq!(&plain, doc);
+}
+
+#[test]
 fn tools_carry_annotations_so_clients_can_tell_reads_from_writes() {
     let (_tmp, mut vault) = fresh_vault();
     let tools = rpc(&mut vault, "tools/list", json!({}))["result"]["tools"].clone();

@@ -233,28 +233,14 @@ test("two-phase onboarding prompts forbid writes in Phase 1 and require confirma
   });
   assert.ok(planBatchEn.includes("30 pending or updated source document(s)"));
   assert.equal(planBatchEn.includes("selected source document"), false);
-  assert.ok(planBatchEn.includes("`sources/doc-24.md`"));
-  assert.equal(planBatchEn.includes("`sources/doc-25.md`"), false, "inline path list caps at 24 entries");
-  assert.ok(planBatchEn.includes("and 6 more (30 total; call `keystave_list_sources`"));
+  assert.ok(planBatchEn.includes("`sources/doc-30.md`"));
+  assert.ok(!planBatchEn.includes("keystave_list_sources"));
   assert.ok(planBatchEn.includes("existing `cases/*.md`"));
-
-  const subset = {
-    projectName: "Arch",
-    selectedSources: largeBatchEn.slice(1),
-    scopeKind: "pending_batch",
-    lang: "en",
-  } as const;
-  for (const prompt of [
-    buildColdStartScanPlanPrompt({ ...subset, totalSources: 30 }),
-    buildExternalMcpOnboardPrompt({ ...subset, projectId: "arch", unextractedCount: 30 }),
-  ]) {
-    assert.ok(prompt.includes("`sources/doc-30.md`"));
-    assert.ok(!prompt.includes("`sources/doc-1.md`"));
-    assert.ok(!prompt.includes("keystave_list_sources"));
-  }
 
   const execZh = buildColdStartExecutePrompt("zh");
   assert.ok(execZh.includes("已确认"));
+  assert.ok(execZh.includes("只读取已确认计划中的原始文档"));
+  assert.ok(buildColdStartExecutePrompt("en").includes("Read only the source notes in the confirmed plan"));
   assert.ok(execZh.includes("@source:"));
 
   const kickoff = buildModeKickoffInterviewPrompt("系统升级", "adr_architect", "zh");
@@ -281,6 +267,27 @@ test("two-phase onboarding prompts forbid writes in Phase 1 and require confirma
   });
   assert.ok(mcpBatchZh.includes("2 篇待提炼或已更新文档"));
   assert.ok(mcpBatchZh.includes("已有 cases/*.md"));
+});
+
+test("built-in and MCP scan prompts preserve exactly the checked paths even beyond 24 notes", () => {
+  const paths = Array.from({ length: 32 }, (_, i) => `sources/笔记/doc-${i + 1}.md`);
+  const selectedSources = paths.filter((_, i) => i !== 0 && i !== 24);
+  for (const lang of ["zh", "en"] as const) {
+    for (const scopeKind of ["selected", "pending_batch"] as const) {
+      const input = { lang, scopeKind, projectName: "Arch", selectedSources };
+      // A caller can know the full inventory or just the number of checked rows.
+      for (const count of [paths.length, selectedSources.length]) {
+        for (const prompt of [
+          buildColdStartScanPlanPrompt({ ...input, totalSources: count }),
+          buildExternalMcpOnboardPrompt({ ...input, projectId: "arch", unextractedCount: count }),
+        ]) {
+          assert.deepEqual(prompt.match(/sources\/笔记\/doc-\d+\.md/g), selectedSources);
+          assert.doesNotMatch(prompt, /keystave_list_sources/);
+          assert.match(prompt, lang === "zh" ? /只读取/ : /read only/i);
+        }
+      }
+    }
+  }
 });
 
 test("pickBestLocalRuntime picks the first reachable local server with models", () => {

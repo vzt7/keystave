@@ -10,9 +10,8 @@ import { Type, type Static } from "typebox";
 import type { ModeSchemaManifest } from "./types.ts";
 import { dayOf, isNodeKnownAsOf } from "./workbench/canvas/asOfTime.ts";
 
-/** Model-visible tool output is clipped here; the request budget trims further if needed. */
+/** Keep recall results and mutation receipts compact. */
 const RESULT_CHARS = 12000;
-const DOCUMENT_CHARS = 30000;
 const DIFF_LINE_CHARS = 160;
 const EDGE_FIELDS = ["causes", "supports", "depends_on", "links", "falsifies", "supersedes"] as const;
 
@@ -573,7 +572,7 @@ const ListSourcesParamsSchema = Type.Object({
     Type.Boolean({ description: "When true, return only source notes not yet cited by any case node" }),
   ),
   query: Type.Optional(Type.String({ description: "Optional substring filter on path or title" })),
-  limit: Type.Optional(Type.Integer({ description: "Max files to return (default 50, max 200)" })),
+  limit: Type.Optional(Type.Integer({ minimum: 0, description: "Maximum matching notes to return (default 50). Use 0 for all matches." })),
 });
 
 /** Document and overview tools; offered only when a host can run them. */
@@ -587,8 +586,9 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
     execute: async (_id, params) => {
       const result: any = await deps.callTool("keystave_read_document", { path: params.path });
       const content = String(result?.content ?? "");
-      const header = `${params.path} (${result?.bytes ?? content.length} bytes${result?.truncated ? ", truncated" : ""})`;
-      return textResult(`${header}\n\n${clip(content, DOCUMENT_CHARS)}`, {
+      const bytes = result?.bytes ?? new TextEncoder().encode(content).byteLength;
+      const header = `${params.path} (${bytes} bytes${result?.truncated ? ", truncated" : ""})`;
+      return textResult(`${header}\n\n${content}`, {
         kind: "read_document",
         traceDetail: params.path,
         traceResult: `${content.length} chars`,
@@ -630,7 +630,7 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
       const args = params?.include_findings ? { include_findings: true } : {};
       const result: any = await deps.callTool("keystave_overview", args);
       const unextracted = Number(result?.source_inventory?.unextracted_sources ?? 0);
-      return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
+      return textResult(JSON.stringify(result), {
         kind: "overview",
         traceDetail: params?.include_findings ? "project + lint" : "project",
         traceResult: `${Array.isArray(result?.cases) ? result.cases.length : 0} cases${unextracted > 0 ? `, ${unextracted} sources` : ""}`,
@@ -647,7 +647,7 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
     execute: async (_id, params) => {
       const result: any = await deps.callTool("keystave_list_sources", { ...params });
       const sources = Array.isArray(result?.sources) ? result.sources : [];
-      return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
+      return textResult(JSON.stringify(result), {
         kind: "list_sources",
         traceDetail: params.dir ? `sources/${params.dir}` : params.unextracted_only ? "unextracted" : "all sources",
         traceResult: `${sources.length} / ${Number(result?.total_sources ?? sources.length)} files`,

@@ -8,6 +8,8 @@ export type { CanvasRevealTarget, WhatIfFocusTarget };
 /** Optional hints for the built-in camera when revealing a target. */
 export interface CanvasRevealOptions {
   /** Built-in view: minimum `wb.cameraMotionEnergy` after framing. */
+  /** Frame the related selection along with the primary node. */
+  readonly frameNodeIds?: readonly string[];
   readonly motionEnergy?: number;
 }
 

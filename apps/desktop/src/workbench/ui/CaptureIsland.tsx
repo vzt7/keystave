@@ -6,6 +6,7 @@ import { Button } from "#components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
 import { captureScope, captureStore, emptyCapture, patchCapture, showChat } from "../agent/captureStore.ts";
 import { organizerStore } from "../agent/organizer.ts";
+import { destinationOf, includes, selectionOf } from "../agent/organizerFolders.ts";
 import { saveNote } from "../agent/saveNote.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
@@ -75,7 +76,9 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const draft = useStore(captureStore, s => s.drafts[scope] ?? emptyCapture);
   const state = useStore(organizerStore, s => s.project === scope ? s : null);
   const dialog = useStore(dialogStore, s => s.organizer);
-  const edit = () => dialogStore.setState({ organizer: { scope, model: modelIdentity(snapshot) } });
+  const open = (view?: "destination" | "include" | "review") =>
+    dialogStore.setState({ organizer: { scope, model: modelIdentity(snapshot), view } });
+  const edit = () => open();
   const field = useRef<HTMLTextAreaElement>(null);
   const previous = useRef(false);
   const locked = snapshot.active_branch_id !== "main" || snapshot.read_only_newer_format;
@@ -85,7 +88,9 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const statusTitle = locked ? t("capture.locked") : [...new Set([
     t("organizer.title"), status, state?.review.length ? tf("organizer.review", { n: state.review.length }) : "",
   ])].filter(Boolean).join(" · ");
-  const folder = state ? state.folder || "Inbox" : "…";
+  const folder = state ? destinationOf(state) : "…";
+  const selection = state && selectionOf(state);
+  const excluded = state?.enabled && selection && !selection.entire && !includes(selection.rules, folder);
   const destination = activeProjectDisplayLabel(snapshot) + "/" + folder + "/";
   const latest = draft.receipts[0];
   const last = state?.last;
@@ -173,7 +178,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
               </div>
             )}
             {!!state?.review.length && (
-              <button type="button" className="ks-capture-review" onClick={edit}>
+              <button type="button" className="ks-capture-review" onClick={() => open("review")}>
                 <Icon name="alertTriangle" />{tf("organizer.review", { n: state.review.length })}　{state.review[0].reason}
               </button>
             )}
@@ -213,13 +218,20 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
               }}
             />
             <div className="ks-capture-actions">
-              <Icon name="folder" /><span title={destination}>{destination}</span>
+              <button type="button" id="capture-destination" className="ks-org-row" aria-haspopup="dialog"
+                onClick={() => open("destination")} disabled={locked || !state || draft.saving}
+                title={destination} aria-label={tf("capture.choose", { path: destination })}>
+                <Icon name="folder" /><span className="truncate">{destination}</span><Icon name="chevronDown" />
+              </button>
               <Button size="sm" id="capture-save" disabled={locked || draft.saving || !draft.text.trim()} onClick={save}>
                 {t(draft.saving ? "capture.saving" : "capture.save")}
               </Button>
             </div>
           </div>
           <div className="ks-capture-feedback" role="status">
+            {excluded && !locked && <div>{t("organizer.excluded")}{" "}
+              <button type="button" id="capture-include" className="underline cursor-pointer"
+                onClick={() => open("include")}>{t("organizer.include")}</button></div>}
             {locked ? t("capture.locked") : draft.error ? (
               <span role="alert">{tf("capture.failed", { error: draft.error })}</span>
             ) : latest && !draft.text ? tf("capture.saved", { path: latest.path.replace(/^sources\//, "") }) : t("capture.keyHint")}
@@ -227,7 +239,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
         </>
       )}
       {dialog?.scope === scope && dialog.model === modelIdentity(snapshot) && !locked && state && (
-        <OrganizerDialog state={state} snapshot={snapshot} tone={tone} label={label}
+        <OrganizerDialog view={dialog.view} state={state} snapshot={snapshot} tone={tone} label={label}
           close={() => { if (dialogStore.getState().organizer === dialog) dialogStore.setState({ organizer: null }); }}
           openSource={path => void openSource(scope, path)} />
       )}

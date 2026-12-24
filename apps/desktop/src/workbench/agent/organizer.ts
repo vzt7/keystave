@@ -1,6 +1,8 @@
 // The scheduler owns no durable state. Work is rediscovered from Markdown on
 // open and resumed from the host checkpoint, independently of conversations.
 import { createStore } from "zustand/vanilla";
+import { captureStore, patchCapture } from "./captureStore.ts";
+import type { Selection } from "./organizerFolders.ts";
 import { classifyToolCall, gateFor, normalizePermission } from "../../piAgentPermissions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, getTauriChannelCtor, getTauriInvoke, type WorkbenchIpcPayloadMap } from "../core/ipc.ts";
@@ -24,13 +26,16 @@ interface Status {
   enabled: boolean;
   reauthorize: boolean;
   folder: string;
+  capture?: string;
+  rules?: Record<string, boolean>;
+  configured?: boolean;
   pending: number;
   review: { path: string; reason: string; id?: string | null }[];
   retryable: boolean;
   last: { path: string; nodes: number; edges: number } | null;
   progress?: OrganizerProgress;
 }
-const empty: Status = { enabled: false, folder: "Inbox", reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
+const empty: Status = { enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
   ...empty, project: "", ready: false, busy: "", error: "",
 }));
@@ -84,8 +89,14 @@ async function command(s: Session, action: Action) {
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
   if (action.action === "renew") return;
-  const { enabled, reauthorize, folder, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
-  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, pending, retryable, last, error: "",
+  const { enabled, reauthorize, folder, capture, rules, configured, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
+  const old = organizerStore.getState();
+  if (old.capture && capture && old.capture !== capture && old.project === JSON.stringify(s.scope) &&
+      wb.SNAP?.overview.recent_mutations.some(m => m.undone && m.source_move?.to === "sources/" + old.capture &&
+        m.source_move.from === "sources/" + capture)) {
+    remapReceipts(old.project, "sources/" + old.capture, "sources/" + capture);
+  }
+  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, capture, rules, configured, pending, retryable, last, error: "",
     // An active link batch can run while a failed extraction awaits retry.
     progress: job?.phase && progress ? { ...progress, phase: job.phase } : progress,
     review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });
@@ -202,7 +213,14 @@ export function syncOrganizer(snap: RuntimeSnapshot, force = false) {
   if (!force && session?.key === key) {
     if (session.files !== files) {
       session.files = files;
-      wake(session, 450, true);
+      const state = organizerStore.getState();
+      // Undo also restores the host's saved path when organization is paused.
+      if (state.capture && (!state.enabled || !ready) && !session.running &&
+          snap.overview.recent_mutations.some(m => m.undone && m.source_move?.to === "sources/" + state.capture)) {
+        void run(session, { action: "status" });
+      } else {
+        wake(session, 450, true);
+      }
     }
     return;
   }
@@ -224,8 +242,39 @@ async function change(action: Action) {
   await run(session, action);
 }
 
-export function configureOrganizer(enabled: boolean, folder: string) {
-  return change({ action: "configure", enabled, folder: folder.trim() });
+export function configureOrganizer(selection: Selection) {
+  const paths = (flag: boolean) => selection.entire ? [] : [...selection.rules].filter(([,v]) => v === flag).map(([key]) => key);
+  return change({ action: "configure", enabled: true, entire: selection.entire, include: paths(true), exclude: paths(false) });
+}
+
+export const pauseOrganizer = () => change({ action: "pause" });
+
+export type LinkRow = { from: string; to: string; relation: string; topic: string | null };
+export async function readOrganizerLinks() {
+  const scope = projectScope(wb.SNAP);
+  const { result, error } = await callIpcResult("organizer", { action: "preview" }, scope);
+  if (error || !matchesScope(scope, wb.SNAP) || !Array.isArray(result?.links)) throw new Error(error || t("organize.failed"));
+  return result.links as LinkRow[];
+}
+
+export async function setCaptureFolder(previous: string, folder: string, create: boolean) {
+  if (!session || !active(session)) throw new Error(t("doc.saveScopeChanged"));
+  await command(session, { action: "destination", previous, folder, new_folder: create });
+}
+
+export async function renameCaptureFolder(previous: string, folder: string) {
+  const scope = projectScope(wb.SNAP);
+  const from = "sources/" + previous, to = "sources/" + folder;
+  const { error, result } = await callIpcResult("move_source_entry", { from_rel: from, to_rel: to, rename_capture: true }, scope);
+  if (error || !result || !matchesScope(scope, wb.SNAP)) throw new Error(error || t("doc.saveScopeChanged"));
+  remapReceipts(JSON.stringify(scope), from, to);
+  await change({ action: "status" });
+}
+
+function remapReceipts(key: string, from: string, to: string) {
+  const draft = captureStore.getState().drafts[key];
+  if (draft) patchCapture(key, { receipts: draft.receipts.map(r =>
+    r.path.startsWith(from + "/") ? { ...r, path: to + r.path.slice(from.length) } : r) });
 }
 
 export function retryOrganizer() {

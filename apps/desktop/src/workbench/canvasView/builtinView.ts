@@ -3,6 +3,7 @@
 import {
   centerCameraOnNode,
   centerCameraOnTerritory,
+  focusNodeSetOnCanvas,
   focusEntityThreadOnCanvas,
   focusTimelineSliceOnCanvas,
   focusWhatIfScenarioOnCanvas,
@@ -50,7 +51,9 @@ function revealOnBuiltinCanvas(
   target: CanvasRevealTarget,
   options?: CanvasRevealOptions,
 ): CanvasCameraTarget | null {
-  const cameraTarget = frameOnBuiltinCanvas(target);
+  const cameraTarget = target.kind === "node" && options?.frameNodeIds?.length
+    ? focusNodeSetOnCanvas(options.frameNodeIds)
+    : frameOnBuiltinCanvas(target);
   if (options?.motionEnergy !== undefined) {
     wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, options.motionEnergy);
   }

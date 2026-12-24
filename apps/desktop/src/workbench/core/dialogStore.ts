@@ -130,7 +130,7 @@ export interface McpSelectionPreview {
 }
 
 export interface DialogStoreState {
-  organizer: { scope: string; model: string } | null;
+  organizer: { scope: string; model: string; view?: "destination" | "review" | "include" } | null;
   mcpSelection: McpSelectionPreview | null;
   draftRecovery: DraftRecovery | null;
   actionConfirm: ActionConfirmModalState;

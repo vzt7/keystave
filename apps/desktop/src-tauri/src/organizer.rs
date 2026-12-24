@@ -60,7 +60,7 @@ fn allow_background(wb: &WorkbenchController) -> bool {
     matches!(wb.agent_permission.as_str(), "confirm_risky" | "autonomous")
 }
 
-fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>) -> Result<Queue> {
+pub(super) fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>) -> Result<Queue> {
     let root = require_main(wb)?;
     let effective = wb.resolve_byok_snapshot();
     let cfg = effective.effective_config;
@@ -206,10 +206,14 @@ pub(super) fn dispatch(
     let mut queue = open(wb, gated.then_some(&p))?;
     match p.action.as_str() {
         "status" => {}
-        "configure" => queue.configure(
-            p.enabled.context("Missing consent")?,
-            p.folder.as_deref().context("Missing folder")?,
-        )?,
+        "configure" => queue.configure_request(&p)?,
+        "pause" => queue.pause()?,
+        "destination" => queue.destination(&p)?,
+        "preview" => {
+            let mut result = queue.status();
+            result["links"] = queue.preview(wb.vault.as_ref().context("No project")?)?;
+            return Ok(status(result));
+        }
         "retry" => queue.retry()?,
         "acknowledge" => queue.acknowledge(p.token.as_deref().context("Missing review ID")?)?,
         "renew" => queue.renew(p.token.as_deref().context("Missing job")?)?,
@@ -376,6 +380,119 @@ mod tests {
             self.bridge
                 .with_controller(|wb| check_relay(wb, token, &json!({"model":model})))
         }
+    }
+
+    #[test]
+    fn recursive_grants_ignore_capture_changes_and_keep_exceptions_after_pause() {
+        let d = Desktop::new();
+        let choose = |previous: &str, folder: &str, create: bool| {
+            d.send(json!({
+                "action":"destination","previous":previous,"folder":folder,"new_folder":create
+            }))
+        };
+        for bad in ["../outside", "/root", ".keystave", "target/a", "A//B", ""] {
+            assert!(choose("Inbox", bad, true).is_err());
+        }
+        let nested = "研究/周会/暂存";
+        let draft = choose("Inbox", nested, true).unwrap();
+        assert_eq!(draft["result"]["folder"], nested);
+        assert_eq!(draft["result"]["enabled"], false);
+        assert!(!d.root.join(nested).exists());
+        assert!(choose("Inbox", "Other", true).is_err());
+        let saved = d
+            .bridge
+            .dispatch_current("capture_note", json!({"raw_text":NOTE}))
+            .unwrap();
+        assert!(saved["result"]["file_path"]
+            .as_str()
+            .unwrap()
+            .starts_with("sources/研究/周会/暂存/"));
+        for path in [
+            "研究/公开.md",
+            "研究/周会/对外/报告.md",
+            "研究组/内部.md",
+            "读书/甲/乙.md",
+            "root.md",
+        ] {
+            let file = d.root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, path).unwrap();
+        }
+        d.bridge
+            .dispatch_current("configure_byok_provider", provider())
+            .unwrap();
+        for invalid in [
+            json!({"include":[]}),
+            json!({"exclude":["研究"]}),
+            json!({"include":[""]}),
+            json!({"include":["研究"],"entire":true}),
+            json!({"include":["研究"],"exclude":["研究"]}),
+        ] {
+            let mut request = invalid;
+            request["action"] = json!("configure");
+            request["enabled"] = json!(true);
+            assert!(d.send(request).is_err());
+        }
+        d.send(json!({"action":"configure","enabled":true,"include":["研究","研究/周会/对外","读书"],"exclude":["研究/周会"]})).unwrap();
+        let location = choose(nested, "研究组", false).unwrap();
+        assert_eq!(location["result"]["capture"], "研究组");
+        assert_eq!(location["result"]["enabled"], true);
+        let queued = d.send(json!({"action":"poll","scan":true})).unwrap();
+        assert_eq!(queued["result"]["progress"]["total"], 3);
+        let paused = d.send(json!({"action":"pause"})).unwrap();
+        let changed = choose("研究组", nested, false).unwrap();
+        assert_eq!(changed["result"]["enabled"], false);
+        assert_eq!(changed["result"]["rules"], paused["result"]["rules"]);
+        assert_eq!(changed["result"]["rules"]["研究/周会"], false);
+        assert!(
+            d.send(json!({"action":"poll","scan":true})).unwrap()["result"]
+                .get("job")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rename_moves_citations_and_checkpoint_without_reextracting_then_undo_restores_them() {
+        let d = Desktop::new();
+        let path = d.capture();
+        let job = d.claim();
+        d.send(proposal(job["token"].as_str().unwrap())).unwrap();
+        let rename = |to: &str| {
+            d.bridge.dispatch_current(
+                "move_source_entry",
+                json!({
+                    "from_rel":"sources/Inbox","to_rel":to,"rename_capture":true
+                }),
+            )
+        };
+        fs::create_dir_all(d.root.join("Taken")).unwrap();
+        assert!(rename("sources/Taken").is_err());
+        assert!(rename("sources/Taken/Notes").is_err());
+        let receipt = rename("sources/灵感").unwrap();
+        assert!(rename("sources/Stale").is_err());
+        let new = path.replace("/Inbox/", "/灵感/");
+        let check = |dir: &str, expected: &str| {
+            let status = d.send(json!({"action":"poll","scan":true})).unwrap();
+            assert_eq!(status["result"]["capture"], dir);
+            assert_eq!(status["result"]["folder"], dir);
+            assert_eq!(status["result"]["progress"]["extracted"], 1);
+            assert_eq!(status["result"]["pending"], 0);
+            assert_eq!(
+                fs::read_to_string(d.root.join(expected.strip_prefix("sources/").unwrap()))
+                    .unwrap(),
+                NOTE
+            );
+            assert!(fs::read_to_string(d.root.join(GRAPH))
+                .unwrap()
+                .contains(expected));
+        };
+        check("灵感", &new);
+        let id = &receipt["snapshot"]["overview"]["recent_mutations"][0]["mutation_id"];
+        assert!(id.is_string());
+        d.bridge
+            .dispatch_current("undo_last_mutation", json!({"mutation_id":id}))
+            .unwrap();
+        check("Inbox", &path);
     }
 
     #[test]

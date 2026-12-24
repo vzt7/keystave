@@ -4,7 +4,7 @@ import { discussNodesWithAgent, onAgentFeedClick } from "../agent/agentFeedActio
 import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
 import { captureScope, captureStore } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, organizerStore, retryOrganizer, saveCapture } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, setCaptureFolder, pauseOrganizer, organizerStore, retryOrganizer, saveCapture } from "../agent/organizer.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -18,6 +18,9 @@ vi.mock("../agent/organizer.ts", async importOriginal => ({
   acknowledgeReview: vi.fn(),
   saveCapture: vi.fn(),
   configureOrganizer: vi.fn(),
+  readOrganizerLinks: vi.fn(async () => []),
+  setCaptureFolder: vi.fn(),
+  pauseOrganizer: vi.fn(),
   retryOrganizer: vi.fn(),
 }));
 
@@ -153,50 +156,49 @@ test("saving one message omits private reasoning, references and other transcrip
   expect(vi.mocked(saveCapture).mock.calls).toEqual([["a < b"], ["**OK**"]]);
 });
 
+const folder = (name: string) => document.querySelector<HTMLInputElement>('.ks-folder-tree input[value="' + name + '"]')!;
+
 test("directory changes work without a model, while model consent is explicit and scope-bound", async () => {
-  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("capture-mode-note"));
+  fireEvent.click(element("capture-destination"));
   expect(dialogStore.getState().hasOpenDialog()).toBe(true);
-  fireEvent.click(element("organizer-enable"));
-  expect(element("organizer-enable").getAttribute("aria-checked")).toBe("false");
-  const folder = element("organizer-folder");
+  fireEvent.click(element("capture-create"));
+  const field = element("capture-folder-input");
   for (const value of ["../private", "foo/#bad", 'bad"name', " .work", "notes/", "work/dist", "node_modules/a", "target"]) {
-    fireEvent.change(folder, { target: { value } });
-    expect(element("organizer-apply").disabled).toBe(true);
+    fireEvent.change(field, { target: { value } });
+    expect(element("capture-rename-confirm").disabled).toBe(true);
   }
-  fireEvent.change(folder, { target: { value: "读书/周会" } });
-  await act(async () => element("organizer-apply").click());
-  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith(false, "读书/周会");
+  fireEvent.change(field, { target: { value: "读书/周会" } });
+  await act(async () => element("capture-rename-confirm").click());
+  expect(setCaptureFolder).toHaveBeenCalledExactlyOnceWith("Inbox", "读书/周会", true);
   act(() => organizerStore.setState({ ready: true }));
   fireEvent.click(element("organizer-settings"));
-  fireEvent.click(element("organizer-enable"));
-  expect(configureOrganizer).toHaveBeenCalledTimes(1);
+  fireEvent.click(element("organizer-next"));
   act(() => update({ agent_permission: "read_only" }));
   expect(dialogStore.getState().hasOpenDialog()).toBe(false);
-  expect(configureOrganizer).toHaveBeenCalledTimes(1);
+  expect(configureOrganizer).not.toHaveBeenCalled();
 });
 
 test("granting the whole project takes confirmation and both retries and pausing are explicit", async () => {
   act(() => organizerStore.setState({ ready: true }));
   fireEvent.click(element("organizer-settings"));
-  fireEvent.click(element("organizer-enable"));
-  expect(element("organizer-dialog").textContent).toContain("重发全文");
-  expect(element("organizer-dialog").textContent).toContain("额外调用模型");
-  for (const value of ["", "   "]) {
-    fireEvent.change(element("organizer-folder"), { target: { value } });
-    expect(element("organizer-apply").disabled).toBe(true);
-    expect(element("organizer-path-hint").textContent).toContain("请填写");
-    expect(element("organizer-all").getAttribute("aria-selected")).toBe("false");
-  }
+  expect(folder("Inbox").checked).toBe(true);
+  fireEvent.click(folder("Inbox"));
+  expect(element("organizer-next").disabled).toBe(true);
+  expect(element("organizer-dialog").textContent).toContain("请至少选择");
   fireEvent.click(element("organizer-all"));
-  expect(element("organizer-dialog").textContent).toContain("随手记保存到 Inbox");
+  fireEvent.click(element("organizer-next"));
+  expect(element("organizer-dialog").textContent).toContain("发送全文");
+  expect(element("organizer-dialog").textContent).toContain("额外调用模型");
   expect(element("organizer-apply").textContent).toContain("整个项目");
   expect(configureOrganizer).not.toHaveBeenCalled();
   await act(async () => element("organizer-apply").click());
-  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith(true, "");
+  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith({ entire: true, rules: new Map() });
   act(() => organizerStore.setState({
     enabled: true, retryable: true, folder: "", review: [{ path: "sources/missing.md", reason: "<b>review</b>" }],
   }));
   fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
   expect(element("organizer-dialog").textContent).toContain("<b>review</b>");
   expect(retryOrganizer).not.toHaveBeenCalled();
   expect(element("organizer-retry").textContent).toBe("重试失败项");
@@ -204,45 +206,49 @@ test("granting the whole project takes confirmation and both retries and pausing
   expect(retryOrganizer).toHaveBeenCalledOnce();
   fireEvent.click(element("organizer-settings"));
   fireEvent.click(element("organizer-edit"));
-  expect(element("organizer-all").getAttribute("aria-selected")).toBe("true");
+  expect((element("organizer-all") as unknown as HTMLInputElement).checked).toBe(true);
   fireEvent.click(element("organizer-one"));
-  expect(element("organizer-folder").value).toBe("Inbox");
-  fireEvent.click(element("organizer-enable"));
+  expect(folder("Inbox").checked).toBe(true);
+  fireEvent.click(element("organizer-pause"));
   expect(element("organizer-apply").textContent).toBe("暂停整理");
   await act(async () => element("organizer-apply").click());
-  expect(configureOrganizer).toHaveBeenLastCalledWith(false, "");
+  expect(pauseOrganizer).toHaveBeenCalledOnce();
+  expect(configureOrganizer).toHaveBeenCalledTimes(1);
 });
 
 test("editing a scope can be cancelled without losing findings or sending a request", async () => {
   wb.currentLang = "en";
   const path = "sources/Work/a.md";
   act(() => {
-    update({ byok: { effective_config: { provider: "local", base_url: "http://localhost:11434/api", model: "notes" } } } as RuntimeSnapshot);
+    update({ source_dirs: ["Work", "Study"], byok: { effective_config: { provider: "local", base_url: "http://localhost:11434/api", model: "notes" } } } as RuntimeSnapshot);
     organizerStore.setState({
       ready: true, enabled: true, folder: "Work",
       review: [{ id: "r1", path, reason: "Check the time" }],
     });
   });
   fireEvent.click(element("top-organizer-status"));
-  expect(element("organizer-dialog").textContent).toContain("Check the time");
   fireEvent.click(element("organizer-edit"));
-  expect(element("organizer-dialog").textContent).toContain("notes (localhost:11434)");
-  expect(element("organizer-dialog").textContent).toContain("Charges may apply");
-  expect(element("organizer-apply")).toBeNull();
-  fireEvent.change(element("organizer-folder"), { target: { value: "Other" } });
+  fireEvent.click(folder("Study"));
   fireEvent.click(element("organizer-all"));
   fireEvent.click(element("organizer-one"));
-  expect(element("organizer-folder").value).toBe("Other");
+  expect(folder("Study").checked).toBe(true);
   fireEvent.click(element("organizer-back"));
+  fireEvent.click(element("organizer-review"));
   expect(element("organizer-dialog").textContent).toContain("Check the time");
   expect(acknowledgeReview).not.toHaveBeenCalled();
+  fireEvent.click(element("organizer-back"));
   fireEvent.click(element("organizer-edit"));
-  expect(element("organizer-folder").value).toBe("Work");
+  expect(folder("Work").checked).toBe(true);
+  expect(folder("Study").checked).toBe(false);
+  fireEvent.click(folder("Work"));
+  fireEvent.click(folder("Study"));
+  fireEvent.click(element("organizer-next"));
+  expect(element("organizer-dialog").textContent).toContain("notes (localhost:11434)");
+  expect(element("organizer-dialog").textContent).toContain("Charges may apply");
   expect(configureOrganizer).not.toHaveBeenCalled();
-  fireEvent.change(element("organizer-folder"), { target: { value: "Study" } });
   expect(element("organizer-apply").textContent).toBe("Allow new scope");
   await act(async () => element("organizer-apply").click());
-  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith(true, "Study");
+  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith({ entire: false, rules: new Map([["Study", true]]) });
 });
 
 test("closing a review leaves it pending, marking it reviewed acknowledges only that finding", async () => {
@@ -250,12 +256,29 @@ test("closing a review leaves it pending, marking it reviewed acknowledges only 
     enabled: true, ready: true, review: [{ id: "r1", path: "sources/a.md", reason: "Check" }],
   }));
   fireEvent.click(element("organizer-settings"));
-  fireEvent.click(document.querySelector("#organizer-dialog [data-slot=dialog-footer] button:last-child")!);
+  fireEvent.click(element("organizer-review"));
+  fireEvent.click(document.querySelector("#organizer-dialog [data-slot=dialog-close]")!);
   expect(acknowledgeReview).not.toHaveBeenCalled();
   fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
   await act(async () => document.querySelector<HTMLButtonElement>(".ks-review-done")!.click());
   expect(acknowledgeReview).toHaveBeenCalledExactlyOnceWith("r1");
   expect(configureOrganizer).not.toHaveBeenCalled();
+});
+
+test("the review list follows a finding across reordering and back leaves both pending", () => {
+  const review = [{ id: "one", path: "sources/a.md", reason: "Date" }, { id: "two", path: "sources/b.md", reason: "Scope" }];
+  act(() => organizerStore.setState({ enabled: true, ready: true, review }));
+  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
+  const items = document.querySelectorAll(".ks-review-row");
+  expect(items).toHaveLength(2);
+  fireEvent.click(items[1]);
+  act(() => organizerStore.setState({ review: [...review].reverse() }));
+  expect(document.querySelector(".ks-review-item")?.textContent).toContain("Scope");
+  fireEvent.click(element("organizer-back"));
+  expect(document.querySelectorAll(".ks-review-row")).toHaveLength(2);
+  expect(acknowledgeReview).not.toHaveBeenCalled();
 });
 
 test("a review draft includes every cited node and direct neighbor without a model turn", () => {
@@ -272,7 +295,8 @@ test("a review draft includes every cited node and direct neighbor without a mod
   fireEvent.click(element("organizer-settings"));
   expect(element("organizer-dialog").textContent).not.toContain("额外调用模型");
   expect(element("organizer-apply")).toBeNull();
-  expect(element("organizer-folder")).toBeNull();
+  expect(element("organizer-one")).toBeNull();
+  fireEvent.click(element("organizer-review"));
   expect(document.querySelector(".ks-review-item")!.firstElementChild!.textContent).toBe("Review");
   fireEvent.click(document.querySelector(".ks-review-chat")!);
   expect(discuss).toHaveBeenCalledExactlyOnceWith([...ids, "neighbor"]);
@@ -311,7 +335,10 @@ test("top-bar progress stays available outside the drawer and opens details with
   expect(dialog.textContent).toContain("向量索引");
   expect(dialog.querySelectorAll("progress")).toHaveLength(3);
   fireEvent.click(element("organizer-edit"));
+  fireEvent.click(element("organizer-all"));
+  fireEvent.click(element("organizer-next"));
   expect(dialog.textContent).toContain("授权本项目索引原文");
+  fireEvent.click(element("organizer-back"));
   fireEvent.click(element("organizer-back"));
   const finished = { ...progress, extracted: 815, checked: 47 };
   act(() => organizerStore.setState({
@@ -323,7 +350,7 @@ test("top-bar progress stays available outside the drawer and opens details with
   expect(dialog.textContent).not.toContain("向量");
   act(() => organizerStore.setState({ progress: { ...finished, phase: "idle" } }));
   expect(top.textContent).toBe("整理就绪");
-  expect([...dialog.querySelectorAll("dd")].map(item => item.textContent)).toEqual(["815", "16", "47"]);
+  expect(dialog.textContent).toContain("已整理 815 篇笔记");
   expect(dialog.querySelectorAll("progress")).toHaveLength(0);
   expect(top.dataset.tone).toBe("active");
   act(() => organizerStore.setState({ review: [{ path: "note.md", reason: "review" }] }));
@@ -343,7 +370,7 @@ test("grant renewal is visible in the top bar and still requires explicit consen
   fireEvent.click(top);
   expect(element("organizer-dialog").textContent).toContain("重新授权后继续");
   expect(element("organizer-apply")).toBeNull();
-  fireEvent.click(element("organizer-enable"));
+  fireEvent.click(element("organizer-next"));
   expect(element("organizer-apply").textContent).toBe("授权并开启");
   expect(element("organizer-dialog").textContent).toContain("额外调用模型");
   expect(configureOrganizer).not.toHaveBeenCalled();

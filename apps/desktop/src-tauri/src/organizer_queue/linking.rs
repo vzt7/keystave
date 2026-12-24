@@ -15,6 +15,8 @@ type States = BTreeMap<String, OrganizerState>;
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct LinkProgress {
     plan: Option<Plan>,
+    #[serde(default)]
+    linked_at: BTreeMap<String, u64>,
     // Canonical pair -> revision of both endpoints. Keep rejections even
     // when the pair drops out of the rankings and comes back later.
     decided: BTreeMap<String, String>,
@@ -80,6 +82,39 @@ struct Failure {
 impl LinkProgress {
     pub(super) fn reset_plan(&mut self) {
         self.plan = None;
+    }
+
+    // A local folder rename changes the citation part of an endpoint revision.
+    // Carry a decision forward only if the original pair still matches exactly
+    // after reversing that specific prefix change. This includes rejections.
+    pub(super) fn follow_folder(&mut self, vault: &Vault, old: &str, new: &str) -> Result<()> {
+        if self.decided.is_empty() {
+            return Ok(());
+        }
+        let before = format!("sources/{old}/");
+        let after = format!("sources/{new}/");
+        let mut versions = BTreeMap::new();
+        for mut n in vault.organizer_graph()? {
+            let current = organizer_revision(&n);
+            for source in &mut n.sources {
+                if let Some(rest) = source.strip_prefix(&after) {
+                    *source = format!("{before}{rest}");
+                }
+            }
+            versions.insert(n.id.clone(), (organizer_revision(&n), current));
+        }
+        for (ids, hash) in &mut self.decided {
+            let Some((a, b)) = ids.split_once('\0') else {
+                continue;
+            };
+            let (Some((x, from)), Some((y, to))) = (versions.get(a), versions.get(b)) else {
+                continue;
+            };
+            if (x != from || y != to) && *hash == revision(x, y) {
+                *hash = revision(from, to);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn retry(&mut self) {
@@ -297,6 +332,72 @@ impl Queue {
 
     /// One idle poll checks cheap change signals. Rerank only after extraction,
     /// graph changes, plugin opt-in/model changes or local vector cache writes.
+    fn evidence(&self) -> (States, Concepts, BTreeMap<String, String>) {
+        let mut states = States::new();
+        let mut hints = Concepts::new();
+        let mut owners = BTreeMap::new();
+        for (path, t) in &self.progress.files {
+            if !self.eligible(path) || !extracted(t) || t.state.path() != path {
+                continue;
+            }
+            for id in t.state.node_ids() {
+                if t.supported.as_ref().map_or_else(
+                    || !t.review.iter().any(|s| s.strip_prefix('#') == Some(&id)),
+                    |ids| ids.contains(&id),
+                ) {
+                    owners.insert(id, path.clone());
+                }
+            }
+            states.insert(path.clone(), t.state.clone());
+            hints.extend(t.concepts.clone());
+        }
+        (states, hints, owners)
+    }
+
+    // The UI asks only while the browser is open. Send identities and
+    // classification, not a second copy of the scene or any source text.
+    pub(crate) fn preview(&self, vault: &Vault) -> Result<Value> {
+        let (states, hints, owners) = self.evidence();
+        let writable = vault.organizer_writable_nodes(&states)?;
+        let mut nodes = vault.organizer_graph()?;
+        nodes.retain(|n| {
+            !n.id.contains("-org-") || (owners.contains_key(&n.id) && writable.contains(&n.id))
+        });
+        // Prefer a shared topic over a concept unique to this pair.
+        let mut frequency = BTreeMap::new();
+        for concept in hints.values().flatten() {
+            *frequency.entry(concept).or_insert(0usize) += 1;
+        }
+        let mut rows = Vec::new();
+        for (from, to, relation) in cross_links(&nodes, &owners) {
+            let at = self
+                .progress
+                .linking
+                .linked_at
+                .get(&key(from, to))
+                .copied()
+                .unwrap_or_else(|| {
+                    [from, to]
+                        .iter()
+                        .filter_map(|id| self.progress.files.get(owners.get(*id)?))
+                        .map(|t| t.reviewed_at_ms)
+                        .max()
+                        .unwrap_or_default()
+                });
+            let topic = hints.get(from).zip(hints.get(to)).and_then(|(a, b)| {
+                a.iter()
+                    .filter(|name| b.contains(name))
+                    .max_by_key(|name| frequency[name])
+            });
+            rows.push((
+                at,
+                json!({"from":from, "to":to, "relation":relation, "topic":topic}),
+            ));
+        }
+        rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        Ok(Value::Array(rows.into_iter().map(|(_, row)| row).collect()))
+    }
+
     pub(crate) fn poll_links(
         &mut self,
         bridge: &TauriHostBridge,
@@ -337,24 +438,7 @@ impl Queue {
         if fresh && !self.progress.linking.pending().any(|p| self.ready(p)) {
             return Ok(None);
         }
-        let mut states = States::new();
-        let mut hints = Concepts::new();
-        let mut owners = BTreeMap::new();
-        for (path, t) in &self.progress.files {
-            if !self.eligible(path) || !extracted(t) || t.state.path() != path {
-                continue;
-            }
-            for id in t.state.node_ids() {
-                if t.supported.as_ref().map_or_else(
-                    || !t.review.iter().any(|s| s.strip_prefix('#') == Some(&id)),
-                    |ids| ids.contains(&id),
-                ) {
-                    owners.insert(id, path.clone());
-                }
-            }
-            states.insert(path.clone(), t.state.clone());
-            hints.extend(t.concepts.clone());
-        }
+        let (states, hints, owners) = self.evidence();
         let (mut nodes, writable, graph) = bridge.with_controller(|wb| {
             origin.check(wb)?;
             let vault = wb.vault.as_ref().context("No project")?;
@@ -389,7 +473,7 @@ impl Queue {
             let found = organizer_pairs(&self.root, &self.home, &nodes, &hints, |a, b| {
                 self.progress.linking.decided.contains_key(&key(a, b))
             })?;
-            let links = cross_links(&nodes, &owners);
+            let links = cross_links(&nodes, &owners).len();
             self.progress
                 .linking
                 .replan(graph, stamp, found, links, &versions);
@@ -520,6 +604,9 @@ impl Queue {
                 plan.graph = after.graph;
             }
         }
+        for link in links {
+            l.linked_at.insert(key(&link.from, &link.target), now_ms());
+        }
         l.decided.extend(reviewed);
         self.progress.claim = None;
         self.persist()
@@ -548,14 +635,22 @@ impl Queue {
     }
 }
 
-fn cross_links(nodes: &[OrganizerContextNode], owners: &BTreeMap<String, String>) -> usize {
+fn cross_links<'a>(
+    nodes: &'a [OrganizerContextNode],
+    owners: &BTreeMap<String, String>,
+) -> Vec<(&'a str, &'a str, &'a str)> {
+    let visible: BTreeSet<_> = nodes.iter().map(|n| &n.id).collect();
     let mut seen = BTreeSet::new();
+    let mut pairs = Vec::new();
     for n in nodes {
         for e in &n.edges {
-            if owners.get(&n.id) != owners.get(&e.target) {
-                seen.insert(key(&n.id, &e.target));
+            if owners.get(&n.id) != owners.get(&e.target)
+                && visible.contains(&e.target)
+                && seen.insert(key(&n.id, &e.target))
+            {
+                pairs.push((n.id.as_str(), e.target.as_str(), e.relation.as_str()));
             }
         }
     }
-    seen.len()
+    pairs
 }

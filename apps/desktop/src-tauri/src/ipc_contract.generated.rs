@@ -40,6 +40,11 @@ ipc_contract! {
         folder: Option<String>,
         token: Option<String>,
         reason: Option<String>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+        entire: Option<bool>,
+        previous: Option<String>,
+        new_folder: Option<bool>,
         scan: Option<bool>,
         proposal: Option<Value>,
         provider: Option<String>,
@@ -256,6 +261,7 @@ ipc_contract! {
         rel_dir: String,
     } => snapshot [files];
     Project move_source_entry MoveSourceEntryPayload {
+        rename_capture: Option<bool>,
         #[serde(alias = "from_rel_path")] from_rel: Option<String>,
         to_rel: Option<String>,
         to_dir: Option<String>,

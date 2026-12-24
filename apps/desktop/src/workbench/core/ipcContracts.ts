@@ -168,6 +168,7 @@ export const IPC_CONTRACT = {
   capture_note: command("Project", { raw_text: "string" }, "note", ["files", "mutations"]),
   organizer: command("Project", {
     action: "string", enabled: "?boolean", folder: "?string", token: "?string", reason: "?string",
+    include: "?strings", exclude: "?strings", entire: "?boolean", previous: "?string", new_folder: "?boolean",
     scan: "?boolean", proposal: "?object", provider: "?string", base_url: "?string", model: "?string",
   }, "organizer", graph),
   submit_cmd_k_dump: command("Project", {
@@ -252,6 +253,7 @@ export const IPC_CONTRACT = {
   }, "created", ["files", "mutations"]),
   create_source_directory: command("Project", { rel_dir: "string" }, "snapshot", ["files"]),
   move_source_entry: command("Project", {
+    rename_capture: "?boolean",
     "from_rel|from_rel_path": "?string", to_rel: "?string", to_dir: "?string", new_name: "?string",
   }, "moved", graph),
   trash_vault_entry: command("Project", { ...projectScope, rel_path: "string" }, "snapshot", graph),
@@ -321,7 +323,7 @@ type WithAliases<P extends Fields, A extends keyof P = Extract<keyof P, `${strin
 type CommandPayload<K extends WorkbenchIpcCommand, P extends Fields = (typeof IPC_CONTRACT)[K]["params"]> =
   K extends "dispatch_builtin_mcp_rpc" ? { agent_name?: string; rpc: Record<string, unknown> }
     | (Record<string, unknown> & { jsonrpc: string; method: string })
-  : K extends "move_source_entry" ? { from_rel: string; to_rel: string }
+  : K extends "move_source_entry" ? { from_rel: string; to_rel: string; rename_capture?: boolean }
     | { from_rel_path: string; to_dir: string; new_name?: string }
   : keyof P extends never ? Record<string, never>
   : "branch_slug" extends keyof P ? "branch_id" extends keyof P

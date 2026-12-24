@@ -18,6 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod folders;
 mod linking;
 use linking::{LinkClaim, LinkProgress};
 
@@ -56,6 +57,12 @@ fn full_sweep(root: &Path) -> bool {
 struct Grant {
     enabled: bool,
     folder: String,
+    #[serde(default)]
+    capture: Option<String>,
+    #[serde(default)]
+    rules: BTreeMap<String, bool>,
+    #[serde(default)]
+    renames: BTreeMap<String, (String, String)>,
     provider: String,
     // Host-side digest binds the queue to this project and protects OrganizerState
     // against substitution. During atomic replacement either crash image may exist.
@@ -197,8 +204,9 @@ impl Queue {
         }
         let bytes = read_regular(&path)?.context("Organizer settings changed")?;
         let grant: Grant = serde_json::from_slice(&bytes)?;
-        check_folder(&grant.folder)?;
-        Ok(grant.folder)
+        let dest = grant.destination();
+        check_folder(dest)?;
+        Ok(dest.to_owned())
     }
 
     pub(crate) fn open(home: &Path, root: &Path, project_id: &str, provider: &str) -> Result<Self> {
@@ -287,10 +295,20 @@ impl Queue {
     pub(crate) fn configure(&mut self, enabled: bool, folder: &str) -> Result<()> {
         check_folder(folder)?;
         self.load()?;
-        if self.grant.folder != folder {
+        self.set_scope(enabled, folder, BTreeMap::new())
+    }
+
+    fn set_scope(
+        &mut self,
+        enabled: bool,
+        folder: &str,
+        rules: BTreeMap<String, bool>,
+    ) -> Result<()> {
+        if self.grant.folder != folder || self.grant.rules != rules {
             self.progress.linking.reset_plan();
         }
         self.grant.folder = folder.to_owned();
+        self.grant.rules = rules;
         if enabled {
             ensure!(!self.provider.is_empty(), "Choose an organizer model first");
             self.grant.provider.clone_from(&self.provider);
@@ -316,11 +334,7 @@ impl Queue {
         let Some(rel) = path.strip_prefix("sources/") else {
             return false;
         };
-        let folder = &self.grant.folder;
-        (folder.is_empty()
-            || rel
-                .strip_prefix(folder)
-                .is_some_and(|rest| rest.starts_with('/')))
+        self.grant.includes(rel)
             && Path::new(rel)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
@@ -358,6 +372,9 @@ impl Queue {
         json!({
             "enabled": self.enabled(),
             "folder": self.grant.folder,
+            "capture": self.grant.destination(),
+            "rules": self.grant.rules,
+            "configured": !self.grant.provider.is_empty(),
             "reauthorize": self.grant.enabled && !self.enabled(),
             "pending": pending, "progress":progress, "review": review, "retryable": retryable,
             "last": self.progress.last.as_ref().filter(|last| self.eligible(&last.path))

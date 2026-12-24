@@ -48,7 +48,7 @@ function fixtureReply(body) {
   ] };
 }
 
-async function bindModel(page, respond) {
+export async function bindModel(page, respond) {
   await page.exposeFunction("organizerReply", respond);
   await page.addInitScript(() => {
     let api;
@@ -192,16 +192,19 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await page.locator('#agent-panel-view[data-byok-ready="true"]').waitFor();
     await page.locator("#capture-mode-note").click();
     await top().click();
-    assert.equal(await page.locator("#organizer-folder").inputValue(), "Inbox");
-    assert.doesNotMatch(await page.locator("#organizer-dialog").innerText(), /向量|vector/i);
-    await page.getByRole("dialog").getByRole("switch").click();
-    await page.locator("#organizer-folder").fill("");
-    assert.ok(await page.locator("#organizer-apply").isDisabled());
-    await page.locator("#organizer-all").click();
+    const inbox = page.locator('.ks-folder-tree input[value="Inbox"]');
+    assert.ok(await inbox.isChecked());
+    await inbox.uncheck();
+    assert.ok(await page.locator("#organizer-next").isDisabled());
+    await page.locator("#organizer-all").check();
+    await page.locator("#organizer-next").click();
     assert.match(await page.locator("#organizer-apply").innerText(), /整个项目|entire project/i);
-    await page.locator("#organizer-one").click();
-    assert.ok(await page.locator("#organizer-apply").isDisabled());
-    await page.locator("#organizer-folder").fill("Inbox");
+    await page.locator("#organizer-back").click();
+    await page.locator("#organizer-one").check();
+    assert.ok(await page.locator("#organizer-next").isDisabled());
+    await inbox.check();
+    await page.locator("#organizer-next").click();
+    assert.doesNotMatch(await page.locator("#organizer-dialog").innerText(), /向量|vector/i);
     await app.capture("01-consent");
     assert.equal(calls, 0);
     await page.locator("#organizer-apply").click();
@@ -222,8 +225,9 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       await progress.waitFor();
       assert.equal(await page.locator("#organizer-apply").count(), 0);
       assert.equal(await progress.locator("progress").count(), 0);
-      assert.match(await progress.innerText(), /跨笔记关联|Cross-note links/);
-      assert.deepEqual(await progress.locator("dd").allTextContents(), ["2", "1", "1"]);
+      assert.match(await progress.innerText(), /2/);
+      assert.match(await page.locator("#organizer-links").innerText(), /1/);
+      assert.equal(await page.locator(".ks-org-source").count(), 2);
       await app.capture("03-progress");
       await page.keyboard.press("Escape");
       assert.equal(calls, 3);
@@ -262,16 +266,19 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     const reviewedCalls = calls;
     await page.locator(".ks-capture-review").click();
     await app.capture("05-review");
+    await page.locator("#organizer-back").click();
     await page.locator("#organizer-edit").click();
     await page.locator("#organizer-all").click();
     await page.locator("#organizer-back").click();
-    assert.equal(await page.locator("#organizer-folder").count(), 0);
+    assert.equal(await page.locator("#organizer-one").count(), 0);
+    await page.locator("#organizer-review").click();
     await page.locator(".ks-review-chat").first().click();
     const draft = await page.locator("#agent-composer-input").inputValue();
     assert.ok(ids.some(id => draft.includes(id)), "Review left out the earlier decision");
     assert.ok(corrected.nodes.some(n => !ids.includes(n.node_id) && draft.includes(n.node_id)));
     assert.equal(calls, reviewedCalls);
     await page.locator("#organizer-settings").click();
+    await page.locator("#organizer-review").click();
     await page.locator(".ks-review-canvas").first().click();
     await page.locator('.unified-main-stage[data-stage-mode="canvas"]').waitFor();
     await delay(450);
@@ -293,6 +300,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     if (respond === fixtureReply) assert.equal(restarted.edges.length, linked.edges.length);
     assert.equal(readNotes().length, 2);
     await page.locator("#organizer-settings").click();
+    await page.locator("#organizer-review").click();
     await page.locator(".ks-review-done").first().click();
     await wait(() => !queue().files["sources/Inbox/transport.md"].review.length, "Review not acknowledged");
     await page.keyboard.press("Escape");
@@ -338,6 +346,12 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.equal(failed.due, null);
     assert.equal(failed.failures, 1);
     await page.locator("#organizer-settings").click();
+    await page.locator("#organizer-review").click();
+    const row = page.locator(".ks-review-row").filter({ hasText: sourcePath });
+    if (await row.count()) {
+      await app.capture("09-review-list");
+      await row.first().click();
+    }
     const item = page.locator(".ks-review-item").filter({ hasText: sourcePath });
     await item.waitFor();
     assert.match(await item.innerText(), /上下文|context window/i);
@@ -373,6 +387,42 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await wait(() => app.calls.filter(name => name === "organizer").length >= 2, "No organizer poll after restart");
     await settled(7, 2);
     assert.equal(index(), retried.md);
+    await page.locator("#stage-toggle-agent").click();
+    await page.locator("#capture-mode-note").click();
+    await page.locator("#capture-destination").click();
+    await page.locator("#capture-rename").click();
+    await page.locator("#capture-folder-input").fill("灵感");
+    await page.locator("#capture-rename-confirm").click();
+    assert.ok(fs.existsSync(folder));
+    await page.locator("#capture-rename-confirm").click();
+    await page.locator("#capture-rename").filter({hasText:"灵感"}).waitFor();
+    await page.locator("#capture-use").click();
+    assert.ok(!fs.existsSync(folder));
+    assert.ok(index().includes("sources/灵感/"));
+    await settled(7, 2);
+    assert.ok(Object.keys(queue().files).every(p => p.startsWith("sources/灵感/")));
+    await page.locator("#capture-destination").click();
+    await page.locator("#capture-create").click();
+    await page.locator("#capture-folder-input").fill("草稿/个人/未整理");
+    await page.locator("#capture-rename-confirm").click();
+    await page.locator("#capture-include").waitFor();
+    const dir = path.join(vault, "草稿/个人/未整理");
+    assert.ok(!fs.existsSync(dir));
+    const raw = "  私人草稿，不在整理范围内。\n";
+    await page.locator("#capture-input").fill(raw);
+    await page.locator("#capture-save").click();
+    await page.waitForFunction(() => document.querySelector("#capture-input")?.value === "");
+    assert.equal(fs.readFileSync(path.join(dir,fs.readdirSync(dir)[0]),"utf8"),raw);
+    await page.locator("#capture-include").click();
+    await page.locator("#organizer-selected").click();
+    assert.equal(await page.locator(".ks-folder-tree input:checked").count(),2);
+    await page.locator("#organizer-next").click();
+    await app.capture("11-include");
+    await page.keyboard.press("Escape");
+    await delay(1800);
+    assert.equal(calls,9);
+    assert.deepEqual(app.errors,[]);
+    console.log("11-renamed, excluded capture preserved, no additional requests");
   } catch (e) {
     console.error("Failure", app?.errors, app?.calls.slice(-15), calls);
     if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});

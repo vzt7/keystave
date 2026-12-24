@@ -1047,6 +1047,9 @@ impl TauriHostBridge {
                 let p: ipc_payloads::UndoLastMutationPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let res = wb.undo_last_mutation(p.mutation_id)?;
+                if let Ok(mut queue) = organizer::open(wb, None) {
+                    queue.follow_undo(wb, &res.undo.mutation_id)?;
+                }
                 Ok(serde_json::to_value(res)?)
             }
             "clear_mutation_log" => {
@@ -1514,7 +1517,11 @@ impl TauriHostBridge {
             "move_source_entry" => {
                 let p: ipc_payloads::MoveSourceEntryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
+                let capture = p.rename_capture == Some(true);
                 let (from_rel, to_rel) = p.resolve_paths()?;
+                if capture {
+                    return organizer::open(wb, None)?.rename_capture(wb, &from_rel, &to_rel);
+                }
                 let (snap, updated_citations) =
                     wb.move_source_entry_with_count(&from_rel, &to_rel)?;
                 Ok(json!({

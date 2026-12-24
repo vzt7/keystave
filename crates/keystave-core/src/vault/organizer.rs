@@ -87,6 +87,14 @@ impl OrganizerState {
     pub fn path(&self) -> &str {
         &self.path
     }
+
+    /// Only for a committed vault move that rewrote the citations. The
+    /// fingerprint keeps the anchor and all node fields except this prefix.
+    pub fn follow_source_move(&mut self, old: &str, new: &str) {
+        if self.path == old {
+            self.path = new.to_owned();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

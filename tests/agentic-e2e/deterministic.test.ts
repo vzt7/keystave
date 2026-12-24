@@ -571,3 +571,188 @@ test("T1.6: optional semantic candidates supplement the organizer and never gate
   assert.deepEqual(calls, ["小区换了门锁", "我连点两回付款按钮，账单只出现一条消费记录"]);
   assert.match(fs.readFileSync(path.join(ks, "cases", "organized-notes.md"), "utf8"), /-> links: #prior/);
 });
+
+test("T1.7: cold import links distant paraphrases offline and remembers declined pairs after restart", async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-pairs-")));
+  const project = path.join(root, "project");
+  const archive = path.join(project, "archive");
+  fs.mkdirSync(archive, { recursive: true });
+  const pay = "支付接口按流水号保证幂等。";
+  const bill = "连按了两回结账按钮，银行只划走一份钱。";
+  const texts = [pay, "每周抽签选值日生。", ...Array.from({ length: 17 }, (_, i) => `小区图书馆新书上架 ${i} 本。`),
+    "今天的幸运号码由观众抽取。", bill];
+  const names = texts.map((_, i) => path.join(archive, String(i).padStart(2, "0") + ".md"));
+  texts.forEach((s, i) => fs.writeFileSync(names[i], s));
+  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
+  const start = async () => {
+    const app = await HeadlessWorkbenchHost.start(null, root);
+    await app.ipc("open_or_init_project_directory", { path: project });
+    await app.ipc("configure_byok_provider", model);
+    return app;
+  };
+  let app = await start();
+  t.after(async () => {
+    await app.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
+  const poll = () => org("poll", { scan: true });
+  await org("configure", { enabled: true, folder: "archive" });
+  assert.equal((await poll()).progress.total, texts.length);
+  await delay(1100);
+  for (const content of texts) {
+    const { job } = await org("poll");
+    assert.equal(job.phase, "extract");
+    assert.equal(job.content, content);
+    const concepts = content === pay || content === bill ? ["重复扣款"] : content.includes("抽") ? ["抽签活动"] : [];
+    await org("apply", { token: job.token, proposal: {
+      nodes: [{ key: "n", kind: "fact", content, line_start: 1, line_end: 1, edges: [], concepts }], review: "",
+    } });
+  }
+  const { job, progress } = await poll();
+  assert.equal(progress.extracted, texts.length);
+  assert.equal(progress.phase, "link");
+  assert.equal(progress.vectors, undefined);
+  assert.equal(job.content, "");
+  assert.equal(job.pairs.length, 2);
+  const decide = (from: string, target: string) => ({
+    from, target, relation: job.context.some((n: any) => n.content === pay && [from, target].includes(n.id)) ? "links" : "none",
+  });
+  const decisions = job.pairs.map(([a, b]: string[]) => decide(a, b));
+  const submit = (ds: unknown[]) => org("apply", { token: job.token, proposal: { decisions: ds } });
+  await assert.rejects(submit([]));
+  await assert.rejects(submit([decisions[0], decisions[0]]));
+  await assert.rejects(submit([{ ...decisions[0], target: decisions[1].target }, decisions[1]]));
+  assert.equal((await poll()).job, undefined, "one active link lease");
+  const { progress: after } = await submit(decisions);
+  assert.equal(after.links, 1);
+  assert.equal(after.checked, 2);
+  await assert.rejects(submit(decisions));
+  const derived = path.join(project, ".keystave", "cases", "organized-notes.md");
+  const saved = fs.readFileSync(derived, "utf8");
+  assert.equal(saved.match(/-> links:/g)?.length, 1);
+  assert.ok(!saved.includes("抽签活动"), "retrieval hints are not claims");
+  assert.ok(!fs.existsSync(path.join(project, ".keystave", "vectors.sqlite")));
+  await app.close();
+  app = await start();
+  await org("retry");
+  assert.equal((await poll()).pending, 0);
+  assert.equal((await poll()).job, undefined);
+  assert.equal(fs.readFileSync(derived, "utf8"), saved);
+  assert.deepEqual(names.map(f => fs.readFileSync(f, "utf8")), texts);
+
+  // An external editor atomically replaces one previously unrelated endpoint.
+  // The previous negative decision must expire for this pair alone.
+  const edited = names.at(-2)!;
+  const replacement = "本周抽到小林，他负责把教室打扫干净。";
+  fs.writeFileSync(edited + ".tmp", replacement);
+  fs.renameSync(edited + ".tmp", edited);
+  assert.equal((await poll()).pending, 1);
+  await delay(1100);
+  const revision = (await poll()).job;
+  assert.equal(revision.content, replacement);
+  const old = revision.context.find((n: any) => n.owned);
+  await org("apply", { token: revision.token, proposal: { review: "", nodes: [{
+    key: old.id, kind: "fact", content: replacement, line_start: 1, line_end: 1,
+    edges: [], concepts: ["抽签活动"],
+  }] } });
+  const next = (await poll()).job;
+  assert.equal(next.phase, "link");
+  assert.equal(next.pairs.length, 1);
+  assert.deepEqual(next.context.map((n: any) => n.content).sort(), [texts[1], replacement].sort());
+  const [[from, target]] = next.pairs;
+  const accept = { token: next.token, proposal: { decisions: [{ from, target, relation: "links" }] } };
+  // Another edit during a review must invalidate the lease before any write.
+  fs.writeFileSync(edited, replacement + "\n");
+  await assert.rejects(org("apply", accept));
+  fs.writeFileSync(edited, replacement);
+  const result = await org("apply", accept);
+  assert.equal(result.progress.links, 2);
+  assert.equal(result.progress.checked, 2);
+  assert.equal((await poll()).job, undefined);
+  assert.equal(fs.readFileSync(derived, "utf8").match(/-> links:/g)?.length, 2);
+});
+
+test("T1.8: a late vector index adds a new pair without replaying extraction or declined pairs", async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-lag-")));
+  const home = path.join(root, "ks-home"), project = path.join(root, "project");
+  fs.mkdirSync(home);
+  fs.mkdirSync(project);
+  const list = ["新生儿须接受听力筛查", "母婴用品展会即将开幕", "宝宝能否听见周围的声音要尽早确认"];
+  list.forEach((s, i) => fs.writeFileSync(path.join(project, i + ".md"), s));
+  let release!: () => void;
+  const latch = new Promise<void>(resolve => { release = resolve; });
+  let count = 0;
+  const server = createServer(async (req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const data of req) body += data;
+    count++;
+    await latch;
+    const embeddings = JSON.parse(body).input.map((text: string) => text.includes("展会") ? [0, 1] : [1, 0]);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ embeddings }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const app = await HeadlessWorkbenchHost.start(null, root);
+  t.after(async () => {
+    release();
+    await app.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
+  await app.ipc("open_or_init_project_directory", { path: project });
+  await app.ipc("configure_byok_provider", model);
+  const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
+  const poll = () => org("poll", { scan: true });
+  await org("configure", { enabled: true, folder: "" });
+  await poll();
+  await delay(1100);
+  for (const content of list) {
+    const { job } = await poll();
+    assert.equal(job.content, content);
+    await org("apply", { token: job.token, proposal: { review: "", nodes: [{
+      key: "n", kind: "fact", content, line_start: 1, line_end: 1, edges: [],
+      concepts: content === list[2] ? [] : ["母婴健康"],
+    }] } });
+  }
+  const plugin = "ext.semantic-recall";
+  fs.writeFileSync(path.join(home, "plugins.json"), JSON.stringify({
+    version: 1, enabled_map: { [plugin]: true }, settings: { [plugin]: {
+      provider: "ollama", baseUrl: `http://127.0.0.1:${address.port}`, model: "mock",
+      autoIndex: true, indexSourcesConsent: { [project]: true },
+    } },
+  }));
+  fs.writeFileSync(path.join(project, ".keystave/plugin-state.json"), JSON.stringify({ settings: { [plugin]: { indexSources: true } } }));
+  await app.ipc("semantic_recall_sync", { wait: false });
+  for (let i = 0; i < 100 && !count; i++) await delay(20);
+  assert.equal(count, 1);
+  const check = async (indices: number[], relation: string) => {
+    const { job } = await poll();
+    assert.equal(job.phase, "link");
+    assert.deepEqual(job.context.map((n: any) => n.content).sort(), indices.map(i => list[i]).sort());
+    const [[from, target]] = job.pairs;
+    return org("apply", { token: job.token, proposal: { decisions: [{ from, target, relation }] } });
+  };
+  const first = await check([0, 1], "none");
+  assert.equal(first.progress.vectors.indexed, 0);
+  assert.equal((await poll()).job, undefined);
+  release();
+  for (let i = 0; i < 200; i++) {
+    const status = (await app.ipc("semantic_recall_status")).result;
+    if (!status.indexing_in_progress && status.indexed_nodes === 3) break;
+    await delay(25);
+  }
+  const second = await check([0, 2], "links");
+  assert.equal(second.progress.links, 1);
+  assert.equal(second.progress.vectors.indexed, 3);
+  assert.equal((await poll()).job, undefined);
+  await app.ipc("semantic_recall_sync", { wait: true, force_rebuild: true });
+  const rebuilt = await poll();
+  assert.equal(rebuilt.job, undefined);
+  assert.equal(rebuilt.progress.checked, 2);
+  assert.equal(rebuilt.progress.links, 1);
+});

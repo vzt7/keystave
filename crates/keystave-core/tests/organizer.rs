@@ -207,6 +207,7 @@ fn another_note_can_link_to_an_existing_decision_without_acquiring_ownership() {
     assert!(context
         .iter()
         .any(|n| !n.owned && n.id == first.node_ids[0]));
+    assert!(context.iter().all(|n| n.edges.is_empty()));
     let mut note = proposal();
     note.nodes.truncate(1);
     let node = &mut note.nodes[0];
@@ -219,6 +220,13 @@ fn another_note_can_link_to_an_existing_decision_without_acquiring_ownership() {
         .apply_organizer(bus, text, &OrganizerState::default(), note.clone())
         .unwrap();
     assert_eq!((next.node_ids.len(), next.edges), (1, 1));
+    // The same record may already be in recent captures or recall.
+    let context = vault.organizer_context(PATH, &first.state).unwrap();
+    let related: Vec<_> = context.iter().filter(|n| !n.owned).collect();
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0].id, next.node_ids[0]);
+    assert_eq!(related[0].edges.len(), 1);
+    assert_eq!(related[0].edges[0].target, first.node_ids[0]);
     let graph = vault.recall(&RecallRequest::default()).unwrap();
     assert_eq!(graph.nodes.len(), 3);
     assert_eq!(graph.edges.len(), 2);
@@ -245,6 +253,104 @@ fn another_note_can_link_to_an_existing_decision_without_acquiring_ownership() {
     assert!(reuse.mutation_id.is_none());
     assert_eq!(reuse.review.len(), 2);
     assert_eq!(fs::read(tmp.path().join(CASE)).unwrap(), before);
+}
+
+#[test]
+fn revising_a_note_exposes_only_incoming_positive_references_for_review() {
+    let (tmp, mut vault) = fixture();
+    let club = vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .unwrap();
+    let meeting = &club.aliases["meeting"];
+    let reason = &club.aliases["reason"];
+    let file = tmp.path().join(".keystave/cases/manual.md");
+    let manual = format!(
+        "---
+case_id: manual
+title: Manual
+---
+- [fact] #other Unrelated
+- [decision] #outside {}
+  - <- causes: #{reason}, #other
+  - <- supports: #{meeting}
+  - <- depends_on: #{reason}
+  - -> links: #{meeting}, #other
+  - @source: sources/a.md
+  - @source: sources/b.md
+  - @source: sources/c.md
+  - @source: sources/d.md
+  - @source: sources/e.md
+- [fact] #hidden (folded) Secret
+  - -> links: #{meeting}
+",
+        "大".repeat(900)
+    );
+    fs::write(&file, &manual).unwrap();
+    let revised = NOTE.replace("七点半", "八点");
+    fs::write(tmp.path().join("Inbox/club.md"), &revised).unwrap();
+
+    let context = vault.organizer_context(PATH, &club.state).unwrap();
+    assert_eq!(context.len(), 3);
+    let outside = context.iter().find(|n| !n.owned).unwrap();
+    assert_eq!(outside.id, "outside");
+    assert_eq!(outside.content, format!("{}…", "大".repeat(800)));
+    assert_eq!(outside.sources.len(), 4);
+    let references: Vec<_> = outside
+        .edges
+        .iter()
+        .map(|e| (e.relation.as_str(), &e.target))
+        .collect();
+    assert_eq!(
+        references,
+        [
+            ("causes", reason),
+            ("depends_on", reason),
+            ("links", meeting),
+            ("supports", meeting),
+        ]
+    );
+    let decision = context.iter().find(|n| n.id == *meeting).unwrap();
+    assert_eq!(decision.edges.len(), 1);
+    assert_eq!(&decision.edges[0].target, reason);
+
+    let mut edit = proposal();
+    edit.nodes[0].key = meeting.clone();
+    edit.nodes[0].content = "夜读会定在八点".into();
+    for (relation, target) in [("supports", "outside"), ("links", "other")] {
+        let mut bad = edit.clone();
+        bad.nodes[0].edges.push(OrganizerEdge {
+            relation: relation.into(),
+            target: target.into(),
+        });
+        assert!(vault
+            .apply_organizer(PATH, &revised, &club.state, bad)
+            .is_err());
+    }
+    edit.nodes[0].edges.push(OrganizerEdge {
+        relation: "links".into(),
+        target: "outside".into(),
+    });
+    let saved = vault
+        .apply_organizer(PATH, &revised, &club.state, edit)
+        .unwrap();
+    assert_eq!(saved.node_ids, club.node_ids);
+    assert_eq!(saved.state.node_ids(), club.state.node_ids());
+    assert_eq!(saved.edges, 1);
+    assert!(saved.mutation_id.is_some());
+    assert!(!fs::read_to_string(tmp.path().join(CASE))
+        .unwrap()
+        .contains("outside"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), manual);
+
+    // A negative reference also changes the graph's live status, so add
+    // it separately after verifying the positive references above.
+    fs::write(
+        &file,
+        format!("{manual}- [fact] #negative Rejected\n  - ! falsifies: #{meeting}\n"),
+    )
+    .unwrap();
+    let context = vault.organizer_context(PATH, &saved.state).unwrap();
+    assert!(!context.iter().any(|n| n.id == "negative"));
 }
 
 #[test]
@@ -452,4 +558,223 @@ fn a_semantic_hit_is_a_read_only_target_bound_to_the_full_current_node() {
         .unwrap()
         .contains("-> links: #prior"));
     assert_eq!(fs::read(file).unwrap(), unchanged);
+}
+
+mod link_review {
+    use super::*;
+    use keystave_core::vault::{organizer_revision, OrganizerLink};
+    use std::collections::BTreeMap;
+
+    fn link(from: &str, target: &str, relation: &str) -> OrganizerLink {
+        OrganizerLink {
+            from: from.into(),
+            target: target.into(),
+            relation: relation.into(),
+        }
+    }
+
+    fn revisions(vault: &Vault) -> BTreeMap<String, String> {
+        vault
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|node| (node.id.clone(), organizer_revision(node)))
+            .collect()
+    }
+
+    fn history(vault: &Vault) -> i64 {
+        vault
+            .db()
+            .connection()
+            .query_row("SELECT count(*) FROM mutation_log", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn backfill_merges_once_across_notes_and_keeps_both_checkpoints_for_undo() {
+        let (tmp, mut vault) = fixture();
+        let manual = tmp.path().join(".keystave/cases/manual.md");
+        let external = "---\ncase_id: manual\ntitle: Manual\n---\n- [fact] #hours 借阅室八点开门\n- [fact] #draft (folded) 隐藏\n- [fact] #retired (falsified @2026-01-03) 作废\n";
+        fs::write(&manual, external).unwrap();
+        let club = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+            .unwrap();
+        let meeting = &club.aliases["meeting"];
+        let reason = &club.aliases["reason"];
+        let path = "sources/Inbox/last-bus.md";
+        let text = "晚班车九点收班。";
+        vault.create_source_document(path, text).unwrap();
+        let mut bus = proposal();
+        bus.nodes.truncate(1);
+        bus.nodes[0].line_start = 1;
+        bus.nodes[0].line_end = 1;
+        bus.nodes[0].content = text.into();
+        bus.nodes[0].edges.clear();
+        let last = vault
+            .apply_organizer(path, text, &OrganizerState::default(), bus)
+            .unwrap();
+        let bus_id = &last.node_ids[0];
+        let states = BTreeMap::from([(PATH.to_owned(), club.state), (path.to_owned(), last.state)]);
+        let graph = vault.organizer_graph().unwrap();
+        assert_eq!(graph.len(), 4);
+        assert!(graph.iter().all(|n| !n.owned));
+        let node = graph.iter().find(|n| n.id == *meeting).unwrap();
+        assert_eq!(node.edges[0].relation, "causes");
+        assert_eq!(&node.edges[0].target, reason);
+        let mut reordered = node.clone();
+        reordered.edges.clear();
+        reordered.sources = vec![format!("{PATH}#L12-L13")];
+        reordered.owned = true;
+        assert_eq!(organizer_revision(node), organizer_revision(&reordered));
+        reordered.sources = vec![format!("{path}#L12")];
+        assert_ne!(organizer_revision(node), organizer_revision(&reordered));
+        let expected = revisions(&vault);
+        let before = fs::read(tmp.path().join(CASE)).unwrap();
+        let count = history(&vault);
+        let links = [
+            link(bus_id, meeting, "links"),
+            link(bus_id, meeting, "links"),
+            link(meeting, bus_id, "links"),
+            link(meeting, "hours", "depends_on"),
+            link(meeting, reason, "links"),
+        ];
+        let updated = vault
+            .apply_organizer_links(&states, &expected, &links)
+            .unwrap();
+        assert_ne!(states[PATH], updated[PATH]);
+        assert_ne!(states[path], updated[path]);
+        assert_eq!(vault.organizer_writable_nodes(&updated).unwrap().len(), 3);
+        assert_eq!(history(&vault), count + 1);
+        let written = fs::read_to_string(tmp.path().join(CASE)).unwrap();
+        assert!(written.contains(&format!("<- causes: #{reason}")));
+        assert!(written.contains(&format!("-> links: #{meeting}")));
+        assert!(written.contains("<- depends_on: #hours"));
+        assert_eq!(written.matches("-> links:").count(), 1);
+        assert_eq!(fs::read_to_string(&manual).unwrap(), external);
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("Inbox/club.md")).unwrap(),
+            NOTE
+        );
+        assert_eq!(revisions(&vault), expected);
+        assert_eq!(
+            vault
+                .apply_organizer_links(&updated, &expected, &links)
+                .unwrap(),
+            updated
+        );
+        assert_eq!(
+            vault
+                .apply_organizer_links(&updated, &expected, &[])
+                .unwrap(),
+            updated
+        );
+
+        // Re-extracting the other end must not add a matching reverse edge.
+        let mut again = proposal();
+        again.nodes[0].edges.extend([
+            OrganizerEdge {
+                target: bus_id.clone(),
+                relation: "links".into(),
+            },
+            OrganizerEdge {
+                target: "hours".into(),
+                relation: "depends_on".into(),
+            },
+        ]);
+        let result = vault
+            .apply_organizer(PATH, NOTE, &updated[PATH], again)
+            .unwrap();
+        assert!(result.mutation_id.is_none());
+        assert_eq!(result.edges, 2);
+        assert_eq!(history(&vault), count + 1);
+        vault.undo_mutation(None).unwrap();
+        assert_eq!(fs::read(tmp.path().join(CASE)).unwrap(), before);
+        assert!(vault
+            .apply_organizer_links(&updated, &expected, &links)
+            .is_err());
+    }
+
+    #[test]
+    fn link_review_rejects_stale_evidence_untrusted_targets_and_manual_changes_atomically() {
+        let (tmp, mut vault) = fixture();
+        let manual = tmp.path().join(".keystave/cases/manual.md");
+        let external = "---\ncase_id: manual\ntitle: Manual\n---\n- [fact] #hours 开放至夜间九点\n";
+        fs::write(&manual, external).unwrap();
+        let club = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+            .unwrap();
+        let meeting = &club.aliases["meeting"];
+        let states = BTreeMap::from([(PATH.into(), club.state)]);
+        let expected = revisions(&vault);
+        let count = history(&vault);
+        let main = tmp.path().join(CASE);
+        let before = fs::read_to_string(&main).unwrap();
+        let valid = link(meeting, "hours", "supports");
+        for bad in [
+            link("hours", meeting, "links"),
+            link(meeting, "ghost", "links"),
+            link(meeting, meeting, "links"),
+            link(meeting, "hours", "falsifies"),
+        ] {
+            assert!(vault
+                .apply_organizer_links(&states, &expected, &[valid.clone(), bad])
+                .is_err());
+        }
+        let source = tmp.path().join("Inbox/club.md");
+        fs::write(&source, NOTE.replace("七点半", "九点半")).unwrap();
+        assert!(vault
+            .apply_organizer_links(&states, &expected, &[])
+            .is_err());
+        fs::write(&source, NOTE).unwrap();
+        fs::write(&manual, external.replace("九点", "十点")).unwrap();
+        assert!(vault
+            .apply_organizer_links(&states, &expected, &[])
+            .is_err());
+        assert_eq!(fs::read_to_string(&main).unwrap(), before);
+        fs::write(&manual, external).unwrap();
+
+        // Edge-only changes preserve the content revision, but retire ownership.
+        let edited = before.replace("<- causes:", "<- supports:");
+        fs::write(&main, &edited).unwrap();
+        assert!(!vault
+            .organizer_writable_nodes(&states)
+            .unwrap()
+            .contains(meeting));
+        assert!(vault
+            .apply_organizer_links(&states, &expected, &[valid])
+            .is_err());
+        assert_eq!(fs::read_to_string(main).unwrap(), edited);
+        assert_eq!(history(&vault), count);
+    }
+
+    #[test]
+    fn opposite_alias_links_are_one_edge_and_read_only_aliases_do_not_escape() {
+        let (_tmp, mut vault) = fixture();
+        let mut both = proposal();
+        both.nodes[0].edges[0].relation = "links".into();
+        both.nodes[1].edges.push(OrganizerEdge {
+            target: "meeting".into(),
+            relation: "links".into(),
+        });
+        let first = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), both.clone())
+            .unwrap();
+        assert_eq!(first.edges, 1);
+        assert_eq!(first.aliases.len(), 2);
+        assert_eq!(
+            vault
+                .organizer_graph()
+                .unwrap()
+                .iter()
+                .map(|n| n.edges.len())
+                .sum::<usize>(),
+            1
+        );
+        let second = "sources/Inbox/second.md";
+        vault.create_source_document(second, NOTE).unwrap();
+        let copied = vault
+            .apply_organizer(second, NOTE, &OrganizerState::default(), both)
+            .unwrap();
+        assert!(copied.aliases.is_empty());
+    }
 }

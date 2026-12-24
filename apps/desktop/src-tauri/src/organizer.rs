@@ -79,10 +79,10 @@ fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>) -> Result<
             "Model changed. Review automatic organization settings."
         );
     }
-    // Earlier grants explicitly excluded large notes. Require consent for the
-    // expanded scope before sending any newly eligible text.
+    // Additional pair reviews can incur model charges. Old extraction-only
+    // grants cannot authorize them silently. Existing checkpoints stay valid.
     let identity = blake3::hash(&serde_json::to_vec(&(
-        "whole-note-v2",
+        "whole-note-and-link-reviews-v3",
         &cfg.provider,
         &cfg.base_url,
         &cfg.model,
@@ -121,10 +121,15 @@ pub(super) fn poll(
         open(wb, Some(&p))
     })?;
     let job = queue.poll(p.scan.unwrap_or(false))?;
-    let mut result = queue.status();
     let Some(job) = job else {
+        let link = queue.poll_links(bridge, origin)?;
+        let mut result = queue.status();
+        if let Some(job) = link {
+            result["job"] = job;
+        }
         return Ok(status(result));
     };
+    let mut result = queue.status();
     let prepared = bridge.with_controller(|wb| {
         origin.check(wb)?;
         ensure!(allow_background(wb), "Permission changed");
@@ -184,7 +189,7 @@ pub(super) fn poll(
         }
         result = current.status();
     }
-    result["job"] = json!({"token":job.token,"path":job.path,"content":job.content,
+    result["job"] = json!({"phase":"extract","token":job.token,"path":job.path,"content":job.content,
         "context":context,"kinds":kinds});
     Ok(status(result))
 }
@@ -229,8 +234,15 @@ pub(super) fn dispatch(
         }
         "apply" => {
             let token = p.token.as_deref().context("Missing job")?;
-            let job = queue.validate(token)?;
             let mut input = p.proposal.take().context("Missing proposal")?;
+            if queue.is_link_job(token)? {
+                queue.apply_links(token, wb.vault.as_mut().context("No project")?, input)?;
+                return Ok(
+                    json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}),
+                );
+            }
+            let job = queue.validate(token)?;
+            let concepts = Queue::take_concepts(&mut input)?;
             let review = input
                 .as_object_mut()
                 .context("Invalid proposal")?
@@ -257,6 +269,7 @@ pub(super) fn dispatch(
             {
                 notes.insert(0, note.to_owned());
             }
+            queue.record_concepts(token, &committed.aliases, concepts)?;
             queue.complete(
                 token,
                 committed.state,

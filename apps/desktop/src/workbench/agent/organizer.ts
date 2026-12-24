@@ -10,6 +10,16 @@ import type { RuntimeSnapshot } from "../core/types.ts";
 import { createTauriRelayLlmStream } from "./agentRelay.ts";
 import { failureCodes, ORGANIZE, organizerDecoder, organizerFailureCode, organizerRequest, type OrganizerJob } from "./organizerPrompt.ts";
 
+export interface OrganizerProgress {
+  phase: "scan" | "extract" | "link" | "idle" | "waiting";
+  total: number;
+  extracted: number;
+  checks: number;
+  checked: number;
+  links: number;
+  vectors?: { indexed: number; total: number } | null;
+}
+
 interface Status {
   enabled: boolean;
   reauthorize: boolean;
@@ -18,8 +28,9 @@ interface Status {
   review: { path: string; reason: string; id?: string | null }[];
   retryable: boolean;
   last: { path: string; nodes: number; edges: number } | null;
+  progress?: OrganizerProgress;
 }
-const empty: Status = { enabled: false, folder: "Inbox", reauthorize: false, pending: 0, retryable: false, review: [], last: null };
+const empty: Status = { enabled: false, folder: "Inbox", reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
   ...empty, project: "", ready: false, busy: "", error: "",
 }));
@@ -73,8 +84,10 @@ async function command(s: Session, action: Action) {
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
   if (action.action === "renew") return;
-  const { enabled, reauthorize, folder, pending, review, retryable, last, job } = result as unknown as Status & { job?: OrganizerJob };
+  const { enabled, reauthorize, folder, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
   organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, pending, retryable, last, error: "",
+    // An active link batch can run while a failed extraction awaits retry.
+    progress: job?.phase && progress ? { ...progress, phase: job.phase } : progress,
     review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });
   return job;
 }
@@ -88,7 +101,7 @@ async function organize(s: Session, job: OrganizerJob) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   s.abort.signal.addEventListener("abort", abort, { once: true });
-  const decoder = organizerDecoder();
+  const decoder = organizerDecoder(job.phase);
   let streamError: unknown;
   // Keep the host's crash-recovery lease alive while the provider is answering.
   // Stop renewing before apply or fail so a late heartbeat cannot race either.
@@ -158,9 +171,12 @@ async function run(s: Session, action?: Action) {
       if (failed) {
         s.timer = setTimeout(() => void run(s, { action: "status" }), 10_000);
       } else {
-        const pending = organizerStore.getState().pending > 0;
+        const { pending, progress } = organizerStore.getState();
+        // The first poll after the extraction batch plans candidate pairs. Do
+        // not wait for the periodic file sweep or request a full scan again.
+        const plan = progress?.phase === "scan" && progress.total > 0;
         // A slower safety scan also detects changes missed by native watchers.
-        wake(s, action || s.scan ? 200 : pending ? 1_100 : 12_000, !!action || !pending);
+        wake(s, action || s.scan || plan ? 200 : pending ? 1_100 : 12_000, !!action || (!plan && !pending));
       }
     }
   }

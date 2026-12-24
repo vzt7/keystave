@@ -14,6 +14,9 @@ use crate::{
     KeystaveError, NodeClass, NodeStatus, RecallRequest, Result, UpsertNodeInput,
 };
 
+mod links;
+pub use links::{organizer_revision, OrganizerLink};
+
 pub(crate) const ORGANIZER_SUMMARY_CHARS: usize = 800;
 const CASE: &str = "organized-notes";
 const CASE_PATH: &str = "cases/organized-notes.md";
@@ -91,6 +94,9 @@ pub struct OrganizerResult {
     pub state: OrganizerState,
     pub mutation_id: Option<String>,
     pub node_ids: Vec<String>,
+    /// Local proposal keys mapped to the verified IDs managed by this note.
+    #[serde(default)]
+    pub aliases: BTreeMap<String, String>,
     pub edges: usize,
     /// IDs requiring human review. Omission does not mean deletion.
     pub review: Vec<String>,
@@ -162,8 +168,8 @@ struct Baseline {
 }
 
 impl Vault {
-    /// Prioritize the source's own nodes, manual citations,
-    /// then lexical matches and recent captures from other notes.
+    /// Include prior relationships even when the related notes have fallen
+    /// out of lexical recall and recent captures.
     pub fn organizer_context(
         &mut self,
         path: &str,
@@ -178,6 +184,9 @@ impl Vault {
         for node in context.iter_mut().filter(|node| !node.owned) {
             node.summarize();
         }
+        // Incoming references are for review only. They do not extend the
+        // baseline of IDs eligible for a new edge or exact-text reuse.
+        self.include_incoming_references(&mut context)?;
         Ok(context)
     }
 
@@ -448,6 +457,7 @@ impl Vault {
                 state: state.clone(),
                 mutation_id: None,
                 node_ids: Vec::new(),
+                aliases: BTreeMap::new(),
                 edges: 0,
                 review: baseline.review.into_iter().collect(),
             });
@@ -519,6 +529,7 @@ impl Vault {
 
         let mut updates = Vec::new();
         let mut edges = 0;
+        let mut seen_links = self.retained_links(&sources)?;
         for (node, id, old) in managed {
             let mut input = UpsertNodeInput {
                 id: id.clone(),
@@ -528,7 +539,7 @@ impl Vault {
                 sources: vec![sources[&id].clone()],
                 ..Default::default()
             };
-            let targets = node.resolve_edges(&aliases, &by_id, &mut input)?;
+            let targets = node.resolve_edges(&aliases, &by_id, &mut input, &mut seen_links)?;
             edges += targets.len();
             if old.is_some_and(|previous| {
                 previous.content == input.content
@@ -606,6 +617,11 @@ impl Vault {
             state: next,
             mutation_id,
             node_ids,
+            aliases: aliases
+                .into_iter()
+                .filter(|(_, id)| sources.contains_key(id))
+                .map(|(key, id)| (key.to_owned(), id))
+                .collect(),
             edges,
             review: baseline.review.into_iter().collect(),
         })
@@ -613,7 +629,8 @@ impl Vault {
 }
 
 impl OrganizerContextNode {
-    fn summarize(&mut self) {
+    /// Limit model-facing text and citations and drop all outgoing references.
+    pub fn summarize(&mut self) {
         if let Some((end, _)) = self.content.char_indices().nth(ORGANIZER_SUMMARY_CHARS) {
             self.content.truncate(end);
             self.content.push('…');
@@ -678,10 +695,16 @@ impl OrganizerNode {
         aliases: &BTreeMap<&str, String>,
         by_id: &BTreeMap<&str, &OrganizerContextNode>,
         input: &mut UpsertNodeInput,
+        links: &mut BTreeSet<(String, String)>,
     ) -> Result<BTreeSet<(String, String)>> {
         let mut seen = BTreeSet::new();
         for edge in &self.edges {
             let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
+            // A retained incoming link can be visible only for review. Ignore
+            // a redundant reverse link without authorizing any new relation.
+            if edge.relation == "links" && !links.insert(links::pair(&input.id, target)) {
+                continue;
+            }
             if target == &input.id
                 || (!aliases.contains_key(edge.target.as_str())
                     && !by_id.contains_key(target.as_str()))

@@ -18,6 +18,9 @@ use std::{
 };
 use uuid::Uuid;
 
+mod linking;
+use linking::{LinkClaim, LinkProgress};
+
 const SETTLE_MS: u64 = 1_000;
 // Active streams renew this lease. A closed workbench can only hold up
 // recovery for one lease, even when the model takes much longer to answer.
@@ -62,6 +65,8 @@ struct Grant {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Progress {
+    #[serde(default)]
+    linking: LinkProgress,
     files: BTreeMap<String, Task>,
     claim: Option<Claim>,
     last: Option<Last>,
@@ -76,6 +81,8 @@ struct Last {
 
 #[derive(Serialize, Deserialize)]
 struct Claim {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linking: Option<LinkClaim>,
     token: String,
     path: String,
     until: u64,
@@ -85,6 +92,12 @@ struct Claim {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Task {
+    // Only points supported by the latest extraction can receive new edges.
+    // Acknowledging a stale point cannot turn it back into evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    supported: Option<BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    concepts: BTreeMap<String, Vec<String>>,
     state: OrganizerState,
     digest: String,
     completed: String,
@@ -274,6 +287,9 @@ impl Queue {
     pub(crate) fn configure(&mut self, enabled: bool, folder: &str) -> Result<()> {
         check_folder(folder)?;
         self.load()?;
+        if self.grant.folder != folder {
+            self.progress.linking.reset_plan();
+        }
         self.grant.folder = folder.to_owned();
         if enabled {
             ensure!(!self.provider.is_empty(), "Choose an organizer model first");
@@ -336,13 +352,14 @@ impl Queue {
                 ));
             }
         }
+        let progress = self.link_status(&mut pending, &mut retryable, &mut review);
         review.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let review: Vec<_> = review.into_iter().map(|(_, entry)| entry).collect();
         json!({
             "enabled": self.enabled(),
             "folder": self.grant.folder,
             "reauthorize": self.grant.enabled && !self.enabled(),
-            "pending": pending, "review": review, "retryable": retryable,
+            "pending": pending, "progress":progress, "review": review, "retryable": retryable,
             "last": self.progress.last.as_ref().filter(|last| self.eligible(&last.path))
         })
     }
@@ -375,6 +392,7 @@ impl Queue {
 
     pub(crate) fn retry(&mut self) -> Result<()> {
         ensure!(self.enabled(), "Organizer is paused");
+        self.progress.linking.retry();
         for task in self
             .progress
             .files
@@ -419,6 +437,7 @@ impl Queue {
                 let token = Uuid::new_v4().to_string();
                 self.progress.claim = Some(Claim {
                     path: path.clone(),
+                    linking: None,
                     token: token.clone(),
                     until: now + LEASE_MS,
                     matches: OrganizerMatches::default(),
@@ -445,6 +464,7 @@ impl Queue {
     fn scan(&mut self, now: u64) -> Result<()> {
         self.sidecar()?;
         let full = full_sweep(&self.root);
+        let before = self.link_inputs();
         let files = scan_source_tree(&self.root)?
             .files
             .into_iter()
@@ -503,11 +523,20 @@ impl Queue {
             let previous = self.progress.files.remove(&old[0]).unwrap();
             let target = self.progress.files.get_mut(&new[0]).unwrap();
             target.state = previous.state;
+            target.concepts = previous.concepts;
+            target.supported = previous.supported;
             target.completed = previous.completed;
             target.due = Some(now + SETTLE_MS);
         }
+        if self.link_inputs() != before {
+            self.progress.linking.reset_plan();
+        }
         if let Some(claim) = &self.progress.claim {
-            if !self
+            if let Some(linking) = &claim.linking {
+                if !self.link_claim_current(linking) {
+                    self.progress.claim = None;
+                }
+            } else if !self
                 .progress
                 .files
                 .get(&claim.path)
@@ -541,6 +570,9 @@ impl Queue {
     }
 
     pub(crate) fn validate_for_relay(&self, token: &str) -> Result<()> {
+        if let Some(batch) = self.link_claim(token)? {
+            return self.validate_link_sources(batch);
+        }
         self.verify_source(token, None)?;
         Ok(())
     }
@@ -595,6 +627,7 @@ impl Queue {
     ) -> Result<()> {
         let path = self.claim_path(token)?.to_owned();
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
+        self.progress.linking.reset_plan();
         task.completed.clone_from(&task.digest);
         task.state = state;
         task.due = None;
@@ -607,6 +640,9 @@ impl Queue {
     }
 
     pub(crate) fn fail(&mut self, token: &str, reason: &str) -> Result<()> {
+        if self.link_claim(token)?.is_some() {
+            return self.fail_links(reason);
+        }
         let path = self.claim_path(token)?.to_owned();
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
         // Deterministic rejections would otherwise repeat the exact same

@@ -185,13 +185,34 @@ test("organizer fails closed on unrelated, duplicate, truncated, empty or malfor
   assert.throws(() => organizerDecoder().result(503, payload([call])));
 });
 
+test("the second pass sends only the leased pairs and uses its own response schema", () => {
+  const job = {
+    path: "sources/hidden.md", content: "this text is not evidence for a link request",
+    token: "private-lease", context: [{ id: "a", owned: true }, { id: "b", owned: false }], kinds: ["fact"],
+  };
+  const request = organizerRequest({ ...job, phase: "link", pairs: [["a", "b"]] }, "model", "zh");
+  assert.deepEqual(JSON.parse(request.messages[1].content), { pairs: [["a", "b"]], points: job.context });
+  assert.equal(JSON.stringify(request).includes(job.content), false);
+  assert.equal(JSON.stringify(request).includes(job.token), false);
+  const body = (args: unknown) => ({ choices: [{ finish_reason: "tool_calls", message: {
+    tool_calls: [{ function: { name: ORGANIZE, arguments: JSON.stringify(args) } }],
+  } }] });
+  const decisions = [{ from: "a", target: "b", relation: "none" }];
+  assert.deepEqual(organizerDecoder("link").result(200, body({ decisions })), { decisions });
+  assert.throws(() => organizerDecoder("link").result(200, body({ nodes: [] })));
+  assert.throws(() => organizerDecoder().result(200, body({ decisions })));
+});
+
 test("the provider sees the entire note and can return a large complete proposal", () => {
   const text = "长笔记".repeat(30_000);
   const request = organizerRequest({
     path: "sources/long.md", content: text + "\n最后一行", context: [], kinds: ["fact"], token: "job",
   }, "model", "zh");
   assert.deepEqual(JSON.parse(request.messages[1].content).source, [[1, text], [2, "最后一行"]]);
-  const schema = request.tools[0].function.parameters.properties.nodes;
+  const properties = request.tools[0].function.parameters.properties;
+  assert.ok("nodes" in properties);
+  const schema = properties.nodes;
+  assert.ok(schema.items.required.includes("concepts"));
   assert.ok(!("maxItems" in schema) && !("maxItems" in schema.items.properties.edges));
   assert.ok(!("maxLength" in schema.items.properties.content));
   const nodes = Array.from({ length: 70 }, (_, i) => ({

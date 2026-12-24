@@ -105,3 +105,56 @@ test("a context error inside SSE survives relay cancellation without persisting 
   expect(organizerStore.getState().busy).toBe("");
   expect(JSON.stringify([actions, organizerStore.getState()])).not.toMatch(/Private provider detail|五月预算/);
 });
+
+test("after extraction, plan promptly, check only the supplied pair once, and return to slow polling", async () => {
+  vi.useFakeTimers();
+  const snap = {
+    active_project_id: "A", active_project_root: "/A", active_branch_id: "main",
+    agent_permission: "confirm_risky",
+    byok: {
+      byok_configured: true,
+      effective_config: { enabled: true, model: "test", provider: "openai", base_url: "https://example.test" },
+    },
+  } as unknown as RuntimeSnapshot;
+  const progress = { phase: "scan", extracted: 2, total: 2, checked: 0, checks: 0, links: 0 };
+  const pairs = [["point1", "point2"]];
+  const context = [{ id: "point1", owned: true }, { id: "point2", owned: false }];
+  const proposal = { decisions: [{ from: "point1", target: "point2", relation: "none" }] };
+  let polls = 0;
+  const applies: unknown[] = [];
+  const invoke = vi.fn(async (cmd: string, args: Record<string, any>) => {
+    if (cmd === "byok_proxy_stream") {
+      const channel = args.onEvent as TauriChannel<RelayEvent>;
+      const tool = { function: { name: ORGANIZE, arguments: JSON.stringify(proposal) } };
+      channel.onmessage({ kind: "done", outcome: {
+        status: 200, body: { choices: [{ message: { tool_calls: [tool] }, finish_reason: "tool_calls" }] },
+      } });
+      return;
+    }
+    const { action } = args.payload;
+    if (action === "apply") applies.push(args.payload.proposal);
+    if (action === "poll") polls++;
+    const link = action === "poll" && polls === 2;
+    return { snapshot_omitted: true, result: {
+      enabled: true, folder: "Inbox", pending: 0, review: [],
+      progress: link ? { ...progress, phase: "link", checks: 1 } :
+        polls === 1 ? progress : { ...progress, phase: "idle", checks: 1, checked: 1 },
+      job: link ? { ...job, phase: "link", pairs, context } : undefined,
+    } };
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke, Channel: class {} } });
+  installHeadlessSnapshot(snap);
+  syncOrganizer(snap);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(organizerStore.getState().progress).toEqual(progress);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(applies).toEqual([proposal]);
+  expect(organizerStore.getState().progress).toMatchObject({ phase: "idle", checked: 1 });
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(polls).toBe(2);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(polls).toBe(3);
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream")).toHaveLength(1);
+  syncOrganizer({} as RuntimeSnapshot);
+  expect(organizerStore.getState().progress).toBeUndefined();
+});

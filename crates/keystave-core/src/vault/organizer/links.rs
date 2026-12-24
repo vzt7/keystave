@@ -1,0 +1,331 @@
+//! Reconcile a batch of cross-document candidates. The model can name only
+//! edges. Node fields and the existing edge set always come from Markdown.
+
+use super::{
+    digest, fingerprint, invalid, organized_case, read_optional, source_path_guard, AstNode,
+    CaseWrite, OrganizerContextNode, OrganizerEdge, OrganizerState, Result, UpsertCaseRequest,
+    UpsertNodeInput, Vault, CASE, CASE_PATH,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrganizerLink {
+    /// The node carrying the Markdown edge, including for causes and supports.
+    pub from: String,
+    pub target: String,
+    pub relation: String,
+}
+
+/// A decision remains valid across edge additions, ownership changes and
+/// renumbered source lines. Ownership is separately verified at write time.
+pub fn organizer_revision(node: &OrganizerContextNode) -> String {
+    let mut hash = blake3::Hasher::new();
+    let paths = node.sources.iter().map(|citation| {
+        let path = citation
+            .split_once(" \"")
+            .map_or(citation.as_str(), |(path, _)| path);
+        path.rsplit_once("#L").map_or(path, |(source, _)| source)
+    });
+    for field in [node.id.as_str(), &node.kind, &node.content]
+        .into_iter()
+        .chain(paths)
+    {
+        hash.update(&(field.len() as u64).to_le_bytes());
+        hash.update(field.as_bytes());
+    }
+    hash.finalize().to_hex().to_string()
+}
+
+pub(super) fn pair(a: &str, b: &str) -> (String, String) {
+    if a < b {
+        (a.to_owned(), b.to_owned())
+    } else {
+        (b.to_owned(), a.to_owned())
+    }
+}
+
+fn owners(states: &BTreeMap<String, OrganizerState>) -> Result<BTreeMap<&str, &str>> {
+    let mut owners = BTreeMap::new();
+    for (path, state) in states {
+        source_path_guard(path)?;
+        if state.path() != path {
+            return Err(invalid("link checkpoint belongs to a different note"));
+        }
+        for id in state.fingerprints.keys() {
+            if !id.contains("-org-") || owners.insert(id.as_str(), path.as_str()).is_some() {
+                return Err(invalid("invalid or ambiguous link owner"));
+            }
+        }
+    }
+    Ok(owners)
+}
+
+fn verified(node: &AstNode, state: &OrganizerState) -> Result<bool> {
+    Ok(fingerprint(node, state.path())?
+        .is_some_and(|hash| state.fingerprints.get(&node.id) == Some(&hash)))
+}
+
+impl Vault {
+    /// Add only the positive Markdown references to this note's verified
+    /// nodes. Use each endpoint index directly instead of loading the graph.
+    pub(super) fn include_incoming_references(
+        &self,
+        context: &mut Vec<OrganizerContextNode>,
+    ) -> Result<()> {
+        let owned: Vec<_> = context.iter().filter(|n| n.owned).map(|n| &n.id).collect();
+        if owned.is_empty() {
+            return Ok(());
+        }
+        // Causes and supports are stored from the cited evidence to the
+        // conclusion, which is the node carrying the Markdown reference.
+        let mut stmt = self.db.connection().prepare_cached(
+            "SELECT target_id AS owner, lower(relation) AS kind, source_id AS ref
+             FROM edges WHERE branch_id='main' AND polarity='positive'
+               AND relation IN ('CAUSES','SUPPORTS')
+               AND source_id IN (SELECT value FROM json_each(?1))
+             UNION ALL
+             SELECT source_id, lower(relation), target_id
+             FROM edges WHERE branch_id='main' AND polarity='positive'
+               AND relation IN ('DEPENDS_ON','LINKS')
+               AND target_id IN (SELECT value FROM json_each(?1))
+             ORDER BY owner, kind, ref",
+        )?;
+        let mut rows = stmt.query([serde_json::to_string(&owned)?])?;
+        let mut incoming = BTreeMap::<String, Vec<_>>::new();
+        while let Some(row) = rows.next()? {
+            incoming
+                .entry(row.get(0)?)
+                .or_default()
+                .push(OrganizerEdge {
+                    relation: row.get(1)?,
+                    target: row.get(2)?,
+                });
+        }
+        for node in context.iter_mut() {
+            if let Some(edges) = incoming.remove(&node.id) {
+                if !node.owned {
+                    node.edges = edges;
+                }
+            }
+        }
+        for (id, edges) in incoming {
+            if let Some(mut node) = self.organizer_candidate(&id)? {
+                node.summarize();
+                node.edges = edges;
+                context.push(node);
+            }
+        }
+        Ok(())
+    }
+
+    /// One SQLite snapshot, with edges in the same direction as the original
+    /// Markdown fields. Only the host can mark selected nodes as writable.
+    pub fn organizer_graph(&self) -> Result<Vec<OrganizerContextNode>> {
+        let mut stmt = self.db.connection().prepare_cached(
+            "WITH authored AS (
+                SELECT CASE WHEN relation IN ('CAUSES','SUPPORTS') THEN target_id ELSE source_id END AS owner,
+                       CASE WHEN relation IN ('CAUSES','SUPPORTS') THEN source_id ELSE target_id END AS ref,
+                       lower(relation) AS kind
+                FROM edges WHERE branch_id = 'main'
+             ), grouped AS (
+                 SELECT owner, json_group_array(json_array(kind,ref)) AS items
+                 FROM authored GROUP BY owner
+             )
+             SELECT n.id,n.kind,n.content,n.sources_json,coalesce(g.items,'[]')
+             FROM nodes n LEFT JOIN grouped g ON g.owner=n.id
+             WHERE n.branch_id='main' AND n.tier='case' AND n.status='active' AND n.is_folded=0
+             ORDER BY n.id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut nodes = Vec::new();
+        while let Some(row) = rows.next()? {
+            let edges: Vec<(String, String)> = serde_json::from_str(&row.get::<_, String>(4)?)?;
+            nodes.push(OrganizerContextNode {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                content: row.get(2)?,
+                owned: false,
+                sources: serde_json::from_str(&row.get::<_, String>(3)?)?,
+                edges: edges
+                    .into_iter()
+                    .map(|(relation, target)| OrganizerEdge { relation, target })
+                    .collect(),
+            });
+        }
+        Ok(nodes)
+    }
+
+    /// Preflight the organizer's own file once, before requesting link
+    /// judgments. Source bytes are checked again inside the write transaction.
+    pub fn organizer_writable_nodes(
+        &self,
+        states: &BTreeMap<String, OrganizerState>,
+    ) -> Result<BTreeSet<String>> {
+        let paths = owners(states)?;
+        let raw = read_optional(&self.mutation_path(CASE_PATH)?)?;
+        let mut writable = BTreeSet::new();
+        for node in organized_case(raw.as_deref())? {
+            if let Some(path) = paths.get(node.id.as_str()) {
+                if verified(&node, &states[*path])? {
+                    writable.insert(node.id);
+                }
+            }
+        }
+        Ok(writable)
+    }
+
+    /// During ordinary extraction only links on nodes outside the replacement
+    /// set survive implicitly. Reserve those pairs before resolving aliases.
+    pub(super) fn retained_links(
+        &self,
+        sources: &BTreeMap<String, String>,
+    ) -> Result<BTreeSet<(String, String)>> {
+        let ids = serde_json::to_string(&sources.keys().collect::<Vec<_>>())?;
+        let mut stmt = self.db.connection().prepare_cached(
+            "SELECT source_id,target_id FROM edges WHERE branch_id='main' AND relation='LINKS'
+             AND target_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([ids])?;
+        let mut reserved = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            let from: String = row.get(0)?;
+            if !sources.contains_key(&from) {
+                reserved.insert(pair(&from, &row.get::<_, String>(1)?));
+            }
+        }
+        Ok(reserved)
+    }
+
+    fn check_link_sources(&self, states: &BTreeMap<String, OrganizerState>) -> Result<()> {
+        for (path, state) in states {
+            let raw = read_optional(&self.mutation_path(path)?)?;
+            if !raw.is_some_and(|text| digest(text.as_bytes()) == state.source_digest) {
+                return Err(invalid("source changed during link review"));
+            }
+        }
+        Ok(())
+    }
+
+    // Reserve both orientations, including links on read-only nodes. Even
+    // two accepted proposals in the same batch may refer to the same pair.
+    fn linked_pairs(
+        &self,
+        expected: &BTreeMap<String, String>,
+    ) -> Result<BTreeSet<(String, String)>> {
+        let mut stmt = self.db.connection().prepare_cached(
+            "SELECT source_id,target_id FROM edges WHERE branch_id='main' AND polarity='positive'
+             AND source_id IN (SELECT key FROM json_each(?1))
+             AND target_id IN (SELECT key FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([serde_json::to_string(expected)?])?;
+        let mut reserved = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            reserved.insert(pair(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?));
+        }
+        Ok(reserved)
+    }
+
+    /// The host limits links to the exact candidate pairs on its lease.
+    /// Recheck all endpoints here, including those judged unrelated, so a
+    /// concurrent revision cannot be recorded as already reviewed.
+    pub fn apply_organizer_links(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        links: &[OrganizerLink],
+    ) -> Result<BTreeMap<String, OrganizerState>> {
+        let paths = owners(states)?;
+        self.with_write_batch(|vault| {
+            vault.check_link_sources(states)?;
+            vault.sync_all()?;
+            let before = read_optional(&vault.mutation_path(CASE_PATH)?)?;
+            let managed: BTreeMap<_, _> = organized_case(before.as_deref())?
+                .into_iter()
+                .filter(|n| expected.contains_key(&n.id))
+                .map(|n| (n.id.clone(), n))
+                .collect();
+            for (id, revision) in expected {
+                let node = vault
+                    .organizer_candidate(id)?
+                    .ok_or_else(|| invalid("related node is no longer active"))?;
+                if organizer_revision(&node) != *revision {
+                    return Err(invalid("related node changed during link review"));
+                }
+                if let Some(path) = paths.get(id.as_str()) {
+                    let previous = managed
+                        .get(id)
+                        .ok_or_else(|| invalid("missing managed node"))?;
+                    if !verified(previous, &states[*path])? {
+                        return Err(invalid("managed node changed during link review"));
+                    }
+                }
+            }
+            let mut reserved = vault.linked_pairs(expected)?;
+            let mut updates = BTreeMap::<String, UpsertNodeInput>::new();
+            for link in links {
+                if link.from == link.target
+                    || !expected.contains_key(&link.from)
+                    || !expected.contains_key(&link.target)
+                    || !paths.contains_key(link.from.as_str())
+                    || !matches!(
+                        link.relation.as_str(),
+                        "links" | "causes" | "depends_on" | "supports"
+                    )
+                {
+                    return Err(invalid("unauthorized link or relation"));
+                }
+                if !reserved.insert(pair(&link.from, &link.target)) {
+                    continue;
+                }
+                let input = updates
+                    .entry(link.from.clone())
+                    .or_insert_with(|| managed[&link.from].to_upsert_node_input());
+                let group = match link.relation.as_str() {
+                    "causes" => &mut input.causes,
+                    "supports" => &mut input.supports,
+                    "depends_on" => &mut input.depends_on,
+                    "links" => &mut input.links,
+                    _ => unreachable!(),
+                };
+                group.push(link.target.clone());
+            }
+            let mut next = states.clone();
+            if !updates.is_empty() {
+                let mut touched: BTreeSet<_> = updates.keys().cloned().collect();
+                let request = UpsertCaseRequest {
+                    case_id: CASE.to_owned(),
+                    section_heading: Some("Notes".to_owned()),
+                    nodes: updates.into_values().collect(),
+                    ..Default::default()
+                };
+                vault.validate_tool_sources(&request)?;
+                vault.upsert_checked(
+                    &request,
+                    "organizer",
+                    false,
+                    None,
+                    CaseWrite::Organizer(before.as_deref()),
+                )?;
+                let after = read_optional(&vault.mutation_path(CASE_PATH)?)?;
+                for node in organized_case(after.as_deref())? {
+                    if touched.remove(&node.id) {
+                        let path = paths[node.id.as_str()];
+                        let hash = fingerprint(&node, path)?
+                            .ok_or_else(|| invalid("missing updated fingerprint"))?;
+                        next.get_mut(path)
+                            .unwrap()
+                            .fingerprints
+                            .insert(node.id, hash);
+                    }
+                }
+                if !touched.is_empty() {
+                    return Err(invalid("missing updated nodes"));
+                }
+            }
+            vault.check_link_sources(states)?;
+            Ok(next)
+        })
+    }
+}

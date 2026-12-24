@@ -11,22 +11,37 @@
 
 # Keystave
 
-**Jot down a thought. Let your agent organize and link your notes. Explore on your own or together.**
+**You take notes. Your agent keeps the connections up to date.**
 
-In **Note**, press Enter to save your words directly to a local Markdown file, even offline. Use Shift+Enter for a new line. Open Note from anywhere in the app with Cmd/Ctrl+Shift+J. In **Chat**, ask questions, request edits or choose **Save as note** on a message you want to keep.
+Keystave keeps your original words in local Markdown. Write in Keystave, use your favorite editor, or let an agent manage the files. With **Auto-organize** on, the built-in agent links new information to earlier notes and can flag decisions worth revisiting.
 
-**Auto-organize is optional.** Connect a built-in model that supports OpenAI-compatible tool calls and select **Confirm Risky** or **Autonomous**. Open **Auto-organize** next to Note, choose a folder and approve access. The model can receive existing and future Markdown notes under that folder and related node summaries from across the project. Start with the default `Inbox/` to limit which notes it reads. A blank folder includes all eligible notes in the project.
+Explore the canvas yourself or ask the agent to walk you through a decision. Follow a link back to the exact lines that explain it.
 
-## Try it with a book club plan
+## Start with one note
 
-Save these two thoughts separately in **Note**.
+1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows or Linux and open a local folder. You can skip model setup and start offline.
+2. **Choose Note** or press **Cmd/Ctrl+Shift+J** in the app. Press Enter to save a new Markdown file. Shift+Enter adds a line. You can start the next note as soon as the original is saved.
+3. **Use Chat** to ask questions or request edits. To keep a message as a separate file, choose **Save as note**.
+
+## Let the agent maintain links
+
+**Set up once per project.** Connect a model that supports OpenAI-compatible tool calls. Choose **Ask before high-risk operations** or **Fully autonomous** in Settings. Click **Auto-organize off** next to Note, choose a folder, turn on the switch and select **Allow & enable**. Start with `Inbox/`. Leaving the folder blank includes all eligible project notes and still saves quick notes in `Inbox/`.
+
+**What you authorize.** The selected model can receive existing, new and edited Markdown files in that folder and its subfolders, plus related node summaries from across the project. Each eligible file can be processed without another prompt. For a one-time import with a plan you approve first, use the read-only scan in the import guide instead.
+
+**What happens as you write.** On the main branch of the open project, Keystave detects saved changes, including edits made outside the app. Your agent extracts key points, updates links and cites the source lines in a separate case. Check the status beside Note or open **History** to inspect and undo changes.
+
+## What changed since we made that decision?
+
+Save these two notes separately with Auto-organize enabled.
 
 > Three members work until 7 pm. We chose Friday at 7:30 pm for book club.
 
 > Book club needs to finish by 8:40 pm because the last bus leaves at 9 pm.
 
-With Auto-organize enabled, watch the status next to Note, then open the canvas. Try changing the second file in any editor to “We need to finish by 7:10 pm because the last bus leaves at 7:30 pm.” Check whether the agent connects this change to the original decision and flags the conflict. Review its reasoning against the cited lines. Results depend on your model and the related notes it sees.
+Now change the second file in any editor to “We need to finish by 7:10 pm because the last bus leaves at 7:30 pm.” The meeting would end before it starts. The agent can flag that conflict for **Review** while keeping the original decision. Results depend on the model and the context it sees.
 
+- **Review a change.** Open the source to check the wording. For a cited node on the canvas, choose **View canvas** or **Discuss in Chat**. Discussion prepares a draft for you to send. **Mark reviewed** dismisses that finding for this revision and leaves the graph unchanged.
 - **Explore on your own.** Select the decision on the canvas. Follow a connection to the reason and open its citation to check the original passage.
 - **Ask for a guided view.** Select the meeting time and check that **Follow agent** is on. Ask the built-in agent, “Show me why we chose 7:30. Focus on the reason, then open the cited note.” Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
 
@@ -34,19 +49,14 @@ To ask about two notes together, select one node and Shift-click the other. For 
 
 The timeline shows which nodes were visible on a given day and their status. Text and links reflect the current files. To try a Saturday meeting without changing the original plan, create a **What-If** branch.
 
-## Start here
-
-1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows, or Linux.
-2. **Choose how to work.** Connect the built-in agent, an external MCP client, or both. You can skip setup to browse and edit locally.
-3. **Open a local folder.** Start with an empty folder, existing notes, or a Git repository. For a folder of notes, use the built-in import guide to scan them read-only. Review the proposed plan before approving extraction.
-
 ## Your files stay yours
 
 Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios, and a search index you can rebuild. You can still use your editor, Git, and backups.
 
-While the project is open on `main`, Auto-organize picks up saved changes from Keystave, another editor or an external agent with file access. It checks again when you reopen the project. Its updates go to a separate case with line citations. Check **History** to inspect or undo writes. Missing sources, manually changed nodes and uncertain matches may need review. Old claims can remain visible until you resolve them.
+Auto-organize writes to `.keystave/cases/organized-notes.md` and leaves the source files intact. Missing sources, manually edited nodes and uncertain matches may need review. Old claims can remain visible until you resolve them.
 
-The organizer handles eligible UTF-8 Markdown sources up to 64 KiB each. It skips ignored files. You can pause it and keep taking notes. Changes to the selected endpoint or model require renewed approval.
+- **Offline or away.** You can pause organizing and keep writing. Failed requests retry automatically. Keystave checks for changes when you reopen the project. A different provider, endpoint or model needs renewed approval.
+- **Long notes.** Auto-organize currently sends one complete UTF-8 `.md` file per request. It skips ignored files and flags files over 64 KiB for review. Larger notes remain available to read and edit. You can select a passage in the editor for manual extraction.
 
 When you use the built-in agent, the selected model can receive your message, project context, and the results of tool calls. You can use a local model. External clients handle information according to their own settings.
 

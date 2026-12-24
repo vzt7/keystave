@@ -343,7 +343,7 @@ export function renderAgentIntentHint() {
   hint.setAttribute("data-toggleable", toggleable ? "true" : "false");
   if (effective === "weave") {
     const title = toggleable ? t("agent.hintToggle") : "";
-    const label = `${t("agent.hintWeave")} ${fileBaseName(wb.SNAP.active_file_path)}`;
+    const label = t(wb.agentIntentOverride === "weave" ? "agent.weaveSelected" : "agent.hintWeave");
     hint.className = "ap-intent-hint intent-weave";
     hint.title = title;
     setAgentIntentHintView({ mode: "weave", label, toggleable, title });
@@ -978,11 +978,15 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
   if (msg.kind === "notice") {
     return `<div class="ap-msg ap-notice" role="status" data-msg-id="${escapeHtml(msg.id)}">${Icons.gitBranch}<span>${msg.htmlBody}</span></div>`;
   }
+  const capture = !msg.streaming && !msg.aborted && !msg.errorText &&
+    (msg.role === "user" ? msg.userText : msg.markdownBody)?.trim()
+    ? `<button type="button" class="ap-capture-message" data-capture-message="${escapeHtml(msg.id)}">${Icons.sourceNote}${escapeHtml(t("capture.message"))}</button>`
+    : "";
   if (msg.role === "user") {
     const ctx = msg.context?.length
       ? `<div class="ap-user-ctx" role="group" aria-label="${escapeHtml(t("agent.ctxSent"))}">${msg.context.map((it) => renderContextChipHtml(it, "", false)).join("")}</div>`
       : "";
-    return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message">${ctx}<div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
+    return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message">${ctx}<div class="ap-bubble">${msg.htmlBody}</div>${capture}</pi-user-message>`;
   }
   const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml, {
     thinkingActive: isMessageThinkingActive(msg),
@@ -1008,6 +1012,7 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
         <div class="ap-body">${renderAgentBodyHtml(msg)}</div>
         ${(msg.confirmations ?? []).map((c) => renderConfirmCard(msg.id, c)).join("")}
         ${renderAgentResultCard(msg)}
+        ${capture}
         ${followHtml ? `<div class="ap-followups">${followHtml}</div>` : ""}
       </pi-assistant-message>`;
 }

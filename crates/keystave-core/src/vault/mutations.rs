@@ -21,6 +21,14 @@ use crate::router::{StructurerRouter, StructuringContext};
 use super::batch::read_optional;
 use super::{UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault};
 
+pub(super) enum CaseWrite<'a> {
+    Normal,
+    Promotion(Vec<AstNode>),
+    /// The organizer inspected this exact case (or its absence) before
+    /// deciding which nodes and edges were still safe to update.
+    Organizer(Option<&'a str>),
+}
+
 impl Vault {
     /// Apply the fields the editor changed to a single node in the current file.
     pub fn edit_node(
@@ -61,18 +69,18 @@ impl Vault {
         append_only: bool,
         edit: Option<&NodeEdit>,
     ) -> Result<UpsertCaseResponse> {
-        self.upsert_inner_with_promotion(req, source_channel, append_only, edit, None)
+        self.upsert_checked(req, source_channel, append_only, edit, CaseWrite::Normal)
     }
 
     // Only branch promotion can carry an already-authored lifecycle. Ordinary
     // inputs still go through the merge rules and cannot forge review state.
-    pub(super) fn upsert_inner_with_promotion(
+    pub(super) fn upsert_checked(
         &mut self,
         req: &UpsertCaseRequest,
         source_channel: &str,
         append_only: bool,
         edit: Option<&NodeEdit>,
-        promoted: Option<Vec<AstNode>>,
+        write: CaseWrite<'_>,
     ) -> Result<UpsertCaseResponse> {
         self.check_writable()?;
         let start = Instant::now();
@@ -136,6 +144,12 @@ impl Vault {
             primary_rel_path = rel_path.clone();
 
             let previous_markdown = read_optional(&case_file)?;
+            if matches!(write, CaseWrite::Organizer(before) if before != previous_markdown.as_deref())
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Write conflict: {rel_path} changed while organizing"
+                )));
+            }
             let previous_doc = previous_markdown
                 .as_deref()
                 .map(parse_case_markdown)
@@ -158,7 +172,7 @@ impl Vault {
                 }
             }
 
-            let ast_nodes: Vec<AstNode> = if let Some(nodes) = promoted {
+            let ast_nodes: Vec<AstNode> = if let CaseWrite::Promotion(nodes) = write {
                 nodes
             } else {
                 req.nodes

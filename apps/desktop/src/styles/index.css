@@ -15,6 +15,7 @@
 @import "./board-view.css";
 @import "./drawer-editor.css";
 @import "./agent.css";
+@import "./capture.css";
 @import "./settings.css";
 @import "./overview-and-hud.css";
 @import "./node-detail.css";

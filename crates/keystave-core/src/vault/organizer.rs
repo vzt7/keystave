@@ -1,0 +1,599 @@
+//! Background organization is an intentionally smaller surface than a normal
+//! upsert. A proposal is data, not a write command. The source, destination,
+//! ownership records and target IDs come from the host and current Markdown.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::{batch::read_optional, mutations::CaseWrite, UpsertCaseRequest, Vault};
+use crate::{
+    is_valid_node_id, local_today, normalize_kind, parse_case_markdown, AstNode, CaseMetaPatch,
+    KeystaveError, NodeClass, NodeStatus, RecallRequest, Result, UpsertNodeInput,
+};
+
+const CASE: &str = "organized-notes";
+const CASE_PATH: &str = "cases/organized-notes.md";
+const MARKER: &str = "keystave-organizer-v1";
+const MAX_NODES: usize = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrganizerProposal {
+    pub nodes: Vec<OrganizerNode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrganizerNode {
+    /// Temporary key in this proposal, or a previous owned ID to revise.
+    pub key: String,
+    pub kind: String,
+    pub content: String,
+    pub line_start: usize,
+    pub line_end: usize,
+    #[serde(default)]
+    pub edges: Vec<OrganizerEdge>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrganizerEdge {
+    pub relation: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganizerContextNode {
+    pub id: String,
+    pub owned: bool,
+    pub kind: String,
+    pub content: String,
+    pub sources: Vec<String>,
+    pub edges: Vec<OrganizerEdge>,
+}
+
+/// Trusted host bookkeeping. Never populate it from a model response. Every
+/// field is rechecked against the current source or the parsed destination.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizerState {
+    path: String,
+    source_digest: String,
+    fingerprints: BTreeMap<String, String>,
+}
+
+impl OrganizerState {
+    pub fn node_ids(&self) -> Vec<String> {
+        self.fingerprints.keys().cloned().collect()
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganizerResult {
+    pub state: OrganizerState,
+    pub mutation_id: Option<String>,
+    pub node_ids: Vec<String>,
+    pub edges: usize,
+    /// IDs requiring human review. Omission does not mean deletion.
+    pub review: Vec<String>,
+}
+
+fn invalid(message: &str) -> KeystaveError {
+    KeystaveError::InvalidInput(format!("Organizer: {message}"))
+}
+
+fn digest(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
+fn cites(sources: &[String], path: &str) -> bool {
+    sources.iter().any(|s| {
+        s.strip_prefix(path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('#') || rest.starts_with(" \""))
+    })
+}
+
+// Ignore line drift and a checked source rename. Everything else, including
+// changes to the anchor, entities, status, heading or links, retires ownership.
+fn fingerprint(node: &AstNode, path: &str) -> Result<Option<String>> {
+    if node.sources.len() != 1 || node.status != NodeStatus::Active {
+        return Ok(None);
+    }
+    let Some(anchor) = node.sources[0]
+        .strip_prefix(path)
+        .filter(|s| s.starts_with("#L"))
+    else {
+        return Ok(None);
+    };
+    let mut canonical = node.clone();
+    canonical.line_number = 0;
+    canonical.sources[0] = anchor.to_owned();
+    Ok(Some(digest(&serde_json::to_vec(&canonical)?)))
+}
+
+fn organized_case(raw: Option<&str>) -> Result<Vec<AstNode>> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let doc = parse_case_markdown(raw)?;
+    if doc.frontmatter.case_id != CASE || !doc.frontmatter.tags.iter().any(|tag| tag == MARKER) {
+        return Err(invalid(
+            "cases/organized-notes.md belongs to another document",
+        ));
+    }
+    Ok(doc.nodes)
+}
+
+fn source_path_guard(path: &str) -> Result<()> {
+    // These separators are significant in Markdown @source references.
+    if !path.starts_with("sources/")
+        || path != path.trim()
+        || path.contains(['#', '"', '\\'])
+        || path.chars().any(char::is_control)
+    {
+        return Err(invalid("expected an unambiguous local source path"));
+    }
+    Ok(())
+}
+
+struct Baseline {
+    before: Option<String>,
+    context: Vec<OrganizerContextNode>,
+    review: BTreeSet<String>,
+    blocked: bool,
+}
+
+impl Vault {
+    /// Bounded context. Prioritize the source's own nodes, manual citations,
+    /// then lexical matches and recent captures from other notes.
+    pub fn organizer_context(
+        &mut self,
+        path: &str,
+        state: &OrganizerState,
+    ) -> Result<Vec<OrganizerContextNode>> {
+        source_path_guard(path)?;
+        let source = fs::read_to_string(self.mutation_path(path)?)?;
+        self.sync_all()?;
+        Ok(self.organizer_baseline(path, &source, state)?.context)
+    }
+
+    fn organizer_baseline(
+        &self,
+        path: &str,
+        source: &str,
+        state: &OrganizerState,
+    ) -> Result<Baseline> {
+        let before = read_optional(&self.mutation_path(CASE_PATH)?)?;
+        let nodes = organized_case(before.as_deref())?;
+        let moved = !state.path.is_empty() && path != state.path;
+        if moved {
+            source_path_guard(&state.path)?;
+            if self.mutation_path(&state.path)?.try_exists()? {
+                return Err(invalid("the original note still exists"));
+            }
+        }
+        let same_bytes = moved && state.source_digest == digest(source.as_bytes());
+        let mut context = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut review: BTreeSet<String> = state.node_ids().into_iter().collect();
+        for node in &nodes {
+            let expected = state.fingerprints.get(&node.id);
+            if expected.is_none() && !cites(&node.sources, path) {
+                continue;
+            }
+            let owned = if let Some(hash) = expected {
+                node.id.contains("-org-")
+                    && !state.path.is_empty()
+                    && (fingerprint(node, path)?.as_ref() == Some(hash)
+                        || (same_bytes && fingerprint(node, &state.path)?.as_ref() == Some(hash)))
+            } else {
+                false
+            };
+            if owned {
+                review.remove(&node.id);
+            } else {
+                review.insert(node.id.clone());
+            }
+            seen.insert(node.id.clone());
+            context.push(OrganizerContextNode::from_case(node, owned));
+        }
+
+        // Never duplicate an extraction after undo, a crash between the case
+        // commit and host checkpoint, a manual correction or a lost checkpoint.
+        let blocked = !review.is_empty();
+        let mut cited = self.db.connection().prepare_cached(
+            "SELECT id,kind,content,sources_json FROM nodes
+             WHERE branch_id='main' AND tier='case' AND case_id != ?2
+             AND EXISTS (SELECT 1 FROM json_each(sources_json)
+               WHERE value=?1 OR substr(value,1,length(?1)+1)=?1||'#'
+                  OR substr(value,1,length(?1)+2)=?1||' \"')
+             ORDER BY id LIMIT 24",
+        )?;
+        let mut rows = cited.query([path, CASE])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            review.insert(id.clone());
+            seen.insert(id.clone());
+            context.push(OrganizerContextNode {
+                id,
+                owned: false,
+                kind: row.get(1)?,
+                content: row.get(2)?,
+                sources: serde_json::from_str(&row.get::<_, String>(3)?)?,
+                edges: Vec::new(),
+            });
+        }
+
+        // A link must survive an unrelated note entering the recent set or
+        // changing a search ranking. Include previous targets explicitly.
+        let mut previous = self.db.connection().prepare_cached(
+            "SELECT kind,content,sources_json FROM nodes WHERE branch_id='main' AND id=?1",
+        )?;
+        let prior_links: BTreeSet<_> = context
+            .iter()
+            .filter(|n| n.owned)
+            .flat_map(|n| n.edges.iter().map(|e| e.target.clone()))
+            .collect();
+        for id in prior_links {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let mut rows = previous.query([&id])?;
+            if let Some(row) = rows.next()? {
+                context.push(OrganizerContextNode {
+                    id,
+                    owned: false,
+                    kind: row.get(0)?,
+                    content: row.get(1)?,
+                    sources: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                    edges: Vec::new(),
+                });
+            } else {
+                review.insert(id);
+            }
+        }
+
+        let query = source.trim();
+        if !query.is_empty() {
+            let recall = self.recall(&RecallRequest {
+                query: Some(query.chars().take(320).collect()),
+                queries: query
+                    .lines()
+                    .rev()
+                    .take(4)
+                    .map(|line| line.chars().take(160).collect())
+                    .collect(),
+                hop_depth: 0,
+                seed_limit: Some(20),
+                include_principles: false,
+                ..Default::default()
+            })?;
+            for node in recall.nodes {
+                if node.status != "active" || !seen.insert(node.id.clone()) {
+                    continue;
+                }
+                context.push(OrganizerContextNode {
+                    id: node.id,
+                    owned: false,
+                    content: node.content,
+                    kind: node.kind,
+                    sources: node.sources,
+                    edges: Vec::new(),
+                });
+            }
+        }
+
+        for node in nodes
+            .iter()
+            .rev()
+            .filter(|n| n.status == NodeStatus::Active && seen.insert(n.id.clone()))
+            .take(12)
+        {
+            context.push(OrganizerContextNode::from_case(node, false));
+        }
+        for node in context.iter_mut().filter(|node| !node.owned) {
+            // Never match an 800-character proposal against a truncated prefix.
+            node.content = node.content.chars().take(801).collect();
+            node.sources.truncate(4);
+            node.edges.clear();
+        }
+
+        Ok(Baseline {
+            before,
+            context,
+            review,
+            blocked,
+        })
+    }
+
+    /// Commit one proposal against the same source bytes the host showed the
+    /// model. This function never calls the model or modifies source text.
+    pub fn apply_organizer(
+        &mut self,
+        path: &str,
+        expected_source: &str,
+        state: &OrganizerState,
+        proposal: OrganizerProposal,
+    ) -> Result<OrganizerResult> {
+        source_path_guard(path)?;
+        self.with_write_batch(|vault| {
+            let verify = |vault: &Vault| -> Result<()> {
+                if read_optional(&vault.mutation_path(path)?)?.as_deref() != Some(expected_source) {
+                    return Err(invalid("source changed during organization"));
+                }
+                Ok(())
+            };
+            verify(vault)?;
+            vault.sync_all()?;
+            let baseline = vault.organizer_baseline(path, expected_source, state)?;
+            let result =
+                vault.organize_checked(path, expected_source, state, proposal, baseline)?;
+            verify(vault)?;
+            Ok(result)
+        })
+    }
+
+    fn organize_checked(
+        &mut self,
+        path: &str,
+        source: &str,
+        state: &OrganizerState,
+        proposal: OrganizerProposal,
+        mut baseline: Baseline,
+    ) -> Result<OrganizerResult> {
+        if baseline.blocked {
+            return Ok(OrganizerResult {
+                state: state.clone(),
+                mutation_id: None,
+                node_ids: Vec::new(),
+                edges: 0,
+                review: baseline.review.into_iter().collect(),
+            });
+        }
+        if proposal.nodes.len() > MAX_NODES {
+            return Err(invalid("too many nodes"));
+        }
+        let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
+        let mode = self.active_mode_schema()?;
+        let mut aliases = BTreeMap::new();
+        let mut sources = BTreeMap::new();
+        let mut ids = BTreeSet::new();
+        let mut managed = Vec::new();
+        let mut seen_text = BTreeMap::<_, String>::new();
+
+        for node in &proposal.nodes {
+            let anchor = node.citation(path, &lines)?;
+            let resolved = mode.resolve_kind(&node.kind);
+            if resolved.class == NodeClass::Unclassified || aliases.contains_key(node.key.as_str())
+            {
+                return Err(invalid("unknown node kind or duplicate key"));
+            }
+
+            let existing = baseline.context.iter().find(|n| n.id == node.key);
+            if existing.is_some_and(|n| !n.owned)
+                || (existing.is_none() && self.main_id_exists(&node.key)?)
+            {
+                return Err(invalid("a proposal can revise only its own nodes"));
+            }
+
+            let text = (normalize_kind(&node.kind), node.content.trim());
+            // Reuse an exact match without handing another document to the
+            // model for editing. Temporary keys never become real node IDs.
+            let same = baseline
+                .context
+                .iter()
+                .find(|n| n.kind == text.0 && n.content == text.1);
+            let matched = existing.or(same);
+            let id = if let Some(previous) = matched {
+                previous.id.clone()
+            } else if let Some(id) = seen_text.get(&text) {
+                id.clone()
+            } else {
+                let fresh = format!(
+                    "{}-org-{}",
+                    resolved.class.id_prefix(),
+                    &Uuid::new_v4().simple().to_string()[..16]
+                );
+                if self.main_id_exists(&fresh)? || ids.contains(&fresh) {
+                    return Err(invalid("new node id already taken"));
+                }
+                fresh
+            };
+            aliases.insert(node.key.as_str(), id.clone());
+            if !ids.insert(id.clone()) {
+                continue;
+            }
+            seen_text.insert(text, id.clone());
+            if matched.is_some_and(|n| !n.owned) {
+                baseline.review.insert(id);
+                continue;
+            }
+            sources.insert(id.clone(), anchor);
+            managed.push((node, id, matched));
+        }
+
+        let mut updates = Vec::new();
+        let mut edges = 0;
+        for (node, id, old) in managed {
+            let mut input = UpsertNodeInput {
+                id: id.clone(),
+                kind: normalize_kind(&node.kind),
+                content: node.content.trim().to_owned(),
+                event_time: old.is_none().then(local_today),
+                sources: vec![sources[&id].clone()],
+                ..Default::default()
+            };
+            let targets = node.resolve_edges(&aliases, &baseline.context, &mut input)?;
+            edges += targets.len();
+            if old.is_some_and(|previous| {
+                previous.content == input.content
+                    && previous.kind == input.kind
+                    && previous.sources == input.sources
+                    && previous.edges.len() == targets.len()
+                    && previous
+                        .edges
+                        .iter()
+                        .all(|e| targets.contains(&(e.relation.clone(), e.target.clone())))
+            }) {
+                continue;
+            }
+            updates.push(input);
+        }
+
+        // Missing nodes may still be referenced elsewhere. Keep their text
+        // and IDs, and flag the ambiguous evidence for human review.
+        baseline.review.extend(
+            state
+                .fingerprints
+                .keys()
+                .filter(|id| !ids.contains(*id))
+                .cloned(),
+        );
+        let mutation_id = if updates.is_empty() {
+            None
+        } else {
+            let request = UpsertCaseRequest {
+                case_id: CASE.into(),
+                case_meta: baseline.before.is_none().then(|| CaseMetaPatch {
+                    title: Some("Organized notes".into()),
+                    tags: Some(vec![MARKER.into()]),
+                    ..Default::default()
+                }),
+                section_heading: Some("Notes".into()),
+                nodes: updates,
+                // The entire old node, including every edge, matched the
+                // trusted fingerprint. Hand-authored relations cannot reach here.
+                allow_replace_edges: true,
+                ..Default::default()
+            };
+            self.validate_tool_sources(&request)?;
+            Some(
+                self.upsert_checked(
+                    &request,
+                    "organizer",
+                    false,
+                    None,
+                    CaseWrite::Organizer(baseline.before.as_deref()),
+                )?
+                .mutation_id,
+            )
+        };
+
+        let mut next = state.clone();
+        next.path = path.to_owned();
+        next.source_digest = digest(source.as_bytes());
+        let raw = read_optional(&self.mutation_path(CASE_PATH)?)?;
+        if mutation_id.is_none() && raw != baseline.before {
+            return Err(invalid("organization target changed during verification"));
+        }
+        let mut node_ids = Vec::new();
+        for node in organized_case(raw.as_deref())? {
+            if sources.contains_key(&node.id) {
+                let hash = fingerprint(&node, path)?.ok_or_else(|| invalid("unverified result"))?;
+                next.fingerprints.insert(node.id.clone(), hash);
+                node_ids.push(node.id);
+            }
+        }
+        if node_ids.len() != sources.len() {
+            return Err(invalid("missing resulting node"));
+        }
+        Ok(OrganizerResult {
+            state: next,
+            mutation_id,
+            node_ids,
+            edges,
+            review: baseline.review.into_iter().collect(),
+        })
+    }
+}
+
+impl OrganizerContextNode {
+    fn from_case(node: &AstNode, owned: bool) -> Self {
+        Self {
+            id: node.id.clone(),
+            owned,
+            kind: node.kind.clone(),
+            content: node.content.clone(),
+            sources: node.sources.clone(),
+            edges: node
+                .edge_groups
+                .iter()
+                .flat_map(|group| {
+                    group.target_ids.iter().map(|id| OrganizerEdge {
+                        relation: group.relation.as_sql_str().to_lowercase(),
+                        target: id.clone(),
+                    })
+                })
+                .collect(),
+        }
+    }
+}
+
+impl OrganizerNode {
+    fn citation(&self, path: &str, lines: &[&str]) -> Result<String> {
+        if self.key.len() > 64
+            || !is_valid_node_id(&self.key)
+            || self.key.contains('/')
+            || self.kind.chars().count() > 24
+            || self.kind.chars().any(char::is_control)
+            || self.content.trim().is_empty()
+            || self.content.trim().starts_with('@')
+            || self.content.chars().count() > 800
+            || self.content.chars().any(char::is_control)
+            || self.edges.len() > 16
+        {
+            return Err(invalid("malformed node"));
+        }
+        let start = self.line_start;
+        let end = self.line_end;
+        if start == 0
+            || start > end
+            || end > lines.len()
+            || lines[start - 1..end].iter().all(|s| s.trim().is_empty())
+        {
+            return Err(invalid("invalid source lines"));
+        }
+        let range = if start == end {
+            format!("L{start}")
+        } else {
+            format!("L{start}-L{end}")
+        };
+        Ok(format!("{path}#{range}"))
+    }
+
+    fn resolve_edges(
+        &self,
+        aliases: &BTreeMap<&str, String>,
+        context: &[OrganizerContextNode],
+        input: &mut UpsertNodeInput,
+    ) -> Result<BTreeSet<(String, String)>> {
+        let mut seen = BTreeSet::new();
+        for edge in &self.edges {
+            let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
+            if target == &input.id
+                || (!aliases.contains_key(edge.target.as_str())
+                    && !context.iter().any(|n| &n.id == target))
+            {
+                return Err(invalid("unknown or circular edge target"));
+            }
+            if !seen.insert((edge.relation.clone(), target.clone())) {
+                continue;
+            }
+            let group = match edge.relation.as_str() {
+                "causes" => &mut input.causes,
+                "supports" => &mut input.supports,
+                "depends_on" => &mut input.depends_on,
+                "links" => &mut input.links,
+                _ => return Err(invalid("only positive relationships can be organized")),
+            };
+            group.push(target.clone());
+        }
+        Ok(seen)
+    }
+}

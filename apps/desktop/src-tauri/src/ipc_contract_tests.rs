@@ -111,6 +111,17 @@ pub(super) fn assert_reply(command: &str, reply: &Value) {
                 }
             }
         }
+        "note" => {
+            assert!(result["file_path"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("sources/")));
+            assert!(result["mutation_id"].is_string());
+            assert_eq!(result["branch_id"], "main");
+        }
+        "organizer" => {
+            assert!(result["enabled"].is_boolean());
+            assert!(result["pending"].is_number());
+        }
         "stepBatch" => {
             check_snapshot(command, &reply["snapshot"]);
             check::<keystave_core::UpsertCaseResponse>(command, result);

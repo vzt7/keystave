@@ -12215,7 +12215,7 @@ test("WORKBENCH_IPC_COMMANDS stays in exact 1:1 parity with Rust dispatch_ipc_in
     if (m) rustCommands.push(m[1]);
   }
 
-  assert.equal(rustCommands.length, 68, "expected all 68 Rust IPC commands");
+  assert.equal(rustCommands.length, 70, "expected all 70 Rust IPC commands");
   assert.equal(new Set(rustCommands).size, rustCommands.length, "Rust IPC commands must be unique");
   assert.equal(
     new Set(WORKBENCH_IPC_COMMANDS).size,

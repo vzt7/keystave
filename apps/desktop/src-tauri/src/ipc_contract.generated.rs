@@ -31,6 +31,20 @@ ipc_contract! {
         branch_id: Option<String>,
         #[serde(alias = "compare_with_main")] show_what_if_overlay: Option<bool>,
     } => frame [scene];
+    Project capture_note CaptureNotePayload {
+        raw_text: String,
+    } => note [files, mutations];
+    Project organizer OrganizerPayload {
+        action: String,
+        enabled: Option<bool>,
+        folder: Option<String>,
+        token: Option<String>,
+        scan: Option<bool>,
+        proposal: Option<Value>,
+        provider: Option<String>,
+        base_url: Option<String>,
+        model: Option<String>,
+    } => organizer [scene, files, mutations];
     Project submit_cmd_k_dump SubmitCmdKDumpPayload {
         expected_project_id: Option<String>,
         expected_branch_id: Option<String>,

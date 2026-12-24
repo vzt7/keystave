@@ -12,6 +12,7 @@ mod identity;
 mod lifecycle;
 mod modes;
 mod mutations;
+mod organizer;
 mod paths;
 mod secrets;
 mod source_move;
@@ -29,6 +30,10 @@ mod tests;
 pub use config::{
     AgentSection, McpSection, RouterSection, VaultConfigFile, VaultSection,
     AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
+};
+pub use organizer::{
+    OrganizerContextNode, OrganizerEdge, OrganizerNode, OrganizerProposal, OrganizerResult,
+    OrganizerState,
 };
 pub use paths::scan_source_tree;
 pub(crate) use paths::{atomic_write_string, ensure_private_dir, write_private_file_atomic};

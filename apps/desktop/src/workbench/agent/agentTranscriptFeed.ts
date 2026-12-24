@@ -83,6 +83,7 @@ export function buildFeedFromTranscript(messages: TranscriptMessage[]): AgentCha
       id: `restored-${feed.length}`,
       role: "user",
       timestamp: timeOf(m),
+      userText: textOf(m.content),
       htmlBody: `<p>${escapeHtml(textOf(m.content))}</p>`,
     });
   }

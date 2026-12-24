@@ -22,6 +22,7 @@
     "typecheck": "pnpm --filter @keystave/desktop typecheck",
     "test": "pnpm --filter @keystave/desktop test",
     "test:agentic": "pnpm --filter @keystave/desktop run test:agentic",
+    "test:organizer": "pnpm build && cargo build -p keystave-desktop-tauri --example agent_ipc_stdio && node tests/project-e2e/organizer.mjs",
     "test:projects": "pnpm build && cargo build -p keystave-desktop-tauri --example agent_ipc_stdio && node tests/project-e2e/run.mjs",
     "test:projects:medium": "pnpm build && cargo build -p keystave-desktop-tauri --example agent_ipc_stdio && node tests/project-e2e/medium.mjs",
     "test:projects:webgl": "pnpm build && cargo build -p keystave-desktop-tauri --example agent_ipc_stdio && node tests/project-e2e/webgl.mjs",

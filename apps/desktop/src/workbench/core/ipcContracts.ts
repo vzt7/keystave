@@ -104,6 +104,8 @@ interface Results {
   frame: null;
   theme: null;
   created: MainWriteReceipt;
+  note: MainWriteReceipt;
+  organizer: Record<string, unknown>;
   capture: MainWriteReceipt & { case_id: string; upserted_node_ids: string[] };
   principle: MainWriteReceipt & { principle_id: string };
   branch: { project_id: string; branch_id: string; pivot_node_id: string; inserted_node_ids: string[] };
@@ -163,6 +165,11 @@ export const IPC_CONTRACT = {
   rename_canvas_theme: command("Workspace", { theme_id: "string", new_id: "string", name: "?themeName" }, "theme", theme),
   set_active_branch: command("View", { branch_id: "?string", "show_what_if_overlay|compare_with_main": "?boolean" }, "frame", ["scene"]),
 
+  capture_note: command("Project", { raw_text: "string" }, "note", ["files", "mutations"]),
+  organizer: command("Project", {
+    action: "string", enabled: "?boolean", folder: "?string", token: "?string",
+    scan: "?boolean", proposal: "?object", provider: "?string", base_url: "?string", model: "?string",
+  }, "organizer", graph),
   submit_cmd_k_dump: command("Project", {
     expected_project_id: "?string", expected_branch_id: "?string", case_id: "?string", raw_text: "string",
   }, "capture", graph),

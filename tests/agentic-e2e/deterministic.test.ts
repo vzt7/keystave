@@ -351,6 +351,53 @@ test("T1.2: Permission gate refuses declined writes under confirm_writes and blo
   }
 });
 
+test("T1.3: reject unsolicited chat capture, then save one verbatim note despite rewrite and duplicate attempts", async (t) => {
+  const { vaultDir, host } = await openFixture(t, "ds-adr-incident");
+  const inbox = resolvePhysicalVaultPath(vaultDir, "sources/Inbox");
+  const question = "周五想办一场读书会，你觉得先讨论什么？";
+  const original = "  周五读书会改到河畔书店。  \n\n- @小林 带两本书\n- 19:30 开始";
+  const capture = (id: string, raw_text: string) => openAiSseChunks({
+    toolCalls: [{ id, name: "keystave_capture_note", args: { raw_text } }],
+  });
+  const server = await startMockSseServer((_req, i) => {
+    if (i === 0) return capture("unsolicited", question);
+    if (i === 1) return openAiSseChunks({ text: "可以先讨论场地和时间。" });
+    if (i === 2) return capture("rewrite", original.replace("19:30", "20:00"));
+    if (i === 3) return capture("verbatim", original);
+    if (i === 4) return capture("duplicate", original);
+    return openAiSseChunks({ text: "已保存一条记录。" });
+  });
+  try {
+    host.setRelayCredentials(server.baseUrl, "sk-test");
+    const runtime = new KeystavePiAgentRuntime(host.createAdapter());
+    runtime.setEndpointConfig({ provider: "openai-compatible", baseUrl: server.baseUrl, modelId: "mock" });
+    runtime.setRetryDelays([]);
+    runtime.setPermissionLevel("confirm_risky");
+
+    const chat = await runtime.runPrompt(question);
+    assert.equal(chat.errorMessage, undefined);
+    const refusal = server.requests[1].body.messages.at(-1);
+    assert.equal(refusal.tool_call_id, "unsolicited");
+    assert.match(refusal.content, /confirmation/i);
+    assert.deepEqual((await host.ipc("snapshot_state")).overview.recent_mutations, []);
+    assert.equal(fs.existsSync(inbox), false);
+
+    const turn = await runtime.runPrompt(`帮我记一下：\n${original}`);
+    assert.equal(turn.errorMessage, undefined);
+    assert.deepEqual(turn.traces.map(call => call.toolCallId), ["rewrite", "verbatim", "duplicate"]);
+    const [rewrite, saved, duplicate] = turn.traces;
+    assert.match(rewrite.result, /one exact passage/);
+    assert.equal(saved.result, "saved");
+    assert.match(duplicate.result, /one exact passage/);
+    assert.match(saved.detail, /^sources\/Inbox\/[^/]+\.md$/);
+    assert.deepEqual(fs.readdirSync(inbox), [path.basename(saved.detail)]);
+    assert.deepEqual(fs.readFileSync(resolvePhysicalVaultPath(vaultDir, saved.detail)), Buffer.from(original));
+    assert.equal((await host.ipc("snapshot_state")).overview.recent_mutations.length, 1);
+  } finally {
+    await server.close();
+  }
+});
+
 test("T1.4: an import scan cannot mutate Markdown or history before confirmed extraction", async (t) => {
   const { vaultDir, host } = await openFixture(t, "ds-adr-incident");
   const source = "sources/2026-09-11-oncall-transcript.md";

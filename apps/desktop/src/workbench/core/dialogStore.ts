@@ -130,6 +130,7 @@ export interface McpSelectionPreview {
 }
 
 export interface DialogStoreState {
+  organizer: { scope: string; model: string } | null;
   mcpSelection: McpSelectionPreview | null;
   draftRecovery: DraftRecovery | null;
   actionConfirm: ActionConfirmModalState;
@@ -259,6 +260,7 @@ const INITIAL_ENTITY_AVATAR_PICKER: EntityAvatarPickerDialogState = {
 export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   actionConfirm: createInitialActionConfirmModalState(),
   actionConfirmCallback: null,
+  organizer: null,
   mcpSelection: null,
   draftRecovery: null,
   createDoc: INITIAL_CREATE_DOC,
@@ -499,6 +501,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   hasOpenDialog: () => {
     const s = get();
     return (
+      s.organizer !== null ||
       s.mcpSelection !== null ||
       s.draftRecovery !== null ||
       s.actionConfirm.isOpen ||
@@ -518,6 +521,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   closeAll: () => {
     const s = get();
     const hadAny =
+      s.organizer !== null ||
       s.mcpSelection !== null ||
       s.draftRecovery !== null ||
       s.actionConfirm.isOpen ||
@@ -534,6 +538,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.entityAvatarPicker.open;
     if (!hadAny) return false;
     set({
+      organizer: null,
       mcpSelection: null,
       draftRecovery: null,
       actionConfirm: createInitialActionConfirmModalState(),

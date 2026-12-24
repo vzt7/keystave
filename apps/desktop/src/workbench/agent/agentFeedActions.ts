@@ -25,6 +25,8 @@ import { classifyActivitySource, extractActivityFocusNodeId } from "./agentActiv
 import { resolveMcpTarget } from "./mcpGuide.ts";
 import { visitAgentTarget } from "./agentGuide.ts";
 import { prefillAgentComposer } from "./agentComposer.ts";
+import { captureScope } from "./captureStore.ts";
+import { saveNote } from "./saveNote.ts";
 import {
   bumpAgentFeed,
   ensureCanvasStageForAgentAction,
@@ -90,6 +92,27 @@ export function activateAgentContextItem(item: AgentContextItem): void {
 
 export async function onAgentFeedClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
+
+  const capture = target.closest<HTMLButtonElement>("[data-capture-message]");
+  if (capture && !capture.disabled) {
+    const msg = findAgentMessage(capture.dataset.captureMessage);
+    if (!msg || msg.streaming || msg.aborted || msg.errorText) return;
+    const raw = msg.role === "user" ? msg.userText : msg.markdownBody;
+    if (!raw?.trim()) return;
+    const key = captureScope(wb.SNAP);
+    capture.disabled = true;
+    try {
+      const path = await saveNote(key, raw);
+      if (path && key === captureScope(wb.SNAP)) {
+        showToast(tf("capture.saved", { path: path.replace(/^sources\//, "") }), "OK");
+      }
+    } catch (error) {
+      if (key === captureScope(wb.SNAP)) showToast(String(error), "ERROR");
+    } finally {
+      capture.disabled = false;
+    }
+    return;
+  }
 
   const confirm = target.closest<HTMLElement>("[data-confirm-action]");
   if (confirm) {

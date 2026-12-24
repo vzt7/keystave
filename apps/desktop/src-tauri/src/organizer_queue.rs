@@ -1,0 +1,1034 @@
+//! Local, single-flight organizer. Authority lives outside the vault. A project's
+//! resumable progress never contains the Markdown or decides what can be sent.
+use anyhow::{bail, ensure, Context, Result};
+use keystave_core::{is_untrusted_project_ks_home, scan_source_tree, vault::OrganizerState, Vault};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+const MAX_NOTE: u64 = 64 * 1024;
+const SETTLE_MS: u64 = 1_000;
+const LEASE_MS: u64 = 120_000;
+const SIDECAR: &str = ".keystave/organizer-queue.json";
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+// Force a byte-for-byte sweep after restart, a project change or a long idle
+// interval, even on file systems with coarse timestamps. The timer is not part
+// of the sidecar so an unmodified project never needs writes to stay current.
+fn full_sweep(root: &Path) -> bool {
+    static LAST: Mutex<Option<(PathBuf, Instant)>> = Mutex::new(None);
+    let Ok(mut last) = LAST.lock() else {
+        return true;
+    };
+    if last
+        .as_ref()
+        .is_some_and(|(path, at)| path == root && at.elapsed() < Duration::from_secs(300))
+    {
+        return false;
+    }
+    *last = Some((root.to_owned(), Instant::now()));
+    true
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Grant {
+    enabled: bool,
+    folder: String,
+    provider: String,
+    // Host-side digest binds the queue to this project and protects OrganizerState
+    // against substitution. During atomic replacement either crash image may exist.
+    digest: Option<String>,
+    preparing: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Progress {
+    files: BTreeMap<String, Task>,
+    claim: Option<Claim>,
+    last: Option<Last>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Last {
+    path: String,
+    nodes: usize,
+    edges: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Claim {
+    token: String,
+    path: String,
+    until: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Task {
+    state: OrganizerState,
+    digest: String,
+    completed: String,
+    stamp: Option<Stamp>,
+    due: Option<u64>,
+    failures: usize,
+    blocked: Option<String>,
+    review: Vec<String>,
+    #[serde(default)]
+    reviewed_at_ms: u64,
+}
+
+impl Task {
+    fn review_id(&self, path: &str, reason: &str) -> String {
+        digest(format!("{path}\0{}\0{}\0{reason}", self.digest, self.reviewed_at_ms).as_bytes())
+    }
+
+    fn block(&mut self, reason: &str) {
+        if self.failures > 0 {
+            self.review.clear();
+        }
+        self.blocked = Some(reason.to_owned());
+        self.due = None;
+        self.stamp = None;
+        self.failures = 0;
+    }
+
+    fn observe(&mut self, path: &str, digest: String, now: u64) {
+        if self.digest == digest && self.blocked.is_none() {
+            return;
+        }
+        self.digest = digest;
+        self.blocked = None;
+        self.failures = 0;
+        // A moved note can disappear and return while waiting for its first
+        // reconciliation. Even identical bytes then require new citation paths.
+        let moved = !self.state.path().is_empty() && self.state.path() != path;
+        self.due = (moved || self.completed != self.digest).then_some(now + SETTLE_MS);
+        if self.due.is_some() {
+            self.review.clear();
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+struct Stamp {
+    bytes: u64,
+    modified: Option<u128>,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+pub(crate) struct Job {
+    pub token: String,
+    pub path: String,
+    pub content: String,
+    pub state: OrganizerState,
+}
+
+pub(crate) struct Queue {
+    root: PathBuf,
+    home: PathBuf,
+    grant_path: PathBuf,
+    provider: String,
+    lock: Option<File>,
+    grant: Grant,
+    progress: Progress,
+    untrusted_progress: bool,
+}
+
+fn settings_path(home: &Path, root: &Path, project_id: &str) -> Result<PathBuf> {
+    let key = blake3::hash(&serde_json::to_vec(&(root, project_id))?);
+    Ok(home.join(format!("organizer-{key}.json")))
+}
+
+fn check_folder(folder: &str) -> Result<()> {
+    ensure!(
+        folder.is_empty()
+            || (folder == folder.trim()
+                && !folder.contains(['\\', ':', '#', '"'])
+                && !folder.chars().any(char::is_control)
+                && folder.split('/').all(|part| !part.is_empty()
+                    && !part.starts_with('.')
+                    && !matches!(part, "target" | "node_modules" | "dist"))),
+        "Invalid organizer folder"
+    );
+    Ok(())
+}
+
+impl Queue {
+    /// Capture is independent of the background job, including when its queue
+    /// needs recovery, the model is offline or another process holds a lease.
+    pub(crate) fn capture_folder(home: &Path, root: &Path, project_id: &str) -> Result<String> {
+        let path = settings_path(home, &root.canonicalize()?, project_id)?;
+        if !path.try_exists()? || is_untrusted_project_ks_home(home, Some(root)) {
+            return Ok("Inbox".into());
+        }
+        let bytes = read_regular(&path)?.context("Organizer settings changed")?;
+        let grant: Grant = serde_json::from_slice(&bytes)?;
+        check_folder(&grant.folder)?;
+        Ok(grant.folder)
+    }
+
+    pub(crate) fn open(home: &Path, root: &Path, project_id: &str, provider: &str) -> Result<Self> {
+        let root = root.canonicalize()?;
+        let grant_path = settings_path(home, &root, project_id)?;
+        let mut queue = Self {
+            root,
+            home: home.to_owned(),
+            grant_path,
+            provider: provider.to_owned(),
+            lock: None,
+            grant: Grant {
+                folder: "Inbox".into(),
+                ..Grant::default()
+            },
+            progress: Progress::default(),
+            untrusted_progress: false,
+        };
+        if queue.grant_path.try_exists()? {
+            queue.load()?;
+        }
+        Ok(queue)
+    }
+
+    fn load(&mut self) -> Result<()> {
+        if self.lock.is_some() {
+            return Ok(());
+        }
+        ensure!(
+            !is_untrusted_project_ks_home(&self.home, Some(&self.root)),
+            "Untrusted organizer settings directory"
+        );
+        fs::create_dir_all(&self.home)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .read(true)
+            .open(self.grant_path.with_extension("lock"))?;
+        file.try_lock().context("Organizer queue is busy")?;
+        self.lock = Some(file);
+        if let Some(bytes) = read_regular(&self.grant_path)? {
+            self.grant = serde_json::from_slice(&bytes)?;
+        } else {
+            return Ok(());
+        }
+        let bytes = read_regular(&self.sidecar()?)?;
+        let actual = bytes.as_ref().map(|b| digest(b));
+        if actual != self.grant.digest && (actual.is_none() || actual != self.grant.preparing) {
+            // Never deserialize ownership data from git or another project.
+            self.untrusted_progress = true;
+            return Ok(());
+        }
+        if let Some(bytes) = bytes {
+            self.progress = serde_json::from_slice(&bytes)?;
+        }
+        self.grant.digest = actual;
+        self.grant.preparing = None;
+        Ok(())
+    }
+
+    fn sidecar(&self) -> Result<PathBuf> {
+        let dir = self.root.join(".keystave");
+        ensure!(dir.canonicalize()? == dir, "Invalid organizer directory");
+        Ok(self.root.join(SIDECAR))
+    }
+
+    fn persist(&mut self) -> Result<()> {
+        let data = serde_json::to_vec(&self.progress)?;
+        ensure!(
+            data.len() < 64 * 1024 * 1024,
+            "Organizer metadata too large"
+        );
+        let next = digest(&data);
+        if self.grant.digest.as_ref() == Some(&next) {
+            return Ok(());
+        }
+        self.grant.preparing = Some(next.clone());
+        write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)?;
+        write_private(&self.sidecar()?, &data)?;
+        self.grant.digest = Some(next);
+        self.grant.preparing = None;
+        write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)
+    }
+
+    pub(crate) fn configure(&mut self, enabled: bool, folder: &str) -> Result<()> {
+        check_folder(folder)?;
+        self.load()?;
+        self.grant.folder = folder.to_owned();
+        if enabled {
+            ensure!(!self.provider.is_empty(), "Choose an organizer model first");
+            self.grant.provider.clone_from(&self.provider);
+            if self.untrusted_progress {
+                self.grant.digest = None;
+                self.grant.preparing = None;
+                self.untrusted_progress = false;
+            }
+        }
+        self.grant.enabled = enabled;
+        self.progress.claim = None;
+        if !self.untrusted_progress && (enabled || self.grant.digest.is_some()) {
+            self.persist()?;
+        }
+        write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)
+    }
+
+    fn enabled(&self) -> bool {
+        self.grant.enabled && self.provider == self.grant.provider && !self.untrusted_progress
+    }
+
+    fn eligible(&self, path: &str) -> bool {
+        let Some(rel) = path.strip_prefix("sources/") else {
+            return false;
+        };
+        let folder = &self.grant.folder;
+        (folder.is_empty()
+            || rel
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/')))
+            && Path::new(rel)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    }
+
+    pub(crate) fn status(&self) -> Value {
+        let mut review = Vec::new();
+        let mut pending = 0;
+        let mut retryable = false;
+        for (path, task) in &self.progress.files {
+            if !self.eligible(path) {
+                continue;
+            }
+            pending += usize::from(task.due.is_some());
+            retryable |= task.failures > 0;
+            if let Some(reason) = &task.blocked {
+                review.push((0, json!({ "path": path, "reason": reason })));
+                continue;
+            }
+            for reason in &task.review {
+                let id = (task.failures == 0).then(|| task.review_id(path, reason));
+                review.push((
+                    task.reviewed_at_ms,
+                    json!({ "path": path, "reason": reason, "id": id }),
+                ));
+            }
+        }
+        review.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let review: Vec<_> = review.into_iter().map(|(_, entry)| entry).collect();
+        json!({
+            "enabled": self.enabled(),
+            "folder": self.grant.folder,
+            "reauthorize": self.grant.enabled && !self.enabled(),
+            "pending": pending, "review": review, "retryable": retryable,
+            "last": self.progress.last.as_ref().filter(|last| self.eligible(&last.path))
+        })
+    }
+
+    // Acknowledge just the reviewed finding. This grants no graph ownership
+    // and cannot clear a failure, a missing source or a newer revision.
+    pub(crate) fn acknowledge(&mut self, id: &str) -> Result<()> {
+        let (path, index) = self
+            .progress
+            .files
+            .iter()
+            .filter(|(path, task)| {
+                self.eligible(path) && task.blocked.is_none() && task.failures == 0
+            })
+            .find_map(|(path, task)| {
+                task.review
+                    .iter()
+                    .position(|reason| task.review_id(path, reason) == id)
+                    .map(|index| (path.clone(), index))
+            })
+            .context("Review is no longer current")?;
+        self.progress
+            .files
+            .get_mut(&path)
+            .unwrap()
+            .review
+            .remove(index);
+        self.persist()
+    }
+
+    pub(crate) fn retry(&mut self) -> Result<()> {
+        ensure!(self.enabled(), "Organizer is paused");
+        for task in self
+            .progress
+            .files
+            .values_mut()
+            .filter(|task| task.failures > 0)
+        {
+            task.failures = 0;
+            task.due = Some(now_ms());
+            task.review.clear();
+        }
+        self.persist()
+    }
+
+    pub(crate) fn poll(&mut self, scan: bool) -> Result<Option<Job>> {
+        if !self.enabled() {
+            return Ok(None);
+        }
+        let now = now_ms();
+        if scan {
+            self.scan(now)?;
+        }
+        let expired = self
+            .progress
+            .claim
+            .as_ref()
+            .is_some_and(|c| c.until <= now || c.until > now + LEASE_MS);
+        if expired {
+            self.progress.claim = None;
+        }
+        let mut job = None;
+        let mut dirty = scan || expired;
+        if self.progress.claim.is_none() {
+            let ready = self
+                .progress
+                .files
+                .iter()
+                .filter(|(path, t)| self.eligible(path) && t.due.is_some_and(|due| due <= now))
+                .min_by_key(|(_, t)| t.due)
+                .map(|(path, _)| path.to_owned());
+            if let Some(path) = ready {
+                dirty = true;
+                let token = Uuid::new_v4().to_string();
+                self.progress.claim = Some(Claim {
+                    path: path.clone(),
+                    token: token.clone(),
+                    until: now + LEASE_MS,
+                });
+                match self.validate(&token) {
+                    Ok(current) => job = Some(current),
+                    Err(_) => {
+                        // A delayed claim can race a save, rename or new ignore rule.
+                        self.progress.claim = None;
+                        if let Some(task) = self.progress.files.get_mut(&path) {
+                            task.stamp = None;
+                        }
+                        self.scan(now)?;
+                    }
+                }
+            }
+        }
+        if dirty {
+            self.persist()?;
+        }
+        Ok(job)
+    }
+
+    fn scan(&mut self, now: u64) -> Result<()> {
+        self.sidecar()?;
+        let full = full_sweep(&self.root);
+        let files = scan_source_tree(&self.root)?
+            .files
+            .into_iter()
+            .filter(|path| self.eligible(path))
+            .collect::<BTreeSet<_>>();
+        let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (path, task) in &mut self.progress.files {
+            if !files.contains(path) {
+                if !task.completed.is_empty()
+                    && !self
+                        .root
+                        .join(path.strip_prefix("sources/").unwrap_or_default())
+                        .exists()
+                {
+                    missing
+                        .entry(task.completed.clone())
+                        .or_default()
+                        .push(path.clone());
+                }
+                task.block("missing");
+            }
+        }
+        self.progress.files.retain(|_, task| {
+            task.blocked.as_deref() != Some("missing") || !task.completed.is_empty()
+        });
+        for path in &files {
+            let task = self.progress.files.entry(path.clone()).or_default();
+            let observed = observe_source(&self.root, path, task, now, full);
+            if let Err(reason) = observed {
+                task.block(reason);
+                continue;
+            }
+            if task.completed.is_empty() {
+                added
+                    .entry(task.digest.clone())
+                    .or_default()
+                    .push(path.clone());
+            }
+        }
+        // Match whole content only, never a file name or a similarity score.
+        for (hash, old) in missing {
+            let Some(new) = added.get(&hash) else {
+                continue;
+            };
+            if old.len() != 1 || new.len() != 1 {
+                for path in new {
+                    self.progress
+                        .files
+                        .get_mut(path)
+                        .unwrap()
+                        .block("ambiguous");
+                }
+                continue;
+            }
+            let previous = self.progress.files.remove(&old[0]).unwrap();
+            let target = self.progress.files.get_mut(&new[0]).unwrap();
+            target.state = previous.state;
+            target.completed = previous.completed;
+            target.due = Some(now + SETTLE_MS);
+        }
+        if let Some(claim) = &self.progress.claim {
+            if !self
+                .progress
+                .files
+                .get(&claim.path)
+                .is_some_and(|t| t.due.is_some_and(|d| d <= now))
+            {
+                self.progress.claim = None;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self, token: &str) -> Result<Job> {
+        let path = self.claim_path(token)?;
+        ensure!(
+            self.eligible(path)
+                && scan_source_tree(&self.root)?
+                    .files
+                    .iter()
+                    .any(|p| p == path),
+            "Source left organizer scope"
+        );
+        let task = self.progress.files.get(path).context("Missing task")?;
+        let content = read_note(&self.root, path).map_err(|reason| anyhow::anyhow!(reason))?;
+        ensure!(
+            digest(content.as_bytes()) == task.digest,
+            "Source changed during organization"
+        );
+        Ok(Job {
+            token: token.to_owned(),
+            path: path.to_owned(),
+            content,
+            state: task.state.clone(),
+        })
+    }
+
+    fn claim_path(&self, token: &str) -> Result<&str> {
+        ensure!(self.enabled(), "Organizer is paused");
+        self.progress
+            .claim
+            .as_ref()
+            .filter(|c| c.token == token && c.until > now_ms())
+            .map(|c| c.path.as_str())
+            .context("Organizer job expired or was replaced")
+    }
+
+    pub(crate) fn complete(
+        &mut self,
+        token: &str,
+        state: OrganizerState,
+        review: Vec<String>,
+        nodes: usize,
+        edges: usize,
+    ) -> Result<()> {
+        let path = self.claim_path(token)?.to_owned();
+        let task = self.progress.files.get_mut(&path).context("Missing task")?;
+        task.completed.clone_from(&task.digest);
+        task.state = state;
+        task.due = None;
+        task.failures = 0;
+        task.reviewed_at_ms = now_ms();
+        task.review = review
+            .iter()
+            .take(16)
+            .map(|s| s.chars().take(300).collect())
+            .collect();
+        self.progress.claim = None;
+        self.progress.last = Some(Last { path, nodes, edges });
+        self.persist()
+    }
+
+    pub(crate) fn fail(&mut self, token: &str, reason: &str) -> Result<()> {
+        let path = self.claim_path(token)?.to_owned();
+        let task = self.progress.files.get_mut(&path).context("Missing task")?;
+        let delay = [10, 30, 120, 600, 3600][task.failures.min(4)];
+        task.failures += 1;
+        task.reviewed_at_ms = now_ms();
+        task.due = Some(now_ms() + delay * 1000);
+        task.review = vec![reason.chars().take(300).collect()];
+        self.progress.claim = None;
+        self.persist()
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
+fn source_path(root: &Path, path: &str) -> Result<PathBuf> {
+    ensure!(
+        !path.contains(['#', '"']) && !path.chars().any(char::is_control),
+        "Ambiguous source citation"
+    );
+    let resolved = Vault::resolve_rel_path_in_root(root, path)?;
+    ensure!(resolved.canonicalize()? == resolved, "Symlinked source");
+    Ok(resolved)
+}
+
+fn read_note(root: &Path, path: &str) -> std::result::Result<String, &'static str> {
+    let file =
+        File::open(source_path(root, path).map_err(|_| "unreadable")?).map_err(|_| "unreadable")?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("unreadable");
+    }
+    let mut text = String::new();
+    file.take(MAX_NOTE + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "unreadable")?;
+    if text.len() as u64 > MAX_NOTE {
+        return Err("large");
+    }
+    if text.trim().is_empty() {
+        return Err("empty");
+    }
+    Ok(text)
+}
+
+fn observe_source(
+    root: &Path,
+    path: &str,
+    task: &mut Task,
+    now: u64,
+    full: bool,
+) -> std::result::Result<(), &'static str> {
+    let meta = source_path(root, path)
+        .and_then(|p| Ok(p.metadata()?))
+        .map_err(|_| "unreadable")?;
+    if !meta.is_file() {
+        return Err("unreadable");
+    }
+    if meta.len() > MAX_NOTE {
+        return Err("large");
+    }
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let stamp = Stamp {
+        bytes: meta.len(),
+        modified: meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos()),
+        #[cfg(unix)]
+        changed: (meta.ctime(), meta.ctime_nsec()),
+    };
+    if full || stamp.modified.is_none() || task.stamp.as_ref() != Some(&stamp) {
+        task.observe(path, digest(read_note(root, path)?.as_bytes()), now);
+        task.stamp = Some(stamp);
+    }
+    Ok(())
+}
+
+fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
+    match path.symlink_metadata() {
+        Ok(meta) if !meta.is_file() => bail!("Expected a regular organizer file"),
+        Ok(meta) => {
+            ensure!(
+                meta.len() < 64 * 1024 * 1024,
+                "Organizer metadata too large"
+            );
+            Ok(Some(fs::read(path)?))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_file_name(format!(".{}.tmp", Uuid::new_v4()));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp)?;
+    let result = (|| {
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    Ok(result?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Project {
+        _tmp: tempfile::TempDir,
+        home: PathBuf,
+        root: PathBuf,
+    }
+
+    impl Project {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            let root = tmp.path().join("notes");
+            fs::create_dir_all(root.join(".keystave")).unwrap();
+            fs::create_dir_all(root.join("Inbox")).unwrap();
+            Self {
+                _tmp: tmp,
+                home,
+                root,
+            }
+        }
+
+        fn open(&self) -> Queue {
+            Queue::open(&self.home, &self.root, "project", "provider").unwrap()
+        }
+
+        fn enabled(&self) -> Queue {
+            let mut q = self.open();
+            q.configure(true, "Inbox").unwrap();
+            q
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            fs::write(self.root.join(path), text).unwrap();
+        }
+    }
+
+    // Force only this test's debounce deadline to pass, with no real sleep.
+    fn start(q: &mut Queue) -> Job {
+        for item in q.progress.files.values_mut() {
+            if item.due.is_some() {
+                item.due = Some(0);
+            }
+        }
+        q.poll(false).unwrap().unwrap()
+    }
+
+    #[test]
+    fn recording_folder_does_not_require_model_or_enable_processing() {
+        let p = Project::new();
+        let capture_folder = || Queue::capture_folder(&p.home, &p.root, "project").unwrap();
+        assert_eq!(capture_folder(), "Inbox");
+        p.write("Inbox/test.md", "probe");
+        let mut q = p.open();
+        assert!(q.poll(true).unwrap().is_none());
+        assert!(!p.home.exists());
+        for invalid in [
+            "/etc",
+            "Inbox/../x",
+            ".keystave",
+            "Inbox\\outside",
+            "a//b",
+            "dist",
+        ] {
+            assert!(q.configure(false, invalid).is_err());
+        }
+        q.configure(false, "My Notes/每日").unwrap();
+        assert_eq!(capture_folder(), "My Notes/每日");
+        assert!(!p.root.join(SIDECAR).exists());
+        assert!(q.poll(true).unwrap().is_none());
+        assert!(Queue::open(&p.root, &p.root, "p", "m")
+            .unwrap()
+            .configure(true, "")
+            .is_err());
+    }
+
+    #[test]
+    fn queues_only_consented_markdown_and_survives_restart_with_single_lease() {
+        let p = Project::new();
+        p.write("Inbox/a.md", "old");
+        p.write("Inbox/b.txt", "not Markdown");
+        p.write("Inbox/.hidden.md", "hidden");
+        p.write("Inbox/excluded.md", "excluded");
+        p.write(".gitignore", "excluded.md\n");
+        p.write("outside.md", "outside");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(p.root.join("outside.md"), p.root.join("Inbox/link.md"))
+            .unwrap();
+        let mut q = p.enabled();
+        assert!(q.poll(true).unwrap().is_none());
+        assert_eq!(q.status()["pending"], 1);
+        p.write("Inbox/a.md", "revised source text");
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        assert_eq!(job.content, "revised source text");
+        assert_eq!(job.path, "sources/Inbox/a.md");
+        drop(q);
+        let mut q = p.open();
+        assert!(q.poll(true).unwrap().is_none());
+        assert!(q.validate("invalid").is_err());
+        assert_eq!(q.validate(&job.token).unwrap().content, job.content);
+        assert!(!fs::read_to_string(p.root.join(SIDECAR))
+            .unwrap()
+            .contains(&job.content));
+        p.write("Inbox/a.md", "another edit");
+        assert!(q.validate(&job.token).is_err());
+        q.poll(true).unwrap();
+        assert!(q.fail(&job.token, "failed").is_err());
+        let new = start(&mut q);
+        assert_eq!(new.content, "another edit");
+        q.complete(&new.token, new.state, vec![], 2, 1).unwrap();
+        drop(q);
+        let mut q = p.open();
+        p.write("Inbox/a.md", "another edit");
+        assert!(q.poll(true).unwrap().is_none());
+        assert_eq!(q.status()["pending"], 0);
+        assert_eq!(q.status()["last"]["edges"], 1);
+        q.configure(true, "").unwrap();
+        q.poll(true).unwrap();
+        assert_eq!(start(&mut q).path, "sources/outside.md");
+    }
+
+    #[test]
+    fn backoff_pause_lease_recovery_and_provider_changes_do_not_lose_work() {
+        let p = Project::new();
+        p.write("Inbox/source.md", "test");
+        let mut q = p.enabled();
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        q.fail(&job.token, "failed").unwrap();
+        drop(q);
+        let mut q = p.open();
+        assert!(q.poll(true).unwrap().is_none());
+        assert_eq!(q.status()["review"][0]["reason"], "failed");
+        q.retry().unwrap();
+        let retry = q.poll(false).unwrap().unwrap();
+        assert_ne!(job.token, retry.token);
+        q.progress.claim.as_mut().unwrap().until = 0;
+        q.persist().unwrap();
+        drop(q);
+        let mut q = p.open();
+        let new = q.poll(false).unwrap().unwrap();
+        assert!(q.validate(&retry.token).is_err());
+        drop(q);
+        let mut q = Queue::open(&p.home, &p.root, "project", "new-provider").unwrap();
+        assert_eq!(q.status()["reauthorize"], true);
+        assert!(q.validate(&new.token).is_err());
+        assert!(q.poll(true).unwrap().is_none());
+        q.configure(true, "Inbox").unwrap();
+        let job = q.poll(false).unwrap().unwrap();
+        q.configure(false, "Inbox").unwrap();
+        assert!(q.validate(&job.token).is_err());
+        drop(q);
+        assert!(!p.open().enabled());
+    }
+
+    #[test]
+    fn reviewed_findings_stay_closed_but_never_suppress_new_evidence() {
+        let p = Project::new();
+        p.write("Inbox/a.md", "first");
+        let mut q = p.enabled();
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        q.complete(&job.token, job.state, vec!["check".into()], 1, 0)
+            .unwrap();
+        let id = q.status()["review"][0]["id"].as_str().unwrap().to_owned();
+        q.acknowledge(&id).unwrap();
+        drop(q);
+        let mut q = p.open();
+        assert_eq!(q.status()["review"], json!([]));
+        p.write("Inbox/a.md", "second revision");
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        q.complete(&job.token, job.state, vec!["check".into()], 1, 0)
+            .unwrap();
+        assert!(q.acknowledge(&id).is_err());
+        assert_eq!(q.status()["review"][0]["reason"], "check");
+    }
+
+    #[test]
+    fn deleted_notes_are_reviewed_and_unambiguous_moves_reuse_verified_state() {
+        let p = Project::new();
+        p.write("Inbox/n.md", "sample");
+        let mut q = p.enabled();
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        q.complete(&job.token, job.state, vec![], 1, 0).unwrap();
+        fs::create_dir(p.root.join("Inbox/new")).unwrap();
+        fs::rename(p.root.join("Inbox/n.md"), p.root.join("Inbox/new/n.md")).unwrap();
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["review"], json!([]));
+        let moved = start(&mut q);
+        assert_eq!(moved.path, "sources/Inbox/new/n.md");
+        assert_eq!(q.progress.files[&moved.path].completed, digest(b"sample"));
+        q.complete(&moved.token, moved.state, vec![], 1, 0).unwrap();
+        fs::remove_file(p.root.join("Inbox/new/n.md")).unwrap();
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["review"][0]["reason"], "missing");
+        p.write("Inbox/a.md", "sample");
+        p.write("Inbox/b.md", "sample");
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["pending"], 0);
+        assert_eq!(q.status()["review"][0]["reason"], "ambiguous");
+        fs::remove_file(p.root.join("Inbox/a.md")).unwrap();
+        q.poll(true).unwrap();
+        assert_eq!(start(&mut q).path, "sources/Inbox/b.md");
+    }
+
+    #[test]
+    fn project_files_cannot_grant_or_forge_organizer_permissions() {
+        let p = Project::new();
+        p.write("Inbox/a.md", "sample");
+        p.write(SIDECAR, r#"{"enabled":true,"folder":""}"#);
+        let mut q = p.open();
+        assert!(q.poll(true).unwrap().is_none());
+        q.configure(true, "Inbox").unwrap();
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        drop(q);
+        assert!(!Queue::open(&p.home, &p.root, "unrelated", "provider")
+            .unwrap()
+            .enabled());
+        p.write(SIDECAR, "{}");
+        let mut q = p.open();
+        assert_eq!(q.status()["reauthorize"], true);
+        assert!(q.poll(true).unwrap().is_none());
+        assert!(q.validate(&job.token).is_err());
+        q.configure(true, "Inbox").unwrap();
+        assert!(q.validate(&job.token).is_err());
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["pending"], 1);
+    }
+
+    #[test]
+    fn exact_folder_and_ignore_changes_are_checked_again_before_transmitting() {
+        let p = Project::new();
+        let mut q = p.open();
+        fs::create_dir_all(p.root.join("sources")).unwrap();
+        p.write("outside.md", "not selected");
+        p.write("sources/in.md", "selected");
+        p.write("sources/a#b.md", "cannot cite");
+        p.write("sources/large.md", &"x".repeat(MAX_NOTE as usize + 1));
+        assert!(q.configure(true, "bad#folder").is_err());
+        assert!(q.configure(true, "bad\"folder").is_err());
+        q.configure(true, "sources").unwrap();
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["pending"], 1);
+        assert_eq!(q.status()["review"][0]["reason"], "unreadable");
+        assert_eq!(q.status()["review"][1]["reason"], "large");
+        let job = start(&mut q);
+        assert_eq!(job.path, "sources/sources/in.md");
+        p.write(".gitignore", "sources/\n");
+        assert!(q.validate(&job.token).is_err());
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["pending"], 0);
+    }
+
+    #[test]
+    fn idle_scans_do_not_rewrite_progress_and_relocation_requires_consent() {
+        let p = Project::new();
+        let mut q = p.enabled();
+        p.write("Inbox/n.md", "title");
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        q.complete(&job.token, job.state, vec![], 1, 0).unwrap();
+        let files = [p.root.join(SIDECAR), q.grant_path.clone()];
+        drop(q);
+        for path in &files {
+            OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(1234))
+                .unwrap();
+        }
+        let modified = || {
+            files
+                .each_ref()
+                .map(|path| path.metadata().unwrap().modified().unwrap())
+        };
+        let before = modified();
+        assert!(p.open().poll(true).unwrap().is_none());
+        assert_eq!(modified(), before);
+
+        let relocated = p.root.with_file_name("relocated");
+        fs::rename(&p.root, &relocated).unwrap();
+        let mut q = Queue::open(&p.home, &relocated, "project", "provider").unwrap();
+        assert!(!q.enabled());
+        assert!(q.poll(true).unwrap().is_none());
+    }
+
+    #[test]
+    fn real_organizer_state_survives_moves_and_protects_manually_edited_graph() {
+        let p = Project::new();
+        let mut vault = Vault::init_bare(&p.root).unwrap();
+        let apply = |vault: &mut Vault, q: &mut Queue, job: Job| {
+            let proposal = serde_json::from_value(json!({"nodes": [{
+                "key": "a", "kind": "fact", "content": "Last bus at nine",
+                "line_start": 1, "line_end": 1,
+            }]}))
+            .unwrap();
+            let result = vault
+                .apply_organizer(&job.path, &job.content, &job.state, proposal)
+                .unwrap();
+            q.complete(
+                &job.token,
+                result.state,
+                result.review,
+                result.node_ids.len(),
+                result.edges,
+            )
+            .unwrap();
+            result.node_ids
+        };
+        let mut q = p.enabled();
+        p.write("Inbox/n.md", "The last bus leaves at nine.");
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        let ids = apply(&mut vault, &mut q, job);
+        assert_eq!(ids.len(), 1);
+        drop(q);
+        fs::create_dir(p.root.join("Inbox/renamed")).unwrap();
+        fs::rename(p.root.join("Inbox/n.md"), p.root.join("Inbox/renamed/n.md")).unwrap();
+        let mut q = p.open();
+        q.poll(true).unwrap();
+        p.write(".gitignore", "Inbox/renamed/\n");
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["pending"], 0);
+        p.write(".gitignore", "");
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        assert_eq!(job.state.node_ids(), ids);
+        assert_eq!(apply(&mut vault, &mut q, job), ids);
+        let graph = p.root.join(".keystave/cases/organized-notes.md");
+        let raw = fs::read_to_string(&graph).unwrap();
+        assert!(raw.contains("sources/Inbox/renamed/n.md#L1"));
+        let edited = raw.replace("Last bus at nine", "Manual correction");
+        fs::write(&graph, &edited).unwrap();
+        p.write("Inbox/renamed/n.md", "The last bus now leaves at eight.");
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        assert!(apply(&mut vault, &mut q, job).is_empty());
+        assert_eq!(fs::read_to_string(graph).unwrap(), edited);
+        assert_eq!(q.status()["review"][0]["reason"], ids[0]);
+    }
+}

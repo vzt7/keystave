@@ -1,6 +1,7 @@
 // Right drawer shell: open/close/hover state, toggle button, persisted state, stage mode
 // and drawer view switching.
 import type { RightPanelView } from "../agent/agentTypes.ts";
+import { showChat } from "../agent/captureStore.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
@@ -206,6 +207,8 @@ export function expandRightDrawer(options: RightDrawerExpandOptions = {}): Right
     wb.rightDrawerHoverCloseTimer = null;
   }
   if (options.view) {
+    // A discussion, source extraction or explicit assistant launch always reveals the chat.
+    if (options.view === "agent") showChat();
     setRightPanelView(options.view);
   }
   if (options.exitPreviewToCanvas && wb.activeStageMode === "preview") {

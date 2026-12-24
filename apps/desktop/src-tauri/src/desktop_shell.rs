@@ -403,6 +403,7 @@ async fn dispatch_ipc<R: Runtime>(
                     spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly))
                 }
                 "snapshot_state"
+                | "organizer"
                 | "semantic_recall_status"
                 | "semantic_recall_set_api_key"
                 | "semantic_recall_test"
@@ -523,6 +524,7 @@ struct RelayScope {
     project_root: String,
     config_revision: u64,
     base_url: String,
+    organizer_token: Option<String>,
 }
 
 /// Starts a host-side BYOK LLM relay so the stored API key never enters the webview, returning
@@ -566,6 +568,9 @@ fn byok_proxy_stream(
                 }
                 if wb.revisions().config != scope.config_revision {
                     anyhow::bail!("The model configuration changed before the request");
+                }
+                if let Some(token) = scope.organizer_token.as_deref() {
+                    keystave_desktop_tauri::check_relay(wb, token, &body)?;
                 }
                 let config = wb.try_effective_router_config()?;
                 // A global config file edited outside this process may not advance revisions.

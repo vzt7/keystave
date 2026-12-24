@@ -159,13 +159,14 @@ jobs:
           cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
           pnpm --filter @keystave/desktop run test:agentic
 
-      - name: Import all project templates in Chromium
+      - name: Check project imports and automatic note organization in Chromium
         id: imports
         if: runner.os == 'Linux'
         timeout-minutes: 12
         run: |
           pnpm exec playwright install --with-deps --only-shell chromium
           node tests/project-e2e/run.mjs
+          node tests/project-e2e/organizer.mjs
 
       - name: Save failed import diagnostics
         if: failure() && steps.imports.outcome == 'failure'
@@ -176,5 +177,7 @@ jobs:
           path: |
             target/project-e2e/*/failure.json
             target/project-e2e/*/failure.png
+            target/organizer-e2e/failure.png
+            target/organizer-e2e/evidence.json
           if-no-files-found: ignore
           retention-days: 2

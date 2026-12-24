@@ -2416,6 +2416,8 @@ version = "0.1.2"
 dependencies = [
  "anyhow",
  "arboard",
+ "blake3",
+ "chrono",
  "keystave-core",
  "keystave-renderer",
  "objc2",

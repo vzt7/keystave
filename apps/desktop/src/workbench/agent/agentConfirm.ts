@@ -75,6 +75,8 @@ export function summarizeToolCall(tool: string, args: Record<string, unknown>, a
         title: tf("agent.confirmPrinciple", { title: str(args.title) }),
         detail: [str(args.content), ...fields("derived_from")].join("\n"),
       };
+    case "keystave_capture_note":
+      return { title: tf("organize.confirmCapture", {}), detail: String(args.raw_text ?? "") };
     case "keystave_create_document":
       return {
         title: tf(args.kind === "source" ? "agent.confirmCreateSource" : "agent.confirmCreateCase", { id: str(args.id) }),

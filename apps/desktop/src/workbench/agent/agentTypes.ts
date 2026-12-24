@@ -7,7 +7,7 @@ import { Icons } from "../../icons.ts";
 // Design (docs/modules/assistant.md):
 // - Lives in the same fixed-width right container as the document drawer, so the canvas stays visible
 //   and every reference click drives the canvas WITHOUT closing the conversation.
-// - One composer: intent is detected automatically (ask vs. weave), with a non-blocking hint the user can flip.
+// - Chat keeps an optional intent hint. Local capture has a separate input and never sends a chat.
 // - Slash commands replace the old skill buttons; context chips (auto-following canvas selection) replace
 //   the old context sidebar and map 1:1 to `keystave_recall` parameters.
 // - Agent messages = collapsible tool trace + linked body + result card + ≤2 follow-ups.
@@ -85,6 +85,8 @@ export interface AgentChatMessage {
   timestamp: string;
   /** Trusted HTML built by workbench code (every interpolated value escaped). */
   htmlBody: string;
+  /** The user message only, excluding reference chips, HTML and tool traces. */
+  userText?: string;
   /** Model reply; when set it is rendered through `renderAgentMarkdown` instead of `htmlBody`. */
   markdownBody?: string;
   /** The reply is still streaming in. */

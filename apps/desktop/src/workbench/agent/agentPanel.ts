@@ -1,11 +1,13 @@
 // Opening, toggling and focusing the agent panel.
-import { getAgentComposerInput } from "../core/dom.ts";
+import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { wb } from "../core/state.ts";
 import type { RightDrawerExpandMode } from "../drawer/drawerModel.ts";
 import { closeRightDrawer, expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { autosizeAgentComposer, onAgentComposerInput } from "./agentComposer.ts";
 import { classifyAgentQuickFocusKey } from "./agentComposerModel.ts";
 import { isAgentPanelVisible } from "./agentContext.ts";
+import { captureScope, captureStore } from "./captureStore.ts";
+import { t } from "../core/i18n.ts";
 
 const EDITABLE_TARGET_SELECTOR =
   'input, textarea, select, .cm-editor, [contenteditable="true"]';
@@ -114,6 +116,7 @@ function isKeyEventInAgentArea(targetEl: Element | null): boolean {
 export function tryFocusAgentComposerOnKey(ev: KeyboardEvent): boolean {
   if (typeof document === "undefined") return false;
   if (!isAgentPanelVisible() || isBlockingOverlayOpen()) return false;
+  if (captureStore.getState().scope === captureScope(wb.SNAP)) return false;
 
   const panelEl = document.getElementById("agent-panel-view");
   if (!panelEl || panelEl.getAttribute("data-byok-ready") === "false" || panelEl.querySelector("#canvas-note-review:not(:empty)")) {
@@ -157,6 +160,19 @@ export function tryFocusAgentComposerOnKey(ev: KeyboardEvent): boolean {
     autosizeAgentComposer(input, true);
   }
   return true;
+}
+
+export function openQuickCapture() {
+  if (isBlockingOverlayOpen() || !wb.SNAP) return;
+  if (wb.SNAP.active_branch_id !== "main" || wb.SNAP.read_only_newer_format) {
+    showToast(t("capture.locked"), "INFO");
+    return;
+  }
+  const scope = captureScope(wb.SNAP);
+  expandRightDrawer({ view: "agent" });
+  captureStore.setState({ scope });
+  // Repeated shortcut presses should focus an already mounted note without clearing it.
+  document.getElementById("capture-input")?.focus({ preventScroll: true });
 }
 
 export function openAgentPanel(

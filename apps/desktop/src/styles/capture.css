@@ -1,0 +1,190 @@
+/* The mode selector stays underneath the scrollable launchpad even without a model. */
+#capture-host:empty { display: none; }
+#capture-host {
+  flex: none;
+  min-width: 0;
+  position: relative;
+  background: var(--bg-drawer);
+  padding: 0 22px 8px;
+}
+.unified-main-stage[data-stage-mode="preview"] #capture-host {
+  padding-inline: 28px;
+  padding-bottom: 0;
+}
+#agent-panel-view:has(> #capture-host:not(:empty)) > .ap-composer::before {
+  display: none;
+}
+#agent-panel-view[data-byok-ready="false"]:has(> #capture-host:not(:empty)) > .ap-byok-hijack {
+  bottom: 58px;
+}
+#agent-panel-view[data-byok-ready="false"] > #capture-host:not(:empty) {
+  margin-top: auto;
+  padding-bottom: 16px;
+}
+#agent-panel-view[data-byok-ready="false"] > #capture-host:not(:empty) ~ .ap-composer {
+  display: none;
+}
+#agent-panel-view:has(> #capture-host .ks-capture[data-mode="note"]) >
+  :is(.ap-byok-hijack, .ap-conv-bar, .ap-branch-bar, #agent-chat-feed, .ap-composer) {
+  display: none;
+}
+#agent-panel-view > #capture-host:has(.ks-capture[data-mode="note"]) {
+  flex: 1 1 0;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+.ks-capture {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ks-capture-controls, .ks-capture-actions, .ks-capture-result, .ks-capture-model {
+  display: flex;
+  align-items: center;
+  gap: var(--space-label-gap);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  min-width: 0;
+}
+.ks-capture-controls, .ks-capture-result {
+  justify-content: space-between;
+}
+.ks-capture-controls [data-slot="tabs-trigger"], .ks-capture-controls > button {
+  cursor: pointer;
+}
+.ks-capture-controls > button {
+  height: 26px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.ks-capture-controls > button:hover:not(:disabled) {
+  background: var(--surface-control-hover);
+  color: var(--text-primary);
+}
+.ks-capture-controls > button:disabled { cursor: default; }
+.ks-capture-controls > button span:first-child, .ks-capture-entry span:nth-child(2), .ks-capture-actions > span:nth-child(2),
+.ks-capture-result span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ks-capture-model, .ks-organizer-state { overflow-wrap: anywhere; }
+.ks-capture-log {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding-block: 24px;
+}
+.ks-capture-page {
+  width: 100%;
+  max-width: 680px;
+  margin: auto;
+  color: var(--text-secondary);
+  font-size: var(--fs-base);
+  line-height: var(--leading-assistant-intro);
+}
+.ks-capture-page h2 {
+  color: var(--text-primary);
+  font-size: var(--fs-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-title);
+}
+.ks-capture-page p { margin-top: 6px; }
+.ks-capture-page h3 {
+  color: var(--text-secondary);
+  margin: 24px 0 8px;
+  font-size: var(--fs-xs);
+}
+.ks-capture-entry, .ks-capture-review {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-label-gap);
+  padding: 10px 0;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.ks-capture-entry {
+  border-top: 1px solid var(--border-hairline);
+}
+.ks-capture-entry span:nth-child(2) {
+  flex: 1;
+  color: var(--text-primary);
+}
+.ks-capture-result { margin-top: 18px; }
+.unified-main-stage[data-stage-mode="canvas"] .ks-capture-result button { display: none; }
+.ks-capture-box {
+  background: var(--surface-well);
+  border: 1px solid var(--border-well);
+  border-radius: var(--radius-bubble);
+  padding: 12px;
+}
+.ks-capture-box:focus-within { border-color: var(--border-control-hover); }
+#capture-input {
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  max-height: min(220px, 30vh);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  line-height: var(--leading-user-message);
+  font-size: var(--fs-message);
+  outline: none;
+  resize: none;
+}
+#capture-input::placeholder { color: var(--text-muted); }
+.ks-capture-actions > span:nth-child(2) { flex: 1; }
+.ks-capture-feedback {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 12vh;
+}
+.ks-capture-feedback [role="alert"], .ks-organizer-state [role="alert"] { color: var(--status-stale); }
+.ks-organizer-state {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-label-gap);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.ks-organizer-state:empty { display: none; }
+.ks-organizer-reviews {
+  max-height: 24vh;
+  overflow-y: auto;
+}
+.ks-review-item > button:not([data-slot]) {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-hairline);
+}
+.ks-review-item > button:not(:disabled), .ks-capture-review {
+  cursor: pointer;
+}
+.ks-review-item > button > span:first-child { color: var(--text-primary); }
+.ap-capture-message {
+  align-self: flex-start;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-action-gap);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.ap-user > .ap-capture-message { align-self: flex-end; }
+.ap-capture-message:hover, .ks-capture-entry:hover, .ks-capture-review:hover,
+.ks-review-item > button:hover:not(:disabled) {
+  color: var(--text-primary);
+}

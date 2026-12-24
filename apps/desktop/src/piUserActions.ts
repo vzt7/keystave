@@ -219,7 +219,27 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
     },
   };
 
-  return [navigateTool, createDocumentTool, extractSourceTool, manageWhatIfTool, undoTool];
+  const captureParams = Type.Object({ raw_text: Type.String({ minLength: 1 }) }, { additionalProperties: false });
+  const captureTool: AgentTool<typeof captureParams, any> = {
+    name: "keystave_capture_note",
+    label: "Save the user’s words",
+    description: "Only when explicitly requested. Save one verbatim passage from the current user message to a new Markdown note. No summary or invented content. Returns its source path.",
+    parameters: captureParams,
+    execute: async (_id, params) => {
+      if (deps.activeBranch() !== "main") throw new Error("Recording requires main.");
+      const receipt = await deps.runCommand("capture_note", { raw_text: params.raw_text }) as
+        { file_path?: string; mutation_id?: string; branch_id?: string } | null;
+      if (receipt?.branch_id !== "main" || !receipt.file_path?.startsWith("sources/") || !receipt.mutation_id) {
+        throw new Error("Missing note receipt.");
+      }
+      return done(`Saved verbatim to ${receipt.file_path}.`, {
+        kind: "write_diff", traceDetail: receipt.file_path, traceResult: "saved", filePath: receipt.file_path,
+        mutationId: receipt.mutation_id, diffCode: "+ " + params.raw_text,
+      });
+    },
+  };
+
+  return [navigateTool, captureTool, createDocumentTool, extractSourceTool, manageWhatIfTool, undoTool];
 }
 
 export type NavigateParams = Static<typeof NavigateParamsSchema>;

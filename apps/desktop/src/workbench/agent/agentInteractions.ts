@@ -192,8 +192,7 @@ export function initAgentPanelInteractions() {
     if (!hint || !inp || hint.getAttribute("data-toggleable") !== "true") return;
     const detected = detectAgentIntent(inp.value);
     if (detected === "slash") return;
-    const current = wb.agentIntentOverride ?? detected;
-    wb.agentIntentOverride = current === "weave" ? "ask" : "weave";
+    wb.agentIntentOverride = wb.agentIntentOverride === "weave" ? "ask" : "weave";
     renderAgentIntentHint();
     inp.focus();
   });

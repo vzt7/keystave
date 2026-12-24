@@ -11,19 +11,21 @@
 
 # Keystave
 
-**Jot down a thought. Ask your agent to organize it. Explore on your own or together.**
+**Jot down a thought. Let your agent organize and link your notes. Explore on your own or together.**
 
-Keystave keeps your notes in a local folder. You can write a quick note yourself or ask the built-in agent to save your words, update a Markdown note, and connect related ideas on the canvas.
+In **Note**, press Enter to save your words directly to a local Markdown file, even offline. Use Shift+Enter for a new line. Open Note from anywhere in the app with Cmd/Ctrl+Shift+J. In **Chat**, ask questions, request edits or choose **Save as note** on a message you want to keep.
 
-**Ask explicitly for what you want saved.** An agent can reply in Chat without writing a note. To keep your exact words, ask it to save them in a note and cite it. Check **History** to review the changes.
+**Auto-organize is optional.** Connect a built-in model that supports OpenAI-compatible tool calls and select **Confirm Risky** or **Autonomous**. Open **Auto-organize** next to Note, choose a folder and approve access. The model can receive existing and future Markdown notes under that folder and related node summaries from across the project. Start with the default `Inbox/` to limit which notes it reads. A blank folder includes all eligible notes in the project.
 
 ## Try it with a book club plan
 
-In **Chat**, try these two requests, one at a time.
+Save these two thoughts separately in **Note**.
 
-> We chose Friday at 7:30 pm for book club because three members work until 7. Save my words in a note and link the reason to the decision on the canvas. Cite the note.
+> Three members work until 7 pm. We chose Friday at 7:30 pm for book club.
 
-> The last bus leaves at 9 pm. Add that to the same note and link it to the plan. Keep the start time.
+> Book club needs to finish by 8:40 pm because the last bus leaves at 9 pm.
+
+With Auto-organize enabled, watch the status next to Note, then open the canvas. Try changing the second file in any editor to “We need to finish by 7:10 pm because the last bus leaves at 7:30 pm.” Check whether the agent connects this change to the original decision and flags the conflict. Review its reasoning against the cited lines. Results depend on your model and the related notes it sees.
 
 - **Explore on your own.** Select the decision on the canvas. Follow a connection to the reason and open its citation to check the original passage.
 - **Ask for a guided view.** Select the meeting time and check that **Follow agent** is on. Ask the built-in agent, “Show me why we chose 7:30. Focus on the reason, then open the cited note.” Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
@@ -42,13 +44,17 @@ The timeline shows which nodes were visible on a given day and their status. Tex
 
 Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios, and a search index you can rebuild. You can still use your editor, Git, and backups.
 
+While the project is open on `main`, Auto-organize picks up saved changes from Keystave, another editor or an external agent with file access. It checks again when you reopen the project. Its updates go to a separate case with line citations. Check **History** to inspect or undo writes. Missing sources, manually changed nodes and uncertain matches may need review. Old claims can remain visible until you resolve them.
+
+The organizer handles eligible UTF-8 Markdown sources up to 64 KiB each. It skips ignored files. You can pause it and keep taking notes. Changes to the selected endpoint or model require renewed approval.
+
 When you use the built-in agent, the selected model can receive your message, project context, and the results of tool calls. You can use a local model. External clients handle information according to their own settings.
 
 <details>
 <summary>AI connections</summary>
 
 - **Built-in agent.** Connect a model that supports tool calls through Ollama, LM Studio, or an OpenAI-compatible API. The agent can navigate the workbench and, with write permission, edit free-form notes and update structured nodes.
-- **External agents.** Use Cursor, Codex CLI, OpenCode, DSH, or Pi through MCP to read notes and update structured nodes and links. By default, writes require a client that supports confirmation. Only the built-in agent can edit free-form notes and use navigation tools directly.
+- **External agents.** Use Cursor, Codex CLI, OpenCode, DSH, or Pi through MCP to read notes and update structured nodes and links. By default, writes require a client that supports confirmation. The Keystave MCP server does not expose free-form editing or canvas navigation. An external agent can edit Markdown through its own authorized file access.
 
 **Share a selection with an external agent.** In Canvas or Board, select the meeting time and the last bus. Choose **Copy for MCP**, review the project ID, node IDs, file paths, date and branches, then copy and paste into the external chat. Ask “Use these recall arguments to check the plan as of this date. Which notes support it?” Your selection and draft stay private until you share them. The MCP project scope in Settings controls which project files the client can read, including files outside your selection.
 

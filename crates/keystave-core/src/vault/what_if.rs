@@ -727,7 +727,7 @@ impl Vault {
         // the same file journal and SQLite transaction, including the undo entry.
         self.replace_file(&wi_rel_path, Some(&prev_wi_markdown), None)?;
         self.db.forget_what_if_branch(&normalized_branch)?;
-        let upsert_res = self.upsert_inner_with_promotion(
+        let upsert_res = self.upsert_checked(
             &UpsertCaseRequest {
                 case_id: target_case_id.clone(),
                 case_meta: None,
@@ -745,7 +745,7 @@ impl Vault {
             source_channel,
             true,
             None,
-            Some(nodes_to_promote),
+            super::mutations::CaseWrite::Promotion(nodes_to_promote),
         )?;
 
         // Use exactly the before-image that upsert checked and replaced.

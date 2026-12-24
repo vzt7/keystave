@@ -28,6 +28,7 @@ const WRITE_TOOLS = new Set([
   "keystave_edit_document",
   "keystave_create_document",
   "keystave_extract_source",
+  "keystave_capture_note",
 ]);
 const DANGER_TOOLS = new Set(["keystave_manage_what_if", "keystave_undo"]);
 
@@ -63,6 +64,8 @@ export function classifyToolCall(
 ): ToolRisk {
   if (READ_TOOLS.has(name)) return "read";
   if (name === "keystave_navigate") return "view";
+  // This private tool is available only to a leased organizer job, never to chat.
+  if (name === "keystave_organize_source") return "write";
   if (WRITE_TOOLS.has(name)) return "write";
   if (DANGER_TOOLS.has(name)) return "danger";
   if (name === "keystave_invalidate") return args.apply === true ? "write" : "read";

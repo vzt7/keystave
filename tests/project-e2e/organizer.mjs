@@ -1,0 +1,231 @@
+// Offline Chromium, production webview bundle and the Rust workbench.
+// Only model transport is replaced. Never use a developer's home or credentials.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright";
+import { openAiSseChunks, REPO_ROOT } from "../agentic-e2e/harness.ts";
+import { boot } from "./workbench.mjs";
+import { openFolder, submit } from "./scenarios.mjs";
+
+const plan = "三位成员要工作到 19:00。\n因此读书会定在周五 19:30 开始。";
+const bus = "读书会必须在 20:40 前结束，因为末班车在 21:00 发车。";
+const earlier = bus.replace("20:40", "20:10").replace("21:00", "20:30");
+const correction = "# 交通更正\n" + bus.replace("20:40", "19:10").replace("21:00", "19:30");
+
+function fixtureReply(body) {
+  const { source, related } = JSON.parse(body.messages[1].content);
+  const row = (i, key, kind, content, edges = []) =>
+    ({ line_start: i, line_end: i, key, kind, content, edges });
+  const cause = target => ({ relation: "causes", target });
+  if (source[0][1].includes("三位")) {
+    return { review: "", nodes: [
+      row(1, "staff", "fact", source[0][1]),
+      row(2, "club", "decision", source[1][1], [cause("staff")]),
+    ] };
+  }
+  const old = kind => related.find(n => n.owned && n.kind === kind)?.id ?? kind;
+  const club = related.find(n => !n.owned && n.kind === "decision");
+  const [i, line] = source.at(-1);
+  const [end, lastBus] = line.split("，因为");
+  return { review: line.includes("19:10") ? "请复核读书会时间，结束时间早于开始时间。" : "", nodes: [
+    row(i, old("fact"), "fact", lastBus),
+    row(i, old("decision"), "decision", end, [cause(old("fact")), { relation: "links", target: club.id }]),
+  ] };
+}
+
+async function bindModel(page, respond) {
+  await page.exposeFunction("organizerReply", respond);
+  await page.addInitScript(() => {
+    let api;
+    const previous = window.__TAURI__;
+    Object.defineProperty(window, "__TAURI__", {
+      configurable: true, get: () => api, set(value) {
+        api = value;
+        const call = value.core.invoke;
+        api.core.Channel = class { onmessage = () => {}; };
+        api.core.invoke = async (cmd, args = {}) => {
+          if (cmd === "byok_proxy_cancel") return;
+          if (cmd !== "byok_proxy_stream") return call(cmd, args);
+          window.organizerReply(args.body, args.scope).then(events => {
+            for (const data of events) args.onEvent.onmessage({ kind: "data", data });
+            args.onEvent.onmessage({ kind: "done", outcome: { status: 200, body: null } });
+          }, err => args.onEvent.onmessage({ kind: "error", message: String(err) }));
+        };
+      },
+    });
+    if (previous) window.__TAURI__ = previous;
+  });
+}
+
+export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT, "target", "organizer-e2e")) {
+  fs.mkdirSync(output, { recursive: true });
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ks-notes-")));
+  const vault = path.join(root, "Book club");
+  const folder = path.join(vault, "Inbox");
+  fs.mkdirSync(vault);
+  const browser = await chromium.launch({ args: ["--disable-webgl"] });
+  let app, page, calls = 0;
+  const requests = [], results = [];
+  async function start() {
+    app = await boot(browser, root, output);
+    page = app.page;
+    await bindModel(page, async (body, scope) => {
+      assert.ok(scope.organizer_token);
+      assert.equal(body.tools.length, 1);
+      const name = body.tools[0].function.name;
+      assert.equal(name, "keystave_organize_source");
+      const args = await respond(body, ++calls);
+      requests.push({ body, args });
+      return openAiSseChunks({ toolCalls: [{ id: "call_" + calls, name, args }] })
+        .map(x => x.replace(/^data: /, "").trim());
+    });
+    await app.load();
+  }
+  const readNotes = () => fs.readdirSync(folder).filter(f => f.endsWith(".md")).map(name => ({
+    name, text: fs.readFileSync(path.join(folder, name), "utf8"),
+  }));
+  async function wait(check, description, timeout = 25_000) {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      if (await check()) return;
+      if (app.errors.length) break;
+      await delay(120);
+    }
+    throw new Error(description + " " + JSON.stringify(app.errors));
+  }
+  const snap = () => app.host.dispatch("snapshot_state", {});
+  const index = () => fs.readFileSync(path.join(vault, ".keystave/cases/organized-notes.md"), "utf8");
+  const queue = () => JSON.parse(fs.readFileSync(path.join(vault, ".keystave/organizer-queue.json"), "utf8"));
+  async function settled(n) {
+    await wait(() => calls >= n && !queue().claim && requests.length >= n, "No completed job " + n,
+      respond === fixtureReply ? 30_000 : 110_000);
+    await delay(350);
+    assert.deepEqual(app.errors, []);
+    assert.equal(calls, n);
+  }
+  async function checkpoint(name) {
+    const s = await snap();
+    const nodes = s.scene.nodes.filter(n => n.case_id === "organized-notes");
+    const edges = s.scene.edges.filter(e => JSON.stringify(e).includes("-org-"));
+    const md = name === "01-offline" ? "" : index();
+    results.push({ name, notes: readNotes(), nodes, edges, md, calls,
+      status: await page.locator("#organizer-settings").textContent() });
+    await page.screenshot({ path: path.join(output, name + ".png"), animations: "disabled" });
+    console.log(name, nodes.length, "nodes", edges.length, "edges", calls, "requests");
+    return { nodes, edges, md };
+  }
+  async function record(note) {
+    await page.locator("#capture-input").fill(note);
+    await page.locator("#capture-input").press("Enter");
+    await page.waitForFunction(() => document.querySelector("#capture-input")?.value === "");
+    const entry = readNotes().find(n => n.text === note);
+    assert.ok(entry, "Note not saved verbatim");
+    return entry.name;
+  }
+  try {
+    await start();
+    await page.locator("#onboarding-skip-btn").click();
+    await openFolder(app, vault, "empty_dir", true);
+    await submit(app, vault);
+    await page.locator("#capture-mode-note").click();
+    await record(plan);
+    fs.writeFileSync(path.join(vault, "outside.md"), "NEVER_SEND_OUTSIDE_FOLDER");
+    await checkpoint("01-offline");
+    assert.equal(calls, 0);
+    await page.locator("#capture-mode-chat").click();
+    await page.locator("#agent-quick-model-input").fill("test-organizer");
+    await page.locator("#agent-quick-enable-btn").click();
+    await page.locator('#agent-panel-view[data-byok-ready="true"]').waitFor();
+    await page.locator("#capture-mode-note").click();
+    await page.locator("#organizer-settings").click();
+    assert.equal(await page.locator("#organizer-folder").inputValue(), "Inbox");
+    await page.getByRole("dialog").getByRole("switch").click();
+    assert.equal(calls, 0);
+    await page.locator("#organizer-apply").click();
+    await settled(1);
+    const initial = await checkpoint("02-organized");
+    assert.ok(initial.nodes.length >= 2 && initial.edges.length >= 1);
+    const second = await record(bus);
+    await settled(2);
+    const linked = await checkpoint("03-connected");
+    assert.ok(linked.nodes.length > initial.nodes.length);
+    const ids = initial.nodes.map(n => n.node_id);
+    assert.ok(linked.edges.some(e => ids.filter(id => JSON.stringify(e).includes(id)).length === 1),
+      "No cross-note association");
+    // User edits a note inside CodeMirror, without asking the agent to act.
+    await page.locator(".ks-capture-entry").first().click();
+    const editor = page.locator('#cm6-editor-host .cm-content');
+    await editor.waitFor();
+    await editor.focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(earlier);
+    await wait(() => readNotes().some(n => n.text === earlier), "Editor save missing");
+    await settled(3);
+    const revised = await checkpoint("04-user-edit");
+    assert.ok(revised.md.includes("20:30"));
+    assert.ok(!revised.md.includes("21:00"));
+    assert.deepEqual(revised.nodes.map(n => n.node_id).sort(), linked.nodes.map(n => n.node_id).sort());
+    await page.locator("#stage-toggle-agent").click();
+    await page.locator("#capture-mode-note").click();
+    // An external editor or agent atomically replaces the Markdown.
+    const file = path.join(folder, second);
+    fs.writeFileSync(file + ".tmp", correction);
+    fs.renameSync(file + ".tmp", file);
+    await settled(4);
+    const corrected = await checkpoint("05-external-edit");
+    assert.ok(corrected.md.includes("19:30") && corrected.md.includes("#L2"));
+    assert.ok(!corrected.md.includes("20:30") && !corrected.md.includes("21:00"));
+    assert.deepEqual(corrected.nodes.map(n => n.node_id).sort(), linked.nodes.map(n => n.node_id).sort());
+    assert.equal(readNotes().find(n => n.name === second).text, correction);
+    assert.ok(Object.values(queue().files).some(task => task.review?.length));
+    assert.ok(!JSON.stringify(requests).includes("NEVER_SEND_OUTSIDE_FOLDER"));
+    // Review uses existing canvas and chat controls, without an implicit turn.
+    await page.locator(".ks-capture-review").click();
+    await page.locator(".ks-review-chat").first().click();
+    const draft = await page.locator("#agent-composer-input").inputValue();
+    assert.ok(ids.some(id => draft.includes(id)), "Review left out the earlier decision");
+    assert.ok(corrected.nodes.some(n => !ids.includes(n.node_id) && draft.includes(n.node_id)));
+    assert.equal(calls, 4);
+    await page.locator("#organizer-settings").click();
+    await page.locator(".ks-review-canvas").first().click();
+    await page.locator('.unified-main-stage[data-stage-mode="canvas"]').waitFor();
+    await delay(450);
+    await checkpoint("06-canvas");
+    await app.close();
+    // A rename while closed must not create a second set of points.
+    fs.renameSync(file, path.join(folder, "transport.md"));
+    await start();
+    await page.locator("#stage-toggle-agent").click();
+    await page.locator("#capture-mode-note").click();
+    await settled(5);
+    const restarted = await checkpoint("07-reopened");
+    assert.ok(restarted.md.includes("sources/Inbox/transport.md#L2"));
+    assert.deepEqual(restarted.nodes.map(n => n.node_id).sort(), linked.nodes.map(n => n.node_id).sort());
+    assert.equal(readNotes().length, 2);
+    await page.locator("#organizer-settings").click();
+    await page.locator(".ks-review-done").first().click();
+    await wait(() => !queue().files["sources/Inbox/transport.md"].review.length, "Review not acknowledged");
+    await page.keyboard.press("Escape");
+    assert.equal(index(), restarted.md);
+    fs.renameSync(path.join(folder, "transport.md"), path.join(root, "removed.md"));
+    await wait(() => queue().files["sources/Inbox/transport.md"]?.blocked === "missing", "Missing source not reported");
+    await checkpoint("08-missing");
+    assert.equal(index(), restarted.md);
+    assert.equal(calls, 5);
+    assert.deepEqual(app.errors, []);
+  } catch (e) {
+    console.error("Failure", app?.errors, app?.calls.slice(-15), calls);
+    if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});
+    throw e;
+  } finally {
+    fs.writeFileSync(path.join(output, "evidence.json"), JSON.stringify({ results, requests }, null, 2));
+    await app?.close();
+    await browser.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) await walk();

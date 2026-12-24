@@ -4,6 +4,7 @@ import { wireAgentGuideInput } from "./agent/agentGuideInput.ts";
 import { agentGuideStore, takeOverAgentGuide } from "./agent/agentGuideStore.ts";
 import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent/agentConversations.ts";
 import {
+  openQuickCapture,
   toggleAgentPanel,
   tryFocusAgentComposerOnKey,
   wireAgentAreaFocusTracking,
@@ -474,6 +475,9 @@ export function wireGlobalShortcuts(): void {
       // `Cmd+K` toggles (mirrors `#cmd-k-trigger-btn`): a second press must dismiss the panel,
       // never leave it stuck open with no keyboard way out.
       toggleAgentPanel();
+    } else if (mod && ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "j") {
+      ev.preventDefault();
+      openQuickCapture();
     } else if (mod && ev.key.toLowerCase() === "j") {
       ev.preventDefault();
       toggleAgentPanel();

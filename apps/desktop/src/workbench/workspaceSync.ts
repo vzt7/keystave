@@ -1,3 +1,4 @@
+import { syncOrganizer } from "./agent/organizer.ts";
 // Applies a snapshot to every HUD panel.
 import {
   getActiveEditorDomainMode,
@@ -353,6 +354,7 @@ function reportCanvasThemeLoadErrors() {
 }
 
 export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
+  syncOrganizer(data);
   setOptimisticActiveFilePath(undefined);
   const projectId = data.has_active_project === false ? null : (data.active_project_id || null);
   const projectRoot = projectId ? data.active_project_root : undefined;

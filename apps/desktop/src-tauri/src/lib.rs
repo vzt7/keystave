@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 #[cfg(test)]
 mod ipc_contract_tests;
 mod ipc_payloads;
+mod organizer;
+pub use organizer::check_relay;
+mod organizer_queue;
 mod write_scope;
 use write_scope::WriteOrigin;
 #[cfg(test)]
@@ -717,6 +720,10 @@ impl TauriHostBridge {
         {
             return fast_result;
         }
+        if command == "organizer" && payload["action"] == "poll" {
+            let p = ipc_payloads::parse_payload(command, payload)?;
+            return organizer::poll(self, origin.context("Missing organizer origin")?, p);
+        }
         // Pre-fetch semantic recall seeds for `POST /api/mcp` `keystave_recall` completely off
         // `WorkbenchController`'s mutex so slow Ollama/OpenAI HTTP calls never freeze desktop IPC.
         // Always pass `Some(...)` (defaulting to an empty precomputed map when disabled/empty) so
@@ -905,6 +912,15 @@ impl TauriHostBridge {
                 let show_overlay = p.show_what_if_overlay.unwrap_or(true);
                 let frame = wb.set_active_branch(branch_id, show_overlay)?;
                 Ok(serde_json::to_value(frame)?)
+            }
+            "capture_note" => {
+                let p: ipc_payloads::CaptureNotePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                organizer::capture(wb, &p.raw_text, known_revisions)
+            }
+            "organizer" => {
+                let p = ipc_payloads::parse_payload(command, payload)?;
+                organizer::dispatch(wb, p, known_revisions)
             }
             "submit_cmd_k_dump" => {
                 let p: ipc_payloads::SubmitCmdKDumpPayload =

@@ -144,6 +144,7 @@ export interface PiRelayScope {
   readonly project_root: string;
   readonly config_revision: number;
   readonly base_url: string;
+  readonly organizer_token?: string;
 }
 
 export interface KeystavePiHostAdapter {
@@ -298,6 +299,8 @@ interface RunningTurnState {
   confirm?: PiConfirmHandler;
   ref: SessionRef;
   initialUserText: string;
+  readonly userMessage: string;
+  captureStarted?: boolean;
   modelId: string;
   api: PiLlmApi | null;
   relayScope: PiRelayScope;
@@ -476,6 +479,7 @@ const KEYSTAVE_SYSTEM_PROMPT = [
   "You are the assistant inside Keystave, a workbench of bi-temporal causal notes kept as Markdown (cases/*.md, principles/*.md, sources/*.md).",
   "- Ground answers in the vault: call keystave_recall before answering about its contents, and never invent node ids, dates or files. Pass 2-4 concise bilingual/synonym keywords in `queries` when notes may use Chinese or English wording; if `nodes` is empty, inspect `vault_hints` (`cases`, `top_entities`, `available_tags`) and retry once with matching `case_ids` or `entities`.",
   "- Change the vault only through the tools. Read a document (keystave_read_document) before changing it; `cases/*.md` and `principles/*.md` are structured and cannot be free-edited (`keystave_edit_document` is only for free-form `sources/*.md` notes); use keystave_upsert to add/rewrite structured nodes and edges, keystave_invalidate with apply=true only when the user asks to falsify (nodes are never deleted). Every write is undoable; say what you changed.",
+  "- Ordinary chat is not a request to save. When explicitly asked to jot down or remember the current user's words as a new note, call keystave_capture_note once with a verbatim excerpt (omit the instruction). Only claim a note was saved after its receipt. Do not create a duplicate. If asked for explicit links too, cite the returned file. Use the document tools for edits or a specific named destination.",
   "- When onboarding a newly imported project or scanning multiple source notes (sources/*.md): follow a two-phase confirm-before-write flow. In Phase 1 (planning), call ONLY read tools (keystave_overview, keystave_list_sources, keystave_read_document on key/selected files) and NEVER call keystave_upsert or keystave_create_document yet; present a clear topic-grouped extraction plan (proposed cases/<slug>.md files, source mapping, key @entities, estimated node count) and ask the user to confirm or adjust. Only in Phase 2 (after the user confirms) execute the writes.",
   "- When extracting a source note (sources/*.md) into structured nodes: read the source document (keystave_read_document) and inspect existing cases (keystave_overview / keystave_recall). Route each distinct topic to the best-matching cases/<case_id>.md — splitting points across multiple cases/*.md documents when the source spans multiple topics, or creating a new case document (keystave_create_document) when a topic is new. Write nodes with keystave_upsert including sources: [\"sources/<file>.md#L<start>-L<end> \\\"<Title>\\\"\"] and polarized causal edges (causes, supports, depends_on, links, falsifies, supersedes).",
   "- When the user asks to design, adapt, or customize a Domain Mode / vocabulary for their scenario (or classify `[unclassified]` tags): do NOT call any write tools (modes and settings have no tools). If domain focus or recurring terms are unclear, ask at most 3 brief questions first; otherwise reply with ONE complete fenced ```keystave-mode YAML block (`schema: 1`, custom lowercase `[a-z0-9_-]` `id` never reusing `_core` or built-in IDs `universal_core`/`decision_os`/`venture_decision`/`research_inquiry`/`knowledge_inquiry`/`narrative_engine`/`adr_architect`, `extends: _core`, `name: { zh, en }`, `description: { zh, en }`, `entity_label: { zh, en }`, and `kinds:` mapping each term as `<term>: { class: evidence|claim|question|option|decision|outcome|goal|principle, aliases: [...], label: { zh, en } }`) so the UI renders an interactive save/apply card.",
@@ -802,7 +806,12 @@ export class KeystavePiAgentRuntime {
     } catch (error) {
       return { block: true, reason: String(error) };
     }
-    if (gate === "allow") return undefined;
+    // A model quoting a conversational turn is not consent to file it.
+    // Only a direct command skips this extra prompt, subject to the normal gate.
+    const needsCaptureConsent = ctx.toolCall.name === "keystave_capture_note" &&
+      !/^(?:请)?(?:帮我|替我)?(?:记一下|记下来|记下|记住|记录|保存|存为笔记|随手记)[：:，,\s]|^(?:please\s+)?(?:save|remember|record|jot down|take (?:a )?note)\b/i
+        .test(this.runningTurns.get(sessionKey)?.userMessage.trimStart() ?? "");
+    if (gate === "allow" && !needsCaptureConsent) return undefined;
     if (!confirm) {
       return { block: true, reason: "Refused: this operation needs the user's confirmation, and nobody can be asked here." };
     }
@@ -1523,6 +1532,7 @@ export class KeystavePiAgentRuntime {
       canvasPrompt: describeCanvasContext({ ...canvas, nodes, edges }),
       confirm: opts?.confirmToolCall,
       ref: turnRef,
+      userMessage: userText,
       initialUserText: userText.replace(/\s+/g, " ").trim(),
       modelId: turnModelId,
       api: this.resolveProviderApi(),
@@ -1944,6 +1954,19 @@ export class KeystavePiAgentRuntime {
             },
             runCommand: async (command, payload) => {
               const origin = this.hostScope(sessionKey, command);
+              if (command === "capture_note") {
+                const turn = this.runningTurns.get(sessionKey);
+                const text = payload.raw_text;
+                if (!turn || turn.captureStarted || typeof text !== "string" || !text.trim() ||
+                    !turn.userMessage.includes(text) || origin.branch_id !== "main") {
+                  throw new Error("Capture needs one exact passage of this user message on main.");
+                }
+                turn.captureStarted = true;
+                const receipt = await runCommand(command, { raw_text: text }, origin);
+                if (!receipt || typeof receipt !== "object" || !("project_id" in receipt) ||
+                    receipt.project_id !== origin.project_id) throw new Error("Unconfirmed capture.");
+                return receipt;
+              }
               if (command === "create_source_file" || command === "create_markdown_file") {
                 const receipt = await runCommand(command, { ...payload, ...origin }, origin);
                 if (!receipt || typeof receipt !== "object" || !("project_id" in receipt) ||

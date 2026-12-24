@@ -190,7 +190,8 @@ describe("AgentComposerChromeIsland", () => {
       onAgentComposerInput();
     });
     expect(hint.classList.contains("intent-weave")).toBe(true);
-    expect(hint.textContent).toContain("case-1.md");
+    expect(hint.textContent).toContain("建议整理");
+    expect(hint.textContent).not.toContain("case-1.md");
   });
 
   it("keeps / slash command tokens in English under zh UI while keeping descriptions localized", () => {

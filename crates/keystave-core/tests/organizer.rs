@@ -1,0 +1,280 @@
+//! Reconcile one note at a time with the real Markdown, writer lock and SQLite
+//! graph. The provider's proposal has no authority to choose the destination.
+use std::fs;
+
+use keystave_core::{
+    parse_case_markdown,
+    vault::{OrganizerProposal, OrganizerState},
+    RecallRequest, Vault,
+};
+use serde_json::json;
+use tempfile::TempDir;
+
+const CASE: &str = ".keystave/cases/organized-notes.md";
+const PATH: &str = "sources/Inbox/club.md";
+const NOTE: &str = "# 夜读会\r\n三人七点下班。\r\n定在七点半。\r\n";
+
+fn fixture() -> (TempDir, Vault) {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    vault.create_source_document(PATH, NOTE).unwrap();
+    (tmp, vault)
+}
+
+fn proposal() -> OrganizerProposal {
+    serde_json::from_value(json!({"nodes":[
+        {"key":"meeting","kind":"decision","content":"夜读会定在七点半","line_start":3,"line_end":3,
+            "edges":[{"relation":"causes","target":"reason"}]},
+        {"key":"reason","kind":"fact","content":"三人七点下班","line_start":2,"line_end":2}
+    ]}))
+    .unwrap()
+}
+
+#[test]
+fn same_note_repeated_then_revised_keeps_ids_provenance_and_undo() {
+    let (tmp, mut vault) = fixture();
+    let file = tmp.path().join(CASE);
+    let first = vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .unwrap();
+    assert!(first.review.is_empty());
+    assert_eq!((first.node_ids.len(), first.edges), (2, 1));
+    let before = fs::read_to_string(&file).unwrap();
+    let parsed = parse_case_markdown(&before).unwrap();
+    let edge = &parsed.nodes[0].resolved_edges()[0];
+    assert_eq!(edge.target_id, first.node_ids[0]);
+    assert_eq!(edge.source_id, first.node_ids[1]);
+    assert_eq!(parsed.nodes[1].sources, [format!("{PATH}#L2")]);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("Inbox/club.md")).unwrap(),
+        NOTE
+    );
+
+    vault.rebuild().unwrap();
+    let snapshot = vault.db().project_revision().unwrap();
+    let repeated = vault
+        .apply_organizer(PATH, NOTE, &first.state, proposal())
+        .unwrap();
+    assert_eq!(repeated.state, first.state);
+    assert!(repeated.mutation_id.is_none());
+    assert_eq!(vault.db().project_revision().unwrap(), snapshot);
+
+    let next = format!("\r\n{}", NOTE.replace("七点半", "八点"));
+    fs::write(tmp.path().join("Inbox/club.md"), &next).unwrap();
+    let mut update = proposal();
+    update.nodes[0].key = first.node_ids[0].clone();
+    update.nodes[0].content = "夜读会定在八点".into();
+    update.nodes[0].edges[0].relation = "supports".into();
+    for n in &mut update.nodes {
+        n.line_start += 1;
+        n.line_end += 1;
+    }
+    let changed = vault
+        .apply_organizer(PATH, &next, &first.state, update)
+        .unwrap();
+    assert_eq!(changed.node_ids, first.node_ids);
+    assert_eq!(changed.review, Vec::<String>::new());
+    let after = fs::read_to_string(&file).unwrap();
+    let new = parse_case_markdown(&after).unwrap();
+    assert_eq!(new.nodes[0].event_time, parsed.nodes[0].event_time);
+    assert_eq!(new.nodes[0].recorded_at, parsed.nodes[0].recorded_at);
+    assert_eq!(new.nodes[0].sources, [format!("{PATH}#L4")]);
+    assert!(after.contains("夜读会定在八点") && after.contains("<- supports:"));
+    assert!(!after.contains("七点半") && !after.contains("<- causes:"));
+    vault.undo_mutation(changed.mutation_id.as_deref()).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("Inbox/club.md")).unwrap(),
+        next
+    );
+    let after_undo = vault
+        .apply_organizer(PATH, &next, &changed.state, proposal())
+        .unwrap();
+    assert!(after_undo.mutation_id.is_none() && !after_undo.review.is_empty());
+}
+
+#[test]
+fn another_note_can_link_to_an_existing_decision_without_acquiring_ownership() {
+    let (tmp, mut vault) = fixture();
+    let first = vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .unwrap();
+    let bus = "sources/Bus.md";
+    let text = "末班车晚上九点开走，夜读会八点半结束。";
+    vault.create_source_document(bus, text).unwrap();
+    let context = vault
+        .organizer_context(bus, &OrganizerState::default())
+        .unwrap();
+    assert!(context
+        .iter()
+        .any(|n| !n.owned && n.id == first.node_ids[0]));
+    let mut note = proposal();
+    note.nodes.truncate(1);
+    let node = &mut note.nodes[0];
+    node.line_start = 1;
+    node.line_end = 1;
+    node.content = text.into();
+    node.edges[0].relation = "links".into();
+    node.edges[0].target = first.node_ids[0].clone();
+    let next = vault
+        .apply_organizer(bus, text, &OrganizerState::default(), note.clone())
+        .unwrap();
+    assert_eq!((next.node_ids.len(), next.edges), (1, 1));
+    let graph = vault.recall(&RecallRequest::default()).unwrap();
+    assert_eq!(graph.nodes.len(), 3);
+    assert_eq!(graph.edges.len(), 2);
+    let before = fs::read(tmp.path().join(CASE)).unwrap();
+    note.nodes[0].key = first.node_ids[1].clone();
+    assert!(vault.apply_organizer(bus, text, &next.state, note).is_err());
+    assert!(vault
+        .apply_organizer(bus, text, &first.state, proposal())
+        .is_err());
+    assert_eq!(fs::read(tmp.path().join(CASE)).unwrap(), before);
+
+    // A second source repeating the same facts does not create twins.
+    vault
+        .create_source_document("sources/copy.md", NOTE)
+        .unwrap();
+    let reuse = vault
+        .apply_organizer(
+            "sources/copy.md",
+            NOTE,
+            &OrganizerState::default(),
+            proposal(),
+        )
+        .unwrap();
+    assert!(reuse.mutation_id.is_none());
+    assert_eq!(reuse.review.len(), 2);
+    assert_eq!(fs::read(tmp.path().join(CASE)).unwrap(), before);
+}
+
+#[test]
+fn source_rename_works_for_both_external_and_desktop_moves() {
+    let (tmp, mut vault) = fixture();
+    let first = vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .unwrap();
+    fs::rename(
+        tmp.path().join("Inbox/club.md"),
+        tmp.path().join("外部重命名.md"),
+    )
+    .unwrap();
+    let external = "sources/外部重命名.md";
+    let moved = vault
+        .apply_organizer(external, NOTE, &first.state, proposal())
+        .unwrap();
+    assert_eq!(moved.node_ids, first.node_ids);
+    assert_eq!(moved.state.path(), external);
+    assert!(!fs::read_to_string(tmp.path().join(CASE))
+        .unwrap()
+        .contains(PATH));
+    let renamed = "sources/New title.md";
+    vault.move_source(external, renamed, false).unwrap();
+    let updated = vault
+        .apply_organizer(renamed, NOTE, &moved.state, proposal())
+        .unwrap();
+    assert!(updated.mutation_id.is_none() && updated.review.is_empty());
+    assert_eq!(updated.node_ids, first.node_ids);
+    assert!(fs::read_to_string(tmp.path().join(CASE))
+        .unwrap()
+        .contains("sources/New title.md#L3"));
+}
+
+#[test]
+fn review_preserves_manual_edits_missing_checkpoints_and_omitted_nodes() {
+    let (tmp, mut vault) = fixture();
+    let initial = vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .unwrap();
+    let file = tmp.path().join(CASE);
+    let raw = fs::read_to_string(&file).unwrap();
+    let lost = vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .unwrap();
+    assert_eq!(lost.review.len(), 2);
+    assert!(lost.mutation_id.is_none());
+    let omitted = vault
+        .apply_organizer(
+            PATH,
+            NOTE,
+            &initial.state,
+            OrganizerProposal { nodes: Vec::new() },
+        )
+        .unwrap();
+    assert_eq!(omitted.review.len(), 2);
+    assert_eq!(omitted.state, initial.state);
+    assert_eq!(fs::read_to_string(&file).unwrap(), raw);
+    let manual = raw.replace(
+        "  - <- causes:",
+        "  - -> links: #external-001\n  - <- causes:",
+    );
+    fs::write(&file, &manual).unwrap();
+    let conflict = vault
+        .apply_organizer(PATH, NOTE, &initial.state, proposal())
+        .unwrap();
+    assert_eq!(conflict.review, [initial.node_ids[0].clone()]);
+    assert!(conflict.mutation_id.is_none());
+    assert_eq!(fs::read_to_string(file).unwrap(), manual);
+}
+
+#[test]
+fn manual_sources_are_context_and_never_automatic_edit_targets() {
+    let (tmp, mut vault) = fixture();
+    let file = tmp.path().join(".keystave/cases/manual.md");
+    let manual=format!("---\ncase_id: manual\ntitle: Manual\n---\n- [fact] #human No overlap\n  - @source: {PATH}#L3 \"Club\"\n");
+    fs::write(&file, &manual).unwrap();
+    let context = vault
+        .organizer_context(PATH, &OrganizerState::default())
+        .unwrap();
+    assert!(context.iter().any(|n| !n.owned && n.id == "human"));
+    let result = vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .unwrap();
+    assert_eq!(result.review, ["human"]);
+    assert_eq!(fs::read_to_string(file).unwrap(), manual);
+}
+
+#[test]
+fn validation_is_atomic_and_never_hijacks_an_existing_document() {
+    let (tmp, mut vault) = fixture();
+    let mut invalids = Vec::new();
+    for relation in ["falsifies", "supersedes", "unknown"] {
+        let mut bad = proposal();
+        bad.nodes[0].edges[0].relation = relation.into();
+        invalids.push(bad);
+    }
+    for target in ["missing", "meeting"] {
+        let mut bad = proposal();
+        bad.nodes[0].edges[0].target = target.into();
+        invalids.push(bad);
+    }
+    let mut multiline = proposal();
+    multiline.nodes[1].content = "one\n- [fact] #extra two".into();
+    invalids.push(multiline);
+    let mut out_of_range = proposal();
+    out_of_range.nodes[1].line_end = 30;
+    invalids.push(out_of_range);
+    let mut duplicate = proposal();
+    duplicate.nodes[1].key = "meeting".into();
+    invalids.push(duplicate);
+    assert!(serde_json::from_value::<OrganizerProposal>(
+        json!({"nodes":[], "case_id":"arbitrary"})
+    )
+    .is_err());
+    for bad in invalids {
+        assert!(vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), bad)
+            .is_err());
+    }
+    assert!(vault
+        .apply_organizer(PATH, "stale bytes", &OrganizerState::default(), proposal())
+        .is_err());
+    let file = tmp.path().join(CASE);
+    assert!(!file.exists());
+    let user = "---\ncase_id: organized-notes\ntitle: My notes\n---\nLocal-only content\n";
+    fs::write(&file, user).unwrap();
+    assert!(vault
+        .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+        .is_err());
+    assert_eq!(fs::read_to_string(file).unwrap(), user);
+}

@@ -22,6 +22,7 @@ import { installWorkbenchHooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { isImeKey } from "../core/keyboard.ts";
 import { wb } from "../core/state.ts";
+import { showChat } from "./captureStore.ts";
 import {
   resolveActiveSourceExtractionSelection,
   toggleSourceExtractConfirmPopover,
@@ -31,7 +32,6 @@ import { evaluateSourceExtractionStatus } from "../sidebar/fileTreeModel.ts";
 import {
   agentContextDate,
   computeAgentContextItems,
-  detectAgentIntent,
   findSlashCommand,
   isAgentByokExplicitlyDisabled,
   slashToken,
@@ -183,6 +183,7 @@ export function prefillAgentComposer(
   rawText: string,
   opts: { intentOverride?: AgentIntent | null; closePopover?: boolean } = {},
 ): boolean {
+  showChat();
   const input = getAgentComposerInput();
   if (!input || input.disabled) return false;
   if (opts.intentOverride !== undefined) {
@@ -563,6 +564,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
       role: "user",
       htmlBody: `<p>${escapeHtml(trimmed)}</p>`,
       context: computeAgentContextItems().map((it) => ({ ...it })),
+      userText: rawText,
     });
   };
 
@@ -674,8 +676,8 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
     return;
   }
   pushUserBubble();
-  const intent = override ?? (detectAgentIntent(trimmed) as AgentIntent);
-  if (intent === "weave") {
+  // The heuristic only offers a shortcut. The user must explicitly select it.
+  if (override === "weave") {
     await executeSemanticWeaveToMarkdown(trimmed);
     return;
   }

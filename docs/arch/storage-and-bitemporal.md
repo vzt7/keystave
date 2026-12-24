@@ -31,6 +31,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
     ├── source-vectors.sqlite        # Optional project opt-in source chunk cache (WAL, path and one-based line ranges plus text_hash and provider/normalized endpoint/model identity; rebuildable and independent from graph vectors)
     ├── source-vectors.sqlite.lock   # Derived cross-process advisory lock for source sync
     ├── cases/*.md                   # Tier 2 (`cases/`): structured bi-temporal causal nodes rendered on the canvas
+    ├── organizer-queue.json         # Local organizer queue and per-source fingerprints, excluded from Git
     ├── principles/*.md              # Tier 3 (`principles/`): cross-case principles, lore, or guidelines
     ├── what-if/*.md                 # Counterfactual what-if/<slug> incremental delta files (parent: main), replayed into SQLite
     ├── agent-sessions/              # Built-in assistant conversations (<percent-encoded branch>/<conversation>.jsonl)
@@ -91,6 +92,17 @@ The graph is derived. **History and the recovery marker are local state**. `Vaul
 The M1 latency gate measures three genuine single-file edits without concurrent fixture flushes from the other M1 tests. The fastest sync must stay below 5 ms and recall over 1,000 nodes below 3 ms. A separate two-connection test exercises concurrent ID allocation and undo ordering.
 
 The M2 layout gate times ten warmed `Vault::compute_layout` calls that include what-if branches and skip coordinate writes. The fastest must stay below 3 ms for at least 500 nodes. Other M2 fixtures run outside the timing window, and each previous scene is dropped after the timer stops.
+
+### 3.1 Automatic organization
+
+[Local grants](../../apps/desktop/src-tauri/src/organizer_queue.rs) belong to the host settings directory. Each grant is keyed by canonical project root and ID, holds the chosen folder and a provider fingerprint, and authenticates the local progress file against replacement. The project sidecar contains paths, file metadata, content digests, leases, review messages and managed-node fingerprints. A review can contain private information. The sidecar is ignored by new project Git rules. A missing or mismatched checkpoint under an existing grant requires renewed consent. The grant stores no source text or credentials.
+
+The [organizer](../../crates/keystave-core/src/vault/organizer.rs) writes only `cases/organized-notes.md` on main. An existing file needs the matching case ID and the `keystave-organizer-v1` tag. The host supplies the source and its previous checkpoint separately from model output. Source notes and other cases are read-only to this operation. See the [assistant](../modules/assistant.md) for authorization.
+
+- The context includes owned nodes, their prior targets, manual citations, recall results and recent organized notes. New proposal keys are local aliases. Core assigns fresh IDs, resolves references in both directions and permits positive relations only. Exact matches by kind and content in the context can reuse an ID. A match owned by another document goes to review without changing its text, references or edges.
+- One write batch verifies source bytes, one-based nonblank line ranges and the previous case. It writes the proposed nodes with host-built citations and one undo entry, then rechecks the source. An unchanged proposal creates no mutation. Core validates the location and the bytes of a citation. The meaning of a proposed claim or link still needs human judgment.
+- A checkpoint identifies each managed node by ID and a digest of the parsed node, including its edges and anchor. Moving the node within the same section does not change this digest. A source rename may change the path when its old path is absent and either the source bytes match or the desktop already rewrote the citation. Missing checkpoints for existing extractions, undo and manual changes that break these checks hold the affected source for review.
+- An omitted prior node keeps its content and citation and is flagged for review. Its old line range may have moved or disappeared. Organization never deletes or falsifies knowledge. [Reconciliation tests](../../crates/keystave-core/tests/organizer.rs) exercise source moves, concurrent edits, duplicate proposals and undo.
 
 ## 4. Bi-Temporal Queries & Non-Destructive `stale` Cascade
 

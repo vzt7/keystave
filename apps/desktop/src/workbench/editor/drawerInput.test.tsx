@@ -58,6 +58,7 @@ beforeAll(() => {
       </div>
     </div>
     <button type="button" id="toggle-right-drawer-btn"></button>
+    <div id="organizer-status-host"><button type="button"></button></div>
     <div class="ap-conv-menu open" id="agent-conversation-menu" role="menu">
       <button type="button" class="ap-conv-item">Conversation</button>
     </div>
@@ -243,7 +244,7 @@ test("a mousedown on an autocomplete item applies it and keeps a temporary drawe
   expect(wb.canvasDrawerState).toBe("expanded");
 });
 
-test.each(["#agent-conversation-menu .ap-conv-item", "#source-extract-confirm-popover button"])(
+test.each(["#agent-conversation-menu .ap-conv-item", "#source-extract-confirm-popover button", "#organizer-status-host button"])(
   "a mousedown in %s keeps a temporary drawer open",
   (selector) => {
     const target = document.querySelector(selector);

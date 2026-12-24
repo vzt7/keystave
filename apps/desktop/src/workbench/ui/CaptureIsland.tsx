@@ -25,12 +25,23 @@ function organizerBadge(state: OrganizerState | null) {
   if (!state) return ["", t("organizer.title")];
   if (state.reauthorize) return ["warning", t("organizer.reauthorize")];
   if (state.error) return ["danger", t("organizer.error")];
+  const p = state.progress;
+  if (state.enabled && state.ready && p) {
+    const tone = state.review.length ? "warning" : "info";
+    if (p.phase === "scan") return [tone, t("organizer.scan")];
+    if (p.phase === "extract") return [tone, t("organizer.extract"), `${p.extracted}/${p.total}`];
+    if (p.phase === "link") return [tone, t("organizer.link"), `${p.checked}/${p.checks}`];
+    if (p.vectors && p.vectors.indexed < p.vectors.total && !state.review.length) {
+      return [tone, t("organizer.vectorIndex"), `${p.vectors.indexed}/${p.vectors.total}`];
+    }
+    if (p.phase === "waiting" && !state.review.length) return [tone, t("organizer.waiting")];
+  }
   if (state.review.length) return ["warning", tf("organizer.review", { n: state.review.length })];
   if (!state.enabled) return ["", t("organizer.off")];
   if (!state.ready) return ["warning", t("organizer.wait")];
   if (state.busy) return ["info", t("organizer.busy")];
   if (state.pending) return ["info", tf("organizer.pending", { n: state.pending })];
-  return ["active", t("organizer.on")];
+  return ["active", t(p?.total ? "organizer.ready" : "organizer.on")];
 }
 
 async function openSource(key: string, path: string) {
@@ -68,11 +79,43 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const field = useRef<HTMLTextAreaElement>(null);
   const previous = useRef(false);
   const locked = snapshot.active_branch_id !== "main" || snapshot.read_only_newer_format;
-  const [tone, status] = organizerBadge(state);
+  const [tone, label, count] = organizerBadge(state);
+  const status = count ? `${label} ${count}` : label;
+  const statusHost = document.getElementById("organizer-status-host");
+  const statusTitle = locked ? t("capture.locked") : [...new Set([
+    t("organizer.title"), status, state?.review.length ? tf("organizer.review", { n: state.review.length }) : "",
+  ])].filter(Boolean).join(" · ");
   const folder = state ? state.folder || "Inbox" : "…";
   const destination = activeProjectDisplayLabel(snapshot) + "/" + folder + "/";
   const latest = draft.receipts[0];
   const last = state?.last;
+
+  // Available space varies with zoom, the return button and the open target's
+  // localized name. Collapse labels in stages, keeping every action reachable.
+  useLayoutEffect(() => {
+    const bar = statusHost?.closest<HTMLElement>(".topbar-right");
+    if (!bar || !statusHost || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      const { left, width } = bar.getBoundingClientRect();
+      if (!width) return;
+      for (const density of ["full", "compact", "short", "phase", "icons"]) {
+        bar.dataset.topbarDensity = density;
+        if (statusHost.getBoundingClientRect().left >= left - 0.5) break;
+      }
+    };
+    const resize = new ResizeObserver(fit);
+    resize.observe(bar);
+    const mutations = new MutationObserver(fit);
+    mutations.observe(bar, { subtree: true, childList: true, characterData: true });
+    document.fonts?.addEventListener("loadingdone", fit);
+    fit();
+    return () => {
+      resize.disconnect();
+      mutations.disconnect();
+      document.fonts?.removeEventListener("loadingdone", fit);
+      delete bar.dataset.topbarDensity;
+    };
+  }, [statusHost]);
 
   useLayoutEffect(() => {
     if (active) field.current?.focus({ preventScroll: true });
@@ -96,6 +139,14 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
 
   return (
     <div className="ks-capture" data-mode={active ? "note" : "chat"}>
+      {statusHost && createPortal(
+        <button type="button" id="top-organizer-status" className="ks-status-chip" data-tone={tone}
+          aria-haspopup="dialog" disabled={locked || !state}
+          aria-label={statusTitle} title={statusTitle} onClick={edit}>
+          <Icon name="extractNodes" />
+          <span className="ks-organizer-label">{label}{count && <span> {count}</span>}</span>
+        </button>, statusHost,
+      )}
       {active && (
         <div className="ks-capture-log">
           <section className="ks-capture-page">

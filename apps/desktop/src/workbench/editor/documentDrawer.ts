@@ -25,6 +25,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   ".ks-custom-select-portal",
   "#top-open-target-split",
   "#agent-guide-controls",
+  "#organizer-status-host",
   "#ks-open-target-portal",
   ".ks-modal-backdrop",
   "#stage-mode-segmented",

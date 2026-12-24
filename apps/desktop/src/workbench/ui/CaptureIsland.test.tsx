@@ -38,6 +38,7 @@ beforeEach(() => {
   }
   document.body.innerHTML = `
     <div id="ks-react-portal"></div>
+    <div class="topbar-right"><div id="organizer-status-host" data-react-island="organizer-status"></div></div>
     <div id="agent-panel-view" data-byok-ready="false">
       <div id="capture-host" data-react-island="capture"></div>
       <textarea id="agent-composer-input" disabled></textarea>
@@ -209,8 +210,106 @@ test("a review draft includes every cited node and direct neighbor without a mod
   });
   fireEvent.click(element("organizer-settings"));
   expect(element("organizer-dialog").textContent).toContain("该篇全文");
-  expect(element("organizer-dialog").textContent).toContain("授权本项目索引原文");
+  expect(element("organizer-dialog").textContent).toContain("额外调用模型");
   fireEvent.click(document.querySelector(".ks-review-chat")!);
   expect(discuss).toHaveBeenCalledExactlyOnceWith([...ids, "neighbor"]);
   discuss.mockRestore();
+});
+
+test("top-bar progress stays available outside the drawer and opens details without starting work", () => {
+  const top = element("top-organizer-status");
+  expect(top.closest("#agent-panel-view")).toBeNull();
+  expect(top.textContent).toBe("自动整理已关");
+  const progress = { phase: "extract" as const, total: 815, extracted: 261, checks: 47, checked: 28, links: 16 };
+  act(() => organizerStore.setState({ enabled: true, ready: true, pending: 554, progress }));
+  expect(top.textContent).toBe("提取要点 261/815");
+  expect(element("organizer-settings").textContent).toBe(top.textContent);
+  wb.activeStageMode = "canvas";
+  element("agent-panel-view").hidden = true;
+  fireEvent.click(top);
+  const dialog = element("organizer-dialog");
+  expect(dialog.textContent).toContain("跨笔记关联 16 条");
+  expect(dialog.textContent).not.toContain("向量");
+  expect(dialog.querySelectorAll("progress")).toHaveLength(2);
+  expect(dialog.querySelector("progress")?.max).toBe(815);
+  expect(dialog.querySelector("progress")?.value).toBe(261);
+  act(() => organizerStore.setState({
+    progress: { ...progress, phase: "scan", extracted: 815, checks: 0, checked: 0, links: 0 },
+  }));
+  expect(top.textContent).toBe("正在查找关联");
+  expect(dialog.textContent).not.toContain("跨笔记关联 0 条");
+  expect(dialog.querySelectorAll("progress")).toHaveLength(1);
+  act(() => organizerStore.setState({
+    busy: "sources/Inbox/batch-anchor.md",
+    progress: { ...progress, phase: "link", extracted: 815, vectors: { indexed: 1187, total: 1649 } },
+  }));
+  expect(top.textContent).toBe("检查关联 28/47");
+  expect(dialog.textContent).not.toContain("batch-anchor.md");
+  expect(dialog.textContent).toContain("授权本项目索引原文");
+  expect(dialog.querySelectorAll("progress")).toHaveLength(3);
+  const finished = { ...progress, extracted: 815, checked: 47 };
+  act(() => organizerStore.setState({
+    pending: 0, busy: "", progress: { ...finished, phase: "idle", vectors: { indexed: 1187, total: 1649 } },
+  }));
+  expect(top.textContent).toBe("向量索引 1187/1649");
+  act(() => organizerStore.setState({ progress: { ...finished, phase: "waiting" } }));
+  expect(top.textContent).toBe("等待处理");
+  expect(dialog.textContent).not.toContain("向量");
+  act(() => organizerStore.setState({ progress: { ...finished, phase: "idle" } }));
+  expect(top.textContent).toBe("整理就绪");
+  expect(top.dataset.tone).toBe("active");
+  act(() => organizerStore.setState({ review: [{ path: "note.md", reason: "review" }] }));
+  expect(top.dataset.tone).toBe("warning");
+  expect(top.textContent).toBe("待复核 1 项");
+  act(() => update({ active_branch_id: "what-if/other" }));
+  expect(element("organizer-dialog")).toBeNull();
+  expect(element("top-organizer-status").disabled).toBe(true);
+  expect(configureOrganizer).not.toHaveBeenCalled();
+  expect(retryOrganizer).not.toHaveBeenCalled();
+});
+
+test("grant renewal is visible in the top bar and still requires explicit consent", () => {
+  act(() => organizerStore.setState({ ready: true, enabled: false, reauthorize: true }));
+  const top = element("top-organizer-status");
+  expect(top.textContent).toBe("请重新授权");
+  fireEvent.click(top);
+  expect(element("organizer-dialog").textContent).toContain("重新授权后继续");
+  expect(element("organizer-apply").disabled).toBe(true);
+  expect(configureOrganizer).not.toHaveBeenCalled();
+});
+
+test("narrow top bars keep the status and its full accessible name, restoring labels when space returns", () => {
+  cleanup();
+  const host = element("organizer-status-host");
+  const bar = host.parentElement!;
+  let resize!: () => void;
+  let left = 195;
+  const positions: Record<string, number> = { full: 90, compact: 120, short: 145, phase: 180, icons: 200 };
+  bar.getBoundingClientRect = () => ({ left, width: 230 }) as DOMRect;
+  host.getBoundingClientRect = () => ({ left: positions[bar.dataset.topbarDensity!] }) as DOMRect;
+  vi.stubGlobal("ResizeObserver", class {
+    onResize: () => void;
+    constructor(onResize: () => void) { this.onResize = onResize; }
+    observe(target: Element) { if (target === bar) resize = this.onResize; }
+    disconnect() {}
+  });
+  try {
+    const progress = { phase: "link" as const, total: 100, extracted: 100, checks: 1024, checked: 85, links: 21 };
+    organizerStore.setState({ enabled: true, ready: true, progress });
+    const view = render(<CaptureIsland />);
+    const button = element("top-organizer-status");
+    expect(bar.dataset.topbarDensity).toBe("icons");
+    expect(button.getAttribute("aria-label")).toContain("检查关联 85/1024");
+    expect(button.title).toBe(button.getAttribute("aria-label"));
+    left = 165;
+    resize();
+    expect(bar.dataset.topbarDensity).toBe("phase");
+    left = 80;
+    resize();
+    expect(bar.dataset.topbarDensity).toBe("full");
+    view.unmount();
+    expect(bar.dataset.topbarDensity).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

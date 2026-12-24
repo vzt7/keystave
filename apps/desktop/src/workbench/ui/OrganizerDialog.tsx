@@ -6,8 +6,9 @@ import {
 } from "#components/ui/dialog";
 import { Input } from "#components/ui/input";
 import { Switch } from "#components/ui/switch";
+import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { captureScope } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, organizerStore, retryOrganizer } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, organizerStore, retryOrganizer, type OrganizerProgress } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -36,6 +37,33 @@ interface Props {
   openSource: (path: string) => void;
 }
 
+function ProgressRow({ label, current, total }: { label: string; current: number; total: number }) {
+  return (
+    <div className="ks-organizer-count">
+      <span>{label}</span>
+      {total > 0 ? <progress aria-label={label} max={total} value={current} /> : <span />}
+      <span>{total ? `${current} / ${total}` : "0"}</span>
+    </div>
+  );
+}
+
+function Progress({ progress: p }: { progress: OrganizerProgress }) {
+  // Extraction invalidates the previous plan. Wait for the new count before
+  // reporting zero links or showing a 0/0 candidate progress bar.
+  const planned = p.phase !== "scan" && (p.phase !== "extract" || p.checks > 0 || p.links > 0);
+  return (
+    <section id="organizer-progress" aria-label={t("organizer.progress")} data-phase={p.phase}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-medium text-foreground">{t("organizer.progress")}</h3>
+        {planned && <span>{tf("organizer.links", { n: p.links })}</span>}
+      </div>
+      <ProgressRow label={t("organizer.extractedNotes")} current={p.extracted} total={p.total} />
+      {planned && <ProgressRow label={t("organizer.checkedPairs")} current={p.checked} total={p.checks} />}
+      {p.vectors && <ProgressRow label={t("organizer.vectorIndex")} current={p.vectors.indexed} total={p.vectors.total} />}
+    </section>
+  );
+}
+
 export function OrganizerDialog({ state, snapshot, close, openSource }: Props) {
   const [enabled, setEnabled] = useState(state.enabled);
   const [folder, setFolder] = useState(state.folder);
@@ -45,6 +73,7 @@ export function OrganizerDialog({ state, snapshot, close, openSource }: Props) {
   const initialModel = useRef(modelIdentity(snapshot));
   const scope = state.project;
   const model = modelLabel(snapshot);
+  const showVectors = state.progress?.vectors || wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled;
   // Derive review destinations from the actual graph. Model-written review
   // text must never supply navigation instructions or composer text.
   const citations = new Map<string, Set<string>>();
@@ -100,6 +129,8 @@ export function OrganizerDialog({ state, snapshot, close, openSource }: Props) {
           <DialogTitle>{t("organizer.title")}</DialogTitle>
           <DialogDescription>{tf("organizer.project", { project: activeProjectDisplayLabel(snapshot) })}</DialogDescription>
         </DialogHeader>
+        {state.enabled && state.progress && <Progress progress={state.progress} />}
+        {state.reauthorize && <p className="text-xs leading-relaxed" role="status">{t("organizer.renewHint")}</p>}
         <label className="grid min-w-0 gap-2 text-xs">
           {t("organizer.scope")}
           <Input id="organizer-folder" value={folder} placeholder={t("organizer.all")}
@@ -117,6 +148,7 @@ export function OrganizerDialog({ state, snapshot, close, openSource }: Props) {
           </div>
           {model && <span className="ks-capture-model"><Icon name="chip" />{model}</span>}
           <p className="text-xs leading-relaxed text-muted-foreground">{t("organizer.disclosure")}</p>
+          {showVectors && <p className="text-xs leading-relaxed text-muted-foreground">{t("organizer.vectorDisclosure")}</p>}
           {!state.ready && (
             <>
               <p className="text-xs leading-relaxed">{tf("organizer.requirements", {
@@ -130,7 +162,10 @@ export function OrganizerDialog({ state, snapshot, close, openSource }: Props) {
           )}
         </div>
         <div className="ks-organizer-state" aria-live="polite">
-          {state.busy && <p>{t("organizer.busy")} {state.busy}</p>}
+          {!state.busy && state.progress?.phase === "scan" && <p>{t("organizer.scan")}</p>}
+          {!state.busy && state.progress?.phase === "waiting" && <p>{t("organizer.waiting")}</p>}
+          {state.busy && <p>{state.progress?.phase === "link"
+            ? t("organizer.link") : `${t("organizer.busy")} ${state.busy}`}</p>}
           {state.pending > 0 && <p>{tf("organizer.pending", { n: state.pending })}</p>}
           {state.last && <p>{t("organizer.done")} {tf("organizer.summary", {
             nodes: state.last.nodes, edges: state.last.edges,

@@ -149,6 +149,32 @@
   max-height: 12vh;
 }
 .ks-capture-feedback [role="alert"], .ks-organizer-state [role="alert"] { color: var(--status-stale); }
+#organizer-progress {
+  display: grid;
+  gap: var(--space-label-gap);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ks-organizer-count {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(6em, 1fr);
+  gap: var(--space-label-gap);
+  align-items: center;
+}
+.ks-organizer-count > span:last-child { text-align: right; }
+.ks-organizer-count progress {
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border: none;
+  border-radius: var(--radius-badge);
+  overflow: hidden;
+  background: var(--surface-well);
+}
+.ks-organizer-count progress::-webkit-progress-bar { background: var(--surface-well); }
+.ks-organizer-count progress::-webkit-progress-value { background: var(--text-secondary); }
+.ks-organizer-count progress::-moz-progress-bar { background: var(--text-secondary); }
 .ks-organizer-state {
   min-width: 0;
   display: grid;

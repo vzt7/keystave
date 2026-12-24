@@ -11,14 +11,24 @@ import { boot } from "./workbench.mjs";
 import { openFolder, submit } from "./scenarios.mjs";
 
 const plan = "三位成员要工作到 19:00。\n因此读书会定在周五 19:30 开始。";
-const bus = "读书会必须在 20:40 前结束，因为末班车在 21:00 发车。";
+const bus = "这场共读活动必须在 20:40 前结束，因为末班车在 21:00 发车。";
 const earlier = bus.replace("20:40", "20:10").replace("21:00", "20:30");
 const correction = "# 交通更正\n" + bus.replace("20:40", "19:10").replace("21:00", "19:30");
 
 function fixtureReply(body) {
-  const { source, related } = JSON.parse(body.messages[1].content);
+  const { source, related, pairs, points } = JSON.parse(body.messages[1].content);
+  if (pairs) {
+    return { decisions: pairs.map(([from, target]) => {
+      const pair = points.filter(p => p.id === from || p.id === target);
+      const start = pair.find(p => p.content.includes("周五 19:30"));
+      const end = pair.find(p => p.content.includes("共读活动"));
+      // Saturday's sign-in also mentions the club but has no bearing on Friday's timing.
+      return start && end ? { from: end.id, target: start.id, relation: "links" } :
+        { from, target, relation: "none" };
+    }) };
+  }
   const row = (i, key, kind, content, edges = []) =>
-    ({ line_start: i, line_end: i, key, kind, content, edges });
+    ({ line_start: i, line_end: i, key, kind, content, edges, concepts: kind === "decision" ? ["读书会"] : [] });
   const cause = target => ({ relation: "causes", target });
   const [i, line] = source.at(-1);
   if (source[0][1].includes("三位")) {
@@ -28,11 +38,13 @@ function fixtureReply(body) {
     ] };
   }
   const old = kind => related.find(n => n.owned && n.kind === kind)?.id ?? kind;
-  const club = related.find(n => !n.owned && n.kind === "decision");
+  // Deliberately leave the initial cross-note match for the second pass.
+  // When the source changes, keep the still-valid association if present.
+  const prior = related.find(n => n.owned && n.kind === "decision")?.edges.filter(e => e.relation === "links") ?? [];
   const [end, lastBus] = line.split("，因为");
   return { review: line.includes("19:10") ? "请复核读书会时间，结束时间早于开始时间。" : "", nodes: [
     row(i, old("fact"), "fact", lastBus),
-    row(i, old("decision"), "decision", end, [cause(old("fact")), { relation: "links", target: club.id }]),
+    row(i, old("decision"), "decision", end, [cause(old("fact")), ...prior]),
   ] };
 }
 
@@ -67,8 +79,11 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
   const folder = path.join(vault, "Inbox");
   fs.mkdirSync(vault);
   const browser = await chromium.launch({ args: ["--disable-webgl"] });
-  let app, page, nextOutcome, calls = 0;
+  let app, page, nextOutcome, calls = 0, verified = 0;
   const requests = [], results = [];
+  const checked = new Set();
+  const extracts = () => requests.filter(r => !r.pairs);
+  const top = () => page.locator("#top-organizer-status");
   async function start() {
     app = await boot(browser, root, output);
     page = app.page;
@@ -78,14 +93,19 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       const name = body.tools[0].function.name;
       assert.equal(name, "keystave_organize_source");
       calls++;
+      const { pairs } = JSON.parse(body.messages[1].content);
+      const badge = await top().textContent();
+      if (respond === fixtureReply && pairs && checked.size === 0) {
+        await page.screenshot({ path: path.join(output, "03-checking.png"), animations: "disabled" });
+      }
       if (nextOutcome) {
         const outcome = nextOutcome;
         nextOutcome = undefined;
-        requests.push({ body, status: outcome.status });
+        requests.push({ body, badge, status: outcome.status });
         return { outcome };
       }
       const args = await respond(body, calls);
-      requests.push({ body, args });
+      requests.push({ body, badge, pairs, args });
       const events = openAiSseChunks({ toolCalls: [{ id: "call_" + calls, name, args }] })
         .map(x => x.replace(/^data: /, "").trim());
       return { events };
@@ -107,12 +127,35 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
   const snap = () => app.host.dispatch("snapshot_state", {});
   const index = () => fs.readFileSync(path.join(vault, ".keystave/cases/organized-notes.md"), "utf8");
   const queue = () => JSON.parse(fs.readFileSync(path.join(vault, ".keystave/organizer-queue.json"), "utf8"));
-  async function settled(n) {
-    await wait(() => calls >= n && !queue().claim && requests.length >= n, "No completed job " + n,
+  async function settled(n, linkCalls) {
+    await wait(() => {
+      if (extracts().length < n) return false;
+      const q = queue();
+      return !q.claim && q.linking.plan?.pending.length === 0;
+    }, "No completed job " + n,
       respond === fixtureReply ? 30_000 : 110_000);
     await delay(350);
     assert.deepEqual(app.errors, []);
-    assert.equal(calls, n);
+    assert.equal(extracts().length, n);
+    assert.equal(calls, requests.length);
+    if (respond === fixtureReply) assert.equal(calls, n + linkCalls);
+    for (const request of requests.slice(verified)) {
+      assert.match(request.badge, request.pairs ? /检查关联|Checking links/ : /提取要点|Extracting/);
+      if (request.pairs) {
+        const input = JSON.parse(request.body.messages[1].content);
+        assert.deepEqual(Object.keys(input).sort(), ["pairs", "points"]);
+        assert.ok(input.pairs.length > 0);
+        for (const pair of input.pairs) {
+          const revision = JSON.stringify(pair.toSorted().map(id => {
+            const point = input.points.find(n => n.id === id);
+            return [id, point.kind, point.content, point.sources.map(s => s.split("#L")[0])];
+          }));
+          assert.ok(!checked.has(revision), "Repeated model review of an unchanged candidate pair");
+          checked.add(revision);
+        }
+      }
+    }
+    verified = requests.length;
   }
   async function checkpoint(name) {
     const s = await snap();
@@ -148,21 +191,35 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await page.locator("#agent-quick-enable-btn").click();
     await page.locator('#agent-panel-view[data-byok-ready="true"]').waitFor();
     await page.locator("#capture-mode-note").click();
-    await page.locator("#organizer-settings").click();
+    await top().click();
     assert.equal(await page.locator("#organizer-folder").inputValue(), "Inbox");
+    assert.doesNotMatch(await page.locator("#organizer-dialog").innerText(), /向量|vector/i);
     await page.getByRole("dialog").getByRole("switch").click();
     assert.equal(calls, 0);
     await page.locator("#organizer-apply").click();
-    await settled(1);
+    await settled(1, 0);
     const initial = await checkpoint("02-organized");
     assert.ok(initial.nodes.length >= 2 && initial.edges.length >= 1);
     const second = await record(bus);
-    await settled(2);
+    await settled(2, 1);
     const linked = await checkpoint("03-connected");
     assert.ok(linked.nodes.length > initial.nodes.length);
     const ids = initial.nodes.map(n => n.node_id);
     assert.ok(linked.edges.some(e => ids.filter(id => JSON.stringify(e).includes(id)).length === 1),
       "No cross-note association");
+    if (respond === fixtureReply) {
+      assert.equal(linked.edges.length, 3);
+      await top().click();
+      const progress = page.locator('#organizer-progress[data-phase="idle"]');
+      await progress.waitFor();
+      assert.equal(await progress.locator("progress").count(), 2);
+      assert.match(await progress.innerText(), /跨笔记关联 1 条|Cross-note links \(1\)/);
+      assert.deepEqual(await progress.locator("progress").evaluateAll(bars => bars.map(b => [b.value, b.max])),
+        [[2, 2], [1, 1]]);
+      await app.capture("03-progress");
+      await page.keyboard.press("Escape");
+      assert.equal(calls, 3);
+    }
     // User edits a note inside CodeMirror, without asking the agent to act.
     await page.locator(".ks-capture-entry").first().click();
     const editor = page.locator('#cm6-editor-host .cm-content');
@@ -171,47 +228,55 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.insertText(earlier);
     await wait(() => readNotes().some(n => n.text === earlier), "Editor save missing");
-    await settled(3);
+    await settled(3, 1);
     const revised = await checkpoint("04-user-edit");
     assert.ok(revised.md.includes("20:30"));
     assert.ok(!revised.md.includes("21:00"));
     assert.deepEqual(revised.nodes.map(n => n.node_id).sort(), linked.nodes.map(n => n.node_id).sort());
+    if (respond === fixtureReply) assert.equal(revised.edges.length, linked.edges.length);
     await page.locator("#stage-toggle-agent").click();
     await page.locator("#capture-mode-note").click();
     // An external editor or agent atomically replaces the Markdown.
     const file = path.join(folder, second);
     fs.writeFileSync(file + ".tmp", correction);
     fs.renameSync(file + ".tmp", file);
-    await settled(4);
+    await settled(4, 1);
     const corrected = await checkpoint("05-external-edit");
     assert.ok(corrected.md.includes("19:30") && corrected.md.includes("#L2"));
     assert.ok(!corrected.md.includes("20:30") && !corrected.md.includes("21:00"));
     assert.deepEqual(corrected.nodes.map(n => n.node_id).sort(), linked.nodes.map(n => n.node_id).sort());
+    if (respond === fixtureReply) assert.equal(corrected.edges.length, linked.edges.length);
     assert.equal(readNotes().find(n => n.name === second).text, correction);
     assert.ok(Object.values(queue().files).some(task => task.review?.length));
     assert.ok(!JSON.stringify(requests).includes("NEVER_SEND_OUTSIDE_FOLDER"));
     // Review uses existing canvas and chat controls, without an implicit turn.
+    const reviewedCalls = calls;
     await page.locator(".ks-capture-review").click();
     await page.locator(".ks-review-chat").first().click();
     const draft = await page.locator("#agent-composer-input").inputValue();
     assert.ok(ids.some(id => draft.includes(id)), "Review left out the earlier decision");
     assert.ok(corrected.nodes.some(n => !ids.includes(n.node_id) && draft.includes(n.node_id)));
-    assert.equal(calls, 4);
+    assert.equal(calls, reviewedCalls);
     await page.locator("#organizer-settings").click();
     await page.locator(".ks-review-canvas").first().click();
     await page.locator('.unified-main-stage[data-stage-mode="canvas"]').waitFor();
     await delay(450);
     await checkpoint("06-canvas");
+    await top().click();
+    await page.locator("#organizer-progress").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(calls, reviewedCalls);
     await app.close();
     // A rename while closed must not create a second set of points.
     fs.renameSync(file, path.join(folder, "transport.md"));
     await start();
     await page.locator("#stage-toggle-agent").click();
     await page.locator("#capture-mode-note").click();
-    await settled(5);
+    await settled(5, 1);
     const restarted = await checkpoint("07-reopened");
     assert.ok(restarted.md.includes("sources/Inbox/transport.md#L2"));
     assert.deepEqual(restarted.nodes.map(n => n.node_id).sort(), linked.nodes.map(n => n.node_id).sort());
+    if (respond === fixtureReply) assert.equal(restarted.edges.length, linked.edges.length);
     assert.equal(readNotes().length, 2);
     await page.locator("#organizer-settings").click();
     await page.locator(".ks-review-done").first().click();
@@ -222,7 +287,8 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await wait(() => queue().files["sources/Inbox/transport.md"]?.blocked === "missing", "Missing source not reported");
     const before = await checkpoint("08-missing");
     assert.equal(index(), restarted.md);
-    assert.equal(calls, 5);
+    assert.equal(extracts().length, 5);
+    assert.equal(calls, reviewedCalls + 1);
     assert.deepEqual(app.errors, []);
     // Only the offline fixture should send a large synthetic document or
     // exercise a simulated provider rejection.
@@ -238,7 +304,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     const name = await record(note);
     const sourcePath = "sources/Inbox/" + name;
     function verifyLongNote() {
-      const { body } = requests.at(-1);
+      const { body } = extracts().at(-1);
       const input = JSON.parse(body.messages[1].content);
       assert.equal(input.path, sourcePath);
       assert.equal(input.source.length, lines.length);
@@ -252,7 +318,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       assert.ok(!JSON.stringify(progress).includes("PRIVATE_ECHO"));
       return progress.files[sourcePath];
     }
-    await settled(6);
+    await settled(6, 1);
     const failed = verifyLongNote();
     assert.deepEqual(failed.review, ["context"]);
     assert.equal(failed.due, null);
@@ -266,9 +332,9 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.equal(rejected.md, before.md);
     assert.deepEqual(rejected.nodes.map(n => n.node_id).sort(), before.nodes.map(n => n.node_id).sort());
     assert.equal(rejected.edges.length, before.edges.length);
-    assert.equal(calls, 6);
+    assert.equal(calls, 7);
     await page.locator("#organizer-retry").click();
-    await settled(7);
+    await settled(7, 2);
     const done = verifyLongNote();
     assert.deepEqual(done.review, []);
     assert.equal(done.due, null);
@@ -280,6 +346,19 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     const last = sourcePath + "#L" + lines.length;
     assert.ok(retried.md.includes(last));
     assert.ok(retried.nodes.some(n => n.content === lines.at(-1) && n.sources?.includes(last)));
+    // The two linked Saturday points can both match Friday's plan. Review
+    // them together, without rechecking the previously accepted pair.
+    assert.equal(checked.size, 3);
+    const batch = JSON.parse(requests.at(-1).body.messages[1].content);
+    assert.deepEqual(batch.points.map(p => p.content).sort(),
+      [lines[0], lines.at(-1), plan.split("\n")[1]].sort());
+    assert.deepEqual(requests.at(-1).args.decisions.map(d => d.relation), ["none", "none"]);
+    // A completed negative decision must survive an idle restart too.
+    await app.close();
+    await start();
+    await wait(() => app.calls.filter(name => name === "organizer").length >= 2, "No organizer poll after restart");
+    await settled(7, 2);
+    assert.equal(index(), retried.md);
   } catch (e) {
     console.error("Failure", app?.errors, app?.calls.slice(-15), calls);
     if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});

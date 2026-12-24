@@ -47,7 +47,11 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "icons/Assets.car": "Assets.car"
+      "icons/Assets.car": "Assets.car",
+      "../../../assets/organizer/NOTICE": "licenses/organizer/NOTICE",
+      "../../../assets/organizer/LICENSE-APACHE": "licenses/organizer/LICENSE-APACHE",
+      "../../../assets/organizer/LICENSE-ORT": "licenses/organizer/LICENSE-ORT",
+      "../../../assets/organizer/ThirdPartyNotices.txt": "licenses/organizer/ThirdPartyNotices.txt"
     }
   },
   "plugins": {

@@ -6,6 +6,7 @@
 .keystave/graph.sqlite
 .keystave/graph.sqlite-shm
 .keystave/graph.sqlite-wal
+.keystave/organizer-vectors.sqlite*
 .keystave/*.lock
 .keystave/config.toml
 .keystave/tray-config.json

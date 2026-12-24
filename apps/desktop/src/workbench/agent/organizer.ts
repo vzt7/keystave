@@ -22,7 +22,10 @@ export interface OrganizerProgress {
   vectors?: { indexed: number; total: number } | null;
 }
 
+export type Retrieval = "local" | "plugin" | "off";
+
 interface Status {
+  retrieval: Retrieval;
   enabled: boolean;
   reauthorize: boolean;
   folder: string;
@@ -35,7 +38,7 @@ interface Status {
   last: { path: string; nodes: number; edges: number } | null;
   progress?: OrganizerProgress;
 }
-const empty: Status = { enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
+const empty: Status = { retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
   ...empty, project: "", ready: false, busy: "", error: "",
 }));
@@ -76,7 +79,7 @@ export async function saveCapture(raw: string): Promise<string> {
 }
 
 function reasonText(code: string) {
-  if (["missing", "ambiguous", "unreadable", "empty", ...failureCodes].includes(code)) return t(`organize.${code}`);
+  if (["missing", "ambiguous", "unreadable", "empty", "localIndex", ...failureCodes].includes(code)) return t(`organize.${code}`);
   return /^#[\w-]+$/.test(code) ? tf("organize.node", { id: code }) : code;
 }
 
@@ -89,14 +92,14 @@ async function command(s: Session, action: Action) {
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
   if (action.action === "renew") return;
-  const { enabled, reauthorize, folder, capture, rules, configured, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
+  const { enabled, reauthorize, folder, capture, rules, configured, retrieval, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
   const old = organizerStore.getState();
   if (old.capture && capture && old.capture !== capture && old.project === JSON.stringify(s.scope) &&
       wb.SNAP?.overview.recent_mutations.some(m => m.undone && m.source_move?.to === "sources/" + old.capture &&
         m.source_move.from === "sources/" + capture)) {
     remapReceipts(old.project, "sources/" + old.capture, "sources/" + capture);
   }
-  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, capture, rules, configured, pending, retryable, last, error: "",
+  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, capture, rules, configured, retrieval: retrieval ?? "local", pending, retryable, last, error: "",
     // An active link batch can run while a failed extraction awaits retry.
     progress: job?.phase && progress ? { ...progress, phase: job.phase } : progress,
     review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });
@@ -242,9 +245,9 @@ async function change(action: Action) {
   await run(session, action);
 }
 
-export function configureOrganizer(selection: Selection) {
+export function configureOrganizer(selection: Selection, retrieval: Retrieval) {
   const paths = (flag: boolean) => selection.entire ? [] : [...selection.rules].filter(([,v]) => v === flag).map(([key]) => key);
-  return change({ action: "configure", enabled: true, entire: selection.entire, include: paths(true), exclude: paths(false) });
+  return change({ action: "configure", enabled: true, retrieval, entire: selection.entire, include: paths(true), exclude: paths(false) });
 }
 
 export const pauseOrganizer = () => change({ action: "pause" });

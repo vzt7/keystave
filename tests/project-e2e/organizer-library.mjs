@@ -51,6 +51,10 @@ try {
   for (;;) {
     const {job,progress} = await run("poll");
     if (!job) {
+      if (progress.phase === "scan" && Date.now()-start < 900_000) {
+        await delay(100);
+        continue;
+      }
       assert.equal(progress.phase,"idle");
       assert.equal(progress.extracted,1248);
       console.log(progress);

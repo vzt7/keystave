@@ -870,8 +870,16 @@ fn ollama_cross_lingual_recall_incremental_sync_rebuild_reuse_and_min_score_hint
     let mut vault = Vault::init_bare(&proj_root).unwrap();
     // Verify managed .keystave/.gitignore ignores vectors.sqlite*
     let gitignore = fs::read_to_string(proj_root.join(".keystave/.gitignore")).unwrap();
-    assert!(gitignore.contains("vectors.sqlite"));
-    assert!(gitignore.contains("vectors.sqlite-wal"));
+    for cache in [
+        "vectors.sqlite",
+        "source-vectors.sqlite",
+        "organizer-vectors.sqlite",
+    ] {
+        for suffix in ["", "-shm", "-wal"] {
+            let entry = format!("{cache}{suffix}");
+            assert!(gitignore.lines().any(|line| line == entry));
+        }
+    }
 
     vault
         .upsert(

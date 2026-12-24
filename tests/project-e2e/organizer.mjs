@@ -131,7 +131,8 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await wait(() => {
       if (extracts().length < n) return false;
       const q = queue();
-      return !q.claim && q.linking.plan?.pending.length === 0;
+      const plan = q.linking.plan;
+      return !q.claim && plan?.pending.length === 0 && (!plan.vectors || plan.vectors[0] === plan.vectors[1]);
     }, "No completed job " + n,
       respond === fixtureReply ? 30_000 : 110_000);
     await delay(350);
@@ -241,7 +242,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await wait(async () => await editor.evaluate(el => el.ownerDocument.getSelection()?.toString()) === bus, "Note selection missing");
     await page.keyboard.insertText(earlier);
     await wait(() => readNotes().some(n => n.text === earlier), "Editor save missing");
-    await settled(3, 1);
+    await settled(3, 2);
     const revised = await checkpoint("04-user-edit");
     assert.ok(revised.md.includes("20:30"));
     assert.ok(!revised.md.includes("21:00"));
@@ -253,7 +254,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     const file = path.join(folder, second);
     fs.writeFileSync(file + ".tmp", correction);
     fs.renameSync(file + ".tmp", file);
-    await settled(4, 1);
+    await settled(4, 3);
     const corrected = await checkpoint("05-external-edit");
     assert.ok(corrected.md.includes("19:30") && corrected.md.includes("#L2"));
     assert.ok(!corrected.md.includes("20:30") && !corrected.md.includes("21:00"));
@@ -293,7 +294,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await start();
     await page.locator("#stage-toggle-agent").click();
     await page.locator("#capture-mode-note").click();
-    await settled(5, 1);
+    await settled(5, 3);
     const restarted = await checkpoint("07-reopened");
     assert.ok(restarted.md.includes("sources/Inbox/transport.md#L2"));
     assert.deepEqual(restarted.nodes.map(n => n.node_id).sort(), linked.nodes.map(n => n.node_id).sort());
@@ -340,7 +341,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       assert.ok(!JSON.stringify(progress).includes("PRIVATE_ECHO"));
       return progress.files[sourcePath];
     }
-    await settled(6, 1);
+    await settled(6, 3);
     const failed = verifyLongNote();
     assert.deepEqual(failed.review, ["context"]);
     assert.equal(failed.due, null);
@@ -360,9 +361,9 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.equal(rejected.md, before.md);
     assert.deepEqual(rejected.nodes.map(n => n.node_id).sort(), before.nodes.map(n => n.node_id).sort());
     assert.equal(rejected.edges.length, before.edges.length);
-    assert.equal(calls, 7);
+    assert.equal(calls, 9);
     await page.locator("#organizer-retry").click();
-    await settled(7, 2);
+    await settled(7, 4);
     const done = verifyLongNote();
     assert.deepEqual(done.review, []);
     assert.equal(done.due, null);
@@ -374,18 +375,18 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     const last = sourcePath + "#L" + lines.length;
     assert.ok(retried.md.includes(last));
     assert.ok(retried.nodes.some(n => n.content === lines.at(-1) && n.sources?.includes(last)));
-    // The two linked Saturday points can both match Friday's plan. Review
-    // them together, without rechecking the previously accepted pair.
-    assert.equal(checked.size, 3);
+    // Each two-point note contributes four distinct pairs with the first
+    // note. One compact review per revision, excluding missing evidence.
+    assert.equal(checked.size, 4 * 4);
     const batch = JSON.parse(requests.at(-1).body.messages[1].content);
     assert.deepEqual(batch.points.map(p => p.content).sort(),
-      [lines[0], lines.at(-1), plan.split("\n")[1]].sort());
-    assert.deepEqual(requests.at(-1).args.decisions.map(d => d.relation), ["none", "none"]);
+      [lines[0], lines.at(-1), ...plan.split("\n")].sort());
+    assert.deepEqual(requests.at(-1).args.decisions.map(d => d.relation), Array(4).fill("none"));
     // A completed negative decision must survive an idle restart too.
     await app.close();
     await start();
     await wait(() => app.calls.filter(name => name === "organizer").length >= 2, "No organizer poll after restart");
-    await settled(7, 2);
+    await settled(7, 4);
     assert.equal(index(), retried.md);
     await page.locator("#stage-toggle-agent").click();
     await page.locator("#capture-mode-note").click();
@@ -399,8 +400,9 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await page.locator("#capture-use").click();
     assert.ok(!fs.existsSync(folder));
     assert.ok(index().includes("sources/灵感/"));
-    await settled(7, 2);
+    await settled(7, 4);
     assert.ok(Object.keys(queue().files).every(p => p.startsWith("sources/灵感/")));
+    const beforeExcludedCapture = calls;
     await page.locator("#capture-destination").click();
     await page.locator("#capture-create").click();
     await page.locator("#capture-folder-input").fill("草稿/个人/未整理");
@@ -420,7 +422,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await app.capture("11-include");
     await page.keyboard.press("Escape");
     await delay(1800);
-    assert.equal(calls,9);
+    assert.equal(calls, beforeExcludedCapture);
     assert.deepEqual(app.errors,[]);
     console.log("11-renamed, excluded capture preserved, no additional requests");
   } catch (e) {

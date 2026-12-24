@@ -29,12 +29,11 @@ function organizerBadge(state: OrganizerState | null) {
   const p = state.progress;
   if (state.enabled && state.ready && p) {
     const tone = state.review.length ? "warning" : "info";
+    if (p.phase === "scan" && state.retrieval === "local" && p.vectors && p.vectors.indexed < p.vectors.total)
+      return [tone, t("organizer.localIndex"), `${p.vectors.indexed}/${p.vectors.total}`];
     if (p.phase === "scan") return [tone, t("organizer.scan")];
     if (p.phase === "extract") return [tone, t("organizer.extract"), `${p.extracted}/${p.total}`];
     if (p.phase === "link") return [tone, t("organizer.link"), `${p.checked}/${p.checks}`];
-    if (p.vectors && p.vectors.indexed < p.vectors.total && !state.review.length) {
-      return [tone, t("organizer.vectorIndex"), `${p.vectors.indexed}/${p.vectors.total}`];
-    }
     if (p.phase === "waiting" && !state.review.length) return [tone, t("organizer.waiting")];
   }
   if (state.review.length) return ["warning", tf("organizer.review", { n: state.review.length })];

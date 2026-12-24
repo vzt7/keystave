@@ -147,7 +147,7 @@ pub(super) fn poll(
         }
     };
     let cfg = load_semantic_config(&home, Some(&root));
-    if cfg.enabled && cfg.index_sources {
+    if queue.plugin_retrieval() && cfg.enabled && cfg.index_sources {
         // A chat grant alone never allows a second endpoint to see a note.
         // Release both locks across the optional, time-bounded embedding call.
         queue.validate_for_relay(&job.token)?;
@@ -273,7 +273,13 @@ pub(super) fn dispatch(
             {
                 notes.insert(0, note.to_owned());
             }
-            queue.record_concepts(token, &committed.aliases, concepts)?;
+            queue.record_evidence(
+                vault,
+                token,
+                &committed.aliases,
+                concepts,
+                committed.candidates,
+            )?;
             queue.complete(
                 token,
                 committed.state,

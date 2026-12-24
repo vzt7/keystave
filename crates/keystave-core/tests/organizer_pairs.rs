@@ -181,7 +181,7 @@ fn a_within_note_edge_combines_weak_clues_without_cross_note_feedback() {
 }
 
 #[test]
-fn plugin_requires_both_permissions_and_stamps_follow_model_and_cache_changes() {
+fn plugin_graph_cache_is_independent_of_source_consent_and_stamps_follow_cache_changes() {
     let tmp = TempDir::new().unwrap();
     let home = tmp.path().join("home");
     fs::create_dir(&home).unwrap();
@@ -200,7 +200,8 @@ fn plugin_requires_both_permissions_and_stamps_follow_model_and_cache_changes() 
         }).to_string()).unwrap();
     };
     config(true, true, "a", 4);
-    assert!(stamp().is_none());
+    let graph_only = stamp().unwrap();
+    assert_eq!(pairs().vectors, Some((0, 2)));
     fs::write(
         root.join(".keystave/plugin-state.json"),
         json!({
@@ -210,6 +211,7 @@ fn plugin_requires_both_permissions_and_stamps_follow_model_and_cache_changes() 
     )
     .unwrap();
     let on = stamp().unwrap();
+    assert_eq!(graph_only, on);
     assert_eq!(pairs().vectors, Some((0, 2)));
     assert!(has(&pairs(), "left", "right"));
     config(true, true, "b", 4);
@@ -229,7 +231,133 @@ fn plugin_requires_both_permissions_and_stamps_follow_model_and_cache_changes() 
     .unwrap();
     assert_ne!(stamp().unwrap(), corrupted);
     config(true, false, "a", 4);
-    assert!(stamp().is_none() && pairs().vectors.is_none());
+    assert!(stamp().is_some() && pairs().vectors == Some((0, 2)));
     config(false, true, "a", 4);
     assert!(stamp().is_none() && pairs().vectors.is_none());
+}
+
+#[test]
+fn local_supplements_are_reciprocal_and_keep_lexical_evidence_on_refresh() {
+    let mut points = vec![
+        point("purchase", "库存只够三天销量时才下单。"),
+        point("lead", "Suppliers need a full week to ship."),
+        point("shelf", "门店本月新装了一排货架。"),
+        point("noise", "Coffee supplies"),
+    ];
+    points[1].owned = false;
+    let hints = Hints::from([
+        ("purchase".to_owned(), vec!["库存周转".into()]),
+        ("shelf".to_owned(), vec!["库存周转".into()]),
+    ]);
+    let tmp = TempDir::new().unwrap();
+    let run = |nodes: &[_], vectors: &_| {
+        keystave_core::semantic::organizer_pairs_local(
+            tmp.path(),
+            nodes,
+            &hints,
+            |_, _| false,
+            vectors,
+        )
+        .unwrap()
+    };
+    let mut rows = std::collections::HashMap::new();
+    assert_eq!(run(&points, &rows), local(&points, &hints));
+    rows.insert("purchase".into(), vec![1., 0.]);
+    rows.insert("shelf".into(), vec![0., 1.]);
+    rows.insert("lead".into(), vec![1., 0., 0.]);
+    rows.insert("noise".into(), vec![f32::NAN, 0.]);
+    rows.insert("outside-scope".into(), vec![1., 0.]);
+    let early = run(&points, &rows);
+    assert_eq!(early.vectors, Some((2, 4)));
+    assert!(has(&early, "purchase", "shelf"));
+    assert_eq!(early.pairs.len(), 1);
+    rows.insert("lead".into(), vec![1., 0.]);
+    let ready = run(&points, &rows);
+    assert_eq!(ready.vectors, Some((3, 4)));
+    assert_eq!(ready.pairs.len(), 2);
+    assert!(ready.pairs.starts_with(&early.pairs));
+    assert_eq!(ready.pairs[1], ("purchase".into(), "lead".into()));
+    points.reverse();
+    assert_eq!(run(&points, &rows), ready);
+    points.reverse();
+    points[1].sources = points[0].sources.clone();
+    assert_eq!(run(&points, &rows).pairs, early.pairs);
+    points[1].sources.clear();
+    points[1].edges.push(OrganizerEdge {
+        relation: "depends_on".into(),
+        target: "purchase".into(),
+    });
+    assert_eq!(run(&points, &rows).pairs, early.pairs);
+}
+
+#[test]
+fn many_near_identical_reports_keep_distinct_subject_matches_and_bound_extra_work() {
+    let mut points = vec![];
+    let mut hints = Hints::new();
+    let mut rows = std::collections::HashMap::new();
+    for i in 0..96 {
+        // Eight districts reuse the same twelve names. Matching fragments
+        // of an alias alone would mix up different sites.
+        let district = char::from_u32(0x4e20 + i / 12).unwrap();
+        let site = char::from_u32(0x4e60 + i % 12).unwrap();
+        for (tag, body) in [
+            ("order", "付款页在网络缓慢时可以连续点击"),
+            ("receipt", "一笔订单生成了两条重复扣款记录"),
+        ] {
+            let id = format!("{tag}-{i}");
+            points.push(point(&id, &format!("{district}{site}路口站点，{body}。")));
+            hints.insert(id.clone(), vec![format!("{district}{site}路口移动支付")]);
+            rows.insert(id, vec![1., 0.]);
+        }
+    }
+    let base = local(&points, &hints);
+    assert_eq!(base.pairs.len(), 96);
+    for i in 0..96 {
+        assert!(has(&base, &format!("order-{i}"), &format!("receipt-{i}")));
+    }
+    let tmp = TempDir::new().unwrap();
+    let run = |nodes: &[_]| {
+        keystave_core::semantic::organizer_pairs_local(
+            tmp.path(),
+            nodes,
+            &hints,
+            |_, _| false,
+            &rows,
+        )
+        .unwrap()
+    };
+    let found = run(&points);
+    assert_eq!(found.vectors, Some((192, 192)));
+    assert!(found.pairs.starts_with(&base.pairs));
+    assert!(found.pairs.len() <= 97);
+    points.rotate_left(13);
+    assert_eq!(run(&points), found);
+}
+
+#[test]
+fn flat_similarity_or_a_one_sided_hub_does_not_flood_the_queue() {
+    let mut points = vec![point("hub", "Signal")];
+    let mut rows = std::collections::HashMap::from([("hub".to_string(), vec![1., 0.])]);
+    for i in 0..24 {
+        let id = char::from_u32(0x4e20 + i).unwrap().to_string();
+        points.push(point(&id, &id));
+        rows.insert(id, vec![1., 0.]);
+    }
+    let tmp = TempDir::new().unwrap();
+    let run = |rows: &_| {
+        keystave_core::semantic::organizer_pairs_local(
+            tmp.path(),
+            &points,
+            &Hints::new(),
+            |_, _| false,
+            rows,
+        )
+        .unwrap()
+    };
+    assert!(run(&rows).pairs.is_empty());
+    // The hub has a single preferred neighbor. That neighbor has many
+    // stronger matches in the cluster, so this pair isn't reciprocal.
+    rows.insert("hub".into(), vec![0.8, 0.6]);
+    rows.insert(points[1].id.clone(), vec![0.96, 0.28]);
+    assert!(run(&rows).pairs.is_empty());
 }

@@ -9,6 +9,9 @@ vectors.sqlite-wal
 source-vectors.sqlite
 source-vectors.sqlite-shm
 source-vectors.sqlite-wal
+organizer-vectors.sqlite
+organizer-vectors.sqlite-shm
+organizer-vectors.sqlite-wal
 *.lock
 config.toml
 secrets.enc

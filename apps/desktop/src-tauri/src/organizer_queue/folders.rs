@@ -53,6 +53,14 @@ impl Queue {
 
     pub(crate) fn configure_request(&mut self, p: &OrganizerPayload) -> Result<()> {
         let enabled = p.enabled.context("Missing consent")?;
+        self.load()?;
+        if let Some(raw) = &p.retrieval {
+            let retrieval: Retrieval = serde_json::from_value(json!(raw))?;
+            if retrieval != self.grant.retrieval {
+                self.progress.linking.reset_plan();
+                self.grant.retrieval = retrieval;
+            }
+        }
         if let Some(folder) = &p.folder {
             ensure!(
                 p.entire.is_none() && p.include.is_none() && p.exclude.is_none(),
@@ -60,7 +68,6 @@ impl Queue {
             );
             return self.configure(enabled, folder);
         }
-        self.load()?;
         let mut rules = BTreeMap::new();
         for (dirs, selected) in [(&p.include, true), (&p.exclude, false)] {
             for dir in dirs.iter().flatten() {

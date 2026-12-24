@@ -534,7 +534,7 @@ test("T1.6: optional semantic candidates supplement the organizer and never gate
   const original = "---\ncase_id: archive\ntitle: 备忘\n---\n- [fact] #prior 支付接口按流水号保证幂等\n- [fact] #other 园艺课周日开班\n";
   fs.writeFileSync(manual, original);
   const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
-  await org("configure", { enabled: true, folder: "Inbox" });
+  await org("configure", { enabled: true, folder: "Inbox", retrieval: "plugin" });
   const capture = async (content: string, target: string | null) => {
     const { file_path } = (await app.ipc("capture_note", { raw_text: content })).result;
     await org("poll", { scan: true });
@@ -551,7 +551,15 @@ test("T1.6: optional semantic candidates supplement the organizer and never gate
     });
     if (target) await assert.rejects(save("other"));
     const result = await save(target);
-    assert.equal(result.last.edges, target ? 1 : 0);
+    assert.equal(result.last.edges, 0, "semantic nominations never create cross-note edges during extraction");
+    if (target) {
+      const { job: review } = await org("poll");
+      assert.equal(review.phase, "link");
+      const decisions = review.pairs.map(([from, to]: string[]) =>
+        ({ from, target: to, relation: to === target ? "links" : "none" }));
+      assert.ok(decisions.some((d: { relation: string }) => d.relation === "links"));
+      await org("apply", { token: review.token, proposal: { decisions } });
+    }
     assert.equal(fs.readFileSync(resolvePhysicalVaultPath(project, file_path), "utf8"), content);
     assert.equal(fs.readFileSync(manual, "utf8"), original);
   };
@@ -597,7 +605,7 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
   });
   const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
   const poll = () => org("poll", { scan: true });
-  await org("configure", { enabled: true, folder: "archive" });
+  await org("configure", { enabled: true, folder: "archive", retrieval: "off" });
   assert.equal((await poll()).progress.total, texts.length);
   await delay(1100);
   for (const content of texts) {
@@ -671,6 +679,29 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
   assert.equal(result.progress.checked, 2);
   assert.equal((await poll()).job, undefined);
   assert.equal(fs.readFileSync(derived, "utf8").match(/-> links:/g)?.length, 2);
+
+  // Even a pair that no longer matches retrieval must receive a fresh
+  // judgment. The extractor cannot withdraw, confirm or replace it alone.
+  const unrelated = "预算已经全部用于修理窗户。";
+  fs.writeFileSync(edited, unrelated);
+  await poll();
+  await delay(1100);
+  const correction = (await poll()).job;
+  assert.equal(correction.content, unrelated);
+  await org("apply", { token: correction.token, proposal: { review: "", nodes: [{
+    key: old.id, kind: "fact", content: unrelated, line_start: 1, line_end: 1,
+    edges: [], concepts: [],
+  }] } });
+  assert.equal(fs.readFileSync(derived, "utf8").match(/-> links:/g)?.length, 2);
+  const check = (await poll()).job;
+  assert.equal(check.phase, "link");
+  assert.deepEqual(check.pairs, [[from, target]]);
+  const withdraw = { token: check.token, proposal: { decisions: [{ from, target, relation: "none" }] } };
+  const changed = await org("apply", withdraw);
+  assert.equal(changed.progress.links, 1);
+  assert.equal(fs.readFileSync(derived, "utf8").match(/-> links:/g)?.length, 1);
+  assert.equal(fs.readFileSync(edited, "utf8"), unrelated);
+  assert.equal((await poll()).job, undefined);
 });
 
 test("T1.8: a late vector index adds a new pair without replaying extraction or declined pairs", async (t) => {
@@ -708,7 +739,7 @@ test("T1.8: a late vector index adds a new pair without replaying extraction or 
   await app.ipc("configure_byok_provider", model);
   const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
   const poll = () => org("poll", { scan: true });
-  await org("configure", { enabled: true, folder: "" });
+  await org("configure", { enabled: true, folder: "", retrieval: "plugin" });
   await poll();
   await delay(1100);
   for (const content of list) {
@@ -755,4 +786,79 @@ test("T1.8: a late vector index adds a new pair without replaying extraction or 
   assert.equal(rebuilt.job, undefined);
   assert.equal(rebuilt.progress.checked, 2);
   assert.equal(rebuilt.progress.links, 1);
+});
+
+test("T1.9: default offline embeddings discover a cross-language pair, fail open and never replay decisions", async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-local-vectors-")));
+  const project = path.join(root, "notes"), cache = path.join(project, ".keystave", "organizer-vectors.sqlite");
+  fs.mkdirSync(project);
+  const app = await HeadlessWorkbenchHost.start(null, root);
+  t.after(async () => {
+    await app.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
+  await app.ipc("open_or_init_project_directory", { path: project });
+  await app.ipc("configure_byok_provider", model);
+  const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
+  const configure = (retrieval?: string) => org("configure", { enabled: true, entire: true, retrieval });
+  const poll = () => org("poll", { scan: true });
+  async function settled() {
+    for (let i = 0; i < 400; i++) {
+      const state = await poll();
+      if (state.progress.phase !== "scan") return state;
+      await delay(25);
+    }
+    assert.fail("Local indexing never settled");
+  }
+  async function extract(prefix: string, texts: string[]) {
+    texts.forEach((text, i) => fs.writeFileSync(path.join(project, prefix + i + ".md"), text));
+    await poll();
+    await delay(1100);
+    for (const content of texts) {
+      const { job } = await poll();
+      assert.equal(job.content, content);
+      await org("apply", { token: job.token, proposal: { review: "", nodes: [{
+        key: "n", kind: "fact", content, line_start: 1, line_end: 1, edges: [], concepts: [],
+      }] } });
+    }
+  }
+  const decide = (job: any) => {
+    assert.equal(job.phase, "link");
+    assert.equal(job.pairs.length, 1);
+    const [[from, target]] = job.pairs;
+    return org("apply", { token: job.token, proposal: { decisions: [{ from, target, relation: "links" }] } });
+  };
+
+  // No shared terms, hints, extraction nominations or plugin setup.
+  assert.equal((await configure()).retrieval, "local");
+  await extract("rail", ["轻轨每晚十一点后停止运行。", "Light rail service ends at eleven every night."]);
+  const waiting = await poll();
+  assert.equal(waiting.job, undefined);
+  assert.equal(waiting.progress.phase, "scan");
+  assert.deepEqual(waiting.progress.vectors, { indexed: 0, total: 2 });
+  const ready = await settled();
+  assert.deepEqual(ready.progress.vectors, { indexed: 2, total: 2 });
+  assert.equal((await decide(ready.job)).progress.links, 1);
+  assert.equal((await settled()).job, undefined);
+  assert.ok(fs.statSync(cache).isFile());
+  assert.ok(!fs.existsSync(path.join(project, ".keystave", "vectors.sqlite")));
+  assert.equal((await configure("off")).retrieval, "off");
+  const off = await poll();
+  assert.equal(off.job, undefined);
+  assert.equal(off.progress.vectors, undefined);
+
+  // Keep keyword discovery working when SQLite cannot open the local cache.
+  fs.renameSync(cache, cache + ".backup");
+  fs.mkdirSync(cache);
+  await configure("local");
+  await extract("gate", ["Playground access requires a badge.", "Playground gates close before dusk."]);
+  const lexical = await settled();
+  assert.ok(lexical.job.context.every((n: any) => n.content.startsWith("Playground")));
+  await decide(lexical.job);
+  const idle = await settled();
+  assert.equal(idle.progress.phase, "idle");
+  assert.equal(idle.progress.links, 2);
+  assert.equal(idle.progress.checked, 2);
+  assert.equal(idle.job, undefined);
 });

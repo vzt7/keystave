@@ -170,6 +170,36 @@ test("organizer isolates source lines, accepts a single finished call split acro
   assert.throws(() => feed({ name: ORGANIZE, arguments: "{}" }));
 });
 
+test("organizer accepts coalesced argument fragments from one active tool call only", () => {
+  const event = (tool_calls: object[], finish_reason?: string) =>
+    JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason }] });
+  const start = { index: 0, id: "first", function: { name: ORGANIZE } };
+  const fragment = (s: string) => ({ index: 0, function: { arguments: s } });
+  const a = fragment('{"nodes":[],'), b = fragment('"review":"核对"}');
+  const decoder = organizerDecoder();
+  decoder.data(event([start]));
+  decoder.data(event([a, b], "tool_calls"));
+  assert.deepEqual(decoder.result(200, null), { nodes: [], review: "核对" });
+  const single = organizerDecoder();
+  single.data(event([{ ...start, function: { ...start.function, ...a.function } }, b], "tool_calls"));
+  assert.deepEqual(single.result(200, null), { nodes: [], review: "核对" });
+  assert.throws(() => organizerDecoder().data(event([start, start, a, b])), { code: "invalid" });
+
+  for (const bad of [
+    [a, { ...b, index: 1 }], [a, { function: b.function }], [a, { ...b, id: "second" }],
+    [a, { ...b, function: { ...b.function, name: ORGANIZE } }], [{ ...a, id: "second" }],
+  ]) {
+    const d = organizerDecoder();
+    d.data(event([start]));
+    assert.throws(() => d.data(event(bad, "tool_calls")), { code: "invalid" });
+  }
+  const truncated = organizerDecoder();
+  truncated.data(event([start]));
+  truncated.data(event([a, b]));
+  assert.throws(() => truncated.result(200, null), { code: "invalid" });
+  assert.throws(() => organizerDecoder().data(event([a, b])), { code: "invalid" });
+});
+
 test("organizer fails closed on unrelated, duplicate, truncated, empty or malformed calls", () => {
   const call = { function: { name: ORGANIZE, arguments: '{"nodes":[],"review":"check"}' } };
   const payload = (tool_calls: object[], finish_reason = "stop") =>

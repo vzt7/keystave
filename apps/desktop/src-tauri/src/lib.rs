@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 mod ipc_contract_tests;
 mod ipc_payloads;
 mod organizer;
+mod organizer_index;
 pub use organizer::check_relay;
 mod organizer_queue;
 mod write_scope;
@@ -534,6 +535,7 @@ impl SemanticIndexerState {
 
 impl Drop for TauriHostBridge {
     fn drop(&mut self) {
+        self.organizer_index.cancel();
         self.semantic_indexer.cancel_all();
     }
 }
@@ -547,6 +549,7 @@ pub struct TauriHostBridge {
     active_watcher: Mutex<Option<(PathBuf, VaultWatcher)>>,
     revisions_listener: Mutex<Option<RevisionsListener>>,
     semantic_indexer: Arc<SemanticIndexerState>,
+    organizer_index: organizer_index::LocalIndex,
 }
 
 impl TauriHostBridge {
@@ -655,6 +658,7 @@ impl TauriHostBridge {
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
             semantic_indexer: Arc::new(SemanticIndexerState::default()),
+            organizer_index: Default::default(),
         };
         bridge.maybe_schedule_auto_semantic_sync();
         Ok(bridge)
@@ -676,6 +680,7 @@ impl TauriHostBridge {
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
             semantic_indexer: Arc::new(SemanticIndexerState::default()),
+            organizer_index: Default::default(),
         };
         bridge.maybe_schedule_auto_semantic_sync();
         Ok(bridge)
@@ -702,6 +707,7 @@ impl TauriHostBridge {
         };
         let project_changed = prev_root != next.active_project_root;
         if project_changed {
+            self.organizer_index.cancel();
             self.semantic_indexer
                 .cancel_if_different_project(next.active_project_root.as_deref());
         }
@@ -876,6 +882,8 @@ impl TauriHostBridge {
         }
         let before_revisions = wb.revisions();
         let before_files = wb.current_scene.project_revision.files;
+        let reset_index = command == "organizer"
+            && matches!(payload["action"].as_str(), Some("configure" | "pause"));
         let mut outcome = Self::dispatch_ipc_locked(
             &mut wb,
             command,
@@ -884,6 +892,9 @@ impl TauriHostBridge {
             precomputed_semantic.as_ref(),
             origin.is_some(),
         );
+        if reset_index && outcome.is_ok() {
+            self.organizer_index.cancel();
+        }
         let project_changed = self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();
         // Merely opening a tab bumps the HUD's files revision too. Most actual writes

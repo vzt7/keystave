@@ -1,0 +1,16 @@
+Keystave built-in multilingual matching
+
+paraphrase-multilingual-MiniLM-L12-v2 by Sentence Transformers (Apache 2.0)
+https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+ONNX conversion by Xenova
+https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900
+
+Keystave contributors modified the INT8 ONNX model by packing the word
+embedding table at four bits per component with per-row scales, gathering
+before decoding and exporting a portable ORT graph. Unigram vocabulary
+and normalization data are repacked from the matching tokenizer.
+See LICENSE-APACHE for the model license.
+
+ONNX Runtime 1.22.0 by Microsoft Corporation
+https://github.com/microsoft/onnxruntime/tree/v1.22.0
+See LICENSE-ORT and ThirdPartyNotices.txt.

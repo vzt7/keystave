@@ -53,8 +53,10 @@ pub use config::{
     DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE,
     SEMANTIC_RECALL_PLUGIN_ID, SOURCE_INDEX_CONSENT_SETTING,
 };
-pub use index::{vectors_db_path, VECTORS_DB_FILE};
-pub use organizer_pairs::{organizer_pairs, organizer_vector_stamp, OrganizerPairs};
+pub use index::{index_organizer_points, vectors_db_path, VECTORS_DB_FILE};
+pub use organizer_pairs::{
+    organizer_pairs, organizer_pairs_local, organizer_vector_stamp, OrganizerPairs,
+};
 pub use provider::{prefetch_mcp_recall_seeds, PrecomputedSemanticRecall, SemanticSeedProvider};
 pub(crate) use scheduler::{schedule_cli_background_sync, schedule_cli_source_check};
 pub use search::{

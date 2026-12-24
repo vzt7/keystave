@@ -7,6 +7,11 @@ While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never rec
 
 ---
 
+## Auto-organize on large projects
+
+- Profile both cold indexing and reuse on each target, including low-memory machines. CPU runtime binaries, allocator behavior and retained file-backed pages vary by OS. Measure resident memory independently of the compressed model size.
+- Undo snapshots of the growing organized case can dominate disk writes and storage. Measure the mutation log separately from derived vectors. Any change to snapshot storage must preserve byte-exact undo across edits and moves.
+
 ## Native window release
 
 - Recheck macOS Dock Quit with a dirty editor and a conflicting draft when upgrading Tao or AppKit. The [termination hook](../arch/system-and-host.md#4-system-tray--lightweight-background-mode) relies on the delegate having no existing `applicationShouldTerminate:` implementation. On Windows check a stalled updater download and an install veto with a real update package. Mock tests cover ordering and cancellation.

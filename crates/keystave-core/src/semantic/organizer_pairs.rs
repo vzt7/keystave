@@ -22,7 +22,7 @@ pub struct OrganizerPairs {
 /// or other embedding settings directly in the project's queue.
 pub fn organizer_vector_stamp(project_root: &Path, ks_home: &Path) -> Option<String> {
     let cfg = load_semantic_config(ks_home, Some(project_root));
-    if !cfg.enabled || !cfg.index_sources {
+    if !cfg.enabled {
         return None;
     }
     let mut hash = blake3::Hasher::new();
@@ -65,6 +65,8 @@ struct Catalog<'a> {
     by_id: HashMap<&'a str, usize>,
     sources: Vec<Vec<&'a str>>,
     connected: HashSet<Pair>,
+    templates: Vec<Option<usize>>,
+    bodies: Vec<blake3::Hash>,
 }
 
 impl<'a> Catalog<'a> {
@@ -98,11 +100,14 @@ impl<'a> Catalog<'a> {
                     .collect(),
             );
         }
+        let (bodies, templates) = repeated_templates(&points);
         Self {
             points,
             by_id,
             sources,
             connected,
+            templates,
+            bodies,
         }
     }
 
@@ -111,6 +116,51 @@ impl<'a> Catalog<'a> {
             && (self.points[a].owned || self.points[b].owned)
             && !self.sources[a].iter().any(|s| self.sources[b].contains(s))
     }
+}
+
+/// Find substantial boilerplate without a quadratic fuzzy comparison. A
+/// recurring prefix or suffix must span at least half the normalized point.
+/// Keep the individual points and aliases intact for lexical matching.
+fn repeated_templates(points: &[&OrganizerContextNode]) -> (Vec<blake3::Hash>, Vec<Option<usize>>) {
+    let mut bodies = Vec::with_capacity(points.len());
+    let mut anchors = Vec::with_capacity(points.len());
+    let mut counts = HashMap::new();
+    for node in points {
+        let body: String = node
+            .content
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let digest = blake3::hash(body.as_bytes());
+        bodies.push(digest);
+        let width = body.chars().count().div_ceil(2).max(10);
+        let prefix = body
+            .char_indices()
+            .nth(width)
+            .map_or(digest, |(end, _)| blake3::hash(&body.as_bytes()[..end]));
+        let suffix = body
+            .char_indices()
+            .nth_back(width)
+            .map_or(digest, |(start, c)| {
+                blake3::hash(&body.as_bytes()[start + c.len_utf8()..])
+            });
+        anchors.push((prefix, suffix));
+        *counts.entry(prefix).or_insert(0usize) += 1;
+        if prefix != suffix {
+            *counts.entry(suffix).or_insert(0usize) += 1;
+        }
+    }
+    let mut groups = HashMap::new();
+    let templates = anchors
+        .into_iter()
+        .enumerate()
+        .map(|(i, (a, b))| {
+            let key = if counts[&a] > counts[&b] { a } else { b };
+            (counts[&key] >= 5).then(|| *groups.entry(key).or_insert(i))
+        })
+        .collect();
+    (bodies, templates)
 }
 
 /// No authorizations are inferred from the project on disk. The host owns
@@ -125,17 +175,43 @@ pub fn organizer_pairs(
     already_reviewed: impl Fn(&str, &str) -> bool,
 ) -> Result<OrganizerPairs> {
     let catalog = Catalog::new(nodes);
-    let mut scores = terms(project_root, &catalog, hints, already_reviewed)?;
     let cfg = load_semantic_config(ks_home, Some(project_root));
-    let vectors = (cfg.enabled && cfg.index_sources).then(|| {
+    // Only the existing graph cache is opened. Embedding source Markdown
+    // remains separately gated at the point of transmission.
+    let index = cfg.enabled.then(|| {
         // A missing, incompatible or locked cache can never block lexical
         // linking. No network requests or synchronous rebuilds in this path.
-        vectors::merge(project_root, &cfg, &catalog, &mut scores).unwrap_or((0, nodes.len()))
+        vectors::plugin(project_root, &cfg, &catalog).unwrap_or_default()
     });
+    discover(project_root, &catalog, hints, already_reviewed, index)
+}
+
+/// Supplement ordinary discovery with already-current unit vectors supplied
+/// by the host. No project secrets, provider configuration or network needed.
+pub fn organizer_pairs_local(
+    project_root: &Path,
+    nodes: &[OrganizerContextNode],
+    hints: &BTreeMap<String, Vec<String>>,
+    already_reviewed: impl Fn(&str, &str) -> bool,
+    vectors: &HashMap<String, Vec<f32>>,
+) -> Result<OrganizerPairs> {
+    let catalog = Catalog::new(nodes);
+    let index = (!vectors.is_empty()).then(|| vectors::local(&catalog, vectors));
+    discover(project_root, &catalog, hints, already_reviewed, index)
+}
+
+fn discover(
+    project_root: &Path,
+    catalog: &Catalog<'_>,
+    hints: &BTreeMap<String, Vec<String>>,
+    already_reviewed: impl Fn(&str, &str) -> bool,
+    index: Option<vectors::Index<'_>>,
+) -> Result<OrganizerPairs> {
+    let scores = terms(project_root, catalog, hints, already_reviewed)?;
     let mut ranked: Vec<_> = scores.into_iter().collect();
     ranked.sort_unstable_by_key(|&(ids, score)| (std::cmp::Reverse(score), ids));
-    let mut pairs = Vec::new();
-    let mut degree = vec![0; nodes.len()];
+    let mut selected = Vec::new();
+    let mut degree = vec![0; catalog.points.len()];
     // Limit topic clusters without a global cap that starves later notes.
     // Existing edges count toward rank so writing a batch doesn't unmask
     // ever weaker suggestions in the next scan.
@@ -149,6 +225,22 @@ pub fn organizer_pairs(
         }
         degree[a] += 1;
         degree[b] += 1;
+        selected.push((a, b));
+    }
+    // Rank the channels independently. A delayed index must never displace
+    // a lexical match or reset a decision about an unchanged pair.
+    let vectors = index.map(|index| {
+        let known: HashSet<_> = selected.iter().copied().collect();
+        selected.extend(
+            index
+                .supplement(catalog)
+                .into_iter()
+                .filter(|p| !known.contains(p)),
+        );
+        (index.indexed, catalog.points.len())
+    });
+    let mut pairs = Vec::new();
+    for (a, b) in selected {
         if catalog.connected.contains(&(a, b)) {
             continue;
         }
@@ -247,7 +339,6 @@ fn terms(
 
     let mut postings: HashMap<String, Vec<(usize, u32)>> = HashMap::new();
     let mut adjacent = vec![Vec::new(); catalog.points.len()];
-    let mut templates = Vec::new();
     for (i, node) in catalog.points.iter().enumerate() {
         let mut tokens = HashMap::new();
         tokenize(&node.content, false, &mut tokens);
@@ -285,13 +376,6 @@ fn terms(
                 tokens.insert(format!("#{}", edge.target), 2);
             }
         }
-        let body: String = node
-            .content
-            .chars()
-            .filter(|c| c.is_alphabetic())
-            .flat_map(char::to_lowercase)
-            .collect();
-        templates.push(blake3::hash(body.as_bytes()));
         for (token, weight) in tokens {
             postings.entry(token).or_default().push((i, weight));
         }
@@ -313,7 +397,14 @@ fn terms(
         for (at, &(i, left)) in posting.iter().enumerate() {
             for &(j, right) in &posting[at + 1..] {
                 let ids = pair(i, j);
-                if templates[i] != templates[j] && catalog.eligible(ids) {
+                // Shared fragments of templated reports often occur in many
+                // unrelated instances. Require a distinctive clue, retaining
+                // rare terms and complete aliases (including entity names).
+                let generic = posting.len() > 4
+                    && left.max(right) < 6
+                    && catalog.templates[i].is_some()
+                    && catalog.templates[j].is_some();
+                if !generic && catalog.bodies[i] != catalog.bodies[j] && catalog.eligible(ids) {
                     let total = scores.entry(ids).or_default();
                     *total = total.saturating_add(rarity * left.max(right));
                 }

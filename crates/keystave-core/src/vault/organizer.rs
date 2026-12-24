@@ -105,6 +105,10 @@ pub struct OrganizerResult {
     /// Local proposal keys mapped to the verified IDs managed by this note.
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
+    /// Cross-note nominations only. The host must lease both current
+    /// endpoints for independent review before adding a relationship.
+    #[serde(default)]
+    pub candidates: BTreeSet<(String, String)>,
     pub edges: usize,
     /// IDs requiring human review. Omission does not mean deletion.
     pub review: Vec<String>,
@@ -466,6 +470,7 @@ impl Vault {
                 mutation_id: None,
                 node_ids: Vec::new(),
                 aliases: BTreeMap::new(),
+                candidates: BTreeSet::new(),
                 edges: 0,
                 review: baseline.review.into_iter().collect(),
             });
@@ -537,6 +542,7 @@ impl Vault {
 
         let mut updates = Vec::new();
         let mut edges = 0;
+        let mut candidates = BTreeSet::new();
         let mut seen_links = self.retained_links(&sources)?;
         for (node, id, old) in managed {
             let mut input = UpsertNodeInput {
@@ -547,7 +553,22 @@ impl Vault {
                 sources: vec![sources[&id].clone()],
                 ..Default::default()
             };
-            let targets = node.resolve_edges(&aliases, &by_id, &mut input, &mut seen_links)?;
+            let mut targets = node.resolve_edges(
+                &aliases,
+                &by_id,
+                &mut input,
+                &mut seen_links,
+                &mut candidates,
+            )?;
+            // Only the link reviewer can change cross-note decisions. Keep
+            // existing references even if extraction omits or retypes them.
+            for edge in old.into_iter().flat_map(|n| &n.edges) {
+                if !state.fingerprints.contains_key(&edge.target)
+                    && targets.insert((edge.relation.clone(), edge.target.clone()))
+                {
+                    positive_group(&mut input, &edge.relation)?.push(edge.target.clone());
+                }
+            }
             edges += targets.len();
             if old.is_some_and(|previous| {
                 previous.content == input.content
@@ -625,6 +646,7 @@ impl Vault {
             state: next,
             mutation_id,
             node_ids,
+            candidates,
             aliases: aliases
                 .into_iter()
                 .filter(|(_, id)| sources.contains_key(id))
@@ -637,6 +659,11 @@ impl Vault {
 }
 
 impl OrganizerContextNode {
+    /// Check the full logical source path, allowing anchors and quoted text.
+    pub fn cites_source(&self, path: &str) -> bool {
+        cites(&self.sources, path)
+    }
+
     /// Limit model-facing text and citations and drop all outgoing references.
     pub fn summarize(&mut self) {
         if let Some((end, _)) = self.content.char_indices().nth(ORGANIZER_SUMMARY_CHARS) {
@@ -704,6 +731,7 @@ impl OrganizerNode {
         by_id: &BTreeMap<&str, &OrganizerContextNode>,
         input: &mut UpsertNodeInput,
         links: &mut BTreeSet<(String, String)>,
+        candidates: &mut BTreeSet<(String, String)>,
     ) -> Result<BTreeSet<(String, String)>> {
         let mut seen = BTreeSet::new();
         for edge in &self.edges {
@@ -719,18 +747,28 @@ impl OrganizerNode {
             {
                 return Err(invalid("unknown or circular edge target"));
             }
-            if !seen.insert((edge.relation.clone(), target.clone())) {
+            if by_id.get(target.as_str()).is_some_and(|n| !n.owned) {
+                positive_group(input, &edge.relation)?;
+                candidates.insert((input.id.clone(), target.clone()));
                 continue;
             }
-            let group = match edge.relation.as_str() {
-                "causes" => &mut input.causes,
-                "supports" => &mut input.supports,
-                "depends_on" => &mut input.depends_on,
-                "links" => &mut input.links,
-                _ => return Err(invalid("only positive relationships can be organized")),
-            };
-            group.push(target.clone());
+            if seen.insert((edge.relation.clone(), target.clone())) {
+                positive_group(input, &edge.relation)?.push(target.clone());
+            }
         }
         Ok(seen)
     }
+}
+
+fn positive_group<'a>(
+    input: &'a mut UpsertNodeInput,
+    relation: &str,
+) -> Result<&'a mut Vec<String>> {
+    Ok(match relation {
+        "causes" => &mut input.causes,
+        "supports" => &mut input.supports,
+        "depends_on" => &mut input.depends_on,
+        "links" => &mut input.links,
+        _ => return Err(invalid("only positive relationships can be organized")),
+    })
 }

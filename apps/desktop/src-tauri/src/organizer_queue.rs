@@ -53,9 +53,20 @@ fn full_sweep(root: &Path) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Retrieval {
+    #[default]
+    Local,
+    Plugin,
+    Off,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Grant {
     enabled: bool,
+    #[serde(default)]
+    retrieval: Retrieval,
     folder: String,
     #[serde(default)]
     capture: Option<String>,
@@ -105,6 +116,8 @@ struct Task {
     supported: Option<BTreeSet<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     concepts: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    candidates: BTreeSet<(String, String)>,
     state: OrganizerState,
     digest: String,
     completed: String,
@@ -326,6 +339,10 @@ impl Queue {
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)
     }
 
+    pub(crate) fn plugin_retrieval(&self) -> bool {
+        self.grant.retrieval == Retrieval::Plugin
+    }
+
     fn enabled(&self) -> bool {
         self.grant.enabled && self.provider == self.grant.provider && !self.untrusted_progress
     }
@@ -371,6 +388,7 @@ impl Queue {
         let review: Vec<_> = review.into_iter().map(|(_, entry)| entry).collect();
         json!({
             "enabled": self.enabled(),
+            "retrieval": self.grant.retrieval,
             "folder": self.grant.folder,
             "capture": self.grant.destination(),
             "rules": self.grant.rules,

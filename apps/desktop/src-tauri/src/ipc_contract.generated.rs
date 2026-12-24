@@ -46,6 +46,7 @@ ipc_contract! {
         previous: Option<String>,
         new_folder: Option<bool>,
         scan: Option<bool>,
+        retrieval: Option<String>,
         proposal: Option<Value>,
         provider: Option<String>,
         base_url: Option<String>,

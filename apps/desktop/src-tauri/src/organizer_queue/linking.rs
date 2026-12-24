@@ -1,14 +1,18 @@
 //! Second pass over stable, extracted points. No model requests during candidate
 //! discovery. Only the leased pairs can be accepted or rejected by the model.
 use super::*;
-use crate::{TauriHostBridge, WriteOrigin};
+use crate::{
+    organizer_index::{IndexStatus, MODEL},
+    TauriHostBridge, WriteOrigin,
+};
 use keystave_core::{
-    semantic::{organizer_pairs, organizer_vector_stamp},
+    semantic::{organizer_pairs, organizer_pairs_local, organizer_vector_stamp},
     vault::{organizer_revision, OrganizerContextNode, OrganizerLink},
 };
 
 // Batching limits one reply, never the number of pairs the queue can check.
 const BATCH: usize = 16;
+const FAILED_INDEX: &str = "local-unavailable";
 type Concepts = BTreeMap<String, Vec<String>>;
 type States = BTreeMap<String, OrganizerState>;
 
@@ -33,11 +37,22 @@ struct Plan {
     pending: Vec<Pair>,
 }
 
+impl Plan {
+    fn building(&self) -> bool {
+        self.stamp
+            .as_deref()
+            .and_then(|s| s.strip_prefix(MODEL))
+            .is_some_and(|s| s.starts_with(':'))
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Pair {
     a: String,
     b: String,
     revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous: Option<String>,
 }
 
 fn key(a: &str, b: &str) -> String {
@@ -59,7 +74,12 @@ impl Pair {
     fn new(a: String, b: String, versions: &BTreeMap<String, String>) -> Self {
         let (x, y) = if a < b { (&a, &b) } else { (&b, &a) };
         let revision = revision(&versions[x], &versions[y]);
-        Self { a, b, revision }
+        Self {
+            a,
+            b,
+            revision,
+            previous: None,
+        }
     }
 }
 
@@ -88,16 +108,22 @@ impl LinkProgress {
     // Carry a decision forward only if the original pair still matches exactly
     // after reversing that specific prefix change. This includes rejections.
     pub(super) fn follow_folder(&mut self, vault: &Vault, old: &str, new: &str) -> Result<()> {
+        self.follow_prefix(
+            vault,
+            &format!("sources/{old}/"),
+            &format!("sources/{new}/"),
+        )
+    }
+
+    fn follow_prefix(&mut self, vault: &Vault, before: &str, after: &str) -> Result<()> {
         if self.decided.is_empty() {
             return Ok(());
         }
-        let before = format!("sources/{old}/");
-        let after = format!("sources/{new}/");
         let mut versions = BTreeMap::new();
         for mut n in vault.organizer_graph()? {
             let current = organizer_revision(&n);
             for source in &mut n.sources {
-                if let Some(rest) = source.strip_prefix(&after) {
+                if let Some(rest) = source.strip_prefix(after) {
                     *source = format!("{before}{rest}");
                 }
             }
@@ -119,6 +145,9 @@ impl LinkProgress {
 
     pub(super) fn retry(&mut self) {
         self.failures.clear();
+        if self.plan.as_ref().and_then(|p| p.stamp.as_deref()) == Some(FAILED_INDEX) {
+            self.reset_plan();
+        }
     }
 
     fn replan(
@@ -126,7 +155,8 @@ impl LinkProgress {
         graph: u64,
         stamp: Option<String>,
         found: keystave_core::semantic::OrganizerPairs,
-        links: usize,
+        existing: &[(&str, &str, &str)],
+        owners: &BTreeMap<String, String>,
         versions: &BTreeMap<String, String>,
     ) {
         // Existing edges are excluded from the shortlist. Count the reviewed
@@ -145,12 +175,26 @@ impl LinkProgress {
                     .is_some_and(|(x, y)| revision(x, y) == hash.as_str())
             })
             .count();
-        let pending: Vec<_> = found
+        let mut pending: Vec<_> = found
             .pairs
             .into_iter()
             .map(|(a, b)| Pair::new(a, b, versions))
             .filter(|p| self.decided.get(&p.key()) != Some(&p.revision))
             .collect();
+        // Only the verified writable author can revise an existing edge.
+        // Revisit changed evidence even if it no longer matches any search.
+        for &(from, target, relation) in existing {
+            if !owners.contains_key(from)
+                || !matches!(relation, "links" | "causes" | "supports" | "depends_on")
+            {
+                continue;
+            }
+            let mut p = Pair::new(from.to_owned(), target.to_owned(), versions);
+            if self.decided.get(&p.key()) != Some(&p.revision) {
+                p.previous = Some(relation.to_owned());
+                pending.push(p);
+            }
+        }
         let current: BTreeMap<_, _> = pending.iter().map(|p| (p.key(), &p.revision)).collect();
         self.failures
             .retain(|name, f| current.get(name).is_some_and(|v| **v == f.revision));
@@ -158,7 +202,7 @@ impl LinkProgress {
             graph,
             stamp,
             vectors: found.vectors,
-            links,
+            links: existing.len(),
             checked,
             pending,
         });
@@ -215,15 +259,26 @@ impl Queue {
         Ok(result)
     }
 
-    pub(crate) fn record_concepts(
+    pub(crate) fn record_evidence(
         &mut self,
+        vault: &Vault,
         token: &str,
         aliases: &BTreeMap<String, String>,
         hints: Concepts,
+        candidates: BTreeSet<(String, String)>,
     ) -> Result<()> {
         let path = self.claim_path(token)?.to_owned();
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
+        let old = task.state.path();
+        if !old.is_empty() && old != path && task.completed == task.digest {
+            // Unambiguous external rename with identical bytes. Only reuse
+            // decisions whose complete point revisions still match.
+            self.progress
+                .linking
+                .follow_prefix(vault, &format!("{old}#"), &format!("{path}#"))?;
+        }
         task.supported = Some(aliases.values().cloned().collect());
+        task.candidates = candidates;
         task.concepts = hints
             .into_iter()
             .filter_map(|(k, v)| Some((aliases.get(&k)?.clone(), v)))
@@ -238,6 +293,44 @@ impl Queue {
             .filter(|(path, t)| self.eligible(path) && extracted(t))
             .map(|(path, t)| (path.clone(), t.completed.clone()))
             .collect()
+    }
+
+    // An extraction may notice something outside the search shortlist.
+    // Its proposed relation is discarded. Only the two eligible IDs enter
+    // the same independent review as text and vector candidates.
+    fn include_suggestions(
+        &self,
+        nodes: &[OrganizerContextNode],
+        owners: &BTreeMap<String, String>,
+        pairs: &mut Vec<(String, String)>,
+    ) {
+        if !self
+            .progress
+            .files
+            .values()
+            .any(|t| !t.candidates.is_empty())
+        {
+            return;
+        }
+        let by_id: BTreeMap<_, _> = nodes.iter().map(|n| (&n.id, n)).collect();
+        let mut seen: BTreeSet<_> = pairs.iter().map(|(a, b)| key(a, b)).collect();
+        for (path, task) in &self.progress.files {
+            for (a, b) in &task.candidates {
+                let (Some(left), Some(right)) = (by_id.get(a), by_id.get(b)) else {
+                    continue;
+                };
+                if !left.owned
+                    || owners.get(a) != Some(path)
+                    || right.cites_source(path)
+                    || left.edges.iter().any(|e| e.target == *b)
+                    || right.edges.iter().any(|e| e.target == *a)
+                    || !seen.insert(key(a, b))
+                {
+                    continue;
+                }
+                pairs.push((a.clone(), b.clone()));
+            }
+        }
     }
 
     pub(super) fn link_status(
@@ -279,7 +372,12 @@ impl Queue {
             "idle"
         } else if extracting {
             "extract"
-        } else if done > 0 && plan.is_none() {
+        } else if done > 0
+            && (plan.is_none()
+                || (left < BATCH
+                    && self.progress.claim.is_none()
+                    && plan.is_some_and(|p| p.building())))
+        {
             "scan"
         } else if left > 0 && (*pending == 0 || waiting) {
             "waiting"
@@ -290,6 +388,11 @@ impl Queue {
         };
         let mut result = json!({"phase":phase,"total":total,"extracted":done,
             "checked":checked,"checks":checked+left,"links":plan.map_or(0,|p|p.links)});
+        if plan.and_then(|p| p.stamp.as_deref()) == Some(FAILED_INDEX) {
+            result["index_failed"] = json!(true);
+            *retryable = true;
+            review.push((0, json!({"path":"","reason":"localIndex"})));
+        }
         if let Some((indexed, total)) = plan.and_then(|p| p.vectors) {
             result["vectors"] = json!({"indexed":indexed,"total":total});
         }
@@ -418,7 +521,29 @@ impl Queue {
         {
             return Ok(None);
         }
-        let stamp = organizer_vector_stamp(&self.root, &self.home);
+        // Only a completed local pass gets a durable model stamp. A worker
+        // finishing (or interrupted by restart) wakes exactly one new ranking.
+        let mut stamp = match self.grant.retrieval {
+            Retrieval::Off => Some("terms-v2".into()),
+            Retrieval::Plugin => organizer_vector_stamp(&self.root, &self.home),
+            Retrieval::Local => {
+                let mut value = MODEL.to_owned();
+                if let Some(plan) = self.progress.linking.plan.as_mut() {
+                    if plan.building() {
+                        let key = plan.stamp.as_deref().unwrap();
+                        if let Some(done) = bridge.organizer_index.pending(key) {
+                            value = key.to_owned();
+                            if let Some((indexed, total)) = &mut plan.vectors {
+                                *indexed = done.min(*total);
+                            }
+                        }
+                    } else if plan.stamp.as_deref() == Some(FAILED_INDEX) {
+                        value = FAILED_INDEX.to_owned();
+                    }
+                }
+                Some(value)
+            }
+        };
         let graph = bridge.with_controller(|wb| {
             origin.check(wb)?;
             Ok(wb
@@ -470,13 +595,38 @@ impl Queue {
                     .all(|p| versions.contains_key(&p.a) && versions.contains_key(&p.b))
         });
         if !current {
-            let found = organizer_pairs(&self.root, &self.home, &nodes, &hints, |a, b| {
-                self.progress.linking.decided.contains_key(&key(a, b))
-            })?;
-            let links = cross_links(&nodes, &owners).len();
+            let reviewed =
+                |a: &str, b: &str| self.progress.linking.decided.contains_key(&key(a, b));
+            let mut found = if self.plugin_retrieval() {
+                organizer_pairs(&self.root, &self.home, &nodes, &hints, reviewed)?
+            } else {
+                let mut vectors = std::collections::HashMap::new();
+                let mut progress = None;
+                if self.grant.retrieval == Retrieval::Local {
+                    let total = nodes.iter().filter(|n| n.owned).count();
+                    match bridge.organizer_index.request(&self.root, &nodes) {
+                        IndexStatus::Ready(rows) => {
+                            stamp = Some(MODEL.into());
+                            progress = Some((rows.len(), total));
+                            vectors = rows;
+                        }
+                        IndexStatus::Pending(key, done) => {
+                            stamp = Some(key);
+                            progress = Some((done, total));
+                        }
+                        IndexStatus::Failed => stamp = Some(FAILED_INDEX.into()),
+                    }
+                }
+                let mut local =
+                    organizer_pairs_local(&self.root, &nodes, &hints, reviewed, &vectors)?;
+                local.vectors = progress;
+                local
+            };
+            self.include_suggestions(&nodes, &owners, &mut found.pairs);
+            let links = cross_links(&nodes, &owners);
             self.progress
                 .linking
-                .replan(graph, stamp, found, links, &versions);
+                .replan(graph, stamp, found, &links, &owners, &versions);
         }
         let pairs: Vec<_> = self
             .progress
@@ -486,8 +636,19 @@ impl Queue {
             .take(BATCH)
             .cloned()
             .collect();
-        if pairs.is_empty() {
-            self.persist()?;
+        let coalesce = pairs.len() < BATCH
+            && self
+                .progress
+                .linking
+                .plan
+                .as_ref()
+                .filter(|p| p.building())
+                .and_then(|p| p.stamp.as_deref())
+                .is_some_and(|key| bridge.organizer_index.coalescing(key));
+        if pairs.is_empty() || coalesce {
+            if !current {
+                self.persist()?;
+            }
             return Ok(None);
         }
         let ids: BTreeSet<_> = pairs.iter().flat_map(|p| [&p.a, &p.b]).collect();
@@ -553,13 +714,23 @@ impl Queue {
         let batch = self.link_claim(token)?.context("Expected a link job")?;
         self.validate_link_sources(batch)?;
         let reply: Reply = serde_json::from_value(input)?;
-        let mut remaining: BTreeSet<_> = batch.pairs.iter().map(Pair::key).collect();
+        let mut remaining: BTreeMap<_, _> = batch.pairs.iter().map(|p| (p.key(), p)).collect();
         let mut links = Vec::new();
+        let mut retired = Vec::new();
         for link in reply.decisions {
-            ensure!(
-                remaining.remove(&key(&link.from, &link.target)),
-                "Unknown or duplicate pair"
-            );
+            let pair = remaining
+                .remove(&key(&link.from, &link.target))
+                .context("Unknown or duplicate pair")?;
+            if let Some(old) = &pair.previous {
+                if *old == link.relation && (pair.a == link.from || *old == "links") {
+                    continue;
+                }
+                retired.push(OrganizerLink {
+                    from: pair.a.clone(),
+                    target: pair.b.clone(),
+                    relation: old.clone(),
+                });
+            }
             if link.relation != "none" {
                 links.push(link);
             }
@@ -571,7 +742,7 @@ impl Queue {
             .map(|p| (p.clone(), self.progress.files[p].state.clone()))
             .collect();
         let before = vault.db().project_revision()?;
-        let next = vault.apply_organizer_links(&states, &batch.expected, &links)?;
+        let next = vault.reconcile_organizer_links(&states, &batch.expected, &links, &retired)?;
         let reviewed: BTreeMap<_, _> = batch
             .pairs
             .iter()
@@ -589,11 +760,11 @@ impl Queue {
         if let Some(plan) = l.plan.as_mut() {
             plan.pending.retain(|p| !reviewed.contains_key(&p.key()));
             plan.checked += reviewed.len();
-            plan.links += links.len();
+            plan.links = plan.links.saturating_sub(retired.len()) + links.len();
             // Our own edge-only mutation does not change the evidence used by
             // the remaining decisions or invalidate their endpoint versions.
             let after = vault.db().project_revision()?;
-            let expected = if links.is_empty() {
+            let expected = if links.is_empty() && retired.is_empty() {
                 before.graph
             } else {
                 before.generation + 1
@@ -603,6 +774,9 @@ impl Queue {
             if before.graph == plan.graph && after.graph == expected {
                 plan.graph = after.graph;
             }
+        }
+        for link in retired {
+            l.linked_at.remove(&key(&link.from, &link.target));
         }
         for link in links {
             l.linked_at.insert(key(&link.from, &link.target), now_ms());

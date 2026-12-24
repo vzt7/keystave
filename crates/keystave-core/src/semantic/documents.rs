@@ -27,6 +27,17 @@ pub(super) struct IndexableNodeDoc {
 }
 
 impl IndexableNodeDoc {
+    pub(super) fn local_point(id: String, content: String) -> Self {
+        Self {
+            node_id: id,
+            branch_id: MAIN_BRANCH.into(),
+            tier: "case".into(),
+            text_hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
+            chunks: vec![content],
+            body_spans: Vec::new(),
+        }
+    }
+
     pub(super) fn excerpt(&self, window: usize) -> &str {
         self.body_spans
             .get(window)

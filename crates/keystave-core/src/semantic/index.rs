@@ -87,8 +87,11 @@ impl VectorIndex {
     pub(super) fn open(project_root: &Path) -> Result<Self> {
         let ks_dir = project_root.join(".keystave");
         fs::create_dir_all(&ks_dir)?;
-        let path = ks_dir.join(VECTORS_DB_FILE);
-        let conn = Connection::open(&path)?;
+        Self::open_path(&ks_dir.join(VECTORS_DB_FILE), OpenFlags::default())
+    }
+
+    fn open_path(path: &Path, flags: OpenFlags) -> Result<Self> {
+        let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(Duration::from_millis(5_000))?;
         let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if uv > VECTORS_DB_VERSION {
@@ -260,4 +263,76 @@ impl VectorIndex {
         }
         Ok(candidates)
     }
+}
+
+/// Project-local organizer cache. The host supplies already scoped point bodies
+/// and the encoder. Sharing the graph index format, but not its file, keeps an
+/// optional provider rebuild from evicting the bundled model or vice versa.
+pub fn index_organizer_points(
+    root: &Path,
+    model: &str,
+    width: usize,
+    inputs: Vec<(String, String)>,
+    mut encode: impl FnMut(&str) -> anyhow::Result<Vec<f32>>,
+    mut progress: impl FnMut(usize) -> bool,
+) -> anyhow::Result<HashMap<String, Vec<f32>>> {
+    use super::codec::{decode_unit_f16_le, normalize_unit_f32};
+    use crate::graph::MAIN_BRANCH;
+    use anyhow::ensure;
+
+    ensure!(progress(0), "Index cancelled");
+    let mut index = VectorIndex::open_path(
+        &root
+            .canonicalize()?
+            .join(".keystave/organizer-vectors.sqlite"),
+        OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    let existing = index.metadata()?;
+    let docs: Vec<_> = inputs
+        .into_iter()
+        .map(|(id, text)| IndexableNodeDoc::local_point(id, text))
+        .collect();
+    let hashes = docs
+        .iter()
+        .map(|d| (d.node_id.clone(), d.text_hash.clone()))
+        .collect::<HashMap<_, _>>();
+    let ids = hashes.keys().cloned().collect();
+    let mut rows = HashMap::new();
+    for (id, blob) in index.candidates(MAIN_BRANCH, model, width, &ids, &hashes)? {
+        if blob.len() != width * 2 {
+            continue;
+        }
+        if let Some(unit) = decode_unit_f16_le(&blob) {
+            rows.insert(id, unit);
+        }
+    }
+    ensure!(progress(rows.len()), "Index cancelled");
+    let desired = ids
+        .into_iter()
+        .map(|id| (id, MAIN_BRANCH.to_owned()))
+        .collect();
+    let missing = docs
+        .into_iter()
+        .filter(|d| !rows.contains_key(&d.node_id))
+        .collect::<Vec<_>>();
+    for batch in missing.chunks(32) {
+        let mut vectors = Vec::with_capacity(batch.len());
+        for doc in batch {
+            ensure!(progress(rows.len() + vectors.len()), "Index cancelled");
+            let v = encode(&doc.chunks[0])?;
+            ensure!(v.len() == width, "Unexpected organizer embedding width");
+            vectors.push(normalize_unit_f32(&v)?);
+        }
+        ensure!(progress(rows.len() + vectors.len()), "Index cancelled");
+        let packed = NodeVectors::pack(batch, &vectors)?;
+        index.write_batch(model, batch, &packed)?;
+        for (doc, blob) in batch.iter().zip(&packed.blobs) {
+            let unit =
+                decode_unit_f16_le(blob).ok_or_else(|| anyhow::anyhow!("Invalid local vector"))?;
+            rows.insert(doc.node_id.clone(), unit);
+        }
+    }
+    ensure!(progress(rows.len()), "Index cancelled");
+    index.prune(&existing, &desired)?;
+    Ok(rows)
 }

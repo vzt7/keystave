@@ -2,9 +2,9 @@
 //! edges. Node fields and the existing edge set always come from Markdown.
 
 use super::{
-    digest, fingerprint, invalid, organized_case, read_optional, source_path_guard, AstNode,
-    CaseWrite, OrganizerContextNode, OrganizerEdge, OrganizerState, Result, UpsertCaseRequest,
-    UpsertNodeInput, Vault, CASE, CASE_PATH,
+    digest, fingerprint, invalid, organized_case, positive_group, read_optional, source_path_guard,
+    AstNode, CaseWrite, OrganizerContextNode, OrganizerEdge, OrganizerState, Result,
+    UpsertCaseRequest, UpsertNodeInput, Vault, CASE, CASE_PATH,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -236,6 +236,19 @@ impl Vault {
         expected: &BTreeMap<String, String>,
         links: &[OrganizerLink],
     ) -> Result<BTreeMap<String, OrganizerState>> {
+        self.reconcile_organizer_links(states, expected, links, &[])
+    }
+
+    /// The host supplies the exact old edges from a leased review, never
+    /// the model. Replacing or withdrawing them requires the same verified
+    /// managed owner and current source as adding a new edge.
+    pub fn reconcile_organizer_links(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        links: &[OrganizerLink],
+        retired: &[OrganizerLink],
+    ) -> Result<BTreeMap<String, OrganizerState>> {
         let paths = owners(states)?;
         self.with_write_batch(|vault| {
             vault.check_link_sources(states)?;
@@ -264,7 +277,7 @@ impl Vault {
             }
             let mut reserved = vault.linked_pairs(expected)?;
             let mut updates = BTreeMap::<String, UpsertNodeInput>::new();
-            for link in links {
+            for link in retired.iter().chain(links) {
                 if link.from == link.target
                     || !expected.contains_key(&link.from)
                     || !expected.contains_key(&link.target)
@@ -276,20 +289,30 @@ impl Vault {
                 {
                     return Err(invalid("unauthorized link or relation"));
                 }
+            }
+            for edge in retired {
+                if paths.get(edge.from.as_str()) == paths.get(edge.target.as_str()) {
+                    return Err(invalid("review cannot remove a within-note edge"));
+                }
+                let input = updates
+                    .entry(edge.from.clone())
+                    .or_insert_with(|| managed[&edge.from].to_upsert_node_input());
+                let group = positive_group(input, &edge.relation)?;
+                let target = format!("#{}", edge.target);
+                let Some(index) = group.iter().position(|id| id == &target) else {
+                    return Err(invalid("prior link changed during review"));
+                };
+                group.remove(index);
+                reserved.remove(&pair(&edge.from, &edge.target));
+            }
+            for link in links {
                 if !reserved.insert(pair(&link.from, &link.target)) {
                     continue;
                 }
                 let input = updates
                     .entry(link.from.clone())
                     .or_insert_with(|| managed[&link.from].to_upsert_node_input());
-                let group = match link.relation.as_str() {
-                    "causes" => &mut input.causes,
-                    "supports" => &mut input.supports,
-                    "depends_on" => &mut input.depends_on,
-                    "links" => &mut input.links,
-                    _ => unreachable!(),
-                };
-                group.push(link.target.clone());
+                positive_group(input, &link.relation)?.push(link.target.clone());
             }
             let mut next = states.clone();
             if !updates.is_empty() {
@@ -298,6 +321,7 @@ impl Vault {
                     case_id: CASE.to_owned(),
                     section_heading: Some("Notes".to_owned()),
                     nodes: updates.into_values().collect(),
+                    allow_replace_edges: !retired.is_empty(),
                     ..Default::default()
                 };
                 vault.validate_tool_sources(&request)?;

@@ -302,14 +302,13 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - Only use `answerAgentQuestion` keyword shortcuts when `hasLlmProvider()` is false. Guarded by `piHostTools.test.ts`.
 
 ### [PIT-39] A thinking model fails on the request after its first tool call
-- **Cause**: Providers like DeepSeek thinking mode reject tool-call history missing `reasoning_content`, and transient 5xx/429 errors aborted turns immediately.
-- **Rule**: Replay non-empty thinking as `reasoning_content` and retry `isTransientProviderError` before streaming starts ([assistant.md](../modules/assistant.md)).
-- **Guard**: `piLlmStream.test.ts` reasoning replay and retry tests.
+- DeepSeek can reject incomplete tool history. Replay non-empty `reasoning_content` and retry `isTransientProviderError` only before streaming. See `piLlmStream.test.ts`.
 
 ### [PIT-40] Assistant reply, write card and follow-up chips stack with no spacing
-- **Cause**: Inline `style.display = "block"` on `<pi-*>` elements overrode `.ap-msg` flex layout.
-- **Rule**: Style `<pi-*>` custom elements (`piWebUiComponents.ts`) exclusively in `agent.css` ([assistant.md](../modules/assistant.md)).
-- **Guard**: `workbench.test.ts` flex-gap check.
+- Inline display overrides `.ap-msg` flex layout. Style `<pi-*>` elements in `agent.css`. Guarded by `workbench.test.ts`.
+
+### [PIT-78] Valid organizer calls fail on coalesced SSE deltas
+- Join only index-zero argument fragments of the same named call. Reject parallel calls and truncated streams. Guarded by `agentRelay.test.ts`.
 
 ### [PIT-77] Late jumps steal focus
 - Cancel on takeover, even before the first tool. See `AgentGuideIsland.test.tsx`.

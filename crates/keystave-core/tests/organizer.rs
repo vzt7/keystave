@@ -219,7 +219,35 @@ fn another_note_can_link_to_an_existing_decision_without_acquiring_ownership() {
     let next = vault
         .apply_organizer(bus, text, &OrganizerState::default(), note.clone())
         .unwrap();
-    assert_eq!((next.node_ids.len(), next.edges), (1, 1));
+    assert_eq!((next.node_ids.len(), next.edges), (1, 0));
+    assert_eq!(next.candidates.len(), 1);
+    let (from, target) = next.candidates.first().unwrap();
+    assert_eq!((from, target), (&next.node_ids[0], &first.node_ids[0]));
+    assert_eq!(
+        vault.recall(&RecallRequest::default()).unwrap().edges.len(),
+        1
+    );
+    let states = std::collections::BTreeMap::from([
+        (bus.to_owned(), next.state.clone()),
+        (PATH.to_owned(), first.state.clone()),
+    ]);
+    let expected = vault
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|n| (n.id.clone(), keystave_core::vault::organizer_revision(n)))
+        .collect();
+    let updated = vault
+        .apply_organizer_links(
+            &states,
+            &expected,
+            &[keystave_core::vault::OrganizerLink {
+                from: from.clone(),
+                target: target.clone(),
+                relation: "links".into(),
+            }],
+        )
+        .unwrap();
     // The same record may already be in recent captures or recall.
     let context = vault.organizer_context(PATH, &first.state).unwrap();
     let related: Vec<_> = context.iter().filter(|n| !n.owned).collect();
@@ -232,7 +260,9 @@ fn another_note_can_link_to_an_existing_decision_without_acquiring_ownership() {
     assert_eq!(graph.edges.len(), 2);
     let before = fs::read(tmp.path().join(CASE)).unwrap();
     note.nodes[0].key = first.node_ids[1].clone();
-    assert!(vault.apply_organizer(bus, text, &next.state, note).is_err());
+    assert!(vault
+        .apply_organizer(bus, text, &updated[bus], note)
+        .is_err());
     assert!(vault
         .apply_organizer(bus, text, &first.state, proposal())
         .is_err());
@@ -553,8 +583,11 @@ fn a_semantic_hit_is_a_read_only_target_bound_to_the_full_current_node() {
     let saved = vault
         .apply_organizer_with_matches(PATH, NOTE, &first.state, linked, &fresh)
         .unwrap();
-    assert_eq!(saved.edges, 2);
-    assert!(fs::read_to_string(tmp.path().join(CASE))
+    assert_eq!(saved.edges, 1);
+    assert!(saved
+        .candidates
+        .contains(&(saved.aliases["meeting"].clone(), "prior".into())));
+    assert!(!fs::read_to_string(tmp.path().join(CASE))
         .unwrap()
         .contains("-> links: #prior"));
     assert_eq!(fs::read(file).unwrap(), unchanged);
@@ -692,6 +725,64 @@ mod link_review {
         assert!(vault
             .apply_organizer_links(&updated, &expected, &links)
             .is_err());
+    }
+
+    #[test]
+    fn link_review_can_replace_and_retire_only_the_leased_managed_edge() {
+        let (tmp, mut vault) = fixture();
+        let file = tmp.path().join(CASE);
+        let manual = tmp.path().join(".keystave/cases/manual.md");
+        let external =
+            "---\ncase_id: manual\ntitle: Manual\n---\n- [fact] #hours Available until nine\n";
+        fs::write(&manual, external).unwrap();
+        let club = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
+            .unwrap();
+        let meeting = &club.aliases["meeting"];
+        let reason = &club.aliases["reason"];
+        let states = BTreeMap::from([(PATH.into(), club.state)]);
+        let original = fs::read_to_string(&file).unwrap();
+        let expected = revisions(&vault);
+        let related = link(meeting, "hours", "links");
+        let dependency = link(meeting, "hours", "depends_on");
+        let accepted = vault
+            .apply_organizer_links(&states, &expected, std::slice::from_ref(&related))
+            .unwrap();
+        let written = fs::read_to_string(&file).unwrap();
+        // An omitted cross-note edge survives the extraction stage.
+        let saved = vault
+            .apply_organizer(PATH, NOTE, &accepted[PATH], proposal())
+            .unwrap();
+        assert!(saved.mutation_id.is_none());
+        for invalid in [
+            link(meeting, "hours", "supports"),
+            link("hours", meeting, "links"),
+            link(meeting, reason, "causes"),
+        ] {
+            assert!(vault
+                .reconcile_organizer_links(&accepted, &expected, &[], &[invalid])
+                .is_err());
+            assert_eq!(fs::read_to_string(&file).unwrap(), written);
+        }
+        let changed = vault
+            .reconcile_organizer_links(
+                &accepted,
+                &expected,
+                std::slice::from_ref(&dependency),
+                &[related],
+            )
+            .unwrap();
+        let revised = fs::read_to_string(&file).unwrap();
+        assert!(revised.contains("<- depends_on: #hours"));
+        assert!(!revised.contains("-> links: #hours"));
+        assert!(revised.contains(&format!("<- causes: #{reason}")));
+        vault
+            .reconcile_organizer_links(&changed, &expected, &[], &[dependency])
+            .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        assert_eq!(fs::read_to_string(&manual).unwrap(), external);
+        vault.undo_mutation(None).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), revised);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "#components/icon";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "#components/ui/select";
 import { Button } from "#components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -9,7 +10,7 @@ import { DestinationPicker, fmt, ScopePicker } from "./OrganizerFolders.tsx";
 import { OrganizerLinks, type Browse } from "./OrganizerLinks.tsx";
 import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { captureScope } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, pauseOrganizer, organizerStore, retryOrganizer, type OrganizerProgress } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval, type OrganizerProgress } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -51,7 +52,7 @@ function ProgressRow({ label, current, total }: { label: string; current: number
   );
 }
 
-function Progress({ progress: p }: { progress: OrganizerProgress }) {
+function Progress({ progress: p, local }: { progress: OrganizerProgress; local: boolean }) {
   // Extraction invalidates the previous plan. Wait for the new count before
   // reporting zero links or showing a 0/0 candidate progress bar.
   const planned = p.phase !== "scan" && (p.phase !== "extract" || p.checks > 0 || p.links > 0);
@@ -66,7 +67,8 @@ function Progress({ progress: p }: { progress: OrganizerProgress }) {
           {planned && <p>{tf("organizer.links", { n: p.links })}</p>}
         </>
       )}
-      {p.vectors && <ProgressRow label={t("organizer.vectorIndex")} current={p.vectors.indexed} total={p.vectors.total} />}
+      {p.vectors && (!local || p.vectors.indexed < p.vectors.total) && <ProgressRow label={t(local ? "organizer.localIndex" : "organizer.vectorIndex")} current={p.vectors.indexed} total={p.vectors.total} />}
+      {!local && p.phase === "idle" && p.vectors && p.vectors.indexed < p.vectors.total && <p>{t("organizer.partialIndex")}</p>}
     </section>
   );
 }
@@ -116,12 +118,12 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, sele
   return (
     <section className="ks-review-item">
       <p>{reason}</p>
-      <button type="button" className="ks-review-source" title={path} disabled={!available || saving}
+      {path && <button type="button" className="ks-review-source" title={path} disabled={!available || saving}
         onClick={() => { close(); openSource(path); }}>
         <Icon name="sourceNote" />
         {available && <span>{t("organizer.source")}</span>}
         <span className="truncate">{path}</span>
-      </button>
+      </button>}
       {(first || id) && (
         <div className="flex flex-wrap items-center gap-1">
           {first && <Button size="sm" variant="ghost" className="ks-review-canvas" disabled={saving}
@@ -162,7 +164,9 @@ export function OrganizerDialog(props: Props) {
   const initialModel = useRef(modelIdentity(snapshot));
   const scope = state.project;
   const model = modelLabel(snapshot);
-  const showVectors = state.progress?.vectors || wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled;
+  const [retrieval, setRetrieval] = useState<Retrieval>(state.retrieval);
+  const plugin = wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled;
+  const needsPlugin = retrieval === "plugin" && !plugin;
   const canRetry = state.retryable && state.enabled && state.ready && !state.busy;
   const reviewLabel = tf("organizer.review", { n: state.review.length });
   const project = activeProjectDisplayLabel(snapshot);
@@ -171,7 +175,7 @@ export function OrganizerDialog(props: Props) {
     [snapshot.vault_files, snapshot.source_dirs, capture, selection, previous]);
   const shared = { index, capture, project, selection, saving };
   const invalid = !selection.entire && ![...selection.rules.values()].some(Boolean);
-  const changed = !state.enabled || !equalSelection(selection, previous);
+  const changed = retrieval !== state.retrieval || !state.enabled || !equalSelection(selection, previous);
   const running = state.enabled && state.ready && state.progress && ["scan", "link", "extract"].includes(state.progress.phase);
   const overview = screen === "overview" && !browse;
   const settings = screen === "settings";
@@ -182,7 +186,10 @@ export function OrganizerDialog(props: Props) {
   }[screen];
   function go(next: Screen) {
     setError("");
-    if (next === "settings" && screen === "overview") change(selectionOf(state));
+    if (next === "settings" && screen === "overview") {
+      change(selectionOf(state));
+      setRetrieval(state.retrieval);
+    }
     choose(undefined);
     setScreen(next);
   }
@@ -213,7 +220,7 @@ export function OrganizerDialog(props: Props) {
   }
   const retry = canRetry && <Button id="organizer-retry" disabled={saving}
     onClick={() => void submit(retryOrganizer)}>{t("organizer.retry")}</Button>;
-  const apply = selection.entire ? "organizer.confirmAll" : state.enabled ? "organizer.authorizeChange" : "organizer.authorize";
+  const apply = state.enabled && equalSelection(selection, previous) ? "organizer.saveMatching" : selection.entire ? "organizer.confirmAll" : state.enabled ? "organizer.authorizeChange" : "organizer.authorize";
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !saving) close(); }}>
@@ -237,6 +244,20 @@ export function OrganizerDialog(props: Props) {
           {settings && <>
             {state.reauthorize && <p role="status">{t("organizer.renewHint")}</p>}
             <ScopePicker {...shared} change={change} />
+            <div className="ks-org-row justify-between">
+              <label htmlFor="organizer-retrieval">{t("organizer.retrieval")}</label>
+              <Select value={retrieval} disabled={saving} onValueChange={value => { if (value) setRetrieval(value); }}>
+                <SelectTrigger id="organizer-retrieval" className="w-fit">{t(`organizer.retrieval.${retrieval}`)}</SelectTrigger>
+                <SelectContent>{(["local", "plugin", "off"] as const).map(mode =>
+                  <SelectItem key={mode} value={mode}>{t(`organizer.retrieval.${mode}`)}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            {retrieval === "plugin" && <div className="ks-org-row justify-between">
+              <p>{t(needsPlugin ? "organizer.enablePlugin" : "organizer.pluginHint")}</p>
+              <Button variant="ghost" size="sm" onClick={() => { close(); openSettingsModalAtTab("plugins"); }}>
+                {t("organizer.pluginSettings")}<Icon name="arrowRight" />
+              </Button>
+            </div>}
             {!state.ready && <p>{tf("organizer.requirements", {
               risky: t("onboarding.permConfirmRisky"), auto: t("onboarding.permAutonomous"),
             })}</p>}
@@ -253,7 +274,8 @@ export function OrganizerDialog(props: Props) {
               {model && <span className="ks-capture-model"><Icon name="chip" />{model}</span>}
               <p>{t("organizer.disclosure")}</p>
               <p>{t("organizer.cost")}</p>
-              {showVectors && <p>{t("organizer.vectorDisclosure")}</p>}
+              <p>{t(`organizer.retrievalHint.${retrieval}`)}</p>
+              {plugin && <p>{t("organizer.vectorDisclosure")}</p>}
             </div>
           </>}
           {screen === "pause" && <p>{tf("organizer.pauseHint", { folder: capture })}</p>}
@@ -261,7 +283,7 @@ export function OrganizerDialog(props: Props) {
             <div className="ks-org-row justify-between">
               <div className="ks-org-status flex-1" data-tone={tone}>
                 {state.enabled && state.ready && state.progress ?
-                  <Progress progress={state.progress} /> : <h3>{label}</h3>}
+                  <Progress progress={state.progress} local={state.retrieval === "local"} /> : <h3>{label}</h3>}
               </div>
               {!!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
                 {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
@@ -283,14 +305,14 @@ export function OrganizerDialog(props: Props) {
             <Button disabled={saving} onClick={() => { close(); openSettingsModalAtTab("byok"); }}>
               {t("organizer.modelSettings")}<Icon name="arrowRight" />
             </Button> :
-            <Button id="organizer-next" disabled={saving || invalid} onClick={() => changed ? go("confirm") : close()}>
+            <Button id="organizer-next" disabled={saving || invalid || (changed && needsPlugin)} onClick={() => changed ? go("confirm") : close()}>
               {t(changed ? "organizer.next" : "organizer.doneBtn")}{changed && <Icon name="arrowRight" />}
             </Button>}
         </DialogFooter>}
         {(screen === "confirm" || screen === "pause") && <DialogFooter className="flex-row flex-wrap">
           <Button variant="ghost" disabled={saving} onClick={back}>{t(screen === "pause" ? "modal.cancelBtn" : "organizer.adjust")}</Button>
-          <Button id="organizer-apply" disabled={saving || (screen === "confirm" && (invalid || !state.ready))}
-            onClick={() => void submit(screen === "pause" ? pauseOrganizer : () => configureOrganizer(selection))}>
+          <Button id="organizer-apply" disabled={saving || (screen === "confirm" && (invalid || needsPlugin || !state.ready))}
+            onClick={() => void submit(screen === "pause" ? pauseOrganizer : () => configureOrganizer(selection, retrieval))}>
             {t(saving ? "capture.saving" : screen === "pause" ? "organizer.pause" : apply)}
           </Button>
         </DialogFooter>}

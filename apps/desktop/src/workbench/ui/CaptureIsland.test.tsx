@@ -182,6 +182,7 @@ test("directory changes work without a model, while model consent is explicit an
 test("granting the whole project takes confirmation and both retries and pausing are explicit", async () => {
   act(() => organizerStore.setState({ ready: true }));
   fireEvent.click(element("organizer-settings"));
+  expect(element("organizer-retrieval").textContent).toContain("内置语义匹配");
   expect(folder("Inbox").checked).toBe(true);
   fireEvent.click(folder("Inbox"));
   expect(element("organizer-next").disabled).toBe(true);
@@ -193,7 +194,7 @@ test("granting the whole project takes confirmation and both retries and pausing
   expect(element("organizer-apply").textContent).toContain("整个项目");
   expect(configureOrganizer).not.toHaveBeenCalled();
   await act(async () => element("organizer-apply").click());
-  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith({ entire: true, rules: new Map() });
+  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith({ entire: true, rules: new Map() }, "local");
   act(() => organizerStore.setState({
     enabled: true, retryable: true, folder: "", review: [{ path: "sources/missing.md", reason: "<b>review</b>" }],
   }));
@@ -248,7 +249,7 @@ test("editing a scope can be cancelled without losing findings or sending a requ
   expect(configureOrganizer).not.toHaveBeenCalled();
   expect(element("organizer-apply").textContent).toBe("Allow new scope");
   await act(async () => element("organizer-apply").click());
-  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith({ entire: false, rules: new Map([["Study", true]]) });
+  expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith({ entire: false, rules: new Map([["Study", true]]) }, "local");
 });
 
 test("closing a review leaves it pending, marking it reviewed acknowledges only that finding", async () => {
@@ -327,24 +328,24 @@ test("top-bar progress stays available outside the drawer and opens details with
   expect(dialog.textContent).not.toContain("跨笔记关联 0 条");
   expect(dialog.querySelectorAll("progress")).toHaveLength(1);
   act(() => organizerStore.setState({
-    busy: "sources/Inbox/batch-anchor.md",
+    retrieval: "plugin", busy: "sources/Inbox/batch-anchor.md",
     progress: { ...progress, phase: "link", extracted: 815, vectors: { indexed: 1187, total: 1649 } },
   }));
   expect(top.textContent).toBe("检查关联 28/47");
   expect(dialog.textContent).not.toContain("batch-anchor.md");
-  expect(dialog.textContent).toContain("向量索引");
+  expect(dialog.textContent).toContain("插件已索引要点");
   expect(dialog.querySelectorAll("progress")).toHaveLength(3);
   fireEvent.click(element("organizer-edit"));
   fireEvent.click(element("organizer-all"));
-  fireEvent.click(element("organizer-next"));
-  expect(dialog.textContent).toContain("授权本项目索引原文");
-  fireEvent.click(element("organizer-back"));
+  expect(element("organizer-next").disabled).toBe(true);
+  expect(dialog.textContent).toContain("请先启用「语义向量召回」");
   fireEvent.click(element("organizer-back"));
   const finished = { ...progress, extracted: 815, checked: 47 };
   act(() => organizerStore.setState({
     pending: 0, busy: "", progress: { ...finished, phase: "idle", vectors: { indexed: 1187, total: 1649 } },
   }));
-  expect(top.textContent).toBe("向量索引 1187/1649");
+  expect(top.textContent).toBe("整理就绪");
+  expect(dialog.textContent).toContain("可在插件设置里更新索引");
   act(() => organizerStore.setState({ progress: { ...finished, phase: "waiting" } }));
   expect(top.textContent).toBe("等待处理");
   expect(dialog.textContent).not.toContain("向量");

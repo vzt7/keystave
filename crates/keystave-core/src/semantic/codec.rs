@@ -115,6 +115,25 @@ pub(super) fn append_unit_f16_le(blob: &mut Vec<u8>, unit: &[f32]) {
     }
 }
 
+pub(super) fn is_unit(unit: &[f32]) -> bool {
+    let norm: f32 = unit.iter().map(|v| v * v).sum();
+    (0.99..=1.01).contains(&norm)
+}
+
+pub(super) fn decode_unit_f16_le(blob: &[u8]) -> Option<Vec<f32>> {
+    let (values, rest) = blob.as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    let unit: Vec<_> = values
+        .iter()
+        .map(|&v| f16_to_f32(u16::from_le_bytes(v)))
+        .collect();
+    // Stored windows are already normalized. Skip damaged rows, including
+    // non-finite values and vectors from a different width.
+    is_unit(&unit).then_some(unit)
+}
+
 pub(super) fn dot_unit_f32_f16_le(q_unit: &[f32], blob: &[u8]) -> f32 {
     if blob.len() != q_unit.len() * 2 {
         return 0.0;

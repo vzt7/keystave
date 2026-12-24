@@ -12,13 +12,14 @@ from urllib.parse import quote
 
 # Each row requires both editions of every installer and a single CLI archive.
 ROWS = (
-    ("**macOS** Apple Silicon", "aarch64-apple-darwin", ("DMG",)),
-    ("**macOS** Intel", "x86_64-apple-darwin", ("DMG",)),
-    ("**Windows** x64", "x86_64-pc-windows-msvc", ("EXE", "MSI")),
-    ("**Windows** ARM64", "aarch64-pc-windows-msvc", ("EXE",)),
-    ("**Linux** x64", "x86_64-unknown-linux-gnu", ("DEB", "RPM")),
-    ("**Linux** ARM64", "aarch64-unknown-linux-gnu", ("DEB", "RPM")),
+    ("**macOS** Apple Silicon (arm64)", "aarch64-apple-darwin", ("DMG",)),
+    ("**macOS** Intel (x86_64)", "x86_64-apple-darwin", ("DMG",)),
+    ("**Windows** x64 (x86_64)", "x86_64-pc-windows-msvc", ("EXE", "MSI")),
+    ("**Windows** ARM64 (aarch64)", "aarch64-pc-windows-msvc", ("EXE",)),
+    ("**Linux** x86_64 (amd64)", "x86_64-unknown-linux-gnu", ("DEB", "RPM")),
+    ("**Linux** aarch64 (arm64)", "aarch64-unknown-linux-gnu", ("DEB", "RPM")),
 )
+LINK_GAP = "&nbsp;" * 3
 START = "<!-- keystave-downloads:start -->"
 END = "<!-- keystave-downloads:end -->"
 # Recognize only the old generated table and its checksum line in reused drafts.
@@ -45,7 +46,7 @@ def render(release: dict, repo: str, tag: str) -> str:
             raise ValueError(f"Expected one uploaded asset matching {pattern}, found {matches}")
         name = matches[0]
         if show_size:
-            label += f" ({assets[name] / 2**20:.1f} MiB)"
+            label += f"&nbsp;({assets[name] / 2**20:.1f}&nbsp;MiB)"
         return f"[{label}]({base}{quote(name, safe='')})"
 
     lines = [
@@ -63,7 +64,7 @@ def render(release: dict, repo: str, tag: str) -> str:
     version = re.escape(tag[1:]).replace(r"\+", "[+.]")
     for platform, target, formats in ROWS:
         arch = r"(?:aarch64|arm64)" if target.startswith("aarch64") else r"(?:x64|x86_64|amd64)"
-        cells = [platform]
+        cells = [platform.replace(" ", "&nbsp;")]
         for prefix in ("", "bundled-"):
             links = []
             for fmt in formats:
@@ -75,7 +76,7 @@ def render(release: dict, repo: str, tag: str) -> str:
                     "MSI": rf"_{arch}(?:_[a-z]+-[a-z]+)?",
                 }.get(fmt, rf"_{arch}")
                 links.append(link(rf"{prefix}Keystave[_-]{version}{suffix}\.{fmt}", fmt.lower()))
-            cells.append("<br>".join(links))
+            cells.append(LINK_GAP.join(links))
         ext = "zip" if "windows" in target else "tar.gz"
         cells.append(link(re.escape(f"keystave-cli-{tag}-{target}.{ext}"), ext))
         lines.append("| " + " | ".join(cells) + " |")
@@ -115,12 +116,16 @@ def self_test() -> None:
     output = notes(names + ["latest.json", stem + "_x64.app.tar.gz", stem + "_x64.dmg.sig"], manual)
     assert output.endswith(manual) and "·" not in output
     assert "| Platform | On demand | Model included | CLI & MCP |" in output
-    assert len(re.findall(r"\[(?:dmg|exe|msi|deb|rpm|zip|tar\.gz) \(1\.0 MiB\)\]", output)) == 24
-    for row in output.splitlines():
-        if row.startswith("| **"):
-            _, on_demand, bundled, _ = row.strip("|").split("|")
-            assert "/bundled-" not in on_demand
-            assert all("/bundled-Keystave" in link for link in bundled.split("<br>"))
+    assert len(re.findall(r"\[(?:dmg|exe|msi|deb|rpm|zip|tar\.gz) \(1\.0 MiB\)\]", output.replace("&nbsp;", " "))) == 24
+    rows = [line for line in output.splitlines() if line.startswith("| **")]
+    assert len(rows) == len(ROWS) and "<br" not in output
+    for row, (_, target, formats) in zip(rows, ROWS):
+        platform, on_demand, bundled, cli = (cell.strip() for cell in row.strip("|").split("|"))
+        assert all(" " not in cell for cell in (platform, on_demand, bundled, cli))
+        assert ("x86_64" if target.startswith("x86_64") else "arm64") in platform.lower()
+        assert on_demand.count(LINK_GAP) == bundled.count(LINK_GAP) == len(formats) - 1
+        assert "/bundled-" not in on_demand
+        assert all("/bundled-Keystave" in link for link in bundled.split(LINK_GAP))
     assert notes(names[::-1], output) == output
     assert "Keystave_0.2.0-rc.1.build_x64.dmg" in notes(
         [n.replace("+", ".") if n.endswith(".dmg") else n for n in names]

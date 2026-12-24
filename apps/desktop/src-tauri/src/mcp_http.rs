@@ -773,6 +773,8 @@ mod tests {
             &json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": { "_meta": base_meta } }),
         );
         assert_eq!(s1, 200);
+        assert_eq!(r1["result"]["ttlMs"], 0);
+        assert_eq!(r1["result"]["cacheScope"], "private");
         assert!(r1["result"]["instructions"]
             .as_str()
             .unwrap_or("")

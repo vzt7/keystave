@@ -178,6 +178,31 @@ fn upsert_writes_the_advertised_sources_as_citations() {
 }
 
 #[test]
+fn only_modern_discovery_and_catalogs_include_private_cache_hints() {
+    let (_tmp, mut vault) = fresh_vault();
+    for method in ["server/discover", "tools/list", "prompts/list"] {
+        let reply = rpc(&mut vault, method, json!({}));
+        let result = &reply["result"];
+        assert_eq!(result["ttlMs"], 0, "{method}");
+        assert_eq!(result["cacheScope"], "private", "{method}");
+    }
+    for method in ["tools/list", "prompts/list"] {
+        let reply = raw(&mut vault, method, json!({}));
+        let result = reply["result"].as_object().unwrap();
+        assert!(!result.contains_key("ttlMs"));
+        assert!(!result.contains_key("cacheScope"));
+    }
+    let reply = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_overview", "arguments": {} }),
+    );
+    let result = reply["result"].as_object().unwrap();
+    assert!(!result.contains_key("ttlMs"));
+    assert!(!result.contains_key("cacheScope"));
+}
+
+#[test]
 fn requests_are_stateless_and_versioned() {
     let (_tmp, mut vault) = fresh_vault();
     let discover = rpc(&mut vault, "server/discover", json!({}));

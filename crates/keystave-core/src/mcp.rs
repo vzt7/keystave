@@ -595,7 +595,7 @@ fn handle_rpc_request_internal(
             jsonrpc: "2.0",
             id,
             result: Some(match era {
-                McpProtocolEra::Modern2026 => complete(result),
+                McpProtocolEra::Modern2026 => complete(method, result),
                 McpProtocolEra::LegacyHandshake => result,
             }),
             error: None,
@@ -797,8 +797,13 @@ fn get_prompt(vault: Option<&mut Vault>, params: &Value) -> Result<Value, JsonRp
 
 /// Stamps a `2026-07-28` result: `resultType` (unless it is already `input_required`) and
 /// `_meta["io.modelcontextprotocol/serverInfo"]`.
-fn complete(mut result: Value) -> Value {
+fn complete(method: &str, mut result: Value) -> Value {
     if let Some(obj) = result.as_object_mut() {
+        // CacheableResult requires explicit freshness and scope, even when caching is disabled.
+        if matches!(method, "server/discover" | "tools/list" | "prompts/list") {
+            obj.insert("ttlMs".into(), json!(0));
+            obj.insert("cacheScope".into(), json!("private"));
+        }
         obj.entry("resultType").or_insert_with(|| json!("complete"));
         let meta = obj.entry("_meta").or_insert_with(|| json!({}));
         if let Some(meta) = meta.as_object_mut() {

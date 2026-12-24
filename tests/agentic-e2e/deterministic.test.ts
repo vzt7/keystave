@@ -6,6 +6,9 @@
 // `keystave_undo` against a local mock OpenAI-compatible SSE server.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
@@ -480,4 +483,91 @@ test("T1.5: the first host snapshot uses the fixture identity and bundled mode w
   assert.equal(host.snap.active_mode_schema.id, mode);
   assert.equal(context.nodes.find((node) => node.node_id === "ct-401")?.class, "decision");
   assert.deepEqual(host.snap.overview.recent_mutations, []);
+});
+
+test("T1.6: optional semantic candidates supplement the organizer and never gate a normal save", async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-optional-")));
+  const home = path.join(root, "ks-home");
+  const project = path.join(root, "project");
+  const ks = path.join(project, ".keystave");
+  fs.mkdirSync(home);
+  fs.mkdirSync(project);
+  const calls: string[] = [];
+  let offline = false;
+  const server = createServer(async (req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const data of req) body += data;
+    const { input } = JSON.parse(body);
+    calls.push(...input);
+    // Fixed vectors test host plumbing here, independent of a particular model.
+    if (offline) return res.writeHead(503).end("unavailable");
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ embeddings: input.map((s: string) => s.includes("园艺") ? [0, 1] : [1, 0]) }));
+  });
+  let host: HeadlessWorkbenchHost | undefined;
+  t.after(async () => {
+    await host?.close();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const id = "ext.semantic-recall";
+  const settings = (enabled: boolean, consent: boolean) => {
+    fs.writeFileSync(path.join(home, "plugins.json"), JSON.stringify({
+      version: 1, enabled_map: { [id]: enabled },
+      settings: { [id]: {
+        provider: "ollama", baseUrl: `http://127.0.0.1:${addr.port}`, model: "test-vector",
+        autoIndex: false, indexSourcesConsent: { [project]: consent },
+      } },
+    }));
+  };
+  settings(false, true);
+  const app = host = await HeadlessWorkbenchHost.start(null, root);
+  await app.ipc("open_or_init_project_directory", { path: project });
+  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
+  await app.ipc("configure_byok_provider", model);
+  fs.writeFileSync(path.join(ks, "plugin-state.json"), JSON.stringify({ settings: { [id]: { indexSources: true } } }));
+  const manual = path.join(ks, "cases", "archive.md");
+  const original = "---\ncase_id: archive\ntitle: 备忘\n---\n- [fact] #prior 支付接口按流水号保证幂等\n- [fact] #other 园艺课周日开班\n";
+  fs.writeFileSync(manual, original);
+  const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
+  await org("configure", { enabled: true, folder: "Inbox" });
+  const capture = async (content: string, target: string | null) => {
+    const { file_path } = (await app.ipc("capture_note", { raw_text: content })).result;
+    await org("poll", { scan: true });
+    await delay(1100);
+    const { job } = await org("poll", { scan: true });
+    assert.equal(job.content, content);
+    assert.equal(job.context.some((node: any) => node.id === "prior"), !!target);
+    assert.ok(!job.context.some((node: any) => node.id === "other"));
+    const save = (id: string | null) => org("apply", {
+      token: job.token, proposal: { nodes: [{
+        key: "n1", kind: "fact", content, line_start: 1, line_end: 1,
+        edges: id ? [{ relation: "links", target: id }] : [],
+      }], review: "" },
+    });
+    if (target) await assert.rejects(save("other"));
+    const result = await save(target);
+    assert.equal(result.last.edges, target ? 1 : 0);
+    assert.equal(fs.readFileSync(resolvePhysicalVaultPath(project, file_path), "utf8"), content);
+    assert.equal(fs.readFileSync(manual, "utf8"), original);
+  };
+
+  await capture("新桌子到了", null);
+  settings(true, false);
+  await capture("窗帘量好了", null);
+  assert.deepEqual(calls, []);
+  settings(true, true);
+  // Manual index mode. An optional query may read this index but must not update it.
+  await app.ipc("semantic_recall_sync", { wait: true });
+  calls.length = 0;
+  offline = true;
+  await capture("小区换了门锁", null);
+  offline = false;
+  await capture("我连点两回付款按钮，账单只出现一条消费记录", "prior");
+  assert.deepEqual(calls, ["小区换了门锁", "我连点两回付款按钮，账单只出现一条消费记录"]);
+  assert.match(fs.readFileSync(path.join(ks, "cases", "organized-notes.md"), "utf8"), /-> links: #prior/);
 });

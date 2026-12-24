@@ -2,7 +2,10 @@
 //! source with the managed graph, never edit the source or issue chat commands.
 use super::{ipc_payloads::OrganizerPayload, organizer_queue::Queue, TauriHostBridge, WriteOrigin};
 use anyhow::{bail, ensure, Context, Result};
-use keystave_core::Vault;
+use keystave_core::{
+    semantic::{load_semantic_config, search_organizer_seeds},
+    Vault,
+};
 use keystave_renderer::{WorkbenchController, WorkbenchRevisions};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -128,18 +131,61 @@ pub(super) fn poll(
         let vault = wb.vault.as_mut().context("No project")?;
         let context = vault.organizer_context(&job.path, &job.state)?;
         let mode = vault.active_mode_schema()?;
-        Ok(
-            json!({"token":job.token,"path":job.path,"content":job.content,"context":context,
-            "kinds":mode.kinds.keys().collect::<Vec<_>>() }),
-        )
+        let kinds = mode.kinds.keys().cloned().collect::<Vec<_>>();
+        Ok((context, kinds, vault.root().to_owned(), wb.home_dir.clone()))
     });
-    match prepared {
-        Ok(value) => result["job"] = value,
+    let (mut context, kinds, root, home) = match prepared {
+        Ok(value) => value,
         Err(e) => {
             queue.fail(&job.token, "failed")?;
             return Err(e);
         }
+    };
+    let cfg = load_semantic_config(&home, Some(&root));
+    if cfg.enabled && cfg.index_sources {
+        // A chat grant alone never allows a second endpoint to see a note.
+        // Release both locks across the optional, time-bounded embedding call.
+        queue.validate_for_relay(&job.token)?;
+        drop(queue);
+        let search =
+            search_organizer_seeds(&root, &home, &job.content, &context).unwrap_or_default();
+        let mut current = bridge.with_controller(|wb| {
+            origin.check(wb)?;
+            open(wb, Some(&p))
+        })?;
+        current.validate_for_relay(&job.token)?;
+        let latest = load_semantic_config(&home, Some(&root));
+        let authorized =
+            latest.enabled && latest.index_sources && cfg.model_key() == latest.model_key();
+        if authorized && search.needs_bg && latest.auto_index {
+            bridge
+                .semantic_indexer
+                .schedule(root, home, None, search.needs_force, false);
+        }
+        if authorized && !search.hits.is_empty() {
+            let (extra, matches) = bridge.with_controller(|wb| {
+                origin.check(wb)?;
+                let vault = wb.vault.as_ref().context("No project")?;
+                Ok(vault.organizer_matches(&search.hits).unwrap_or_default())
+            })?;
+            if !matches.is_empty() {
+                current.bind_matches(&job.token, matches)?;
+                for candidate in extra {
+                    if let Some(old) = context.iter_mut().find(|n| n.id == candidate.id) {
+                        // Keep the original provenance, ordering and ownership.
+                        if !old.owned {
+                            old.content = candidate.content;
+                        }
+                    } else {
+                        context.push(candidate);
+                    }
+                }
+            }
+        }
+        result = current.status();
     }
+    result["job"] = json!({"token":job.token,"path":job.path,"content":job.content,
+        "context":context,"kinds":kinds});
     Ok(status(result))
 }
 
@@ -191,7 +237,13 @@ pub(super) fn dispatch(
                 .remove("review");
             let proposal = serde_json::from_value(input)?;
             let vault = wb.vault.as_mut().context("No project")?;
-            let committed = vault.apply_organizer(&job.path, &job.content, &job.state, proposal)?;
+            let committed = vault.apply_organizer_with_matches(
+                &job.path,
+                &job.content,
+                &job.state,
+                proposal,
+                queue.matches(token)?,
+            )?;
             let mut notes: Vec<_> = committed
                 .review
                 .into_iter()

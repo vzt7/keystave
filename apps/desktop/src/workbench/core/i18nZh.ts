@@ -121,7 +121,7 @@ export const I18N_ZH: Record<string, string> = {
   "organizer.authorize": "授权并开启",
   "organizer.pause": "暂停整理",
   "organizer.reauthorize": "请重新授权",
-  "organizer.disclosure": "授权后，Agent 会将此目录及子目录中已有、新增和修改的 .md 源文档逐篇发给当前模型。即使只改一行，也会发送该篇全文，以及项目内的相关节点摘要。Agent 在单独的文档中维护要点、关联和引用，保留原文。",
+  "organizer.disclosure": "授权后，Agent 会将此目录及子目录中已有、新增和修改的 .md 源文档逐篇发给当前模型。即使只改一行，也会发送该篇全文，以及项目内的相关节点摘要。Agent 在单独的文档中维护要点、关联和引用，保留原文。可选的「语义向量召回」仅在授权本项目索引原文后，才会将该篇笔记分段发给向量服务，查找措辞不同的相关节点。",
   "organizer.requirements": "请先连接内置模型，并将助理权限设为「{risky}」或「{auto}」。你仍可离线保存原文。",
   "organizer.modelSettings": "模型设置",
   "organizer.project": "正在配置「{project}」项目。",

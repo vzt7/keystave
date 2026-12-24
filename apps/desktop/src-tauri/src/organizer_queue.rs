@@ -1,7 +1,11 @@
 //! Local, single-flight organizer. Authority lives outside the vault. A project's
 //! resumable progress never contains the Markdown or decides what can be sent.
 use anyhow::{bail, ensure, Context, Result};
-use keystave_core::{is_untrusted_project_ks_home, scan_source_tree, vault::OrganizerState, Vault};
+use keystave_core::{
+    is_untrusted_project_ks_home, scan_source_tree,
+    vault::{OrganizerMatches, OrganizerState},
+    Vault,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -75,6 +79,8 @@ struct Claim {
     token: String,
     path: String,
     until: u64,
+    #[serde(default, skip_serializing_if = "OrganizerMatches::is_empty")]
+    matches: OrganizerMatches,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -415,6 +421,7 @@ impl Queue {
                     path: path.clone(),
                     token: token.clone(),
                     until: now + LEASE_MS,
+                    matches: OrganizerMatches::default(),
                 });
                 match self.validate(&token) {
                     Ok(current) => job = Some(current),
@@ -536,6 +543,17 @@ impl Queue {
     pub(crate) fn validate_for_relay(&self, token: &str) -> Result<()> {
         self.verify_source(token, None)?;
         Ok(())
+    }
+
+    pub(crate) fn bind_matches(&mut self, token: &str, matches: OrganizerMatches) -> Result<()> {
+        self.claim_path(token)?;
+        self.progress.claim.as_mut().unwrap().matches = matches;
+        self.persist()
+    }
+
+    pub(crate) fn matches(&self, token: &str) -> Result<&OrganizerMatches> {
+        self.claim_path(token)?;
+        Ok(&self.progress.claim.as_ref().unwrap().matches)
     }
 
     pub(crate) fn validate(&self, token: &str) -> Result<Job> {

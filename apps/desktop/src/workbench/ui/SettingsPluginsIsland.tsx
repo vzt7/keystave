@@ -178,8 +178,8 @@ export function SettingsPluginsIsland({
           tone: "warning",
           title: zh ? "确认索引 sources/ 自由笔记" : "Confirm sources/ note indexing",
           description: zh
-            ? "开启后，sources/ 下的笔记内容会发送到当前 Embedding 接口生成向量。项目本地只保存向量缓存，召回结果保留文件路径和行号。"
-            : "When enabled, note text under sources/ is sent to the configured Embedding endpoint to create vectors. The local project index keeps vectors only, and recall results retain file paths and line ranges.",
+            ? "开启后，整个项目的 sources/ 笔记都会分段发送到当前 Embedding 接口，包括自动整理目录以外的笔记。自动整理也会将正在处理的原文发给该接口，查找措辞不同的相关节点。"
+            : "The Embedding endpoint receives chunks of all sources/ notes in this project, including notes outside the Auto-organize folder. Auto-organize also sends the note being processed to this endpoint to find related points phrased differently.",
           targetBadge: "sources/",
           confirmLabel: zh ? "确认并启用" : "Confirm and enable",
           cancelLabel: zh ? "暂不启用" : "Keep disabled",

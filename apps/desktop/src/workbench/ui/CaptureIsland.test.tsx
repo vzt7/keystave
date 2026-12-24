@@ -209,6 +209,7 @@ test("a review draft includes every cited node and direct neighbor without a mod
   });
   fireEvent.click(element("organizer-settings"));
   expect(element("organizer-dialog").textContent).toContain("该篇全文");
+  expect(element("organizer-dialog").textContent).toContain("授权本项目索引原文");
   fireEvent.click(document.querySelector(".ks-review-chat")!);
   expect(discuss).toHaveBeenCalledExactlyOnceWith([...ids, "neighbor"]);
   discuss.mockRestore();

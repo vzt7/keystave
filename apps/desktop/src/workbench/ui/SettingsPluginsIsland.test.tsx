@@ -428,6 +428,9 @@ test("project source indexing requires host consent and remembers it outside pro
   expect(sourceToggle.checked).toBe(false);
   fireEvent.click(sourceToggle);
   expect(setPluginSetting).not.toHaveBeenCalled();
+  expect(portal.querySelector("#ks-action-confirm-modal")?.textContent).toMatch(
+    /自动整理目录以外|outside the Auto-organize folder/,
+  );
   expect(portal.querySelector("#ks-action-confirm-modal")).not.toBeNull();
 
   fireEvent.click(document.getElementById("cancel-action-confirm-modal-btn")!);

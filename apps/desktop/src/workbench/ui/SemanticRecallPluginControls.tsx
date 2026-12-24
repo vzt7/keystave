@@ -110,14 +110,15 @@ export function SemanticRecallPluginControls({
   const isLocalOllama = !isOpenAi && isLoopbackUrl(settings.baseUrl);
   const sourcePrivacyNote = settings.indexSources
     ? zh
-      ? "已开启 sources/ 自由笔记索引，笔记内容会发送至同一 Embedding 接口，引用保留文件路径和行号。"
-      : "The sources/ chunk index is enabled. Note text is sent to the same Embedding endpoint, with file and line citations retained."
+      ? "已开启 sources/ 自由笔记索引。项目原文会分段发送至 Embedding 接口，引用保留文件路径和行号。自动整理也会用该接口查找语义相关的节点。"
+      : "The sources/ chunk index is enabled. Project notes are sent in chunks to the Embedding endpoint. Citations retain file paths and line numbers. Auto-organize also uses this endpoint to find related points."
     : zh
       ? "sources/ 自由笔记索引默认关闭"
       : "The sources/ chunk index is off by default";
   const activeProjectId = useHudStore((s) => s.snapshot?.active_project_id ?? "");
   const sceneRev = useHudStore((s) => s.snapshot?.revisions?.scene ?? 0);
 
+  const filesRev = useHudStore((s) => s.snapshot?.revisions?.files ?? 0);
   const [status, setStatus] = useState<SemanticRecallStatusResult | null>(null);
   const [testResult, setTestResult] = useState<SemanticRecallTestResult | null>(null);
   const [testing, setTesting] = useState(false);
@@ -174,7 +175,7 @@ export function SemanticRecallPluginControls({
   ]);
 
   useEffect(() => {
-    const immediateKey = `${activeProjectId}|${sceneRev}|${enabled ? 1 : 0}`;
+    const immediateKey = `${activeProjectId}|${sceneRev}|${filesRev}|${enabled ? 1 : 0}`;
     if (lastImmediateKeyRef.current !== immediateKey) {
       lastImmediateKeyRef.current = immediateKey;
       void refreshStatus();
@@ -188,6 +189,7 @@ export function SemanticRecallPluginControls({
     refreshStatus,
     activeProjectId,
     sceneRev,
+    filesRev,
     enabled,
     settingsRevision,
     settings.provider,

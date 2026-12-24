@@ -31,6 +31,10 @@ Explore the canvas yourself or ask the agent to walk you through a decision. Fol
 
 **What happens as you write.** On the main branch of the open project, Keystave detects saved changes, including edits made outside the app. Your agent extracts key points, updates links and cites the source lines in a separate case. Check the status beside Note or open **History** to inspect and undo changes.
 
+**Optional help with different wording.** An old note might say “payment requests must be idempotent” and a new one “I tapped Pay twice and saw only one charge.” To help the agent find the earlier point, enable **Semantic Recall** in Settings → Plugins, configure an embedding model and confirm **Index sources notes** for this project. Leave **Auto Incremental Index** on to keep up with edits.
+
+This permission sends chunks of eligible notes across the **whole project** to the embedding endpoint, including notes outside the Auto-organize folder. Auto-organize uses the current note to look for similar points already in the graph. The agent decides which links the evidence supports. With the plugin off, consent missing or the service unavailable, ordinary text matching, existing links and recent points still work.
+
 ## What changed since we made that decision?
 
 Save these two notes separately with Auto-organize enabled.

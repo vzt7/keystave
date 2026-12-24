@@ -150,7 +150,7 @@ export const I18N_EN: Record<string, string> = {
   "organizer.authorize": "Allow & enable",
   "organizer.pause": "Pause",
   "organizer.reauthorize": "Renew access",
-  "organizer.disclosure": "The model receives existing, new and edited .md notes in this folder and its subfolders, one file per request. Even a one-line edit sends the whole note, along with related node summaries from across the project. The agent keeps points, links and citations in a separate file and leaves your notes intact.",
+  "organizer.disclosure": "The model receives existing, new and edited .md notes in this folder and its subfolders, one file per request. Even a one-line edit sends the whole note, along with related node summaries from across the project. The agent keeps points, links and citations in a separate file and leaves your notes intact. If you also enable Semantic Recall and authorize source indexing for this project, the embedding service receives the note in chunks to find related points phrased differently.",
   "organizer.requirements": "Connect a built-in model and set agent permission to “{risky}” or “{auto}”. You can still save notes offline.",
   "organizer.modelSettings": "Model settings",
   "organizer.project": "Settings for {project}.",

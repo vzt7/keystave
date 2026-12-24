@@ -215,21 +215,57 @@ test("organizer fails closed on unrelated, duplicate, truncated, empty or malfor
   assert.throws(() => organizerDecoder().result(503, payload([call])));
 });
 
+test("low reasoning effort is scoped to Flash 4.1 organizer jobs on both passes", () => {
+  const extract = {
+    path: "sources/a.md", content: "note", token: "private-lease",
+    context: [{ id: "a", owned: true }, { id: "b", owned: false }], kinds: ["fact"],
+  };
+  const link = { ...extract, phase: "link" as const, pairs: [["a", "b"]] as [string, string][] };
+  for (const job of [extract, link]) {
+    for (const model of ["deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash", "deepseek-v4.1-flash-1223"]) {
+      const req = organizerRequest(job, model, "zh");
+      assert.equal(req.reasoning_effort, "low");
+      assert.equal("thinking" in req, false);
+    }
+    for (const model of ["model", "deepseek-v4.1-pro", "test-deepseek-v4.1-flash", "deepseek-v4.1-flash-x"]) {
+      assert.equal("reasoning_effort" in organizerRequest(job, model, "en"), false);
+    }
+  }
+});
+
 test("the second pass sends only the leased pairs and uses its own response schema", () => {
   const job = {
     path: "sources/hidden.md", content: "this text is not evidence for a link request",
     token: "private-lease", context: [{ id: "a", owned: true }, { id: "b", owned: false }], kinds: ["fact"],
   };
-  const request = organizerRequest({ ...job, phase: "link", pairs: [["a", "b"]] }, "model", "zh");
-  assert.deepEqual(JSON.parse(request.messages[1].content), { pairs: [["a", "b"]], points: job.context });
+  const review = { ...job, phase: "link" as const, pairs: [["a", "b"]] as [string, string][] };
+  const request = organizerRequest(review, "model", "zh");
+  assert.deepEqual(JSON.parse(request.messages[1].content), {
+    pairs: [["p1", "p2"]], points: [{ id: "p1" }, { id: "p2", readOnly: true }],
+  });
+  assert.throws(() => organizerRequest({ ...review, context: [job.context[0]] }, "model", "zh"));
   assert.equal(JSON.stringify(request).includes(job.content), false);
   assert.equal(JSON.stringify(request).includes(job.token), false);
   const body = (args: unknown) => ({ choices: [{ finish_reason: "tool_calls", message: {
     tool_calls: [{ function: { name: ORGANIZE, arguments: JSON.stringify(args) } }],
   } }] });
   const decisions = [{ from: "a", target: "b", relation: "none" }];
-  assert.deepEqual(organizerDecoder("link").result(200, body({ decisions })), { decisions });
-  assert.throws(() => organizerDecoder("link").result(200, body({ nodes: [] })));
+  const one = { from: "p1", target: "p2", relation: "none" };
+  const decode = (rows: unknown[]) => organizerDecoder(review).result(200, body({ decisions: rows }));
+  assert.deepEqual(decode([one]), { decisions });
+  assert.deepEqual(organizerDecoder(review).result(200, body({ nodes: [], decisions: [{ ...one, extra: true }] })), {
+    nodes: [], decisions: [{ ...decisions[0], extra: true }],
+  });
+  assert.throws(() => decode([one, one]));
+  assert.throws(() => decode([{ ...one, target: "p3" }]));
+  assert.throws(() => decode(decisions));
+  assert.throws(() => organizerDecoder(review).result(200, body({ nodes: [] })));
+  // Across two batches the same labels may refer to entirely different IDs.
+  const swapped = { ...review, context: [{ id: "p2", owned: true }, { id: "other", owned: true }], pairs: [["p2", "other"]] as [string, string][] };
+  const reverse = { from: "p2", target: "p1", relation: "causes" };
+  assert.deepEqual(organizerDecoder(swapped).result(200, body({ decisions: [reverse] })), {
+    decisions: [{ from: "other", target: "p2", relation: "causes" }],
+  });
   assert.throws(() => organizerDecoder().result(200, body({ decisions })));
 });
 

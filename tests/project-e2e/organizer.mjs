@@ -147,10 +147,12 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
         assert.deepEqual(Object.keys(input).sort(), ["pairs", "points"]);
         assert.ok(input.pairs.length > 0);
         for (const pair of input.pairs) {
-          const revision = JSON.stringify(pair.toSorted().map(id => {
+          // Labels belong to just this batch. Compare the two pieces of
+          // evidence independently of their temporary labels and ordering.
+          const revision = JSON.stringify(pair.map(id => {
             const point = input.points.find(n => n.id === id);
-            return [id, point.kind, point.content, point.sources.map(s => s.split("#L")[0])];
-          }));
+            return JSON.stringify([point.kind, point.content, point.sources.map(s => s.split("#L")[0])]);
+          }).toSorted());
           assert.ok(!checked.has(revision), "Repeated model review of an unchanged candidate pair");
           checked.add(revision);
         }

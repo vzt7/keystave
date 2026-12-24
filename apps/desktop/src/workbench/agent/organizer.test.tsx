@@ -125,7 +125,7 @@ test("after extraction, plan promptly, check only the supplied pair once, and re
   const invoke = vi.fn(async (cmd: string, args: Record<string, any>) => {
     if (cmd === "byok_proxy_stream") {
       const channel = args.onEvent as TauriChannel<RelayEvent>;
-      const tool = { function: { name: ORGANIZE, arguments: JSON.stringify(proposal) } };
+      const tool = { function: { name: ORGANIZE, arguments: JSON.stringify({ decisions: [{ from: "p1", target: "p2", relation: "none" }] }) } };
       channel.onmessage({ kind: "done", outcome: {
         status: 200, body: { choices: [{ message: { tool_calls: [tool] }, finish_reason: "tool_calls" }] },
       } });

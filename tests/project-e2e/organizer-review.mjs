@@ -28,6 +28,9 @@ export async function reviewLibrary(root, output) {
   const vault = path.join(root, "城市观察");
   const path1 = "产品设计/北城/移动支付/2026 年/上半年/访谈记录";
   const path2 = "阅读笔记/东港/主动回忆/2026 年/下半年/现场观察";
+  // A small number of new pairs can finish in a single relay response.
+  // Hold that response until the progress view has been inspected.
+  const progressShot = Promise.withResolvers();
   try {
     // A narrower search can surface new neighbors. No previous pair should
     // be submitted again and no unchanged source should be re-extracted.
@@ -37,15 +40,26 @@ export async function reviewLibrary(root, output) {
     assert.ok(initial >= 384);
     await bindModel(page, async (body, scope) => {
       assert.ok(scope.organizer_token);
-      const {pairs, source} = JSON.parse(body.messages[1].content);
+      const {pairs, points, source} = JSON.parse(body.messages[1].content);
+      const claim = JSON.parse(fs.readFileSync(file, "utf8")).claim.linking;
+      const ids = new Map(points.map(p => [p.id, null]));
+      assert.equal(claim.pairs.length, pairs.length);
+      pairs.forEach(([a, b], i) => {
+        const row = claim.pairs[i];
+        for (const [label, id] of [[a, row.a], [b, row.b]]) {
+          assert.ok(ids.has(label) && (!ids.get(label) || ids.get(label) === id));
+          ids.set(label, id);
+        }
+      });
       assert.equal(source, undefined);
       const decisions = pairs.map(([from, target]) => {
-        const id = [from, target].sort().join("\0");
+        const id = [ids.get(from), ids.get(target)].sort().join("\0");
         assert.ok(!reviewed.has(id), "Repeated a decision");
         reviewed.add(id);
         return {from, target, relation:"none"};
       });
       const call = {id:"call_" + reviewed.size, name:"keystave_organize_source", args:{decisions}};
+      await progressShot.promise;
       return {events:openAiSseChunks({toolCalls:[call]}).map(x => x.replace(/^data: /, "").trim())};
     });
     await app.load();
@@ -162,6 +176,7 @@ export async function reviewLibrary(root, output) {
     await top();
     await shot("21-progress");
     await dismiss();
+    progressShot.resolve();
     await page.locator("#top-organizer-status").filter({hasText:"整理就绪"}).waitFor({timeout:60000});
     const readStatus = async () => (await app.host.ipc("organizer",{action:"status"})).result;
     const limited = await readStatus();
@@ -196,6 +211,7 @@ export async function reviewLibrary(root, output) {
     await page.screenshot({path:path.join(output,"failed.png")});
     throw error;
   } finally {
+    progressShot.resolve();
     await app.close();
     await browser.close();
   }

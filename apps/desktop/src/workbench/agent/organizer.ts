@@ -115,7 +115,7 @@ async function organize(s: Session, job: OrganizerJob) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   s.abort.signal.addEventListener("abort", abort, { once: true });
-  const decoder = organizerDecoder(job.phase);
+  const decoder = organizerDecoder(job);
   let streamError: unknown;
   // Keep the host's crash-recovery lease alive while the provider is answering.
   // Stop renewing before apply or fail so a late heartbeat cannot race either.

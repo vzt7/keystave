@@ -669,6 +669,20 @@
     -webkit-user-select: none !important;
     user-select: none !important;
   }
+  #canvas-selection-box {
+    position: absolute;
+    pointer-events: none;
+    box-sizing: border-box;
+    border: 1px solid var(--text-primary);
+    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    z-index: 20;
+  }
+  #ks-graph-pane[data-canvas-view="builtin"][data-box-select="true"] #ks-canvas-node-detail-host {
+    display: none;
+  }
+  #ks-graph-pane[data-box-select="true"] #bitemporal-graph-canvas {
+    cursor: crosshair !important;
+  }
   .ks-canvas-tooltip {
     position: fixed;
     left: 0;

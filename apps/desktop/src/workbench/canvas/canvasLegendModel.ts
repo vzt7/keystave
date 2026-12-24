@@ -70,6 +70,7 @@ export interface CanvasHelpControlRow {
 export const CANVAS_HELP_CONTROL_ROWS: readonly CanvasHelpControlRow[] = [
   { labelKey: "help.clickNode", keyLabelKey: "help.clickNodeKey" },
   { labelKey: "help.multiSelect", keyLabelKey: "help.multiSelectKey" },
+  { labelKey: "help.boxSelect", keyLabelKey: "help.boxSelectKey" },
   { labelKey: "help.clearSelection", keyLabelKey: "help.clearSelectionKey" },
   { labelKey: "help.discussSelection", keyLabelKey: "canvas.discussSelection" },
   { labelKey: "help.dragNode", keyLabelKey: "help.dragNodeKey" },

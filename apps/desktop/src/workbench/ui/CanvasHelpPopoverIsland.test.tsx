@@ -69,6 +69,8 @@ describe("CanvasHelpPopoverIsland", () => {
     expect(controlsPanel.hidden).toBe(false);
 
     expect(controlsPanel.textContent).toContain("Shift + 点击");
+    expect(controlsPanel.textContent).toContain("框选节点，按住 Shift 追加");
+    expect(controlsPanel.textContent).toContain("⌘ / Ctrl + 拖动");
     expect(controlsPanel.textContent).toContain("清空画布选区");
     expect(controlsPanel.textContent).toContain("Esc 或点击空白处");
     expect(controlsPanel.textContent).toContain("带入助理讨论");
@@ -89,6 +91,7 @@ describe("CanvasHelpPopoverIsland", () => {
     });
     const enTitle = pop.querySelector('[data-i18n="help.legendTitle"]')?.textContent ?? "";
     expect(controlsPanel.textContent).toContain("Shift + click");
+    expect(controlsPanel.textContent).toContain("Box select, hold Shift to add");
     expect(controlsPanel.textContent).toContain("Discuss in Chat");
     expect(controlsPanel.textContent).toContain("Clear the canvas selection");
     expect(enTitle).not.toBe(zhTitle);

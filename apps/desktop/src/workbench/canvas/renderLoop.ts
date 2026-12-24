@@ -3,6 +3,7 @@ import { wb } from "../core/state.ts";
 import { startCanvasFrameLoop } from "./frameLoop.ts";
 import { initCanvasGlRuntime } from "./gl/glContext.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
+import { wireCanvasBoxSelect } from "./interaction/boxSelect.ts";
 import { wireCanvasClick } from "./interaction/canvasClick.ts";
 import { wireCanvasWheel } from "./interaction/canvasWheel.ts";
 import { wireCanvasMouseDown, wireCanvasPointerRelease } from "./interaction/pointerDrag.ts";
@@ -64,6 +65,7 @@ export function startDioramaAndBoardLoop() {
       if (!document.hidden) wakeCanvasFrameLoop();
     });
   }
+  wireCanvasBoxSelect(canvas, pointer);
   wireCanvasMouseDown(canvas, syncCanvasCursor, pointer);
   wireCanvasMouseMove(canvas, syncCanvasCursor, pointer);
   wireCanvasPointerRelease(canvas, syncCanvasCursor, pointer);

@@ -4,6 +4,7 @@ import type { TerritoryDragSnapshot } from "../customPositions.ts";
 
 /** Drag / orbit state of the canvas pointer; one instance per canvas, created by `startDioramaAndBoardLoop`. */
 export class CanvasPointerState {
+  boxSelectArmed = false;
   isDragging = false;
   isOrbitDragging = false;
   dragMoved = false;

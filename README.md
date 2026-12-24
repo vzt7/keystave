@@ -28,7 +28,7 @@ In **Chat**, try these two requests, one at a time.
 - **Explore on your own.** Select the decision on the canvas. Follow a connection to the reason and open its citation to check the original passage.
 - **Ask for a guided view.** Select the meeting time and check that **Follow agent** is on. Ask the built-in agent, “Show me why we chose 7:30. Focus on the reason, then open the cited note.” Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
 
-To ask about two notes together, select one node and Shift-click the other. Choose **Discuss in Chat** to add both to your draft. Check the references above your message before sending. **Clear** removes the canvas selection and keeps the references you pinned.
+To ask about two notes together, select one node and Shift-click the other. For a larger group, click **Box select** beside the zoom level and drag around the nodes. Hold Shift to add more. Choose **Discuss in Chat** to add the selection to your draft. Check the references above your message before sending. **Clear** removes the canvas selection and keeps the references you pinned.
 
 The timeline shows which nodes were visible on a given day and their status. Text and links reflect the current files. To try a Saturday meeting without changing the original plan, create a **What-If** branch.
 

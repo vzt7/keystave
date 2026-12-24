@@ -39,6 +39,7 @@ export function syncCanvasHoverTooltip(
 ) {
   if (
     !pointer.isPointerOnCanvas ||
+    pointer.boxSelectArmed ||
     pointer.isDragging ||
     pointer.isOrbitDragging ||
     pointer.draggingNode ||
@@ -107,6 +108,7 @@ export function wireCanvasMouseMove(
   let prevMoveTimeMs = 0;
 
   window.addEventListener("mousemove", (e) => {
+    if (pointer.boxSelectArmed) return;
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const dtMoveMs = prevMoveTimeMs > 0 ? Math.max(1, now - prevMoveTimeMs) : 16;
     const speedPxPerMs =

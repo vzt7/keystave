@@ -245,8 +245,12 @@
         <div class="graph-canvas-wrap">
           <canvas id="bitemporal-graph-canvas"></canvas>
           <canvas id="ks-canvas-overlay" class="ks-canvas-overlay" aria-hidden="true"></canvas>
+          <div id="canvas-selection-box" hidden aria-hidden="true"></div>
           <div id="canvas-empty-guide" data-react-island="canvas-empty-guide"></div>
           <div class="canvas-zoom-hud" id="canvas-zoom-hud">
+            <button type="button" id="canvas-box-select-btn" aria-pressed="false" data-i18n="canvas.boxSelect" data-i18n-title="canvas.boxSelectTip">框选</button>
+            <span id="canvas-box-select-hint" role="status" data-i18n="canvas.boxSelectHint">拖动框选，Shift 追加，Esc 取消</span>
+            <span class="canvas-hud-sep" aria-hidden="true"></span>
             <button type="button" class="canvas-zoom-readout" id="canvas-zoom-label" data-hud-action="reset-view" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">92%</button>
             <span class="canvas-hud-sep" aria-hidden="true"></span>
             <button type="button" class="canvas-help-btn" id="canvas-help-btn" data-i18n-title="canvas.helpTip" title="图例、操作提示与快捷键 (?)" aria-label="Canvas Legend and Shortcuts">

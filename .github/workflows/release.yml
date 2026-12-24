@@ -482,19 +482,27 @@ jobs:
           read_draft
           python3 scripts/release-downloads.py --release-json draft.json \
             --repo "$GITHUB_REPOSITORY" --tag "$TAG" --output release-notes.md
-          gh api --method PATCH "$release" -F body=@release-notes.md > /dev/null
+          # GitHub can replace a draft's tag with an untagged-* placeholder
+          # when PATCH omits tag_name. Keep the release and its links together.
+          gh api --method PATCH "$release" -F body=@release-notes.md -f tag_name="$TAG" \
+            | jq -e --arg tag "$TAG" '.draft and .tag_name == $tag' > /dev/null
 
           if [[ "${KEEP_DRAFT}" == "true" ]]; then
             echo "Release ${TAG} kept as draft per workflow input."
           else
             if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
-              gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-                -f ref="refs/tags/${TAG}" \
-                -f sha="${TARGET_SHA}" \
-                > /dev/null
+              if ! gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f ref="refs/tags/${TAG}" -f sha="${TARGET_SHA}" > /dev/null; then
+                echo "::error::Could not create ${TAG}. Check tag permissions and main. To resume, create ${TAG} at ${TARGET_SHA} and rerun the failed job."
+                exit 1
+              fi
               echo "Created git tag ${TAG} -> ${TARGET_SHA}"
-            else
-              echo "Git tag ${TAG} already exists."
+            fi
+            # Resolve annotated and lightweight tags to the built commit.
+            git fetch --no-tags --depth=1 origin "refs/tags/${TAG}"
+            if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$TARGET_SHA" ]]; then
+              echo "::error::${TAG} no longer points to the built commit ${TARGET_SHA}."
+              exit 1
             fi
 
             MAKE_LATEST="true"
@@ -503,6 +511,7 @@ jobs:
             fi
             HTML_URL="$(
               gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+                -f tag_name="${TAG}" \
                 -F draft=false \
                 -F prerelease="${IS_PRERELEASE}" \
                 -f make_latest="${MAKE_LATEST}" \

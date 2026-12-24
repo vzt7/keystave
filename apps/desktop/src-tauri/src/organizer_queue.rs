@@ -14,8 +14,9 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_NOTE: u64 = 64 * 1024;
 const SETTLE_MS: u64 = 1_000;
+// Active streams renew this lease. A closed workbench can only hold up
+// recovery for one lease, even when the model takes much longer to answer.
 const LEASE_MS: u64 = 120_000;
 const SIDECAR: &str = ".keystave/organizer-queue.json";
 
@@ -111,14 +112,14 @@ impl Task {
         }
         self.digest = digest;
         self.blocked = None;
-        self.failures = 0;
         // A moved note can disappear and return while waiting for its first
         // reconciliation. Even identical bytes then require new citation paths.
         let moved = !self.state.path().is_empty() && self.state.path() != path;
         self.due = (moved || self.completed != self.digest).then_some(now + SETTLE_MS);
-        if self.due.is_some() {
+        if self.due.is_some() || self.failures > 0 {
             self.review.clear();
         }
+        self.failures = 0;
     }
 }
 
@@ -314,7 +315,11 @@ impl Queue {
             pending += usize::from(task.due.is_some());
             retryable |= task.failures > 0;
             if let Some(reason) = &task.blocked {
-                review.push((0, json!({ "path": path, "reason": reason })));
+                // Older queues may still have a size warning until the next
+                // authorized scan. It no longer describes a blocked source.
+                if reason != "large" {
+                    review.push((0, json!({ "path": path, "reason": reason })));
+                }
                 continue;
             }
             for reason in &task.review {
@@ -507,7 +512,11 @@ impl Queue {
         Ok(())
     }
 
-    pub(crate) fn validate(&self, token: &str) -> Result<Job> {
+    fn verify_source(
+        &self,
+        token: &str,
+        content: Option<&mut String>,
+    ) -> Result<(&str, &OrganizerState)> {
         let path = self.claim_path(token)?;
         ensure!(
             self.eligible(path)
@@ -518,16 +527,25 @@ impl Queue {
             "Source left organizer scope"
         );
         let task = self.progress.files.get(path).context("Missing task")?;
-        let content = read_note(&self.root, path).map_err(|reason| anyhow::anyhow!(reason))?;
-        ensure!(
-            digest(content.as_bytes()) == task.digest,
-            "Source changed during organization"
-        );
+        let actual =
+            read_note(&self.root, path, content).map_err(|reason| anyhow::anyhow!(reason))?;
+        ensure!(actual == task.digest, "Source changed during organization");
+        Ok((path, &task.state))
+    }
+
+    pub(crate) fn validate_for_relay(&self, token: &str) -> Result<()> {
+        self.verify_source(token, None)?;
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self, token: &str) -> Result<Job> {
+        let mut content = String::new();
+        let (path, state) = self.verify_source(token, Some(&mut content))?;
         Ok(Job {
             token: token.to_owned(),
             path: path.to_owned(),
             content,
-            state: task.state.clone(),
+            state: state.clone(),
         })
     }
 
@@ -539,6 +557,14 @@ impl Queue {
             .filter(|c| c.token == token && c.until > now_ms())
             .map(|c| c.path.as_str())
             .context("Organizer job expired or was replaced")
+    }
+
+    // A heartbeat only prolongs the current claim. It does not authorize
+    // sending or applying anything. Both actions recheck the full source.
+    pub(crate) fn renew(&mut self, token: &str) -> Result<()> {
+        self.claim_path(token)?;
+        self.progress.claim.as_mut().unwrap().until = now_ms() + LEASE_MS;
+        self.persist()
     }
 
     pub(crate) fn complete(
@@ -556,11 +582,7 @@ impl Queue {
         task.due = None;
         task.failures = 0;
         task.reviewed_at_ms = now_ms();
-        task.review = review
-            .iter()
-            .take(16)
-            .map(|s| s.chars().take(300).collect())
-            .collect();
+        task.review = review;
         self.progress.claim = None;
         self.progress.last = Some(Last { path, nodes, edges });
         self.persist()
@@ -569,11 +591,16 @@ impl Queue {
     pub(crate) fn fail(&mut self, token: &str, reason: &str) -> Result<()> {
         let path = self.claim_path(token)?.to_owned();
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
-        let delay = [10, 30, 120, 600, 3600][task.failures.min(4)];
+        // Deterministic rejections would otherwise repeat the exact same
+        // request forever. Retry them only for a new revision or manual retry.
+        let now = now_ms();
+        task.due = matches!(reason, "failed" | "timeout").then(|| {
+            let delay = [10, 30, 120, 600, 3600][task.failures.min(4)];
+            now + delay * 1000
+        });
         task.failures += 1;
-        task.reviewed_at_ms = now_ms();
-        task.due = Some(now_ms() + delay * 1000);
-        task.review = vec![reason.chars().take(300).collect()];
+        task.reviewed_at_ms = now;
+        task.review = vec![reason.to_owned()];
         self.progress.claim = None;
         self.persist()
     }
@@ -593,23 +620,53 @@ fn source_path(root: &Path, path: &str) -> Result<PathBuf> {
     Ok(resolved)
 }
 
-fn read_note(root: &Path, path: &str) -> std::result::Result<String, &'static str> {
-    let file =
+// Hash the full file even for very long lines. Allocate the text only when
+// preparing a job or committing its results, never during a directory scan.
+fn read_note(
+    root: &Path,
+    path: &str,
+    mut content: Option<&mut String>,
+) -> std::result::Result<String, &'static str> {
+    let mut file =
         File::open(source_path(root, path).map_err(|_| "unreadable")?).map_err(|_| "unreadable")?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err("unreadable");
     }
-    let mut text = String::new();
-    file.take(MAX_NOTE + 1)
-        .read_to_string(&mut text)
-        .map_err(|_| "unreadable")?;
-    if text.len() as u64 > MAX_NOTE {
-        return Err("large");
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0u8; 8192];
+    let mut carried = 0;
+    let mut nonblank = false;
+    loop {
+        let count = match file.read(&mut buffer[carried..]) {
+            Ok(0) if carried == 0 => break,
+            Ok(0) => return Err("unreadable"),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err("unreadable"),
+        };
+        let end = carried + count;
+        let text = match std::str::from_utf8(&buffer[..end]) {
+            Ok(s) => s,
+            // Only an incomplete trailing codepoint may cross reads.
+            Err(e) if e.error_len().is_none() => {
+                std::str::from_utf8(&buffer[..e.valid_up_to()]).unwrap()
+            }
+            Err(_) => return Err("unreadable"),
+        };
+        nonblank = nonblank || !text.trim().is_empty();
+        hasher.update(text.as_bytes());
+        if let Some(output) = content.as_deref_mut() {
+            output.try_reserve(text.len()).map_err(|_| "unreadable")?;
+            output.push_str(text);
+        }
+        let consumed = text.len();
+        buffer.copy_within(consumed..end, 0);
+        carried = end - consumed;
     }
-    if text.trim().is_empty() {
+    if !nonblank {
         return Err("empty");
     }
-    Ok(text)
+    Ok(hasher.finalize().to_hex().to_string())
 }
 
 fn observe_source(
@@ -625,9 +682,6 @@ fn observe_source(
     if !meta.is_file() {
         return Err("unreadable");
     }
-    if meta.len() > MAX_NOTE {
-        return Err("large");
-    }
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let stamp = Stamp {
@@ -641,7 +695,7 @@ fn observe_source(
         changed: (meta.ctime(), meta.ctime_nsec()),
     };
     if full || stamp.modified.is_none() || task.stamp.as_ref() != Some(&stamp) {
-        task.observe(path, digest(read_note(root, path)?.as_bytes()), now);
+        task.observe(path, read_note(root, path, None)?, now);
         task.stamp = Some(stamp);
     }
     Ok(())
@@ -843,6 +897,127 @@ mod tests {
     }
 
     #[test]
+    fn long_note_survives_utf8_read_boundaries_and_an_old_size_block() {
+        let p = Project::new();
+        let path = "sources/Inbox/long.md";
+        // One line, with multibyte characters crossing read boundaries and
+        // the only non-whitespace text far beyond the former byte cutoff.
+        let text = format!("{}{}结尾 🐋\r\n", " ".repeat(8191), "　".repeat(100_000));
+        p.write("Inbox/long.md", &text);
+        let mut q = p.enabled();
+        q.progress
+            .files
+            .entry(path.into())
+            .or_default()
+            .block("large");
+        q.persist().unwrap();
+        drop(q);
+        let mut q = p.open();
+        assert_eq!(q.status()["review"], json!([]));
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["pending"], 1);
+        assert_eq!(q.status()["review"], json!([]));
+        assert_eq!(q.progress.files[path].digest, digest(text.as_bytes()));
+        let job = start(&mut q);
+        assert_eq!(job.content, text);
+        q.validate_for_relay(&job.token).unwrap();
+        p.write("Inbox/long.md", &text.replace("结尾", "更正"));
+        assert!(q.validate_for_relay(&job.token).is_err());
+        assert!(q.validate(&job.token).is_err());
+        q.poll(true).unwrap();
+        assert!(q.renew(&job.token).is_err());
+        let verified = start(&mut q);
+        assert!(verified.content.ends_with("更正 🐋\r\n"));
+        let mut reviews: Vec<_> = (0..35).map(|i| format!("#case-{i}")).collect();
+        let explanation = "review ".repeat(80);
+        reviews.insert(0, explanation.clone());
+        q.complete(&verified.token, verified.state, reviews, 35, 0)
+            .unwrap();
+        assert_eq!(q.status()["review"].as_array().unwrap().len(), 36);
+        assert_eq!(q.status()["review"][0]["reason"], explanation);
+    }
+
+    #[test]
+    fn streamed_scans_reject_invalid_utf8_and_whitespace_without_queuing() {
+        let p = Project::new();
+        let mut q = p.enabled();
+        p.write("Inbox/blank.md", &"　\t\r\n".repeat(20_000));
+        let mut bytes = vec![b'a'; 8192 * 10 - 1];
+        bytes.push(0xf0);
+        fs::write(p.root.join("Inbox/incomplete.md"), &bytes).unwrap();
+        bytes.push(0x00);
+        fs::write(p.root.join("Inbox/invalid.md"), bytes).unwrap();
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["pending"], 0);
+        let status = q.status();
+        assert_eq!(status["review"][0]["reason"], "empty");
+        assert_eq!(status["review"][1]["reason"], "unreadable");
+        assert_eq!(status["review"][2]["reason"], "unreadable");
+        p.write("Inbox/incomplete.md", "修复");
+        q.poll(true).unwrap();
+        assert_eq!(start(&mut q).content, "修复");
+    }
+
+    #[test]
+    fn deterministic_rejection_waits_for_retry_or_source_change_across_restart() {
+        let p = Project::new();
+        p.write("Inbox/a.md", "source text");
+        let mut q = p.enabled();
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        q.fail(&job.token, "context").unwrap();
+        drop(q);
+        let mut q = p.open();
+        // Even a forced content rescan cannot trigger the same rejection.
+        p.write("Inbox/a.md", "source text");
+        assert!(q.poll(true).unwrap().is_none());
+        assert_eq!(q.status()["pending"], 0);
+        assert_eq!(q.status()["retryable"], true);
+        assert_eq!(q.status()["review"][0]["reason"], "context");
+        assert!(q.status()["review"][0]["id"].is_null());
+        for reason in ["output", "size", "rejected", "invalid"] {
+            q.retry().unwrap();
+            let retry = q.poll(false).unwrap().unwrap();
+            assert_eq!(retry.content, job.content);
+            q.fail(&retry.token, reason).unwrap();
+            assert_eq!(q.status()["pending"], 0);
+            assert_eq!(q.status()["review"][0]["reason"], reason);
+        }
+        p.write("Inbox/a.md", "changed");
+        q.poll(true).unwrap();
+        assert_eq!(q.status()["review"], json!([]));
+        assert_eq!(q.status()["retryable"], false);
+        let job = start(&mut q);
+        assert_eq!(job.content, "changed");
+        q.fail(&job.token, "timeout").unwrap();
+        assert_eq!(q.status()["pending"], 1);
+        assert_eq!(q.status()["review"][0]["reason"], "timeout");
+        assert!(q.poll(true).unwrap().is_none());
+    }
+
+    #[test]
+    fn renewal_extends_only_the_active_lease_and_never_revives_expired_jobs() {
+        let p = Project::new();
+        p.write("Inbox/source.md", "hello");
+        let mut q = p.enabled();
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        let old_deadline = now_ms() + 10_000;
+        q.progress.claim.as_mut().unwrap().until = old_deadline;
+        q.renew(&job.token).unwrap();
+        drop(q);
+        let mut q = p.open();
+        assert!(q.progress.claim.as_ref().unwrap().until > old_deadline);
+        q.progress.claim.as_mut().unwrap().until = 0;
+        assert!(q.renew(&job.token).is_err());
+        let next = q.poll(false).unwrap().unwrap();
+        assert!(q.renew(&job.token).is_err());
+        q.renew(&next.token).unwrap();
+        q.configure(false, "Inbox").unwrap();
+        assert!(q.renew(&next.token).is_err());
+    }
+
+    #[test]
     fn reviewed_findings_stay_closed_but_never_suppress_new_evidence() {
         let p = Project::new();
         p.write("Inbox/a.md", "first");
@@ -927,14 +1102,12 @@ mod tests {
         p.write("outside.md", "not selected");
         p.write("sources/in.md", "selected");
         p.write("sources/a#b.md", "cannot cite");
-        p.write("sources/large.md", &"x".repeat(MAX_NOTE as usize + 1));
         assert!(q.configure(true, "bad#folder").is_err());
         assert!(q.configure(true, "bad\"folder").is_err());
         q.configure(true, "sources").unwrap();
         q.poll(true).unwrap();
         assert_eq!(q.status()["pending"], 1);
         assert_eq!(q.status()["review"][0]["reason"], "unreadable");
-        assert_eq!(q.status()["review"][1]["reason"], "large");
         let job = start(&mut q);
         assert_eq!(job.path, "sources/sources/in.md");
         p.write(".gitignore", "sources/\n");

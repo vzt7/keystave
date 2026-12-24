@@ -167,7 +167,7 @@ export const IPC_CONTRACT = {
 
   capture_note: command("Project", { raw_text: "string" }, "note", ["files", "mutations"]),
   organizer: command("Project", {
-    action: "string", enabled: "?boolean", folder: "?string", token: "?string",
+    action: "string", enabled: "?boolean", folder: "?string", token: "?string", reason: "?string",
     scan: "?boolean", proposal: "?object", provider: "?string", base_url: "?string", model: "?string",
   }, "organizer", graph),
   submit_cmd_k_dump: command("Project", {

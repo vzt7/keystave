@@ -184,3 +184,47 @@ test("organizer fails closed on unrelated, duplicate, truncated, empty or malfor
   }
   assert.throws(() => organizerDecoder().result(503, payload([call])));
 });
+
+test("the provider sees the entire note and can return a large complete proposal", () => {
+  const text = "长笔记".repeat(30_000);
+  const request = organizerRequest({
+    path: "sources/long.md", content: text + "\n最后一行", context: [], kinds: ["fact"], token: "job",
+  }, "model", "zh");
+  assert.deepEqual(JSON.parse(request.messages[1].content).source, [[1, text], [2, "最后一行"]]);
+  const schema = request.tools[0].function.parameters.properties.nodes;
+  assert.ok(!("maxItems" in schema) && !("maxItems" in schema.items.properties.edges));
+  assert.ok(!("maxLength" in schema.items.properties.content));
+  const nodes = Array.from({ length: 70 }, (_, i) => ({
+    key: "k" + i, kind: "fact", line_start: 1, line_end: 1, content: "长".repeat(4000) + i, edges: [],
+  }));
+  const args = JSON.stringify({ nodes, review: "" });
+  const decoder = organizerDecoder();
+  const call = { function: { name: ORGANIZE, arguments: args } };
+  decoder.data(JSON.stringify({ choices: [{ delta: { tool_calls: [call] }, finish_reason: "tool_calls" }] }));
+  assert.deepEqual(decoder.result(200, null), { nodes, review: "" });
+});
+
+test("organizer reports provider limits without echoing raw errors or accepting partial writes", () => {
+  const cases: [number, unknown, string][] = [
+    [400, { error: { code: "context_length_exceeded", message: "PRIVATE_ECHO" } }, "context"],
+    [400, { error: { message: "This model's maximum context length is 8192 tokens." } }, "context"],
+    [400, { error: { message: "The input token count exceeds the maximum number of tokens allowed" } }, "context"],
+    [422, "prompt is too long", "context"],
+    [400, "超过模型上下文长度", "context"],
+    [413, "request too large", "size"],
+    [401, null, "auth"], [403, null, "auth"], [400, null, "rejected"],
+    [429, null, "failed"], [503, null, "failed"], [504, null, "timeout"],
+    [429, "Too many tokens per minute", "failed"],
+    [200, { error: { type: "context_window_exceeded" } }, "context"],
+    [200, { choices: [{ error: { code: "input_too_long" }, finish_reason: "error" }] }, "context"],
+    [200, { choices: [{ finish_reason: "model_context_window_exceeded" }] }, "context"],
+    [200, { choices: [{ finish_reason: "length" }] }, "output"],
+    [200, { choices: [] }, "invalid"],
+  ];
+  for (const [status, body, code] of cases) {
+    assert.throws(() => organizerDecoder().result(status, body), { code, message: code });
+    if (status === 200 && code !== "invalid") {
+      assert.throws(() => organizerDecoder().data(JSON.stringify(body)), { code, message: code });
+    }
+  }
+});

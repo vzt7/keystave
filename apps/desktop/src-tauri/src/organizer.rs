@@ -76,7 +76,10 @@ fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>) -> Result<
             "Model changed. Review automatic organization settings."
         );
     }
+    // Earlier grants explicitly excluded large notes. Require consent for the
+    // expanded scope before sending any newly eligible text.
     let identity = blake3::hash(&serde_json::to_vec(&(
+        "whole-note-v2",
         &cfg.provider,
         &cfg.base_url,
         &cfg.model,
@@ -96,8 +99,7 @@ pub fn check_relay(wb: &WorkbenchController, token: &str, body: &Value) -> Resul
         effective.byok_configured && body["model"] == effective.effective_config.model,
         "Organizer model changed"
     );
-    open(wb, None)?.validate(token)?;
-    Ok(())
+    open(wb, None)?.validate_for_relay(token)
 }
 
 fn status(value: Value) -> Value {
@@ -147,6 +149,7 @@ pub(super) fn dispatch(
     known: Option<WorkbenchRevisions>,
 ) -> Result<Value> {
     let gated = p.action == "apply"
+        || p.action == "renew"
         || p.action == "retry"
         || (p.action == "configure" && p.enabled == Some(true));
     let mut queue = open(wb, gated.then_some(&p))?;
@@ -158,7 +161,26 @@ pub(super) fn dispatch(
         )?,
         "retry" => queue.retry()?,
         "acknowledge" => queue.acknowledge(p.token.as_deref().context("Missing review ID")?)?,
-        "fail" => queue.fail(p.token.as_deref().context("Missing job")?, "failed")?,
+        "renew" => queue.renew(p.token.as_deref().context("Missing job")?)?,
+        "fail" => {
+            let reason = p.reason.as_deref().unwrap_or("failed");
+            ensure!(
+                matches!(
+                    reason,
+                    "context"
+                        | "output"
+                        | "size"
+                        | "responseSize"
+                        | "auth"
+                        | "rejected"
+                        | "invalid"
+                        | "failed"
+                        | "timeout"
+                ),
+                "Unknown organizer failure"
+            );
+            queue.fail(p.token.as_deref().context("Missing job")?, reason)?;
+        }
         "apply" => {
             let token = p.token.as_deref().context("Missing job")?;
             let job = queue.validate(token)?;
@@ -181,7 +203,7 @@ pub(super) fn dispatch(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                notes.insert(0, note.chars().take(300).collect());
+                notes.insert(0, note.to_owned());
             }
             queue.complete(
                 token,
@@ -292,6 +314,60 @@ mod tests {
     }
 
     #[test]
+    fn a_grant_that_excluded_large_notes_cannot_send_whole_files_without_consent() {
+        let desk = Desktop::new();
+        desk.bridge
+            .dispatch_current("configure_byok_provider", provider())
+            .unwrap();
+        desk.bridge
+            .with_controller(|wb| {
+                let cfg = wb.resolve_byok_snapshot().effective_config;
+                let legacy = blake3::hash(&serde_json::to_vec(&(
+                    &cfg.provider,
+                    &cfg.base_url,
+                    &cfg.model,
+                ))?);
+                Queue::open(
+                    &wb.home_dir,
+                    &desk.root,
+                    &wb.active_project_id,
+                    &legacy.to_hex(),
+                )?
+                .configure(true, "Notes")
+            })
+            .unwrap();
+        let paused = desk.send(json!({"action":"poll","scan":true})).unwrap();
+        assert_eq!(paused["result"]["folder"], "Notes");
+        assert_eq!(paused["result"]["enabled"], false);
+        assert_eq!(paused["result"]["reauthorize"], true);
+        let granted = desk
+            .send(json!({"action":"configure","folder":"Notes","enabled":true}))
+            .unwrap();
+        assert_eq!(granted["result"]["enabled"], true);
+    }
+
+    #[test]
+    fn renewals_and_provider_failures_are_bound_to_the_active_job() {
+        let desk = Desktop::new();
+        desk.capture();
+        let job = desk.claim();
+        let token = job["token"].as_str().unwrap();
+        desk.send(json!({"action":"renew","token":token})).unwrap();
+        assert!(desk
+            .send(json!({"action":"fail","token":token,"reason":"raw provider response"}))
+            .is_err());
+        let failed = desk
+            .send(json!({"action":"fail","token":token,"reason":"context"}))
+            .unwrap();
+        assert_eq!(failed["result"]["review"][0]["reason"], "context");
+        assert_eq!(failed["result"]["pending"], 0);
+        assert_eq!(failed["result"]["retryable"], true);
+        assert!(desk.send(json!({"action":"renew","token":token})).is_err());
+        assert!(desk.send(proposal(token)).is_err());
+        assert!(!desk.root.join(GRAPH).exists());
+    }
+
+    #[test]
     fn offline_capture_is_exact_and_leases_commit_only_once_after_consent() {
         let desk = Desktop::new();
         assert!(desk
@@ -372,6 +448,7 @@ mod tests {
                 .dispatch_current("set_agent_permission", json!({"level":level}))
                 .unwrap();
             assert!(desk.relay(token, MODEL).is_err());
+            assert!(desk.send(json!({"action":"renew","token":token})).is_err());
             assert!(desk.send(proposal(token)).is_err());
         }
         desk.bridge

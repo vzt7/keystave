@@ -17,7 +17,6 @@ use crate::{
 const CASE: &str = "organized-notes";
 const CASE_PATH: &str = "cases/organized-notes.md";
 const MARKER: &str = "keystave-organizer-v1";
-const MAX_NODES: usize = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,7 +149,7 @@ struct Baseline {
 }
 
 impl Vault {
-    /// Bounded context. Prioritize the source's own nodes, manual citations,
+    /// Prioritize the source's own nodes, manual citations,
     /// then lexical matches and recent captures from other notes.
     pub fn organizer_context(
         &mut self,
@@ -160,7 +159,18 @@ impl Vault {
         source_path_guard(path)?;
         let source = fs::read_to_string(self.mutation_path(path)?)?;
         self.sync_all()?;
-        Ok(self.organizer_baseline(path, &source, state)?.context)
+        let mut context = self.organizer_baseline(path, &source, state)?.context;
+        // Only summaries of other notes are shared with the model. Never use
+        // shortened text for exact-match deduplication in the write path.
+        for node in context.iter_mut().filter(|node| !node.owned) {
+            if let Some((end, _)) = node.content.char_indices().nth(800) {
+                node.content.truncate(end);
+                node.content.push('…');
+            }
+            node.sources.truncate(4);
+            node.edges.clear();
+        }
+        Ok(context)
     }
 
     fn organizer_baseline(
@@ -213,7 +223,7 @@ impl Vault {
              AND EXISTS (SELECT 1 FROM json_each(sources_json)
                WHERE value=?1 OR substr(value,1,length(?1)+1)=?1||'#'
                   OR substr(value,1,length(?1)+2)=?1||' \"')
-             ORDER BY id LIMIT 24",
+             ORDER BY id",
         )?;
         let mut rows = cited.query([path, CASE])?;
         while let Some(row) = rows.next()? {
@@ -297,13 +307,6 @@ impl Vault {
         {
             context.push(OrganizerContextNode::from_case(node, false));
         }
-        for node in context.iter_mut().filter(|node| !node.owned) {
-            // Never match an 800-character proposal against a truncated prefix.
-            node.content = node.content.chars().take(801).collect();
-            node.sources.truncate(4);
-            node.edges.clear();
-        }
-
         Ok(Baseline {
             before,
             context,
@@ -356,11 +359,18 @@ impl Vault {
                 review: baseline.review.into_iter().collect(),
             });
         }
-        if proposal.nodes.len() > MAX_NODES {
-            return Err(invalid("too many nodes"));
-        }
         let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
         let mode = self.active_mode_schema()?;
+        // A long note may have many points and links. Index the full baseline
+        // once, preserving the first (highest priority) match for each text.
+        let mut by_id = BTreeMap::new();
+        let mut by_text = BTreeMap::new();
+        for item in &baseline.context {
+            by_id.insert(item.id.as_str(), item);
+            by_text
+                .entry((item.kind.as_str(), item.content.as_str()))
+                .or_insert(item);
+        }
         let mut aliases = BTreeMap::new();
         let mut sources = BTreeMap::new();
         let mut ids = BTreeSet::new();
@@ -375,7 +385,7 @@ impl Vault {
                 return Err(invalid("unknown node kind or duplicate key"));
             }
 
-            let existing = baseline.context.iter().find(|n| n.id == node.key);
+            let existing = by_id.get(node.key.as_str()).copied();
             if existing.is_some_and(|n| !n.owned)
                 || (existing.is_none() && self.main_id_exists(&node.key)?)
             {
@@ -385,11 +395,7 @@ impl Vault {
             let text = (normalize_kind(&node.kind), node.content.trim());
             // Reuse an exact match without handing another document to the
             // model for editing. Temporary keys never become real node IDs.
-            let same = baseline
-                .context
-                .iter()
-                .find(|n| n.kind == text.0 && n.content == text.1);
-            let matched = existing.or(same);
+            let matched = existing.or_else(|| by_text.get(&(text.0.as_str(), text.1)).copied());
             let id = if let Some(previous) = matched {
                 previous.id.clone()
             } else if let Some(id) = seen_text.get(&text) {
@@ -429,7 +435,7 @@ impl Vault {
                 sources: vec![sources[&id].clone()],
                 ..Default::default()
             };
-            let targets = node.resolve_edges(&aliases, &baseline.context, &mut input)?;
+            let targets = node.resolve_edges(&aliases, &by_id, &mut input)?;
             edges += targets.len();
             if old.is_some_and(|previous| {
                 previous.content == input.content
@@ -537,16 +543,14 @@ impl OrganizerContextNode {
 
 impl OrganizerNode {
     fn citation(&self, path: &str, lines: &[&str]) -> Result<String> {
-        if self.key.len() > 64
-            || !is_valid_node_id(&self.key)
+        if !is_valid_node_id(&self.key)
             || self.key.contains('/')
+            // The Markdown parser only recognizes tags up to 24 characters.
             || self.kind.chars().count() > 24
             || self.kind.chars().any(char::is_control)
             || self.content.trim().is_empty()
             || self.content.trim().starts_with('@')
-            || self.content.chars().count() > 800
             || self.content.chars().any(char::is_control)
-            || self.edges.len() > 16
         {
             return Err(invalid("malformed node"));
         }
@@ -570,7 +574,7 @@ impl OrganizerNode {
     fn resolve_edges(
         &self,
         aliases: &BTreeMap<&str, String>,
-        context: &[OrganizerContextNode],
+        by_id: &BTreeMap<&str, &OrganizerContextNode>,
         input: &mut UpsertNodeInput,
     ) -> Result<BTreeSet<(String, String)>> {
         let mut seen = BTreeSet::new();
@@ -578,7 +582,7 @@ impl OrganizerNode {
             let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
             if target == &input.id
                 || (!aliases.contains_key(edge.target.as_str())
-                    && !context.iter().any(|n| &n.id == target))
+                    && !by_id.contains_key(target.as_str()))
             {
                 return Err(invalid("unknown or circular edge target"));
             }

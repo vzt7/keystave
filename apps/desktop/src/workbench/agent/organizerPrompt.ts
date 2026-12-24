@@ -1,3 +1,5 @@
+import { describeHttpError, isContextOverflow, isTransientProviderError } from "../../piLlmStream.ts";
+
 // A single constrained tool. A background job has no chat history, view state,
 // browser tools, source-edit permission or ability to choose the write target.
 export interface OrganizerJob {
@@ -28,14 +30,14 @@ export function organizerRequest(job: OrganizerJob, model: string, lang: string)
   const parameters = {
     type: "object", additionalProperties: false, required: ["nodes", "review"],
     properties: {
-      review: { type: "string", maxLength: 300 },
-      nodes: { type: "array", maxItems: 64, items: {
+      review: { type: "string" },
+      nodes: { type: "array", items: {
         type: "object", additionalProperties: false, required: ["key", "kind", "content", "line_start", "line_end", "edges"],
         properties: {
           key: { type: "string" }, kind: { type: "string", enum: job.kinds },
-          content: { type: "string", maxLength: 800 },
+          content: { type: "string" },
           line_start: { type: "integer", minimum: 1 }, line_end: { type: "integer", minimum: 1 },
-          edges: { type: "array", maxItems: 16, items: {
+          edges: { type: "array", items: {
             type: "object", additionalProperties: false, required: ["relation", "target"],
             properties: {
               relation: { type: "string", enum: ["causes", "supports", "depends_on", "links"] },
@@ -56,39 +58,76 @@ export function organizerRequest(job: OrganizerJob, model: string, lang: string)
   };
 }
 
+// The durable queue receives only these codes. Provider errors can include
+// echoed note text, credentials or other information that must stay off disk.
+export const failureCodes = ["context", "output", "size", "responseSize", "auth", "rejected", "invalid", "failed", "timeout"] as const;
+type FailureCode = typeof failureCodes[number];
+
+export class OrganizerFailure extends Error {
+  readonly code: FailureCode;
+  constructor(code: FailureCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export function organizerFailureCode(error: unknown, status?: number): FailureCode {
+  if (error instanceof OrganizerFailure) return error.code;
+  if (status === 429) return "failed";
+  if (isContextOverflow(error)) return "context";
+  const message = describeHttpError(status ?? 200, error);
+  if (/Provider response too large/i.test(message)) return "responseSize";
+  if (status === 413 || /(?:payload|request (?:body|entity)) too large/i.test(message)) return "size";
+  if (status === 401 || status === 403) return "auth";
+  if (status === 408 || status === 504 || /timed? out|timeout/i.test(message)) return "timeout";
+  if (isTransientProviderError(message) || (status && status >= 500)) return "failed";
+  return status === undefined ? "failed" : "rejected";
+}
+
+function parse(raw: string) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new OrganizerFailure("invalid");
+  }
+}
+
 // Do not dispatch partial JSON, truncated streams, parallel calls, or a tool
 // requested by a prompt embedded inside a note.
 export function organizerDecoder() {
   let name = "", args = "", finished = false;
   const consume = (chunk: any) => {
-    if (!chunk || chunk.error || chunk.choices?.length > 1) throw new Error("Invalid organizer response");
+    if (chunk?.error) throw new OrganizerFailure(organizerFailureCode(chunk, 200));
+    if (!chunk || chunk.choices?.length > 1) throw new OrganizerFailure("invalid");
     const choice = chunk.choices?.[0];
     if (!choice) return;
+    if (choice.error) throw new OrganizerFailure(organizerFailureCode(choice.error, 200));
+    if (isContextOverflow(choice.finish_reason)) throw new OrganizerFailure("context");
+    if (choice.finish_reason === "length" || choice.finish_reason === "max_tokens") throw new OrganizerFailure("output");
     const calls = (choice.delta ?? choice.message)?.tool_calls ?? [];
-    if (calls.length > 1 || (calls.length && finished)) throw new Error("Unexpected extra call");
+    if (!Array.isArray(calls) || calls.length > 1 || (calls.length && finished)) throw new OrganizerFailure("invalid");
     for (const call of calls) {
-      if ((call.index ?? 0) !== 0 || !call.function) throw new Error("Invalid organizer call");
+      if ((call?.index ?? 0) !== 0 || !call?.function) throw new OrganizerFailure("invalid");
       name += call.function.name ?? "";
       const part = call.function.arguments ?? "";
       args += typeof part === "string" ? part : JSON.stringify(part);
-      if (args.length > 256_000) throw new Error("Organizer output too long");
     }
     if (choice.finish_reason) {
-      if (!["tool_calls", "stop"].includes(choice.finish_reason)) throw new Error("Incomplete organization");
+      if (!["tool_calls", "stop"].includes(choice.finish_reason)) throw new OrganizerFailure("invalid");
       finished = true;
     }
   };
   return {
     data(s: string) {
-      if (s.trim() && s.trim() !== "[DONE]") consume(JSON.parse(s));
+      if (s.trim() && s.trim() !== "[DONE]") consume(parse(s));
     },
     result(status: number, body: unknown): Record<string, unknown> {
-      if (status < 200 || status >= 300) throw new Error("Provider unavailable");
+      if (status < 200 || status >= 300) throw new OrganizerFailure(organizerFailureCode(body, status));
       if (body != null) consume(body);
-      if (!finished || name !== ORGANIZE) throw new Error("No completed organizer call");
-      const proposal = JSON.parse(args);
+      if (!finished || name !== ORGANIZE) throw new OrganizerFailure("invalid");
+      const proposal = parse(args);
       if (!Array.isArray(proposal?.nodes) || (proposal.review != null && typeof proposal.review !== "string") ||
-          (!proposal.nodes.length && !proposal.review?.trim())) throw new Error("Missing findings");
+          (!proposal.nodes.length && !proposal.review?.trim())) throw new OrganizerFailure("invalid");
       return proposal;
     },
   };

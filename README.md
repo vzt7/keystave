@@ -27,7 +27,7 @@ Explore the canvas yourself or ask the agent to walk you through a decision. Fol
 
 **Set up once per project.** Connect a model that supports OpenAI-compatible tool calls. Choose **Ask before high-risk operations** or **Fully autonomous** in Settings. Click **Auto-organize off** next to Note, choose a folder, turn on the switch and select **Allow & enable**. Start with `Inbox/`. Leaving the folder blank includes all eligible project notes and still saves quick notes in `Inbox/`.
 
-**What you authorize.** The selected model can receive existing, new and edited Markdown files in that folder and its subfolders, plus related node summaries from across the project. Each eligible file can be processed without another prompt. For a one-time import with a plan you approve first, use the read-only scan in the import guide instead.
+**What you authorize.** Auto-organize sends the selected model one complete UTF-8 Markdown note at a time, along with related node summaries from across the project. This covers eligible files already in the folder and its subfolders, plus new and edited notes. Even a one-line edit sends that note again so the agent can check earlier claims and update line citations. For a one-time import with a plan you approve first, use the read-only scan in the import guide instead.
 
 **What happens as you write.** On the main branch of the open project, Keystave detects saved changes, including edits made outside the app. Your agent extracts key points, updates links and cites the source lines in a separate case. Check the status beside Note or open **History** to inspect and undo changes.
 
@@ -55,10 +55,10 @@ Keystave leaves your files in place. The local `.keystave/` folder holds structu
 
 Auto-organize writes to `.keystave/cases/organized-notes.md` and leaves the source files intact. Missing sources, manually edited nodes and uncertain matches may need review. Old claims can remain visible until you resolve them.
 
-- **Offline or away.** You can pause organizing and keep writing. Failed requests retry automatically. Keystave checks for changes when you reopen the project. A different provider, endpoint or model needs renewed approval.
-- **Long notes.** Auto-organize currently sends one complete UTF-8 `.md` file per request. It skips ignored files and flags files over 64 KiB for review. Larger notes remain available to read and edit. You can select a passage in the editor for manual extraction.
+- **Offline or away.** You can pause organizing and keep writing. Temporary connection failures retry automatically. Keystave checks for changes when you reopen the project. A different provider, endpoint or model needs renewed approval.
+- **Long notes.** Auto-organize has no file-size cutoff. The model needs room for the note, instructions, related context and reply. If the provider rejects the request or reaches its output limit, open **Auto-organize** to see the reason. Your note and existing links stay intact. Adjust the model or service settings and choose **Retry**, or edit the note to queue a new revision.
 
-When you use the built-in agent, the selected model can receive your message, project context, and the results of tool calls. You can use a local model. External clients handle information according to their own settings.
+In Chat, the selected model can receive your message, project context and tool results. When the agent reads a document, the result includes its full text. A single turn can include several documents. You can use a local model. External clients handle information according to their own settings.
 
 <details>
 <summary>AI connections</summary>

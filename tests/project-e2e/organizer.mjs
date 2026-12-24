@@ -20,15 +20,15 @@ function fixtureReply(body) {
   const row = (i, key, kind, content, edges = []) =>
     ({ line_start: i, line_end: i, key, kind, content, edges });
   const cause = target => ({ relation: "causes", target });
+  const [i, line] = source.at(-1);
   if (source[0][1].includes("三位")) {
     return { review: "", nodes: [
       row(1, "staff", "fact", source[0][1]),
-      row(2, "club", "decision", source[1][1], [cause("staff")]),
+      row(i, "club", "decision", line, [cause("staff")]),
     ] };
   }
   const old = kind => related.find(n => n.owned && n.kind === kind)?.id ?? kind;
   const club = related.find(n => !n.owned && n.kind === "decision");
-  const [i, line] = source.at(-1);
   const [end, lastBus] = line.split("，因为");
   return { review: line.includes("19:10") ? "请复核读书会时间，结束时间早于开始时间。" : "", nodes: [
     row(i, old("fact"), "fact", lastBus),
@@ -49,9 +49,9 @@ async function bindModel(page, respond) {
         api.core.invoke = async (cmd, args = {}) => {
           if (cmd === "byok_proxy_cancel") return;
           if (cmd !== "byok_proxy_stream") return call(cmd, args);
-          window.organizerReply(args.body, args.scope).then(events => {
+          window.organizerReply(args.body, args.scope).then(({ events = [], outcome = { status: 200, body: null } }) => {
             for (const data of events) args.onEvent.onmessage({ kind: "data", data });
-            args.onEvent.onmessage({ kind: "done", outcome: { status: 200, body: null } });
+            args.onEvent.onmessage({ kind: "done", outcome });
           }, err => args.onEvent.onmessage({ kind: "error", message: String(err) }));
         };
       },
@@ -67,7 +67,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
   const folder = path.join(vault, "Inbox");
   fs.mkdirSync(vault);
   const browser = await chromium.launch({ args: ["--disable-webgl"] });
-  let app, page, calls = 0;
+  let app, page, nextOutcome, calls = 0;
   const requests = [], results = [];
   async function start() {
     app = await boot(browser, root, output);
@@ -77,10 +77,18 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       assert.equal(body.tools.length, 1);
       const name = body.tools[0].function.name;
       assert.equal(name, "keystave_organize_source");
-      const args = await respond(body, ++calls);
+      calls++;
+      if (nextOutcome) {
+        const outcome = nextOutcome;
+        nextOutcome = undefined;
+        requests.push({ body, status: outcome.status });
+        return { outcome };
+      }
+      const args = await respond(body, calls);
       requests.push({ body, args });
-      return openAiSseChunks({ toolCalls: [{ id: "call_" + calls, name, args }] })
+      const events = openAiSseChunks({ toolCalls: [{ id: "call_" + calls, name, args }] })
         .map(x => x.replace(/^data: /, "").trim());
+      return { events };
     });
     await app.load();
   }
@@ -212,10 +220,66 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.equal(index(), restarted.md);
     fs.renameSync(path.join(folder, "transport.md"), path.join(root, "removed.md"));
     await wait(() => queue().files["sources/Inbox/transport.md"]?.blocked === "missing", "Missing source not reported");
-    await checkpoint("08-missing");
+    const before = await checkpoint("08-missing");
     assert.equal(index(), restarted.md);
     assert.equal(calls, 5);
     assert.deepEqual(app.errors, []);
+    // Only the offline fixture should send a large synthetic document or
+    // exercise a simulated provider rejection.
+    if (respond !== fixtureReply) return;
+    const lines = [
+      "三位志愿者可以在周六提前到场。",
+      ...Array.from({ length: 2_000 }, (_, i) => `登记记录 ${i + 1} ` + "签到资料已经核对。".repeat(16)),
+      "因此读书会决定在周六提前开放签到。",
+    ];
+    const note = lines.join("\n");
+    assert.ok(note.length > 256_000);
+    nextOutcome = { status: 400, body: { error: { code: "context_length_exceeded", message: "PRIVATE_ECHO" } } };
+    const name = await record(note);
+    const sourcePath = "sources/Inbox/" + name;
+    function verifyLongNote() {
+      const { body } = requests.at(-1);
+      const input = JSON.parse(body.messages[1].content);
+      assert.equal(input.path, sourcePath);
+      assert.equal(input.source.length, lines.length);
+      assert.ok(input.source.every(([number, text], i) => number === i + 1 && text === lines[i]),
+        "Numbered source was truncated or changed");
+      assert.ok(!JSON.stringify(body).includes("NEVER_SEND_OUTSIDE_FOLDER"));
+      const notes = readNotes();
+      assert.equal(notes.length, 2);
+      assert.ok(notes.find(n => n.name === name)?.text === note, "Recorded note changed");
+      const progress = queue();
+      assert.ok(!JSON.stringify(progress).includes("PRIVATE_ECHO"));
+      return progress.files[sourcePath];
+    }
+    await settled(6);
+    const failed = verifyLongNote();
+    assert.deepEqual(failed.review, ["context"]);
+    assert.equal(failed.due, null);
+    assert.equal(failed.failures, 1);
+    await page.locator("#organizer-settings").click();
+    const item = page.locator(".ks-review-item").filter({ hasText: sourcePath });
+    await item.waitFor();
+    assert.match(await item.innerText(), /上下文|context window/i);
+    assert.ok(!(await page.locator("#organizer-dialog").innerText()).includes("PRIVATE_ECHO"));
+    const rejected = await checkpoint("09-context");
+    assert.equal(rejected.md, before.md);
+    assert.deepEqual(rejected.nodes.map(n => n.node_id).sort(), before.nodes.map(n => n.node_id).sort());
+    assert.equal(rejected.edges.length, before.edges.length);
+    assert.equal(calls, 6);
+    await page.locator("#organizer-retry").click();
+    await settled(7);
+    const done = verifyLongNote();
+    assert.deepEqual(done.review, []);
+    assert.equal(done.due, null);
+    assert.equal(done.failures, 0);
+    assert.equal(done.completed, done.digest);
+    const retried = await checkpoint("10-retried");
+    assert.equal(retried.nodes.length, before.nodes.length + 2);
+    assert.equal(retried.edges.length, before.edges.length + 1);
+    const last = sourcePath + "#L" + lines.length;
+    assert.ok(retried.md.includes(last));
+    assert.ok(retried.nodes.some(n => n.content === lines.at(-1) && n.sources?.includes(last)));
   } catch (e) {
     console.error("Failure", app?.errors, app?.calls.slice(-15), calls);
     if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});

@@ -4,7 +4,7 @@ use std::fs;
 
 use keystave_core::{
     parse_case_markdown,
-    vault::{OrganizerProposal, OrganizerState},
+    vault::{OrganizerEdge, OrganizerNode, OrganizerProposal, OrganizerState},
     RecallRequest, Vault,
 };
 use serde_json::json;
@@ -28,6 +28,105 @@ fn proposal() -> OrganizerProposal {
         {"key":"reason","kind":"fact","content":"三人七点下班","line_start":2,"line_end":2}
     ]}))
     .unwrap()
+}
+
+#[test]
+fn large_note_keeps_all_points_edges_and_absolute_line_numbers() {
+    let (tmp, mut vault) = fixture();
+    let path = "sources/Inbox/report.md";
+    let mut source = "\n".repeat(65_536);
+    let mut nodes = Vec::new();
+    let mut links = Vec::new();
+    for i in 0..65 {
+        let line = 65_537 + i;
+        let key = format!("observation_{i}");
+        let content = format!("Observation {i} in the report");
+        source.push_str(&content);
+        source.push('\n');
+        links.push(OrganizerEdge {
+            target: key.clone(),
+            relation: "supports".into(),
+        });
+        nodes.push(OrganizerNode {
+            key,
+            kind: "fact".into(),
+            content,
+            line_start: line,
+            line_end: line,
+            edges: vec![],
+        });
+    }
+    let conclusion = "研究报告的结论".repeat(150);
+    source.push_str(&conclusion);
+    nodes.push(OrganizerNode {
+        key: "summary".repeat(10),
+        kind: "decision".into(),
+        content: conclusion.clone(),
+        line_start: 65_602,
+        line_end: 65_602,
+        edges: links,
+    });
+    vault.create_source_document(path, &source).unwrap();
+    let proposal = OrganizerProposal { nodes };
+    let first = vault
+        .apply_organizer(path, &source, &OrganizerState::default(), proposal.clone())
+        .unwrap();
+    assert_eq!((first.node_ids.len(), first.edges), (66, 65));
+    let context = vault.organizer_context(path, &first.state).unwrap();
+    let summary = context.iter().find(|n| n.kind == "decision").unwrap();
+    assert!(summary.owned);
+    assert_eq!(summary.content, conclusion);
+    assert_eq!(summary.edges.len(), 65);
+    assert_eq!(summary.sources, [format!("{path}#L65602")]);
+    let again = vault
+        .apply_organizer(path, &source, &first.state, proposal)
+        .unwrap();
+    assert_eq!(again.state, first.state);
+    assert!(again.mutation_id.is_none());
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("Inbox/report.md")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn long_points_match_only_by_full_text_even_when_the_model_receives_a_summary() {
+    let (_tmp, mut vault) = fixture();
+    let prefix = "甲".repeat(801);
+    let full = format!("{prefix}乙");
+    let save = |vault: &mut Vault, path: &str, text: &str| {
+        vault.create_source_document(path, text).unwrap();
+        let mut point = proposal().nodes.pop().unwrap();
+        point.content = text.to_owned();
+        point.line_start = 1;
+        point.line_end = 1;
+        vault
+            .apply_organizer(
+                path,
+                text,
+                &OrganizerState::default(),
+                OrganizerProposal { nodes: vec![point] },
+            )
+            .unwrap()
+    };
+    let original = save(&mut vault, "sources/first.md", &full);
+    let context = vault
+        .organizer_context(PATH, &OrganizerState::default())
+        .unwrap();
+    let summary = context
+        .iter()
+        .find(|n| n.id == original.node_ids[0])
+        .unwrap();
+    assert!(!summary.owned && summary.content.ends_with('…'));
+    let distinct = save(&mut vault, "sources/prefix.md", &prefix);
+    assert!(distinct.mutation_id.is_some());
+    assert_ne!(distinct.node_ids, original.node_ids);
+    let literal = save(&mut vault, "sources/ellipsis.md", &summary.content);
+    assert!(literal.mutation_id.is_some());
+    assert_ne!(literal.node_ids, original.node_ids);
+    let repeated = save(&mut vault, "sources/equal.md", &full);
+    assert!(repeated.mutation_id.is_none());
+    assert_eq!(repeated.review, original.node_ids);
 }
 
 #[test]
@@ -221,16 +320,22 @@ fn review_preserves_manual_edits_missing_checkpoints_and_omitted_nodes() {
 fn manual_sources_are_context_and_never_automatic_edit_targets() {
     let (tmp, mut vault) = fixture();
     let file = tmp.path().join(".keystave/cases/manual.md");
-    let manual=format!("---\ncase_id: manual\ntitle: Manual\n---\n- [fact] #human No overlap\n  - @source: {PATH}#L3 \"Club\"\n");
+    let mut manual = "---\ncase_id: manual\ntitle: Manual\n---\n".to_owned();
+    let ids: Vec<_> = (1..=35).map(|i| format!("human-{i:02}")).collect();
+    for id in &ids {
+        manual += &format!("- [fact] #{id} No overlap {id}\n  - @source: {PATH}#L3 \"Club\"\n");
+    }
     fs::write(&file, &manual).unwrap();
     let context = vault
         .organizer_context(PATH, &OrganizerState::default())
         .unwrap();
-    assert!(context.iter().any(|n| !n.owned && n.id == "human"));
+    assert!(ids
+        .iter()
+        .all(|id| context.iter().any(|n| !n.owned && &n.id == id)));
     let result = vault
         .apply_organizer(PATH, NOTE, &OrganizerState::default(), proposal())
         .unwrap();
-    assert_eq!(result.review, ["human"]);
+    assert_eq!(result.review, ids);
     assert_eq!(fs::read_to_string(file).unwrap(), manual);
 }
 

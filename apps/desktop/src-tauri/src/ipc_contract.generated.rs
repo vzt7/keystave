@@ -39,6 +39,7 @@ ipc_contract! {
         enabled: Option<bool>,
         folder: Option<String>,
         token: Option<String>,
+        reason: Option<String>,
         scan: Option<bool>,
         proposal: Option<Value>,
         provider: Option<String>,

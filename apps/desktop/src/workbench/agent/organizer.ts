@@ -8,7 +8,7 @@ import { matchesScope, projectScope, type ProjectScope } from "../core/projectSc
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { createTauriRelayLlmStream } from "./agentRelay.ts";
-import { ORGANIZE, organizerDecoder, organizerRequest, type OrganizerJob } from "./organizerPrompt.ts";
+import { failureCodes, ORGANIZE, organizerDecoder, organizerFailureCode, organizerRequest, type OrganizerJob } from "./organizerPrompt.ts";
 
 interface Status {
   enabled: boolean;
@@ -60,7 +60,7 @@ export async function saveCapture(raw: string): Promise<string> {
 }
 
 function reasonText(code: string) {
-  if (["large", "missing", "ambiguous", "unreadable", "empty", "failed"].includes(code)) return t(`organize.${code}`);
+  if (["missing", "ambiguous", "unreadable", "empty", ...failureCodes].includes(code)) return t(`organize.${code}`);
   return /^#[\w-]+$/.test(code) ? tf("organize.node", { id: code }) : code;
 }
 
@@ -72,6 +72,7 @@ async function command(s: Session, action: Action) {
   const { result, error } = await callIpcResult("organizer", { ...s.model, ...action }, s.scope);
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
+  if (action.action === "renew") return;
   const { enabled, reauthorize, folder, pending, review, retryable, last, job } = result as unknown as Status & { job?: OrganizerJob };
   organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, pending, retryable, last, error: "",
     review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });
@@ -87,22 +88,36 @@ async function organize(s: Session, job: OrganizerJob) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   s.abort.signal.addEventListener("abort", abort, { once: true });
-  const timeout = setTimeout(abort, 100_000);
   const decoder = organizerDecoder();
-  let invalid = false;
+  let streamError: unknown;
+  // Keep the host's crash-recovery lease alive while the provider is answering.
+  // Stop renewing before apply or fail so a late heartbeat cannot race either.
+  let renewing: Promise<unknown> | undefined;
+  const heartbeat = setInterval(() => {
+    if (!mayWrite()) return abort();
+    renewing ??= command(s, { action: "renew", token: job.token })
+      .catch(abort).finally(() => { renewing = undefined; });
+  }, 45_000);
   organizerStore.setState({ busy: job.path });
   try {
-    const response = await createTauriRelayLlmStream(invoke, channel)(
-      "openai_chat", organizerRequest(job, s.model.model, wb.currentLang),
-      data => {
-        try { decoder.data(data); } catch { invalid = true; abort(); }
-      }, controller.signal, { ...s.scope, base_url: s.model.base_url, config_revision: s.revision, organizer_token: job.token },
-    );
-    if (!mayWrite() || invalid || controller.signal.aborted) throw new Error(t("organize.failed"));
+    let response;
+    try {
+      response = await createTauriRelayLlmStream(invoke, channel)(
+        "openai_chat", organizerRequest(job, s.model.model, wb.currentLang),
+        data => {
+          try { decoder.data(data); } catch (err) { streamError = err; abort(); }
+        }, controller.signal, { ...s.scope, base_url: s.model.base_url, config_revision: s.revision, organizer_token: job.token },
+      );
+    } catch (err) {
+      throw streamError ?? err;
+    } finally {
+      clearInterval(heartbeat);
+      await renewing;
+    }
+    if (!mayWrite() || controller.signal.aborted) throw new Error(t("organize.failed"));
     const proposal = decoder.result(response.status, response.body);
     await command(s, { action: "apply", token: job.token, proposal });
   } finally {
-    clearTimeout(timeout);
     s.abort.signal.removeEventListener("abort", abort);
     if (active(s)) organizerStore.setState({ busy: "" });
   }
@@ -128,8 +143,8 @@ async function run(s: Session, action?: Action) {
     if (job) {
       try {
         await organize(s, job);
-      } catch {
-        if (active(s)) await command(s, { action: "fail", token: job.token });
+      } catch (err) {
+        if (active(s)) await command(s, { action: "fail", token: job.token, reason: organizerFailureCode(err) });
       }
     }
   } catch (err) {

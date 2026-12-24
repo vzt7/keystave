@@ -67,7 +67,7 @@ export function OrganizerDialog({ state, snapshot, close, openSource }: Props) {
       if (ids.has(edge.target_id)) related.add(edge.source_id);
     }
     close();
-    hooks.discussNodesWithAgent([...related].slice(0, 12));
+    hooks.discussNodesWithAgent([...related]);
   }
   const edited = folder !== state.folder || enabled !== state.enabled;
   const canRetry = state.retryable && state.enabled && state.ready && !state.busy && !edited;

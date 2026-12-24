@@ -6,6 +6,7 @@ import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
 import { captureScope, captureStore } from "../agent/captureStore.ts";
 import { configureOrganizer, organizerStore, retryOrganizer, saveCapture } from "../agent/organizer.ts";
 import { dialogStore } from "../core/dialogStore.ts";
+import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -193,4 +194,22 @@ test("granting the whole project takes confirmation and both retries and pausing
   fireEvent.click(element("organizer-enable"));
   await act(async () => element("organizer-apply").click());
   expect(configureOrganizer).toHaveBeenLastCalledWith(false, "");
+});
+
+test("a review draft includes every cited node and direct neighbor without a model turn", () => {
+  const path = "sources/Inbox/large.md";
+  const ids = Array.from({ length: 22 }, (_, i) => "node" + i);
+  const discuss = vi.spyOn(hooks, "discussNodesWithAgent").mockImplementation(() => {});
+  act(() => {
+    update({ scene: {
+      nodes: ids.map(node_id => ({ node_id, branch_id: "main", sources: [path + "#L1"] })),
+      edges: [{ source_id: ids[0], target_id: "neighbor", branch_id: "main" }],
+    } } as unknown as RuntimeSnapshot);
+    organizerStore.setState({ ready: true, enabled: true, review: [{ path, reason: "Review" }] });
+  });
+  fireEvent.click(element("organizer-settings"));
+  expect(element("organizer-dialog").textContent).toContain("该篇全文");
+  fireEvent.click(document.querySelector(".ks-review-chat")!);
+  expect(discuss).toHaveBeenCalledExactlyOnceWith([...ids, "neighbor"]);
+  discuss.mockRestore();
 });

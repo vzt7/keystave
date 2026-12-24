@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/keystave-banner.svg" alt="Keystave — You capture. Your agent organizes. Explore together." width="100%" />
+  <img src="assets/brand/keystave-banner.svg" alt="Keystave — Capture ideas. Organize and explore with your agent." width="100%" />
 </p>
 
 <p align="center">
@@ -11,38 +11,44 @@
 
 # Keystave
 
-**Jot down a thought. Your agent keeps your notes organized. Explore on your own or with your agent.**
+**Jot down a thought. Ask your agent to organize it. Explore on your own or together.**
 
-Keystave is a local knowledge workspace. Start with a few words in chat, a quick note, or a folder of documents. Your agent can write the Markdown for you, update it as things change, and connect new ideas to earlier notes. Open the canvas anytime to see how they fit together.
+Keystave keeps your notes in a local folder. You can write a quick note yourself or ask the built-in agent to save your words, update a Markdown note, and connect related ideas on the canvas.
 
-## Two ways to explore the same canvas
+**Ask explicitly for what you want saved.** An agent can reply in Chat without writing a note. To keep your exact words, ask it to save them in a note and cite it. Check **History** to review the changes.
 
-You tell your agent, “Book club starts Friday at 7:30. Three people work until 7.” Later, you add, “The last bus leaves at 9. Update the plan.” Your agent can link both notes to the meeting time.
+## Try it with a book club plan
 
-- **Explore on your own.** Follow the links from the meeting time to the original notes. Use the timeline to see what you knew when you chose 7:30.
-- **Let your agent guide you.** Select the meeting time and ask the built-in agent, “Show me why we picked 7:30.” It can focus the relevant nodes and open the original notes. Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
+In **Chat**, try these two requests, one at a time.
+
+> We chose Friday at 7:30 pm for book club because three members work until 7. Save my words in a note and link the reason to the decision on the canvas. Cite the note.
+
+> The last bus leaves at 9 pm. Add that to the same note and link it to the plan. Keep the start time.
+
+- **Explore on your own.** Select the decision on the canvas. Follow a connection to the reason and open its citation to check the original passage.
+- **Ask for a guided view.** Select the meeting time and check that **Follow agent** is on. Ask the built-in agent, “Show me why we chose 7:30. Focus on the reason, then open the cited note.” Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
 
 To ask about two notes together, select one node and Shift-click the other. Choose **Discuss in Chat** to add both to your draft. Check the references above your message before sending. **Clear** removes the canvas selection and keeps the references you pinned.
 
-Want to try a Saturday afternoon instead? Compare the two plans in a **What-If** branch without changing the original. If a premise later proves wrong, mark it as disproven to see which decisions need another look.
+The timeline shows which nodes were visible on a given day and their status. Text and links reflect the current files. To try a Saturday meeting without changing the original plan, create a **What-If** branch.
 
 ## Start here
 
 1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows, or Linux.
-2. **Choose how to work.** Set up the built-in agent for guided exploration in **Chat** and **Canvas**, connect an external agent through MCP, or use both. The canvas can follow your external agent’s edits. You can also skip setup and browse or edit locally.
-3. **Open a local folder.** Use an empty folder, existing notes, or a Git repository. Ask your agent to save a thought, or have it scan existing notes and propose a plan. Review the plan before it writes the connections.
+2. **Choose how to work.** Connect the built-in agent, an external MCP client, or both. You can skip setup to browse and edit locally.
+3. **Open a local folder.** Start with an empty folder, existing notes, or a Git repository. For a folder of notes, use the built-in import guide to scan them read-only. Review the proposed plan before approving extraction.
 
 ## Your files stay yours
 
-Keystave leaves your original files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios, and a searchable index that can be rebuilt from Markdown. Keep using your editor, Git, and backups. Review and undo recorded changes in **History**.
+Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios, and a search index you can rebuild. You can still use your editor, Git, and backups.
 
-Keystave works without AI. If you connect a local model, an API, or an external client, project content is sent to that model only when you use the connection. API keys stay in the desktop host rather than your project folder or browser storage.
+When you use the built-in agent, the selected model can receive your message, project context, and the results of tool calls. You can use a local model. External clients handle information according to their own settings.
 
 <details>
 <summary>AI connections</summary>
 
-- **Built-in assistant** with Ollama, LM Studio's local OpenAI-compatible server, or another OpenAI-compatible API
-- **External clients** such as Cursor, Codex CLI, OpenCode, DSH, or Pi through MCP
+- **Built-in agent.** Connect a model that supports tool calls through Ollama, LM Studio, or an OpenAI-compatible API. The agent can navigate the workbench and, with write permission, edit free-form notes and update structured nodes.
+- **External agents.** Use Cursor, Codex CLI, OpenCode, DSH, or Pi through MCP to read notes and update structured nodes and links. By default, writes require a client that supports confirmation. The canvas can follow updates to known nodes. For free-form note editing and guided navigation inside Keystave, use the built-in agent.
 
 </details>
 

@@ -6,7 +6,7 @@ license-file.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "A local knowledge workspace where agents organize your notes and guide you through their connections"
+description = "A local Markdown workspace for taking notes and exploring connections on your own or with an AI agent"
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }

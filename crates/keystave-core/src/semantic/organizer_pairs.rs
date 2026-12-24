@@ -260,7 +260,12 @@ fn discover(
 // Use complete model-provided aliases as high-confidence keys, alongside
 // words and overlapping CJK bi/trigrams from the whole body. A short,
 // incidental substring should not by itself cost another model call.
-fn tokenize(text: &str, hint: bool, terms: &mut HashMap<String, u32>) {
+// Entity provenance matters for template filtering. Both kinds of
+// complete label contribute the same score to the final ranking.
+const ALIAS: u32 = 10;
+const ENTITY: u32 = 11;
+
+fn tokenize(text: &str, concept_weight: u32, terms: &mut HashMap<String, u32>) {
     let mut word = String::new();
     let mut concept = String::new();
     let mut cjk = [None, None];
@@ -283,7 +288,7 @@ fn tokenize(text: &str, hint: bool, terms: &mut HashMap<String, u32>) {
             '！'..='～' => char::from_u32(ch as u32 - 0xfee0).unwrap(),
             c => c,
         };
-        if hint && ch.is_alphanumeric() {
+        if concept_weight > 0 && ch.is_alphanumeric() {
             concept.push(ch);
         }
         let ideograph = matches!(ch as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x323af);
@@ -309,12 +314,75 @@ fn tokenize(text: &str, hint: bool, terms: &mut HashMap<String, u32>) {
             cjk = [None, None];
         }
     }
-    if hint && concept.chars().nth(1).is_some() {
-        put(concept, 10);
+    if concept_weight > 0 && concept.chars().nth(1).is_some() {
+        put(concept, concept_weight);
     }
 }
 
 type Scores = HashMap<Pair, u32>;
+
+// Add the singular only to the rare-alias channel. Treating every final
+// "s" as a plural in body text would boost unrelated words and identifiers.
+fn singular_alias(token: &str) -> Option<&str> {
+    let stem = token.strip_suffix('s')?;
+    (stem.len() >= 8
+        && stem.bytes().all(|c| c.is_ascii_alphabetic())
+        && !stem.ends_with(['s', 'u', 'i']))
+    .then_some(stem)
+}
+
+// Count alias frequency separately from body text. A distinctive word in
+// two extracted concepts can occur throughout unrelated imported manuals.
+// A pair must share a long term, two non-ASCII clues, or an abbreviation
+// that actually appears in uppercase in one of its own source points.
+fn recover_aliases(
+    catalog: &Catalog<'_>,
+    aliases: HashMap<String, Vec<usize>>,
+    scores: &mut Scores,
+    min_score: u32,
+) {
+    let mut weak = HashSet::new();
+    for (key, posting) in &aliases {
+        let (i, j) = match *posting.as_slice() {
+            [i, j] => (i, j),
+            // Only pair unique variants. A third point using the plural
+            // must not displace an exact two-point singular match.
+            [i] => {
+                let Some(&[j]) = singular_alias(key)
+                    .and_then(|stem| aliases.get(stem))
+                    .map(Vec::as_slice)
+                else {
+                    continue;
+                };
+                pair(i, j)
+            }
+            _ => continue,
+        };
+        let ids = (i, j);
+        if (catalog.templates[i].is_some() && catalog.templates[j].is_some())
+            || catalog.bodies[i] == catalog.bodies[j]
+            || !catalog.eligible(ids)
+        {
+            continue;
+        }
+        let abbreviation = || {
+            if key.len() != 2 || !key.is_ascii() {
+                return false;
+            }
+            let upper = key.to_ascii_uppercase();
+            [i, j].iter().any(|&idx| {
+                catalog.points[idx]
+                    .content
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|word| word == upper)
+            })
+        };
+        if key.chars().nth(7).is_some() || abbreviation() || (!key.is_ascii() && !weak.insert(ids))
+        {
+            scores.entry(ids).or_insert(min_score);
+        }
+    }
+}
 
 fn terms(
     project_root: &Path,
@@ -338,18 +406,42 @@ fn terms(
     }
 
     let mut postings: HashMap<String, Vec<(usize, u32)>> = HashMap::new();
+    let mut aliases: HashMap<String, Vec<usize>> = HashMap::new();
     let mut adjacent = vec![Vec::new(); catalog.points.len()];
     for (i, node) in catalog.points.iter().enumerate() {
         let mut tokens = HashMap::new();
-        tokenize(&node.content, false, &mut tokens);
-        for alias in hints
+        for (alias, weight) in hints
             .get(&node.id)
             .into_iter()
             .flatten()
-            .chain(entities.get(&i).into_iter().flatten())
+            .map(|alias| (alias, ALIAS))
+            .chain(
+                entities
+                    .get(&i)
+                    .into_iter()
+                    .flatten()
+                    .map(|name| (name, ENTITY)),
+            )
         {
-            tokenize(alias, true, &mut tokens);
+            tokenize(alias, weight, &mut tokens);
+            // Record short potential abbreviations only for alias recovery.
+            // Ordinary postings must still exclude generic two-letter words.
+            for term in alias.split(|c: char| !c.is_ascii_alphanumeric()) {
+                if term.len() == 2 && term.bytes().all(|c| c.is_ascii_alphabetic()) {
+                    tokens.entry(term.to_ascii_lowercase()).or_default();
+                }
+            }
         }
+        for token in tokens.keys() {
+            if !token.is_ascii() || token.len() == 2 || token.len() >= 8 {
+                let posting = aliases.entry(token.clone()).or_default();
+                if posting.len() < 3 {
+                    posting.push(i);
+                }
+            }
+        }
+        tokens.retain(|_, weight| *weight != 0);
+        tokenize(&node.content, 0, &mut tokens);
         for edge in &node.edges {
             // The catalog still knows this pair is connected, but a link
             // produced by review must never become evidence for another
@@ -385,10 +477,15 @@ fn terms(
     // A term that occurs in many notes is usually a heading, boilerplate or
     // broad topic. Bound the posting fan-out before enumerating combinations.
     let max_df = (catalog.points.len() / 10).clamp(4, 32);
-    for posting in postings
-        .into_values()
-        .filter(|p| (2..=max_df).contains(&p.len()))
+    for (term, posting) in postings
+        .into_iter()
+        .filter(|(_, p)| (2..=max_df).contains(&p.len()))
     {
+        // A work item shared across several instances of the same template
+        // is still evidence. Keep alphanumeric codes, explicit entities and
+        // specific compound aliases under the ordinary posting fan-out cap.
+        let identifier = !term.starts_with('#') && term.chars().any(char::is_numeric);
+        let compound = term.chars().nth(7).is_some();
         let rarity = match posting.len() {
             2 => 4,
             3 => 3,
@@ -397,16 +494,20 @@ fn terms(
         for (at, &(i, left)) in posting.iter().enumerate() {
             for &(j, right) in &posting[at + 1..] {
                 let ids = pair(i, j);
-                // Shared fragments of templated reports often occur in many
-                // unrelated instances. Require a distinctive clue, retaining
-                // rare terms and complete aliases (including entity names).
-                let generic = posting.len() > 4
-                    && left.max(right) < 6
+                // Shared fragments of repeated reports become deceptively
+                // rare when the user narrows the scope. Ignore weak fragments
+                // shared by multiple instances and broad within-template tags.
+                // A distinctive two-point clue still contributes normally.
+                let weight = left.max(right);
+                let protected = identifier || weight == ENTITY || (weight == ALIAS && compound);
+                let generic = !protected
+                    && ((posting.len() > 2 && weight < 6)
+                        || (posting.len() > 4 && catalog.templates[i] == catalog.templates[j]))
                     && catalog.templates[i].is_some()
                     && catalog.templates[j].is_some();
                 if !generic && catalog.bodies[i] != catalog.bodies[j] && catalog.eligible(ids) {
                     let total = scores.entry(ids).or_default();
-                    *total = total.saturating_add(rarity * left.max(right));
+                    *total = total.saturating_add(rarity * weight.min(ALIAS));
                 }
             }
         }
@@ -434,5 +535,6 @@ fn terms(
     }
     scores.retain(|_, score| *score >= MIN_SCORE);
     scores.extend(supported.into_iter().map(|p| (p, MIN_SCORE)));
+    recover_aliases(catalog, aliases, &mut scores, MIN_SCORE);
     Ok(scores)
 }

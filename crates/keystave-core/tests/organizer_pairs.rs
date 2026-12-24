@@ -361,3 +361,208 @@ fn flat_similarity_or_a_one_sided_hub_does_not_flood_the_queue() {
     rows.insert(points[1].id.clone(), vec![0.96, 0.28]);
     assert!(run(&rows).pairs.is_empty());
 }
+
+#[test]
+fn rare_concepts_survive_common_body_words_and_require_specific_evidence() {
+    let mut points = vec![
+        point("shutdown", "关停所有临时 CI 计算资源。"),
+        point("billing", "Runner fees continued overnight."),
+        point("intro", "欢迎页缺少翻译。"),
+        point("language", "The tour switches languages."),
+        point("limit", "暂存目录配额。"),
+        point("space", "写入仍在继续。"),
+        point("noise", "TO and FROM are headers."),
+        point("first", "First label"),
+        point("second", "Second label"),
+    ];
+    let hints = Hints::from([
+        (
+            "shutdown".into(),
+            vec!["ci cleanup".into(), "ci cleanup".into()],
+        ),
+        ("billing".into(), vec!["ci charges".into()]),
+        ("intro".into(), vec!["onboarding wizard".into()]),
+        ("language".into(), vec!["onboarding locale".into()]),
+        ("limit".into(), vec!["磁盘配额".into(), "存储上限".into()]),
+        ("space".into(), vec!["磁盘空间".into(), "存储占用".into()]),
+        ("first".into(), vec!["to Alice".into()]),
+        ("second".into(), vec!["to Bob".into()]),
+    ]);
+    for i in 0..64 {
+        points.push(point(
+            &format!("manual-{i}"),
+            &format!("Onboarding appendix {i}"),
+        ));
+    }
+    let found = local(&points, &hints);
+    assert!(has(&found, "shutdown", "billing"));
+    assert!(has(&found, "intro", "language"));
+    assert!(has(&found, "limit", "space"));
+    assert!(!has(&found, "first", "second"));
+    points.reverse();
+    assert_eq!(local(&points, &hints), found);
+    let mut shared = hints;
+    shared.insert("noise".into(), vec!["ci fixtures".into()]);
+    shared.insert("second".into(), vec!["past onboardings".into()]);
+    let found = local(&points, &shared);
+    assert!(!has(&found, "shutdown", "billing"));
+    assert!(has(&found, "intro", "language"));
+}
+
+#[test]
+fn rare_plural_recovery_keeps_body_scoring_and_ambiguous_endings_unchanged() {
+    let a = point("policy", "Fallback routes must deliver exactly once.");
+    let b = point("complaint", "Residents received the same message twice.");
+    let pair = [a, b];
+    let probe = |left: &str, right: &str| {
+        local(
+            &pair,
+            &Hints::from([
+                ("policy".into(), vec![format!("backup {left} route")]),
+                ("complaint".into(), vec![format!("mobile phone {right}")]),
+            ]),
+        )
+    };
+    assert!(has(
+        &probe("notification", "notifications"),
+        "policy",
+        "complaint"
+    ));
+    assert!(has(
+        &probe("notifications", "notifications"),
+        "policy",
+        "complaint"
+    ));
+    for word in [
+        "awareness",
+        "consensus",
+        "diagnosis",
+        "accounts",
+        "invoice22s",
+        "caféservices",
+    ] {
+        assert!(
+            probe(word.strip_suffix('s').unwrap(), word)
+                .pairs
+                .is_empty(),
+            "{word}"
+        );
+    }
+    let body = [
+        point("a", "A notification route."),
+        point("b", "Mobile phone notifications."),
+    ];
+    assert!(local(&body, &Hints::new()).pairs.is_empty());
+}
+
+#[test]
+fn narrower_scope_does_not_turn_shared_template_labels_into_links() {
+    let mut points = Vec::new();
+    let mut hints = Hints::new();
+    for i in 0..6 {
+        let site = ["云杉", "山茶", "柳岸", "银杏", "星河", "松林"][i];
+        let id = format!("memo-{i}");
+        points.push(point(
+            &id,
+            &format!("东港{site}站点，合上书复述当天读到的论点。"),
+        ));
+        hints.insert(id, vec!["阅读笔记".into(), format!("东港{site}主动回忆")]);
+    }
+    for i in 0..54 {
+        points.push(point(
+            &format!("other-{i}"),
+            &format!("第 {i} 号周末出行日程通知。"),
+        ));
+    }
+    let shared = "Ticket A302".to_string();
+    hints.get_mut("memo-0").unwrap().push(shared.clone());
+    hints.get_mut("memo-3").unwrap().push(shared);
+    let found = local(&points, &hints);
+    assert_eq!(found.pairs.len(), 1);
+    assert!(has(&found, "memo-0", "memo-3"));
+}
+
+#[test]
+fn five_reports_keep_a_shared_ticket_or_named_entity_despite_the_template() {
+    let mut points = Vec::new();
+    for site in ["北城", "东港", "西桥", "南门", "河畔"] {
+        points.push(point(
+            site,
+            &format!("{site}站点每日交接时检查待处理事项。"),
+        ));
+    }
+    for i in 0..45 {
+        points.push(point(
+            &format!("other-{i}"),
+            &format!("第 {i} 号周末出行日程通知。"),
+        ));
+    }
+    // Five identical tags meet the existing frequency limit for 50 points.
+    // Every combination must survive even when there's no vector index.
+    assert!(local(&points, &Hints::new()).pairs.is_empty());
+    for topic in ["Ticket A302", "Certification renewal"] {
+        let hints = points[..5]
+            .iter()
+            .map(|p| (p.id.clone(), vec![topic.to_owned()]))
+            .collect();
+        assert_eq!(local(&points, &hints).pairs.len(), 10);
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("project");
+    let vault = Vault::init_bare(&root).unwrap();
+    for point in &points[..5] {
+        vault.db().connection().execute(
+            "INSERT INTO node_entities (node_id,entity_name,case_id) VALUES (?1, '老张', 'team')",
+            [&point.id],
+        ).unwrap();
+    }
+    let found = organizer_pairs(
+        &root,
+        &tmp.path().join("home"),
+        &points,
+        &Hints::new(),
+        |_, _| false,
+    )
+    .unwrap();
+    assert_eq!(found.pairs.len(), 10);
+}
+
+#[test]
+fn a_local_pair_survives_a_crowded_import_and_large_index_probes() {
+    let mut points = vec![
+        point("guide", "引导页面"),
+        point("locale", "Missing translation"),
+    ];
+    points[0].sources = vec!["sources/App/team/decision.md#L1".into()];
+    points[1].sources = vec!["sources/App/bugs/locale.md#L2".into()];
+    let mut rows = std::collections::HashMap::from([
+        ("guide".to_string(), vec![1.0, 0.0]),
+        ("locale".to_string(), vec![0.6, 0.8]),
+    ]);
+    let tmp = TempDir::new().unwrap();
+    let run = |nodes: &[_], rows: &_| {
+        keystave_core::semantic::organizer_pairs_local(
+            tmp.path(),
+            nodes,
+            &Hints::new(),
+            |_, _| false,
+            rows,
+        )
+        .unwrap()
+    };
+    let expected = run(&points, &rows).pairs;
+    assert_eq!(expected.len(), 1);
+    // Every imported point is closer to both endpoints than their mutual
+    // similarity. Background ties are noise and cannot trigger more reviews.
+    for i in 0..4100 {
+        let id = format!("reference-{i}");
+        points.push(point(&id, &char::from_u32(0x4e00 + i).unwrap().to_string()));
+        rows.insert(id, vec![0.8, 0.6]);
+    }
+    assert_eq!(run(&points, &rows).pairs, expected);
+    points.reverse();
+    assert_eq!(run(&points, &rows).pairs, expected);
+    rows.insert("locale".into(), vec![0., 1.]);
+    assert!(run(&points, &rows).pairs.is_empty());
+}

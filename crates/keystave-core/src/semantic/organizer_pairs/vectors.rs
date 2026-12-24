@@ -102,10 +102,31 @@ fn signature(unit: &[f32]) -> u64 {
         .fold(0, |bits, v| (bits << 1) | u64::from(v > 0.0))
 }
 
-fn visit_neighbors(windows: &[Window], mut visit: impl FnMut(&Window, &Window)) {
+// Independent lanes let the compiler vectorize the inner product without
+// allocating a score matrix or requiring CPU-specific instructions.
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let (x, ax) = a.as_chunks::<16>();
+    let (y, by) = b.as_chunks::<16>();
+    let mut sums = [0.0f32; 16];
+    for (u, v) in x.iter().zip(y) {
+        for i in 0..16 {
+            sums[i] += u[i] * v[i];
+        }
+    }
+    sums.iter().sum::<f32>() + ax.iter().zip(by).map(|(l, r)| l * r).sum::<f32>()
+}
+
+const EXACT_WINDOWS: usize = 4096;
+const EXACT_FOLDER_WINDOWS: usize = 256;
+
+fn visit_neighbors(
+    windows: &[Window],
+    folders: &[Option<&str>],
+    mut visit: impl FnMut(&Window, &Window),
+) {
     // Keep small and medium vaults exact. The per-point shortlists below
     // are bounded, so even the exact path never materializes a score matrix.
-    if windows.len() <= 1536 {
+    if windows.len() <= EXACT_WINDOWS {
         for (i, a) in windows.iter().enumerate() {
             for b in &windows[i + 1..] {
                 visit(a, b);
@@ -126,6 +147,20 @@ fn visit_neighbors(windows: &[Window], mut visit: impl FnMut(&Window, &Window)) 
             for &(_, j) in order[pos + 1..].iter().take(12) {
                 near[i.min(j)].push(i.max(j));
             }
+        }
+    }
+    // Imported folders must not evict a small collection's nearest
+    // neighbors from every approximate probe. Bound the additional work
+    // per window, and deduplicate before visiting any pair.
+    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, window) in windows.iter().enumerate() {
+        if let Some(folder) = folders[window.node] {
+            groups.entry(folder).or_default().push(i);
+        }
+    }
+    for group in groups.values().filter(|g| g.len() <= EXACT_FOLDER_WINDOWS) {
+        for (pos, &i) in group.iter().enumerate() {
+            near[i].extend_from_slice(&group[pos + 1..]);
         }
     }
     for (i, mut js) in near.into_iter().enumerate() {
@@ -217,47 +252,82 @@ fn offer(list: &mut Vec<Neighbor>, candidate: Neighbor, top_k: usize) {
     list.truncate(top_k + 1);
 }
 
+// The overflow neighbor estimates the local background. Apply a relative
+// margin in the global ranking and reject ties at both cutoffs. Already
+// reviewed pairs stay in the ranking to avoid exposing weaker hits on rescan.
+fn reciprocal(
+    mut near: Vec<Vec<Neighbor>>,
+    k: usize,
+    relative_margin: bool,
+    extra: &mut Vec<(Reverse<u16>, Pair)>,
+) {
+    for list in &mut near {
+        if let Some(&(Reverse(tail), _, _)) = list.get(k) {
+            let (Reverse(best), _, _) = list[0];
+            let floor = if relative_margin {
+                tail + (best - tail) / 4
+            } else {
+                tail
+            };
+            list.retain(|&(Reverse(score), _, _)| score > floor);
+        }
+    }
+    for (i, list) in near.iter().enumerate() {
+        for &(score, ids, j) in list {
+            if i < j && near[j].contains(&(score, ids, i)) {
+                extra.push((score, ids));
+            }
+        }
+    }
+}
+
 impl Index<'_> {
     pub(super) fn supplement(&self, catalog: &Catalog<'_>) -> Vec<Pair> {
         if self.windows.len() < 2 {
             return Vec::new();
         }
         let mut near = vec![Vec::new(); catalog.points.len()];
-        visit_neighbors(&self.windows, |a, b| {
+        // Keep a small reciprocal shortlist per top-level source folder.
+        // Repeated templates are already represented by their group and
+        // cannot consume these slots. No path is a match by itself.
+        let mut local = vec![Vec::new(); catalog.points.len()];
+        let folders: Vec<_> = catalog
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(i, paths)| {
+                if catalog.templates[i].is_some() {
+                    return None;
+                }
+                let source = paths.first()?.strip_prefix("sources/")?;
+                Some(source.split_once('/').map_or("", |(dir, _)| dir))
+            })
+            .collect();
+        let local_k = self.top_k.min(2);
+        visit_neighbors(&self.windows, &folders, |a, b| {
             let ids = pair(a.node, b.node);
             let ga = catalog.templates[a.node].unwrap_or(a.node);
             let gb = catalog.templates[b.node].unwrap_or(b.node);
             if ga == gb || !catalog.eligible(ids) {
                 return;
             }
-            let similarity: f32 = a.unit.iter().zip(b.unit.iter()).map(|(l, r)| l * r).sum();
+            let similarity: f32 = cosine(&a.unit, &b.unit);
             if f64::from(similarity) < self.min_score {
                 return;
             }
             let score = Reverse((similarity * 1000.0).round() as u16);
             offer(&mut near[ga], (score, ids, gb), self.top_k);
             offer(&mut near[gb], (score, ids, ga), self.top_k);
+            if similarity >= 0.30 && folders[ids.0].is_some() && folders[ids.0] == folders[ids.1] {
+                offer(&mut local[ga], (score, ids, gb), local_k);
+                offer(&mut local[gb], (score, ids, ga), local_k);
+            }
         });
-        // Estimate the local background from the first excluded group.
-        // Require separation from the tail, not just a global cosine cutoff.
-        // Keep existing and reviewed edges in the ranking to avoid exposing
-        // another weaker batch whenever the model makes a decision.
-        for list in &mut near {
-            if let Some(&(Reverse(tail), _, _)) = list.get(self.top_k) {
-                let (Reverse(best), _, _) = list[0];
-                let floor = tail + (best - tail) / 4;
-                list.retain(|&(Reverse(score), _, _)| score > floor);
-            }
-        }
         let mut extra = Vec::new();
-        for (i, list) in near.iter().enumerate() {
-            for &(score, ids, j) in list {
-                if i < j && near[j].contains(&(score, ids, i)) {
-                    extra.push((score, ids));
-                }
-            }
-        }
+        reciprocal(near, self.top_k, true, &mut extra);
+        reciprocal(local, local_k, false, &mut extra);
         extra.sort_unstable();
+        extra.dedup();
         extra.into_iter().map(|(_, ids)| ids).collect()
     }
 }
@@ -334,8 +404,32 @@ mod tests {
     }
 
     #[test]
+    fn vectorized_cosine_keeps_odd_width_tails_and_mid_size_scans_are_exact() {
+        let left = (0..385)
+            .map(|i| (i as f32).sin() * 0.05)
+            .collect::<Vec<_>>();
+        let right = (0..385)
+            .map(|i| (i as f32).cos() * 0.05)
+            .collect::<Vec<_>>();
+        let dot: f32 = left.iter().zip(&right).map(|(x, y)| x * y).sum();
+        assert!((cosine(&left, &right) - dot).abs() < 1e-6);
+        let windows: Vec<_> = (0..2048)
+            .map(|node| Window {
+                node,
+                unit: Cow::Borrowed(&left[..]),
+            })
+            .collect();
+        let mut comparisons = 0;
+        visit_neighbors(&windows, &vec![None; windows.len()], |_, _| {
+            comparisons += 1
+        });
+        assert_eq!(comparisons, windows.len() * (windows.len() - 1) / 2);
+    }
+
+    #[test]
     fn large_index_probes_bounded_neighbors_including_distant_twins() {
-        let mut windows: Vec<_> = (0..2048)
+        let last = EXACT_WINDOWS;
+        let mut windows: Vec<_> = (0..=last)
             .map(|node| {
                 let mut unit = vec![0.0; 64];
                 unit[node % 63 + 1] = 1.;
@@ -345,15 +439,15 @@ mod tests {
                 }
             })
             .collect();
-        for i in [0, 2047] {
+        for i in [0, last] {
             windows[i].unit.to_mut().fill(0.);
             windows[i].unit.to_mut()[0] = 1.;
         }
         let mut comparisons = 0;
         let mut found = 0;
-        visit_neighbors(&windows, |a, b| {
+        visit_neighbors(&windows, &vec![Some("all"); windows.len()], |a, b| {
             comparisons += 1;
-            if (a.node, b.node) == (0, 2047) {
+            if (a.node, b.node) == (0, last) {
                 found += 1;
             }
         });

@@ -12,6 +12,9 @@ use keystave_core::{
 
 // Batching limits one reply, never the number of pairs the queue can check.
 const BATCH: usize = 16;
+// Changing how candidates are ranked must wake idle projects without
+// re-embedding points or reopening decisions about unchanged evidence.
+const RANKING_VERSION: u8 = 1;
 const FAILED_INDEX: &str = "local-unavailable";
 type Concepts = BTreeMap<String, Vec<String>>;
 type States = BTreeMap<String, OrganizerState>;
@@ -29,6 +32,8 @@ pub(super) struct LinkProgress {
 
 #[derive(Serialize, Deserialize)]
 struct Plan {
+    #[serde(default)]
+    ranking: u8,
     graph: u64,
     stamp: Option<String>,
     vectors: Option<(usize, usize)>,
@@ -100,6 +105,16 @@ struct Failure {
 }
 
 impl LinkProgress {
+    fn refresh_ranking(&mut self) {
+        if self
+            .plan
+            .as_ref()
+            .is_some_and(|p| p.ranking != RANKING_VERSION)
+        {
+            self.reset_plan();
+        }
+    }
+
     pub(super) fn reset_plan(&mut self) {
         self.plan = None;
     }
@@ -199,6 +214,7 @@ impl LinkProgress {
         self.failures
             .retain(|name, f| current.get(name).is_some_and(|v| **v == f.revision));
         self.plan = Some(Plan {
+            ranking: RANKING_VERSION,
             graph,
             stamp,
             vectors: found.vectors,
@@ -521,6 +537,7 @@ impl Queue {
         {
             return Ok(None);
         }
+        self.progress.linking.refresh_ranking();
         // Only a completed local pass gets a durable model stamp. A worker
         // finishing (or interrupted by restart) wakes exactly one new ranking.
         let mut stamp = match self.grant.retrieval {
@@ -827,4 +844,22 @@ fn cross_links<'a>(
         }
     }
     pairs
+}
+
+#[test]
+fn ranking_upgrade_discards_only_the_old_plan() {
+    let mut checkpoint: LinkProgress = serde_json::from_value(json!({
+        "plan": { "graph": 23, "stamp": MODEL, "vectors": [2, 2], "checked": 1, "links": 0, "pending": [] },
+        "decided": { (key("a", "b")): "same-evidence" },
+        "failures": {}
+    })).unwrap();
+    let mut plan = checkpoint.plan.take().unwrap();
+    assert_eq!(plan.ranking, 0);
+    plan.ranking = RANKING_VERSION;
+    checkpoint.plan = Some(plan);
+    checkpoint.refresh_ranking();
+    checkpoint.plan.as_mut().unwrap().ranking = 0;
+    checkpoint.refresh_ranking();
+    assert!(checkpoint.plan.is_none());
+    assert_eq!(checkpoint.decided[&key("a", "b")], "same-evidence");
 }

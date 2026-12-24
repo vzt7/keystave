@@ -516,18 +516,21 @@ test("T1.6: optional semantic candidates supplement the organizer and never gate
   const addr = server.address();
   assert.ok(addr && typeof addr !== "string");
   const id = "ext.semantic-recall";
+  const app = host = await HeadlessWorkbenchHost.start(null, root);
+  await app.ipc("open_or_init_project_directory", { path: project });
+  // Consent is keyed by the host's canonical root, including the Windows path prefix.
+  const consentRoot = app.snap.active_project_root;
+  assert.ok(consentRoot);
   const settings = (enabled: boolean, consent: boolean) => {
     fs.writeFileSync(path.join(home, "plugins.json"), JSON.stringify({
       version: 1, enabled_map: { [id]: enabled },
       settings: { [id]: {
         provider: "ollama", baseUrl: `http://127.0.0.1:${addr.port}`, model: "test-vector",
-        autoIndex: false, indexSourcesConsent: { [project]: consent },
+        autoIndex: false, indexSourcesConsent: { [consentRoot]: consent },
       } },
     }));
   };
   settings(false, true);
-  const app = host = await HeadlessWorkbenchHost.start(null, root);
-  await app.ipc("open_or_init_project_directory", { path: project });
   const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
   await app.ipc("configure_byok_provider", model);
   fs.writeFileSync(path.join(ks, "plugin-state.json"), JSON.stringify({ settings: { [id]: { indexSources: true } } }));
@@ -755,7 +758,7 @@ test("T1.8: a late vector index adds a new pair without replaying extraction or 
   fs.writeFileSync(path.join(home, "plugins.json"), JSON.stringify({
     version: 1, enabled_map: { [plugin]: true }, settings: { [plugin]: {
       provider: "ollama", baseUrl: `http://127.0.0.1:${address.port}`, model: "mock",
-      autoIndex: true, indexSourcesConsent: { [project]: true },
+      autoIndex: true, indexSourcesConsent: { [app.snap.active_project_root]: true },
     } },
   }));
   fs.writeFileSync(path.join(project, ".keystave/plugin-state.json"), JSON.stringify({ settings: { [plugin]: { indexSources: true } } }));

@@ -45,18 +45,18 @@ def render(release: dict, repo: str, tag: str) -> str:
             raise ValueError(f"Expected one uploaded asset matching {pattern}, found {matches}")
         name = matches[0]
         if show_size:
-            label += f" · {assets[name] / 2**20:.1f} MiB"
+            label += f" ({assets[name] / 2**20:.1f} MiB)"
         return f"[{label}]({base}{quote(name, safe='')})"
 
     lines = [
         START, "### Downloads", "",
-        "**Model included** comes with the local model for finding related notes. "
-        "**On demand** is smaller and downloads about 129 MiB the first time you use "
-        "built-in semantic matching. Choose this edition if you use keywords or your own embedding model.",
+        "**On demand** is the smaller installer. It downloads about 129 MiB only if you use built-in semantic matching.",
+        "",
+        "**Model included** lets you find related notes locally without a separate model download.",
         "",
         "Both editions require a separately configured agent model for Auto-organize.",
         "",
-        "| Platform | Model included | On demand | CLI & MCP |",
+        "| Platform | On demand | Model included | CLI & MCP |",
         "| :--- | :--- | :--- | :--- |",
     ]
     # The Tauri action normalizes '+' in build metadata to a dot in asset names.
@@ -64,7 +64,7 @@ def render(release: dict, repo: str, tag: str) -> str:
     for platform, target, formats in ROWS:
         arch = r"(?:aarch64|arm64)" if target.startswith("aarch64") else r"(?:x64|x86_64|amd64)"
         cells = [platform]
-        for prefix in ("bundled-", ""):
+        for prefix in ("", "bundled-"):
             links = []
             for fmt in formats:
                 # Tauri's native RPM uses Keystave-version-release.arch.rpm.
@@ -74,12 +74,12 @@ def render(release: dict, repo: str, tag: str) -> str:
                     "EXE": rf"_{arch}-setup",
                     "MSI": rf"_{arch}(?:_[a-z]+-[a-z]+)?",
                 }.get(fmt, rf"_{arch}")
-                links.append(link(rf"{prefix}Keystave[_-]{version}{suffix}\.{fmt}", fmt))
+                links.append(link(rf"{prefix}Keystave[_-]{version}{suffix}\.{fmt}", fmt.lower()))
             cells.append("<br>".join(links))
         ext = "zip" if "windows" in target else "tar.gz"
-        cells.append(link(re.escape(f"keystave-cli-{tag}-{target}.{ext}"), ext.upper()))
+        cells.append(link(re.escape(f"keystave-cli-{tag}-{target}.{ext}"), ext))
         lines.append("| " + " | ".join(cells) + " |")
-    lines.extend(["", "Verify downloads with " + link(r"SHA256SUMS\.txt", "SHA256SUMS.txt", False) + ".", END])
+    lines.extend(["", "Verify downloads with the " + link(r"SHA256SUMS\.txt", "SHA-256 checksums", False) + ".", END])
     section = "\n".join(lines)
     body = release.get("body") or ""
     if START in body or END in body:
@@ -113,7 +113,14 @@ def self_test() -> None:
 
     manual = "## Changes\nKeep my edits.\n"
     output = notes(names + ["latest.json", stem + "_x64.app.tar.gz", stem + "_x64.dmg.sig"], manual)
-    assert output.endswith(manual) and output.count("1.0 MiB") == 24
+    assert output.endswith(manual) and "·" not in output
+    assert "| Platform | On demand | Model included | CLI & MCP |" in output
+    assert len(re.findall(r"\[(?:dmg|exe|msi|deb|rpm|zip|tar\.gz) \(1\.0 MiB\)\]", output)) == 24
+    for row in output.splitlines():
+        if row.startswith("| **"):
+            _, on_demand, bundled, _ = row.strip("|").split("|")
+            assert "/bundled-" not in on_demand
+            assert all("/bundled-Keystave" in link for link in bundled.split("<br>"))
     assert notes(names[::-1], output) == output
     assert "Keystave_0.2.0-rc.1.build_x64.dmg" in notes(
         [n.replace("+", ".") if n.endswith(".dmg") else n for n in names]

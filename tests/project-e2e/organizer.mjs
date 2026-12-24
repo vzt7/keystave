@@ -195,6 +195,14 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.equal(await page.locator("#organizer-folder").inputValue(), "Inbox");
     assert.doesNotMatch(await page.locator("#organizer-dialog").innerText(), /向量|vector/i);
     await page.getByRole("dialog").getByRole("switch").click();
+    await page.locator("#organizer-folder").fill("");
+    assert.ok(await page.locator("#organizer-apply").isDisabled());
+    await page.locator("#organizer-all").click();
+    assert.match(await page.locator("#organizer-apply").innerText(), /整个项目|entire project/i);
+    await page.locator("#organizer-one").click();
+    assert.ok(await page.locator("#organizer-apply").isDisabled());
+    await page.locator("#organizer-folder").fill("Inbox");
+    await app.capture("01-consent");
     assert.equal(calls, 0);
     await page.locator("#organizer-apply").click();
     await settled(1, 0);
@@ -212,10 +220,10 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       await top().click();
       const progress = page.locator('#organizer-progress[data-phase="idle"]');
       await progress.waitFor();
-      assert.equal(await progress.locator("progress").count(), 2);
-      assert.match(await progress.innerText(), /跨笔记关联 1 条|Cross-note links \(1\)/);
-      assert.deepEqual(await progress.locator("progress").evaluateAll(bars => bars.map(b => [b.value, b.max])),
-        [[2, 2], [1, 1]]);
+      assert.equal(await page.locator("#organizer-apply").count(), 0);
+      assert.equal(await progress.locator("progress").count(), 0);
+      assert.match(await progress.innerText(), /跨笔记关联|Cross-note links/);
+      assert.deepEqual(await progress.locator("dd").allTextContents(), ["2", "1", "1"]);
       await app.capture("03-progress");
       await page.keyboard.press("Escape");
       assert.equal(calls, 3);
@@ -223,9 +231,10 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     // User edits a note inside CodeMirror, without asking the agent to act.
     await page.locator(".ks-capture-entry").first().click();
     const editor = page.locator('#cm6-editor-host .cm-content');
-    await editor.waitFor();
-    await editor.focus();
-    await page.keyboard.press("ControlOrMeta+a");
+    // The drawer can become visible before CodeMirror has loaded the note.
+    await editor.filter({ hasText: bus }).click();
+    await editor.press("ControlOrMeta+a");
+    await wait(async () => await editor.evaluate(el => el.ownerDocument.getSelection()?.toString()) === bus, "Note selection missing");
     await page.keyboard.insertText(earlier);
     await wait(() => readNotes().some(n => n.text === earlier), "Editor save missing");
     await settled(3, 1);
@@ -252,6 +261,11 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     // Review uses existing canvas and chat controls, without an implicit turn.
     const reviewedCalls = calls;
     await page.locator(".ks-capture-review").click();
+    await app.capture("05-review");
+    await page.locator("#organizer-edit").click();
+    await page.locator("#organizer-all").click();
+    await page.locator("#organizer-back").click();
+    assert.equal(await page.locator("#organizer-folder").count(), 0);
     await page.locator(".ks-review-chat").first().click();
     const draft = await page.locator("#agent-composer-input").inputValue();
     assert.ok(ids.some(id => draft.includes(id)), "Review left out the earlier decision");

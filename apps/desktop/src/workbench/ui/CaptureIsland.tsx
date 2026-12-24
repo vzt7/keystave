@@ -227,7 +227,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
         </>
       )}
       {dialog?.scope === scope && dialog.model === modelIdentity(snapshot) && !locked && state && (
-        <OrganizerDialog state={state} snapshot={snapshot}
+        <OrganizerDialog state={state} snapshot={snapshot} tone={tone} label={label}
           close={() => { if (dialogStore.getState().organizer === dialog) dialogStore.setState({ organizer: null }); }}
           openSource={path => void openSource(scope, path)} />
       )}

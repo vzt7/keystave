@@ -390,10 +390,11 @@ fn mcp_prefetch_shares_query_embeddings_but_keeps_project_results_separate() {
     let tmp = TempDir::new().unwrap();
     let home = tmp.path().join("home");
     write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    let mut projects = Vec::new();
     for id in ["alpha", "beta"] {
         let root = tmp.path().join(id);
         let mut vault = Vault::init_bare(&root).unwrap();
-        register_project_in_home(&home, &root).unwrap();
+        projects.push(register_project_in_home(&home, &root).unwrap().project_id);
         fs::write(
             root.join(".keystave/cases/test.md"),
             format!("---\ncase_id: test\ntitle: Test\n---\n- [fact] #{id} pricing\n"),
@@ -413,6 +414,15 @@ fn mcp_prefetch_shares_query_embeddings_but_keeps_project_results_separate() {
     }
     assert_eq!(server.embed_requests.load(Ordering::Relaxed), 2);
     assert_eq!(server.embedded_texts.load(Ordering::Relaxed), 3);
+
+    keystave_core::write_mcp_tray_config_in_home(&home, &projects[1], None, "none", false).unwrap();
+    let stale = json!({"method":"tools/call","params":{"name":"keystave_recall",
+        "arguments":{"project_id":projects[0], "switch_project":false, "query":"stale query"}}});
+    for request in [rpc, stale] {
+        let (seeds, background) = prefetch_mcp_recall_seeds(&home, None, &request);
+        assert!(seeds.is_none() && background.is_empty());
+    }
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), 2);
 }
 
 #[test]

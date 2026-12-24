@@ -134,11 +134,10 @@ pub fn prefetch_mcp_recall_seeds(
             }
         }
     } else if mcp_project_scope != "all" {
-        if let Some(root) =
-            projects::resolve_project_root_in_home(ks_home, &mcp_project_scope, active_project_root)
-        {
-            target_roots.push(root);
-        }
+        let Ok(root) = crate::mcp::pinned_mcp_target(ks_home, &mcp_project_scope, &args) else {
+            return (None, Vec::new());
+        };
+        target_roots.push(root);
     } else if let Some(ref req_pid) = arg_project_id {
         let clean = projects::sanitize_project_slug(req_pid, "");
         if let Some(root) =

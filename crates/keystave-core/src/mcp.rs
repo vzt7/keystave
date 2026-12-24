@@ -1456,11 +1456,11 @@ fn execute_single_vault_tool(
                 Vec::new()
             };
             res.source_hits = source_hits;
-            if let Some((_, ref active_pid, _)) = project_context {
-                res.project_id = Some(active_pid.clone());
-                res.searched_projects = vec![active_pid.clone()];
+            if let Some((_, ref queried_pid, _)) = project_context {
+                res.project_id = Some(queried_pid.clone());
+                res.searched_projects = vec![queried_pid.clone()];
                 for hit in &mut res.source_hits {
-                    hit.project_id = Some(active_pid.clone());
+                    hit.project_id = Some(queried_pid.clone());
                 }
             }
             Ok(serde_json::to_value(res)?)
@@ -1603,6 +1603,31 @@ pub fn dispatch_tool_call_with_semantic_home(
     )
 }
 
+/// A pin restricts where a call may go. Never reinterpret a copied reference
+/// for a different project, even when the two projects have identical IDs
+/// for their cases and nodes. HTTP prefetch runs the same check as dispatch.
+pub(crate) fn pinned_mcp_target(ks_home: &Path, scope: &str, args: &Value) -> Result<PathBuf> {
+    let conflicts = |id: &Value| id.as_str().map(str::trim) != Some(scope);
+    if args.get("project_id").is_some_and(conflicts)
+        || args
+            .get("project_ids")
+            .is_some_and(|ids| ids.as_array().is_none_or(|ids| ids.iter().any(conflicts)))
+        || args
+            .get("cross_project")
+            .is_some_and(|flag| flag.as_bool() != Some(false))
+    {
+        anyhow::bail!("Requested project conflicts with the pinned MCP scope. Check the project in Keystave and copy the selection again.");
+    }
+    // A missing pin must not resolve through the current vault's metadata or
+    // the legacy `default` alias.
+    read_registered_projects_in_home(ks_home)
+        .into_iter()
+        .find(|entry| entry.project_id == scope)
+        .map(|entry| PathBuf::from(entry.path))
+        .filter(|root| is_initialized_vault_dir(root))
+        .ok_or_else(|| anyhow::anyhow!("The project pinned by the MCP scope is unavailable."))
+}
+
 fn dispatch_tool_call_with_channel_and_semantic(
     vault: &mut Vault,
     tool_name: &str,
@@ -1692,8 +1717,9 @@ fn dispatch_tool_call_with_channel_and_semantic(
         return Ok(serde_json::to_value(res)?);
     }
 
-    let target_pid = if mcp_project_scope != "all" {
-        mcp_project_scope.clone()
+    let (target_pid, target_root) = if mcp_project_scope != "all" {
+        let root = pinned_mcp_target(&ks_home, &mcp_project_scope, &args)?;
+        (mcp_project_scope.clone(), root)
     } else if let Some(req_pid) = arg_project_id
         .as_deref()
         .filter(|p| *p != "all" && *p != "*")
@@ -1701,7 +1727,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
         let clean_pid = sanitize_project_slug(req_pid, "");
         let candidate_root = resolve_project_root_in_home(&ks_home, &clean_pid, Some(vault.root()))
             .filter(|p| is_initialized_vault_dir(p));
-        let Some(_) = candidate_root else {
+        let Some(root) = candidate_root else {
             let available: Vec<String> = list_projects_in_home(&ks_home, Some(vault.root()))
                 .into_iter()
                 .filter(|p| !p.path_missing)
@@ -1721,13 +1747,13 @@ fn dispatch_tool_call_with_channel_and_semantic(
             let _ = update_active_project_id_in_home(&ks_home, &resolved_pid);
             current_active_pid = resolved_pid.clone();
         }
-        resolved_pid
+        (resolved_pid, root)
     } else {
-        current_active_pid.clone()
+        let root = resolve_project_root_in_home(&ks_home, &current_active_pid, Some(vault.root()))
+            .unwrap_or_else(|| vault.root().to_path_buf());
+        (current_active_pid.clone(), root)
     };
 
-    let target_root = resolve_project_root_in_home(&ks_home, &target_pid, Some(vault.root()))
-        .unwrap_or_else(|| vault.root().to_path_buf());
     let canon_target = fs::canonicalize(&target_root).unwrap_or_else(|_| target_root.clone());
     let canon_current =
         fs::canonicalize(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf());
@@ -1749,9 +1775,19 @@ fn dispatch_tool_call_with_channel_and_semantic(
         Vec::new()
     };
 
-    let project_context = Some((mcp_project_scope, current_active_pid, visible_projects));
+    // A one-off recall belongs to the queried project even when the active
+    // project reported by overview stays unchanged (`switch_project: false`).
+    let response_pid = if tool_name == "keystave_recall" {
+        target_pid
+    } else {
+        current_active_pid
+    };
+    let project_context = Some((mcp_project_scope, response_pid, visible_projects));
 
-    if canon_current != canon_target && is_initialized_vault_dir(&target_root) {
+    if canon_current != canon_target {
+        if !is_initialized_vault_dir(&target_root) {
+            anyhow::bail!("The requested MCP project is unavailable.");
+        }
         if arg_switch_project == Some(false) {
             let mut temp_vault = Vault::open(&target_root)?;
             return execute_single_vault_tool(

@@ -472,6 +472,95 @@ fn external_mcp_undo_restores_the_targeted_mutation() {
 }
 
 #[test]
+fn copied_selection_keeps_its_project_when_the_desktop_moves_or_pins_another_project() {
+    use keystave_core::{register_project_in_home, write_mcp_tray_config_in_home, Vault};
+
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let case = ".keystave/cases/shared.md";
+    let make_project = |name: &str| {
+        let root = tmp.path().join(name);
+        Vault::init_bare(&root).unwrap();
+        let body = format!("---\ncase_id: shared\ntitle: Test\n---\n- [fact] #same-id {name}\n");
+        fs::write(root.join(case), &body).unwrap();
+        let id = register_project_in_home(&home, &root).unwrap().project_id;
+        (root, id, body)
+    };
+    let (a, first, before_a) = make_project("first");
+    let (b, second, before_b) = make_project("second");
+    Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+    let pin = |scope: &str| {
+        write_mcp_tray_config_in_home(&home, scope, Some(&second), "none", false).unwrap();
+    };
+    pin("all");
+    let mut agent = LiveMcpAgentSession::spawn(&b, &home, json!({}));
+    let copied = json!({
+        "project_id": first, "switch_project": false, "branch_id": "main", "case_ids": ["shared"]
+    });
+    let recall = agent.call_tool("keystave_recall", copied.clone());
+    let answer = &recall["result"]["structuredContent"];
+    assert_eq!(answer["project_id"], first);
+    assert_eq!(answer["searched_projects"], json!([first]));
+    assert_eq!(answer["nodes"][0]["content"], "first");
+    let overview = agent.call_tool("keystave_overview", json!({}));
+    assert_eq!(
+        overview["result"]["structuredContent"]["active_project_id"],
+        second
+    );
+
+    // A previously valid selection must not silently refer to an identically named node.
+    pin(&second);
+    let assert_refused = |reply: Value| {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("scope"));
+    };
+    for args in [
+        copied,
+        json!({"project_id": "all"}),
+        json!({"project_id": "*"}),
+        json!({"cross_project": true}),
+        json!({"project_ids": [first]}),
+        json!({"project_id": second, "project_ids": [second, first]}),
+    ] {
+        assert_refused(agent.call_tool("keystave_recall", args));
+    }
+    for args in [
+        json!({}),
+        json!({"project_id": second}),
+        json!({"project_ids": [second]}),
+    ] {
+        let result = agent.call_tool("keystave_recall", args);
+        assert_eq!(result["result"]["structuredContent"]["project_id"], second);
+    }
+    let write = json!({
+        "project_id": first, "switch_project": false, "case_id": "shared",
+        "nodes": [{"id": "new-id", "kind": "fact", "content": "not for the second project"}]
+    });
+    assert_refused(agent.call_tool("keystave_upsert", write));
+    assert_eq!(fs::read_to_string(a.join(case)).unwrap(), before_a);
+    assert_eq!(fs::read_to_string(b.join(case)).unwrap(), before_b);
+
+    // An omitted project uses the pin. Losing its directory must not fall back to the open vault.
+    pin(&first);
+    let pinned = agent.call_tool(
+        "keystave_recall",
+        json!({"switch_project":false, "case_ids":["shared"]}),
+    );
+    assert_eq!(
+        pinned["result"]["structuredContent"]["nodes"][0]["content"],
+        "first"
+    );
+    fs::rename(&a, tmp.path().join("moved")).unwrap();
+    assert_refused(agent.call_tool("keystave_overview", json!({})));
+    pin("default");
+    assert_refused(agent.call_tool("keystave_overview", json!({})));
+    agent.close();
+}
+
+#[test]
 fn agentic_mcp_permission_gate_elicitation_and_scope_isolation_loop() {
     let tmp = TempDir::new().expect("tempdir");
     let ks_home = tmp.path().join("ks-home");

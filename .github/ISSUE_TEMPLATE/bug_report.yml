@@ -1,0 +1,89 @@
+name: Bug Report
+description: Report a reproducible problem in Keystave Desktop, CLI, or MCP.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue.
+        - **Privacy**: Please **do not** paste private Markdown notes, sensitive folder paths, API keys, or `~/.keystave/secrets.*` contents into a public issue.
+        - **Security**: Do not report security vulnerabilities here — use [Private Vulnerability Reporting](https://github.com/vzt7/keystave/security/advisories/new) or see [`SECURITY.md`](https://github.com/vzt7/keystave/blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Desktop Workbench (Canvas / Editor / Timeline / What-If)
+        - Auto-organize & Built-in Semantic Matching
+        - Built-in Chat Agent (BYOK / Local Model)
+        - External MCP Server (stdio / HTTP)
+        - Standalone CLI (`keystave`)
+        - Installer / In-app Updater
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition / Distribution
+      options:
+        - On demand (default desktop installer)
+        - Model included (`bundled-*` desktop installer)
+        - Standalone CLI (`keystave-cli` archive)
+        - Built from source
+        - Not applicable
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Keystave Version
+      description: Shown in Settings → About / Updates, Release filename, or `keystave --version`.
+      placeholder: "e.g. 0.1.3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System & Architecture
+      options:
+        - macOS (Apple Silicon / arm64)
+        - macOS (Intel / x86_64)
+        - Windows (x64)
+        - Windows (ARM64)
+        - Linux (x86_64 — deb / rpm / source)
+        - Linux (aarch64 — deb / rpm / source)
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps (using synthetic sample notes if possible) to trigger the issue.
+      placeholder: |
+        1. Open a project folder...
+        2. ...
+        3. Observe...
+    validations:
+      required: true
+
+  - type: input
+    id: model-context
+    attributes:
+      label: Model provider or MCP client (optional)
+      description: Relevant only for Chat, Auto-organize, Semantic Recall, or external MCP issues.
+      placeholder: "e.g. Ollama qwen3, OpenRouter, Cursor MCP, Codex CLI"
+    validations:
+      required: false

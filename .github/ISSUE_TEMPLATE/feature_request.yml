@@ -1,0 +1,31 @@
+name: Feature Request
+description: Suggest a workflow improvement or capability for Keystave.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keystave welcomes workflow feedback and feature ideas via Issues. Note that pull requests are restricted to maintainers/collaborators.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow
+      description: What are you trying to accomplish with your notes or agents, and where does Keystave get in the way?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: How would you expect this to work?
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)
+    validations:
+      required: false

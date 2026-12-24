@@ -209,6 +209,7 @@ export interface RuntimeSnapshot {
       source_channel: string;
       summary: string;
       previous_markdown?: string;
+      snapshot_unavailable?: boolean;
       undone: boolean;
       created_at: string;
     }>;

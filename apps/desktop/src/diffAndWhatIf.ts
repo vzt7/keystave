@@ -108,10 +108,8 @@ export function computeMarkdownLineDiff(
   return { lines, addedCount, removedCount };
 }
 
-/**
- * Resolves the exact `beforeMarkdown` and `afterMarkdown` for a given mutation in `recent_mutations`
- * (which is ordered newest-first, index 0 = latest mutation).
- */
+// Recent mutations are newest first. Never substitute today's file or a
+// different revision when the host couldn't reconstruct a historical image.
 export function resolveMutationBeforeAfterMarkdown(
   mutationId: string,
   mutations: RecentMutationItem[],
@@ -120,9 +118,10 @@ export function resolveMutationBeforeAfterMarkdown(
 ): {
   mutation: RecentMutationItem | null;
   targetFilePath: string;
-  beforeMarkdown: string;
-  afterMarkdown: string;
-} {
+} & (
+  | { unavailable?: never; beforeMarkdown: string; afterMarkdown: string }
+  | { unavailable: "before" | "after"; beforeMarkdown: null; afterMarkdown: null }
+) {
   const idx = mutations.findIndex((m) => m.mutation_id === mutationId);
   if (idx < 0) {
     return {
@@ -140,6 +139,10 @@ export function resolveMutationBeforeAfterMarkdown(
         ? "principles/core-principles.md"
         : `cases/${target.case_id}.md`;
 
+  const unavailable = (side: "before" | "after") => ({
+    mutation: target, targetFilePath, unavailable: side, beforeMarkdown: null, afterMarkdown: null,
+  });
+  if (target.snapshot_unavailable) return unavailable("before");
   const beforeMarkdown = target.previous_markdown ?? "";
   const isTargetDiscard =
     target.source_channel === "what-if:discard" || target.source_channel === "what-if-discard";
@@ -162,17 +165,14 @@ export function resolveMutationBeforeAfterMarkdown(
     ) {
       continue;
     }
-    const newerPath =
-      newer.file_path && newer.file_path.trim().length > 0
-        ? newer.file_path
-        : newer.case_id === "core-principles"
-          ? "principles/core-principles.md"
-          : `cases/${newer.case_id}.md`;
-    if (
-      (newerPath === targetFilePath || newer.case_id === target.case_id) &&
-      typeof newer.previous_markdown === "string" &&
-      newer.previous_markdown.length > 0
-    ) {
+    // A sandbox and main can share a case ID. Only legacy entries missing
+    // a path need the case fallback.
+    const sameFile = newer.file_path?.trim() && target.file_path?.trim()
+      ? newer.file_path === targetFilePath
+      : newer.case_id === target.case_id;
+    if (!sameFile) continue;
+    if (newer.snapshot_unavailable) return unavailable("after");
+    if (typeof newer.previous_markdown === "string") {
       afterMarkdown = newer.previous_markdown;
       break;
     }

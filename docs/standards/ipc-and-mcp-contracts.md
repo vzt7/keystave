@@ -120,6 +120,8 @@ Dual-era protocol support (`2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26
 
 **Source freshness.** With automatic indexing and source consent, a text recall in standalone stdio MCP requests a background check of source paths, timestamps, sizes and embedding identity. A changed inventory triggers an incremental source sync. Stdio has no continuous watcher. The current call can miss a newly saved note while indexing catches up. Citation hashes are checked against the current file before a hit is returned.
 
+**History availability.** If an [organizer snapshot](../arch/storage-and-bitemporal.md) cannot be reconstructed, its entry in `recent_mutations` includes `snapshot_unavailable: true`. Its empty `previous_markdown` is not evidence of a new file. Other entries remain readable and the host refuses undo of the damaged snapshot.
+
 **Write targets.** External upserts, invalidations and branch creation record an optional `canvas_target` on the corresponding `recent_mutations` entry. It contains `branch_id`, `generation_id`, `inherited`, `node_ids`, `principle_ids` and `principles_set`. It describes the write, never the live selection. Branch creation records the previous absence of its file so it can be undone independently of earlier case writes. [Stdio tests](../../crates/ks/tests/agentic_mcp_e2e.rs) verify the IDs and undo order.
 
 **MCP Prompts (`prompts/list`, `prompts/get` in [`mcp_prompts.rs`](../../crates/keystave-core/src/mcp_prompts.rs))**:

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
+import { resolveMutationBeforeAfterMarkdown } from "../../diffAndWhatIf.ts";
 import { formatMutationDateTime } from "../../lib/localDate.ts";
 import {
   classifyActivitySource,
@@ -224,6 +225,9 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
               docTitle && docTitle !== m.file_path ? `${docTitle} (${m.file_path})` : m.file_path;
             const timeDisplay = formatMutationDateTime(m.created_at);
             const isActiveDiff = m.mutation_id === activeDiffMutationId;
+            const { unavailable } = resolveMutationBeforeAfterMarkdown(
+              m.mutation_id, recentMuts, snap?.active_file_path ?? "", snap?.active_file_content ?? "",
+            );
 
             return (
               <li
@@ -253,10 +257,16 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                   <span className="mut-file-name" title={m.file_path}>
                     {fileDisplay}
                   </span>
-                  <span className="mut-diff-hint">
-                    <Icon name="code" />
-                    <span>{diffHintLabel}</span>
-                  </span>
+                  {unavailable ? (
+                    <span title={t(unavailable === "before" ? "diff.snapshotUnavailable" : "diff.nextUnavailable")}>
+                      {t("diff.unavailable")}
+                    </span>
+                  ) : (
+                    <span className="mut-diff-hint">
+                      <Icon name="code" />
+                      <span>{diffHintLabel}</span>
+                    </span>
+                  )}
                 </div>
                 <div className="mut-meta">
                   <div className="mut-meta-info">
@@ -305,7 +315,7 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                     <Icon name="chat" />
                     <span>{t("agent.activityDiscuss")}</span>
                   </button>
-                  {!isUndone ? (
+                  {!isUndone && !m.snapshot_unavailable ? (
                     <button
                       type="button"
                       className="mut-undo-btn"

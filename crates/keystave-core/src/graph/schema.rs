@@ -146,6 +146,7 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
             "created_at",
         ],
     ),
+    ("mutation_blocks", &["digest", "data"]),
     (
         "mutation_log",
         &[
@@ -159,6 +160,7 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
             "after_hash",
             "what_if_snapshot_json",
             "canvas_target_json",
+            "snapshot_root",
             "undone",
             "created_at",
         ],
@@ -360,6 +362,20 @@ fn ensure_project_revision(conn: &Connection) -> Result<()> {
 }
 
 fn upgrade_history_columns(conn: &Connection) -> Result<()> {
+    if table_columns(conn, "mutation_log")?.is_empty() {
+        return Ok(());
+    }
+    ensure_additive_column_in_tx(conn, "mutation_log", "snapshot_root", "BLOB")?;
+    // History survives a projection rebuild. Blocks can be shared by any
+    // two entries, including undone ones still visible in the diff viewer.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS mutation_blocks (
+            digest BLOB PRIMARY KEY, data BLOB NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS clear_mutation_blocks
+        AFTER DELETE ON mutation_log WHEN NOT EXISTS (SELECT 1 FROM mutation_log)
+        BEGIN DELETE FROM mutation_blocks; END;",
+    )?;
     ensure_additive_column_in_tx(conn, "mutation_log", "canvas_target_json", "TEXT")?;
     ensure_additive_column_in_tx(
         conn,
@@ -400,19 +416,25 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
     }
     ensure_project_revision(conn)?;
     upgrade_history_columns(conn)?;
-    if fts_tables_need_upgrade(conn)? && tables_match(conn, false)? {
+    if fts_tables_need_upgrade(conn)? && tables_match(conn, false, true)? {
         rebuild_fts_tables_in_active_tx(conn)?;
     }
     Ok(())
 }
 
-fn tables_match(conn: &Connection, include_fts: bool) -> Result<bool> {
+fn tables_match(conn: &Connection, include_fts: bool, require_blocks: bool) -> Result<bool> {
     for &(table, expected_cols) in EXPECTED_SQLITE_TABLES {
         if !include_fts && matches!(table, "nodes_fts" | "nodes_fts_words") {
             continue;
         }
+        if !require_blocks && table == "mutation_blocks" {
+            continue;
+        }
         let cols = table_columns(conn, table)?;
-        if expected_cols.iter().any(|col| !cols.contains(*col)) {
+        if expected_cols.iter().any(|col| {
+            !cols.contains(*col)
+                && (require_blocks || table != "mutation_log" || *col != "snapshot_root")
+        }) {
             return Ok(false);
         }
     }
@@ -424,7 +446,23 @@ fn tables_match(conn: &Connection, include_fts: bool) -> Result<bool> {
 }
 
 pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
-    tables_match(conn, true)
+    tables_match(conn, true, true)
+}
+
+pub(super) fn sqlite_schema_readable(conn: &Connection) -> Result<bool> {
+    tables_match(conn, true, false)
+}
+
+/// A read-only connection can span an additive upgrade by another process.
+/// Resolve the optional field at each history query instead of at open.
+pub(super) fn snapshot_root_expr(conn: &Connection) -> Result<&'static str> {
+    Ok(
+        if table_missing_column(conn, "mutation_log", "snapshot_root")? {
+            "NULL"
+        } else {
+            "snapshot_root"
+        },
+    )
 }
 
 impl GraphDb {
@@ -602,6 +640,7 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
                 after_hash TEXT NOT NULL,
                 what_if_snapshot_json TEXT NOT NULL DEFAULT '',
                 canvas_target_json TEXT,
+                snapshot_root BLOB,
                 undone INTEGER NOT NULL DEFAULT 0,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             );

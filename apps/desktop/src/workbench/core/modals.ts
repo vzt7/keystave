@@ -101,6 +101,10 @@ export function requestUndoMutationWithConfirm(opts: {
   const matched = opts.mutationId != null
     ? recent.find((m) => m.mutation_id === opts.mutationId)
     : recent.find((m) => !m.undone);
+  if (matched?.snapshot_unavailable) {
+    showToast(t("diff.snapshotUnavailable"), "ERROR");
+    return;
+  }
   const mutationId = opts.mutationId ?? matched?.mutation_id;
   const targetBadge =
     opts.relPath?.trim() ||

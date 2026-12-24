@@ -16,6 +16,7 @@ mod recall;
 mod schema;
 mod sync;
 mod types;
+mod undo_blocks;
 mod what_if;
 
 pub use history::StatusChange;
@@ -144,7 +145,7 @@ impl GraphDb {
 PRAGMA busy_timeout = 5000;",
         )?;
         let user_version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if user_version != GRAPH_DB_VERSION || !schema::sqlite_schema_matches_current(&conn)? {
+        if user_version != GRAPH_DB_VERSION || !schema::sqlite_schema_readable(&conn)? {
             return Err(KeystaveError::InvalidInput(format!(
                 "Read-only graph cache version or schema mismatch (user_version={user_version}, expected={GRAPH_DB_VERSION})"
             )));

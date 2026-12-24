@@ -174,37 +174,64 @@ impl GraphDb {
             })
             .collect();
 
-        let mut mut_stmt = self.conn.prepare(
+        let root = super::schema::snapshot_root_expr(&self.conn)?;
+        let mut mut_stmt = self.conn.prepare(&format!(
             r#"
             SELECT mutation_id, case_id, file_path, source_channel, summary, after_hash, undone, created_at, COALESCE(previous_markdown, ''),
                    CASE WHEN source_channel = 'explorer-move' AND json_valid(files_snapshot_json)
-                        THEN json_extract(files_snapshot_json, '$.source_move') END, canvas_target_json
+                        THEN json_extract(files_snapshot_json, '$.source_move') END, canvas_target_json, {root},
+                   CASE WHEN {root} IS NOT NULL OR (source_channel='organizer' AND previous_markdown='')
+                        THEN files_snapshot_json END
             FROM mutation_log
             ORDER BY rowid DESC
             LIMIT 10
             "#,
-        )?;
-        let recent_mutations: Vec<MutationRecord> = mut_stmt
-            .query_map([], |row| {
-                Ok(MutationRecord {
-                    mutation_id: row.get(0)?,
-                    case_id: row.get(1)?,
-                    file_path: row.get(2)?,
-                    source_channel: row.get(3)?,
-                    summary: row.get(4)?,
-                    after_hash: row.get(5)?,
-                    undone: row.get::<_, i64>(6)? != 0,
-                    created_at: row.get(7)?,
-                    previous_markdown: row.get(8)?,
-                    canvas_target: row
-                        .get::<_, Option<String>>(10)?
-                        .and_then(|s| serde_json::from_str(&s).ok()),
-                    source_move: row
-                        .get::<_, Option<String>>(9)?
-                        .and_then(|s| serde_json::from_str(&s).ok()),
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        ))?;
+        let mut blocks = super::undo_blocks::Reader::default();
+        let mut recent_mutations = Vec::new();
+        let mut rows = mut_stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let file_path: String = row.get(2)?;
+            // A damaged before-image only disables this preview. Keep its
+            // identity and status visible and leave undo's strict checks intact.
+            let preview = (|| -> Result<String> {
+                let files: Option<String> = row.get(12)?;
+                if let Some(root) = row.get::<_, Option<Vec<u8>>>(11)? {
+                    return blocks.read(
+                        &self.conn,
+                        &file_path,
+                        files.as_deref().unwrap_or_default(),
+                        &root,
+                    );
+                }
+                if let Some(files) = files {
+                    // An absent root must not make a compact entry look like
+                    // the creation of a new file.
+                    serde_json::from_str::<super::MutationFiles<super::MutationFileSnapshot>>(
+                        &files,
+                    )?;
+                }
+                Ok(row.get(8)?)
+            })();
+            recent_mutations.push(MutationRecord {
+                mutation_id: row.get(0)?,
+                case_id: row.get(1)?,
+                file_path,
+                source_channel: row.get(3)?,
+                summary: row.get(4)?,
+                after_hash: row.get(5)?,
+                undone: row.get::<_, i64>(6)? != 0,
+                created_at: row.get(7)?,
+                snapshot_unavailable: preview.is_err(),
+                previous_markdown: preview.unwrap_or_default(),
+                canvas_target: row
+                    .get::<_, Option<String>>(10)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
+                source_move: row
+                    .get::<_, Option<String>>(9)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
+            });
+        }
 
         Ok(OverviewResponse {
             total_cases,

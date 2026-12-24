@@ -3900,6 +3900,17 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   );
   assert.equal(resolvedPair.beforeMarkdown, beforeMd);
   assert.equal(resolvedPair.afterMarkdown, afterMd);
+  const edit = resolvedPair.mutation!;
+  const damaged = { ...edit, mutation_id: "damaged", snapshot_unavailable: true, previous_markdown: "" };
+  const newer = { ...edit, mutation_id: "newer", previous_markdown: afterMd };
+  const recent = [newer, damaged, edit];
+  const resolve = (id: string) => resolveMutationBeforeAfterMarkdown(id, recent, edit.file_path!, "# Latest");
+  assert.equal(resolve("damaged").unavailable, "before");
+  assert.equal(resolve(edit.mutation_id).unavailable, "after");
+  assert.equal(resolve(edit.mutation_id).afterMarkdown, null);
+  // An explicitly empty version is valid. Never skip over it to a later edit.
+  damaged.snapshot_unavailable = false;
+  assert.equal(resolve(edit.mutation_id).afterMarkdown, "");
 
   // 5. `resolveWhatIfBranchesByPivot` groups counterfactual branches by pivot node ID
   const pivotMap = resolveWhatIfBranchesByPivot(
@@ -4323,7 +4334,7 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
     "cases/2025-w-partnership.md",
     "# Mainline\n",
   );
-  assert.ok(diffPreview.beforeMarkdown.includes("what-if/undo-check"));
+  assert.ok(diffPreview.beforeMarkdown?.includes("what-if/undo-check"));
   assert.equal(diffPreview.afterMarkdown, "");
 
   // 4. `#whatif-confirm-popover` lives solely in `WhatIfDockIsland.tsx` (PIT-02)

@@ -46,31 +46,44 @@ export async function openMutationDiffInDrawer(
   mutationId: string, scope = projectScope(wb.SNAP),
 ): Promise<void> {
   if (!wb.SNAP || !matchesScope(scope, wb.SNAP)) return;
-  const mutation = wb.SNAP.overview.recent_mutations?.find((m) => m.mutation_id === mutationId);
-  if (!mutation) return;
-  return navigateDocument(mutation.file_path || wb.SNAP.active_file_path, "ensure", () => {
+  const preview = resolvePreview(mutationId);
+  if (!preview) return;
+  return navigateDocument(preview.mut.file_path || wb.SNAP.active_file_path, "ensure", () => {
     showMutationDiff(mutationId, scope);
   });
 }
 
-function showMutationDiff(mutationId: string, scope: ReturnType<typeof projectScope>) {
+// Check both before navigation and after it, when a new snapshot may have arrived.
+function resolvePreview(mutationId: string) {
   if (!wb.SNAP) return;
   const recentMuts = wb.SNAP.overview.recent_mutations ?? [];
   const mut = recentMuts.find((m) => m.mutation_id === mutationId);
   if (!mut) return;
 
-  wb.activeDiffMutationId = mutationId;
-  setActiveDiffMutationId(mutationId);
   const currentFileMarkdown =
     (mut.file_path ? wb.fileContentByRelPathCache.get(mut.file_path) : undefined) ??
     wb.SNAP.active_file_content ??
     "";
-  const { beforeMarkdown, afterMarkdown } = resolveMutationBeforeAfterMarkdown(
+  const preview = resolveMutationBeforeAfterMarkdown(
     mutationId,
     recentMuts,
     mut.file_path || wb.SNAP.active_file_path,
     currentFileMarkdown,
   );
+  if (preview.unavailable) {
+    showToast(t(preview.unavailable === "before" ? "diff.snapshotUnavailable" : "diff.nextUnavailable"), "ERROR");
+    return;
+  }
+  return { mut, beforeMarkdown: preview.beforeMarkdown, afterMarkdown: preview.afterMarkdown };
+}
+
+function showMutationDiff(mutationId: string, scope: ReturnType<typeof projectScope>) {
+  if (!wb.SNAP) return;
+  const preview = resolvePreview(mutationId);
+  if (!preview) return;
+  const { mut, beforeMarkdown, afterMarkdown } = preview;
+  wb.activeDiffMutationId = mutationId;
+  setActiveDiffMutationId(mutationId);
   const diff = computeMarkdownLineDiff(beforeMarkdown, afterMarkdown);
 
   setDocMutationDiffView({

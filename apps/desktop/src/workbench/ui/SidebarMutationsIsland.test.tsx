@@ -417,6 +417,47 @@ test("SidebarMutationsIsland places channel icon + label before timestamp for bu
   expect(agentCard?.querySelector('.mut-channel svg[data-mgc="mgc_bot_line"]')).not.toBeNull();
 });
 
+test("a missing history image blocks its own undo and both affected previews without navigating", async () => {
+  const edit: MutationLogEntry = {
+    mutation_id: "missing", case_id: "case-1", file_path: "cases/case-1.md",
+    source_channel: "organizer", summary: "Update #n-1", undone: false, created_at: "2026-11-13 09:00:00",
+  };
+  wb.SNAP = makeSnapshot([
+    { ...edit, snapshot_unavailable: true, previous_markdown: "" },
+    { ...edit, mutation_id: "sandbox", file_path: "what-if/other.md", previous_markdown: "branch" },
+    { ...edit, mutation_id: "previous", previous_markdown: "before" },
+    { ...edit, mutation_id: "older", previous_markdown: "" },
+  ]);
+  hudStore.getState().setSnapshot(wb.SNAP);
+  render(<><SidebarMutationsIsland /><ActionConfirmDialog /></>);
+  const row = (id: string) => document.querySelector<HTMLElement>(`.mutation-card[data-mut-id="${id}"]`)!;
+  expect(row("missing").textContent).toContain("无法预览");
+  expect(row("missing").querySelector(".mut-undo-btn")).toBeNull();
+  expect(row("previous").textContent).toContain("无法预览");
+  expect(row("previous").querySelector(".mut-undo-btn")).not.toBeNull();
+  expect(row("sandbox").querySelector(".mut-diff-hint")).not.toBeNull();
+  expect(row("older").querySelector(".mut-diff-hint")).not.toBeNull();
+  const unmountToasts = notifyToastProviderMounted();
+  const toast = vi.spyOn(toastManager, "add");
+  try {
+    fireEvent.click(row("missing"));
+    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ title: expect.stringContaining("无法预览或撤销") }));
+    fireEvent.click(row("previous"));
+    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ title: expect.stringContaining("下一次变更") }));
+    requestUndoMutationWithConfirm({ onConfirm: () => { throw new Error("Unexpected undo"); } });
+    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ title: expect.stringContaining("无法预览或撤销") }));
+    expect(wb.activeDiffMutationId).toBeNull();
+    expect(document.getElementById("submit-action-confirm-modal-btn")).toBeNull();
+    expect(calls).toEqual([]);
+    await act(async () => openMutationDiffInDrawer("older"));
+    expect(wb.activeDiffMutationId).toBe("older");
+    act(() => closeMutationDiffInDrawer());
+  } finally {
+    toast.mockRestore();
+    unmountToasts();
+  }
+});
+
 test("a rejected undo reports the conflict and leaves the selected diff open", async () => {
   const mutation: MutationLogEntry = {
     mutation_id: "conflict", case_id: "case-1", file_path: "cases/case-1.md",

@@ -15,6 +15,7 @@ The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (hist
 3. **Pure state machines.** Dock open/pin/hold transitions flow through `stepBottomDockOpenState` (`core/hudModels.ts`); branch view transitions flow through `stepWhatIfViewState` → `set_active_branch` → `revealOnCanvas({ kind: "whatIf" })`.
 4. **Mainline layout & Markdown invariance.** Mainline node positions solve before placing what-if swimlanes below, and scenario scene overlays clone nodes in memory without mutating `main` or `.md` files.
 5. **1:1 pointer-to-slot tick mapping ([PIT-18](../lessons/pitfalls.md)).** `#time-scrubber-input` stays `pointer-events: none` while pointer positions map directly onto slot indices and center the playhead over the kinetic track.
+6. **History comparisons.** A sandbox file and its parent case have separate [mutation previews](workbench-and-editor.md#43-source-citations-extraction--mutation-diff) even when they share a case ID. Case identity is a fallback for legacy entries missing a file path.
 
 ---
 

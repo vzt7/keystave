@@ -354,6 +354,9 @@ pub struct MutationRecord {
     pub after_hash: String,
     pub undone: bool,
     pub created_at: String,
+    /// A damaged snapshot is never an empty-file before-image.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snapshot_unavailable: bool,
     #[serde(default)]
     pub previous_markdown: String,
 }

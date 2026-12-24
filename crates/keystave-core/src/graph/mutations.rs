@@ -3,7 +3,7 @@ use rusqlite::params;
 use crate::error::{KeystaveError, Result};
 
 use super::types::MutationFileSnapshot;
-use super::GraphDb;
+use super::{undo_blocks, GraphDb, MutationFiles};
 
 pub(crate) fn is_external_mcp(channel: &str) -> bool {
     channel == "mcp" || channel.starts_with("mcp:") || channel.starts_with("mcp-")
@@ -119,7 +119,7 @@ impl GraphDb {
             source_channel,
             summary,
             previous_markdown,
-            files_snapshots,
+            &MutationFiles::Documents(files_snapshots.iter().collect()),
             after_hash,
             what_if_snapshot_json,
         )
@@ -134,17 +134,31 @@ impl GraphDb {
         source_channel: &str,
         summary: &str,
         previous_markdown: &str,
-        files: &(impl serde::Serialize + ?Sized),
+        files: &MutationFiles<&MutationFileSnapshot>,
         after_hash: &str,
         what_if_snapshot_json: &str,
     ) -> Result<()> {
-        let files_json = serde_json::to_string(files)?;
+        // Only compact an exact, present single-file before-image within
+        // the organizer's transaction. Missing and empty stay distinct.
+        let compact = source_channel == "organizer"
+            && !self.conn.is_autocommit()
+            && !previous_markdown.is_empty()
+            && what_if_snapshot_json.is_empty()
+            && matches!(files, MutationFiles::Documents(docs)
+                if matches!(docs.as_slice(), [doc] if doc.rel_path == rel_file_path &&
+                    doc.previous_markdown.as_deref() == Some(previous_markdown)));
+        let (previous_markdown, files_json, root) = if compact {
+            let root = undo_blocks::store(&self.conn, previous_markdown)?;
+            ("", undo_blocks::manifest(rel_file_path, &root), Some(root))
+        } else {
+            (previous_markdown, serde_json::to_string(files)?, None)
+        };
         let inserted = self.conn.execute(
             r#"
             INSERT INTO mutation_log (
                 mutation_id, case_id, file_path, source_channel, summary,
-                previous_markdown, files_snapshot_json, after_hash, what_if_snapshot_json, undone
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)
+                previous_markdown, files_snapshot_json, after_hash, what_if_snapshot_json, snapshot_root, undone
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
             "#,
             params![
                 mutation_id,
@@ -155,7 +169,8 @@ impl GraphDb {
                 previous_markdown,
                 files_json,
                 after_hash,
-                what_if_snapshot_json
+                what_if_snapshot_json,
+                root
             ],
         )?;
         if inserted != 1 {
@@ -260,31 +275,52 @@ impl GraphDb {
     ) -> Result<Option<UndoableMutation>> {
         // Only an omitted ID means "latest". A stale, blank or already undone ID must
         // never select an unrelated mutation, even when a new write has arrived.
-        let mut stmt = self.conn.prepare_cached(
+        let root = super::schema::snapshot_root_expr(&self.conn)?;
+        let mut stmt = self.conn.prepare_cached(&format!(
             r#"
             SELECT mutation_id, case_id, file_path, previous_markdown, source_channel,
-                   what_if_snapshot_json, files_snapshot_json, after_hash
+                   what_if_snapshot_json, files_snapshot_json, after_hash, {root}
             FROM mutation_log
             WHERE undone = 0 AND mutation_id = COALESCE(?1, (
                 SELECT mutation_id FROM mutation_log WHERE undone = 0 ORDER BY rowid DESC LIMIT 1
             ))
             "#,
-        )?;
+        ))?;
         let mut rows = stmt.query(params![mutation_id])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
-        let (source_move, snapshots) = serde_json::from_str::<
-            super::MutationFiles<MutationFileSnapshot>,
-        >(&row.get::<_, String>(6)?)?
-        .split();
+        let file_path: String = row.get(2)?;
+        let mut previous_markdown: String = row.get(3)?;
+        let source_channel: String = row.get(4)?;
+        let what_if_snapshot_json: String = row.get(5)?;
+        let files: String = row.get(6)?;
+        let (source_move, snapshots) = if let Some(root) = row.get::<_, Option<Vec<u8>>>(8)? {
+            if !previous_markdown.is_empty()
+                || source_channel != "organizer"
+                || !what_if_snapshot_json.is_empty()
+            {
+                return Err(KeystaveError::InvalidInput(
+                    "Invalid organizer snapshot".into(),
+                ));
+            }
+            previous_markdown =
+                undo_blocks::Reader::default().read(&self.conn, &file_path, &files, &root)?;
+            let snapshot = MutationFileSnapshot {
+                rel_path: file_path.clone(),
+                previous_markdown: Some(previous_markdown.clone()),
+            };
+            (None, vec![snapshot])
+        } else {
+            serde_json::from_str::<MutationFiles<MutationFileSnapshot>>(&files)?.split()
+        };
         Ok(Some(UndoableMutation {
             mutation_id: row.get(0)?,
             case_id: row.get(1)?,
-            file_path: row.get(2)?,
-            previous_markdown: row.get(3)?,
-            source_channel: row.get(4)?,
-            what_if_snapshot_json: row.get(5)?,
+            file_path,
+            previous_markdown,
+            source_channel,
+            what_if_snapshot_json,
             // A damaged multi-file snapshot must never degrade into a single-file undo.
             snapshots,
             source_move,

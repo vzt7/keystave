@@ -133,6 +133,7 @@ export interface RecentMutationItem {
   created_at: string;
   summary: string;
   previous_markdown?: string;
+  snapshot_unavailable?: boolean;
   undone?: boolean;
 }
 
@@ -356,6 +357,7 @@ export interface MutationRecord {
   source_channel: string;
   summary: string;
   previous_markdown?: string;
+  snapshot_unavailable?: boolean;
   undone: boolean;
   created_at: string;
 }

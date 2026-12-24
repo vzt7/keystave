@@ -106,7 +106,7 @@ test("a context error inside SSE survives relay cancellation without persisting 
   expect(JSON.stringify([actions, organizerStore.getState()])).not.toMatch(/Private provider detail|五月预算/);
 });
 
-test("after extraction, plan promptly, check only the supplied pair once, and return to slow polling", async () => {
+test.each(["immediate", "delayed"])("%s semantic matching checks a new pair once without spinning on a model download", async mode => {
   vi.useFakeTimers();
   const snap = {
     active_project_id: "A", active_project_root: "/A", active_branch_id: "main",
@@ -121,6 +121,7 @@ test("after extraction, plan promptly, check only the supplied pair once, and re
   const context = [{ id: "point1", owned: true }, { id: "point2", owned: false }];
   const proposal = { decisions: [{ from: "point1", target: "point2", relation: "none" }] };
   let polls = 0;
+  const linkPoll = mode === "delayed" ? 4 : 2;
   const applies: unknown[] = [];
   const invoke = vi.fn(async (cmd: string, args: Record<string, any>) => {
     if (cmd === "byok_proxy_stream") {
@@ -134,11 +135,13 @@ test("after extraction, plan promptly, check only the supplied pair once, and re
     const { action } = args.payload;
     if (action === "apply") applies.push(args.payload.proposal);
     if (action === "poll") polls++;
-    const link = action === "poll" && polls === 2;
+    const link = action === "poll" && polls === linkPoll;
+    const model = polls === 2 ? "offline" : "downloading";
     return { snapshot_omitted: true, result: {
       enabled: true, folder: "Inbox", pending: 0, review: [],
       progress: link ? { ...progress, phase: "link", checks: 1 } :
-        polls === 1 ? progress : { ...progress, phase: "idle", checks: 1, checked: 1 },
+        polls === 1 ? progress : polls > 1 && polls < linkPoll ? { ...progress, phase: "idle", model } :
+          { ...progress, phase: "idle", checks: 1, checked: 1 },
       job: link ? { ...job, phase: "link", pairs, context } : undefined,
     } };
   });
@@ -148,12 +151,22 @@ test("after extraction, plan promptly, check only the supplied pair once, and re
   await vi.advanceTimersByTimeAsync(200);
   expect(organizerStore.getState().progress).toEqual(progress);
   await vi.advanceTimersByTimeAsync(200);
+  if (mode === "delayed") {
+    for (const model of ["offline", "downloading"]) {
+      expect(organizerStore.getState().progress).toMatchObject({ model, phase: "idle" });
+      expect(applies).toHaveLength(0);
+      const before = polls;
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(polls).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+  }
   expect(applies).toEqual([proposal]);
   expect(organizerStore.getState().progress).toMatchObject({ phase: "idle", checked: 1 });
   await vi.advanceTimersByTimeAsync(11_000);
-  expect(polls).toBe(2);
+  expect(polls).toBe(linkPoll);
   await vi.advanceTimersByTimeAsync(1_000);
-  expect(polls).toBe(3);
+  expect(polls).toBe(linkPoll + 1);
   expect(invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream")).toHaveLength(1);
   syncOrganizer({} as RuntimeSnapshot);
   expect(organizerStore.getState().progress).toBeUndefined();

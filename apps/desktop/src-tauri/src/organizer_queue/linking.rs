@@ -15,6 +15,9 @@ const BATCH: usize = 16;
 // Changing how candidates are ranked must wake idle projects without
 // re-embedding points or reopening decisions about unchanged evidence.
 const RANKING_VERSION: u8 = 1;
+// Negative and positive decisions share the same ledger across this
+// temporary keyword pass and the final pass with local vectors.
+const WAITING_MODEL: &str = "awaiting-local-model";
 const FAILED_INDEX: &str = "local-unavailable";
 type Concepts = BTreeMap<String, Vec<String>>;
 type States = BTreeMap<String, OrganizerState>;
@@ -543,6 +546,9 @@ impl Queue {
         let mut stamp = match self.grant.retrieval {
             Retrieval::Off => Some("terms-v2".into()),
             Retrieval::Plugin => organizer_vector_stamp(&self.root, &self.home),
+            Retrieval::Local if bridge.organizer_index.download.status().is_some() => {
+                Some(WAITING_MODEL.into())
+            }
             Retrieval::Local => {
                 let mut value = MODEL.to_owned();
                 if let Some(plan) = self.progress.linking.plan.as_mut() {
@@ -619,9 +625,14 @@ impl Queue {
             } else {
                 let mut vectors = std::collections::HashMap::new();
                 let mut progress = None;
-                if self.grant.retrieval == Retrieval::Local {
+                if self.grant.retrieval == Retrieval::Local
+                    && stamp.as_deref() != Some(WAITING_MODEL)
+                {
                     let total = nodes.iter().filter(|n| n.owned).count();
-                    match bridge.organizer_index.request(&self.root, &nodes) {
+                    match bridge
+                        .organizer_index
+                        .request(&self.home, &self.root, &nodes)
+                    {
                         IndexStatus::Ready(rows) => {
                             stamp = Some(MODEL.into());
                             progress = Some((rows.len(), total));
@@ -630,6 +641,10 @@ impl Queue {
                         IndexStatus::Pending(key, done) => {
                             stamp = Some(key);
                             progress = Some((done, total));
+                        }
+                        IndexStatus::NeedsModel => {
+                            bridge.organizer_index.download.advance(&self.home, true);
+                            stamp = Some(WAITING_MODEL.into());
                         }
                         IndexStatus::Failed => stamp = Some(FAILED_INDEX.into()),
                     }

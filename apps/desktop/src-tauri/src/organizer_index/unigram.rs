@@ -1,17 +1,15 @@
-//! SentencePiece unigram segmentation for the bundled XLM-R vocabulary.
+//! SentencePiece unigram segmentation for the verified XLM-R vocabulary.
 //! Keeping slices into the immutable word table avoids a heap trie per byte.
 //! We only need IDs, not offsets, decoding or training.
 use anyhow::Result;
 use spm_precompiled::Precompiled;
 use std::collections::HashMap;
 
-const VOCAB: &[u8] = include_bytes!("../../../../../assets/organizer/unigram.bin");
-const NORMALIZATION: &[u8] = include_bytes!("../../../../../assets/organizer/normalizer.bin");
 const UNKNOWN: u32 = 3;
 const SPACE: char = '▁';
 
-pub(super) struct Tokenizer {
-    vocab: HashMap<&'static str, (u32, f32)>,
+pub(super) struct Tokenizer<'a> {
+    vocab: HashMap<&'a str, (u32, f32)>,
     normalizer: Precompiled,
     unknown_score: f64,
     max_chars: usize,
@@ -24,14 +22,13 @@ struct Step {
     id: u32,
 }
 
-impl Tokenizer {
-    pub(super) fn load() -> Result<Self> {
+impl<'a> Tokenizer<'a> {
+    pub(super) fn load(mut bytes: &'a [u8], normalization: &[u8]) -> Result<Self> {
         let mut vocab = HashMap::with_capacity(250002);
         let mut min_score = 0.0f32;
         let mut max_chars = 0;
-        let mut bytes = VOCAB;
         // Each record is the original score, byte length and UTF-8 text.
-        // Order is the token ID. This is a compiled asset, never project data.
+        // Order is the token ID. Only fixed, digest-checked data reaches this parser.
         while !bytes.is_empty() {
             let (score, rest) = bytes.split_at(4);
             let score = f32::from_le_bytes(score.try_into()?);
@@ -43,7 +40,7 @@ impl Tokenizer {
             bytes = rest;
         }
         Ok(Self {
-            normalizer: Precompiled::from(NORMALIZATION)?,
+            normalizer: Precompiled::from(normalization)?,
             vocab,
             max_chars,
             unknown_score: f64::from(min_score) - 10.0,
@@ -111,7 +108,8 @@ impl Tokenizer {
 
 #[test]
 fn matches_reference_ids() {
-    let tokenizer = Tokenizer::load().unwrap();
+    let inputs = super::test_assets();
+    let tokenizer = Tokenizer::load(&inputs.vocab, &inputs.normalization).unwrap();
     assert_eq!(tokenizer.vocab.len(), 250002);
     // Reference IDs from the unmodified upstream tokenizer without BOS/EOS.
     for (text, expected) in [

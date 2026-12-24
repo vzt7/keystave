@@ -20,6 +20,9 @@ export interface OrganizerProgress {
   checked: number;
   links: number;
   vectors?: { indexed: number; total: number } | null;
+  // Independent of the queue phase. A download alone needs only the normal
+  // idle poll, so it never blocks review or makes an offline project spin.
+  model?: "downloading" | "offline";
 }
 
 export type Retrieval = "local" | "plugin" | "off";

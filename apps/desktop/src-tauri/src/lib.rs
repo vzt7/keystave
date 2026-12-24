@@ -825,7 +825,12 @@ impl TauriHostBridge {
         }
         if command == "organizer" && payload["action"] == "poll" {
             let p = ipc_payloads::parse_payload(command, payload)?;
-            return organizer::poll(self, origin.context("Missing organizer origin")?, p);
+            let mut response =
+                organizer::poll(self, origin.context("Missing organizer origin")?, p)?;
+            self.organizer_index
+                .download
+                .report(&mut response["result"]);
+            return Ok(response);
         }
         // Pre-fetch semantic recall seeds for `POST /api/mcp` `keystave_recall` completely off
         // `WorkbenchController`'s mutex so slow Ollama/OpenAI HTTP calls never freeze desktop IPC.
@@ -882,6 +887,7 @@ impl TauriHostBridge {
         }
         let before_revisions = wb.revisions();
         let before_files = wb.current_scene.project_revision.files;
+        let retry_model = command == "organizer" && payload["action"] == "retry";
         let reset_index = command == "organizer"
             && matches!(payload["action"].as_str(), Some("configure" | "pause"));
         let mut outcome = Self::dispatch_ipc_locked(
@@ -892,8 +898,29 @@ impl TauriHostBridge {
             precomputed_semantic.as_ref(),
             origin.is_some(),
         );
-        if reset_index && outcome.is_ok() {
-            self.organizer_index.cancel();
+        if command == "organizer" {
+            if let Ok(response) = &mut outcome {
+                let result = &mut response["result"];
+                let download = &self.organizer_index.download;
+                let local = result["enabled"] == true && result["retrieval"] == "local";
+                if reset_index {
+                    // A new folder selection changes the project index, but
+                    // must not restart an in-flight download of the same bytes.
+                    self.organizer_index.cancel_index();
+                    if !local {
+                        download.cancel();
+                    }
+                }
+                if local {
+                    if retry_model {
+                        download.retry();
+                    }
+                    if reset_index || retry_model {
+                        download.advance(&wb.home_dir, false);
+                    }
+                    download.report(result);
+                }
+            }
         }
         let project_changed = self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();

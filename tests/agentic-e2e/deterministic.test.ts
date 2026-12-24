@@ -29,6 +29,7 @@ import {
   resolvePhysicalVaultPath,
   startMockSseServer,
 } from "./harness.ts";
+import { modelDirectory, modelFiles, seedOrganizerModel, startModelMirror } from "./organizerModel.ts";
 
 async function openFixture(t: TestContext, datasetId: string) {
   const { tempRoot, vaultDir, mode, cleanup } = createSeededTempVault({ datasetId });
@@ -790,6 +791,7 @@ test("T1.8: a late vector index adds a new pair without replaying extraction or 
 
 test("T1.9: default offline embeddings discover a cross-language pair, fail open and never replay decisions", async (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-local-vectors-")));
+  seedOrganizerModel(root);
   const project = path.join(root, "notes"), cache = path.join(project, ".keystave", "organizer-vectors.sqlite");
   fs.mkdirSync(project);
   const app = await HeadlessWorkbenchHost.start(null, root);
@@ -861,4 +863,161 @@ test("T1.9: default offline embeddings discover a cross-language pair, fail open
   assert.equal(idle.progress.links, 2);
   assert.equal(idle.progress.checked, 2);
   assert.equal(idle.job, undefined);
+});
+
+async function organizerWithMirror(t: TestContext) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-model-")));
+  const mirror = await startModelMirror("hold");
+  const start = () => HeadlessWorkbenchHost.start(null, root, { modelOrigin: mirror.origin });
+  let app: HeadlessWorkbenchHost;
+  t.after(async () => {
+    await mirror.close();
+    await app?.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  app = await start();
+  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
+  const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
+  const poll = () => org("poll", { scan: true });
+  async function open(name: string) {
+    const project = path.join(root, name);
+    fs.mkdirSync(project);
+    await app.ipc("open_or_init_project_directory", { path: project });
+    await app.ipc("configure_byok_provider", model);
+    return project;
+  }
+  async function restart() {
+    await app.close();
+    app = await start();
+  }
+  async function extract(project: string, texts: string[], hints: string[][] = []) {
+    texts.forEach((s, i) => fs.writeFileSync(path.join(project, i + ".md"), s));
+    assert.equal((await poll()).job, undefined);
+    await delay(1100);
+    for (const [i, content] of texts.entries()) {
+      const { job } = await poll();
+      assert.equal(job.phase, "extract");
+      assert.equal(job.content, content);
+      await org("apply", { token: job.token, proposal: { review: "", nodes: [{
+        key: "n", kind: "fact", content, line_start: 1, line_end: 1, edges: [], concepts: hints[i] ?? [],
+      }] } });
+    }
+  }
+  // Never silently discard a lease while waiting for an asynchronous change.
+  async function until(done: (state: any) => boolean) {
+    for (let i = 0; i < 500; i++) {
+      const state = await poll();
+      if (done(state)) return state;
+      assert.equal(state.job, undefined, "unexpected organizer request");
+      await delay(25);
+    }
+    assert.fail("Organizer did not reach expected state");
+  }
+  return { root, mirror, open, restart, org, poll, extract, until };
+}
+
+test("T1.10: download failure leaves keyword review live and recovery backfills only unseen pairs", async (t) => {
+  const { root, mirror, open, restart, org, poll, extract, until } = await organizerWithMirror(t);
+  const project = await open("first");
+  const configure = () => org("configure", { enabled: true, entire: true });
+  assert.equal((await configure()).retrieval, "local");
+  const inbox = path.join(project, "Inbox");
+  fs.mkdirSync(inbox);
+  const texts = [
+    "轻轨每晚十一点后停止运行。", "Light rail service ends at eleven every night.",
+    "地铁末班车时间关系到夜班工人回家。", "夜班护士抽签选出本周值日生。",
+  ];
+  await extract(inbox, texts, [["末班车时刻"], [], ["末班车时刻", "夜班安排"], ["夜班安排"]]);
+  const seen = new Set<string>();
+  const review = async (job: any) => {
+    assert.equal(job.phase, "link");
+    const decisions = job.pairs.map(([from, target]: string[]) => {
+      const key = [from, target].map(id => texts.indexOf(job.context.find((n: any) => n.id === id).content)).sort().join("-");
+      assert.ok(!seen.has(key), "duplicate review " + key);
+      seen.add(key);
+      return { from, target, relation: ["0-1", "0-2"].includes(key) ? "links" : "none" };
+    });
+    await org("apply", { token: job.token, proposal: { decisions } });
+  };
+  // The server has not sent a single byte. Both lexical decisions must
+  // complete without waiting for the model or a request timeout.
+  const first = await until(state => !!state.job);
+  await review(first.job);
+  assert.deepEqual(seen, new Set(["0-2", "2-3"]));
+  await until(state => state.progress.model === "downloading" && mirror.requests.length === 1);
+  // Narrowing the scope keeps the same model. Neither the transfer nor
+  // the decisions for the retained files should restart.
+  const narrowed = await org("configure", { enabled: true, folder: "Inbox" });
+  assert.equal(narrowed.retrieval, "local");
+  assert.equal(narrowed.progress.model, "downloading");
+  mirror.setMode("offline");
+  const offline = await until(state => state.progress.model === "offline");
+  assert.deepEqual(mirror.requests, ["minilm.ort"]);
+  assert.equal(offline.progress.phase, "idle");
+  assert.equal(offline.progress.links, 1);
+  assert.equal(offline.retryable, false);
+  assert.deepEqual(offline.review, []);
+  for (let i = 0; i < 4; i++) assert.equal((await poll()).job, undefined);
+  assert.equal(mirror.requests.length, 1, "idle polls should respect download backoff");
+
+  mirror.setMode("hold");
+  await org("retry");
+  await until(state => state.progress.model === "downloading" && mirror.requests.length === 2);
+  mirror.setMode("ready");
+  // After the transfer only ordinary polls and real host writes run.
+  const backfill = await until(state => !!state.job);
+  await review(backfill.job);
+  assert.ok(seen.has("0-1"), "missed cross-language pair after model download");
+  const final = await until(state => state.progress.phase === "idle" && !state.progress.model);
+  assert.equal(final.progress.links, 2);
+  assert.equal(final.progress.checked, seen.size);
+  assert.deepEqual(final.progress.vectors, { indexed: texts.length, total: texts.length });
+  assert.deepEqual(mirror.requests.slice(1).sort(), modelFiles);
+  for (const name of modelFiles) assert.ok(fs.statSync(path.join(modelDirectory(root), name)).isFile());
+  const derived = path.join(project, ".keystave", "cases", "organized-notes.md");
+  const saved = fs.readFileSync(derived, "utf8");
+  assert.equal(saved.match(/-> links:/g)?.length, 2);
+  texts.forEach((s, i) => assert.equal(fs.readFileSync(path.join(inbox, i + ".md"), "utf8"), s));
+
+  // Stand up a new process with the service down, then index a different
+  // project. Only the model can be reused across these two vaults.
+  mirror.setMode("offline");
+  await restart();
+  assert.equal((await poll()).job, undefined);
+  assert.equal((await org("preview")).links.length, 2);
+  assert.equal(fs.readFileSync(derived, "utf8"), saved);
+  const other = await open("second");
+  await configure();
+  await extract(other, texts.slice(0, 2));
+  const cached = await until(state => !!state.job);
+  assert.deepEqual(cached.progress.vectors, { indexed: 2, total: 2 });
+  assert.equal(cached.job.pairs.length, 1);
+  assert.equal(mirror.requests.length, 1 + modelFiles.length);
+});
+
+test("T1.11: a configured plugin or a keyword-only grant skips model downloads", async t => {
+  const { root, mirror, open, org, poll, extract } = await organizerWithMirror(t);
+  const plugin = "ext.semantic-recall";
+  fs.mkdirSync(path.join(root, "ks-home"), { recursive: true });
+  fs.writeFileSync(path.join(root, "ks-home", "plugins.json"), JSON.stringify({
+    version: 1, enabled_map: { [plugin]: true }, settings: { [plugin]: {
+      provider: "ollama", baseUrl: mirror.origin, model: "mock", autoIndex: false,
+    } },
+  }));
+  for (const mode of ["plugin", "off"]) {
+    const project = await open(mode);
+    assert.equal((await org("status")).retrieval, "plugin");
+    const retrieval = mode === "off" ? "off" : undefined;
+    const configured = await org("configure", { enabled: true, entire: true, retrieval });
+    assert.equal(configured.retrieval, mode);
+    await extract(project, ["今日有雨。", "A clear sky."]);
+    const state = await poll();
+    assert.equal(state.job, undefined);
+    assert.equal(state.progress.phase, "idle");
+    assert.equal(state.progress.model, undefined);
+    assert.equal((await org("status")).retrieval, mode);
+    assert.ok(!fs.existsSync(path.join(project, ".keystave", "organizer-vectors.sqlite")));
+  }
+  assert.deepEqual(mirror.requests, []);
+  assert.ok(!fs.existsSync(modelDirectory(root)));
 });

@@ -41,6 +41,8 @@ function organizerBadge(state: OrganizerState | null) {
   if (!state.ready) return ["warning", t("organizer.wait")];
   if (state.busy) return ["info", t("organizer.busy")];
   if (state.pending) return ["info", tf("organizer.pending", { n: state.pending })];
+  if (state.retrieval === "local" && p?.model === "downloading") return ["info", t("organizer.downloading")];
+  if (state.retrieval === "local" && p?.model === "offline") return ["active", t("organizer.keywordFallback")];
   return ["active", t(p?.total ? "organizer.ready" : "organizer.on")];
 }
 

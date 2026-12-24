@@ -8,7 +8,9 @@ https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b
 Keystave contributors modified the INT8 ONNX model by packing the word
 embedding table at four bits per component with per-row scales, gathering
 before decoding and exporting a portable ORT graph. Unigram vocabulary
-and normalization data are repacked from the matching tokenizer.
+and normalization data are repacked from the matching tokenizer. The
+application includes a conversion layout derived from this export with
+graph metadata, small constants and offsets into the original tensors.
 See LICENSE-APACHE for the model license.
 
 ONNX Runtime 1.22.0 by Microsoft Corporation

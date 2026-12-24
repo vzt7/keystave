@@ -382,8 +382,17 @@ export class HeadlessWorkbenchHost {
   public static async start(
     vaultDir: string | null,
     tempRoot: string,
+    options: { modelOrigin?: string } = {},
   ): Promise<HeadlessWorkbenchHost> {
     const bin = resolveAgentIpcBin();
+    if (options.modelOrigin) {
+      // Only a debug agent_ipc_stdio honors the loopback fixture. Never
+      // silently fall back to the release build and contact the public URL.
+      const { name, dir } = path.parse(bin);
+      const profile = path.basename(dir) === "examples" ? path.dirname(dir) : dir;
+      assert.ok(name === "agent_ipc_stdio" && path.basename(profile) !== "release",
+        "Use cargo build -p keystave-desktop-tauri --example agent_ipc_stdio for model downloads");
+    }
     tempRoot = path.resolve(tempRoot);
     const home = path.join(tempRoot, "ks-home");
     const child = spawn(bin, vaultDir === null ? ["--home", home] : ["--vault", path.resolve(vaultDir)], {
@@ -391,6 +400,7 @@ export class HeadlessWorkbenchHost {
       cwd: tempRoot,
       env: {
         ...process.env,
+        ...(options.modelOrigin ? { KEYSTAVE_TEST_MODEL_ORIGIN: options.modelOrigin } : {}),
         KEYSTAVE_VAULT: "",
         KEYSTAVE_HOME: home,
         KEYSTAVE_WORKSPACE_POINTER_FILE: path.join(tempRoot, "workspace_path"),

@@ -67,7 +67,11 @@ function Progress({ progress: p, local }: { progress: OrganizerProgress; local: 
           {planned && <p>{tf("organizer.links", { n: p.links })}</p>}
         </>
       )}
-      {p.vectors && (!local || p.vectors.indexed < p.vectors.total) && <ProgressRow label={t(local ? "organizer.localIndex" : "organizer.vectorIndex")} current={p.vectors.indexed} total={p.vectors.total} />}
+      {local && p.model ? (
+        <p role="status">{t(p.model === "downloading" ? "organizer.modelDownloading" : "organizer.modelOffline")}</p>
+      ) : p.vectors && (!local || p.vectors.indexed < p.vectors.total) && (
+        <ProgressRow label={t(local ? "organizer.localIndex" : "organizer.vectorIndex")} current={p.vectors.indexed} total={p.vectors.total} />
+      )}
       {!local && p.phase === "idle" && p.vectors && p.vectors.indexed < p.vectors.total && <p>{t("organizer.partialIndex")}</p>}
     </section>
   );
@@ -164,10 +168,12 @@ export function OrganizerDialog(props: Props) {
   const initialModel = useRef(modelIdentity(snapshot));
   const scope = state.project;
   const model = modelLabel(snapshot);
-  const [retrieval, setRetrieval] = useState<Retrieval>(state.retrieval);
   const plugin = wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled;
+  // The plugin may have been enabled since the first status poll. Only
+  // suggest it on initial setup. Existing grants keep their saved choice.
+  const initialRetrieval = !state.enabled && !state.configured && plugin ? "plugin" : state.retrieval;
+  const [retrieval, setRetrieval] = useState<Retrieval>(initialRetrieval);
   const needsPlugin = retrieval === "plugin" && !plugin;
-  const canRetry = state.retryable && state.enabled && state.ready && !state.busy;
   const reviewLabel = tf("organizer.review", { n: state.review.length });
   const project = activeProjectDisplayLabel(snapshot);
   const previous = useMemo(() => selectionOf(state), [state.folder, state.capture, state.rules]);
@@ -178,6 +184,8 @@ export function OrganizerDialog(props: Props) {
   const changed = retrieval !== state.retrieval || !state.enabled || !equalSelection(selection, previous);
   const running = state.enabled && state.ready && state.progress && ["scan", "link", "extract"].includes(state.progress.phase);
   const overview = screen === "overview" && !browse;
+  const retryDownload = overview && state.retrieval === "local" && state.progress?.model === "offline" && !state.retryable;
+  const canRetry = (state.retryable || retryDownload) && state.enabled && state.ready && !state.busy;
   const settings = screen === "settings";
   const title = {
     settings: t(state.enabled || state.configured ? "organizer.settings" : "organizer.start"),
@@ -188,7 +196,7 @@ export function OrganizerDialog(props: Props) {
     setError("");
     if (next === "settings" && screen === "overview") {
       change(selectionOf(state));
-      setRetrieval(state.retrieval);
+      setRetrieval(initialRetrieval);
     }
     choose(undefined);
     setScreen(next);
@@ -219,7 +227,7 @@ export function OrganizerDialog(props: Props) {
     }
   }
   const retry = canRetry && <Button id="organizer-retry" disabled={saving}
-    onClick={() => void submit(retryOrganizer)}>{t("organizer.retry")}</Button>;
+    onClick={() => void submit(retryOrganizer)}>{t(retryDownload ? "organizer.retryDownload" : "organizer.retry")}</Button>;
   const apply = state.enabled && equalSelection(selection, previous) ? "organizer.saveMatching" : selection.entire ? "organizer.confirmAll" : state.enabled ? "organizer.authorizeChange" : "organizer.authorize";
 
   return (
@@ -252,6 +260,7 @@ export function OrganizerDialog(props: Props) {
                   <SelectItem key={mode} value={mode}>{t(`organizer.retrieval.${mode}`)}</SelectItem>)}</SelectContent>
               </Select>
             </div>
+            {retrieval === "local" && <small>{t("organizer.downloadHint")}</small>}
             {retrieval === "plugin" && <div className="ks-org-row justify-between">
               <p>{t(needsPlugin ? "organizer.enablePlugin" : "organizer.pluginHint")}</p>
               <Button variant="ghost" size="sm" onClick={() => { close(); openSettingsModalAtTab("plugins"); }}>

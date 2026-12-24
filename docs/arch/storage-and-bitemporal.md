@@ -7,7 +7,7 @@
 
 ## 1. Colocated Multi-Project Vault Layout
 
-Keystave uses a **colocated folder model** (`One Project = One Explicit User Directory`): `~/.keystave/` (`$KEYSTAVE_HOME`) holds only global registry, secrets, and preferences—never user notes or default vaults.
+Each project has one explicit user directory. The application home (`~/.keystave/` or `$KEYSTAVE_HOME`) stores global settings, secrets, the registry and a [shared model cache](system-and-host.md). All notes and vector indexes stay with their project.
 
 ```text
 ~/.keystave/                         # Global app home ($KEYSTAVE_HOME, Unix 0700) — zero project data
@@ -17,6 +17,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 ├── plugins.json.lock                # Cross-process lock for global plugin state merges
 ├── config.toml                      # Non-secret global preferences: router routing & api_key_env, permissions, default_theme (0600)
 ├── secrets.enc                      # AES-256-GCM host secrets (BYOK keys, embedding_api_key & MCP HTTP bearer token; master key in macOS Keychain / Windows DPAPI / Linux Secret Service; 0600 secrets.toml fallback when no OS keyring is available; legacy config.toml keys auto-migrate & scrub)
+├── models/<model-id>/               # Verified matching assets shared across projects, independent of application version
 ├── modes/*.yml                      # Global user mode library (schemas-and-modes.md §2)
 └── themes/*.yml                     # Global custom canvas themes (schemas-and-modes.md §3)
 

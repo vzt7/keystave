@@ -7,6 +7,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 import { openAiSseChunks, REPO_ROOT } from "../agentic-e2e/harness.ts";
+import { seedOrganizerModel } from "../agentic-e2e/organizerModel.ts";
 import { boot } from "./workbench.mjs";
 import { openFolder, submit } from "./scenarios.mjs";
 
@@ -75,6 +76,7 @@ export async function bindModel(page, respond) {
 export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT, "target", "organizer-e2e")) {
   fs.mkdirSync(output, { recursive: true });
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ks-notes-")));
+  seedOrganizerModel(root);
   const vault = path.join(root, "Book club");
   const folder = path.join(vault, "Inbox");
   fs.mkdirSync(vault);
@@ -208,6 +210,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await inbox.check();
     await page.locator("#organizer-next").click();
     assert.doesNotMatch(await page.locator("#organizer-dialog").innerText(), /向量|vector/i);
+    assert.match(await page.locator("#organizer-dialog").innerText(), /下载[^\n]*\d+\s*MiB/);
     await app.capture("01-consent");
     assert.equal(calls, 0);
     await page.locator("#organizer-apply").click();

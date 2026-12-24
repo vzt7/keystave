@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HeadlessWorkbenchHost, REPO_ROOT } from "../agentic-e2e/harness.ts";
+import { seedOrganizerModel } from "../agentic-e2e/organizerModel.ts";
 
 const topics = [
   ["产品设计","移动支付","付款页在网络缓慢时可以连续点击。","一笔订单生成了两条扣款记录。"],
@@ -20,6 +21,7 @@ const cfg = { provider: "ollama", model: "local-test", base_url: "http://127.0.0
 const output = path.join(REPO_ROOT, "target", "organizer-review");
 fs.mkdirSync(output,{recursive:true});
 const root = fs.realpathSync(fs.mkdtempSync(path.join(output,"library-")));
+seedOrganizerModel(root);
 const vault = path.join(root,"城市观察");
 const rows = new Map();
 for (const [topic, subject, first, second] of topics) {

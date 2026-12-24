@@ -183,6 +183,7 @@ test("granting the whole project takes confirmation and both retries and pausing
   act(() => organizerStore.setState({ ready: true }));
   fireEvent.click(element("organizer-settings"));
   expect(element("organizer-retrieval").textContent).toContain("内置语义匹配");
+  expect(element("organizer-dialog").textContent).toContain("72 MiB，所有项目共用");
   expect(folder("Inbox").checked).toBe(true);
   fireEvent.click(folder("Inbox"));
   expect(element("organizer-next").disabled).toBe(true);
@@ -191,6 +192,8 @@ test("granting the whole project takes confirmation and both retries and pausing
   fireEvent.click(element("organizer-next"));
   expect(element("organizer-dialog").textContent).toContain("发送全文");
   expect(element("organizer-dialog").textContent).toContain("额外调用模型");
+  expect(element("organizer-dialog").textContent).toContain("首次从 Hugging Face 下载约 129 MiB");
+  expect(element("organizer-dialog").textContent).toContain("模型就绪后自动补查");
   expect(element("organizer-apply").textContent).toContain("整个项目");
   expect(configureOrganizer).not.toHaveBeenCalled();
   await act(async () => element("organizer-apply").click());
@@ -215,6 +218,66 @@ test("granting the whole project takes confirmation and both retries and pausing
   await act(async () => element("organizer-apply").click());
   expect(pauseOrganizer).toHaveBeenCalledOnce();
   expect(configureOrganizer).toHaveBeenCalledTimes(1);
+});
+
+test("first setup suggests an enabled plugin and leaves earlier matching choices alone", async () => {
+  const previous = wb.pluginHost;
+  wb.pluginHost = { getPlugin: () => ({ enabled: true }) } as unknown as typeof wb.pluginHost;
+  try {
+    act(() => organizerStore.setState({ ready: true }));
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-retrieval").textContent).toContain("使用语义召回插件");
+    fireEvent.click(element("organizer-next"));
+    expect(element("organizer-dialog").textContent).toContain("跳过内置模型下载");
+    expect(element("organizer-dialog").textContent).not.toContain("72 MiB");
+    expect(configureOrganizer).not.toHaveBeenCalled();
+    await act(async () => element("organizer-apply").click());
+    expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith(expect.anything(), "plugin");
+    act(() => organizerStore.setState({ configured: true, retrieval: "off" }));
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-retrieval").textContent).toBe("仅按关键词");
+    fireEvent.click(element("organizer-next"));
+    expect(element("organizer-dialog").textContent).toContain("无需下载语义模型");
+    expect(element("organizer-dialog").textContent).not.toContain("72 MiB");
+  } finally {
+    wb.pluginHost = previous;
+  }
+});
+
+test("background download and automatic fallback do not block work or add review items", async () => {
+  const progress = {
+    phase: "idle" as const, total: 10, extracted: 10, checks: 4, checked: 4, links: 0,
+    model: "downloading" as const, vectors: { indexed: 0, total: 10 },
+  };
+  const top = element("top-organizer-status");
+  act(() => organizerStore.setState({ ready: true, enabled: true, progress }));
+  expect(top.textContent).toBe("语义模型下载中");
+  fireEvent.click(top);
+  const dialog = element("organizer-dialog");
+  expect(dialog.textContent).toContain("下载后自动补查");
+  expect(dialog.querySelector("progress")).toBeNull();
+  expect(element("organizer-retry")).toBeNull();
+  act(() => organizerStore.setState({ progress: { ...progress, phase: "link", checked: 3 } }));
+  expect(top.textContent).toBe("检查关联 3/4");
+  expect(dialog.textContent).toContain("正在下载语义模型");
+  const offline = { ...progress, model: "offline" as const };
+  act(() => organizerStore.setState({ progress: offline }));
+  expect(top.textContent).toBe("按关键词匹配");
+  expect(dialog.textContent).toContain("稍后自动重试");
+  expect(element("organizer-review")).toBeNull();
+  expect(element("organizer-retry").textContent).toBe("重试下载");
+  expect(retryOrganizer).not.toHaveBeenCalled();
+  act(() => organizerStore.setState({ review: [{ path: "a.md", reason: "review" }], retryable: true }));
+  expect(top.textContent).toBe("待复核 1 项");
+  expect(element("organizer-retry").textContent).toBe("重试失败项");
+  act(() => organizerStore.setState({ progress: { ...progress, phase: "scan", model: undefined }, review: [], retryable: false }));
+  expect(top.textContent).toBe("匹配要点 0/10");
+  expect(dialog.textContent).not.toContain("下载");
+  expect(element("organizer-retry")).toBeNull();
+  act(() => organizerStore.setState({ progress: offline }));
+  await act(async () => element("organizer-retry").click());
+  expect(retryOrganizer).toHaveBeenCalledOnce();
+  expect(configureOrganizer).not.toHaveBeenCalled();
 });
 
 test("editing a scope can be cancelled without losing findings or sending a request", async () => {

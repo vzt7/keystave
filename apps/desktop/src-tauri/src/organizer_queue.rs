@@ -241,6 +241,13 @@ impl Queue {
         if queue.grant_path.try_exists()? {
             queue.load()?;
         }
+        // An enabled embedding provider is already a user's choice. Never
+        // override a saved local, plugin or keyword-only preference.
+        if queue.grant.provider.is_empty()
+            && keystave_core::semantic::load_semantic_config(home, Some(&queue.root)).enabled
+        {
+            queue.grant.retrieval = Retrieval::Plugin;
+        }
         Ok(queue)
     }
 
@@ -337,6 +344,12 @@ impl Queue {
             self.persist()?;
         }
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)
+    }
+
+    pub(crate) fn prepare_model(&self, bridge: &crate::TauriHostBridge) {
+        if self.enabled() && self.grant.retrieval == Retrieval::Local {
+            bridge.organizer_index.download.advance(&self.home, false);
+        }
     }
 
     pub(crate) fn plugin_retrieval(&self) -> bool {
@@ -805,7 +818,7 @@ fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_file_name(format!(".{}.tmp", Uuid::new_v4()));
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);

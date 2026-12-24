@@ -120,6 +120,7 @@ pub(super) fn poll(
         origin.check(wb)?;
         open(wb, Some(&p))
     })?;
+    queue.prepare_model(bridge);
     let job = queue.poll(p.scan.unwrap_or(false))?;
     let Some(job) = job else {
         let link = queue.poll_links(bridge, origin)?;

@@ -1,5 +1,5 @@
-//! CPU-only embedding of in-scope organizer points. No network, user-supplied
-//! model paths, raw source reads, controller locks or provider credentials.
+//! CPU-only embedding of in-scope points. A separate worker provisions
+//! fixed assets. Neither worker receives provider credentials or raw notes.
 use anyhow::{ensure, Result};
 use keystave_core::{semantic::index_organizer_points, vault::OrganizerContextNode};
 use ort::{
@@ -16,6 +16,9 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+mod assets;
+mod download;
+mod repack;
 mod unigram;
 use unigram::Tokenizer;
 
@@ -25,22 +28,21 @@ const WIDTH: usize = 384;
 // token, including long CJK notes, rather than truncating the input.
 const WINDOW: usize = 126;
 const OVERLAP: usize = 12;
-const WEIGHTS: &[u8] = include_bytes!("../../../../assets/organizer/minilm.ort");
 
-struct Encoder {
-    tokenizer: Tokenizer,
-    session: InMemorySession<'static>,
+struct Encoder<'a> {
+    tokenizer: Tokenizer<'a>,
+    session: InMemorySession<'a>,
 }
 
-impl Encoder {
-    fn load() -> Result<Self> {
-        let tokenizer = Tokenizer::load()?;
+impl<'a> Encoder<'a> {
+    fn load(data: &'a assets::Assets) -> Result<Self> {
+        let tokenizer = Tokenizer::load(&data.vocab, &data.normalization)?;
         let session = Session::builder()?
             .with_intra_threads(2)
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .with_intra_op_spinning(false)
             .map_err(|e| anyhow::anyhow!("{e}"))?
-            .commit_from_memory_directly(WEIGHTS)?;
+            .commit_from_memory_directly(&data.weights)?;
         Ok(Self { tokenizer, session })
     }
 
@@ -81,9 +83,20 @@ impl Encoder {
     }
 }
 
+#[cfg(test)]
+fn test_assets() -> assets::Assets {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/organizer");
+    assets::Assets {
+        weights: std::fs::read(dir.join("minilm.ort")).unwrap(),
+        vocab: std::fs::read(dir.join("unigram.bin")).unwrap(),
+        normalization: std::fs::read(dir.join("normalizer.bin")).unwrap(),
+    }
+}
+
 #[test]
 fn long_points_include_the_tail_and_honor_cancellation() {
-    let mut encoder = Encoder::load().unwrap();
+    let data = test_assets();
+    let mut encoder = Encoder::load(&data).unwrap();
     let stop = AtomicBool::new(false);
     let prefix = "次日补货 stock level low. ".repeat(35);
     let v = encoder.encode(&prefix, &stop).unwrap();
@@ -105,6 +118,7 @@ type Rows = HashMap<String, Vec<f32>>;
 struct Progress {
     stop: AtomicBool,
     done: AtomicUsize,
+    needs_model: AtomicBool,
 }
 struct Job {
     started: Instant,
@@ -114,17 +128,26 @@ struct Job {
 }
 
 #[derive(Default)]
-pub(crate) struct LocalIndex(Mutex<Option<Job>>);
+pub(crate) struct LocalIndex {
+    job: Mutex<Option<Job>>,
+    pub(crate) download: download::Download,
+}
 
 pub(crate) enum IndexStatus {
     Pending(String, usize),
     Ready(Rows),
+    NeedsModel,
     Failed,
 }
 
 impl LocalIndex {
     pub(crate) fn cancel(&self) {
-        if let Some(job) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        self.download.cancel();
+        self.cancel_index();
+    }
+
+    pub(crate) fn cancel_index(&self) {
+        if let Some(job) = self.job.lock().unwrap_or_else(|e| e.into_inner()).take() {
             job.state.stop.store(true, Ordering::Release);
         }
     }
@@ -132,7 +155,7 @@ impl LocalIndex {
     /// Let a partial first batch pick up nearby semantic results. A slow or
     /// stuck worker must never prevent the independent keyword pass.
     pub(crate) fn coalescing(&self, key: &str) -> bool {
-        self.0
+        self.job
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
@@ -140,18 +163,23 @@ impl LocalIndex {
     }
 
     pub(crate) fn pending(&self, key: &str) -> Option<usize> {
-        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = self.job.lock().unwrap_or_else(|e| e.into_inner());
         let job = slot.as_ref()?;
         (job.key == key && !job.handle.is_finished())
             .then(|| job.state.done.load(Ordering::Relaxed))
     }
 
-    pub(crate) fn request(&self, root: &Path, nodes: &[OrganizerContextNode]) -> IndexStatus {
+    pub(crate) fn request(
+        &self,
+        home: &Path,
+        root: &Path,
+        nodes: &[OrganizerContextNode],
+    ) -> IndexStatus {
         let mut hash = blake3::Hasher::new();
         hash.update(root.as_os_str().as_encoded_bytes());
         let mut inputs: Vec<_> = nodes.iter().filter(|n| n.owned).collect();
         if inputs.is_empty() {
-            self.cancel();
+            self.cancel_index();
             return IndexStatus::Ready(Rows::new());
         }
         inputs.sort_unstable_by_key(|n| &n.id);
@@ -160,7 +188,7 @@ impl LocalIndex {
             hash.update(blake3::hash(n.content.as_bytes()).as_bytes());
         }
         let key = format!("{MODEL}:{}", hash.finalize().to_hex());
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.job.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(job) = slot.take() {
             if job.key == key {
                 if !job.handle.is_finished() {
@@ -170,6 +198,7 @@ impl LocalIndex {
                 }
                 return match job.handle.join() {
                     Ok(Ok(rows)) => IndexStatus::Ready(rows),
+                    _ if job.state.needs_model.load(Ordering::Acquire) => IndexStatus::NeedsModel,
                     _ => IndexStatus::Failed,
                 };
             }
@@ -177,6 +206,7 @@ impl LocalIndex {
         }
         let state = Arc::new(Progress::default());
         let progress = state.clone();
+        let home = home.to_owned();
         let root = root.to_owned();
         let bodies = inputs
             .into_iter()
@@ -190,6 +220,9 @@ impl LocalIndex {
                 // Never let two in-flight edits allocate two complete runtimes.
                 static CPU: Mutex<()> = Mutex::new(());
                 let _worker = CPU.lock().unwrap_or_else(|e| e.into_inner());
+                // Keep the verified bytes alive through the last inference.
+                // No unsafe lifetimes or persistent heap copy between batches.
+                let data = std::cell::OnceCell::new();
                 let mut model = None;
                 index_organizer_points(
                     &root,
@@ -198,7 +231,11 @@ impl LocalIndex {
                     bodies,
                     |text| {
                         if model.is_none() {
-                            model = Some(Encoder::load()?);
+                            let inputs =
+                                assets::cached(&home, &progress.stop).inspect_err(|_| {
+                                    progress.needs_model.store(true, Ordering::Release);
+                                })?;
+                            model = Some(Encoder::load(data.get_or_init(|| inputs))?);
                         }
                         model.as_mut().unwrap().encode(text, &progress.stop)
                     },

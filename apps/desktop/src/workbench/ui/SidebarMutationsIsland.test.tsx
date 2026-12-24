@@ -237,7 +237,8 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
   wb.agentUnreadActivity = 2;
   document.getElementById("ribbon-mutations-unread-dot")!.hidden = false;
   const clearBtn = document.querySelector<HTMLButtonElement>('[data-sidebar-clear-mutations="true"]')!;
-  expect(clearBtn).not.toBeNull();
+  expect(clearBtn.getAttribute("aria-label")).toBe("清空所有变更历史");
+  expect(clearBtn.dataset.ksTooltip).toBe("清空所有变更历史");
   clearError = "The project or branch changed";
   fireEvent.click(clearBtn);
   await act(async () => { await confirmActionConfirmModal(); });

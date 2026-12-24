@@ -307,6 +307,7 @@ test("relation text and hover titles follow the focused branch and same-size sce
 
 test("a canvas click and Shift-click preserve same-ID branch steps across inspector tabs", () => {
   const discuss = vi.spyOn(hooks, "discussNodesWithAgent").mockImplementation(() => {});
+  const { agentPinnedContext } = wb;
   const { SNAP, renderedNodeHitBoxes, showAllWhatIfBranches, zoom, panX, panY } = wb;
   const prevHud = hudStore.getState().snapshot;
   try {
@@ -377,13 +378,17 @@ test("a canvas click and Shift-click preserve same-ID branch steps across inspec
     expect(wb.focusedNodeKey).toBe(main.node_id);
     expect(wb.pinnedDetailNodeIds.size).toBe(0);
     click(120, true);
+    const pin = { key: "node:d-301", kind: "node", label: main.content, value: main.node_id, pinned: true, removable: true } as const;
+    wb.agentPinnedContext = [pin];
     fireEvent.click(inspector.querySelector('[data-nd-action="clear"]')!);
     expect(getCurrentCanvasSelectionState()).toEqual({
       selectedNodeIds: [], pinnedDetailNodeIds: [], focusedNodeId: null,
     });
     expect(inspector.dataset.open).toBe("false");
+    expect(wb.agentPinnedContext).toEqual([pin]);
     expect(discuss).toHaveBeenCalledTimes(2);
   } finally {
+    wb.agentPinnedContext = agentPinnedContext;
     dialogStore.setState({ mcpSelection: null });
     discuss.mockRestore();
     Object.assign(wb, { SNAP, renderedNodeHitBoxes, showAllWhatIfBranches, zoom, panX, panY });
@@ -498,6 +503,9 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     const inspector = document.getElementById("ks-node-detail-inspector")!;
     const peek = document.getElementById("ks-node-hover-peek")!;
     const anchor = { left: 200, top: 200, right: 320, bottom: 260, cx: 260, cy: 230 };
+    const deselect = inspector.querySelector<HTMLButtonElement>('[data-nd-action="clear"]')!;
+    expect(deselect.textContent).toContain("Deselect all");
+    expect(deselect.title).toBe("Deselect all nodes and keep pinned references in Chat");
 
     // Multi-select renders compact humanized summary tabs (not bare `#id`) with rich hover explanation
     const tabs = inspector.querySelectorAll("[data-nd-tab]");

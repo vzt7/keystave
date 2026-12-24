@@ -71,7 +71,7 @@ describe("CanvasHelpPopoverIsland", () => {
     expect(controlsPanel.textContent).toContain("Shift + 点击");
     expect(controlsPanel.textContent).toContain("框选节点，按住 Shift 追加");
     expect(controlsPanel.textContent).toContain("⌘ / Ctrl + 拖动");
-    expect(controlsPanel.textContent).toContain("清空画布选区");
+    expect(controlsPanel.textContent).toContain("取消选择所有节点");
     expect(controlsPanel.textContent).toContain("Esc 或点击空白处");
     expect(controlsPanel.textContent).toContain("带入助理讨论");
     expect(pop.querySelector('[data-i18n="help.space3d"]')).not.toBeNull();
@@ -93,7 +93,7 @@ describe("CanvasHelpPopoverIsland", () => {
     expect(controlsPanel.textContent).toContain("Shift + click");
     expect(controlsPanel.textContent).toContain("Box select, hold Shift to add");
     expect(controlsPanel.textContent).toContain("Discuss in Chat");
-    expect(controlsPanel.textContent).toContain("Clear the canvas selection");
+    expect(controlsPanel.textContent).toContain("Deselect all nodes");
     expect(enTitle).not.toBe(zhTitle);
     expect(enTitle.length).toBeGreaterThan(0);
   });

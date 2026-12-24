@@ -1923,8 +1923,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     viewportW = effW;
     viewportH = effH;
     if (!selectionBarEl.hidden) {
-      selectionBarEl.setAttribute("data-compact", String(effW < 560));
-      selectionBarEl.setAttribute("data-tight", String(effW < 400));
+      selectionBarEl.setAttribute("data-compact", String(effW < (state.lang === "zh" ? 560 : 680)));
+      selectionBarEl.setAttribute("data-tight", String(effW < (state.lang === "zh" ? 420 : 520)));
     }
 
     const totalTrackW =

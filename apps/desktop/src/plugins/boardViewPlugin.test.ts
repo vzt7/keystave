@@ -1357,6 +1357,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
   const fieldUpdates: any[] = [];
   const discussedGroups: Array<readonly string[]> = [];
   const locatedGroups: Array<readonly string[]> = [];
+  let lang: "zh" | "en" = "zh";
   let visibilityChecks = 0;
 
   const api: CanvasViewApi = {
@@ -1374,7 +1375,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
       focusedNodeId: selectedSpy[selectedSpy.length - 1] ?? null,
       hoveredNodeId: hoveredSpy,
       spotlight: null,
-      lang: "zh",
+      lang,
     }),
     onChange: (cb) => {
       listener = cb;
@@ -1504,7 +1505,9 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     const selBar = hostEl.querySelector(".ks-board-selection-bar") as HTMLElement;
     f1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
     assert.equal(selBar.hidden, false);
-    assert.match(selBar.textContent!, /已选 1 项.*Shift 点击多选.*带入助理讨论.*清空.*Esc/);
+    assert.match(selBar.textContent!, /已选 1 项.*Shift 点击多选.*带入助理讨论.*取消选择.*Esc/);
+    const deselect = selBar.querySelector<HTMLElement>('[data-board-sel-action="clear"]')!;
+    assert.equal(deselect.title, "取消选择，保留对话中已固定的引用");
     d1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true, shiftKey: true }));
     assert.equal(visibilityChecks, checksAfterMount, "selection reuses the projected columns");
     assert.match(selBar.textContent!, /已选 2 项.*Shift 点击增减/);
@@ -1516,9 +1519,19 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
     assert.deepEqual(locatedGroups, [["f1", "d1"]]);
-    selBar.querySelector<HTMLElement>('[data-board-sel-action="clear"]')!.click();
+    lang = "en";
+    handle.resize({ width: 560, height: 760, dpr: 1 });
+    assert.equal(selBar.dataset.compact, "true");
+    assert.match(deselect.textContent!, /Deselect all.*Esc/);
+    handle.resize({ width: 400, height: 760, dpr: 1 });
+    assert.equal(selBar.dataset.tight, "true");
+    lang = "zh";
+    handle.resize({ width: 280, height: 760, dpr: 1 });
+    assert.equal(selBar.dataset.tight, "true");
+    deselect.click();
     assert.deepEqual(selectedSpy, []);
     assert.equal(selBar.hidden, true);
+    handle.resize({ width: 1440, height: 760, dpr: 1 });
 
     // 4. Triage mode + Stale quick filter + Live search + Empty state reset
     (hostEl.querySelector('[data-board-group="triage"]') as HTMLElement).dispatchEvent(

@@ -76,7 +76,6 @@ export async function bindModel(page, respond) {
 export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT, "target", "organizer-e2e")) {
   fs.mkdirSync(output, { recursive: true });
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ks-notes-")));
-  seedOrganizerModel(root);
   const vault = path.join(root, "Book club");
   const folder = path.join(vault, "Inbox");
   fs.mkdirSync(vault);
@@ -186,6 +185,15 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await page.locator("#onboarding-skip-btn").click();
     await openFolder(app, vault, "empty_dir", true);
     await submit(app, vault);
+    // Refresh the stdio client's scope after opening the project in Chromium.
+    // Seed only the on-demand edition, before authorizing any background work.
+    await app.host.ipc("snapshot_state");
+    const { model_bundled: bundled } = (await app.host.ipc("organizer", { action: "status" })).result;
+    assert.equal(typeof bundled, "boolean");
+    const sharedModels = path.join(root, "ks-home", "models");
+    assert.ok(!fs.existsSync(sharedModels));
+    if (!bundled) seedOrganizerModel(root);
+    console.log("Local matching:", bundled ? "bundled, empty cache" : "on demand, seeded cache");
     await page.locator("#capture-mode-note").click();
     await record(plan);
     fs.writeFileSync(path.join(vault, "outside.md"), "NEVER_SEND_OUTSIDE_FOLDER");
@@ -209,8 +217,14 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.ok(await page.locator("#organizer-next").isDisabled());
     await inbox.check();
     await page.locator("#organizer-next").click();
-    assert.doesNotMatch(await page.locator("#organizer-dialog").innerText(), /向量|vector/i);
-    assert.match(await page.locator("#organizer-dialog").innerText(), /下载[^\n]*\d+\s*MiB/);
+    const consent = await page.locator("#organizer-dialog").innerText();
+    assert.doesNotMatch(consent, /向量|vector/i);
+    if (bundled) {
+      assert.match(consent, /已包含本机语义模型，无需另行下载|No extra download is needed/);
+      assert.doesNotMatch(consent, /Hugging Face|MiB/);
+    } else {
+      assert.match(consent, /(?:下载|downloads)[^\n]*\d+\s*MiB/i);
+    }
     await app.capture("01-consent");
     assert.equal(calls, 0);
     await page.locator("#organizer-apply").click();
@@ -220,6 +234,8 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     const second = await record(bus);
     await settled(2, 1);
     const linked = await checkpoint("03-connected");
+    assert.equal(fs.existsSync(sharedModels), !bundled);
+    assert.deepEqual(queue().linking.plan.vectors, [linked.nodes.length, linked.nodes.length]);
     assert.ok(linked.nodes.length > initial.nodes.length);
     const ids = initial.nodes.map(n => n.node_id);
     assert.ok(linked.edges.some(e => ids.filter(id => JSON.stringify(e).includes(id)).length === 1),
@@ -429,6 +445,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await delay(1800);
     assert.equal(calls, beforeExcludedCapture);
     assert.deepEqual(app.errors,[]);
+    assert.equal(fs.existsSync(sharedModels), !bundled);
     console.log("11-renamed, excluded capture preserved, no additional requests");
   } catch (e) {
     console.error("Failure", app?.errors, app?.calls.slice(-15), calls);

@@ -174,6 +174,7 @@ export function OrganizerDialog(props: Props) {
   const initialRetrieval = !state.enabled && !state.configured && plugin ? "plugin" : state.retrieval;
   const [retrieval, setRetrieval] = useState<Retrieval>(initialRetrieval);
   const needsPlugin = retrieval === "plugin" && !plugin;
+  const bundledHint = state.model_bundled ? t(`organizer.bundledHint.${retrieval}`) : undefined;
   const reviewLabel = tf("organizer.review", { n: state.review.length });
   const project = activeProjectDisplayLabel(snapshot);
   const previous = useMemo(() => selectionOf(state), [state.folder, state.capture, state.rules]);
@@ -260,9 +261,9 @@ export function OrganizerDialog(props: Props) {
                   <SelectItem key={mode} value={mode}>{t(`organizer.retrieval.${mode}`)}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            {retrieval === "local" && <small>{t("organizer.downloadHint")}</small>}
+            {retrieval === "local" && <small>{bundledHint ?? t("organizer.downloadHint")}</small>}
             {retrieval === "plugin" && <div className="ks-org-row justify-between">
-              <p>{t(needsPlugin ? "organizer.enablePlugin" : "organizer.pluginHint")}</p>
+              <p>{needsPlugin ? t("organizer.enablePlugin") : bundledHint ?? t("organizer.pluginHint")}</p>
               <Button variant="ghost" size="sm" onClick={() => { close(); openSettingsModalAtTab("plugins"); }}>
                 {t("organizer.pluginSettings")}<Icon name="arrowRight" />
               </Button>
@@ -283,7 +284,7 @@ export function OrganizerDialog(props: Props) {
               {model && <span className="ks-capture-model"><Icon name="chip" />{model}</span>}
               <p>{t("organizer.disclosure")}</p>
               <p>{t("organizer.cost")}</p>
-              <p>{t(`organizer.retrievalHint.${retrieval}`)}</p>
+              <p>{bundledHint ?? t(`organizer.retrievalHint.${retrieval}`)}</p>
               {plugin && <p>{t("organizer.vectorDisclosure")}</p>}
             </div>
           </>}

@@ -37,6 +37,7 @@ jobs:
           python3 scripts/check-docs.py
           python3 scripts/check-version.py
           python3 scripts/build-updater-manifest.py --self-test
+          python3 scripts/release-downloads.py --self-test
           python3 scripts/seed-mock-data.py --verify-manifest
 
       - name: Select test scope
@@ -154,6 +155,11 @@ jobs:
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
+      - name: Check the desktop edition with the model included
+        run: |
+          cargo clippy -p keystave-desktop-tauri --all-targets --features bundled-model -- -D warnings
+          cargo test -p keystave-desktop-tauri --features bundled-model
+
       - name: Build headless IPC bridge & run T1 deterministic Agentic E2E
         run: |
           cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
@@ -166,6 +172,8 @@ jobs:
         run: |
           pnpm exec playwright install --with-deps --only-shell chromium
           node tests/project-e2e/run.mjs
+          node tests/project-e2e/organizer.mjs
+          cargo build -p keystave-desktop-tauri --features bundled-model --example agent_ipc_stdio
           node tests/project-e2e/organizer.mjs
 
       - name: Save failed import diagnostics

@@ -1,6 +1,7 @@
 //! The shared cache holds only the three immutable model assets. Neither the
 //! URL nor a cache path comes from a project, the webview, or provider config.
-use super::{repack, MODEL};
+pub(crate) use super::download::Download;
+use super::{repack, Assets, MODEL};
 use crate::organizer_queue::write_private;
 use anyhow::{ensure, Result};
 use std::{
@@ -45,12 +46,6 @@ const NORMALIZATION: Asset = Asset {
     bytes: 237_539,
     digest: "d43f1d7d7359c993a81b55fe1b52c8ab8d3b122d367bde0e5e373f10c23201aa",
 };
-
-pub(super) struct Assets {
-    pub weights: Vec<u8>,
-    pub vocab: Vec<u8>,
-    pub normalization: Vec<u8>,
-}
 
 fn check_entry(meta: &fs::Metadata) -> Result<()> {
     ensure!(!meta.is_symlink(), "Unexpected link in model cache");

@@ -138,7 +138,7 @@ test.each(["immediate", "delayed"])("%s semantic matching checks a new pair once
     const link = action === "poll" && polls === linkPoll;
     const model = polls === 2 ? "offline" : "downloading";
     return { snapshot_omitted: true, result: {
-      enabled: true, folder: "Inbox", pending: 0, review: [],
+      enabled: true, folder: "Inbox", pending: 0, review: [], model_bundled: mode === "immediate" || undefined,
       progress: link ? { ...progress, phase: "link", checks: 1 } :
         polls === 1 ? progress : polls > 1 && polls < linkPoll ? { ...progress, phase: "idle", model } :
           { ...progress, phase: "idle", checks: 1, checked: 1 },
@@ -150,6 +150,7 @@ test.each(["immediate", "delayed"])("%s semantic matching checks a new pair once
   syncOrganizer(snap);
   await vi.advanceTimersByTimeAsync(200);
   expect(organizerStore.getState().progress).toEqual(progress);
+  expect(organizerStore.getState().model_bundled).toBe(mode === "immediate");
   await vi.advanceTimersByTimeAsync(200);
   if (mode === "delayed") {
     for (const model of ["offline", "downloading"]) {

@@ -29,6 +29,7 @@ export type Retrieval = "local" | "plugin" | "off";
 
 interface Status {
   retrieval: Retrieval;
+  model_bundled?: boolean;
   enabled: boolean;
   reauthorize: boolean;
   folder: string;
@@ -41,7 +42,7 @@ interface Status {
   last: { path: string; nodes: number; edges: number } | null;
   progress?: OrganizerProgress;
 }
-const empty: Status = { retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
+const empty: Status = { retrieval: "local", model_bundled: false, enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
   ...empty, project: "", ready: false, busy: "", error: "",
 }));
@@ -95,7 +96,7 @@ async function command(s: Session, action: Action) {
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
   if (action.action === "renew") return;
-  const { enabled, reauthorize, folder, capture, rules, configured, retrieval, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
+  const { enabled, reauthorize, folder, capture, rules, configured, retrieval, model_bundled, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
   const old = organizerStore.getState();
   if (old.capture && capture && old.capture !== capture && old.project === JSON.stringify(s.scope) &&
       wb.SNAP?.overview.recent_mutations.some(m => m.undone && m.source_move?.to === "sources/" + old.capture &&
@@ -103,6 +104,7 @@ async function command(s: Session, action: Action) {
     remapReceipts(old.project, "sources/" + old.capture, "sources/" + capture);
   }
   organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, capture, rules, configured, retrieval: retrieval ?? "local", pending, retryable, last, error: "",
+    model_bundled: model_bundled === true,
     // An active link batch can run while a failed extraction awaits retry.
     progress: job?.phase && progress ? { ...progress, phase: job.phase } : progress,
     review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });

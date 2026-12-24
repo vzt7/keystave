@@ -43,6 +43,7 @@ NON_REPO_FILES = frozenset(
         "canvas-compute-worker.js",
         "models.generated.js",
         "latest.json",
+        "latest-bundled.json",
     }
 )
 

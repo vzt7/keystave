@@ -95,39 +95,12 @@ jobs:
               -f target_commitish="${TARGET_SHA}" \
               --jq .body > auto-notes.md 2>/dev/null || : > auto-notes.md
 
-            VERSION="${VERSION}" python3 - <<'PY'
-          import os
-          from pathlib import Path
-
-          v = os.environ["VERSION"]
-          auto_notes = Path("auto-notes.md").read_text(encoding="utf-8").strip()
-          header = f"""### Downloads
-
-          | Platform | Architecture | Desktop Workbench | CLI & Headless MCP (`keystave`) |
-          | :--- | :--- | :--- | :--- |
-          | **macOS** | Apple Silicon (`arm64`) | `Keystave_{v}_aarch64.dmg` | `keystave-cli-v{v}-aarch64-apple-darwin.tar.gz` |
-          | **macOS** | Intel (`x86_64`) | `Keystave_{v}_x64.dmg` | `keystave-cli-v{v}-x86_64-apple-darwin.tar.gz` |
-          | **Windows** | x64 (`x86_64`) | `Keystave_{v}_x64-setup.exe` / `.msi` | `keystave-cli-v{v}-x86_64-pc-windows-msvc.zip` |
-          | **Windows** | ARM64 (`aarch64`) | `Keystave_{v}_arm64-setup.exe` | `keystave-cli-v{v}-aarch64-pc-windows-msvc.zip` |
-          | **Linux** | x64 (`amd64`) | `.deb` / `.rpm` | `keystave-cli-v{v}-x86_64-unknown-linux-gnu.tar.gz` |
-          | **Linux** | ARM64 (`aarch64`) | `.deb` / `.rpm` | `keystave-cli-v{v}-aarch64-unknown-linux-gnu.tar.gz` |
-
-          > **Checksums:** Verify downloaded files against `SHA256SUMS.txt` (`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`).
-          """
-          body = "\n".join(line.removeprefix("          ") for line in header.splitlines())
-          if auto_notes:
-              body = f"{body}\n\n{auto_notes}\n"
-          else:
-              body = f"{body}\n"
-          Path("release-notes.md").write_text(body, encoding="utf-8")
-          PY
-
             RELEASE_ID="$(
               gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
                 -f tag_name="${TAG}" \
                 -f target_commitish="${TARGET_SHA}" \
                 -f name="Keystave v${VERSION}" \
-                -F body=@release-notes.md \
+                -F body=@auto-notes.md \
                 -F draft=true \
                 -F prerelease="${IS_PRERELEASE}" \
                 --jq .id
@@ -248,7 +221,6 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Configure Desktop Signing Environment
-        id: signing
         shell: bash
         env:
           CFG_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -335,9 +307,7 @@ jobs:
           PY
             export_nonempty TAURI_SIGNING_PRIVATE_KEY "${CFG_TAURI_SIGNING_PRIVATE_KEY}"
             export_nonempty TAURI_SIGNING_PRIVATE_KEY_PASSWORD "${CFG_TAURI_SIGNING_PRIVATE_KEY_PASSWORD}"
-            echo "has_updater_key=true" >> "${GITHUB_OUTPUT}"
           else
-            echo "has_updater_key=false" >> "${GITHUB_OUTPUT}"
             python3 - <<'PY'
           import json
           from pathlib import Path
@@ -348,7 +318,9 @@ jobs:
           PY
           fi
 
-      - name: Build & Upload Desktop Workbench Bundles (Tauri)
+      # Keep the existing filenames for the on-demand edition. Upload the
+      # second build under distinct names, including the updater signatures.
+      - name: Build desktop with on-demand model
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -356,9 +328,26 @@ jobs:
           projectPath: apps/desktop
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
           args: ${{ matrix.tauri_args }}
-          uploadUpdaterJson: ${{ steps.signing.outputs.has_updater_key == 'true' }}
-          updaterJsonPreferNsis: true
-          # The publish job reads the draft release assets directly.
+          uploadUpdaterJson: false
+          uploadWorkflowArtifacts: false
+          retryAttempts: 2
+
+      # Tauri's macOS archive and the installer names on disk are the same
+      # in both builds. Keep the compiler cache, isolate the finished bundles.
+      - name: Set aside the uploaded on-demand bundles
+        shell: bash
+        run: mv "target/${{ matrix.rust_target }}/release/bundle" "$RUNNER_TEMP/on-demand"
+
+      - name: Build desktop with model included
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          releaseId: ${{ needs.prepare-release.outputs.release_id }}
+          args: ${{ matrix.tauri_args }} --features bundled-model
+          releaseAssetNamePattern: 'bundled-[name]_[version]_[arch][setup][ext]'
+          uploadUpdaterJson: false
           uploadWorkflowArtifacts: false
           retryAttempts: 2
 
@@ -407,13 +396,14 @@ jobs:
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTING_ASSET_ID}"
           fi
 
+          encoded_name="$(jq -rn --arg name "$ARCHIVE_NAME" '$name | @uri')"
           curl -fsSL --retry 3 \
             -X POST \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/octet-stream" \
             --data-binary "@${ARCHIVE_NAME}" \
-            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${ARCHIVE_NAME}" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=$encoded_name" \
             > /dev/null
 
   publish-release:
@@ -430,7 +420,7 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.target_sha }}
           sparse-checkout: scripts
 
-      - name: Generate latest.json, SHA256SUMS.txt, Create Git Tag & Publish Release
+      - name: Build both update feeds, checksums and download links before publishing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
@@ -439,66 +429,60 @@ jobs:
           VERSION: ${{ needs.prepare-release.outputs.version }}
           IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
           KEEP_DRAFT: ${{ inputs.draft }}
+          SIGNED_UPDATES: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           set -euo pipefail
-
+          release="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          read_draft() {
+            gh api "$release" > release.json
+            jq -e '.draft == true' release.json >/dev/null
+            gh api --paginate "$release/assets?per_page=100" | jq -s 'add' > assets.json
+            jq --slurpfile uploaded assets.json '.assets = $uploaded[0]' release.json > draft.json
+          }
+          read_draft
           mkdir -p release-assets
-          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
-            --jq '.[] | select(.name != "SHA256SUMS.txt") | "\(.id)\t\(.name)"' \
+          # Never reuse generated metadata from an earlier attempt.
+          jq -r '.assets[] | select(.name != "latest.json" and .name != "latest-bundled.json" and .name != "SHA256SUMS.txt") | [.id, .name] | @tsv' draft.json \
           | while IFS=$'\t' read -r asset_id asset_name; do
-              [[ -z "${asset_id}" ]] && continue
-              echo "Downloading ${asset_name} (${asset_id})..."
+              [[ "$asset_name" != */* && "$asset_name" != .* ]]
+              echo "Downloading $asset_name ($asset_id)..."
               curl -fsSL --retry 3 \
-                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Authorization: Bearer $GH_TOKEN" \
                 -H "Accept: application/octet-stream" \
-                -o "release-assets/${asset_name}" \
-                "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
+                -o "release-assets/$asset_name" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
             done
 
-          python3 scripts/build-updater-manifest.py \
-            --assets-dir release-assets \
-            --repo "${GITHUB_REPOSITORY}" \
-            --tag "${TAG}" \
-            --version "${VERSION}" \
-            --output release-assets/latest.json
+          if [[ "$SIGNED_UPDATES" == "true" ]]; then
+            common=(--assets-dir release-assets --repo "$GITHUB_REPOSITORY" --tag "$TAG" --version "$VERSION" --require-complete)
+            python3 scripts/build-updater-manifest.py "${common[@]}" --output release-assets/latest.json
+            python3 scripts/build-updater-manifest.py "${common[@]}" --bundled --output release-assets/latest-bundled.json
+          fi
+          (cd release-assets && sha256sum -- * | sort -k 2) > SHA256SUMS.txt
+          mv SHA256SUMS.txt release-assets/
 
-          if [[ -f "release-assets/latest.json" ]]; then
-            EXISTING_LATEST_ID="$(
-              gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
-                --jq '[.[] | select(.name == "latest.json")][0].id // empty'
-            )"
-            if [[ -n "${EXISTING_LATEST_ID}" ]]; then
-              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTING_LATEST_ID}"
+          for name in latest.json latest-bundled.json SHA256SUMS.txt; do
+            prior=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' draft.json)
+            if [[ -n "$prior" ]]; then
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$prior"
             fi
+            [[ -f "release-assets/$name" ]] || continue
+            mime=application/json
+            if [[ "$name" == "SHA256SUMS.txt" ]]; then mime=text/plain; fi
             curl -fsSL --retry 3 \
               -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "Content-Type: application/json; charset=utf-8" \
-              --data-binary "@release-assets/latest.json" \
-              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=latest.json" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: $mime; charset=utf-8" \
+              --data-binary "@release-assets/$name" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$name" \
               > /dev/null
-          fi
+          done
 
-          (cd release-assets && sha256sum * | sort -k 2) > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-          EXISTING_SUMS_ID="$(
-            gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
-              --jq '[.[] | select(.name == "SHA256SUMS.txt")][0].id // empty'
-          )"
-          if [[ -n "${EXISTING_SUMS_ID}" ]]; then
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTING_SUMS_ID}"
-          fi
-
-          curl -fsSL --retry 3 \
-            -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: text/plain; charset=utf-8" \
-            --data-binary "@SHA256SUMS.txt" \
-            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=SHA256SUMS.txt" \
-            > /dev/null
+          # Build links from the actual uploaded assets and keep any manual draft edits.
+          read_draft
+          python3 scripts/release-downloads.py --release-json draft.json \
+            --repo "$GITHUB_REPOSITORY" --tag "$TAG" --output release-notes.md
+          gh api --method PATCH "$release" -F body=@release-notes.md > /dev/null
 
           if [[ "${KEEP_DRAFT}" == "true" ]]; then
             echo "Release ${TAG} kept as draft per workflow input."

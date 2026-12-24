@@ -109,7 +109,7 @@ impl<'a> Tokenizer<'a> {
 #[test]
 fn matches_reference_ids() {
     let inputs = super::test_assets();
-    let tokenizer = Tokenizer::load(&inputs.vocab, &inputs.normalization).unwrap();
+    let tokenizer = super::Encoder::tokenizer(&inputs).unwrap();
     assert_eq!(tokenizer.vocab.len(), 250002);
     // Reference IDs from the unmodified upstream tokenizer without BOS/EOS.
     for (text, expected) in [

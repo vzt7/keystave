@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Assembles a deterministic, race-free Tauri v2 `latest.json` updater manifest.
+"""Assembles a Tauri v2 updater manifest for one desktop edition.
 
 Called by `.github/workflows/release.yml` in `publish-release` after all matrix
-`build-artifacts` jobs finish, so parallel runners never race to overwrite
-`latest.json` and every `{os}-{arch}-{installer}` + `{os}-{arch}` target key
+`build-artifacts` jobs finish. Each edition has a separate manifest
+(`latest.json` or `latest-bundled.json`) and every `{os}-{arch}-{installer}` + `{os}-{arch}` target key
 (`darwin-*`, `windows-*-nsis` / `msi`, `linux-*-deb` / `rpm`) is populated.
 
 Usage:
@@ -52,11 +52,11 @@ def classify_updater_asset(asset_name: str) -> tuple[list[str], list[str]]:
 
     if lower.endswith(("_amd64.deb", "_x86_64.deb")):
         return (["linux-x86_64-deb", "linux-x86_64"], [])
-    if lower.endswith(".x86_64.rpm"):
+    if lower.endswith((".x86_64.rpm", "_x86_64.rpm")):
         return (["linux-x86_64-rpm"], ["linux-x86_64"])
     if lower.endswith(("_arm64.deb", "_aarch64.deb")):
         return (["linux-aarch64-deb", "linux-aarch64"], [])
-    if lower.endswith(".aarch64.rpm"):
+    if lower.endswith((".aarch64.rpm", "_aarch64.rpm")):
         return (["linux-aarch64-rpm"], ["linux-aarch64"])
 
     return ([], [])
@@ -69,32 +69,16 @@ def build_manifest(
     version: str,
     notes: str | None = None,
     pub_date: str | None = None,
+    bundled: bool = False,
 ) -> dict[str, object] | None:
-    existing_path = assets_dir / "latest.json"
-    existing: dict[str, object] = {}
-    if existing_path.is_file():
-        try:
-            loaded = json.loads(existing_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                existing = loaded
-        except json.JSONDecodeError:
-            existing = {}
-
+    # Rebuild only from the current files. Reused drafts can still contain
+    # stale manifests and signatures from an earlier attempt.
     platforms: dict[str, dict[str, str]] = {}
-    existing_platforms = existing.get("platforms")
-    if isinstance(existing_platforms, dict):
-        for key, entry in existing_platforms.items():
-            if (
-                isinstance(key, str)
-                and isinstance(entry, dict)
-                and isinstance(entry.get("url"), str)
-                and isinstance(entry.get("signature"), str)
-            ):
-                platforms[key] = {"url": entry["url"], "signature": entry["signature"]}
-
     fallback_candidates: list[tuple[str, dict[str, str]]] = []
     for sig_path in sorted(assets_dir.glob("*.sig")):
         asset_name = sig_path.name[: -len(".sig")]
+        if asset_name.startswith("bundled-") != bundled:
+            continue
         asset_path = assets_dir / asset_name
         if not asset_path.is_file():
             continue
@@ -117,24 +101,8 @@ def build_manifest(
     if not platforms:
         return None
 
-    resolved_notes = (
-        notes.strip()
-        if isinstance(notes, str) and notes.strip()
-        else (
-            existing["notes"].strip()
-            if isinstance(existing.get("notes"), str) and existing["notes"].strip()
-            else f"Keystave {tag} — https://github.com/{repo}/releases/tag/{tag}"
-        )
-    )
-    resolved_pub_date = (
-        pub_date
-        if isinstance(pub_date, str) and pub_date.strip()
-        else (
-            existing["pub_date"]
-            if isinstance(existing.get("pub_date"), str) and existing["pub_date"].strip()
-            else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        )
-    )
+    resolved_notes = (notes or "").strip() or f"Keystave {tag} — https://github.com/{repo}/releases/tag/{tag}"
+    resolved_pub_date = pub_date or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     return {
         "version": version.lstrip("v"),
@@ -161,6 +129,15 @@ def run_self_test() -> int:
         for name, sig in sample_assets.items():
             (root / name).write_bytes(b"binary")
             (root / f"{name}.sig").write_text(sig + "\n", encoding="utf-8")
+
+        (root / "latest.json").write_text(
+            json.dumps({"platforms": {"stale": {"url": "bad", "signature": "bad"}}}), encoding="utf-8"
+        )
+        assert build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0", bundled=True) is None
+        for name, sig in sample_assets.items():
+            name = "bundled-" + name.replace("_en-US", "").replace("-0.2.0-1.", "_0.2.0_")
+            (root / name).write_bytes(b"bundled")
+            (root / f"{name}.sig").write_text("BUNDLED_" + sig, encoding="utf-8")
 
         manifest = build_manifest(
             assets_dir=root,
@@ -198,6 +175,15 @@ def run_self_test() -> int:
             assert platforms[key]["url"].startswith(
                 "https://github.com/vzt7/keystave/releases/download/v0.2.0/"
             )
+        bundled = build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0", bundled=True)
+        assert bundled and set(bundled["platforms"]) == set(expected_sigs)
+        for key, entry in bundled["platforms"].items():
+            assert entry["signature"] == "BUNDLED_" + expected_sigs[key]
+            assert "/bundled-Keystave_" in entry["url"]
+        assert all("/bundled-" not in p["url"] for p in platforms.values())
+        (root / "bundled-Keystave_0.2.0_x64-setup.exe.sig").unlink()
+        fallback = build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0", bundled=True)
+        assert fallback["platforms"]["windows-x86_64"]["signature"] == "BUNDLED_SIG_WIN_X64_MSI"
     print("build-updater-manifest: self-test ok", file=sys.stderr)
     return 0
 
@@ -205,6 +191,8 @@ def run_self_test() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Tauri v2 latest.json updater manifest.")
     parser.add_argument("--self-test", action="store_true", help="Run deterministic unit check.")
+    parser.add_argument("--bundled", action="store_true", help="Include only the model-included edition.")
+    parser.add_argument("--require-complete", action="store_true", help="Require all signed release targets.")
     parser.add_argument("--assets-dir", type=Path, help="Directory holding release assets + .sig files.")
     parser.add_argument("--repo", help="GitHub owner/repo, e.g. vzt7/keystave.")
     parser.add_argument("--tag", help="Release git tag, e.g. v0.2.0.")
@@ -225,7 +213,17 @@ def main() -> int:
         tag=args.tag,
         version=args.version,
         notes=args.notes,
+        bundled=args.bundled,
     )
+    if args.require_complete:
+        expected = {
+            f"{os}-{arch}-{installer}"
+            for os, installer in [("darwin", "app"), ("windows", "nsis"), ("linux", "deb"), ("linux", "rpm")]
+            for arch in ("aarch64", "x86_64")
+        } | {"windows-x86_64-msi"}
+        missing = expected.difference(manifest["platforms"] if manifest else ())
+        if missing:
+            parser.error(f"Missing signed targets for {args.output.name}: {sorted(missing)}")
     if manifest is None:
         print("build-updater-manifest: no signed updater assets found; skipping latest.json", file=sys.stderr)
         return 0

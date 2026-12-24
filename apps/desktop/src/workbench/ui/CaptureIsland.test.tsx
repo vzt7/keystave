@@ -220,15 +220,36 @@ test("granting the whole project takes confirmation and both retries and pausing
   expect(configureOrganizer).toHaveBeenCalledTimes(1);
 });
 
-test("first setup suggests an enabled plugin and leaves earlier matching choices alone", async () => {
+test.each([
+  ["zh", "已包含本机语义模型，无需另行下载", "检查关联仍由 Agent 负责", "额外调用模型"],
+  ["en", "No extra download is needed", "Your Agent still extracts points", "additional model calls"],
+] as const)("bundled edition explains local matching and Agent calls in %s", (lang, included, agent, cost) => {
+  wb.currentLang = lang;
+  act(() => organizerStore.setState({ ready: true, model_bundled: true }));
+  fireEvent.click(element("top-organizer-status"));
+  const dialog = element("organizer-dialog");
+  expect(dialog.textContent).toContain(included);
+  expect(dialog.textContent).not.toMatch(/Hugging Face|MiB/);
+  fireEvent.click(element("organizer-next"));
+  expect(dialog.textContent).toContain(included);
+  expect(dialog.textContent).toContain(agent);
+  expect(dialog.textContent).toContain(cost);
+  expect(dialog.textContent).not.toMatch(/Hugging Face|MiB/);
+  expect(configureOrganizer).not.toHaveBeenCalled();
+});
+
+test.each([false, true])("first setup suggests an enabled plugin and leaves earlier matching choices alone (bundled %s)", async bundled => {
   const previous = wb.pluginHost;
   wb.pluginHost = { getPlugin: () => ({ enabled: true }) } as unknown as typeof wb.pluginHost;
   try {
-    act(() => organizerStore.setState({ ready: true }));
+    act(() => organizerStore.setState({ ready: true, model_bundled: bundled }));
     fireEvent.click(element("top-organizer-status"));
     expect(element("organizer-retrieval").textContent).toContain("使用语义召回插件");
+    if (bundled) expect(element("organizer-dialog").textContent).not.toContain("下载");
     fireEvent.click(element("organizer-next"));
-    expect(element("organizer-dialog").textContent).toContain("跳过内置模型下载");
+    expect(element("organizer-dialog").textContent).toContain("使用插件的图谱索引");
+    if (bundled) expect(element("organizer-dialog").textContent).not.toContain("下载");
+    else expect(element("organizer-dialog").textContent).toContain("跳过内置模型下载");
     expect(element("organizer-dialog").textContent).not.toContain("72 MiB");
     expect(configureOrganizer).not.toHaveBeenCalled();
     await act(async () => element("organizer-apply").click());
@@ -237,7 +258,9 @@ test("first setup suggests an enabled plugin and leaves earlier matching choices
     fireEvent.click(element("top-organizer-status"));
     expect(element("organizer-retrieval").textContent).toBe("仅按关键词");
     fireEvent.click(element("organizer-next"));
-    expect(element("organizer-dialog").textContent).toContain("无需下载语义模型");
+    expect(element("organizer-dialog").textContent).toContain("按关键词、别名和已有关系查找");
+    if (bundled) expect(element("organizer-dialog").textContent).not.toContain("下载");
+    else expect(element("organizer-dialog").textContent).toContain("无需下载语义模型");
     expect(element("organizer-dialog").textContent).not.toContain("72 MiB");
   } finally {
     wb.pluginHost = previous;

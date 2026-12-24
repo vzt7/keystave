@@ -19,7 +19,7 @@ Explore the canvas yourself or ask the agent to walk you through a decision. Fol
 
 ## Start with one note
 
-1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows or Linux and open a local folder. You can skip model setup and start offline.
+1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows or Linux. Pick **Model included** to get local matching in the installer or **On demand** for a smaller download. Open a local folder and start writing offline.
 2. **Choose Note** or press **Cmd/Ctrl+Shift+J** in the app. Press Enter to save a new Markdown file. Shift+Enter adds a line. You can start the next note as soon as the original is saved.
 3. **Use Chat** to ask questions or request edits. To keep a message as a separate file, choose **Save as note**.
 
@@ -35,7 +35,9 @@ Explore the canvas yourself or ask the agent to walk you through a decision. Fol
 
 **What you can check.** Click the status in the top right to see progress, recent connections and items to review. Browse all connections by topic, open either source, select both points on the canvas or start a Chat draft with both points attached. Choose **Organization settings** to change the scope or pause. Open **History** to inspect and undo changes. Keystave remembers reviewed pairs, including rejected ones, across restarts. When a point changes, it can be checked again. The search is selective and the agent can miss a connection or make a mistake.
 
-**Choose how to find connections.** In **Organization settings**, **Built-in semantic matching** downloads about 129 MiB from [Hugging Face](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) on first use. All projects share a 72 MiB cache. The download sends no notes or provider credentials. Choose **Keywords only** or **Semantic Recall plugin** to skip it. If the plugin is already enabled, new setups suggest it. Existing projects keep their saved choice.
+**Choose how to find connections.** Both desktop editions use the same model for **Built-in semantic matching**. **Model included** works without a separate model download. **On demand** downloads about 129 MiB from [Hugging Face](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) on first use and shares a 72 MiB cache across projects. The download sends no notes or provider credentials. In-app updates keep your edition.
+
+**Using your own embedding model?** Choose **Semantic Recall plugin** in **Organization settings**. New setups suggest it if the plugin is already enabled. Existing projects keep their saved choice. Both the plugin and **Keywords only** skip the on-demand download.
 
 **While the model downloads.** Keystave can extract points and check keyword matches as long as your configured agent model is reachable. Failed downloads retry automatically. When the model and index are ready, Keystave checks newly discovered candidates and reuses decisions about unchanged points. Organizing a large library can still take many model calls.
 

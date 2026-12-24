@@ -1,5 +1,5 @@
-//! CPU-only embedding of in-scope points. A separate worker provisions
-//! fixed assets. Neither worker receives provider credentials or raw notes.
+//! CPU-only embedding of in-scope points. Both builds use the same pinned
+//! model and vector cache identity. No provider credentials or raw notes.
 use anyhow::{ensure, Result};
 use keystave_core::{semantic::index_organizer_points, vault::OrganizerContextNode};
 use ort::{
@@ -16,8 +16,15 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+#[cfg(not(feature = "bundled-model"))]
 mod assets;
+#[cfg(feature = "bundled-model")]
+mod bundled;
+#[cfg(feature = "bundled-model")]
+use bundled as assets;
+#[cfg(not(feature = "bundled-model"))]
 mod download;
+#[cfg(not(feature = "bundled-model"))]
 mod repack;
 mod unigram;
 use unigram::Tokenizer;
@@ -29,20 +36,32 @@ const WIDTH: usize = 384;
 const WINDOW: usize = 126;
 const OVERLAP: usize = 12;
 
+// A batch borrows the same slices whether they live in the executable or
+// in verified buffers owned by the worker.
+struct Assets<T = Vec<u8>> {
+    weights: T,
+    vocab: T,
+    normalization: T,
+}
+
 struct Encoder<'a> {
     tokenizer: Tokenizer<'a>,
     session: InMemorySession<'a>,
 }
 
 impl<'a> Encoder<'a> {
-    fn load(data: &'a assets::Assets) -> Result<Self> {
-        let tokenizer = Tokenizer::load(&data.vocab, &data.normalization)?;
+    fn tokenizer(data: &'a Assets<impl AsRef<[u8]>>) -> Result<Tokenizer<'a>> {
+        Tokenizer::load(data.vocab.as_ref(), data.normalization.as_ref())
+    }
+
+    fn load(data: &'a Assets<impl AsRef<[u8]>>) -> Result<Self> {
+        let tokenizer = Self::tokenizer(data)?;
         let session = Session::builder()?
             .with_intra_threads(2)
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .with_intra_op_spinning(false)
             .map_err(|e| anyhow::anyhow!("{e}"))?
-            .commit_from_memory_directly(&data.weights)?;
+            .commit_from_memory_directly(data.weights.as_ref())?;
         Ok(Self { tokenizer, session })
     }
 
@@ -83,10 +102,15 @@ impl<'a> Encoder<'a> {
     }
 }
 
-#[cfg(test)]
-fn test_assets() -> assets::Assets {
+#[cfg(all(test, feature = "bundled-model"))]
+fn test_assets() -> Assets<&'static [u8]> {
+    assets::BUNDLED
+}
+
+#[cfg(all(test, not(feature = "bundled-model")))]
+fn test_assets() -> Assets {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/organizer");
-    assets::Assets {
+    Assets {
         weights: std::fs::read(dir.join("minilm.ort")).unwrap(),
         vocab: std::fs::read(dir.join("unigram.bin")).unwrap(),
         normalization: std::fs::read(dir.join("normalizer.bin")).unwrap(),
@@ -130,7 +154,7 @@ struct Job {
 #[derive(Default)]
 pub(crate) struct LocalIndex {
     job: Mutex<Option<Job>>,
-    pub(crate) download: download::Download,
+    pub(crate) download: assets::Download,
 }
 
 pub(crate) enum IndexStatus {

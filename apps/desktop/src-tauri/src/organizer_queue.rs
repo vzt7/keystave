@@ -402,6 +402,7 @@ impl Queue {
         json!({
             "enabled": self.enabled(),
             "retrieval": self.grant.retrieval,
+            "model_bundled": cfg!(feature = "bundled-model"),
             "folder": self.grant.folder,
             "capture": self.grant.destination(),
             "rules": self.grant.rules,
@@ -887,6 +888,16 @@ mod tests {
             }
         }
         q.poll(false).unwrap().unwrap()
+    }
+
+    #[test]
+    fn status_discloses_model_delivery_before_and_after_consent() {
+        let project = Project::new();
+        for queue in [project.open(), project.enabled()] {
+            let status = queue.status();
+            assert_eq!(status["model_bundled"], cfg!(feature = "bundled-model"));
+            assert!(status["progress"].get("model").is_none());
+        }
     }
 
     #[test]

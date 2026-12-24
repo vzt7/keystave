@@ -240,7 +240,7 @@ function writeMcpHomeConfig(ksHome: string, permission: "autonomous" | "read_onl
   fs.mkdirSync(ksHome, { recursive: true });
   fs.writeFileSync(
     path.join(ksHome, "config.toml"),
-    `[mcp]\npermission = "${permission}"\n`,
+    `[mcp]\npermission = "${permission === "autonomous" ? "allow_writes" : "read_only"}"\n`,
     { encoding: "utf8", mode: 0o600 },
   );
 }

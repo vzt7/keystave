@@ -211,7 +211,13 @@ pub fn prefetch_mcp_recall_seeds(
         if needs_bg {
             needs_bg_roots.push((canonical_or_logical_path(&root), needs_force));
         }
-        if cfg.index_sources && !super::source_index::source_vectors_db_path(&root).is_file() {
+        if !needs_bg
+            && cfg.enabled
+            && cfg.auto_index
+            && cfg.index_sources
+            && !source_query.is_empty()
+            && !super::source_index::source_vectors_db_path(&root).is_file()
+        {
             needs_bg_roots.push((canonical_or_logical_path(&root), false));
         }
     }

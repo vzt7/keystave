@@ -30,15 +30,13 @@ use crate::vault::{scan_source_tree, Vault};
 use super::client::EmbeddingClient;
 use super::codec::{dot_unit_f32_f16_le, encode_unit_f16_le};
 use super::config::{SemanticConfigOverride, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K};
-use super::{clip_text, MAX_EMBED_TEXT_CHARS};
+use super::{split_embedding_text, EMBEDDING_CHUNK_CHARS, EMBED_BATCH_SIZE};
 
 /// The source index is deliberately separate from graph vectors so enabling it cannot alter
 /// graph recall or graph-cache migration behavior.
 pub const SOURCE_VECTORS_DB_FILE: &str = "source-vectors.sqlite";
 const SOURCE_VECTORS_DB_VERSION: i32 = 1;
-const SOURCE_CHUNK_MAX_CHARS: usize = 1_800;
 const SOURCE_CHUNK_OVERLAP_LINES: usize = 5;
-const EMBED_BATCH_SIZE: usize = 32;
 const SOURCE_SYNC_LOCK_FILE: &str = "source-vectors.sqlite.lock";
 
 fn source_sync_lock() -> &'static Mutex<()> {
@@ -160,11 +158,13 @@ struct StoredSourceVectorMeta {
 }
 
 type SourceVectorMetadata = HashMap<(String, String), StoredSourceVectorMeta>;
-type CurrentSourceChunkMap = HashMap<String, Option<HashMap<(usize, usize), String>>>;
+type SourceChunkHashes = HashMap<String, (usize, usize, String)>;
+type CurrentSourceChunkMap = HashMap<String, Option<SourceChunkHashes>>;
 
 #[derive(Debug)]
 struct SourceVectorCandidate {
     rel_path: String,
+    chunk_id: String,
     line_start: usize,
     line_end: usize,
     text_hash: String,
@@ -186,39 +186,55 @@ pub fn chunk_source_text(rel_path: &str, text: &str) -> Vec<SourceChunk> {
         let mut end = start;
         let mut chars = 0usize;
         while end < lines.len() {
-            let line_len = lines[end].chars().count();
+            let line_len = lines[end].chars().take(EMBEDDING_CHUNK_CHARS + 1).count();
             let separator = usize::from(end > start);
-            if end > start && chars + separator + line_len > SOURCE_CHUNK_MAX_CHARS {
+            if end > start && chars + separator + line_len > EMBEDDING_CHUNK_CHARS {
                 break;
             }
             chars += separator + line_len;
             end += 1;
-            // A single very long line is retained as one chunk rather than dropped.
-            if chars >= SOURCE_CHUNK_MAX_CHARS {
+            if chars >= EMBEDDING_CHUNK_CHARS {
                 break;
             }
         }
-        if end == start {
-            end += 1;
-        }
-        let chunk_text = lines[start..end].join("\n");
-        if !chunk_text.trim().is_empty() {
-            let line_start = start + 1;
-            let line_end = end;
+        let line_start = start + 1;
+        let line_end = end;
+        let mut append = |chunk_id: String, text: String| {
+            if text.trim().is_empty() {
+                return;
+            }
             chunks.push(SourceChunk {
                 rel_path: rel_path.to_string(),
-                chunk_id: format!("{line_start}-{line_end}"),
+                chunk_id,
                 line_start,
                 line_end,
-                text_hash: blake3::hash(chunk_text.as_bytes()).to_hex().to_string(),
-                text: chunk_text,
+                text_hash: blake3::hash(text.as_bytes()).to_hex().to_string(),
+                text,
             });
+        };
+        if chars > EMBEDDING_CHUNK_CHARS {
+            // A single line can span many vectors. Keep its citation intact and
+            // distinguish parts from the old unsplit row during incremental sync.
+            for (part, window) in split_embedding_text(lines[start]).into_iter().enumerate() {
+                append(format!("{line_start}-{line_end}:{part}"), window.to_owned());
+            }
+        } else {
+            append(
+                format!("{line_start}-{line_end}"),
+                lines[start..end].join("\n"),
+            );
         }
         if end >= lines.len() {
             break;
         }
-        let overlap = SOURCE_CHUNK_OVERLAP_LINES.min(end.saturating_sub(start + 1));
-        start = end.saturating_sub(overlap);
+        // Avoid emitting repeatedly shorter suffixes of an already indexed
+        // paragraph when there is no room to share a window with the next line.
+        if lines[end].chars().nth(EMBEDDING_CHUNK_CHARS - 1).is_some() {
+            start = end;
+        } else {
+            let overlap = SOURCE_CHUNK_OVERLAP_LINES.min(end.saturating_sub(start + 1));
+            start = end - overlap;
+        }
     }
     chunks
 }
@@ -383,7 +399,7 @@ impl SourceVectorIndex {
 
     fn candidates(&self, model_key: &str, dims: usize) -> Result<Vec<SourceVectorCandidate>> {
         let mut stmt = self.0.prepare_cached(
-            "SELECT rel_path, line_start, line_end, text_hash, vector_f16
+            "SELECT rel_path, line_start, line_end, text_hash, vector_f16, chunk_id
              FROM source_chunks WHERE model_key = ?1 AND dims = ?2",
         )?;
         let rows = stmt.query_map(params![model_key, dims as i64], |r| {
@@ -393,6 +409,7 @@ impl SourceVectorIndex {
                 line_end: r.get::<_, usize>(2)?,
                 text_hash: r.get(3)?,
                 vector_f16: r.get(4)?,
+                chunk_id: r.get(5)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -406,7 +423,13 @@ fn collect_source_chunks(project_root: &Path) -> Result<(usize, Vec<SourceChunk>
     let mut chunks = Vec::new();
     for rel_path in scan.files {
         let abs_path = Vault::resolve_rel_path_in_root(project_root, &rel_path)?;
-        let text = fs::read_to_string(abs_path)?;
+        let text = match fs::read_to_string(abs_path) {
+            Ok(text) => text,
+            // An undecodable Markdown file contributes no current windows.
+            // Successful sync prunes any rows from its last valid version.
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidData => continue,
+            Err(err) => return Err(err.into()),
+        };
         chunks.extend(chunk_source_text(&rel_path, &text));
     }
     Ok((total_files, chunks))
@@ -436,6 +459,11 @@ pub fn sync_source_vectors(
             "Semantic recall plugin (ext.semantic-recall) is disabled".to_string(),
         ));
     };
+    // A queued source sync may run after the user has switched off this project.
+    if !client.config().index_sources {
+        return Ok(SourceSyncStats::default());
+    }
+    let client = client.for_source();
     if super::documents::project_read_only(project_root)? {
         return Err(KeystaveError::InvalidInput(
             "Project was written by a newer version of Keystave and is read-only".to_string(),
@@ -463,7 +491,7 @@ pub fn sync_source_vectors(
         .iter()
         .map(|c| (c.rel_path.clone(), c.chunk_id.clone()))
         .collect();
-    let mut pending = if force_rebuild {
+    let pending = if force_rebuild {
         chunks
     } else {
         chunks
@@ -481,18 +509,29 @@ pub fn sync_source_vectors(
     };
     let skipped = total_chunks.saturating_sub(pending.len());
     let mut embedded_now = 0;
-    while !pending.is_empty() && !cancelled() {
-        let take = pending.len().min(EMBED_BATCH_SIZE);
-        let batch: Vec<_> = pending.drain(..take).collect();
-        let texts = batch.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
-        let vectors = client.embed_for_sync(&texts)?;
+    let mut permission_revoked = false;
+    for batch in pending.chunks(EMBED_BATCH_SIZE) {
         if cancelled() {
             break;
         }
-        index.write_batch(&model_key, &batch, &vectors)?;
+        let texts = batch.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
+        let vectors = match client.embed_for_sync(&texts) {
+            Ok(vectors) => vectors,
+            // The transport also checks individual legacy requests inside a
+            // batch. A settings change cancels the sync without pruning.
+            Err(_) if !client.source_settings_current() => {
+                permission_revoked = true;
+                break;
+            }
+            Err(err) => return Err(err),
+        };
+        if cancelled() {
+            break;
+        }
+        index.write_batch(&model_key, batch, &vectors)?;
         embedded_now += batch.len();
     }
-    let cancelled = cancelled();
+    let cancelled = permission_revoked || cancelled();
     let deleted_stale = if cancelled {
         0
     } else {
@@ -532,9 +571,18 @@ pub fn search_source_vectors(
     let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
         return Ok(Vec::new());
     };
-    let query = clip_text(query.trim(), MAX_EMBED_TEXT_CHARS);
-    let vectors = client.embed_for_recall(&[query])?;
-    let Some(query_vec) = vectors.into_iter().next() else {
+    if !client.config().index_sources {
+        return Ok(Vec::new());
+    }
+    let client = client.for_source();
+    let mut seen = HashSet::new();
+    let queries: Vec<_> = split_embedding_text(query.trim())
+        .into_iter()
+        .filter(|chunk| !chunk.trim().is_empty() && seen.insert(*chunk))
+        .map(str::to_owned)
+        .collect();
+    let vectors = client.embed_for_recall(&queries)?;
+    let Some(query_vec) = vectors.first() else {
         return Ok(Vec::new());
     };
     let model_key = client.config().model_key();
@@ -548,7 +596,10 @@ pub fn search_source_vectors(
         .candidates(&model_key, query_vec.len())?
         .into_iter()
         .map(|candidate| {
-            let score = dot_unit_f32_f16_le(&query_vec, &candidate.vector_f16);
+            let score = vectors
+                .iter()
+                .map(|v| dot_unit_f32_f16_le(v, &candidate.vector_f16))
+                .fold(f32::NEG_INFINITY, f32::max);
             (candidate, score)
         })
         .filter(|(_, score)| min_score <= f64::from(*score))
@@ -565,6 +616,7 @@ pub fn search_source_vectors(
     // source file so changed or deleted notes cannot surface stale line citations in that window.
     let mut current_chunks = CurrentSourceChunkMap::new();
     let mut hits = Vec::with_capacity(limit);
+    let mut cited = HashSet::new();
     for (candidate, score) in candidates {
         if hits.len() >= limit {
             break;
@@ -583,14 +635,21 @@ pub fn search_source_vectors(
                 Some(
                     chunk_source_text(&candidate.rel_path, &text)
                         .into_iter()
-                        .map(|chunk| ((chunk.line_start, chunk.line_end), chunk.text_hash))
+                        .map(|c| (c.chunk_id, (c.line_start, c.line_end, c.text_hash)))
                         .collect(),
                 )
             });
         if chunks
             .as_ref()
-            .and_then(|map| map.get(&(candidate.line_start, candidate.line_end)))
-            .is_some_and(|text_hash| text_hash == &candidate.text_hash)
+            .and_then(|map| map.get(&candidate.chunk_id))
+            .is_some_and(|(start, end, hash)| {
+                *start == candidate.line_start
+                    && *end == candidate.line_end
+                    && *hash == candidate.text_hash
+            })
+            // Multiple windows of the same long line count as one citation.
+            // Only a verified current hit can claim the slot, highest score first.
+            && cited.insert((candidate.rel_path.clone(), candidate.line_start, candidate.line_end))
         {
             hits.push(SourceVectorHit {
                 rel_path: candidate.rel_path,
@@ -634,6 +693,37 @@ mod tests {
             assert!(pair[1].line_start > pair[0].line_start);
         }
         assert_eq!(chunks.last().unwrap().line_end, 80);
+    }
+
+    #[test]
+    fn long_line_windows_overlap_without_losing_multibyte_text_or_line_numbers() {
+        let line = format!(
+            "{}security{}",
+            "章".repeat(EMBEDDING_CHUNK_CHARS - 4),
+            "🪐字".repeat(1800)
+        );
+        let text = format!("heading\r\nintro\r\n{line}\r\nfooter");
+        let chunks = chunk_source_text("sources/long.md", &text);
+        let parts = &chunks[1..chunks.len() - 1];
+        assert_eq!(chunks[0].chunk_id, "1-2");
+        assert_eq!(chunks.last().unwrap().chunk_id, "4-4");
+        assert!(parts.len() > 2);
+        assert!(parts[1].text.contains("security"), "word crosses the cut");
+        let mut rebuilt = String::new();
+        for (i, part) in parts.iter().enumerate() {
+            assert_eq!((part.line_start, part.line_end), (3, 3));
+            assert_eq!(part.chunk_id, format!("3-3:{i}"));
+            assert!(part.text.chars().count() <= EMBEDDING_CHUNK_CHARS);
+            let overlap = if i == 0 {
+                0
+            } else {
+                super::super::EMBEDDING_OVERLAP_CHARS
+            };
+            let prefix = part.text.chars().take(overlap).collect::<String>();
+            assert!(rebuilt.ends_with(&prefix));
+            rebuilt.extend(part.text.chars().skip(overlap));
+        }
+        assert_eq!(rebuilt, line);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

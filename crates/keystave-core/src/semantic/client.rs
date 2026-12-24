@@ -13,11 +13,11 @@ use crate::error::{KeystaveError, Result};
 use super::clip_text;
 use super::codec::normalize_unit_f32;
 use super::config::{
-    check_transport_security, is_loopback_http_url, load_semantic_config,
-    source_index_consent_granted, SemanticConfigOverride, SemanticProviderKind,
-    SemanticRecallConfig,
+    check_transport_security, is_loopback_http_url, load_semantic_config, SemanticConfigOverride,
+    SemanticProviderKind, SemanticRecallConfig,
 };
 use super::credentials::resolve_authorized_api_key;
+use super::EMBED_BATCH_SIZE;
 
 const MAX_HTTP_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 /// Strictly below the desktop plugin `timeoutMs` (`3_000ms`) so healthy local models never trip
@@ -29,16 +29,19 @@ const SYNC_GLOBAL_TIMEOUT: Duration = Duration::from_secs(30);
 const TEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const TEST_GLOBAL_TIMEOUT: Duration = Duration::from_secs(12);
 
-pub(super) struct EmbeddingClient {
+pub(super) struct EmbeddingClient<'a> {
     config: SemanticRecallConfig,
     normalized_url: String,
     api_key: Option<String>,
+    project_root: &'a Path,
+    ks_home: &'a Path,
+    source: bool,
 }
 
-impl EmbeddingClient {
+impl<'a> EmbeddingClient<'a> {
     pub(super) fn for_project(
-        project_root: &Path,
-        ks_home: &Path,
+        project_root: &'a Path,
+        ks_home: &'a Path,
         override_cfg: Option<&SemanticConfigOverride>,
     ) -> Result<Option<Self>> {
         let saved = load_semantic_config(ks_home, Some(project_root));
@@ -49,9 +52,9 @@ impl EmbeddingClient {
         if let Some(ov) = override_cfg {
             config.apply_override(ov);
             config.enabled = saved.enabled;
-        }
-        if config.index_sources && !source_index_consent_granted(ks_home, project_root) {
-            config.index_sources = false;
+            // A queued request may contain stale UI settings. Overrides can
+            // opt out, but cannot restore a revoked project or host grant.
+            config.index_sources &= saved.index_sources;
         }
         let normalized_url = config.normalized_base_url()?;
         let (api_key, _) = resolve_authorized_api_key(
@@ -67,7 +70,25 @@ impl EmbeddingClient {
             config,
             normalized_url,
             api_key,
+            project_root,
+            ks_home,
+            source: false,
         }))
+    }
+
+    /// Every HTTP request carrying source text, including fallback requests,
+    /// must still be authorized when it leaves the process.
+    pub(super) fn for_source(mut self) -> Self {
+        self.source = true;
+        self
+    }
+
+    pub(super) fn source_settings_current(&self) -> bool {
+        let current = load_semantic_config(self.ks_home, Some(self.project_root));
+        self.config.index_sources
+            && current.enabled
+            && current.index_sources
+            && current.model_key() == self.config.model_key()
     }
 
     pub(super) fn config(&self) -> &SemanticRecallConfig {
@@ -93,13 +114,20 @@ impl EmbeddingClient {
         global_timeout: Duration,
     ) -> Result<Vec<Vec<f32>>> {
         embed_texts(
-            self.config.provider,
+            &self.config,
             &self.normalized_url,
-            &self.config.model,
             self.api_key.as_deref(),
             texts,
             connect_timeout,
             global_timeout,
+            &|| {
+                if self.source && !self.source_settings_current() {
+                    return Err(KeystaveError::InvalidInput(
+                        "Source embedding authorization or model settings changed".into(),
+                    ));
+                }
+                Ok(())
+            },
         )
     }
 }
@@ -172,13 +200,13 @@ pub fn test_semantic_connection(
 
     let probe = vec!["keystave semantic recall probe".to_string()];
     match embed_texts(
-        effective.provider,
+        &effective,
         &norm_url,
-        &effective.model,
         api_key.as_deref(),
         &probe,
         TEST_CONNECT_TIMEOUT,
         TEST_GLOBAL_TIMEOUT,
+        &|| Ok(()),
     ) {
         Ok(vecs) => {
             let dims = vecs.first().map_or(0, Vec::len);
@@ -220,14 +248,40 @@ pub fn test_semantic_connection(
     }
 }
 
-fn build_http_agent(connect_timeout: Duration, global_timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(connect_timeout))
-        .timeout_global(Some(global_timeout))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .into()
+struct EmbeddingHttp<'a> {
+    connect_timeout: Duration,
+    deadline: Instant,
+    before_send: &'a dyn Fn() -> Result<()>,
+}
+
+impl EmbeddingHttp<'_> {
+    /// Keep authorization and deadline enforcement at the single outbound
+    /// boundary, including individual legacy requests inside a batch.
+    fn post(
+        &self,
+        url: &str,
+        api_key: Option<&str>,
+        body: Vec<u8>,
+        operation: &str,
+    ) -> Result<(u16, String)> {
+        (self.before_send)()?;
+        let remaining = remaining_timeout(self.deadline)?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(self.connect_timeout.min(remaining)))
+            .timeout_global(Some(remaining))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut req = agent.post(url).header("Content-Type", "application/json");
+        if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+            req = req.header("Authorization", &format!("Bearer {key}"));
+        }
+        let mut resp = req
+            .send(body)
+            .map_err(|e| KeystaveError::InvalidInput(format!("{operation} failed: {e}")))?;
+        Ok((resp.status().as_u16(), read_http_body(&mut resp)?))
+    }
 }
 
 fn read_http_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String> {
@@ -277,62 +331,62 @@ fn format_ollama_hint(model: &str, err_text: &str) -> Option<String> {
 /// Calls Ollama (`/api/embed` with `/api/embeddings` fallback) or OpenAI-compatible (`/v1/embeddings`)
 /// to embed `texts` into unit-normalized `f32` vectors within a single deadline budget.
 fn embed_texts(
-    provider: SemanticProviderKind,
+    config: &SemanticRecallConfig,
     normalized_base_url: &str,
-    model: &str,
     api_key: Option<&str>,
     texts: &[String],
     connect_timeout: Duration,
     global_timeout: Duration,
+    before_send: &dyn Fn() -> Result<()>,
 ) -> Result<Vec<Vec<f32>>> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
-    let clean_model = model.trim();
+    let provider = config.provider;
+    let clean_model = config.model.trim();
     if clean_model.is_empty() {
         return Err(KeystaveError::InvalidInput(
             "Embedding model name cannot be empty".to_string(),
         ));
     }
     check_transport_security(provider, normalized_base_url, api_key.is_some())?;
-    let deadline = Instant::now() + global_timeout;
-
-    let raw_vectors = match provider {
-        SemanticProviderKind::Ollama => embed_via_ollama(
-            normalized_base_url,
-            clean_model,
-            texts,
-            connect_timeout,
-            deadline,
-        )?,
-        SemanticProviderKind::OpenaiCompat => {
-            let agent = build_http_agent(connect_timeout, global_timeout);
-            embed_via_openai_compat(&agent, normalized_base_url, clean_model, api_key, texts)?
-        }
+    let http = EmbeddingHttp {
+        connect_timeout,
+        deadline: Instant::now() + global_timeout,
+        before_send,
     };
 
-    if raw_vectors.len() != texts.len() {
-        return Err(KeystaveError::InvalidInput(format!(
-            "Embedding count mismatch: sent {}, received {}",
-            texts.len(),
-            raw_vectors.len()
-        )));
-    }
-    let mut normalized = Vec::with_capacity(raw_vectors.len());
+    // A long query can span multiple batches. A single deadline and dimension
+    // check cover them all, so a failed tail never yields a partial result.
+    let mut normalized = Vec::with_capacity(texts.len());
     let mut expected_dims: Option<usize> = None;
-    for raw in raw_vectors {
-        let unit = normalize_unit_f32(&raw)?;
-        if let Some(d) = expected_dims {
-            if unit.len() != d {
+    for batch in texts.chunks(EMBED_BATCH_SIZE) {
+        let raw_vectors = match provider {
+            SemanticProviderKind::Ollama => {
+                embed_via_ollama(&http, normalized_base_url, clean_model, batch)?
+            }
+            SemanticProviderKind::OpenaiCompat => {
+                embed_via_openai_compat(&http, normalized_base_url, clean_model, api_key, batch)?
+            }
+        };
+        if raw_vectors.len() != batch.len() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Embedding count mismatch: sent {}, received {}",
+                batch.len(),
+                raw_vectors.len()
+            )));
+        }
+        for raw in raw_vectors {
+            let unit = normalize_unit_f32(&raw)?;
+            let d = expected_dims.get_or_insert(unit.len());
+            if unit.len() != *d {
                 return Err(KeystaveError::InvalidInput(format!(
                     "Inconsistent embedding dimensions in batch: expected {d}, got {}",
                     unit.len()
                 )));
             }
-        } else {
-            expected_dims = Some(unit.len());
+            normalized.push(unit);
         }
-        normalized.push(unit);
     }
     Ok(normalized)
 }
@@ -345,27 +399,18 @@ fn remaining_timeout(deadline: Instant) -> Result<Duration> {
 }
 
 fn embed_via_ollama(
+    http: &EmbeddingHttp<'_>,
     base_url: &str,
     model: &str,
     texts: &[String],
-    connect_timeout: Duration,
-    deadline: Instant,
 ) -> Result<Vec<Vec<f32>>> {
-    let rem = remaining_timeout(deadline)?;
-    let agent = build_http_agent(connect_timeout.min(rem), rem);
     let url = format!("{base_url}/api/embed");
     let body = serde_json::to_vec(&json!({
         "model": model,
         "input": texts,
-        "truncate": true,
+        "truncate": false,
     }))?;
-    let mut resp = agent
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .send(body)
-        .map_err(|e| KeystaveError::InvalidInput(format!("Ollama embed request failed: {e}")))?;
-    let status = resp.status().as_u16();
-    let text = read_http_body(&mut resp)?;
+    let (status, text) = http.post(&url, None, body, "Ollama embed request")?;
 
     if (200..300).contains(&status) {
         let val: Value = serde_json::from_str(&text)?;
@@ -387,23 +432,17 @@ fn embed_via_ollama(
         let legacy_url = format!("{base_url}/api/embeddings");
         let mut out = Vec::with_capacity(texts.len());
         for prompt in texts {
-            let step_rem = remaining_timeout(deadline)?;
-            let step_agent = build_http_agent(connect_timeout.min(step_rem), step_rem);
             let legacy_body = serde_json::to_vec(&json!({
                 "model": model,
                 "prompt": prompt,
+                "truncate": false,
             }))?;
-            let mut lresp = step_agent
-                .post(&legacy_url)
-                .header("Content-Type", "application/json")
-                .send(legacy_body)
-                .map_err(|e| {
-                    KeystaveError::InvalidInput(format!(
-                        "Ollama legacy /api/embeddings failed: {e}"
-                    ))
-                })?;
-            let lstatus = lresp.status().as_u16();
-            let ltext = read_http_body(&mut lresp)?;
+            let (lstatus, ltext) = http.post(
+                &legacy_url,
+                None,
+                legacy_body,
+                "Ollama legacy /api/embeddings",
+            )?;
             if !(200..300).contains(&lstatus) {
                 let lsnip = extract_error_snippet(&ltext);
                 return Err(KeystaveError::InvalidInput(format!(
@@ -441,7 +480,7 @@ fn openai_embeddings_url(base_url: &str) -> String {
 }
 
 fn embed_via_openai_compat(
-    agent: &ureq::Agent,
+    http: &EmbeddingHttp<'_>,
     base_url: &str,
     model: &str,
     api_key: Option<&str>,
@@ -453,15 +492,7 @@ fn embed_via_openai_compat(
         "input": texts,
         "encoding_format": "float",
     }))?;
-    let mut req = agent.post(&url).header("Content-Type", "application/json");
-    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
-        req = req.header("Authorization", &format!("Bearer {key}"));
-    }
-    let mut resp = req
-        .send(body)
-        .map_err(|e| KeystaveError::InvalidInput(format!("Embedding API request failed: {e}")))?;
-    let status = resp.status().as_u16();
-    let text = read_http_body(&mut resp)?;
+    let (status, text) = http.post(&url, api_key, body, "Embedding API request")?;
     if !(200..300).contains(&status) {
         let snippet = extract_error_snippet(&text);
         return Err(KeystaveError::InvalidInput(format!(

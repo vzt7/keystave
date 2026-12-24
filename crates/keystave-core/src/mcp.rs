@@ -1084,28 +1084,24 @@ fn source_hits_for_recall(
     req: &RecallRequest,
 ) -> Vec<SourceRecallHit> {
     let cfg = crate::load_semantic_config(ks_home, Some(root));
-    if !cfg.index_sources {
+    if !cfg.enabled || !cfg.index_sources {
         return Vec::new();
     }
-    crate::semantic::search_source_vectors(
-        root,
-        ks_home,
-        true,
-        &source_recall_query(req),
-        None,
-        None,
-        None,
-    )
-    .unwrap_or_default()
-    .into_iter()
-    .map(|hit| SourceRecallHit {
-        project_id: None,
-        rel_path: hit.rel_path,
-        line_start: hit.line_start,
-        line_end: hit.line_end,
-        score: hit.score,
-    })
-    .collect()
+    let query = source_recall_query(req);
+    if cfg.auto_index && !query.is_empty() {
+        crate::semantic::schedule_cli_source_check(root, ks_home);
+    }
+    crate::semantic::search_source_vectors(root, ks_home, true, &query, None, None, None)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|hit| SourceRecallHit {
+            project_id: None,
+            rel_path: hit.rel_path,
+            line_start: hit.line_start,
+            line_end: hit.line_end,
+            score: hit.score,
+        })
+        .collect()
 }
 
 /// Keep source hits conditional on the graph recall succeeding for the same project. Source

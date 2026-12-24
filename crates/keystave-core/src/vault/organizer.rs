@@ -14,6 +14,7 @@ use crate::{
     KeystaveError, NodeClass, NodeStatus, RecallRequest, Result, UpsertNodeInput,
 };
 
+pub(crate) const ORGANIZER_SUMMARY_CHARS: usize = 800;
 const CASE: &str = "organized-notes";
 const CASE_PATH: &str = "cases/organized-notes.md";
 const MARKER: &str = "keystave-organizer-v1";
@@ -52,6 +53,18 @@ pub struct OrganizerContextNode {
     pub content: String,
     pub sources: Vec<String>,
     pub edges: Vec<OrganizerEdge>,
+}
+
+/// Additional read-only targets shown for one job. Only their ids and
+/// fingerprints travel through the authenticated host checkpoint. The model
+/// cannot supply candidates or grant itself permission to edit them.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct OrganizerMatches(Vec<(String, String)>);
+
+impl OrganizerMatches {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 /// Trusted host bookkeeping. Never populate it from a model response. Every
@@ -163,14 +176,56 @@ impl Vault {
         // Only summaries of other notes are shared with the model. Never use
         // shortened text for exact-match deduplication in the write path.
         for node in context.iter_mut().filter(|node| !node.owned) {
-            if let Some((end, _)) = node.content.char_indices().nth(800) {
-                node.content.truncate(end);
-                node.content.push('…');
-            }
-            node.sources.truncate(4);
-            node.edges.clear();
+            node.summarize();
         }
         Ok(context)
+    }
+
+    fn organizer_candidate(&self, id: &str) -> Result<Option<OrganizerContextNode>> {
+        let mut stmt = self.db.connection().prepare_cached(
+            "SELECT kind,content,sources_json FROM nodes WHERE id=?1 AND branch_id='main'
+             AND tier='case' AND status='active' AND is_folded=0",
+        )?;
+        let mut rows = stmt.query([id])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some(OrganizerContextNode {
+            id: id.to_owned(),
+            owned: false,
+            kind: row.get(0)?,
+            content: row.get(1)?,
+            sources: serde_json::from_str(&row.get::<_, String>(2)?)?,
+            edges: Vec::new(),
+        }))
+    }
+
+    /// Resolve ranked vector hits through the active graph. Never treat a
+    /// similarity score as evidence of a link, or as a reason to drop a
+    /// lexical result. Keep the full-text fingerprint before summarizing.
+    pub fn organizer_matches(
+        &self,
+        hits: &[crate::semantic::OrganizerHit],
+    ) -> Result<(Vec<OrganizerContextNode>, OrganizerMatches)> {
+        let mut matches = OrganizerMatches::default();
+        let mut context = Vec::new();
+        for hit in hits {
+            if let Some(mut node) = self.organizer_candidate(&hit.node_id)? {
+                matches
+                    .0
+                    .push((node.id.clone(), digest(&serde_json::to_vec(&node)?)));
+                // Only show a matching passage if it is still present verbatim.
+                // Never let a vector search supply text missing from the graph.
+                if !hit.excerpt.is_empty() && node.content.contains(&hit.excerpt) {
+                    node.content.clone_from(&hit.excerpt);
+                    node.sources.truncate(4);
+                } else {
+                    node.summarize();
+                }
+                context.push(node);
+            }
+        }
+        Ok((context, matches))
     }
 
     fn organizer_baseline(
@@ -324,6 +379,25 @@ impl Vault {
         state: &OrganizerState,
         proposal: OrganizerProposal,
     ) -> Result<OrganizerResult> {
+        self.apply_organizer_with_matches(
+            path,
+            expected_source,
+            state,
+            proposal,
+            &OrganizerMatches::default(),
+        )
+    }
+
+    /// Revalidate the host's additional candidates inside the write batch.
+    /// Never repeat an embedding request while holding the writer lock.
+    pub fn apply_organizer_with_matches(
+        &mut self,
+        path: &str,
+        expected_source: &str,
+        state: &OrganizerState,
+        proposal: OrganizerProposal,
+        matches: &OrganizerMatches,
+    ) -> Result<OrganizerResult> {
         source_path_guard(path)?;
         self.with_write_batch(|vault| {
             let verify = |vault: &Vault| -> Result<()> {
@@ -334,7 +408,26 @@ impl Vault {
             };
             verify(vault)?;
             vault.sync_all()?;
-            let baseline = vault.organizer_baseline(path, expected_source, state)?;
+            let mut baseline = vault.organizer_baseline(path, expected_source, state)?;
+            for (id, expected) in &matches.0 {
+                if let Some(node) = vault.organizer_candidate(id)? {
+                    if digest(&serde_json::to_vec(&node)?) == *expected {
+                        if !baseline.context.iter().any(|n| n.id == *id) {
+                            baseline.context.push(node);
+                        }
+                        continue;
+                    }
+                }
+                // An unrelated optional candidate must not block a normal save.
+                if proposal
+                    .nodes
+                    .iter()
+                    .flat_map(|p| &p.edges)
+                    .any(|e| e.target == *id)
+                {
+                    return Err(invalid("related node changed during organization"));
+                }
+            }
             let result =
                 vault.organize_checked(path, expected_source, state, proposal, baseline)?;
             verify(vault)?;
@@ -520,6 +613,15 @@ impl Vault {
 }
 
 impl OrganizerContextNode {
+    fn summarize(&mut self) {
+        if let Some((end, _)) = self.content.char_indices().nth(ORGANIZER_SUMMARY_CHARS) {
+            self.content.truncate(end);
+            self.content.push('…');
+        }
+        self.sources.truncate(4);
+        self.edges.clear();
+    }
+
     fn from_case(node: &AstNode, owned: bool) -> Self {
         Self {
             id: node.id.clone(),

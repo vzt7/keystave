@@ -8,39 +8,55 @@ use crate::graph::{is_visible_at_time, ExternalRecallSeed, RecallRequest, MAIN_B
 use crate::mode::{NodeClass, NodeMaturity};
 
 use super::client::EmbeddingClient;
-use super::codec::{dot_unit_f32_f16_le, encode_unit_f16_le};
+use super::codec::dot_unit_f32_f16_le;
 use super::config::{SemanticConfigOverride, MAX_SEMANTIC_TOP_K, SEMANTIC_RECALL_PLUGIN_ID};
 use super::documents::{project_read_only, GraphIndexSnapshot, IndexableNodeDoc, NodeFilterMeta};
-use super::index::VectorIndex;
-use super::{clip_text, MAX_EMBED_TEXT_CHARS};
+use super::index::{NodeVectors, VectorIndex};
+use super::split_embedding_text;
 
-const MAX_QUERY_PHRASES: usize = 6;
 const INLINE_CATCHUP_MAX_DIRTY: usize = 8;
 
 /// Cache of unit-normalized query embeddings keyed by `(provider, normalized_url, model_key, phrases)`
 /// so cross-project MCP recalls embed identical query phrases at most once.
 pub type SemanticQueryVecCache = HashMap<(String, String, String, Vec<String>), Vec<Vec<f32>>>;
 
-pub(super) fn collect_query_phrases(req: &RecallRequest) -> Vec<String> {
-    let mut phrases = Vec::new();
+#[derive(Debug)]
+pub struct OrganizerHit {
+    pub node_id: String,
+    /// Matching body text only. Empty if the usual summary is sufficient
+    /// or the winning window only contains case metadata.
+    pub excerpt: String,
+}
+
+#[derive(Debug, Default)]
+pub struct OrganizerSearch {
+    pub hits: Vec<OrganizerHit>,
+    pub needs_bg: bool,
+    pub needs_force: bool,
+}
+
+// Ordinary candidates must keep their own slots. Only shortened, read-only
+// summaries can benefit from a different passage of an already-known node.
+#[derive(Default)]
+struct OrganizerScope<'a> {
+    exclude: HashSet<&'a str>,
+    summaries: HashSet<&'a str>,
+}
+
+struct RankedHit {
+    node_id: String,
+    score: f64,
+    excerpt: String,
+}
+
+pub(super) fn collect_query_phrases(req: &RecallRequest) -> Vec<&str> {
     let mut seen = HashSet::new();
-    let mut push = |raw: &str| {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let key = trimmed.to_lowercase();
-        if seen.insert(key) && phrases.len() < MAX_QUERY_PHRASES {
-            phrases.push(clip_text(trimmed, MAX_EMBED_TEXT_CHARS));
-        }
-    };
-    if let Some(ref q) = req.query {
-        push(q);
-    }
-    for q in &req.queries {
-        push(q);
-    }
-    phrases
+    req.query
+        .iter()
+        .chain(&req.queries)
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty() && seen.insert(text.to_lowercase()))
+        .collect()
 }
 
 struct SemanticRecallScopeFilter<'a> {
@@ -100,8 +116,8 @@ fn node_matches_recall_scope(meta: &NodeFilterMeta, scope: &SemanticRecallScopeF
 /// - Enforces `saved.enabled == true` and anti-exfiltration secret authorization.
 /// - Pre-filters candidates by `case_ids`, `tags`, `as_of_time`, `classes`/`maturity`,
 ///   `include_principles`, and `include_folded` BEFORE truncating to `top_k`.
-/// - Combines small inline catch-up (`1..=8` dirty nodes) and query phrases into ONE batch HTTP
-///   call under a single `2.2s` deadline (fail-fast on error; zero double round-trips).
+/// - Combines small inline catch-up (`1..=8` dirty nodes) and query phrases under the same
+///   recall deadline. Long inputs can span multiple provider batches.
 pub fn search_semantic_seeds(
     project_root: &Path,
     ks_home: &Path,
@@ -155,14 +171,114 @@ pub fn search_semantic_seeds_detailed(
     override_cfg: Option<&SemanticConfigOverride>,
     query_cache: Option<&mut SemanticQueryVecCache>,
 ) -> Result<(Vec<ExternalRecallSeed>, bool, bool)> {
-    let phrases = collect_query_phrases(req);
-    if phrases.is_empty() {
+    if req
+        .query
+        .iter()
+        .chain(&req.queries)
+        .all(|text| text.trim().is_empty())
+    {
         return Ok((Vec::new(), false, false));
     }
-
     let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
         return Ok((Vec::new(), false, false));
     };
+    let (hits, needs_bg, needs_force) = search_with_client(
+        project_root,
+        &client,
+        req,
+        branch_id,
+        limit_override,
+        query_cache,
+        None,
+    )?;
+    let seeds = hits
+        .into_iter()
+        .map(|hit| ExternalRecallSeed {
+            node_id: hit.node_id,
+            score: hit.score,
+            provider: SEMANTIC_RECALL_PLUGIN_ID.to_string(),
+            max_hops: Some(1),
+        })
+        .collect();
+    Ok((seeds, needs_bg, needs_force))
+}
+
+/// Use the source text as a semantic query only under the project's source
+/// indexing consent. Use this same authorized client for the entire request.
+pub fn search_organizer_seeds(
+    project_root: &Path,
+    ks_home: &Path,
+    source: &str,
+    context: &[crate::vault::OrganizerContextNode],
+) -> Result<OrganizerSearch> {
+    let Some(client) = EmbeddingClient::for_project(project_root, ks_home, None)? else {
+        return Ok(OrganizerSearch::default());
+    };
+    if !client.config().index_sources {
+        return Ok(OrganizerSearch::default());
+    }
+    let client = client.for_source();
+    let mut scope = OrganizerScope::default();
+    for node in context {
+        if !node.owned
+            && node
+                .content
+                .chars()
+                .nth(crate::vault::ORGANIZER_SUMMARY_CHARS)
+                .is_some()
+        {
+            scope.summaries.insert(&node.id);
+        } else {
+            scope.exclude.insert(&node.id);
+        }
+    }
+    let req = RecallRequest {
+        query: Some(source.to_owned()),
+        include_principles: false,
+        hop_depth: 0,
+        ..Default::default()
+    };
+    let (hits, needs_bg, needs_force) = search_with_client(
+        project_root,
+        &client,
+        &req,
+        MAIN_BRANCH,
+        None,
+        None,
+        Some(&scope),
+    )?;
+    Ok(OrganizerSearch {
+        hits: hits
+            .into_iter()
+            .map(|hit| OrganizerHit {
+                node_id: hit.node_id,
+                excerpt: hit.excerpt,
+            })
+            .collect(),
+        needs_bg,
+        needs_force,
+    })
+}
+
+fn search_with_client(
+    project_root: &Path,
+    client: &EmbeddingClient,
+    req: &RecallRequest,
+    branch_id: &str,
+    limit_override: Option<usize>,
+    query_cache: Option<&mut SemanticQueryVecCache>,
+    organizer: Option<&OrganizerScope<'_>>,
+) -> Result<(Vec<RankedHit>, bool, bool)> {
+    let mut seen = HashSet::new();
+    let phrases: Vec<String> = collect_query_phrases(req)
+        .into_iter()
+        .flat_map(split_embedding_text)
+        .filter(|s| !s.trim().is_empty() && seen.insert(*s))
+        .map(str::to_owned)
+        .collect();
+    if phrases.is_empty() {
+        return Ok((Vec::new(), false, false));
+    }
     let cfg = client.config();
     let effective_branch = if branch_id.trim().is_empty() {
         MAIN_BRANCH
@@ -172,7 +288,7 @@ pub fn search_semantic_seeds_detailed(
     let model_key = cfg.model_key();
 
     let read_only_newer = project_read_only(project_root)?;
-    let snap = GraphIndexSnapshot::read(project_root, Some(effective_branch))?;
+    let mut snap = GraphIndexSnapshot::read(project_root, Some(effective_branch))?;
 
     if snap.active_branch_hashes.is_empty() {
         return Ok((Vec::new(), false, false));
@@ -223,7 +339,13 @@ pub fn search_semantic_seeds_detailed(
     let eligible_node_ids: HashSet<String> = snap
         .active_branch_meta
         .iter()
-        .filter(|(_, meta)| node_matches_recall_scope(meta, &scope_filter))
+        .filter(|(nid, meta)| {
+            // Match the organizer's own active, unfolded case filter before
+            // top-K so historical and already-known seeds cannot crowd it out.
+            organizer.is_none_or(|known| {
+                meta.status == "active" && !meta.is_folded && !known.exclude.contains(nid.as_str())
+            }) && node_matches_recall_scope(meta, &scope_filter)
+        })
         .map(|(nid, _)| nid.clone())
         .collect();
 
@@ -240,15 +362,18 @@ pub fn search_semantic_seeds_detailed(
 
     let dirty_docs: Vec<IndexableNodeDoc> = snap
         .desired_docs
-        .into_iter()
-        .filter(|doc| {
-            !existing_meta
-                .get(&(doc.node_id.clone(), doc.branch_id.clone()))
-                .is_some_and(|m| {
-                    m.model_key == model_key && m.text_hash == doc.text_hash && m.dims > 0
-                })
+        .extract_if(.., |doc| {
+            (organizer.is_none() || eligible_node_ids.contains(&doc.node_id))
+                && !existing_meta
+                    .get(&(doc.node_id.clone(), doc.branch_id.clone()))
+                    .is_some_and(|m| {
+                        m.model_key == model_key && m.text_hash == doc.text_hash && m.dims > 0
+                    })
         })
         .collect();
+    if organizer.is_none() {
+        snap.desired_docs.clear();
+    }
 
     let existing_eligible_for_model = existing_meta.iter().any(|((nid, bid), m)| {
         m.model_key == model_key
@@ -275,11 +400,14 @@ pub fn search_semantic_seeds_detailed(
         && cfg.auto_index
         && dirty_docs.len() <= INLINE_CATCHUP_MAX_DIRTY
     {
-        // Combine dirty nodes + query phrases into ONE HTTP batch call under a single 2.2s deadline!
+        // Inline indexing shares the query's deadline and provider batches.
         let cached_q = query_cache
             .as_deref()
             .and_then(|c| c.get(&cache_key).cloned());
-        let mut combined_texts: Vec<String> = dirty_docs.iter().map(|d| d.text.clone()).collect();
+        let mut combined_texts: Vec<String> = dirty_docs
+            .iter()
+            .flat_map(|d| d.chunks.iter().cloned())
+            .collect();
         let dirty_len = combined_texts.len();
         if cached_q.is_none() {
             combined_texts.extend(phrases.iter().cloned());
@@ -300,19 +428,16 @@ pub fn search_semantic_seeds_detailed(
 
         // Persist newly embedded dirty nodes in one short transaction and keep blobs in memory
         // so we don't have to re-open `vectors.sqlite` if it didn't exist before.
-        for (doc, unit_vec) in dirty_docs.iter().zip(doc_vecs.iter()) {
+        let packed = NodeVectors::pack(&dirty_docs, doc_vecs)?;
+        if let Ok(mut index) = VectorIndex::open(project_root) {
+            let _ = index.write_batch(&model_key, &dirty_docs, &packed);
+        }
+        for (doc, blob) in dirty_docs.iter().zip(packed.blobs) {
             if eligible_node_ids.contains(&doc.node_id)
                 && snap.active_branch_hashes.get(&doc.node_id) == Some(&doc.text_hash)
             {
-                inline_blobs.insert(
-                    doc.node_id.clone(),
-                    (unit_vec.len(), encode_unit_f16_le(unit_vec)),
-                );
+                inline_blobs.insert(doc.node_id.clone(), (packed.dims, blob));
             }
-        }
-
-        if let Ok(mut index) = VectorIndex::open(project_root) {
-            let _ = index.write_batch(&model_key, &dirty_docs, doc_vecs);
         }
     } else {
         if !read_only_newer && !dirty_docs.is_empty() && cfg.auto_index {
@@ -379,38 +504,51 @@ pub fn search_semantic_seeds_detailed(
     // under the `top_k` cap. When `hop_depth > 0` and facet filters (`classes` / `maturity`) are
     // set, prioritize facet-matching case nodes ahead of bridge nodes (matching `recall.rs`).
     let has_facet_filter = !req.classes.is_empty() || !req.maturity.is_empty();
-    let mut scored_cases_facet: Vec<(String, f64)> = Vec::new();
-    let mut scored_cases_bridge: Vec<(String, f64)> = Vec::new();
-    let mut scored_principles: Vec<(String, f64)> = Vec::new();
+    let mut excerpts = Vec::new();
+    let mut scored_cases_facet = Vec::new();
+    let mut scored_cases_bridge = Vec::new();
+    let mut scored_principles = Vec::new();
     for (node_id, blob) in candidate_blobs {
+        // Each node contributes one score even when several windows match.
+        let stride = q_dims * 2;
+        if stride == 0 || !blob.len().is_multiple_of(stride) {
+            continue;
+        }
         let mut best = f32::NEG_INFINITY;
-        for qv in &query_vecs {
-            let s = dot_unit_f32_f16_le(qv, &blob);
-            if s > best {
-                best = s;
+        let mut best_window = 0;
+        for (index, window) in blob.chunks_exact(stride).enumerate() {
+            for qv in &query_vecs {
+                let score = dot_unit_f32_f16_le(qv, window);
+                if score > best {
+                    best = score;
+                    best_window = index;
+                }
             }
         }
         let best_f64 = f64::from(best);
         if best_f64.is_finite() && best_f64 >= cfg.min_score {
             if let Some(meta) = snap.active_branch_meta.get(&node_id) {
-                if meta.tier == "principle" {
-                    scored_principles.push((node_id, best_f64));
+                let hit = (node_id, best_f64, best_window);
+                if organizer.is_some_and(|scope| scope.summaries.contains(hit.0.as_str())) {
+                    excerpts.push(hit);
+                } else if meta.tier == "principle" {
+                    scored_principles.push(hit);
                 } else if has_facet_filter {
                     let facets_ok = (req.classes.is_empty() || req.classes.contains(&meta.class))
                         && (req.maturity.is_empty() || req.maturity.contains(&meta.maturity));
                     if facets_ok {
-                        scored_cases_facet.push((node_id, best_f64));
+                        scored_cases_facet.push(hit);
                     } else {
-                        scored_cases_bridge.push((node_id, best_f64));
+                        scored_cases_bridge.push(hit);
                     }
                 } else {
-                    scored_cases_facet.push((node_id, best_f64));
+                    scored_cases_facet.push(hit);
                 }
             }
         }
     }
 
-    let sort_desc = |v: &mut Vec<(String, f64)>| {
+    let sort_desc = |v: &mut Vec<(String, f64, usize)>| {
         v.sort_by(|a, b| {
             b.1.partial_cmp(&a.1)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -431,14 +569,27 @@ pub fn search_semantic_seeds_detailed(
     scored_cases.truncate(effective_limit);
     scored_principles.truncate(effective_limit.min(4));
 
-    let mut seeds: Vec<ExternalRecallSeed> = scored_cases
+    // Refresh existing summaries independently of the top-K new candidates.
+    // Each matching vector passed the same snapshot's active text-hash check.
+    let docs: HashMap<_, _> = if organizer.is_some() {
+        snap.desired_docs
+            .iter()
+            .chain(&dirty_docs)
+            .map(|doc| (doc.node_id.as_str(), doc))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let mut seeds: Vec<RankedHit> = scored_cases
         .into_iter()
         .chain(scored_principles)
-        .map(|(node_id, score)| ExternalRecallSeed {
+        .chain(excerpts)
+        .map(|(node_id, score, window)| RankedHit {
+            excerpt: docs
+                .get(node_id.as_str())
+                .map_or_else(String::new, |doc| doc.excerpt(window).to_owned()),
             node_id,
             score,
-            provider: SEMANTIC_RECALL_PLUGIN_ID.to_string(),
-            max_hops: Some(1),
         })
         .collect();
     seeds.sort_by(|a, b| {

@@ -3,23 +3,37 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 
 use rusqlite::Connection;
 
-use super::{clip_text, MAX_EMBED_TEXT_CHARS};
+use super::{split_embedding_text, EMBEDDING_CHUNK_CHARS, EMBEDDING_OVERLAP_CHARS};
 use crate::error::{KeystaveError, Result};
 use crate::graph::{GraphDb, MAIN_BRANCH};
 use crate::mode::{NodeClass, NodeMaturity};
-use crate::vault::Vault;
+use crate::vault::{Vault, ORGANIZER_SUMMARY_CHARS};
 
 #[derive(Debug, Clone)]
 pub(super) struct IndexableNodeDoc {
     pub(super) node_id: String,
     pub(super) branch_id: String,
     pub(super) tier: String,
-    pub(super) text: String,
+    pub(super) chunks: Vec<String>,
     pub(super) text_hash: String,
+    // Byte ranges relative to the corresponding chunks. Omitted for short
+    // cases where the organizer already includes the complete node.
+    body_spans: Vec<Range<usize>>,
+}
+
+impl IndexableNodeDoc {
+    pub(super) fn excerpt(&self, window: usize) -> &str {
+        self.body_spans
+            .get(window)
+            .and_then(|span| self.chunks[window].get(span.clone()))
+            .unwrap_or_default()
+            .trim()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -77,7 +91,7 @@ fn format_case_node_text(
     kind: &str,
     content: &str,
     entities: &[String],
-) -> String {
+) -> (String, Option<Range<usize>>) {
     let mut parts = Vec::with_capacity(5);
     let t = case_title.trim();
     if !t.is_empty() {
@@ -95,14 +109,24 @@ fn format_case_node_text(
     if !k.is_empty() {
         parts.push(format!("[{k}]"));
     }
+    let mut text = parts.join(" ");
     let body = content.trim();
-    if !body.is_empty() {
-        parts.push(body.to_string());
+    if !body.is_empty() && !text.is_empty() {
+        text.push(' ');
     }
+    let start = text.len();
+    text.push_str(body);
+    let body_range = content
+        .chars()
+        .nth(ORGANIZER_SUMMARY_CHARS)
+        .map(|_| start..text.len());
     if !entities.is_empty() {
-        parts.push(format!("[entities: {}]", entities.join(", ")));
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&format!("[entities: {}]", entities.join(", ")));
     }
-    clip_text(&parts.join(" "), MAX_EMBED_TEXT_CHARS)
+    (text, body_range)
 }
 
 fn format_principle_text(title: &str, tags: &[String], content: &str) -> String {
@@ -123,11 +147,37 @@ fn format_principle_text(title: &str, tags: &[String], content: &str) -> String 
     if !body.is_empty() {
         parts.push(body.to_string());
     }
-    clip_text(&parts.join(" "), MAX_EMBED_TEXT_CHARS)
+    parts.join(" ")
 }
 
-fn hash_embed_text(text: &str) -> String {
-    blake3::hash(text.as_bytes()).to_hex().to_string()
+fn node_chunks(
+    text: String,
+    body: Option<Range<usize>>,
+) -> (Vec<String>, String, Vec<Range<usize>>) {
+    // Hash the whole document before splitting, so edits beyond the first
+    // window invalidate both the vector row and any what-if inheritance.
+    let hash = blake3::hash(text.as_bytes()).to_hex();
+    let windows = split_embedding_text(&text);
+    if windows.len() == 1 {
+        return (vec![text], hash.to_string(), body.into_iter().collect());
+    }
+    // A legacy single-vector row can have the same full-text hash for text
+    // between the new window size and the former prefix cutoff.
+    let key = format!("chunks-{EMBEDDING_CHUNK_CHARS}-{EMBEDDING_OVERLAP_CHARS}:{hash}");
+    let mut chunks = Vec::with_capacity(windows.len());
+    let mut body_spans = Vec::new();
+    for window in windows.into_iter().filter(|s| !s.trim().is_empty()) {
+        if let Some(range) = &body {
+            // Every window is a slice of this exact string. Intersect its
+            // bytes with the body, excluding the title, tags, kind and entities.
+            let offset = window.as_ptr() as usize - text.as_ptr() as usize;
+            let start = range.start.saturating_sub(offset).min(window.len());
+            let end = range.end.saturating_sub(offset).min(window.len());
+            body_spans.push(start..end);
+        }
+        chunks.push(window.to_owned());
+    }
+    (chunks, key, body_spans)
 }
 
 /// Reads indexable nodes (Tier-2 `case` and Tier-3 `principle`) from `graph.sqlite` (read-only).
@@ -247,12 +297,13 @@ fn collect_indexable_docs_from_graph(
                     continue;
                 }
             }
-            let text = if tier == "principle" {
-                if let Some((ptitle, ptags, pcontent)) = prin_meta.get(&node_id) {
+            let (text, body) = if tier == "principle" {
+                let formatted = if let Some((ptitle, ptags, pcontent)) = prin_meta.get(&node_id) {
                     format_principle_text(ptitle, ptags, pcontent)
                 } else {
                     format_principle_text("", &[], &content)
-                }
+                };
+                (formatted, None)
             } else {
                 let (ctitle, ctags) = case_meta
                     .get(&case_id)
@@ -267,7 +318,7 @@ fn collect_indexable_docs_from_graph(
             if text.trim().is_empty() {
                 continue;
             }
-            let text_hash = hash_embed_text(&text);
+            let (chunks, text_hash, body_spans) = node_chunks(text, body);
             if only_branch == Some(branch_id.as_str()) {
                 active_branch_hashes.insert(node_id.clone(), text_hash.clone());
                 active_branch_meta.insert(
@@ -289,7 +340,8 @@ fn collect_indexable_docs_from_graph(
                 node_id: node_id.clone(),
                 branch_id: branch_id.clone(),
                 tier,
-                text,
+                chunks,
+                body_spans,
                 text_hash: text_hash.clone(),
             };
             if branch_id == MAIN_BRANCH {

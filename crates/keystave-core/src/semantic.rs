@@ -54,10 +54,10 @@ pub use config::{
 };
 pub use index::{vectors_db_path, VECTORS_DB_FILE};
 pub use provider::{prefetch_mcp_recall_seeds, PrecomputedSemanticRecall, SemanticSeedProvider};
-pub(crate) use scheduler::schedule_cli_background_sync;
+pub(crate) use scheduler::{schedule_cli_background_sync, schedule_cli_source_check};
 pub use search::{
-    search_semantic_seeds, search_semantic_seeds_detailed, search_semantic_seeds_with_query_cache,
-    SemanticQueryVecCache,
+    search_organizer_seeds, search_semantic_seeds, search_semantic_seeds_detailed,
+    search_semantic_seeds_with_query_cache, OrganizerHit, OrganizerSearch, SemanticQueryVecCache,
 };
 pub use source_index::{
     chunk_source_text, search_source_vectors, source_vectors_db_path, sync_source_vectors,
@@ -65,7 +65,30 @@ pub use source_index::{
 };
 pub use sync::{sync_project_vectors, SemanticSyncStats};
 
-const MAX_EMBED_TEXT_CHARS: usize = 2_000;
+const EMBEDDING_CHUNK_CHARS: usize = 1_800;
+const EMBEDDING_OVERLAP_CHARS: usize = EMBEDDING_CHUNK_CHARS / 20;
+const EMBED_BATCH_SIZE: usize = 32;
+
+/// Split graph documents, queries and oversized source lines on UTF-8 boundaries.
+/// Overlap protects phrases that would otherwise straddle two windows. Keeping
+/// borrowed slices avoids building a per-character offset table for large notes.
+fn split_embedding_text(mut text: &str) -> Vec<&str> {
+    let mut windows = Vec::new();
+    while let Some((end, _)) = text.char_indices().nth(EMBEDDING_CHUNK_CHARS) {
+        let chunk = &text[..end];
+        windows.push(chunk);
+        // A full window always has strictly more characters than the overlap.
+        let (next, _) = chunk
+            .char_indices()
+            .nth_back(EMBEDDING_OVERLAP_CHARS - 1)
+            .unwrap();
+        text = &text[next..];
+    }
+    if !text.is_empty() {
+        windows.push(text);
+    }
+    windows
+}
 
 fn clip_text(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()

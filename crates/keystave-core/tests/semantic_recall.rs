@@ -204,7 +204,7 @@ fn handle_mock_http_connection(
     let dims = if model.contains("6d") { 6 } else { 4 };
 
     match (mode, path) {
-        ("ollama" | "ollama_alt", "/api/embed") => {
+        ("ollama" | "ollama_alt" | "reject_tail", "/api/embed") => {
             let inputs: Vec<String> = req_val
                 .get("input")
                 .and_then(Value::as_array)
@@ -217,6 +217,10 @@ fn handle_mock_http_connection(
                 .unwrap_or_default();
             embed_requests.fetch_add(1, Ordering::Relaxed);
             embedded_texts.fetch_add(inputs.len(), Ordering::Relaxed);
+            if mode == "reject_tail" && inputs.iter().any(|s| s.contains("REJECT_LAST")) {
+                write_http_json(stream, 400, &json!({"error": "last window rejected"}));
+                return;
+            }
             let embs: Vec<Vec<f32>> = inputs
                 .iter()
                 .map(|t| {
@@ -340,6 +344,276 @@ fn write_plugins_json(ks_home: &Path, enabled: bool, settings: Value) {
         serde_json::to_string_pretty(&payload).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn long_nodes_and_principles_keep_late_evidence_and_refresh_after_tail_edits() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    let prefix = "记录。".repeat(1_400);
+    let note = |tail: &str| {
+        format!(
+            "---\ncase_id: work\ntitle: Work\n---\n\
+             - [fact] #item {prefix}{tail}\n- [fact] #short 安全\n"
+        )
+    };
+    let file = root.join(".keystave/cases/work.md");
+    fs::write(&file, note("安全")).unwrap();
+    fs::write(
+        root.join(".keystave/principles/details.md"),
+        format!(
+            "---\nprinciples_set: details\n---\n\n## [principle] #prin-x Details\n\
+             - tags: []\n- derived_from: []\n- content: {prefix}安全\n"
+        ),
+    )
+    .unwrap();
+    vault.sync_all().unwrap();
+    let search = |query: &str| {
+        let req = RecallRequest {
+            query: Some(query.into()),
+            include_principles: true,
+            ..Default::default()
+        };
+        search_semantic_seeds(&root, &home, &req, MAIN_BRANCH, None, None)
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|s| s.node_id)
+            .collect::<Vec<_>>()
+    };
+    // The first search does inline catch-up, the second reads the persisted vectors.
+    for _ in 0..2 {
+        assert_eq!(search("compliance"), ["item", "prin-x", "short"]);
+    }
+    assert_eq!(
+        search(&format!("{prefix}compliance")),
+        ["item", "prin-x", "short"]
+    );
+    let mut queries: Vec<_> = (0..35).map(|i| format!("billing {i}")).collect();
+    queries.push("compliance".to_string());
+    let req = RecallRequest {
+        queries,
+        include_principles: false,
+        ..Default::default()
+    };
+    let before = server.embed_requests.load(Ordering::Relaxed);
+    let (hits, _) = search_semantic_seeds(&root, &home, &req, MAIN_BRANCH, None, None).unwrap();
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed) - before, 2);
+    assert_eq!(hits.len(), 2, "the matching phrase was in the last batch");
+    let stats = sync_project_vectors(&root, &home, None, false, None).unwrap();
+    assert_eq!(
+        (
+            stats.total_nodes,
+            stats.indexed_nodes,
+            stats.embedded_now,
+            stats.dims
+        ),
+        (3, 3, 0, 4)
+    );
+    // Only an external edit to the final two characters of one node.
+    fs::write(&file, note("定价")).unwrap();
+    vault.sync_all().unwrap();
+    let status = inspect_semantic_status(Some(&root), &home, None, false, None);
+    assert_eq!(status.stale_or_missing_nodes, 1);
+    let stats = sync_project_vectors(&root, &home, None, false, None).unwrap();
+    assert_eq!((stats.indexed_nodes, stats.embedded_now), (3, 1));
+    assert_eq!(search("compliance"), ["prin-x", "short"]);
+    assert_eq!(search("billing"), ["item"]);
+}
+
+#[test]
+fn a_failed_late_window_does_not_overwrite_a_previously_complete_node() {
+    let server = MockEmbedServer::start("reject_tail", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    write_plugins_json(
+        &home,
+        true,
+        json!({"baseUrl": server.base_url(), "autoIndex":false}),
+    );
+    let file = root.join(".keystave/cases/work.md");
+    let original = format!(
+        "---\ncase_id: work\ntitle: Work\n---\n- [fact] #item {}安全\n",
+        "记录".repeat(35_000)
+    );
+    fs::write(&file, &original).unwrap();
+    vault.sync_all().unwrap();
+    let sync = || sync_project_vectors(&root, &home, None, false, None);
+    assert_eq!(sync().unwrap().embedded_now, 1);
+    assert!(server.embed_requests.load(Ordering::Relaxed) > 1);
+    let req = RecallRequest {
+        query: Some("compliance".into()),
+        ..Default::default()
+    };
+    let hits = || {
+        search_semantic_seeds(&root, &home, &req, MAIN_BRANCH, None, None)
+            .unwrap()
+            .0
+    };
+    assert_eq!(hits()[0].node_id, "item");
+    fs::write(&file, original.replace("安全", "REJECT_LAST")).unwrap();
+    vault.sync_all().unwrap();
+    assert!(sync()
+        .unwrap_err()
+        .to_string()
+        .contains("last window rejected"));
+    assert!(
+        hits().is_empty(),
+        "the prior hash must no longer be eligible"
+    );
+    fs::write(&file, &original).unwrap();
+    vault.sync_all().unwrap();
+    assert_eq!(sync().unwrap().embedded_now, 0);
+    assert_eq!(hits()[0].node_id, "item");
+}
+
+#[test]
+fn organizer_semantic_query_needs_source_consent_and_excludes_own_nodes_before_top_k() {
+    use keystave_core::semantic::search_organizer_seeds;
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    fs::write(
+        root.join(".keystave/cases/test.md"),
+        "---\ncase_id: test\ntitle: Test\n---\n- [fact] #a 安全\n- [fact] #b 安全\n",
+    )
+    .unwrap();
+    vault.sync_all().unwrap();
+    let mut config = json!({"baseUrl": server.base_url(), "topK":1});
+    let query = format!("{}compliance", "记录".repeat(1_400));
+    let excluded = [keystave_core::vault::OrganizerContextNode {
+        id: "a".into(),
+        owned: true,
+        kind: "fact".into(),
+        content: "安全".repeat(1200),
+        edges: Vec::new(),
+        sources: Vec::new(),
+    }];
+    let search = || search_organizer_seeds(&root, &home, &query, &excluded).unwrap();
+    write_plugins_json(&home, true, config.clone());
+    assert!(search().hits.is_empty());
+    fs::write(
+        root.join(".keystave/plugin-state.json"),
+        serde_json::to_vec(
+            &json!({"settings": {SEMANTIC_RECALL_PLUGIN_ID: {"indexSources":true}}}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        search().hits.is_empty(),
+        "project setting alone must not transmit a note"
+    );
+    config[keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+        [root.canonicalize().unwrap().to_str().unwrap()] = json!(true);
+    write_plugins_json(&home, false, config.clone());
+    assert!(search().hits.is_empty());
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), 0);
+    write_plugins_json(&home, true, config);
+    sync_project_vectors(&root, &home, None, false, None).unwrap();
+    let hits = search().hits;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].node_id, "b");
+    assert!(hits[0].excerpt.is_empty());
+}
+
+#[test]
+fn organizer_returns_the_winning_body_excerpt_and_background_index_flags() {
+    use keystave_core::semantic::search_organizer_seeds;
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    let mut settings = json!({"baseUrl": server.base_url()});
+    settings[keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+        [root.canonicalize().unwrap().to_str().unwrap()] = json!(true);
+    write_plugins_json(&home, true, settings.clone());
+    fs::write(
+        root.join(".keystave/plugin-state.json"),
+        serde_json::to_vec(
+            &json!({"settings": {SEMANTIC_RECALL_PLUGIN_ID: {"indexSources":true}}}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let long = format!("定价{}安全", "资料。".repeat(1_400));
+    let medium = format!("{}安全", "资料。".repeat(350));
+    let mut markdown = format!(
+        "---\ncase_id: test\ntitle: Test\ntags: [work]\n---\n\
+         - [fact] #long {long}\n- [fact] #medium {medium}\n"
+    );
+    for i in 0..7 {
+        markdown.push_str(&format!("- [fact] #filler-{i} 冷启动\n"));
+    }
+    let file = root.join(".keystave/cases/test.md");
+    fs::write(&file, &markdown).unwrap();
+    vault.sync_all().unwrap();
+    let search = |query: &str| search_organizer_seeds(&root, &home, query, &[]).unwrap();
+    let pending = search("compliance");
+    assert!(pending.hits.is_empty() && pending.needs_bg && !pending.needs_force);
+    settings["autoIndex"] = json!(false);
+    write_plugins_json(&home, true, settings.clone());
+    let manual = search("compliance");
+    assert!(manual.hits.is_empty() && !manual.needs_bg && !manual.needs_force);
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), 0);
+    settings["autoIndex"] = json!(true);
+    write_plugins_json(&home, true, settings);
+    sync_project_vectors(&root, &home, None, false, None).unwrap();
+
+    let result = search("compliance");
+    assert!(!result.needs_bg && !result.needs_force);
+    assert_eq!(result.hits.len(), 2);
+    let late = &result.hits[0];
+    assert_eq!(late.node_id, "long");
+    assert!(long.ends_with(&late.excerpt) && late.excerpt.ends_with("安全"));
+    assert!(late.excerpt.chars().count() <= 1800);
+    assert_eq!(result.hits[1].node_id, "medium");
+    assert_eq!(result.hits[1].excerpt, medium);
+    let early = search("billing");
+    assert_eq!(early.hits.len(), 1);
+    assert!(early.hits[0].excerpt.starts_with("定价"));
+    assert!(long.starts_with(&early.hits[0].excerpt));
+
+    // A lexical hit can contain only the first 800 characters. Its winning
+    // passage must still be available, without displacing a new top-K hit.
+    let note = "sources/Inbox/check.md";
+    vault.create_source_document(note, "安全").unwrap();
+    let context = vault.organizer_context(note, &Default::default()).unwrap();
+    let mut prior: Vec<_> = context.into_iter().filter(|n| n.id == "long").collect();
+    assert_eq!(prior.len(), 1);
+    assert!(!prior[0].content.contains("安全"));
+    let mut cfg = json!({"baseUrl": server.base_url(), "topK": 1});
+    cfg[keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+        [root.canonicalize().unwrap().to_str().unwrap()] = json!(true);
+    write_plugins_json(&home, true, cfg);
+    let refreshed = search_organizer_seeds(&root, &home, "compliance", &prior).unwrap();
+    assert_eq!(refreshed.hits.len(), 2);
+    assert_eq!(refreshed.hits[0].excerpt, late.excerpt);
+    assert_eq!(refreshed.hits[1].node_id, "medium");
+    prior[0].owned = true;
+    let refreshed = search_organizer_seeds(&root, &home, "compliance", &prior).unwrap();
+    assert_eq!(refreshed.hits.len(), 1);
+    assert_eq!(refreshed.hits[0].node_id, "medium");
+
+    // Inline catch-up must use the edited text even before a bulk sync.
+    fs::write(&file, markdown.replacen("安全", "安全修订", 1)).unwrap();
+    vault.sync_all().unwrap();
+    let changed = search("compliance");
+    assert!(changed.hits[0].excerpt.ends_with("安全修订"));
+
+    let conn = rusqlite::Connection::open(vectors_db_path(&root)).unwrap();
+    conn.execute("UPDATE node_vectors SET dims=6", []).unwrap();
+    let drift = search("compliance");
+    assert!(drift.hits.is_empty() && drift.needs_bg && drift.needs_force);
 }
 
 #[test]

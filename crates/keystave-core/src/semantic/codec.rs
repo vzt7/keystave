@@ -105,10 +105,14 @@ pub(super) fn normalize_unit_f32(raw: &[f32]) -> Result<Vec<f32>> {
 
 pub(super) fn encode_unit_f16_le(unit: &[f32]) -> Vec<u8> {
     let mut blob = Vec::with_capacity(unit.len() * 2);
+    append_unit_f16_le(&mut blob, unit);
+    blob
+}
+
+pub(super) fn append_unit_f16_le(blob: &mut Vec<u8>, unit: &[f32]) {
     for &v in unit {
         blob.extend_from_slice(&f32_to_f16(v).to_le_bytes());
     }
-    blob
 }
 
 pub(super) fn dot_unit_f32_f16_le(q_unit: &[f32], blob: &[u8]) -> f32 {

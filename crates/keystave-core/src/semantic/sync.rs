@@ -11,9 +11,8 @@ use crate::error::{KeystaveError, Result};
 use super::client::EmbeddingClient;
 use super::config::SemanticConfigOverride;
 use super::documents::{project_read_only, GraphIndexSnapshot};
-use super::index::{dominant_dimensions, VectorIndex};
-
-const EMBED_BATCH_SIZE: usize = 32;
+use super::index::{dominant_dimensions, NodeVectors, VectorIndex};
+use super::EMBED_BATCH_SIZE;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SemanticSyncStats {
@@ -90,17 +89,37 @@ pub fn sync_project_vectors(
         });
 
     let mut embedded_now = 0;
-    while embedded_now < dirty.len() && !cancelled() {
-        let end = (embedded_now + EMBED_BATCH_SIZE).min(dirty.len());
-        let chunk = &dirty[embedded_now..end];
-        let texts = chunk.iter().map(|d| d.text.clone()).collect::<Vec<_>>();
-        let vectors = client.embed_for_sync(&texts)?;
-        // The worker can be cancelled while blocked on the provider.
-        if cancelled() {
-            break;
+    'sync: while embedded_now < dirty.len() && !cancelled() {
+        // Batch by embedding windows but commit whole nodes. If a single
+        // node needs multiple requests, a failed tail leaves its old row intact.
+        let mut end = embedded_now;
+        let mut count = 0;
+        while end < dirty.len() {
+            let next = count + dirty[end].chunks.len();
+            if next > EMBED_BATCH_SIZE && end > embedded_now {
+                break;
+            }
+            end += 1;
+            count = next;
         }
-        index.write_batch(&model_key, chunk, &vectors)?;
-        let batch_dims = vectors[0].len();
+        let chunk = &dirty[embedded_now..end];
+        let mut texts = chunk.iter().flat_map(|d| d.chunks.iter().cloned());
+        let mut vectors = Vec::with_capacity(count);
+        while vectors.len() < count {
+            let inputs = texts.by_ref().take(EMBED_BATCH_SIZE).collect::<Vec<_>>();
+            vectors.extend(client.embed_for_sync(&inputs)?);
+            if cancelled() {
+                break 'sync;
+            }
+        }
+        let packed = NodeVectors::pack(chunk, &vectors)?;
+        let batch_dims = packed.dims;
+        if embedded_now > 0 && dims != batch_dims {
+            return Err(KeystaveError::InvalidInput(
+                "Embedding dimensions changed during sync".into(),
+            ));
+        }
+        index.write_batch(&model_key, chunk, &packed)?;
         // A model tag can keep its name and change dimensions. Re-embed the
         // previously valid rows if the first response exposes such a change.
         if embedded_now == 0 && dims != batch_dims {

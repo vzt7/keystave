@@ -383,3 +383,73 @@ fn validation_is_atomic_and_never_hijacks_an_existing_document() {
         .is_err());
     assert_eq!(fs::read_to_string(file).unwrap(), user);
 }
+
+#[test]
+fn a_semantic_hit_is_a_read_only_target_bound_to_the_full_current_node() {
+    use keystave_core::semantic::OrganizerHit;
+    let (tmp, mut vault) = fixture();
+    let file = tmp.path().join(".keystave/cases/manual.md");
+    let prefix = "甲".repeat(2200);
+    let save = |suffix: &str| {
+        fs::write(
+            &file,
+            format!("---\ncase_id: manual\ntitle: Manual\n---\n- [fact] #prior {prefix}{suffix}\n"),
+        )
+        .unwrap();
+    };
+    save("住宅区晚间禁止喧哗");
+    let state = OrganizerState::default();
+    let regular = vault.organizer_context(PATH, &state).unwrap();
+    assert!(regular.iter().all(|n| n.id != "prior"));
+    let hit = OrganizerHit {
+        node_id: "prior".into(),
+        excerpt: "住宅区晚间禁止喧哗".into(),
+    };
+    let (context, matches) = vault.organizer_matches(&[hit]).unwrap();
+    assert_eq!(context.len(), 1);
+    assert_eq!(context[0].content, "住宅区晚间禁止喧哗");
+    assert!(!context[0].owned);
+
+    let mut linked = proposal();
+    linked.nodes[0].edges.push(OrganizerEdge {
+        relation: "links".into(),
+        target: "prior".into(),
+    });
+    assert!(vault
+        .apply_organizer(PATH, NOTE, &state, linked.clone())
+        .is_err());
+    let mut overwrite = linked.clone();
+    overwrite.nodes[0].key = "prior".into();
+    assert!(vault
+        .apply_organizer_with_matches(PATH, NOTE, &state, overwrite, &matches)
+        .is_err());
+
+    // A simultaneous external edit may leave the entire prefix intact.
+    save("住宅区暂停开放");
+    assert!(vault
+        .apply_organizer_with_matches(PATH, NOTE, &state, linked.clone(), &matches)
+        .is_err());
+    assert!(!tmp.path().join(CASE).exists());
+    let unchanged = fs::read(&file).unwrap();
+    let first = vault
+        .apply_organizer_with_matches(PATH, NOTE, &state, proposal(), &matches)
+        .unwrap();
+    assert_eq!(
+        first.edges, 1,
+        "unused stale candidates must not block a save"
+    );
+    let (_, fresh) = vault
+        .organizer_matches(&[OrganizerHit {
+            node_id: "prior".into(),
+            excerpt: String::new(),
+        }])
+        .unwrap();
+    let saved = vault
+        .apply_organizer_with_matches(PATH, NOTE, &first.state, linked, &fresh)
+        .unwrap();
+    assert_eq!(saved.edges, 2);
+    assert!(fs::read_to_string(tmp.path().join(CASE))
+        .unwrap()
+        .contains("-> links: #prior"));
+    assert_eq!(fs::read(file).unwrap(), unchanged);
+}

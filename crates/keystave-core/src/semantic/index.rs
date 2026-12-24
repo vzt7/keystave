@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 
 use crate::error::{KeystaveError, Result};
 
-use super::codec::encode_unit_f16_le;
+use super::codec::append_unit_f16_le;
 use super::documents::IndexableNodeDoc;
 
 pub const VECTORS_DB_FILE: &str = "vectors.sqlite";
@@ -28,6 +28,38 @@ pub fn vectors_db_path(project_root: &Path) -> PathBuf {
 }
 
 pub(super) type VectorMetadata = HashMap<(String, String), StoredVectorMeta>;
+
+/// One row per node, with consecutive unit vectors of the same dimension.
+/// A single-window row has exactly the legacy encoding. A node spanning
+/// multiple provider requests is published only after all windows succeeded.
+pub(super) struct NodeVectors {
+    pub(super) dims: usize,
+    pub(super) blobs: Vec<Vec<u8>>,
+}
+
+impl NodeVectors {
+    pub(super) fn pack(docs: &[IndexableNodeDoc], vectors: &[Vec<f32>]) -> Result<Self> {
+        let dims = vectors.first().map_or(0, Vec::len);
+        let count: usize = docs.iter().map(|d| d.chunks.len()).sum();
+        if dims == 0 || count != vectors.len() || vectors.iter().any(|v| v.len() != dims) {
+            return Err(KeystaveError::InvalidInput(
+                "Inconsistent embedding count or dimensions across node chunks".into(),
+            ));
+        }
+        let mut rows = vectors.iter();
+        let blobs = docs
+            .iter()
+            .map(|doc| {
+                let mut blob = Vec::with_capacity(doc.chunks.len() * dims * 2);
+                for vector in rows.by_ref().take(doc.chunks.len()) {
+                    append_unit_f16_le(&mut blob, vector);
+                }
+                blob
+            })
+            .collect();
+        Ok(Self { dims, blobs })
+    }
+}
 
 /// Detect mixed dimensions under the same model key (e.g. an updated Ollama
 /// model). Status and bulk sync must agree about which rows need replacing.
@@ -136,9 +168,9 @@ impl VectorIndex {
         &mut self,
         model_key: &str,
         docs: &[IndexableNodeDoc],
-        vectors: &[Vec<f32>],
+        vectors: &NodeVectors,
     ) -> Result<()> {
-        if docs.len() != vectors.len() {
+        if docs.len() != vectors.blobs.len() {
             return Err(KeystaveError::InvalidInput(
                 "Embedding batch size mismatch".into(),
             ));
@@ -156,15 +188,15 @@ impl VectorIndex {
                     node_id, branch_id, tier, model_key, text_hash, dims, vector_f16, updated_at
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
-            for (doc, unit_vec) in docs.iter().zip(vectors) {
+            for (doc, blob) in docs.iter().zip(&vectors.blobs) {
                 stmt.execute(params![
                     doc.node_id,
                     doc.branch_id,
                     doc.tier,
                     model_key,
                     doc.text_hash,
-                    unit_vec.len() as i64,
-                    encode_unit_f16_le(unit_vec),
+                    vectors.dims as i64,
+                    blob,
                     now,
                 ])?;
             }

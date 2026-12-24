@@ -257,6 +257,36 @@ test("MCP follows structured writes in a mixed batch without guessing from title
   expect(wb.autoFollowExternalAgent).toBe(false);
 });
 
+test.each(["MCP pause", "canvas gesture", "built-in pause"])("%s stops the in-flight camera at the displayed frame", async action => {
+  render(<AgentGuideIsland />);
+  if (action === "built-in pause") await navigateForAgent("focus_node", "d-401");
+  else await publish(mcpEdit("moving"));
+  const origin = guide().origin;
+  expect(origin).not.toBeNull();
+  const frame = {
+    panX: 442, panY: 228, zoom: 0.4, cameraYaw: 0.2, cameraPitch: 0.6, activeSandboxLookAtZ: 11,
+    targetPanX: 760, targetPanY: 70, targetZoom: 0.62, targetCameraYaw: 0.4, targetCameraPitch: 0.7,
+    targetSandboxLookAtZ: 25, panVelX: 24, panVelY: -10, logZoomVelocity: 2, cameraTimelineLeadSec: 0.5,
+  };
+  const saved = Object.fromEntries(Object.keys(frame).map(k => [k, wb[k as keyof typeof frame]]));
+  try {
+    Object.assign(wb, frame);
+    const toggle = action === "built-in pause" ? btn("toggle") : document.getElementById("mcp-guide-toggle")!;
+    if (action === "canvas gesture") fireEvent.pointerDown(canvas());
+    else fireEvent.click(toggle);
+    expect(guide().origin).toBe(origin);
+    expect([wb.targetPanX, wb.targetPanY, wb.targetZoom]).toEqual([442, 228, 0.4]);
+    expect([wb.targetCameraYaw, wb.targetCameraPitch, wb.targetSandboxLookAtZ]).toEqual([0.2, 0.6, 11]);
+    expect([wb.panVelX, wb.panVelY, wb.logZoomVelocity, wb.cameraTimelineLeadSec]).toEqual([0, 0, 0, 0]);
+    // Resuming must not interrupt a new zoom started by the user.
+    wb.targetZoom = 1.2;
+    fireEvent.click(toggle);
+    expect(wb.targetZoom).toBe(1.2);
+  } finally {
+    Object.assign(wb, saved);
+  }
+});
+
 test("the separate MCP switch works without BYOK, persists, and resumes future writes only", async () => {
   hudStore.getState().setSnapshot({ ...wb.SNAP!, byok: { byok_configured: false } } as RuntimeSnapshot);
   render(<AgentGuideIsland />);

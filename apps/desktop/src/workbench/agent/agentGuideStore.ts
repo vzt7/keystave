@@ -37,18 +37,35 @@ export function beginAgentGuideTurn(messageId: string) {
   };
 }
 
-function interruptVisit() {
-  if (agentGuideStore.getState().origin) cancelPendingLayoutFit();
+function interruptVisit(pausing: boolean) {
+  const { origin } = agentGuideStore.getState();
+  if (origin) cancelPendingLayoutFit();
+  if (origin && pausing && wb.activeCanvasViewId === "builtin") {
+    // A reveal resolves as soon as it sets the destination. The camera springs
+    // can still be moving when the next pointer or wheel event takes control.
+    wb.targetPanX = wb.panX;
+    wb.targetPanY = wb.panY;
+    wb.targetZoom = wb.zoom;
+    wb.panVelX = wb.panVelY = wb.logZoomVelocity = 0;
+    wb.targetCameraYaw = wb.cameraYaw;
+    wb.targetCameraPitch = wb.cameraPitch;
+    wb.targetSandboxLookAtZ = wb.activeSandboxLookAtZ;
+    wb.orbitPivotLock = null;
+    wb.isCameraResettingOrbit = false;
+    wb.cameraTimelineLeadSec = 0;
+    wb.dimensionMorphPlan = null;
+  }
   agentGuideStore.setState(({ revision }) => ({ revision: revision + 1, restoring: false }));
 }
 
 export function setAgentFollowing(following: boolean) {
-  if (agentGuideStore.getState().owner !== "mcp") interruptVisit();
+  const state = agentGuideStore.getState();
+  if (state.owner !== "mcp") interruptVisit(state.following && !following);
   agentGuideStore.setState({ following });
 }
 
 export function setMcpFollowing(following: boolean) {
-  if (agentGuideStore.getState().owner === "mcp") interruptVisit();
+  if (agentGuideStore.getState().owner === "mcp") interruptVisit(wb.autoFollowExternalAgent && !following);
   if (wb.autoFollowExternalAgent === following) return;
   if (following && agentGuideStore.getState().owner === "mcp") agentGuideStore.setState({ firstJump: true });
   wb.autoFollowExternalAgent = following;

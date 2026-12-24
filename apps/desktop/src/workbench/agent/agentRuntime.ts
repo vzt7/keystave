@@ -21,6 +21,8 @@ import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { computeAgentContextItems, ensureCanvasStageForAgentAction } from "./agentContext.ts";
+import { visitAgentTarget } from "./agentGuide.ts";
+import { captureAgentGuideOrigin } from "./agentGuideOrigin.ts";
 import { createTauriRelayLlmStream } from "./agentRelay.ts";
 import { captureExecution } from "./agentWriteModel.ts";
 
@@ -195,6 +197,7 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   },
   executeWhatIfBranch: async (params, origin) => {
     const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
+    const beforeWrite = captureAgentGuideOrigin();
     const receipt = await callWriteWithReceipt("create_what_if_branch", {
       branch_slug: cleanSlug,
       pivot_node_id: params.pivot_node_id,
@@ -204,19 +207,21 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       ...(params.initial_relation ? { initial_relation: params.initial_relation } : {}),
     }, origin);
     if (wb.SNAP?.active_branch_id === receipt.branch_id) {
-      ensureCanvasStageForAgentAction();
-      wb.showAllWhatIfBranches = false;
-      setActiveBottomDockTab("what-if");
-      applyBottomDockOpenState("click_inside");
-      renderWhatIfBottomDock(true);
-      revealOnCanvas({
-        kind: "whatIf",
-        focus: {
-          kind: "branch",
-          branchId: receipt.branch_id,
-          pivotNodeId: receipt.pivot_node_id,
-        },
-      });
+      await visitAgentTarget(true, async () => {
+        ensureCanvasStageForAgentAction();
+        wb.showAllWhatIfBranches = false;
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        renderWhatIfBottomDock(true);
+        revealOnCanvas({
+          kind: "whatIf",
+          focus: {
+            kind: "branch",
+            branchId: receipt.branch_id,
+            pivotNodeId: receipt.pivot_node_id,
+          },
+        });
+      }, beforeWrite);
     }
     return { ...params, ...receipt };
   },

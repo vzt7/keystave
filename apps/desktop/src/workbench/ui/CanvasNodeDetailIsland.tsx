@@ -50,6 +50,7 @@ import {
   withActiveBranchStatus,
 } from "../canvas/selection.ts";
 import { findSceneNode, formatNodeHumanSummary, formatNodeIdHoverTooltip, showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -962,6 +963,12 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           )
       : [], [detailState.selectedNodeIds, snap, lang]);
 
+  const hasMultiple = detailState.selectedNodeIds.length > 1;
+  const selectedCount = hasMultiple ? multiSelectNodes.length : detailState.selectedNodeIds.length;
+  const discussSelection = () => hooks.discussNodesWithAgent(
+    hasMultiple ? multiSelectNodes.map(item => item.id) : detailState.selectedNodeIds,
+  );
+
   if (!hostEl) return null;
   return createPortal(
     <>
@@ -1077,6 +1084,35 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
       >
         {focusedModel ? (
           <>
+            {metrics.activeCanvasViewId === "builtin" && selectedCount > 0 ? (
+              <div className="ks-nd-selection">
+                <div className="ks-nd-selection-info">
+                  <span role="status">{tf("canvas.selectionCount", { n: selectedCount })}</span>
+                  <span>{t(selectedCount > 1 ? "canvas.toggleSelectionHint" : "canvas.multiSelectHint")}</span>
+                </div>
+                <div className="ks-nd-selection-actions">
+                  <button
+                    type="button"
+                    className="ks-nd-action-btn"
+                    data-nd-action="discuss"
+                    title={t("canvas.discussSelectionTip")}
+                    onClick={discussSelection}
+                  >
+                    <Icon name="chat" className="ks-nd-action-icon" />
+                    {t("canvas.discussSelection")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ks-nd-action-btn"
+                    data-nd-action="clear"
+                    title={t("canvas.clearSelectionTip")}
+                    onClick={handleCloseInspector}
+                  >
+                    {t("canvas.clearSelection")} <kbd>Esc</kbd>
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {multiSelectNodes.length > 1 ? (
               <div ref={ndTabsRef} className="ks-nd-tabs" role="tablist">
                 <span className="ks-tab-slider ks-nd-tab-slider" data-slot="tab-slider" aria-hidden="true" />

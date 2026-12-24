@@ -190,6 +190,8 @@
   pointer-events: auto;
   transition: var(--ks-nd-inspector-settle-transition);
 }
+/* Board cards contain dense prose that would show through an idle inspector. */
+.ks-graph-pane[data-canvas-view="ext.board-view"] .ks-nd-inspector[data-open="true"],
 .ks-nd-inspector[data-open="true"][data-fresh="true"],
 .ks-nd-inspector[data-open="true"]:hover,
 .ks-nd-inspector[data-open="true"]:has(:focus-visible) {
@@ -223,7 +225,7 @@
 }
 .ks-graph-pane:not([data-canvas-view="builtin"]) .ks-nd-inspector[data-dock-mode="right"] {
   top: 86px;
-  max-height: calc(100% - 170px);
+  max-height: calc(100% - 182px);
 }
 .ks-graph-pane[data-bottom-dock-open="true"] .ks-nd-inspector[data-dock-mode="right"] {
   max-height: calc(100% - 200px);
@@ -232,7 +234,7 @@
   max-height: calc(100% - 238px);
 }
 .ks-graph-pane[data-bottom-dock-open="true"]:not([data-canvas-view="builtin"]) .ks-nd-inspector[data-dock-mode="right"] {
-  max-height: calc(100% - 238px);
+  max-height: calc(100% - 250px);
 }
 .ks-nd-inspector[data-dock-mode="right"][data-open="true"] {
   transform: translate3d(0, 0, 0) scale(1);
@@ -262,11 +264,11 @@
 .ks-graph-pane[data-bottom-dock-open="true"] .ks-nd-inspector[data-dock-mode="bottom"][data-narrow="true"] {
   max-height: min(300px, calc(100% - 210px));
 }
-.ks-graph-pane:not([data-canvas-view="builtin"]) .ks-nd-inspector[data-dock-mode="bottom"][data-multi-select="true"] {
+.ks-graph-pane:not([data-canvas-view="builtin"]) .ks-nd-inspector[data-dock-mode="bottom"] {
   bottom: 96px;
   max-height: min(254px, calc(100% - 158px));
 }
-.ks-graph-pane[data-bottom-dock-open="true"]:not([data-canvas-view="builtin"]) .ks-nd-inspector[data-dock-mode="bottom"][data-multi-select="true"] {
+.ks-graph-pane[data-bottom-dock-open="true"]:not([data-canvas-view="builtin"]) .ks-nd-inspector[data-dock-mode="bottom"] {
   bottom: 164px;
   max-height: min(222px, calc(100% - 224px));
 }
@@ -314,6 +316,54 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+/* Selection actions stay above the scrolling details, even with only one node. */
+.ks-nd-selection {
+  display: flex;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.ks-nd-selection-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  align-items: center;
+  flex: 1 1 92px;
+  color: var(--text-secondary);
+  font-size: var(--fs-2xs);
+  line-height: 15px;
+}
+.ks-nd-selection-info [role="status"] {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ks-nd-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ks-nd-selection [data-nd-action="discuss"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.ks-nd-selection [data-nd-action="discuss"]:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+.ks-nd-selection [data-nd-action="clear"] {
+  padding-inline: 6px;
+}
+.ks-nd-selection kbd {
+  font: var(--fs-2xs) var(--font-mono);
+  color: var(--text-secondary);
 }
 
 /* ── Multi-Select Tab Strip ── */

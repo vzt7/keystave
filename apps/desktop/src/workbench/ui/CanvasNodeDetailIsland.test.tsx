@@ -23,6 +23,7 @@ import { getCurrentCanvasSelectionState, pruneHistoricalSelection, syncCanvasSel
 import { resolveStaleReviewActions, resolveStructuredInspectorActions } from "../canvas/detailCard/detailCardModel.ts";
 import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
 import { findSceneNode, findSnapNode } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -304,6 +305,7 @@ test("relation text and hover titles follow the focused branch and same-size sce
 });
 
 test("a canvas click and Shift-click preserve same-ID branch steps across inspector tabs", () => {
+  const discuss = vi.spyOn(hooks, "discussNodesWithAgent").mockImplementation(() => {});
   const { SNAP, renderedNodeHitBoxes, showAllWhatIfBranches, zoom, panX, panY } = wb;
   const prevHud = hudStore.getState().snapshot;
   try {
@@ -330,6 +332,12 @@ test("a canvas click and Shift-click preserve same-ID branch steps across inspec
     wireCanvasClick(canvas, new CanvasPointerState());
     const click = (clientX: number, shiftKey = false) => fireEvent.click(canvas, { clientX, clientY: 20, shiftKey });
     click(120);
+    const summary = () => inspector.querySelector(".ks-nd-selection")!.textContent;
+    expect(summary()).toContain("Shift");
+    expect(summary()).toContain("Esc");
+    expect(summary()).toContain("1");
+    fireEvent.click(inspector.querySelector('[data-nd-action="discuss"]')!);
+    expect(discuss).toHaveBeenCalledWith(["d-301::what-if/clone"]);
     expect(inspector.textContent).toContain(clone.content);
     expect(inspector.querySelector('[data-nd-action="open-doc"], [data-nd-open-doc]')).toBeNull();
     expect(wb.pendingCanvasEditorJump).toBeNull();
@@ -338,6 +346,9 @@ test("a canvas click and Shift-click preserve same-ID branch steps across inspec
     expect(pivot()?.wx).toBe(100);
     expect(findNodeHitBox(wb.renderedNodeHitBoxes, main.node_id, "what-if/absent")).toBeUndefined();
     click(20, true);
+    expect(summary()).toContain("2");
+    fireEvent.click(inspector.querySelector('[data-nd-action="discuss"]')!);
+    expect(discuss).toHaveBeenLastCalledWith(["d-301::what-if/clone", "d-301"]);
     expect(inspector.querySelector('[data-nd-action="open-doc"]')).not.toBeNull();
     expect(pivot()?.wx).toBe(0);
     expect(getCurrentCanvasSelectionState().pinnedDetailNodeIds).toHaveLength(2);
@@ -358,7 +369,15 @@ test("a canvas click and Shift-click preserve same-ID branch steps across inspec
     click(20);
     expect(wb.focusedNodeKey).toBe(main.node_id);
     expect(wb.pinnedDetailNodeIds.size).toBe(0);
+    click(120, true);
+    fireEvent.click(inspector.querySelector('[data-nd-action="clear"]')!);
+    expect(getCurrentCanvasSelectionState()).toEqual({
+      selectedNodeIds: [], pinnedDetailNodeIds: [], focusedNodeId: null,
+    });
+    expect(inspector.dataset.open).toBe("false");
+    expect(discuss).toHaveBeenCalledTimes(2);
   } finally {
+    discuss.mockRestore();
     Object.assign(wb, { SNAP, renderedNodeHitBoxes, showAllWhatIfBranches, zoom, panX, panY });
     act(() => { hudStore.setState({ snapshot: prevHud }); });
   }
@@ -788,6 +807,9 @@ test("Floating inspector animates in at full clarity before settling semi-transp
   expect(restOpacity).toBeLessThan(0.9);
   expect(openMatch![1]).toContain("--ks-nd-inspector-settle-transition");
 
+  expect(nodeDetailCss).toContain(
+    '.ks-graph-pane[data-canvas-view="ext.board-view"] .ks-nd-inspector[data-open="true"],',
+  );
   const activeRuleMatch =
     /\.ks-nd-inspector\[data-open="true"\]\[data-fresh="true"\],\s*\.ks-nd-inspector\[data-open="true"\]:hover[\s\S]*?\{([^}]+)\}/.exec(
       nodeDetailCss,

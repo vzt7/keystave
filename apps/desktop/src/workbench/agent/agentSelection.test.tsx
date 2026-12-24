@@ -29,6 +29,8 @@ afterEach(() => {
   wb.agentFollowCanvas = true;
   wb.showAllWhatIfBranches = false;
   wb.agentPinnedContext = [];
+  wb.agentIntentOverride = null;
+  document.body.replaceChildren();
   wb.agentLockedNodeId = null;
   wb.agentDismissedContext.clear();
   select();
@@ -127,4 +129,34 @@ test("discussing board twins pins the two displayed identities even with canvas 
   removeAgentContextKey("node:a");
   expect(context()).not.toContain("first");
   expect(context()).toContain("alternate");
+});
+
+test("discussing a selection preserves an existing draft, intent, cursor and unrelated pinned references", () => {
+  const input = document.createElement("textarea");
+  input.id = "agent-composer-input";
+  document.body.appendChild(input);
+  wb.agentIntentOverride = "weave";
+  wb.agentPinnedContext = [{
+    key: "doc:sources/intro.md", kind: "doc", label: "intro", value: "sources/intro.md",
+    pinned: true, removable: true,
+  }];
+  wb.agentDismissedContext.add("node:a");
+  const historyLength = wb.agentChatHistory.length;
+  for (const draft of ["保留第一行\n第二行继续编辑", "  "]) {
+    input.value = draft;
+    input.setSelectionRange(0, 1, "backward");
+    input.blur();
+    discussNodesWithAgent(["a", "b", "b"]);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe(draft);
+    expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([0, 1, "backward"]);
+    expect(wb.agentIntentOverride).toBe("weave");
+    expect(keys()).toEqual(["doc:sources/intro.md", "node:a", "node:b"]);
+    expect(wb.agentChatHistory).toHaveLength(historyLength);
+  }
+  input.value = "";
+  discussNodesWithAgent(["a", "b"]);
+  expect(input.value).toMatch(/#a.*#b/);
+  expect(wb.agentIntentOverride).toBe("ask");
+  expect(wb.agentChatHistory).toHaveLength(historyLength);
 });

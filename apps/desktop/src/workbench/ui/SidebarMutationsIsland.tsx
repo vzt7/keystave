@@ -12,8 +12,7 @@ import {
   summarizeActivityCounts,
   type AgentActivityFilter,
 } from "../agent/agentActivityModel.ts";
-import { discussMutationWithAgent } from "../agent/agentFeedActions.ts";
-import { focusNodeFromAgent } from "../agent/agentSkills.ts";
+import { discussMutationWithAgent, navigateForAgent } from "../agent/agentFeedActions.ts";
 import {
   classifyMutationOperation,
   formatDocHumanTitle,
@@ -278,7 +277,7 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                       data-mut-focus={focusNode}
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        focusNodeFromAgent(focusNode);
+                        void navigateForAgent("focus_node", focusNode, false);
                       }}
                     >
                       <Icon name="target" />

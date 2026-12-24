@@ -1155,26 +1155,71 @@ body.ks-board-dragging {
   border-color: rgba(129, 140, 248, 0.3);
 }
 
-/* ── 5. Multi-Select Floating Bar ── */
+/* The view host ends above the 36px dock header. Keep the strip in the gap
+   below the shared inspector, including when the dock expands. */
 .ks-board-selection-bar {
   position: absolute;
   left: 50%;
-  bottom: 50px;
+  bottom: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  overflow-x: auto;
+  scrollbar-width: none;
   transform: translate3d(-50%, 0, 0);
   z-index: 20;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px 5px 12px;
+  padding: 4px 8px 4px 12px;
   border-radius: 8px;
   background: var(--surface-popover, #121218);
   border: 1px solid var(--border-popover, rgba(255, 255, 255, 0.14));
   box-shadow: var(--shadow-popover, 0 18px 44px rgba(0, 0, 0, 0.78));
-  transition: bottom 0.2s var(--ease-spring);
 }
 
+.ks-board-selection-bar::-webkit-scrollbar { display: none; }
+
 .ks-graph-pane[data-bottom-dock-open="true"] .ks-board-selection-bar {
-  bottom: 118px;
+  bottom: 76px;
+}
+
+.ks-board-sel-info {
+  display: grid;
+  gap: 0;
+  white-space: nowrap;
+  font-size: var(--fs-2xs);
+  line-height: 14px;
+  color: var(--text-secondary);
+}
+
+.ks-board-sel-btn kbd {
+  font: var(--fs-2xs) var(--font-mono);
+}
+
+.ks-board-selection-bar[data-compact="true"] {
+  gap: 4px;
+  padding-inline: 6px;
+}
+
+.ks-board-selection-bar[data-compact="true"] .ks-board-sel-btn {
+  padding-inline: 6px;
+}
+
+.ks-board-selection-bar[data-compact="true"] [data-board-sel-action="locate"] span,
+.ks-board-selection-bar[data-tight="true"] [data-board-sel-action="discuss"] svg {
+  display: none;
+}
+
+.ks-board-selection-bar[data-tight="true"] .ks-board-sel-btn {
+  padding-inline: 4px;
+  font-size: var(--fs-2xs);
+}
+
+.ks-board-selection-bar[data-tight="true"] [data-board-sel-action="clear"] {
+  flex-direction: column;
+  gap: 0;
+  line-height: 12px;
 }
 
 .ks-board-sel-count {

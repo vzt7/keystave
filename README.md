@@ -20,7 +20,9 @@ Keystave is a local knowledge workspace. Start with a few words in chat, a quick
 You tell your agent, “Book club starts Friday at 7:30. Three people work until 7.” Later, you add, “The last bus leaves at 9. Update the plan.” Your agent can link both notes to the meeting time.
 
 - **Explore on your own.** Follow the links from the meeting time to the original notes. Use the timeline to see what you knew when you chose 7:30.
-- **Let your agent guide you.** Select the meeting time and ask the built-in agent, “Show me why we picked 7:30.” It can focus the relevant nodes and open the original notes. To explore another connection, Shift-click a second node. With **Follow canvas selection** on, you can check the references above your message before you send it.
+- **Let your agent guide you.** Select the meeting time and ask the built-in agent, “Show me why we picked 7:30.” It can focus the relevant nodes and open the original notes. Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
+
+To ask about two notes together, select one node and Shift-click the other. Choose **Discuss in Chat** to add both to your draft. Check the references above your message before sending. **Clear** removes the canvas selection and keeps the references you pinned.
 
 Want to try a Saturday afternoon instead? Compare the two plans in a **What-If** branch without changing the original. If a premise later proves wrong, mark it as disproven to see which decisions need another look.
 

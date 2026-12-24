@@ -69,6 +69,9 @@ export interface CanvasHelpControlRow {
 
 export const CANVAS_HELP_CONTROL_ROWS: readonly CanvasHelpControlRow[] = [
   { labelKey: "help.clickNode", keyLabelKey: "help.clickNodeKey" },
+  { labelKey: "help.multiSelect", keyLabelKey: "help.multiSelectKey" },
+  { labelKey: "help.clearSelection", keyLabelKey: "help.clearSelectionKey" },
+  { labelKey: "help.discussSelection", keyLabelKey: "canvas.discussSelection" },
   { labelKey: "help.dragNode", keyLabelKey: "help.dragNodeKey" },
   { labelKey: "help.space3d", keyLabelKey: "help.space3dKey" },
   { labelKey: "help.rotate3d", keyLabelKey: "help.rotate3dKey" },
@@ -85,6 +88,7 @@ export const CANVAS_HELP_SHORTCUT_ROWS: readonly CanvasHelpShortcutRow[] = [
   { labelKey: "help.scStage", kbd: "⌘\\" },
   { labelKey: "help.scZoom", kbd: "⌘+ / ⌘- / ⌘0" },
   { labelKey: "help.scDim", kbd: "1 / 2 / 3" },
+  { labelKey: "help.scGuideReturn", kbd: "Alt + ←" },
   { labelKey: "help.scEsc", kbd: "Esc" },
   { labelKey: "help.clickAway", kbd: "Click" },
 ];

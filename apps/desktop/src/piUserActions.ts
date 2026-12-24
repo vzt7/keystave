@@ -16,8 +16,11 @@ export type NavigateAction =
   | "switch_branch"
   | "set_view";
 
+/** void is the original adapter contract for a completed navigation. */
+export type NavigationOutcome = void | "suggested" | "interrupted";
+
 export interface UserActionDeps {
-  navigate: (action: NavigateAction, value: string) => Promise<void>;
+  navigate: (action: NavigateAction, value: string) => Promise<NavigationOutcome>;
   runCommand: (command: string, payload: Record<string, unknown>) => Promise<unknown>;
   activeBranch: () => string;
 }
@@ -83,7 +86,17 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
       "Changes what the user sees, as if they clicked it: open a document, focus a node on the canvas, move the time slice, highlight an @entity thread, switch branch, or switch view (2D / 3D / plugin view id). Use it to show what you are talking about.",
     parameters: NavigateParamsSchema,
     execute: async (_id, params) => {
-      await deps.navigate(params.action, params.value.trim());
+      const value = params.value.trim();
+      const outcome = await deps.navigate(params.action, value);
+      if (outcome) {
+        return done(
+          `The user controls the canvas. Navigation was ${outcome === "suggested" ? "offered as a reference only" : "interrupted"}. Do not retry or claim the view moved. Continue the answer with references.`,
+          {
+            kind: "navigate", traceDetail: `${params.action} ${value}`, traceResult: outcome,
+            suggestion: { action: params.action, value },
+          },
+        );
+      }
       return done(`Showing ${params.action.replace(/_/g, " ")}: ${params.value}.`, {
         kind: "navigate",
         traceDetail: `${params.action} ${params.value}`,

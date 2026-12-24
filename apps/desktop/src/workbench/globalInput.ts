@@ -1,4 +1,7 @@
 // Document-level input: outside-click dismissal and global keyboard shortcuts.
+import { returnFromAgentGuide } from "./agent/agentGuide.ts";
+import { wireAgentGuideInput } from "./agent/agentGuideInput.ts";
+import { agentGuideStore, takeOverAgentGuide } from "./agent/agentGuideStore.ts";
 import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent/agentConversations.ts";
 import {
   toggleAgentPanel,
@@ -392,7 +395,7 @@ export function wireOutsideClickDismissal(): void {
         }
       }
       if (!wb.bottomDockOpenState.isOpen && !wb.bottomDockOpenState.pinnedByClick) return;
-      if (target && isInReactPortal(target)) return;
+      if (target && (isInReactPortal(target) || target.closest("#agent-guide-controls"))) return;
       const aeonDockEl = document.getElementById("aeon-scrubber-dock");
       if (eventTargetsElement(ev, aeonDockEl)) {
         return;
@@ -433,6 +436,7 @@ export function wireOutsideClickDismissal(): void {
 /** Global keyboard shortcuts: plugin shortcuts, Cmd+K / Cmd+J, Cmd+\, Cmd+=/-/0 (zoom & fit) and layered Esc. */
 export function wireGlobalShortcuts(): void {
   wireAgentAreaFocusTracking();
+  wireAgentGuideInput(document);
   const canvasHelpBtn = document.getElementById("canvas-help-btn");
   const canvasHelpPopover = document.getElementById("canvas-help-popover");
   window.addEventListener("keydown", (ev) => {
@@ -459,6 +463,7 @@ export function wireGlobalShortcuts(): void {
         resetAppZoom({ notifyToast: true });
       } else if (wb.activeStageMode === "canvas" && !inTextInput) {
         ev.preventDefault();
+        takeOverAgentGuide();
         revealOnCanvas({ kind: "fit" });
       } else {
         ev.preventDefault();
@@ -474,6 +479,7 @@ export function wireGlobalShortcuts(): void {
       toggleAgentPanel();
     } else if (mod && ev.key === "\\") {
       ev.preventDefault();
+      takeOverAgentGuide();
       if (wb.activeStageMode === "canvas") {
         setRightPanelView("agent");
         setStageMode("preview");
@@ -494,11 +500,12 @@ export function wireGlobalShortcuts(): void {
       ev.altKey &&
       !mod &&
       ev.key === "ArrowLeft" &&
-      hasJumpReturnForActiveView() &&
-      !(ev.target as HTMLElement | null)?.closest("input, textarea")
+      (agentGuideStore.getState().origin || hasJumpReturnForActiveView()) &&
+      !(ev.target as HTMLElement | null)?.closest('input, textarea, .cm-editor, [contenteditable="true"]')
     ) {
       ev.preventDefault();
-      void popJumpReturnPoint();
+      if (agentGuideStore.getState().origin) void returnFromAgentGuide();
+      else void popJumpReturnPoint();
     } else if (
       !mod &&
       !ev.altKey &&
@@ -510,6 +517,7 @@ export function wireGlobalShortcuts(): void {
       )
     ) {
       ev.preventDefault();
+      takeOverAgentGuide();
       if (ev.key === "0") {
         resetTimelineViewportZoom();
       } else {
@@ -577,6 +585,7 @@ export function wireGlobalShortcuts(): void {
       }
       wb.hoveredEntityName = null;
       if (wb.selectedNodeIds.size > 0 || wb.focusedNodeId !== null) {
+        takeOverAgentGuide();
         syncCanvasSelectionState(
           applyCanvasNodeSelection(getCurrentCanvasSelectionState(), null, false),
         );
@@ -588,6 +597,7 @@ export function wireGlobalShortcuts(): void {
       const activeHighlightedEntity =
         optimisticEntity !== undefined ? optimisticEntity : (wb.SNAP?.highlighted_entity ?? null);
       if (activeHighlightedEntity) {
+        takeOverAgentGuide();
         setOptimisticHighlightedEntity(null);
         void callIpc("highlight_entity_thread", { entity_name: null });
         renderAgentContextBar();

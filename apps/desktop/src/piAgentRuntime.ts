@@ -57,7 +57,7 @@ import {
   type AgentPermissionLevel,
   type ToolRisk,
 } from "./piAgentPermissions.ts";
-import { buildUserActionTools, type NavigateAction } from "./piUserActions.ts";
+import { buildUserActionTools, type NavigateAction, type NavigationOutcome } from "./piUserActions.ts";
 import type { ModeSchemaManifest } from "./types.ts";
 import type { AsOfTimeNode } from "./workbench/canvas/asOfTime.ts";
 import type { ProjectScope } from "./workbench/core/projectScope.ts";
@@ -194,7 +194,7 @@ export interface KeystavePiHostAdapter {
   /** Optional Route-3 plugin seed provider bridge (`KeystavePluginHost.collectRecallSeeds`). */
   collectRecallSeeds?: (ctx: RecallSeedRequestContext) => Promise<ExternalRecallSeedPayload[]>;
   /** The HUD's own navigation (open a document, focus a node, time slice, entity, branch, view). */
-  navigate?: (action: NavigateAction, value: string) => Promise<void>;
+  navigate?: (action: NavigateAction, value: string) => Promise<NavigationOutcome>;
   /** A workbench IPC command, as the HUD sends it; rejects with the host's error. */
   runCommand?: (command: string, payload: Record<string, unknown>, origin: ProjectScope) => Promise<unknown>;
 }
@@ -1937,7 +1937,10 @@ export class KeystavePiAgentRuntime {
                   "Background conversation cannot switch the active branch while another conversation is open.",
                 );
               }
-              await navigate(action, value);
+              if (sessionKey !== this.activeSessionKey || this.runningTurns.get(sessionKey)?.aborted) {
+                return "suggested";
+              }
+              return navigate(action, value);
             },
             runCommand: async (command, payload) => {
               const origin = this.hostScope(sessionKey, command);

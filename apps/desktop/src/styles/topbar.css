@@ -266,3 +266,25 @@
     flex-shrink: 0;
   }
 
+
+  /* Keep guide controls available in Chat, in the canvas, and with the drawer closed. */
+  #agent-guide-controls:empty { display: none; }
+  #agent-guide-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  #agent-guide-controls .ks-btn { height: 26px; padding: 0 7px; }
+  #agent-guide-controls .ks-btn:disabled { opacity: 0.65; cursor: wait; }
+  #agent-guide-toggle[aria-pressed="true"] [data-slot="icon"] { color: var(--text-primary); }
+  #agent-guide-controls .ks-btn:focus-visible { outline: 1px solid var(--text-secondary); }
+  @media (max-width: 1100px) {
+    .topbar-right:has(#agent-guide-return) .ks-open-target-label { display: none; }
+  }
+  @media (max-width: 930px) {
+    #agent-guide-return .ks-guide-label, .topbar-right:has(#agent-guide-toggle) .ks-open-target-label { display: none; }
+  }
+  @media (max-width: 760px) {
+    #agent-guide-toggle .ks-guide-label { display: none; }
+  }

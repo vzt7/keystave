@@ -3,6 +3,8 @@
 // cross-column causal spotlight, Hover Peek + Floating Inspector integration, safe maturity/role
 // drag-and-drop, and dual-axis DOM windowing (`<16ms` on `stress-10k`).
 // Constructs all DOM safely via `createElement` + `textContent` and SVG via `createElementNS`.
+import { I18N_EN } from "../workbench/core/i18nEn.ts";
+import { I18N_ZH } from "../workbench/core/i18nZh.ts";
 import { nodeSelectionKey, selectionNodeId, selectionNodeRef } from "../workbench/canvas/nodeIdentity.ts";
 import { matchesScope, projectScope, type ProjectScope } from "../workbench/core/projectScope.ts";
 import { isNodeClass, resolveNodeKindLabel } from "../modeCatalog.ts";
@@ -726,10 +728,14 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   trackEl.appendChild(emptyEl);
   viewportEl.appendChild(trackEl);
 
-  // Floating multi-select action bar
+  // Floating selection bar
   const selectionBarEl = createEl("div", "ks-board-selection-bar");
   selectionBarEl.hidden = true;
+  const selectionInfo = createEl("div", "ks-board-sel-info");
   const selectionCountEl = createEl("span", "ks-board-sel-count");
+  selectionCountEl.setAttribute("role", "status");
+  const selectionHintEl = createEl("span", "ks-board-sel-hint");
+  selectionInfo.append(selectionCountEl, selectionHintEl);
   const selectionDiscussBtn = createEl("button", "ks-board-sel-btn primary");
   (selectionDiscussBtn as HTMLButtonElement).type = "button";
   selectionDiscussBtn.setAttribute("data-board-sel-action", "discuss");
@@ -746,12 +752,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   (selectionClearBtn as HTMLButtonElement).type = "button";
   selectionClearBtn.setAttribute("data-board-sel-action", "clear");
 
-  selectionBarEl.append(
-    selectionCountEl,
-    selectionDiscussBtn,
-    selectionLocateBtn,
-    selectionClearBtn,
-  );
+  const selectionClearLabel = createEl("span");
+  const escKey = createEl("kbd");
+  escKey.textContent = "Esc";
+  selectionClearBtn.append(selectionClearLabel, escKey);
+  selectionBarEl.append(selectionInfo, selectionDiscussBtn, selectionClearBtn, selectionLocateBtn);
 
   // Floating drag guide pill (visible only while dragging a card)
   const dragGuideEl = createEl("div", "ks-board-drag-guide");
@@ -1693,6 +1698,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   };
 
   let lastJumpRailSig = "";
+  let lastSelectionLabel = "";
   const syncToolbarAndChrome = (state: CanvasViewState, proj: BoardSliceProjection) => {
     const lang = state.lang;
     rootEl.setAttribute("data-board-group", groupBy);
@@ -1790,19 +1796,22 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       jumpRailEl.replaceChildren();
     }
 
-    // Floating multi-select action bar
     const selCount = state.selectedNodes?.length ?? state.selectedNodeIds.length;
-    if (selCount >= 2) {
-      selectionBarEl.hidden = false;
-      selectionCountEl.textContent =
-        lang === "zh" ? `已选 ${selCount} 张卡片` : `${selCount} selected`;
-      selectionDiscussLabelEl.textContent =
-        lang === "zh" ? "带入助理讨论" : "Discuss in Chat";
-      selectionLocateLabelEl.textContent =
-        lang === "zh" ? "在空间画布定位" : "Locate in Canvas";
-      selectionClearBtn.textContent = lang === "zh" ? "清空" : "Clear";
-    } else {
-      selectionBarEl.hidden = true;
+    const selectionLabel = `${lang}:${selCount}`;
+    if (lastSelectionLabel !== selectionLabel) {
+      lastSelectionLabel = selectionLabel;
+      selectionBarEl.hidden = selCount === 0;
+      const labels = lang === "zh" ? I18N_ZH : I18N_EN;
+      selectionCountEl.textContent = labels["canvas.selectionCount"].replace("{n}", String(selCount));
+      selectionHintEl.textContent = labels[selCount > 1 ? "canvas.toggleSelectionHint" : "canvas.multiSelectHint"];
+      selectionDiscussLabelEl.textContent = labels["canvas.discussSelection"];
+      selectionDiscussBtn.title = labels["canvas.discussSelectionTip"];
+      selectionClearLabel.textContent = labels["canvas.clearSelection"];
+      selectionClearBtn.title = labels["canvas.clearSelectionTip"];
+      const locate = lang === "zh" ? "在空间画布定位" : "Locate in Canvas";
+      selectionLocateLabelEl.textContent = locate;
+      selectionLocateBtn.title = locate;
+      selectionLocateBtn.setAttribute("aria-label", locate);
     }
 
     syncToolbarSliders();
@@ -1901,6 +1910,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const effH = viewportEl.clientHeight > 0 ? viewportEl.clientHeight : viewportH;
     viewportW = effW;
     viewportH = effH;
+    if (!selectionBarEl.hidden) {
+      selectionBarEl.setAttribute("data-compact", String(effW < 480));
+      selectionBarEl.setAttribute("data-tight", String(effW < 340));
+    }
 
     const totalTrackW =
       cols.length > 0

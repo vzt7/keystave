@@ -1492,12 +1492,14 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     assert.equal(inspectorOpens.length, 1);
     assert.equal(inspectorOpens[0].defaultKind, "抉择");
 
-    // 3. Multi-select floating bar (Shift+click -> discussNodesWithAgent & locateOnSpatialCanvas)
+    // 3. Show the next gesture after one click, then keep all selection actions available.
+    const selBar = hostEl.querySelector(".ks-board-selection-bar") as HTMLElement;
     f1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.equal(selBar.hidden, false);
+    assert.match(selBar.textContent!, /已选 1 项.*Shift 点击多选.*带入助理讨论.*清空.*Esc/);
     d1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true, shiftKey: true }));
     assert.equal(visibilityChecks, checksAfterMount, "selection reuses the projected columns");
-    const selBar = hostEl.querySelector(".ks-board-selection-bar") as HTMLElement;
-    assert.equal(selBar.hidden, false);
+    assert.match(selBar.textContent!, /已选 2 项.*Shift 点击增减/);
     (selBar.querySelector('[data-board-sel-action="discuss"]') as HTMLElement).dispatchEvent(
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
@@ -1506,6 +1508,9 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
     assert.deepEqual(locatedGroups, [["f1", "d1"]]);
+    selBar.querySelector<HTMLElement>('[data-board-sel-action="clear"]')!.click();
+    assert.deepEqual(selectedSpy, []);
+    assert.equal(selBar.hidden, true);
 
     // 4. Triage mode + Stale quick filter + Live search + Empty state reset
     (hostEl.querySelector('[data-board-group="triage"]') as HTMLElement).dispatchEvent(

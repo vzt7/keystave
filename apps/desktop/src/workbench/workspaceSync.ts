@@ -9,6 +9,7 @@ import {
   setActiveEditorProjectId,
 } from "../codemirrorKeystavePlugin.ts";
 import { renderAgentContextBar, renderAgentIntentHint, renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
+import { resetAgentGuide } from "./agent/agentGuideStore.ts";
 import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
 import { restoreCanvasViewportForProject } from "./canvasView/reveal.ts";
 import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
@@ -359,6 +360,7 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   const replacedBranch = [...lastBranchGenerations].some(([id, generation]) => generations.get(id) !== generation);
   reconcileSpatialCaches(wb, data, projectChanged);
   if (projectChanged) {
+    resetAgentGuide();
     invalidatePendingWorkerLayout();
     resetSceneStaticCache();
     lastWorkspaceProjectId = projectId;

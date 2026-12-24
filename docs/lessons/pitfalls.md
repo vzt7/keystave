@@ -311,6 +311,9 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - **Rule**: Style `<pi-*>` custom elements (`piWebUiComponents.ts`) exclusively in `agent.css` ([assistant.md](../modules/assistant.md)).
 - **Guard**: `workbench.test.ts` flex-gap check.
 
+### [PIT-77] Late jumps steal focus
+- Cancel on takeover, even before the first tool. See `AgentGuideIsland.test.tsx`.
+
 ### [PIT-76] Agent sees dismissed or future nodes
 - Use the sent chips, day and branch keys through recall. Re-reading live selection loses those constraints. Guarded by `agentSelection.test.tsx` and `piHostTools.test.ts`.
 

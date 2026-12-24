@@ -395,7 +395,7 @@ Set dialog inputs and textareas in recessed `--surface-well` controls with `--bo
 - **Node previews and the floating inspector** in `#ks-canvas-node-detail-host` use [frosted obsidian cards](apps/desktop/src/styles/node-detail.css) with uniform four-sided borders, selectable body copy and mono metadata. Separate columns with `border-right`. Never use `border-left` or gradients here.
 - **The document drawer** (`#ks-editor-pane`) uses a flat `--bg-drawer` surface, square corners and a subtle resize grip pill. Keep `.cm-gutters` opaque and flush left per [PIT-11](docs/lessons/pitfalls.md). Provenance chips in `.source-manuscript-bar` stay borderless at rest.
 - **Risk Radar and the dock** use cool, flat surfaces. Keep `#aeon-scrubber-dock` solid and gradient-free.
-- **[Causal Board](apps/desktop/src/styles/board-view.css)** uses sliding tab and filter pills, a frosted command strip, a column jump rail, inline drag-and-drop banners and a drag guide. Float the multi-select bar. Give cards the `item` radius and four-sided hairlines. Dim falsified cards and strike through their text.
+- **[Causal Board](apps/desktop/src/styles/board-view.css)** uses sliding tab and filter pills, a frosted command strip, a column jump rail, inline drag-and-drop banners and a drag guide. Keep the selection strip between the bottom inspector and the dock, including with the drawer open. Give cards the `item` radius and four-sided hairlines. Dim falsified cards and strike through their text.
 - **[Onboarding](apps/desktop/src/styles/onboarding.css)** uses a full-screen split layout.
 
 ## Do's and Don'ts

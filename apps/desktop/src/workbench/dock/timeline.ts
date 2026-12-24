@@ -10,7 +10,8 @@ import { evaluateCurrentCanvasDocScope, resolveCurrentActiveCanvasDoc } from "..
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { hooks, installWorkbenchHooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
+import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout, TimelineKeyframePoint } from "../core/types.ts";
 import {
@@ -95,8 +96,17 @@ let lastAppliedScrubberDate: string | null | undefined = undefined;
 let lastAppliedPointsRef: readonly TimelineKeyframePoint[] | null = null;
 
 // Single-flight trailing-latest IPC queue for `set_scrubber_timestamp`.
-let scrubberIpcInFlight = false;
-let queuedScrubberDate: string | null | undefined = undefined;
+let scrubberIpcInFlight: Promise<boolean> | null = null;
+let queuedScrub: { date: string | null; scope: ProjectScope } | undefined;
+
+/** A guide jump or return must also wait for the trailing date to reach the host. */
+export async function waitForScrubberIdle(): Promise<boolean> {
+  let ok = true;
+  while (scrubberIpcInFlight) {
+    if (!await scrubberIpcInFlight) ok = false;
+  }
+  return ok;
+}
 
 // ── Item 2: Authoritative Zero-Gradient Chronograph Bi-Temporal Timeline ──
 
@@ -407,21 +417,23 @@ function scheduleScrubberTimestampIpc(targetDate: string | null): void {
   pruneHistoricalSelection();
   wakeCanvasFrameLoop();
   if (scrubberIpcInFlight) {
-    queuedScrubberDate = targetDate;
+    queuedScrub = { date: targetDate, scope: projectScope(wb.SNAP) };
     return;
   }
-  scrubberIpcInFlight = true;
-  queuedScrubberDate = undefined;
-  void Promise.resolve(callIpc("set_scrubber_timestamp", { timestamp: targetDate })).finally(() => {
-    scrubberIpcInFlight = false;
-    if (queuedScrubberDate !== undefined) {
-      const nextDate = queuedScrubberDate;
-      queuedScrubberDate = undefined;
-      scheduleScrubberTimestampIpc(nextDate);
-    } else if (wb.pendingScrubberTimestamp === targetDate) {
-      wb.pendingScrubberTimestamp = undefined;
-    }
-  });
+  scrubberIpcInFlight = callIpcResult("set_scrubber_timestamp", { timestamp: targetDate })
+    .then(({ error }) => !error, () => false)
+    .then(ok => {
+      scrubberIpcInFlight = null;
+      const next = queuedScrub;
+      queuedScrub = undefined;
+      const superseded = next && !matchesScope(next.scope, wb.SNAP);
+      if (next && !superseded) {
+        scheduleScrubberTimestampIpc(next.date);
+      } else if (next || wb.pendingScrubberTimestamp === targetDate) {
+        wb.pendingScrubberTimestamp = undefined;
+      }
+      return ok && !superseded;
+    });
 }
 
 function getTrackWidthPx(wrapEl?: HTMLElement | null): number {

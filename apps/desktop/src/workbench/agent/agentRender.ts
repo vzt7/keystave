@@ -422,11 +422,16 @@ function linkifyAgentRefsSegment(segment: string): string {
 }
 
 export function linkifyAgentRefs(html: string): string {
-  // Never rewrite tokens inside fenced `<pre>...</pre>` code blocks.
-  const parts = html.split(/(<pre\b[\s\S]*?<\/pre>)/gi);
-  return parts
+  // Keep markup, link destinations and code samples intact. Plain IDs
+  // become links only when this project actually contains the node.
+  const formatted = html.split(/(<pre\b[\s\S]*?<\/pre>)/gi)
     .map((part, idx) => (idx % 2 === 1 ? part : linkifyAgentRefsSegment(part)))
     .join("");
+  if (!formatted.includes("#")) return formatted;
+  return formatted.replace(
+    /<(pre|code|a|button)\b[^>]*>[\s\S]*?<\/\1>|<[^>]*>|(?<![\w&/])#([A-Za-z0-9][A-Za-z0-9_/-]*)/gi,
+    (full, _tag, id?: string) => id && findSnapNode(id) ? renderNodeRefButton(id) : full,
+  );
 }
 
 function chipIcon(c: AgentActionChip): string {
@@ -1009,7 +1014,14 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
 
 function renderAgentBodyContentHtml(msg: AgentChatMessage): string {
   const body = msg.markdownBody !== undefined ? renderAgentMarkdown(msg.markdownBody) : msg.htmlBody;
-  return linkifyAgentRefs(body);
+  const suggestions = (msg.trace ?? []).flatMap(({ suggestion }) => {
+    if (!suggestion) return [];
+    const { action, value } = suggestion;
+    const label = tf("agent.guideOpen", { target: value });
+    return [`<button type="button" class="ap-followup" data-guide-open="${escapeHtml(action)}" data-guide-value="${escapeHtml(value)}" title="${escapeHtml(label)}">${Icons.arrowRight}<span>${escapeHtml(label)}</span></button>`];
+  });
+  return linkifyAgentRefs(body) + (suggestions.length
+    ? `<div class="ap-followups">${[...new Set(suggestions)].join("")}</div>` : "");
 }
 
 function renderAgentBodyHtml(msg: AgentChatMessage): string {
@@ -1252,7 +1264,7 @@ function patchAssistantMessageElementInPlace(el: HTMLElement, msg: AgentChatMess
     contentEl.className = "ap-body-content";
     bodyEl.insertBefore(contentEl, bodyEl.firstChild);
   }
-  const bodyInputKey = `${wb.currentLang}|${msg.markdownBody ?? ""}||${msg.htmlBody}`;
+  const bodyInputKey = `${wb.currentLang}|${msg.trace?.length ?? 0}|${msg.markdownBody ?? ""}||${msg.htmlBody}`;
   if (patchedBodyKeyCache.get(contentEl) !== bodyInputKey) {
     const nextBodyHtml = renderAgentBodyContentHtml(msg);
     if (contentEl.innerHTML !== nextBodyHtml) {

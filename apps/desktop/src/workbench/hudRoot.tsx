@@ -8,6 +8,7 @@ import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
 import { AgentBranchBarIsland } from "./ui/AgentBranchBarIsland.tsx";
 import { AgentComposerChromeIsland } from "./ui/AgentComposerChromeIsland.tsx";
+import { AgentGuideIsland } from "./ui/AgentGuideIsland.tsx";
 import { AgentLaunchpadIsland } from "./ui/AgentLaunchpadIsland.tsx";
 import { AgentMenusIsland } from "./ui/AgentMenusIsland.tsx";
 import { CanvasEmptyIsland } from "./ui/CanvasEmptyIsland.tsx";
@@ -54,6 +55,7 @@ export function HudRoot() {
       <AgentLaunchpadIsland />
       <AgentMenusIsland />
       <AgentBranchBarIsland />
+      <AgentGuideIsland />
       <AgentComposerChromeIsland />
       <WorkspaceOverlaysIsland />
       <OpenTargetMenuIsland />

@@ -1,4 +1,5 @@
 // Late-bound hooks that let low layers (IPC, drawer shell) call up into the HUD layer.
+import type { NavigationOutcome } from "../../piUserActions.ts";
 import type { RuntimeSnapshot } from "./types.ts";
 
 /** Late-bound calls from low layers up into the HUD orchestration layer (see `installWorkbenchHooks`). */
@@ -32,7 +33,7 @@ export interface WorkbenchHooks {
   /** Re-syncs the bottom timeline ruler & metrics when `canvasScope` changes without importing `dock/timeline.ts`. */
   syncTimelineDock(): void;
   /** The assistant's `keystave_navigate` runs the feed's own navigation handlers through this. */
-  runAgentNavigation(action: string, value: string): Promise<void>;
+  runAgentNavigation(action: string, value: string): Promise<NavigationOutcome>;
   /** Routes single-file source-to-node extraction into the streaming AI assistant. */
   extractSourceViaAgent(opts?: {
     sourcePath?: string;

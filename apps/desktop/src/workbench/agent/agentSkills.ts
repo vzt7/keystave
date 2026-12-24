@@ -4,6 +4,7 @@ import type { PiSourceSelection } from "../../piAgentRuntime.ts";
 import { sanitizeVisibleModelLabel, sanitizeVisibleProviderLabel } from "../../piWebUiComponents.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { isNodeKnownAsOf } from "../canvas/asOfTime.ts";
+import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { nodeSelectionKey } from "../canvas/nodeIdentity.ts";
 import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import {
@@ -36,6 +37,8 @@ import {
   ensureCanvasStageForAgentAction,
   isAgentByokExplicitlyDisabled,
 } from "./agentContext.ts";
+import { visitAgentTarget } from "./agentGuide.ts";
+import { beginAgentGuideTurn, takeOverAgentGuide } from "./agentGuideStore.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
 import { extractionSourceLabel } from "./agentConversationModel.ts";
 import { startAgentConversation } from "./agentConversations.ts";
@@ -88,15 +91,16 @@ function formatLocateNodeChipLabel(nodeId: string): string {
 }
 
 /** Camera-safe focus: keeps the panel open, resolves branch/time-slice mismatch, and notifies on missing IDs. */
-export function focusNodeFromAgent(nodeId: string, branchId?: string) {
+export async function focusNodeFromAgent(
+  nodeId: string, branchId?: string, stillCurrent: () => boolean = () => true,
+) {
   const cleanId = cleanNodeIdOf(nodeId);
-  if (!cleanId) return;
+  if (!cleanId) throw new Error(t("agent.guideOpenFailed"));
   const snap = wb.SNAP;
   const allMatches = (snap?.scene.nodes ?? []).filter((n) => cleanNodeIdOf(n.node_id) === cleanId);
   const nodeObj = findSnapNode(cleanId, branchId);
   if (snap && (!nodeObj || (branchId && (nodeObj.branch_id || "main") !== branchId))) {
-    showToast(tf("node.missingInProject", { id: `#${cleanId}` }), "NODE");
-    return;
+    throw new Error(tf("node.missingInProject", { id: `#${cleanId}` }));
   }
 
   if (wb.activeStageMode === "preview") {
@@ -117,31 +121,25 @@ export function focusNodeFromAgent(nodeId: string, branchId?: string) {
 
   const needsSliceReset = nodeObj && !isNodeKnownAsOf(nodeObj, snap?.scrubber_timestamp ?? null);
 
-  const finishFocus = () => {
-    wb.focusedNodeKey = nodeSelectionKey(cleanId, nodeBranch);
-    revealOnCanvas({ kind: "node", nodeId: cleanId, branchId: nodeBranch }, { motionEnergy: 0.85 });
-    if (nodeObj) {
-      void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false, false, false, nodeBranch);
-    }
-    renderAgentContextBar();
-  };
-
-  if (needsBranchSwitch || needsSliceReset) {
-    void (async () => {
-      if (needsBranchSwitch) {
-        await callIpc("set_active_branch", { branch_id: nodeBranch, compare_with_main: true });
-        showToast(tf("node.locatedOtherBranch", { branch: nodeBranch }), "BRANCH");
-      }
-      if (needsSliceReset) {
-        await callIpc("set_scrubber_timestamp", { timestamp: null });
-        showToast(t("node.locatedClearedSlice"), "TIMELINE");
-      }
-      finishFocus();
-    })();
-    return;
+  if (needsBranchSwitch) {
+    const { error } = await callIpcResult("set_active_branch", { branch_id: nodeBranch, compare_with_main: true });
+    if (!stillCurrent()) return;
+    if (error || wb.SNAP?.active_branch_id !== nodeBranch) throw new Error(error || t("agent.guideOpenFailed"));
+    showToast(tf("node.locatedOtherBranch", { branch: nodeBranch }), "BRANCH");
   }
-
-  finishFocus();
+  if (needsSliceReset) {
+    const { error } = await callIpcResult("set_scrubber_timestamp", { timestamp: null });
+    if (!stillCurrent()) return;
+    if (error || wb.SNAP?.scrubber_timestamp) throw new Error(error || t("agent.guideOpenFailed"));
+    showToast(t("node.locatedClearedSlice"), "TIMELINE");
+  }
+  if (!stillCurrent()) return;
+  wb.focusedNodeKey = nodeSelectionKey(cleanId, nodeBranch);
+  revealOnCanvas({ kind: "node", nodeId: cleanId, branchId: nodeBranch }, { motionEnergy: 0.85 });
+  if (nodeObj) {
+    await selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false, false, false, nodeBranch);
+  }
+  if (stillCurrent()) renderAgentContextBar();
 }
 
 function getPrincipleCandidates(): AgentPrincipleDraft["candidates"] {
@@ -170,6 +168,7 @@ const toAgentToolTrace = (tr: PiTurn["traces"][number]): AgentToolTrace => ({
   tool: tr.tool,
   detail: tr.detail,
   result: tr.result,
+  suggestion: tr.tool === "keystave_navigate" ? tr.detailsPayload?.suggestion : undefined,
 });
 
 /** Cancels pending tool confirmations and aborts the active conversation's in-flight turn. */
@@ -183,6 +182,7 @@ export function abortActiveAgentTurn(): boolean {
   if (!piAgentRuntime.isSessionBusy(projectId, branchId, conversationId)) {
     return false;
   }
+  takeOverAgentGuide();
   cancelPendingConfirmationsForSession(sessionKey);
   return piAgentRuntime.abortSession(projectId, branchId, conversationId);
 }
@@ -227,6 +227,7 @@ async function runStreamingAgentTurn(
     },
     sessionKey,
   );
+  const endGuideTurn = beginAgentGuideTurn(messageId);
   try {
     const piResult = await piAgentRuntime.runPrompt(prompt, {
       ...options,
@@ -263,6 +264,8 @@ async function runStreamingAgentTurn(
       sessionKey,
     );
     return null;
+  } finally {
+    endGuideTurn();
   }
 }
 
@@ -372,10 +375,9 @@ function buildAgentMessageFromPiResult(
             ? writtenLabels.slice(0, 2).join("、") + (writtenLabels.length > 2 ? ` +${writtenLabels.length - 2}` : "")
             : targetSummary,
       })
-    : tf("agent.traceSummary", {
-        n: recallDet?.recalledCount ?? snap?.scene.nodes.length ?? 0,
-        p: recallDet?.principlesRecalled ?? 1,
-      });
+    : recallDet
+      ? tf("agent.traceSummary", { n: recallDet.recalledCount ?? 0, p: recallDet.principlesRecalled ?? 0 })
+      : traces.some(tr => tr.suggestion) ? t("agent.guideReferences") : undefined;
 
   let card: AgentResultCard | undefined;
   if (writeDet) {
@@ -562,8 +564,10 @@ export async function runSourceExtractionViaAgent(opts?: {
 
   if (writtenNodeIds.length > 0 && matchesScope(origin, wb.SNAP) && turn.sessionKey === getActiveAgentSessionKey()) {
     const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
-    wb.focusedNodeId = lastId;
-    revealOnCanvas({ kind: "node", nodeId: lastId });
+    await visitAgentTarget(true, async () => {
+      revealOnCanvas({ kind: "node", nodeId: lastId });
+      setSingleCanvasNodeSelection(lastId);
+    });
     const targetNames = writtenCaseFiles.map((f) => formatDocHumanTitle(f) || fileBaseName(f)).join(", ");
     const firstSummary = formatNodeHumanSummary(writtenNodeIds[0]!, 14);
     const countSuffix = writtenNodeIds.length > 1 ? ` +${writtenNodeIds.length - 1}` : "";

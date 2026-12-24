@@ -1,4 +1,5 @@
 // Agent panel types and slash commands.
+import type { NavigateAction } from "../../piUserActions.ts";
 import { Icons } from "../../icons.ts";
 
 // ── Keystave AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
@@ -35,6 +36,7 @@ export interface AgentToolTrace {
   tool: string;
   detail: string;
   result: string;
+  suggestion?: { action: NavigateAction; value: string };
 }
 
 export interface AgentPrincipleDraft {

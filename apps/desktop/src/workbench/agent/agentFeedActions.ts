@@ -11,16 +11,17 @@ import {
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpc, callIpcResult, navigateDocument } from "../core/ipc.ts";
+import { callIpcResult, navigateDocument } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { undoConfirmedMutation } from "../core/undo.ts";
 import { projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
-import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
+import { applyScrubberIndex, triggerSmoothTemporalSliceTransition, waitForScrubberIdle } from "../dock/timeline.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
 import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
+import { visitAgentTarget } from "./agentGuide.ts";
 import { prefillAgentComposer } from "./agentComposer.ts";
 import {
   bumpAgentFeed,
@@ -74,7 +75,7 @@ export function removeAgentContextKey(key: string): void {
 
 export function activateAgentContextItem(item: AgentContextItem): void {
   if (item.kind === "node") {
-    focusNodeFromAgent(item.value, item.branchId);
+    void visitAgentTarget(false, current => focusNodeFromAgent(item.value, item.branchId, current));
   } else if (item.kind === "doc") {
     void navigateDocument(item.value, "reload");
     setRightPanelView("doc");
@@ -196,9 +197,15 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     return;
   }
 
+  const suggestion = target.closest<HTMLElement>("[data-guide-open]");
+  if (suggestion) {
+    await navigateForAgent(suggestion.dataset.guideOpen ?? "", suggestion.dataset.guideValue ?? "", false);
+    return;
+  }
+
   const ref = target.closest<HTMLElement>(".ap-ref");
   if (ref) {
-    if (ref.dataset.refNode) focusNodeFromAgent(ref.dataset.refNode);
+    if (ref.dataset.refNode) await executeAgentActionChip("focus_node", ref.dataset.refNode, "");
     else if (ref.dataset.refDate) await executeAgentActionChip("scrub_time", ref.dataset.refDate, "");
     else if (ref.dataset.refBranch) await executeAgentActionChip("switch_branch", ref.dataset.refBranch, "");
     else if (ref.dataset.refDoc) await executeAgentActionChip("open_doc", ref.dataset.refDoc, "");
@@ -359,37 +366,42 @@ export function onAgentFeedHover(ev: MouseEvent, entering: boolean) {
 
 // ── Actions ──
 
-/** The assistant's `keystave_navigate`: the same handlers as the feed's reference chips. */
-export async function navigateForAgent(action: string, value: string) {
-  if (action === "focus_node") return executeAgentActionChip("focus_node", value, "");
-  if (action === "set_time_slice") return executeAgentActionChip("scrub_time", value, "");
-  if (action === "switch_branch") return executeAgentActionChip("switch_branch", value, "");
-  if (action === "highlight_entity") return executeAgentActionChip("highlight_entity", value, "");
-  if (action === "open_document") return executeAgentActionChip("open_doc", value, "");
-  if (action === "set_view") {
+const navigationChips = {
+  focus_node: "focus_node", set_time_slice: "scrub_time", switch_branch: "switch_branch",
+  highlight_entity: "highlight_entity", open_document: "open_doc",
+} as const;
+
+/** Only automatic navigation obeys the follow switch. A user can open any suggestion manually. */
+export async function navigateForAgent(action: string, value: string, automatic = true) {
+  return visitAgentTarget(automatic, async current => {
+    if (Object.hasOwn(navigationChips, action)) {
+      const kind = navigationChips[action as keyof typeof navigationChips];
+      await showAgentDestination(kind, value, current);
+      return;
+    }
+    if (action !== "set_view") throw new Error(`Unknown navigation: ${action}`);
     const target = value.trim();
     if (target === "2d" || target === "3d") {
+      ensureCanvasStageForAgentAction();
       applyViewPreset(target === "2d" ? "2d_workflow" : "3d_iso");
       return;
     }
     if (activateCanvasView(target, { persist: true, announce: true })) {
+      ensureCanvasStageForAgentAction();
       return;
     }
     const available = listAvailableCanvasViewsForAgent();
     throw new Error(`Unknown canvas view '${target}'. Available views: ${available.join(", ")}`);
-  }
-  throw new Error(`Unknown navigation: ${action}`);
+  });
 }
 
-async function executeAgentActionChip(
-  kind: AgentActionChip["kind"],
+async function showAgentDestination(
+  kind: Exclude<AgentActionChip["kind"], "confirm_onboard_execute">,
   val: string,
-  _extra: string,
-  opts?: { triggerEl?: HTMLElement; msgId?: string },
+  current: () => boolean,
 ) {
   if (kind === "focus_node") {
-    focusNodeFromAgent(val);
-    return;
+    return focusNodeFromAgent(val, undefined, current);
   }
   if (kind === "scrub_time") {
     ensureCanvasStageForAgentAction();
@@ -397,8 +409,13 @@ async function executeAgentActionChip(
     const idx = wb.timelinePoints.findIndex((p) => p.date === targetDate);
     if (idx >= 0) {
       applyScrubberIndex(idx, true);
+      const ok = await waitForScrubberIdle();
+      if (!current()) return;
+      if (!ok) throw new Error(t("agent.guideOpenFailed"));
     } else {
-      await callIpc("set_scrubber_timestamp", { timestamp: targetDate });
+      const { error } = await callIpcResult("set_scrubber_timestamp", { timestamp: targetDate });
+      if (!current()) return;
+      if (error) throw new Error(error);
       triggerSmoothTemporalSliceTransition(undefined);
       showToast(targetDate ? `${t("timeline.slicePrefix")}${targetDate}` : t("timeline.liveHead"), "TIMELINE");
     }
@@ -407,8 +424,10 @@ async function executeAgentActionChip(
   }
   if (kind === "switch_branch") {
     ensureCanvasStageForAgentAction();
+    const { error } = await callIpcResult("set_active_branch", { branch_id: val, compare_with_main: true });
+    if (!current()) return;
+    if (error || wb.SNAP?.active_branch_id !== val) throw new Error(error || t("agent.guideOpenFailed"));
     wb.showAllWhatIfBranches = false;
-    await callIpc("set_active_branch", { branch_id: val, compare_with_main: true });
     setActiveBottomDockTab("what-if");
     renderWhatIfBottomDock(true);
     revealOnCanvas({
@@ -422,81 +441,100 @@ async function executeAgentActionChip(
     ensureCanvasStageForAgentAction();
     const cleanEntity = val.replace(/^@/, "");
     setOptimisticHighlightedEntity(cleanEntity || null);
-    await callIpc("highlight_entity_thread", { entity_name: cleanEntity });
+    const { error } = await callIpcResult("highlight_entity_thread", { entity_name: cleanEntity });
+    if (!current()) return;
+    if (error) {
+      setOptimisticHighlightedEntity(undefined);
+      throw new Error(error);
+    }
     revealOnCanvas({ kind: "entity", entity: cleanEntity });
     showToast(`@${cleanEntity}`, "ENTITY");
     return;
   }
   if (kind === "open_doc") {
-    return navigateDocument(val, "reload", () => {
+    const opened = await navigateDocument(val, "reload", () => {
+      if (!current()) return;
       expandRightDrawer({ view: "doc" });
       const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === val);
       if (vf && vf.kind !== "source") {
         revealOnCanvas({ kind: "territory", caseId: vf.id, relPath: vf.rel_path, widenScope: false });
       }
+      return true;
     });
+    if (!opened && current()) throw new Error(t("agent.guideOpenFailed"));
+    return;
   }
   if (kind === "open_canvas") {
     openCanvasLensFromAgent();
     return;
   }
-  if (kind === "confirm_onboard_execute") {
-    if (!wb.SNAP) return;
-    if (isAgentByokExplicitlyDisabled()) {
-      showToast(t("agent.requiresByokToast"), "AGENT");
-      return;
-    }
-    if (isActiveAgentSessionBusy()) {
-      showToast(t("agent.busy"), "AGENT");
-      return;
-    }
-    const msg = findAgentMessage(opts?.msgId);
-    const targetChip = msg?.followUps?.find((c) => c.kind === "confirm_onboard_execute");
-    if (targetChip?.done) return;
+}
 
-    const triggerEl = opts?.triggerEl;
-    if (!triggerEl) {
-      await runOnboardingExecuteConfirmed();
-      return;
-    }
-    const onboard = resolveProjectOnboardingState(wb.SNAP);
-    const msgKey = opts?.msgId || "active";
-    requestAgentTurnWithPopover(
-      triggerEl,
-      `onboard:execute:${msgKey}`,
-      {
-        kind: "confirm_agent_turn",
-        title: t("agent.onboardConfirmExecTitle"),
-        badge: t("agent.confirmBadgeWrite"),
-        targetCode: tf("agent.onboardConfirmExecTarget", { name: onboard.projectName }),
-        description: t("agent.onboardConfirmExecDesc"),
-        submitLabel: t("agent.onboardConfirmExecSubmit"),
-        tone: "write",
-      },
-      async () => {
-        if (isAgentByokExplicitlyDisabled()) {
-          showToast(t("agent.requiresByokToast"), "AGENT");
-          return;
-        }
-        if (isActiveAgentSessionBusy()) {
-          showToast(t("agent.busy"), "AGENT");
-          return;
-        }
-        if (targetChip?.done) return;
-        if (targetChip) {
-          targetChip.done = true;
-          bumpAgentFeed();
-          renderAgentChatFeed(true);
-        }
-        const started = await runOnboardingExecuteConfirmed();
-        if (!started && targetChip) {
-          targetChip.done = false;
-          bumpAgentFeed();
-          renderAgentChatFeed(true);
-        }
-      },
-    );
+async function executeAgentActionChip(
+  kind: AgentActionChip["kind"],
+  val: string,
+  _extra: string,
+  opts?: { triggerEl?: HTMLElement; msgId?: string },
+) {
+  if (kind !== "confirm_onboard_execute") {
+    await visitAgentTarget(false, current => showAgentDestination(kind, val, current));
+    return;
   }
+  if (!wb.SNAP) return;
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return;
+  }
+  if (isActiveAgentSessionBusy()) {
+    showToast(t("agent.busy"), "AGENT");
+    return;
+  }
+  const msg = findAgentMessage(opts?.msgId);
+  const targetChip = msg?.followUps?.find((c) => c.kind === "confirm_onboard_execute");
+  if (targetChip?.done) return;
+
+  const triggerEl = opts?.triggerEl;
+  if (!triggerEl) {
+    await runOnboardingExecuteConfirmed();
+    return;
+  }
+  const onboard = resolveProjectOnboardingState(wb.SNAP);
+  const msgKey = opts?.msgId || "active";
+  requestAgentTurnWithPopover(
+    triggerEl,
+    `onboard:execute:${msgKey}`,
+    {
+      kind: "confirm_agent_turn",
+      title: t("agent.onboardConfirmExecTitle"),
+      badge: t("agent.confirmBadgeWrite"),
+      targetCode: tf("agent.onboardConfirmExecTarget", { name: onboard.projectName }),
+      description: t("agent.onboardConfirmExecDesc"),
+      submitLabel: t("agent.onboardConfirmExecSubmit"),
+      tone: "write",
+    },
+    async () => {
+      if (isAgentByokExplicitlyDisabled()) {
+        showToast(t("agent.requiresByokToast"), "AGENT");
+        return;
+      }
+      if (isActiveAgentSessionBusy()) {
+        showToast(t("agent.busy"), "AGENT");
+        return;
+      }
+      if (targetChip?.done) return;
+      if (targetChip) {
+        targetChip.done = true;
+        bumpAgentFeed();
+        renderAgentChatFeed(true);
+      }
+      const started = await runOnboardingExecuteConfirmed();
+      if (!started && targetChip) {
+        targetChip.done = false;
+        bumpAgentFeed();
+        renderAgentChatFeed(true);
+      }
+    },
+  );
 }
 
 export async function discussMutationWithAgent(mutationId: string): Promise<void> {
@@ -530,7 +568,14 @@ export async function discussMutationWithAgent(mutationId: string): Promise<void
     wb.currentLang === "zh"
       ? `解释这次写入的影响：${m.summary}`
       : `Explain the impact of this write: ${m.summary}`;
-  prefillAgentComposer(prompt, { intentOverride: "ask" });
+  prefillDiscussion(prompt);
+}
+
+function prefillDiscussion(prompt: string) {
+  // Keep the draft, caret and intent when the user adds references.
+  const input = getAgentComposerInput();
+  if (input?.value) input.focus({ preventScroll: true });
+  else prefillAgentComposer(prompt, { intentOverride: "ask" });
 }
 
 export function discussNodesWithAgent(nodeIds: readonly string[]): void {
@@ -571,5 +616,5 @@ export function discussNodesWithAgent(nodeIds: readonly string[]): void {
       : wb.currentLang === "zh"
         ? `请对比并梳理这 ${cleanIds.length} 个节点的因果关联、潜在冲突与下一步推演方向（${labels.join("、")}）：`
         : `Compare these ${cleanIds.length} nodes across causal links, conflicts, and next steps (${labels.join(", ")}):`;
-  prefillAgentComposer(prompt, { intentOverride: "ask" });
+  prefillDiscussion(prompt);
 }

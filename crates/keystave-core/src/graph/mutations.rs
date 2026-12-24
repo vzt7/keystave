@@ -5,6 +5,10 @@ use crate::error::{KeystaveError, Result};
 use super::types::MutationFileSnapshot;
 use super::GraphDb;
 
+pub(crate) fn is_external_mcp(channel: &str) -> bool {
+    channel == "mcp" || channel.starts_with("mcp:") || channel.starts_with("mcp-")
+}
+
 pub(crate) struct UndoableMutation {
     pub mutation_id: String,
     pub case_id: String,
@@ -157,6 +161,53 @@ impl GraphDb {
         if inserted != 1 {
             return Err(KeystaveError::InvalidInput(format!(
                 "Failed to record mutation {mutation_id}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Attach only committed, normalized write identities in the same vault write
+    /// batch. Never put live desktop state or navigation data in undo snapshots.
+    pub(crate) fn record_mcp_target(
+        &self,
+        mutation_id: &str,
+        channel: &str,
+        branch_id: &str,
+        node_ids: &[String],
+        principles: Option<(&str, &[String])>,
+    ) -> Result<()> {
+        if !is_external_mcp(channel) {
+            return Ok(());
+        }
+        let (set, principle_ids) = principles.unwrap_or_default();
+        // Only an invalidation can target an inherited case node. Upserts and
+        // branch creations always name their own steps, including remapped IDs.
+        let (generation_id, inherited) = if branch_id == super::MAIN_BRANCH {
+            (String::new(), false)
+        } else {
+            self.conn.query_row(
+                "SELECT generation_id, EXISTS(
+                    SELECT 1 FROM nodes WHERE branch_id=?1 AND id=?2 AND is_branch_step=0
+                 ) FROM branches WHERE branch_id=?1",
+                params![branch_id, node_ids.first()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+        };
+        let target = super::MutationCanvasTarget {
+            inherited,
+            branch_id: branch_id.to_owned(),
+            generation_id,
+            node_ids: node_ids.to_vec(),
+            principle_ids: principle_ids.to_vec(),
+            principles_set: set.to_owned(),
+        };
+        let updated = self.conn.execute(
+            "UPDATE mutation_log SET canvas_target_json=?1 WHERE mutation_id=?2",
+            params![serde_json::to_string(&target)?, mutation_id],
+        )?;
+        if updated != 1 {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Failed to record MCP target for {mutation_id}"
             )));
         }
         Ok(())

@@ -1,4 +1,4 @@
-// Agent skills and actions: quick skills, Q&A, what-if, principles, external follow.
+// Agent skills and actions: quick skills, Q&A, what-if, principles.
 import { deriveAsciiWhatIfSlug } from "../../diffAndWhatIf.ts";
 import type { PiSourceSelection } from "../../piAgentRuntime.ts";
 import { sanitizeVisibleModelLabel, sanitizeVisibleProviderLabel } from "../../piWebUiComponents.ts";
@@ -26,7 +26,6 @@ import {
   expandRightDrawer,
   setStageMode,
 } from "../drawer/rightDrawer.ts";
-import { syncMutationsUnreadBadge } from "../sidebar/leftSidebar.ts";
 import {
   buildSourceExtractionAgentPrompt,
   type SourceExtractionPromptInput,
@@ -1130,54 +1129,5 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
   if (writeDet && matchesScope(turn.origin, wb.SNAP) && turn.sessionKey === getActiveAgentSessionKey()) {
     const summaryLabel = newNodeId ? `${formatNodeHumanSummary(newNodeId, 14)} → ` : "";
     showToast(`${summaryLabel}${formatDocHumanTitle(filePath) || fileBaseName(filePath)}`, "WEAVE");
-  }
-}
-
-export function detectExternalAgentMutationAndFollow() {
-  if (!wb.SNAP) return;
-  const latest = wb.SNAP.overview.recent_mutations?.[0];
-  if (!latest) return;
-  if (wb.lastKnownMutationId === null) {
-    wb.lastKnownMutationId = latest.mutation_id;
-    return;
-  }
-  if (latest.mutation_id === wb.lastKnownMutationId) return;
-  wb.lastKnownMutationId = latest.mutation_id;
-
-  const channel = latest.source_channel;
-  const isExternalMcp =
-    channel === "mcp" || channel.startsWith("mcp:") || channel.startsWith("mcp-");
-  if (!isExternalMcp) return;
-  const viewingMutations =
-    wb.activeSidebarTab === "mutations" && (wb.sidebarPinnedOpen || wb.sidebarHoverOpen);
-  if (!viewingMutations) {
-    wb.agentUnreadActivity++;
-    syncMutationsUnreadBadge();
-  }
-  showToast(latest.summary, channel.replace(/^mcp[:\-]?/, "").toUpperCase() || "MCP");
-  if (wb.autoFollowExternalAgent) {
-    const branchMatch = latest.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
-    const nodeMatch = latest.summary.match(/#([a-z0-9_-]+)/i);
-    if (
-      branchMatch &&
-      (wb.SNAP?.active_branch_id === branchMatch[1] || wb.showAllWhatIfBranches)
-    ) {
-      revealOnCanvas(
-        {
-          kind: "whatIf",
-          focus: {
-            kind: "branch",
-            branchId: branchMatch[1],
-            pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
-          },
-        },
-        { motionEnergy: 0.9 },
-      );
-    } else if (nodeMatch) {
-      wb.focusedNodeId = nodeMatch[1];
-      revealOnCanvas({ kind: "node", nodeId: nodeMatch[1] }, { motionEnergy: 0.9 });
-    } else if (latest.case_id) {
-      revealOnCanvas({ kind: "territory", caseId: latest.case_id }, { motionEnergy: 0.9 });
-    }
   }
 }

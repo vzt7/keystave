@@ -12,6 +12,8 @@ import {
   summarizeActivityCounts,
   type AgentActivityFilter,
 } from "../agent/agentActivityModel.ts";
+import { openMcpEdit, resolveMcpTarget } from "../agent/mcpGuide.ts";
+import { selectionNodeId } from "../canvas/nodeIdentity.ts";
 import { discussMutationWithAgent, navigateForAgent } from "../agent/agentFeedActions.ts";
 import {
   classifyMutationOperation,
@@ -20,7 +22,7 @@ import {
   markSidebarScrolling,
   showToast,
 } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { projectScope } from "../core/projectScope.ts";
 import {
@@ -211,7 +213,11 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
             const channelIconName = resolveActivityChannelIcon(m.source_channel);
             const isUndone = m.undone === true;
             const opMeta = classifyMutationOperation(m, lang);
-            const focusNode = extractActivityFocusNodeId(m.summary);
+            const target = isExt ? resolveMcpTarget(m, snap) : null;
+            const focusNode = target ? target.keys[0] ?? target.branch : isExt ? "" : extractActivityFocusNodeId(m.summary);
+            const focusLabel = target ? tf("mcp.historyTarget", {
+              branch: target.branch, nodes: target.keys.map(key => "#" + selectionNodeId(key)).join(", "),
+            }) : t("agent.activityFocus");
             const humanSummary = formatMutationHumanSummary(m.summary, lang);
             const docTitle = formatDocHumanTitle(m.file_path);
             const fileDisplay =
@@ -275,13 +281,16 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                       type="button"
                       className="mut-action-btn"
                       data-mut-focus={focusNode}
+                      title={focusLabel}
+                      aria-label={focusLabel}
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        void navigateForAgent("focus_node", focusNode, false);
+                        if (target) void openMcpEdit(m, projectScope(snap));
+                        else void navigateForAgent("focus_node", focusNode, false);
                       }}
                     >
                       <Icon name="target" />
-                      <span>{t("agent.activityFocus")}</span>
+                      <span>{t("agent.activityFocus")}{target && target.keys.length > 1 ? " " + target.keys.length : ""}</span>
                     </button>
                   ) : null}
                   <button

@@ -664,6 +664,9 @@ export function formatMutationHumanSummary(
   if (!text) return "";
   if (lang === "zh") {
     text = text
+      .replace(/^Created (what-if\/)/i, "创建推演分支 $1")
+      .replace(/^Upserted\s+(\d+)\s+step\(s\)\s+into\s+/i, "写入 $1 个步骤至 ")
+      .replace(/^Upserted\s+(\d+)\s+principle\(s\)$/i, "写入 $1 条原则")
       .replace(/^Upsert node\s+/i, "写入节点 ")
       .replace(/^Upserted\s+(\d+)\s+node\(s\)\s+into\s+/i, "写入 $1 个节点至 ")
       .replace(/^Upserted\s+/i, "写入节点 ")

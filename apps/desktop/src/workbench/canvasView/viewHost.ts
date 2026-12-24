@@ -1,6 +1,7 @@
 // Canvas view host (`docs/modules/canvas-engine.md`): mounts `canvas.view` plugins inside
 // `#ks-canvas-view-host`, suspends the built-in canvas, persists per-project view choices,
 // preserves workbench reveal linkages, and handles faults / `headless_mcp` fallback.
+import { openMcpSelection } from "../canvas/mcpSelection.ts";
 import { nodeSelectionKey, selectedDocumentIds, selectionNodeId, selectionNodeRef } from "../canvas/nodeIdentity.ts";
 import {
   contentMentionsEntity,
@@ -821,6 +822,7 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
       }
       return true;
     },
+    previewMcpSelection: openMcpSelection,
     discussNodesWithAgent: (nodeIds) => {
       hooks.discussNodesWithAgent(nodeIds);
     },
@@ -1025,6 +1027,12 @@ export function activateCanvasView(
   }
 
   const dispatcherAdapter: DispatcherCanvasViewHandle = {
+    canAutoReveal() {
+      if (mountedHandle !== handle || !wb.pluginHost) return false;
+      const result = wb.pluginHost.runIsolatedPluginHook(entry.pluginId, "canvas.view.canAutoReveal",
+        () => handle.canAutoReveal?.() ?? true);
+      return result.ok && result.value;
+    },
     reveal(target: CanvasRevealTarget) {
       applyWorkbenchRevealSideEffects(target);
       notifyCanvasViewHostChange();

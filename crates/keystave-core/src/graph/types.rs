@@ -328,7 +328,22 @@ impl<T> MutationFiles<T> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MutationCanvasTarget {
+    /// A sandbox can invalidate a mainline node without owning a local step.
+    #[serde(default)]
+    pub inherited: bool,
+    pub branch_id: String,
+    pub generation_id: String,
+    pub node_ids: Vec<String>,
+    pub principle_ids: Vec<String>,
+    pub principles_set: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MutationRecord {
+    /// Concrete identities written by MCP. Never derived from user-authored summary text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_target: Option<MutationCanvasTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_move: Option<SourceMove>,
     pub mutation_id: String,

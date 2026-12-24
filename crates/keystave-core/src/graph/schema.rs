@@ -158,6 +158,7 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
             "files_snapshot_json",
             "after_hash",
             "what_if_snapshot_json",
+            "canvas_target_json",
             "undone",
             "created_at",
         ],
@@ -359,6 +360,7 @@ fn ensure_project_revision(conn: &Connection) -> Result<()> {
 }
 
 fn upgrade_history_columns(conn: &Connection) -> Result<()> {
+    ensure_additive_column_in_tx(conn, "mutation_log", "canvas_target_json", "TEXT")?;
     ensure_additive_column_in_tx(
         conn,
         "mutation_log",
@@ -599,6 +601,7 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
                 files_snapshot_json TEXT NOT NULL DEFAULT '[]',
                 after_hash TEXT NOT NULL,
                 what_if_snapshot_json TEXT NOT NULL DEFAULT '',
+                canvas_target_json TEXT,
                 undone INTEGER NOT NULL DEFAULT 0,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             );

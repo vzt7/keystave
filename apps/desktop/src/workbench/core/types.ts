@@ -195,6 +195,14 @@ export interface RuntimeSnapshot {
     source_inventory?: SourceInventorySummary;
     recent_mutations: Array<{
       source_move?: { from: string; to: string };
+      canvas_target?: {
+        inherited?: boolean;
+        branch_id: string;
+        generation_id: string;
+        node_ids: string[];
+        principle_ids: string[];
+        principles_set: string;
+      };
       mutation_id: string;
       case_id: string;
       file_path: string;

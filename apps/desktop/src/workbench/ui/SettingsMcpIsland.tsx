@@ -22,6 +22,7 @@ import {
   stepSystemTrayRuntimeState,
   type McpClientKind,
 } from "../tray/trayModel.ts";
+import { setMcpFollowing } from "../agent/agentGuideStore.ts";
 import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySettingsStore.ts";
 import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
@@ -160,8 +161,7 @@ export function SettingsMcpIsland({
   };
 
   const handleFollowChange = (next: string) => {
-    wb.autoFollowExternalAgent = next === "on";
-    bumpTraySettingsRevision();
+    setMcpFollowing(next === "on");
   };
 
   const handleCopyMcp = (kind: McpClientKind) => copy(kind, buildMcpClientSnippet(kind));
@@ -218,6 +218,7 @@ export function SettingsMcpIsland({
           </Select>
         </div>
 
+        <p className="ks-settings-desc">{t("mcp.access")}</p>
         <div className="ks-settings-row">
           <div className="ks-settings-label-col">
             <span className="ks-settings-title">{t("settings.mcpPermissionLabel")}</span>
@@ -268,6 +269,7 @@ export function SettingsMcpIsland({
             </SelectContent>
           </Select>
         </div>
+        <p className="ks-settings-desc">{t("mcp.guidance")}</p>
       </div>
 
       <div className="ks-settings-group" id="settings-mcp-connect-group">

@@ -4,6 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { createInitialWhatIfConfirmPopoverState, type WhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
 import type { KeystavePluginHost } from "../../pluginSystem.ts";
+import { readMcpFollowPreference } from "./mcpFollowPreference.ts";
 import type { ProjectScope } from "./projectScope.ts";
 import {
   WORKBENCH_STATE_DOMAIN_KEYS,
@@ -349,7 +350,7 @@ export class WorkbenchState {
   agentContextSignature = "";
   agentUnreadActivity = 0;
   agentPopoverItems: AgentPopoverItem[] = [];
-  autoFollowExternalAgent = true;
+  autoFollowExternalAgent = readMcpFollowPreference();
   lastKnownMutationId: string | null = null;
 
   activeSettingsTab: SettingsModalTabId = "workspace";

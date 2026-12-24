@@ -3,7 +3,9 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { buildUserActionTools, type NavigateAction } from "../../piUserActions.ts";
 import { navigateForAgent, onAgentFeedClick, toggleAgentFollowCanvas } from "../agent/agentFeedActions.ts";
 import { returnFromAgentGuide, visitAgentTarget } from "../agent/agentGuide.ts";
-import { agentGuideStore, beginAgentGuideTurn, resetAgentGuide, setAgentFollowing } from "../agent/agentGuideStore.ts";
+import { detectExternalAgentMutationAndFollow, openMcpEdit, resolveMcpTarget } from "../agent/mcpGuide.ts";
+import { readMcpFollowPreference } from "../core/mcpFollowPreference.ts";
+import { agentGuideStore, beginAgentGuideTurn, resetAgentGuide, setAgentFollowing, setMcpFollowing } from "../agent/agentGuideStore.ts";
 import { linkifyAgentRefs, pushAgentMessage, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -32,6 +34,12 @@ beforeEach(() => {
   wb.activeViewMode = "2d";
   wb.activeViewPreset = "2d_workflow";
   wb.agentFollowCanvas = true;
+  wb.autoFollowExternalAgent = true;
+  wb.agentUnreadActivity = 0;
+  wb.activeSidebarTab = "docs";
+  wb.lastKnownMutationId = "";
+  wb.showAllWhatIfBranches = false;
+  wb.pendingScrubberTimestamp = undefined;
   wb.currentLang = "zh";
   installHeadlessSnapshot({
     active_project_id: "test", active_project_root: "/test", active_branch_id: "main",
@@ -49,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   resetAgentGuide();
   resetAgentSessionFeedsForTest();
   wb.agentChatHistory = [];
@@ -203,4 +212,138 @@ test("plain node references link only real IDs outside markup, links, samples an
     .toEqual(["m-101", "d-401", "m-102"]);
   expect(box.querySelector("p")?.title).toBe("#m-101");
   expect(box.querySelector("pre, a")?.textContent).toBe("#m-101");
+});
+
+type Mutation = RuntimeSnapshot["overview"]["recent_mutations"][number];
+
+function mcpEdit(id: string, nodes = ["m-102", "d-401"]): Mutation {
+  return {
+    mutation_id: id, case_id: "a", file_path: "cases/a.md", source_channel: "mcp:client",
+    summary: "User-supplied title mentions #m-101 and what-if/other", undone: false, created_at: "2026-09-11",
+    canvas_target: {
+      node_ids: nodes, principle_ids: [], principles_set: "", branch_id: "main", generation_id: "",
+    },
+  };
+}
+
+async function publish(...changes: Mutation[]) {
+  await act(async () => {
+    wb.SNAP!.overview.recent_mutations.unshift(...changes);
+    detectExternalAgentMutationAndFollow();
+    await guide().pending;
+  });
+}
+
+test("MCP follows structured writes in a mixed batch without guessing from titles or overriding the built-in preference", async () => {
+  setAgentFollowing(false);
+  render(<AgentGuideIsland />);
+  await publish({ ...mcpEdit("local"), source_channel: "editor" }, mcpEdit("two"), mcpEdit("one"));
+  expect(wb.agentUnreadActivity).toBe(2);
+  expect([...wb.selectedNodeIds]).toEqual(["m-102", "d-401"]);
+  expect(wb.focusedNodeKey).toBe("m-102");
+  expect(guide().owner).toBe("mcp");
+  expect(guide().following).toBe(false);
+  await publish(mcpEdit("three", ["d-401"]));
+  expect(wb.focusedNodeKey).toBe("d-401");
+  fireEvent.wheel(canvas());
+  expect(wb.autoFollowExternalAgent).toBe(false);
+  expect(readMcpFollowPreference()).toBe(false);
+  await publish(mcpEdit("paused"));
+  expect(wb.focusedNodeKey).toBe("d-401");
+  fireEvent.click(btn("return"));
+  await waitFor(() => expect(guide().origin).toBeNull());
+  expect(wb.focusedNodeKey).toBe("m-101");
+  expect(guide().following).toBe(false);
+  expect(wb.autoFollowExternalAgent).toBe(false);
+});
+
+test("the separate MCP switch works without BYOK, persists, and resumes future writes only", async () => {
+  hudStore.getState().setSnapshot({ ...wb.SNAP!, byok: { byok_configured: false } } as RuntimeSnapshot);
+  render(<AgentGuideIsland />);
+  const external = document.getElementById("mcp-guide-toggle")!;
+  expect(btn("toggle")).toBeNull();
+  expect(external.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(external);
+  await publish(mcpEdit("paused"));
+  expect(external.getAttribute("aria-pressed")).toBe("false");
+  expect(readMcpFollowPreference()).toBe(false);
+  expect(guide().origin).toBeNull();
+  fireEvent.click(external);
+  expect(readMcpFollowPreference()).toBe(true);
+  await publish();
+  expect(wb.focusedNodeKey).toBe("m-101");
+  await publish(mcpEdit("next"));
+  expect(wb.focusedNodeKey).toBe("m-102");
+  fireEvent.pointerDown(canvas());
+  expect(readMcpFollowPreference()).toBe(false);
+  expect(guide().following).toBe(true);
+  expect(wb.agentFollowCanvas).toBe(true);
+});
+
+test("Chat, a historical slice, a scrub in progress and a built-in answer stay in user control", async () => {
+  wb.activeStageMode = "preview";
+  await publish(mcpEdit("chat"));
+  wb.activeStageMode = "canvas";
+  wb.SNAP!.scrubber_timestamp = "2026-09-09";
+  await publish(mcpEdit("history"));
+  wb.SNAP!.scrubber_timestamp = null;
+  wb.pendingScrubberTimestamp = "2026-09-10";
+  await publish(mcpEdit("scrub"));
+  wb.pendingScrubberTimestamp = undefined;
+  const end = start();
+  await publish(mcpEdit("answer"));
+  end();
+  await publish({ ...mcpEdit("unverified"), canvas_target: undefined });
+  await publish({ ...mcpEdit("undone"), undone: true });
+  expect(wb.focusedNodeKey).toBe("m-101");
+  expect(guide().origin).toBeNull();
+  expect(wb.autoFollowExternalAgent).toBe(true);
+});
+
+test("MCP History checks the document, branch generation and actual step owner, never a mainline twin", async () => {
+  const snap = wb.SNAP!;
+  const branch = "what-if/other";
+  const item = mcpEdit("step", ["m-102"]);
+  Object.assign(item.canvas_target!, { branch_id: branch, generation_id: "first" });
+  snap.overview.what_if_details = [{ branch_id: branch, generation_id: "first" }] as typeof snap.overview.what_if_details;
+  snap.scene.nodes.push({ ...snap.scene.nodes[1], branch_id: branch, is_branch_step: true });
+  await publish(item);
+  expect(wb.focusedNodeKey).toBe("m-101");
+  expect(resolveMcpTarget(item)?.keys).toEqual(["m-102::what-if/other"]);
+  await openMcpEdit(item, { project_id: "test", project_root: "/copied", branch_id: "main" });
+  expect(wb.focusedNodeKey).toBe("m-101");
+  expect(wb.autoFollowExternalAgent).toBe(true);
+  expect(resolveMcpTarget({ ...item, case_id: "another" })).toBeNull();
+  wb.showAllWhatIfBranches = true;
+  await openMcpEdit(item);
+  expect(snap.active_branch_id).toBe("main");
+  expect(wb.showAllWhatIfBranches).toBe(true);
+  expect(wb.focusedNodeKey).toBe("m-102::what-if/other");
+  expect(wb.autoFollowExternalAgent).toBe(false);
+  snap.scene.nodes = snap.scene.nodes.map(n => ({ ...n, is_branch_step: false }));
+  expect(resolveMcpTarget(item)).toBeNull();
+  item.canvas_target!.inherited = true;
+  expect(resolveMcpTarget(item)?.keys).toEqual(["m-102"]);
+  item.canvas_target!.inherited = false;
+  snap.overview.what_if_details![0].generation_id = "replacement";
+  snap.scene.nodes = snap.scene.nodes.map(n => ({ ...n, is_branch_step: true }));
+  expect(resolveMcpTarget(item)).toBeNull();
+});
+
+test("MCP follows a principle in its own set, and a manual visit can be interrupted while paused", async () => {
+  const item = mcpEdit("principle", []);
+  Object.assign(item.canvas_target!, { principle_ids: ["p-1"], principles_set: "rules" });
+  wb.SNAP!.scene.nodes.push({ ...wb.SNAP!.scene.nodes[0], node_id: "p-1", case_id: "rules", tier: "principle" });
+  await publish(item);
+  expect(wb.focusedNodeKey).toBe("p-1");
+  setMcpFollowing(false);
+  const action = visitAgentTarget(false, async current => {
+    await Promise.resolve();
+    if (current()) focus("m-102");
+  }, undefined, "mcp");
+  fireEvent.pointerDown(canvas());
+  focus("d-401");
+  expect(await action).toBe("interrupted");
+  expect(wb.focusedNodeKey).toBe("d-401");
+  expect(guide().following).toBe(true);
 });

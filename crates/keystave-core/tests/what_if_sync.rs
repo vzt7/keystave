@@ -473,3 +473,32 @@ fn interrupted_identity_backfill_replays_even_if_the_hash_matches() {
     }
     assert_no_replay(&mut vault);
 }
+
+#[test]
+fn mcp_invalidation_records_the_inherited_owner_and_original_branch_generation() {
+    let (_tmp, mut vault) = project();
+    vault
+        .invalidate(
+            &InvalidateRequest {
+                case_id: "alpha".to_owned(),
+                branch_id: "what-if/one".to_owned(),
+                target_node_id: "#alpha-0".to_owned(),
+                invalidated_at: Some("2026-01-10".to_owned()),
+                falsified_by_node_id: None,
+            },
+            "mcp",
+        )
+        .unwrap();
+    let mut overview = vault.overview().unwrap();
+    let target = overview.recent_mutations.remove(0).canvas_target.unwrap();
+    assert_eq!(target.node_ids, ["alpha-0"]);
+    assert!(target.inherited);
+    assert_eq!(target.branch_id, "what-if/one");
+    let branch = overview
+        .what_if_details
+        .iter()
+        .find(|d| d.branch_id == target.branch_id)
+        .unwrap();
+    assert_eq!(target.generation_id, branch.generation_id);
+    assert!(!target.generation_id.is_empty());
+}

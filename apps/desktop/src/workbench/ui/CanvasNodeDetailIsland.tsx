@@ -42,6 +42,7 @@ import {
   type AdaptiveInspectorDockMode,
 } from "../canvas/detailCard/nodeDetailStore.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { openMcpSelection } from "../canvas/mcpSelection.ts";
 import { selectionBranchId, selectionNodeId } from "../canvas/nodeIdentity.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import {
@@ -1100,6 +1101,16 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                   >
                     <Icon name="chat" className="ks-nd-action-icon" />
                     {t("canvas.discussSelection")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ks-nd-action-btn"
+                    data-nd-action="mcp"
+                    aria-haspopup="dialog"
+                    title={t("canvas.copyMcpTip")}
+                    onClick={openMcpSelection}
+                  >
+                    {t("canvas.copyMcp")}
                   </button>
                   <button
                     type="button"

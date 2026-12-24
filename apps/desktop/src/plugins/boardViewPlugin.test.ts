@@ -19,6 +19,7 @@ import {
   type PluginHostEnvironment,
 } from "../pluginSystem.ts";
 import type { NodeSpatialLayout, SceneEdge, WorkbenchSnapshot } from "../types.ts";
+import { dialogStore } from "../workbench/core/dialogStore.ts";
 import { NODE_CLASS_COLORS } from "../workbench/canvas/drawPrimitives.ts";
 import {
   nodeDetailStore,
@@ -788,7 +789,14 @@ test("board and host keep mainline and local twins separate through hover, selec
       hooks.discussNodesWithAgent = ids => discussed.push(ids);
       mouse(hostEl.querySelector<HTMLElement>('[data-board-sel-action="discuss"]')!, "click");
       assert.deepEqual(discussed, [["f1::what-if/alt", "f1"]]);
+      mouse(hostEl.querySelector<HTMLElement>('[data-board-sel-action="mcp"]')!, "click");
+      assert.deepEqual(JSON.parse(dialogStore.getState().mcpSelection!.text).selection, [
+        { node_id: "f1", branch_id: branch, path: "what-if/alt.md" },
+        { node_id: "f1", branch_id: "main", path: "cases/case-1.md" },
+      ]);
+      assert.equal(discussed.length, 1);
     } finally {
+      dialogStore.setState({ mcpSelection: null });
       hooks.discussNodesWithAgent = discuss;
     }
     mouse(hostEl.querySelector<HTMLElement>('[data-board-sel-action="locate"]')!, "click");
@@ -1543,6 +1551,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     assert.equal(viewport.querySelectorAll(".ks-board-card").length, 1);
 
     const searchInput = hostEl.querySelector(".ks-board-search-input") as HTMLInputElement;
+    assert.equal(handle.canAutoReveal(), false, "MCP should preserve the quick filter");
     searchInput.value = "nomatch-xyz";
     searchInput.dispatchEvent(new (win as any).Event("input", { bubbles: true }));
     const emptyBox = hostEl.querySelector(".ks-board-empty") as HTMLElement;
@@ -1551,6 +1560,13 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
     assert.equal(emptyBox.hidden, true);
+
+    assert.equal(handle.canAutoReveal(), true, "external guidance can resume once filters clear");
+    searchInput.value = "nomatch-xyz";
+    searchInput.dispatchEvent(new (win as any).Event("input", { bubbles: true }));
+    assert.equal(handle.canAutoReveal(), false, "do not discard a board search on an external write");
+    searchInput.value = "";
+    searchInput.dispatchEvent(new (win as any).Event("input", { bubbles: true }));
 
     // 5. Maturity lanes & safe pointer-based drag-and-drop (no native draggable="true" to avoid WKWebView interception)
     (hostEl.querySelector('[data-board-group="maturity"]') as HTMLElement).dispatchEvent(

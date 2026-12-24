@@ -653,6 +653,8 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                     </span>
                   </div>
 
+                  <p className="ap-launchpad-card-desc">{t("mcp.access")}</p>
+                  <p className="ap-launchpad-card-desc">{t("mcp.guidance")}</p>
                   <div
                     className="ap-hijack-tabs"
                     id="agent-hijack-tool-tabs"

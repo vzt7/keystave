@@ -735,12 +735,19 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const selectionCountEl = createEl("span", "ks-board-sel-count");
   selectionCountEl.setAttribute("role", "status");
   const selectionHintEl = createEl("span", "ks-board-sel-hint");
-  selectionInfo.append(selectionCountEl, selectionHintEl);
+  const selectionShortHint = createEl("span", "ks-board-sel-short");
+  selectionInfo.append(selectionCountEl, selectionHintEl, selectionShortHint);
   const selectionDiscussBtn = createEl("button", "ks-board-sel-btn primary");
   (selectionDiscussBtn as HTMLButtonElement).type = "button";
   selectionDiscussBtn.setAttribute("data-board-sel-action", "discuss");
   const selectionDiscussLabelEl = createEl("span");
-  selectionDiscussBtn.append(createBoardSvgIcon(realDoc, "agent", 12), selectionDiscussLabelEl);
+  const selectionShortLabel = createEl("span", "ks-board-sel-short");
+  selectionDiscussBtn.append(createBoardSvgIcon(realDoc, "agent", 12), selectionDiscussLabelEl, selectionShortLabel);
+  const selectionMcpBtn = createEl("button", "ks-board-sel-btn");
+  (selectionMcpBtn as HTMLButtonElement).type = "button";
+  selectionMcpBtn.setAttribute("data-board-sel-action", "mcp");
+  selectionMcpBtn.setAttribute("aria-haspopup", "dialog");
+  selectionMcpBtn.hidden = !api.previewMcpSelection;
 
   const selectionLocateBtn = createEl("button", "ks-board-sel-btn");
   (selectionLocateBtn as HTMLButtonElement).type = "button";
@@ -756,7 +763,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const escKey = createEl("kbd");
   escKey.textContent = "Esc";
   selectionClearBtn.append(selectionClearLabel, escKey);
-  selectionBarEl.append(selectionInfo, selectionDiscussBtn, selectionClearBtn, selectionLocateBtn);
+  selectionBarEl.append(selectionInfo, selectionDiscussBtn, selectionMcpBtn, selectionClearBtn, selectionLocateBtn);
 
   // Floating drag guide pill (visible only while dragging a card)
   const dragGuideEl = createEl("div", "ks-board-drag-guide");
@@ -1805,7 +1812,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       selectionCountEl.textContent = labels["canvas.selectionCount"].replace("{n}", String(selCount));
       selectionHintEl.textContent = labels[selCount > 1 ? "canvas.toggleSelectionHint" : "canvas.multiSelectHint"];
       selectionDiscussLabelEl.textContent = labels["canvas.discussSelection"];
+      selectionShortHint.textContent = labels["canvas.selectionHintShort"];
+      selectionShortLabel.textContent = labels["canvas.discussShort"];
+      selectionDiscussBtn.setAttribute("aria-label", labels["canvas.discussSelection"]);
       selectionDiscussBtn.title = labels["canvas.discussSelectionTip"];
+      selectionMcpBtn.textContent = labels["canvas.copyMcp"];
+      selectionMcpBtn.title = labels["canvas.copyMcpTip"];
       selectionClearLabel.textContent = labels["canvas.clearSelection"];
       selectionClearBtn.title = labels["canvas.clearSelectionTip"];
       const locate = lang === "zh" ? "在空间画布定位" : "Locate in Canvas";
@@ -1911,8 +1923,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     viewportW = effW;
     viewportH = effH;
     if (!selectionBarEl.hidden) {
-      selectionBarEl.setAttribute("data-compact", String(effW < 480));
-      selectionBarEl.setAttribute("data-tight", String(effW < 340));
+      selectionBarEl.setAttribute("data-compact", String(effW < 560));
+      selectionBarEl.setAttribute("data-tight", String(effW < 400));
     }
 
     const totalTrackW =
@@ -2469,6 +2481,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const state = api.getState();
     if (act === "discuss") {
       api.discussNodesWithAgent?.(selectedKeys(state));
+    } else if (act === "mcp") {
+      api.previewMcpSelection?.();
     } else if (act === "locate") {
       locateKeys(selectedKeys(state));
     } else if (act === "clear") {
@@ -3311,6 +3325,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   }
 
   return {
+    canAutoReveal() {
+      return !disposed && !pointerDragCandidate && !activeDragCard && !panDragSession &&
+        quickFilter === "all" && !searchQuery.trim() && searchInputEl.ownerDocument.activeElement !== searchInputEl;
+    },
     reveal(target) {
       if (disposed) return;
       const state = api.getState();

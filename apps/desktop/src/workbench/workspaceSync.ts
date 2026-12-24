@@ -10,7 +10,8 @@ import {
 } from "../codemirrorKeystavePlugin.ts";
 import { renderAgentContextBar, renderAgentIntentHint, renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { resetAgentGuide } from "./agent/agentGuideStore.ts";
-import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
+import { detectExternalAgentMutationAndFollow } from "./agent/mcpGuide.ts";
+import { refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
 import { restoreCanvasViewportForProject } from "./canvasView/reveal.ts";
 import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
 import { hooks } from "./core/hooks.ts";

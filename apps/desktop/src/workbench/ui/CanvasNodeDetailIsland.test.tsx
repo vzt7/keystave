@@ -22,6 +22,7 @@ import { findNodeHitBox, nodeSelectionKey, selectedDocumentIds, selectionBranchI
 import { getCurrentCanvasSelectionState, pruneHistoricalSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { resolveStaleReviewActions, resolveStructuredInspectorActions } from "../canvas/detailCard/detailCardModel.ts";
 import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { findSceneNode, findSnapNode } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -349,6 +350,12 @@ test("a canvas click and Shift-click preserve same-ID branch steps across inspec
     expect(summary()).toContain("2");
     fireEvent.click(inspector.querySelector('[data-nd-action="discuss"]')!);
     expect(discuss).toHaveBeenLastCalledWith(["d-301::what-if/clone", "d-301"]);
+    fireEvent.click(inspector.querySelector('[data-nd-action="mcp"]')!);
+    expect(JSON.parse(dialogStore.getState().mcpSelection!.text).selection).toEqual([
+      { node_id: "d-301", branch_id: branch, path: "what-if/clone.md" },
+      { node_id: "d-301", branch_id: "main", path: "cases/launch-review.md" },
+    ]);
+    dialogStore.getState().closeAll();
     expect(inspector.querySelector('[data-nd-action="open-doc"]')).not.toBeNull();
     expect(pivot()?.wx).toBe(0);
     expect(getCurrentCanvasSelectionState().pinnedDetailNodeIds).toHaveLength(2);
@@ -377,6 +384,7 @@ test("a canvas click and Shift-click preserve same-ID branch steps across inspec
     expect(inspector.dataset.open).toBe("false");
     expect(discuss).toHaveBeenCalledTimes(2);
   } finally {
+    dialogStore.setState({ mcpSelection: null });
     discuss.mockRestore();
     Object.assign(wb, { SNAP, renderedNodeHitBoxes, showAllWhatIfBranches, zoom, panX, panY });
     act(() => { hudStore.setState({ snapshot: prevHud }); });

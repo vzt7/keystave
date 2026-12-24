@@ -487,6 +487,8 @@ export interface CanvasViewChangeEvent {
 
 /** Handle returned by `CanvasViewExtension.mount()` to receive reveal, resize, and dispose calls. */
 export interface CanvasViewHandle {
+  /** A view can protect its filters or an active gesture from automatic focus. */
+  canAutoReveal?(): boolean;
   reveal(target: CanvasRevealTarget): void;
   resize?(size: CanvasViewSize): void;
   dispose(): void;
@@ -556,6 +558,8 @@ export interface CanvasViewApi {
     kind?: string;
   }): Promise<boolean>;
   discussNodesWithAgent?(nodeIds: readonly string[]): void;
+  /** Open the host preview. The plugin cannot read or write the clipboard here. */
+  previewMcpSelection?(): void;
   locateOnSpatialCanvas?(nodeIds: readonly string[]): void;
   locateNodesOnSpatialCanvas?(nodes: readonly CanvasViewNodeRef[]): void;
   openSidebarDocs?(): void;

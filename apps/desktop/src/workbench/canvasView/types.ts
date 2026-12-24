@@ -20,6 +20,8 @@ export interface CanvasCameraTarget {
 
 /** A view the reveal dispatcher can hand targets to. */
 export interface CanvasViewHandle {
+  /** A view can protect its filters or an active gesture from automatic focus. */
+  canAutoReveal?(): boolean;
   /** Shows `target`; the built-in view returns its camera target, or `null` when it had nothing to frame. */
   reveal(target: CanvasRevealTarget, options?: CanvasRevealOptions): CanvasCameraTarget | null;
 }

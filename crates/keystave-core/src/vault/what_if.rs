@@ -160,6 +160,34 @@ impl Vault {
         self.with_write_batch(|vault| vault.branch_what_if_inner(req))
     }
 
+    pub(crate) fn branch_what_if_from_tool(
+        &mut self,
+        req: &BranchWhatIfRequest,
+        channel: &str,
+    ) -> Result<BranchWhatIfResponse> {
+        if !crate::graph::is_external_mcp(channel) {
+            return self.branch_what_if(req);
+        }
+        self.with_write_batch(|vault| {
+            let result = vault.branch_what_if_inner(req)?;
+            let mutation_id = vault.record_step_mutation(
+                &format!("{}.md", result.branch_id),
+                None,
+                req.case_id.trim(),
+                channel,
+                &format!("Created {}", result.branch_id),
+            )?;
+            vault.db.record_mcp_target(
+                &mutation_id,
+                channel,
+                &result.branch_id,
+                &result.inserted_node_ids,
+                None,
+            )?;
+            Ok(result)
+        })
+    }
+
     fn branch_what_if_inner(&mut self, req: &BranchWhatIfRequest) -> Result<BranchWhatIfResponse> {
         let parent_branch = if req.parent_branch_id.trim().is_empty() {
             MAIN_BRANCH
@@ -500,6 +528,13 @@ impl Vault {
                 "Upserted {} step(s) into {normalized_branch}",
                 upserted_node_ids.len()
             ),
+        )?;
+        self.db.record_mcp_target(
+            &mutation_id,
+            source_channel,
+            &normalized_branch,
+            &upserted_node_ids,
+            None,
         )?;
         Ok(UpsertCaseResponse {
             case_id: doc.case_id,
@@ -912,12 +947,19 @@ impl Vault {
         }
 
         self.write_what_if_doc(&rel_path, Some(&raw), &parsed.frontmatter, &parsed.nodes)?;
-        self.record_step_mutation(
+        let mutation_id = self.record_step_mutation(
             &rel_path,
             Some(raw),
             &parsed.frontmatter.case_id,
             source_channel,
             &format!("Invalidated #{target_clean} in {branch_id}"),
+        )?;
+        self.db.record_mcp_target(
+            &mutation_id,
+            source_channel,
+            branch_id,
+            &[target_clean],
+            None,
         )?;
         Ok(())
     }

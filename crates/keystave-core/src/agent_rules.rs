@@ -9,6 +9,7 @@ const SAFETY: &str = "Writes are recorded and undoable, falsifying never deletes
 pub fn agent_contract() -> String {
     [
         "- Before acting: when a task changes a design, chooses between options, debugs a recurring failure or asks about an earlier decision, call keystave_recall with a short topic query plus 2-4 bilingual/synonym keywords in `queries` when notes may differ in language or wording; if `nodes` is empty, inspect `vault_hints` and retry once with matching `case_ids` or `entities`. Follow the principles it returns, do not retry an approach marked falsified, and tell the user before you build on a node marked stale.",
+        "- Desktop context is not shared automatically. For a pasted canvas selection, check the project scope, then use its keystave_recall arguments separately for each branch and as_of_time. Check returned IDs before citing them. Reading a document returns current Markdown. You cannot navigate the canvas directly. Never write just to move it.",
         "- Onboarding a newly imported project: if keystave_overview reports unextracted notes in sources/ (especially when cases is empty), call keystave_list_sources and read the key notes with keystave_read_document, propose a topic-grouped extraction plan to the user, and wait for their confirmation before batch-writing cases with keystave_upsert.",
         "- After deciding: when the user settles a decision or a root cause is confirmed, record it with keystave_upsert: the conclusion as a node, edges to the nodes it rests on (depends_on, supports, causes), the evidence in its content, and notes from the vault's sources/ folder in sources as sources/<file>.md#L<start>-L<end>. Then tell the user what you wrote.",
         "- When disproven: if a test, log or measurement contradicts a recorded node, name the node and the evidence and ask the user. Call keystave_invalidate only after they agree (record the evidence node with keystave_upsert first): it marks every node that depends on it stale.",
@@ -36,6 +37,8 @@ mod tests {
     fn mcp_server_instructions_cover_contract_and_project_addressing() {
         let instructions = mcp_server_instructions();
         assert!(instructions.contains(ABOUT));
+        assert!(instructions.contains("Desktop context is not shared automatically"));
+        assert!(instructions.contains("Never write just to move it"));
         assert!(instructions.contains(SAFETY));
         assert!(instructions.contains("keystave_recall"));
         assert!(instructions.contains("keystave_list_sources"));

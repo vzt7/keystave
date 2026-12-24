@@ -216,3 +216,46 @@ fn rebuild_refuses_newer_sqlite_even_after_reopen() {
         1
     );
 }
+
+#[test]
+fn legacy_history_gains_optional_mcp_targets_without_replaying_or_rewriting_undo() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let first = write_case(&mut vault, "before");
+    let file = tmp.path().join(".keystave/cases/example.md");
+    let before = fs::read(&file).unwrap();
+    vault
+        .db()
+        .connection()
+        .execute(
+            "ALTER TABLE mutation_log DROP COLUMN canvas_target_json",
+            [],
+        )
+        .unwrap();
+    drop(vault);
+    let mut vault = Vault::open(tmp.path()).unwrap();
+    let previous = vault.overview().unwrap().recent_mutations.remove(0);
+    assert_eq!(previous.mutation_id, first);
+    assert!(previous.canvas_target.is_none());
+
+    let write = UpsertCaseRequest {
+        case_id: "example".into(),
+        nodes: vec![UpsertNodeInput {
+            id: "probe".into(),
+            kind: "fact".into(),
+            content: "changed #wrong".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let edited = vault.upsert(&write, "mcp:test").unwrap();
+    vault.rebuild().unwrap();
+    let latest = vault.overview().unwrap().recent_mutations.remove(0);
+    assert_eq!(latest.mutation_id, edited.mutation_id);
+    let target = latest.canvas_target.unwrap();
+    assert_eq!(target.node_ids, ["probe"]);
+    assert_eq!(target.branch_id, "main");
+    assert!(!target.inherited);
+    vault.undo().unwrap();
+    assert_eq!(fs::read(file).unwrap(), before);
+}

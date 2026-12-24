@@ -320,6 +320,7 @@
 
 /* Selection actions stay above the scrolling details, even with only one node. */
 .ks-nd-selection {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   flex: none;
@@ -364,6 +365,19 @@
 .ks-nd-selection kbd {
   font: var(--fs-2xs) var(--font-mono);
   color: var(--text-secondary);
+}
+
+@container (max-width: 300px) {
+  .ks-nd-selection .ks-nd-selection-actions {
+    gap: 4px;
+  }
+  .ks-nd-selection .ks-nd-action-btn {
+    padding-inline: 4px;
+    font-size: var(--fs-2xs);
+  }
+  .ks-nd-selection [data-nd-action="discuss"] svg {
+    display: none;
+  }
 }
 
 /* ── Multi-Select Tab Strip ── */

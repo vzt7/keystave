@@ -21,6 +21,8 @@ import { applyScrubberIndex, triggerSmoothTemporalSliceTransition, waitForScrubb
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
 import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
+import { classifyActivitySource, extractActivityFocusNodeId } from "./agentActivityModel.ts";
+import { resolveMcpTarget } from "./mcpGuide.ts";
 import { visitAgentTarget } from "./agentGuide.ts";
 import { prefillAgentComposer } from "./agentComposer.ts";
 import {
@@ -547,22 +549,12 @@ export async function discussMutationWithAgent(mutationId: string): Promise<void
     return;
   }
   expandRightDrawer({ view: "agent" });
-  const nodeMatch = m.summary.match(/#([a-z0-9_-]+)/i);
-  if (nodeMatch) {
-    const nodeId = nodeMatch[1];
-    const ctxKey = `node:${nodeId}`;
-    wb.agentDismissedContext.delete(ctxKey);
-    if (!wb.agentPinnedContext.some((item) => item.key === ctxKey)) {
-      wb.agentPinnedContext.push({
-        key: ctxKey,
-        kind: "node",
-        value: nodeId,
-        label: formatNodeHumanSummary(nodeId, 14),
-        removable: true,
-        pinned: true,
-      });
-    }
-    renderAgentContextBar(true);
+  const target = resolveMcpTarget(m);
+  const keys = classifyActivitySource(m.source_channel).kind === "external"
+    ? target?.keys ?? []
+    : [extractActivityFocusNodeId(m.summary)].filter(Boolean);
+  if (keys.length && (!target?.inherited || (target.branch === wb.SNAP.active_branch_id && !wb.showAllWhatIfBranches))) {
+    pinDiscussionNodes(keys);
   }
   const prompt =
     wb.currentLang === "zh"
@@ -588,6 +580,22 @@ export function discussNodesWithAgent(nodeIds: readonly string[]): void {
     return;
   }
   expandRightDrawer({ view: "agent" });
+  const refs = pinDiscussionNodes(cleanIds);
+  const labels = refs.map(({ nodeId, branchId }) =>
+    branchId === "main" ? `#${nodeId}` : `#${nodeId} (${branchId})`,
+  );
+  const prompt =
+    cleanIds.length === 1
+      ? wb.currentLang === "zh"
+        ? `请结合上下游因果链与原文依据，分析并评估 ${labels[0]}（${formatNodeHumanSummary(refs[0].nodeId, 24, refs[0].branchId)}）：`
+        : `Analyze ${labels[0]} (${formatNodeHumanSummary(refs[0].nodeId, 24, refs[0].branchId)}) with its causal links and source evidence:`
+      : wb.currentLang === "zh"
+        ? `请对比并梳理这 ${cleanIds.length} 个节点的因果关联、潜在冲突与下一步推演方向（${labels.join("、")}）：`
+        : `Compare these ${cleanIds.length} nodes across causal links, conflicts, and next steps (${labels.join(", ")}):`;
+  prefillDiscussion(prompt);
+}
+
+function pinDiscussionNodes(cleanIds: readonly string[]) {
   const refs = cleanIds.map(selectionNodeRef);
   for (const [i, { nodeId, branchId }] of refs.entries()) {
     const ctxKey = `node:${cleanIds[i]}`;
@@ -605,16 +613,5 @@ export function discussNodesWithAgent(nodeIds: readonly string[]): void {
     }
   }
   renderAgentContextBar(true);
-  const labels = refs.map(({ nodeId, branchId }) =>
-    branchId === "main" ? `#${nodeId}` : `#${nodeId} (${branchId})`,
-  );
-  const prompt =
-    cleanIds.length === 1
-      ? wb.currentLang === "zh"
-        ? `请结合上下游因果链与原文依据，分析并评估 ${labels[0]}（${formatNodeHumanSummary(refs[0].nodeId, 24, refs[0].branchId)}）：`
-        : `Analyze ${labels[0]} (${formatNodeHumanSummary(refs[0].nodeId, 24, refs[0].branchId)}) with its causal links and source evidence:`
-      : wb.currentLang === "zh"
-        ? `请对比并梳理这 ${cleanIds.length} 个节点的因果关联、潜在冲突与下一步推演方向（${labels.join("、")}）：`
-        : `Compare these ${cleanIds.length} nodes across causal links, conflicts, and next steps (${labels.join(", ")}):`;
-  prefillDiscussion(prompt);
+  return refs;
 }

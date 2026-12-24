@@ -1501,7 +1501,7 @@ fn execute_single_vault_tool(
         }
         "keystave_branch_what_if" => {
             let req: BranchWhatIfRequest = serde_json::from_value(args)?;
-            let res = vault.branch_what_if(&req)?;
+            let res = vault.branch_what_if_from_tool(&req, effective_channel)?;
             Ok(serde_json::to_value(res)?)
         }
         "keystave_undo" => {
@@ -1794,7 +1794,8 @@ pub fn mcp_tool_definitions() -> Value {
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by tags, e.g. ['partnership', 'equity']" },
                     "classes": { "type": "array", "items": { "type": "string", "enum": ["evidence", "claim", "question", "option", "decision", "outcome", "goal", "principle", "unclassified"] }, "description": "Optional filter by semantic node classes" },
                     "maturity": { "type": "array", "items": { "type": "string", "enum": ["draft", "working", "settled"] }, "description": "Optional filter by author-declared node maturity" },
-                    "as_of_time": { "type": "string", "description": "Optional ISO-8601 cognitive time-travel timestamp to restore historical snapshot" },
+                    "branch_id": { "type": "string", "default": "main", "description": "One branch per call. For a shared selection, use each supplied branch_id separately. The desktop branch is not inherited." },
+                    "as_of_time": { "type": "string", "description": "Optional ISO-8601 timestamp for historical recall. Defaults to latest, independent of the desktop timeline." },
                     "hop_depth": { "type": "integer", "default": 2, "minimum": 0, "maximum": 6, "description": "Number of causal hops to expand" },
                     "seed_limit": { "type": "integer", "default": 24, "minimum": 1, "maximum": 256, "description": "Optional cap on ranked seed nodes before causal hop expansion" },
                     "include_principles": { "type": "boolean", "default": true, "description": "Whether to automatically include matching principles from principles/*.md" }

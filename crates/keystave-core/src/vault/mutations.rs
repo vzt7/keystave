@@ -367,6 +367,17 @@ impl Vault {
             "",
         )?;
 
+        self.db.record_mcp_target(
+            &mutation_id,
+            source_channel,
+            MAIN_BRANCH,
+            &upserted_node_ids,
+            (!upserted_principle_ids.is_empty()).then_some((
+                req.target_principles_set(),
+                upserted_principle_ids.as_slice(),
+            )),
+        )?;
+
         Ok(UpsertCaseResponse {
             case_id: req.case_id.clone(),
             file_path: primary_rel_path,
@@ -513,6 +524,14 @@ impl Vault {
                 &summary,
                 &previous_markdown,
                 &after_hash,
+            )?;
+
+            self.db.record_mcp_target(
+                &mutation_id,
+                source_channel,
+                MAIN_BRANCH,
+                std::slice::from_ref(&res.target_node_id),
+                None,
             )?;
 
             let parsed_doc = parse_case_markdown(&updated_markdown)?;

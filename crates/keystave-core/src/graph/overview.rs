@@ -178,7 +178,7 @@ impl GraphDb {
             r#"
             SELECT mutation_id, case_id, file_path, source_channel, summary, after_hash, undone, created_at, COALESCE(previous_markdown, ''),
                    CASE WHEN source_channel = 'explorer-move' AND json_valid(files_snapshot_json)
-                        THEN json_extract(files_snapshot_json, '$.source_move') END
+                        THEN json_extract(files_snapshot_json, '$.source_move') END, canvas_target_json
             FROM mutation_log
             ORDER BY rowid DESC
             LIMIT 10
@@ -196,6 +196,9 @@ impl GraphDb {
                     undone: row.get::<_, i64>(6)? != 0,
                     created_at: row.get(7)?,
                     previous_markdown: row.get(8)?,
+                    canvas_target: row
+                        .get::<_, Option<String>>(10)?
+                        .and_then(|s| serde_json::from_str(&s).ok()),
                     source_move: row
                         .get::<_, Option<String>>(9)?
                         .and_then(|s| serde_json::from_str(&s).ok()),

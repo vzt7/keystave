@@ -1206,6 +1206,9 @@ body.ks-board-dragging {
   padding-inline: 6px;
 }
 
+.ks-board-selection-bar:not([data-tight="true"]) .ks-board-sel-short,
+.ks-board-selection-bar[data-tight="true"] .ks-board-sel-hint,
+.ks-board-selection-bar[data-tight="true"] [data-board-sel-action="discuss"] span:not(.ks-board-sel-short),
 .ks-board-selection-bar[data-compact="true"] [data-board-sel-action="locate"] span,
 .ks-board-selection-bar[data-tight="true"] [data-board-sel-action="discuss"] svg {
   display: none;

@@ -209,7 +209,17 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
     assert!(instructions.contains("switch_project: false"));
 
     let tools = agent.rpc("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
+    let definitions = tools["result"]["tools"].as_array().unwrap();
+    assert_eq!(definitions.len(), 8);
+    let recall_tool = definitions
+        .iter()
+        .find(|t| t["name"] == "keystave_recall")
+        .unwrap();
+    assert_eq!(
+        recall_tool["inputSchema"]["properties"]["branch_id"]["default"],
+        "main"
+    );
+    assert!(!definitions.iter().any(|t| t["name"] == "keystave_navigate"));
 
     // Turn 2: Cross-project entity recall across all workspace projects (`@苏晴` appears in both
     // `ds-venture-bitemporal` and `ds-research-forensics`).
@@ -372,10 +382,24 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
         .expect("branch nodes");
     assert!(branch_nodes.iter().any(|n| n["id"] == "wi-401"));
 
+    let overview = agent.call_tool("keystave_overview", json!({}));
+    let log = &overview["result"]["structuredContent"]["recent_mutations"];
+    let branch = &log[0]["canvas_target"];
+    assert_eq!(branch["branch_id"], "what-if/dedicated-ro-pool");
+    assert!(!branch["generation_id"].as_str().unwrap().is_empty());
+    assert_eq!(branch["node_ids"], json!(["wi-401"]));
+    assert_eq!(log[1]["canvas_target"]["node_ids"], json!(["h-202"]));
+    assert_eq!(log[2]["canvas_target"]["branch_id"], "main");
+    assert_eq!(
+        log[2]["canvas_target"]["node_ids"],
+        json!(["m-103", "d-404"])
+    );
     agent.close();
 
-    // Turn 7: Two CLI `undo` operations (`invalidate` then `upsert`) restore the dataset `.md` byte-for-byte!
-    for step in ["undo invalidate", "undo upsert"] {
+    // Turn 7: All three external edits have their own undoable history entry.
+    let branch_file = vault_root.join(".keystave/what-if/dedicated-ro-pool.md");
+    assert!(branch_file.is_file());
+    for step in ["undo branch", "undo invalidate", "undo upsert"] {
         let undo_out = Command::new(ks_bin)
             .env("KEYSTAVE_HOME", &ks_home)
             .arg("undo")
@@ -384,11 +408,15 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
             .output()
             .expect(step);
         assert!(undo_out.status.success(), "{step} failed");
+        if step == "undo branch" {
+            assert!(!branch_file.exists());
+            assert_eq!(fs::read(&adr_case_path).unwrap(), mainline_after_inv);
+        }
     }
     assert_eq!(
         fs::read(&adr_case_path).unwrap(),
         original_adr_bytes,
-        "two undos must restore dataset Markdown 100% byte-for-byte"
+        "undo must restore dataset Markdown 100% byte-for-byte"
     );
 }
 

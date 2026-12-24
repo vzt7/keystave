@@ -721,10 +721,12 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
 
   it.each([true, false])("only auto-focuses live MCP edits after an import with history=%s", (hasHistory) => {
     const edit = {
+      canvas_target: { branch_id: "main", generation_id: "", node_ids: ["f-a1"], principle_ids: [], principles_set: "" },
       mutation_id: "imported-edit", case_id: "case-a", file_path: "cases/case-a.md",
       source_channel: "mcp", summary: "Updated #f-a1", undone: false, created_at: "2026-06-05",
     };
     applyWorkspaceSnapshot(makeSnapshot(), "snapshot_state");
+    wb.activeStageMode = "canvas";
     wb.lastKnownMutationId = "previous-project";
     const copy = { active_project_root: "/tmp/copied-project" };
     const incoming = makeSnapshot(copy);

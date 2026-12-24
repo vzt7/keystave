@@ -25,6 +25,8 @@ use write_scope::WriteOrigin;
 #[cfg(test)]
 mod node_edit_tests;
 #[cfg(test)]
+mod semantic_source_tests;
+#[cfg(test)]
 mod write_scope_tests;
 
 pub const HOST_REVISIONS_CHANGED_EVENT: &str = "ks://revisions-changed";
@@ -69,12 +71,55 @@ impl BridgeReadContext {
 
 const MAX_PENDING_SEMANTIC_JOBS: usize = 32;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SemanticSyncScope {
+    Project,
+    AutoSources,
+}
+
 #[derive(Debug, Clone)]
 struct SemanticSyncJob {
     project_root: PathBuf,
     home_dir: PathBuf,
     override_cfg: Option<SemanticConfigOverride>,
     force_rebuild: bool,
+    scope: SemanticSyncScope,
+}
+
+impl SemanticSyncJob {
+    fn run(&self, cancel: &AtomicBool) -> keystave_core::Result<keystave_core::SemanticSyncStats> {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(Default::default());
+        }
+        if self.scope == SemanticSyncScope::AutoSources {
+            // A queued write can outlive a settings change. Check host consent and the
+            // project's opt-in again before walking the source tree.
+            let cfg = load_semantic_config(&self.home_dir, Some(&self.project_root));
+            if !cfg.enabled || !cfg.auto_index || !cfg.index_sources {
+                return Ok(Default::default());
+            }
+            let source = keystave_core::sync_source_vectors(
+                &self.project_root,
+                &self.home_dir,
+                true,
+                None,
+                false,
+                Some(cancel),
+            )?;
+            return Ok(keystave_core::SemanticSyncStats {
+                cancelled: source.cancelled,
+                source: Some(source),
+                ..Default::default()
+            });
+        }
+        sync_project_vectors(
+            &self.project_root,
+            &self.home_dir,
+            self.override_cfg.as_ref(),
+            self.force_rebuild,
+            Some(cancel),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -82,6 +127,7 @@ struct SemanticIndexerInner {
     worker_running: bool,
     in_progress: bool,
     active_project: Option<PathBuf>,
+    active_scope: Option<SemanticSyncScope>,
     active_force_rebuild: bool,
     active_cancel: Option<Arc<AtomicBool>>,
     pending_jobs: VecDeque<SemanticSyncJob>,
@@ -124,6 +170,7 @@ impl Drop for WorkerRunningGuard {
         g.worker_running = false;
         g.active_cancel = None;
         g.active_project = None;
+        g.active_scope = None;
         g.active_force_rebuild = false;
         g.pending_jobs.clear();
     }
@@ -268,6 +315,25 @@ impl SemanticIndexerState {
         force_rebuild: bool,
         preempt: bool,
     ) {
+        self.schedule_scoped(
+            project_root,
+            home_dir,
+            override_cfg,
+            force_rebuild,
+            preempt,
+            SemanticSyncScope::Project,
+        );
+    }
+
+    fn schedule_scoped(
+        self: &Arc<Self>,
+        project_root: PathBuf,
+        home_dir: PathBuf,
+        override_cfg: Option<SemanticConfigOverride>,
+        force_rebuild: bool,
+        preempt: bool,
+        scope: SemanticSyncScope,
+    ) {
         let project_root = Self::canonical_project_path(&project_root);
         let mut guard = self
             .inner
@@ -276,6 +342,16 @@ impl SemanticIndexerState {
 
         let same_active =
             guard.in_progress && guard.active_project.as_deref() == Some(project_root.as_path());
+        // A pending project pass already includes opted-in sources. An in-flight pass may
+        // have read the old bytes, so it still needs one trailing refresh.
+        if scope == SemanticSyncScope::AutoSources
+            && guard
+                .pending_jobs
+                .iter()
+                .any(|j| j.project_root == project_root)
+        {
+            return;
+        }
         if preempt {
             let need_cancel_active = if same_active {
                 (force_rebuild && !guard.active_force_rebuild) || override_cfg.is_some()
@@ -294,11 +370,12 @@ impl SemanticIndexerState {
                 }
                 // Keep the already-running sync/rebuild alive; queue a trailing incremental pass
                 // only if not already queued, preserving any queued `force_rebuild`.
-                if guard
+                if let Some(existing) = guard
                     .pending_jobs
-                    .iter()
-                    .any(|j| j.project_root == project_root)
+                    .iter_mut()
+                    .find(|j| j.project_root == project_root)
                 {
+                    existing.scope = scope;
                     return;
                 }
             }
@@ -312,13 +389,19 @@ impl SemanticIndexerState {
                 .iter_mut()
                 .find(|j| j.project_root == project_root)
             {
+                existing.scope = scope;
                 existing.force_rebuild |= force_rebuild;
                 if override_cfg.is_some() {
                     existing.override_cfg = override_cfg;
                 }
                 return;
             }
-            if same_active && (!force_rebuild || guard.active_force_rebuild) {
+            // A source-only worker cannot satisfy a graph catch-up request
+            // from the organizer or another foreground recall.
+            if same_active
+                && guard.active_scope != Some(SemanticSyncScope::AutoSources)
+                && (!force_rebuild || guard.active_force_rebuild)
+            {
                 return;
             }
         }
@@ -346,6 +429,7 @@ impl SemanticIndexerState {
             home_dir,
             override_cfg,
             force_rebuild: merged_force,
+            scope,
         };
         if preempt {
             if guard.pending_jobs.len() >= MAX_PENDING_SEMANTIC_JOBS {
@@ -408,6 +492,7 @@ impl SemanticIndexerState {
                             g.in_progress = false;
                             g.active_cancel = None;
                             g.active_project = None;
+                            g.active_scope = None;
                             g.active_force_rebuild = false;
                             worker_guard.disarm();
                             return;
@@ -415,6 +500,7 @@ impl SemanticIndexerState {
                         let cancel = Arc::new(AtomicBool::new(false));
                         g.in_progress = true;
                         g.active_project = Some(next.project_root.clone());
+                        g.active_scope = Some(next.scope);
                         g.active_force_rebuild = next.force_rebuild;
                         g.active_cancel = Some(Arc::clone(&cancel));
                         (next, cancel)
@@ -425,13 +511,7 @@ impl SemanticIndexerState {
                             .sync_io_lock
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        sync_project_vectors(
-                            &job.project_root,
-                            &job.home_dir,
-                            job.override_cfg.as_ref(),
-                            job.force_rebuild,
-                            Some(&cancel),
-                        )
+                        job.run(&cancel)
                     };
                     prev_outcome = Some((job.project_root, cancel, res));
                 }
@@ -445,6 +525,7 @@ impl SemanticIndexerState {
             g.in_progress = false;
             g.active_cancel = None;
             g.active_project = None;
+            g.active_scope = None;
             g.active_force_rebuild = false;
             g.pending_jobs.clear();
         }
@@ -540,6 +621,8 @@ impl TauriHostBridge {
                         bridge.emit_revisions_changed(after);
                         if after.scene != before.scene {
                             bridge.maybe_schedule_auto_semantic_sync();
+                        } else if after.files != before.files {
+                            bridge.schedule_auto_index(SemanticSyncScope::AutoSources);
                         }
                     }
                     Ok(_) => {}
@@ -626,6 +709,10 @@ impl TauriHostBridge {
     }
 
     fn maybe_schedule_auto_semantic_sync(&self) {
+        self.schedule_auto_index(SemanticSyncScope::Project);
+    }
+
+    fn schedule_auto_index(&self, scope: SemanticSyncScope) {
         let ctx = self
             .read_context
             .read()
@@ -638,9 +725,19 @@ impl TauriHostBridge {
             return;
         };
         let cfg = load_semantic_config(&ctx.home_dir, Some(&root));
-        if cfg.enabled && cfg.auto_index {
-            self.semantic_indexer
-                .schedule(root, ctx.home_dir, None, false, true);
+        if cfg.enabled
+            && cfg.auto_index
+            && (scope == SemanticSyncScope::Project || cfg.index_sources)
+        {
+            // Don't resurrect work for a previous project if the active vault changed while
+            // reading plugin state. sync_read_context_from cancels it on a later switch.
+            let current = self.read_context.read().unwrap_or_else(|p| p.into_inner());
+            if current.active_project_root.as_ref() == Some(&root)
+                && !current.read_only_newer_format
+            {
+                self.semantic_indexer
+                    .schedule_scoped(root, ctx.home_dir, None, false, true, scope);
+            }
         }
     }
 
@@ -778,6 +875,7 @@ impl TauriHostBridge {
             }
         }
         let before_revisions = wb.revisions();
+        let before_files = wb.current_scene.project_revision.files;
         let mut outcome = Self::dispatch_ipc_locked(
             &mut wb,
             command,
@@ -788,12 +886,22 @@ impl TauriHostBridge {
         );
         let project_changed = self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();
+        // Merely opening a tab bumps the HUD's files revision too. Most actual writes
+        // advance the vault generation, except filesystem-only imports and trash.
+        let source_changed = before_files != wb.current_scene.project_revision.files
+            || (before_revisions.files != after_revisions.files
+                && matches!(
+                    command,
+                    "trash_vault_entry" | "import_external_paths_to_source_dir"
+                ));
         drop(wb);
         if let (Ok(ref mut value), Some(source_hits)) = (&mut outcome, agent_source_hits) {
             attach_agent_source_hits(value, source_hits);
         }
         if project_changed || after_revisions.scene != before_revisions.scene {
             self.maybe_schedule_auto_semantic_sync();
+        } else if source_changed {
+            self.schedule_auto_index(SemanticSyncScope::AutoSources);
         }
         if let (Ok(ref mut val), Some(known)) = (&mut outcome, known_revisions) {
             compact_snapshot_for_known_revisions(val, known, after_revisions);

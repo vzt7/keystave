@@ -14,6 +14,71 @@ export const SEMANTIC_DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 export const SEMANTIC_DEFAULT_OLLAMA_MODEL = "bge-m3";
 export const SEMANTIC_DEFAULT_OPENAI_URL = "https://api.openai.com/v1";
 export const SEMANTIC_DEFAULT_OPENAI_MODEL = "text-embedding-3-small";
+export const SEMANTIC_DEFAULT_MIN_SCORE = 0.48;
+
+/**
+ * Mirror of `crates/keystave-core/src/semantic/profile.rs::recommended_min_score_for_model`.
+ * Provides a calibrated cosine similarity floor per model family when the user has not
+ * manually tuned `minScore`.
+ */
+export function recommendedMinScoreForModel(model: string): number {
+  const lower = model.trim().toLowerCase();
+  const afterSlash = lower.split("/").pop() ?? lower;
+  const base = afterSlash.split(":")[0] ?? afterSlash;
+  if (base === "bge-m3" || base.startsWith("bge-m3-") || base.startsWith("bge-m3_")) {
+    return SEMANTIC_DEFAULT_MIN_SCORE;
+  }
+  if (base.startsWith("text-embedding-3-")) {
+    return 0.3;
+  }
+  if (base === "text-embedding-ada-002") {
+    return 0.72;
+  }
+  if (base.startsWith("qwen3-embedding")) {
+    return 0.4;
+  }
+  if (base.includes("e5-") && base.includes("instruct")) {
+    return 0.55;
+  }
+  if (
+    base.startsWith("multilingual-e5-") ||
+    base.startsWith("e5-small") ||
+    base.startsWith("e5-base") ||
+    base.startsWith("e5-large")
+  ) {
+    return 0.72;
+  }
+  if (base.startsWith("nomic-embed-text")) {
+    return SEMANTIC_DEFAULT_MIN_SCORE;
+  }
+  if (
+    base === "bge-small" ||
+    base === "bge-base" ||
+    base === "bge-large" ||
+    base.startsWith("bge-small-") ||
+    base.startsWith("bge-base-") ||
+    base.startsWith("bge-large-")
+  ) {
+    return SEMANTIC_DEFAULT_MIN_SCORE;
+  }
+  if (base.startsWith("mxbai-embed")) {
+    return SEMANTIC_DEFAULT_MIN_SCORE;
+  }
+  if (base.startsWith("snowflake-arctic-embed")) {
+    return 0.45;
+  }
+  if (base.startsWith("embeddinggemma") || base.startsWith("embedding-gemma")) {
+    return 0.4;
+  }
+  if (
+    base === "all-minilm" ||
+    base.startsWith("all-minilm-") ||
+    base.includes("multilingual-minilm")
+  ) {
+    return 0.42;
+  }
+  return SEMANTIC_DEFAULT_MIN_SCORE;
+}
 
 export interface SemanticRecallPluginSettings {
   provider: "ollama" | "openai_compat";
@@ -75,10 +140,12 @@ export function normalizeSemanticRecallSettings(
   const apiKeyEnv = typeof raw.apiKeyEnv === "string" ? raw.apiKeyEnv.trim() : "";
   const rawTopK = Number(raw.topK);
   const topK = Number.isFinite(rawTopK) ? Math.max(1, Math.min(32, Math.round(rawTopK))) : 12;
-  const rawMinScore = Number(raw.minScore);
+  const hasExplicitMinScore =
+    raw.minScore !== undefined && raw.minScore !== null && raw.minScore !== "";
+  const rawMinScore = hasExplicitMinScore ? Number(raw.minScore) : Number.NaN;
   const minScore = Number.isFinite(rawMinScore)
     ? Math.max(0.2, Math.min(0.9, Math.round(rawMinScore * 100) / 100))
-    : 0.48;
+    : recommendedMinScoreForModel(model);
   const autoIndex = raw.autoIndex === undefined ? true : Boolean(raw.autoIndex);
   const indexSources = raw.indexSources === undefined ? false : Boolean(raw.indexSources);
   return {
@@ -217,7 +284,7 @@ export function createSemanticRecallExtensionPlugin(
           reuseByokKey: ctx.settings.get<boolean>("reuseByokKey", true),
           apiKeyEnv: ctx.settings.get<string>("apiKeyEnv", ""),
           topK: ctx.settings.get<number>("topK", 12),
-          minScore: ctx.settings.get<number>("minScore", 0.48),
+          minScore: ctx.settings.get<number | undefined>("minScore", undefined),
           autoIndex: ctx.settings.get<boolean>("autoIndex", true),
           indexSources:
             Boolean(ctx.settings.get<boolean>("indexSources", false, { scope: "project" })) &&

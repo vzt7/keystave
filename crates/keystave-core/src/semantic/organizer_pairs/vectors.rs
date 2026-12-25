@@ -181,7 +181,11 @@ pub(super) fn plugin(
         return Ok(Index::default());
     };
     let model = cfg.model_key();
-    let mut snap = GraphIndexSnapshot::read(root, Some(MAIN_BRANCH))?;
+    let mut snap = GraphIndexSnapshot::read(
+        root,
+        Some(MAIN_BRANCH),
+        cfg.model_profile().max_chunk_chars,
+    )?;
     snap.desired_docs
         .retain(|d| d.tier == "case" && catalog.by_id.contains_key(d.node_id.as_str()));
     let Some((dims, _)) = dominant_dimensions(&snap.desired_docs, &index.metadata()?, &model)
@@ -369,12 +373,13 @@ mod tests {
         let stamp = || organizer_vector_stamp(&root, &home).unwrap();
         assert_eq!(discover(&points).vectors, Some((0, 2)));
         let mut index = VectorIndex::open(&root).unwrap();
-        let mut docs = GraphIndexSnapshot::read(&root, Some(MAIN_BRANCH))
-            .unwrap()
-            .desired_docs;
-        docs.retain(|d| d.tier == "case");
         let cfg = load_semantic_config(&home, Some(&root));
         assert!(!cfg.index_sources);
+        let mut docs =
+            GraphIndexSnapshot::read(&root, Some(MAIN_BRANCH), cfg.model_profile().max_chunk_chars)
+                .unwrap()
+                .desired_docs;
+        docs.retain(|d| d.tier == "case");
         let model = cfg.model_key();
         let first = NodeVectors::pack(&docs[..1], &[vec![1., 0.], vec![0., 1.]]).unwrap();
         index.write_batch(&model, &docs[..1], &first).unwrap();

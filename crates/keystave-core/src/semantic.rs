@@ -26,6 +26,7 @@ mod credentials;
 mod documents;
 mod index;
 mod organizer_pairs;
+mod profile;
 mod provider;
 mod scheduler;
 mod search;
@@ -57,6 +58,7 @@ pub use index::{index_organizer_points, vectors_db_path, VECTORS_DB_FILE};
 pub use organizer_pairs::{
     organizer_pairs, organizer_pairs_local, organizer_vector_stamp, OrganizerPairs,
 };
+pub use profile::{model_profile, recommended_min_score_for_model, ModelProfile};
 pub use provider::{prefetch_mcp_recall_seeds, PrecomputedSemanticRecall, SemanticSeedProvider};
 pub(crate) use scheduler::{schedule_cli_background_sync, schedule_cli_source_check};
 pub use search::{
@@ -76,17 +78,24 @@ const EMBED_BATCH_SIZE: usize = 32;
 /// Split graph documents, queries and oversized source lines on UTF-8 boundaries.
 /// Overlap protects phrases that would otherwise straddle two windows. Keeping
 /// borrowed slices avoids building a per-character offset table for large notes.
-fn split_embedding_text(mut text: &str) -> Vec<&str> {
+fn split_embedding_text_with_limit(
+    mut text: &str,
+    max_chars: usize,
+    overlap_chars: usize,
+) -> Vec<&str> {
+    let max_chars = max_chars.max(1);
+    let overlap_chars = overlap_chars.min(max_chars.saturating_sub(1));
     let mut windows = Vec::new();
-    while let Some((end, _)) = text.char_indices().nth(EMBEDDING_CHUNK_CHARS) {
+    while let Some((end, _)) = text.char_indices().nth(max_chars) {
         let chunk = &text[..end];
         windows.push(chunk);
-        // A full window always has strictly more characters than the overlap.
-        let (next, _) = chunk
-            .char_indices()
-            .nth_back(EMBEDDING_OVERLAP_CHARS - 1)
-            .unwrap();
-        text = &text[next..];
+        if overlap_chars == 0 {
+            text = &text[end..];
+        } else {
+            // A full window always has strictly more characters than the overlap.
+            let (next, _) = chunk.char_indices().nth_back(overlap_chars - 1).unwrap();
+            text = &text[next..];
+        }
     }
     if !text.is_empty() {
         windows.push(text);
@@ -153,7 +162,9 @@ pub fn inspect_semantic_status(
     };
     let configured = url_ok && transport_ok && env_ok && !cfg.model.trim().is_empty() && auth_ok;
 
-    let snap = project_root.and_then(|root| GraphIndexSnapshot::read(root, None).ok());
+    let profile = cfg.model_profile();
+    let snap = project_root
+        .and_then(|root| GraphIndexSnapshot::read(root, None, profile.max_chunk_chars).ok());
     let total_nodes = snap.as_ref().map_or(0, |s| s.desired_docs.len());
     let (dims, indexed_nodes) = project_root
         .zip(snap)

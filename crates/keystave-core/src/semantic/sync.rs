@@ -53,7 +53,8 @@ pub fn sync_project_vectors(
     }
 
     let cancelled = || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed));
-    let snap = GraphIndexSnapshot::read(project_root, None)?;
+    let profile = client.config().model_profile();
+    let snap = GraphIndexSnapshot::read(project_root, None, profile.max_chunk_chars)?;
     let total_nodes = snap.desired_docs.len();
     if cancelled() {
         return Ok(SemanticSyncStats {
@@ -107,7 +108,7 @@ pub fn sync_project_vectors(
         let mut vectors = Vec::with_capacity(count);
         while vectors.len() < count {
             let inputs = texts.by_ref().take(EMBED_BATCH_SIZE).collect::<Vec<_>>();
-            vectors.extend(client.embed_for_sync(&inputs)?);
+            vectors.extend(client.embed_documents_for_sync(&inputs)?);
             if cancelled() {
                 break 'sync;
             }

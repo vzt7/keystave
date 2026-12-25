@@ -7,6 +7,7 @@ import {
   SEMANTIC_DEFAULT_OPENAI_MODEL,
   SEMANTIC_DEFAULT_OPENAI_URL,
   SEMANTIC_RECALL_PLUGIN_ID,
+  recommendedMinScoreForModel,
   resolveLocalizedText,
 } from "../../pluginSystem.ts";
 import { showToast } from "../core/dom.ts";
@@ -106,17 +107,68 @@ export function SettingsPluginsIsland({
               : SEMANTIC_DEFAULT_OLLAMA_URL,
           );
         }
+        let nextModel = curModel;
         if (
           !curModel ||
           curModel === SEMANTIC_DEFAULT_OLLAMA_MODEL ||
           curModel === SEMANTIC_DEFAULT_OPENAI_MODEL
         ) {
-          wb.pluginHost.setPluginSetting(
-            pid,
-            "model",
+          nextModel =
             nextProvider === "openai_compat"
               ? SEMANTIC_DEFAULT_OPENAI_MODEL
-              : SEMANTIC_DEFAULT_OLLAMA_MODEL,
+              : SEMANTIC_DEFAULT_OLLAMA_MODEL;
+          wb.pluginHost.setPluginSetting(pid, "model", nextModel);
+        }
+        const curMinScore = wb.pluginHost.getPluginSetting<number | undefined>(
+          pid,
+          "minScore",
+          undefined,
+        );
+        const prevRecommended = recommendedMinScoreForModel(
+          curModel || SEMANTIC_DEFAULT_OLLAMA_MODEL,
+        );
+        const nextRecommended = recommendedMinScoreForModel(
+          nextModel ||
+            (nextProvider === "openai_compat"
+              ? SEMANTIC_DEFAULT_OPENAI_MODEL
+              : SEMANTIC_DEFAULT_OLLAMA_MODEL),
+        );
+        if (
+          curMinScore === undefined ||
+          Math.abs(Number(curMinScore) - prevRecommended) < 1e-6
+        ) {
+          wb.pluginHost.setPluginSetting(pid, "minScore", nextRecommended);
+        }
+        renderSettingsPluginsManager();
+        return true;
+      }
+      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "model") {
+        const provider = String(
+          wb.pluginHost.getPluginSetting(pid, "provider", "ollama"),
+        );
+        const fallbackModel =
+          provider === "openai_compat"
+            ? SEMANTIC_DEFAULT_OPENAI_MODEL
+            : SEMANTIC_DEFAULT_OLLAMA_MODEL;
+        const prevModel =
+          String(wb.pluginHost.getPluginSetting(pid, "model", fallbackModel)).trim() ||
+          fallbackModel;
+        const nextModel = String(value ?? "").trim();
+        const effectiveNext = nextModel || fallbackModel;
+        const curMinScore = wb.pluginHost.getPluginSetting<number | undefined>(
+          pid,
+          "minScore",
+          undefined,
+        );
+        wb.pluginHost.setPluginSetting(pid, key, nextModel);
+        if (
+          curMinScore === undefined ||
+          Math.abs(Number(curMinScore) - recommendedMinScoreForModel(prevModel)) < 1e-6
+        ) {
+          wb.pluginHost.setPluginSetting(
+            pid,
+            "minScore",
+            recommendedMinScoreForModel(effectiveNext),
           );
         }
         renderSettingsPluginsManager();
@@ -488,10 +540,22 @@ export function SettingsPluginsIsland({
                       return null;
                     }
                     const fLabel = resolveLocalizedText(field.label, lang);
+                    const effectiveDefault =
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "minScore"
+                        ? recommendedMinScoreForModel(
+                            String(
+                              wb.pluginHost!.getPluginSetting(
+                                def.id,
+                                "model",
+                                SEMANTIC_DEFAULT_OLLAMA_MODEL,
+                              ),
+                            ),
+                          )
+                        : field.default;
                     const rawCurVal = wb.pluginHost!.getPluginSetting(
                       def.id,
                       field.key,
-                      field.default,
+                      effectiveDefault,
                       def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
                         ? { scope: "project" }
                         : undefined,

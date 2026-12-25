@@ -2232,3 +2232,318 @@ fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
     assert_eq!(st6.indexed_nodes, 3);
     assert_eq!(st6.stale_or_missing_nodes, 0);
 }
+
+#[test]
+fn model_family_profiles_calibrate_min_score_prefixes_and_adaptive_context_retry() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind custom embed server");
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    type RecordedBatch = (String, Vec<String>);
+    let recorded_inputs: Arc<Mutex<Vec<RecordedBatch>>> = Arc::new(Mutex::new(Vec::new()));
+    let rec_bg = Arc::clone(&recorded_inputs);
+
+    let handle = thread::spawn(move || {
+        while !stop_bg.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end = loop {
+                        match stream.read(&mut tmp) {
+                            Ok(0) | Err(_) => break None,
+                            Ok(n) => {
+                                buf.extend_from_slice(&tmp[..n]);
+                                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    break Some(pos + 4);
+                                }
+                            }
+                        }
+                    };
+                    let Some(header_end) = header_end else {
+                        continue;
+                    };
+                    let header_str = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                    let path = header_str
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/");
+                    let content_length = header_str
+                        .lines()
+                        .skip(1)
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < header_end + content_length {
+                        match stream.read(&mut tmp) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                        }
+                    }
+                    let body = &buf[header_end..buf.len().min(header_end + content_length)];
+                    let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                    let model = req["model"].as_str().unwrap_or("").to_string();
+                    let inputs: Vec<String> = req["input"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    rec_bg.lock().unwrap().push((model.clone(), inputs.clone()));
+
+                    // Simulate a short-context custom model that rejects >600-char inputs.
+                    if model == "custom-short-ctx" && inputs.iter().any(|s| s.chars().count() > 600)
+                    {
+                        write_http_json(
+                            &mut stream,
+                            400,
+                            &json!({ "error": "input exceeds maximum context length" }),
+                        );
+                        continue;
+                    }
+
+                    // Return a ~0.38 cosine match for "mid-score-query" vs "mid-score-doc"
+                    // (passes OpenAI v3 calibrated 0.30, filtered out by default 0.48).
+                    let vec_for = |text: &str| -> Vec<f32> {
+                        if text.contains("mid-score-doc") {
+                            vec![1.0, 0.0, 0.0, 0.0]
+                        } else if text.contains("mid-score-query") {
+                            vec![0.38, 0.925, 0.0, 0.0]
+                        } else if text.contains("tail-needle") {
+                            vec![0.0, 0.0, 1.0, 0.0]
+                        } else {
+                            vec![0.0, 0.0, 0.0, 1.0]
+                        }
+                    };
+
+                    if path == "/v1/embeddings" {
+                        let data: Vec<Value> = inputs
+                            .iter()
+                            .enumerate()
+                            .map(|(index, text)| json!({ "index": index, "embedding": vec_for(text) }))
+                            .collect();
+                        write_http_json(&mut stream, 200, &json!({ "data": data }));
+                    } else {
+                        let embs: Vec<Vec<f32>> = inputs.iter().map(|t| vec_for(t)).collect();
+                        write_http_json(&mut stream, 200, &json!({ "embeddings": embs }));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let base_url = format!("http://{addr}");
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    let long_body = format!("{} tail-needle", "记录".repeat(520));
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-prof".into(),
+                branch_id: MAIN_BRANCH.into(),
+                section_heading: Some("Notes".into()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-mid".into(),
+                        kind: "fact".into(),
+                        content: "mid-score-doc calibrated threshold check".into(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "f-long".into(),
+                        kind: "fact".into(),
+                        content: long_body,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // 1. OpenAI `text-embedding-3-small` without explicit minScore auto-calibrates to 0.30.
+    write_plugins_json(
+        &home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{base_url}/v1"),
+            "model": "text-embedding-3-small",
+            "autoIndex": false
+        }),
+    );
+    let cfg_oai = load_semantic_config(&home, Some(&root));
+    assert!((cfg_oai.min_score - 0.30).abs() < 1e-6);
+    sync_project_vectors(&root, &home, None, false, None).unwrap();
+    let (hits, _) = search_semantic_seeds(
+        &root,
+        &home,
+        &RecallRequest {
+            query: Some("mid-score-query".into()),
+            hop_depth: 0,
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].node_id, "f-mid");
+
+    // Explicit `minScore` override still takes precedence over calibrated default.
+    let (filtered, _) = search_semantic_seeds(
+        &root,
+        &home,
+        &RecallRequest {
+            query: Some("mid-score-query".into()),
+            hop_depth: 0,
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        Some(&SemanticConfigOverride {
+            min_score: Some(0.48),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(filtered.is_empty());
+
+    // 2. `qwen3-embedding:0.6b` adds `Instruct:` prefix to queries only, keeping documents raw.
+    recorded_inputs.lock().unwrap().clear();
+    write_plugins_json(
+        &home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": &base_url,
+            "model": "qwen3-embedding:0.6b",
+            "autoIndex": false
+        }),
+    );
+    let cfg_qwen = load_semantic_config(&home, Some(&root));
+    assert!((cfg_qwen.min_score - 0.40).abs() < 1e-6);
+    assert!(!cfg_qwen.model_key().contains("doc"));
+    sync_project_vectors(&root, &home, None, false, None).unwrap();
+    let _ = search_semantic_seeds(
+        &root,
+        &home,
+        &RecallRequest {
+            query: Some("tail-needle".into()),
+            hop_depth: 0,
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    {
+        let calls = recorded_inputs.lock().unwrap();
+        let sync_texts = &calls[0].1;
+        assert!(sync_texts.iter().all(|s| !s.starts_with("Instruct:")));
+        let query_texts = &calls.last().unwrap().1;
+        assert!(query_texts
+            .iter()
+            .all(|s| s.starts_with("Instruct:") && s.contains("\nQuery: tail-needle")));
+    }
+
+    // 3. `multilingual-e5-small` applies `passage: ` / `query: `, isolates `model_key`, and
+    //    proactively chunks `f-long` at 480 chars into multiple windows.
+    recorded_inputs.lock().unwrap().clear();
+    write_plugins_json(
+        &home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": &base_url,
+            "model": "intfloat/multilingual-e5-small",
+            "autoIndex": false
+        }),
+    );
+    let cfg_e5 = load_semantic_config(&home, Some(&root));
+    assert!(cfg_e5.model_key().ends_with("::e5-passage"));
+    sync_project_vectors(&root, &home, None, false, None).unwrap();
+    let (e5_hits, _) = search_semantic_seeds(
+        &root,
+        &home,
+        &RecallRequest {
+            query: Some("tail-needle".into()),
+            hop_depth: 0,
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(e5_hits.len(), 1);
+    assert_eq!(e5_hits[0].node_id, "f-long");
+    {
+        let calls = recorded_inputs.lock().unwrap();
+        let sync_texts = &calls[0].1;
+        assert!(
+            sync_texts.len() >= 4,
+            "512-token E5 profile must proactively split >1000-char node into >=3 windows + 1 short node"
+        );
+        assert!(sync_texts.iter().all(|s| s.starts_with("passage: ")));
+        let query_texts = &calls.last().unwrap().1;
+        assert_eq!(query_texts, &vec!["query: tail-needle".to_string()]);
+    }
+
+    // 4. Unknown custom short-context model (`custom-short-ctx`) hits HTTP 400 context length on
+    //    `f-long` (~1060 chars), automatically bisects the batch and shrinks the oversized item!
+    recorded_inputs.lock().unwrap().clear();
+    write_plugins_json(
+        &home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": &base_url,
+            "model": "custom-short-ctx",
+            "minScore": 0.25,
+            "autoIndex": false
+        }),
+    );
+    let stats = sync_project_vectors(&root, &home, None, false, None).unwrap();
+    assert_eq!(stats.embedded_now, 2);
+    let (short_ctx_hits, _) = search_semantic_seeds(
+        &root,
+        &home,
+        &RecallRequest {
+            query: Some("tail-needle".into()),
+            hop_depth: 0,
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(short_ctx_hits.len(), 1);
+    assert_eq!(short_ctx_hits[0].node_id, "f-long");
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+}

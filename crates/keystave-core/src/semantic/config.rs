@@ -10,6 +10,8 @@ use serde_json::Value;
 use crate::error::{KeystaveError, Result};
 use crate::projects::has_project_vault_markers;
 
+use super::profile::{model_profile, ModelProfile};
+
 pub const SEMANTIC_RECALL_PLUGIN_ID: &str = "ext.semantic-recall";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
 pub const DEFAULT_OLLAMA_EMBED_MODEL: &str = "bge-m3";
@@ -173,6 +175,8 @@ pub struct SemanticRecallConfig {
     pub api_key_env: String,
     pub top_k: usize,
     pub min_score: f64,
+    #[serde(skip)]
+    pub min_score_explicit: bool,
     pub auto_index: bool,
     /// Whether free-form files under `sources/` receive a separate chunk index.
     /// This is deliberately project-local opt-in and remains disabled by default.
@@ -190,6 +194,7 @@ impl Default for SemanticRecallConfig {
             api_key_env: String::new(),
             top_k: DEFAULT_SEMANTIC_TOP_K,
             min_score: DEFAULT_SEMANTIC_MIN_SCORE,
+            min_score_explicit: false,
             auto_index: true,
             index_sources: false,
         }
@@ -197,20 +202,36 @@ impl Default for SemanticRecallConfig {
 }
 
 impl SemanticRecallConfig {
+    pub fn model_profile(&self) -> ModelProfile {
+        model_profile(&self.model)
+    }
+
     pub fn model_key(&self) -> String {
         // The same model name can expose different embedding spaces behind different
         // OpenAI-compatible gateways or Ollama hosts. Include the normalized endpoint so a
         // provider switch cannot silently compare query vectors from one endpoint with document
-        // vectors produced by another.
+        // vectors produced by another. When the model family adds a document prefix, include
+        // its contract tag so cached vectors stay isolated from unprefixed legacy rows.
         let endpoint = self
             .normalized_base_url()
             .unwrap_or_else(|_| self.base_url.trim().to_string());
-        format!(
-            "{}::{}::{}",
-            self.provider.as_str(),
-            endpoint,
-            self.model.trim()
-        )
+        let profile = self.model_profile();
+        if profile.doc_prefix_tag.is_empty() {
+            format!(
+                "{}::{}::{}",
+                self.provider.as_str(),
+                endpoint,
+                self.model.trim()
+            )
+        } else {
+            format!(
+                "{}::{}::{}::{}",
+                self.provider.as_str(),
+                endpoint,
+                self.model.trim(),
+                profile.doc_prefix_tag
+            )
+        }
     }
 
     pub fn normalized_base_url(&self) -> Result<String> {
@@ -261,7 +282,13 @@ impl SemanticRecallConfig {
         if let Some(min_score) = ov.min_score {
             if min_score.is_finite() {
                 self.min_score = min_score.clamp(MIN_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_MIN_SCORE);
+                self.min_score_explicit = true;
             }
+        } else if !self.min_score_explicit {
+            self.min_score = self
+                .model_profile()
+                .default_min_score
+                .clamp(MIN_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_MIN_SCORE);
         }
         if let Some(auto_index) = ov.auto_index {
             self.auto_index = auto_index;

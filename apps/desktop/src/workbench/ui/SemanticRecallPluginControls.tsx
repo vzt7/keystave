@@ -72,7 +72,11 @@ function readCurrentSemanticSettings() {
     reuseByokKey: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "reuseByokKey", true),
     apiKeyEnv: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "apiKeyEnv", ""),
     topK: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 12),
-    minScore: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "minScore", 0.48),
+    minScore: host.getPluginSetting<number | undefined>(
+      SEMANTIC_RECALL_PLUGIN_ID,
+      "minScore",
+      undefined,
+    ),
     autoIndex: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "autoIndex", true),
     indexSources:
       Boolean(

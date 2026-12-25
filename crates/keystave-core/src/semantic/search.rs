@@ -7,12 +7,12 @@ use crate::error::Result;
 use crate::graph::{is_visible_at_time, ExternalRecallSeed, RecallRequest, MAIN_BRANCH};
 use crate::mode::{NodeClass, NodeMaturity};
 
-use super::client::EmbeddingClient;
+use super::client::{EmbedInput, EmbeddingClient};
 use super::codec::dot_unit_f32_f16_le;
 use super::config::{SemanticConfigOverride, MAX_SEMANTIC_TOP_K, SEMANTIC_RECALL_PLUGIN_ID};
 use super::documents::{project_read_only, GraphIndexSnapshot, IndexableNodeDoc, NodeFilterMeta};
 use super::index::{NodeVectors, VectorIndex};
-use super::split_embedding_text;
+use super::split_embedding_text_with_limit;
 
 const INLINE_CATCHUP_MAX_DIRTY: usize = 8;
 
@@ -269,17 +269,24 @@ fn search_with_client(
     query_cache: Option<&mut SemanticQueryVecCache>,
     organizer: Option<&OrganizerScope<'_>>,
 ) -> Result<(Vec<RankedHit>, bool, bool)> {
+    let cfg = client.config();
+    let profile = cfg.model_profile();
     let mut seen = HashSet::new();
     let phrases: Vec<String> = collect_query_phrases(req)
         .into_iter()
-        .flat_map(split_embedding_text)
+        .flat_map(|phrase| {
+            split_embedding_text_with_limit(
+                phrase,
+                profile.max_chunk_chars,
+                profile.overlap_chars(),
+            )
+        })
         .filter(|s| !s.trim().is_empty() && seen.insert(*s))
         .map(str::to_owned)
         .collect();
     if phrases.is_empty() {
         return Ok((Vec::new(), false, false));
     }
-    let cfg = client.config();
     let effective_branch = if branch_id.trim().is_empty() {
         MAIN_BRANCH
     } else {
@@ -288,7 +295,11 @@ fn search_with_client(
     let model_key = cfg.model_key();
 
     let read_only_newer = project_read_only(project_root)?;
-    let mut snap = GraphIndexSnapshot::read(project_root, Some(effective_branch))?;
+    let mut snap = GraphIndexSnapshot::read(
+        project_root,
+        Some(effective_branch),
+        profile.max_chunk_chars,
+    )?;
 
     if snap.active_branch_hashes.is_empty() {
         return Ok((Vec::new(), false, false));
@@ -404,16 +415,24 @@ fn search_with_client(
         let cached_q = query_cache
             .as_deref()
             .and_then(|c| c.get(&cache_key).cloned());
-        let mut combined_texts: Vec<String> = dirty_docs
+        let mut combined_inputs: Vec<EmbedInput<'_>> = dirty_docs
             .iter()
-            .flat_map(|d| d.chunks.iter().cloned())
+            .flat_map(|d| {
+                d.chunks
+                    .iter()
+                    .map(|chunk| EmbedInput::document(&profile, chunk))
+            })
             .collect();
-        let dirty_len = combined_texts.len();
+        let dirty_len = combined_inputs.len();
         if cached_q.is_none() {
-            combined_texts.extend(phrases.iter().cloned());
+            combined_inputs.extend(
+                phrases
+                    .iter()
+                    .map(|phrase| EmbedInput::query(&profile, phrase)),
+            );
         }
 
-        let all_vecs = client.embed_for_recall(&combined_texts)?;
+        let all_vecs = client.embed_inputs_for_recall(&combined_inputs)?;
         let (doc_vecs, q_slice) = all_vecs.split_at(dirty_len);
         query_vecs = match cached_q {
             Some(q) => q,
@@ -452,7 +471,7 @@ fn search_with_client(
         {
             Some(cached) => cached,
             None => {
-                let q = client.embed_for_recall(&phrases)?;
+                let q = client.embed_queries_for_recall(&phrases)?;
                 if let Some(cache) = query_cache {
                     cache.insert(cache_key, q.clone());
                 }

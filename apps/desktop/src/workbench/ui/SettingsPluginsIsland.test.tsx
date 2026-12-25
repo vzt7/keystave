@@ -241,6 +241,7 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
 
   expect(settingsMap.get("baseUrl")).toBe("https://api.openai.com/v1");
   expect(settingsMap.get("model")).toBe("text-embedding-3-small");
+  expect(settingsMap.get("minScore")).toBe(0.3);
   expect(paneEl.querySelector('[data-semantic-key-row="true"]')).not.toBeNull();
   expect(paneEl.querySelector('[data-plugin-setting-key="reuseByokKey"]')).not.toBeNull();
   expect(
@@ -320,6 +321,33 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     fireEvent.change(providerSelect, { target: { value: "ollama" } });
     renderSettingsPluginsManager();
   });
+  expect(settingsMap.get("minScore")).toBe(0.48);
+
+  // Switching model auto-calibrates minScore when still at the previous model's recommended floor,
+  // and preserves user-customized minScore values on subsequent switches.
+  const modelInput = paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="model"]')!;
+  await act(async () => {
+    fireEvent.change(modelInput, { target: { value: "qwen3-embedding:0.6b" } });
+    fireEvent.blur(modelInput);
+    renderSettingsPluginsManager();
+  });
+  expect(settingsMap.get("model")).toBe("qwen3-embedding:0.6b");
+  expect(settingsMap.get("minScore")).toBe(0.4);
+
+  const minScoreInput = paneEl.querySelector<HTMLInputElement>(
+    '[data-plugin-setting-key="minScore"]',
+  )!;
+  await act(async () => {
+    fireEvent.change(minScoreInput, { target: { value: "0.62" } });
+    renderSettingsPluginsManager();
+  });
+  expect(settingsMap.get("minScore")).toBe(0.62);
+  await act(async () => {
+    fireEvent.change(modelInput, { target: { value: "bge-m3" } });
+    fireEvent.blur(modelInput);
+    renderSettingsPluginsManager();
+  });
+  expect(settingsMap.get("minScore")).toBe(0.62);
   const ollamaUrlInput = paneEl.querySelector<HTMLInputElement>(
     '[data-plugin-setting-key="baseUrl"]',
   )!;

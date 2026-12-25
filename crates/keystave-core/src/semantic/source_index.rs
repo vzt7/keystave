@@ -30,7 +30,7 @@ use crate::vault::{scan_source_tree, Vault};
 use super::client::EmbeddingClient;
 use super::codec::{dot_unit_f32_f16_le, encode_unit_f16_le};
 use super::config::{SemanticConfigOverride, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K};
-use super::{split_embedding_text, EMBEDDING_CHUNK_CHARS, EMBED_BATCH_SIZE};
+use super::{split_embedding_text_with_limit, EMBEDDING_CHUNK_CHARS, EMBED_BATCH_SIZE};
 
 /// The source index is deliberately separate from graph vectors so enabling it cannot alter
 /// graph recall or graph-cache migration behavior.
@@ -175,6 +175,20 @@ struct SourceVectorCandidate {
 /// id within a file and a content hash, allowing sync to skip unchanged rows while preserving
 /// path and line references in recall responses.
 pub fn chunk_source_text(rel_path: &str, text: &str) -> Vec<SourceChunk> {
+    chunk_source_text_with_limit(rel_path, text, EMBEDDING_CHUNK_CHARS)
+}
+
+fn chunk_source_text_with_limit(
+    rel_path: &str,
+    text: &str,
+    max_chunk_chars: usize,
+) -> Vec<SourceChunk> {
+    let max_chunk_chars = max_chunk_chars.max(1);
+    let overlap_chars = if max_chunk_chars == EMBEDDING_CHUNK_CHARS {
+        super::EMBEDDING_OVERLAP_CHARS
+    } else {
+        (max_chunk_chars / 20).max(16).min(max_chunk_chars / 2)
+    };
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
         return Vec::new();
@@ -186,14 +200,14 @@ pub fn chunk_source_text(rel_path: &str, text: &str) -> Vec<SourceChunk> {
         let mut end = start;
         let mut chars = 0usize;
         while end < lines.len() {
-            let line_len = lines[end].chars().take(EMBEDDING_CHUNK_CHARS + 1).count();
+            let line_len = lines[end].chars().take(max_chunk_chars + 1).count();
             let separator = usize::from(end > start);
-            if end > start && chars + separator + line_len > EMBEDDING_CHUNK_CHARS {
+            if end > start && chars + separator + line_len > max_chunk_chars {
                 break;
             }
             chars += separator + line_len;
             end += 1;
-            if chars >= EMBEDDING_CHUNK_CHARS {
+            if chars >= max_chunk_chars {
                 break;
             }
         }
@@ -212,10 +226,14 @@ pub fn chunk_source_text(rel_path: &str, text: &str) -> Vec<SourceChunk> {
                 text,
             });
         };
-        if chars > EMBEDDING_CHUNK_CHARS {
+        if chars > max_chunk_chars {
             // A single line can span many vectors. Keep its citation intact and
             // distinguish parts from the old unsplit row during incremental sync.
-            for (part, window) in split_embedding_text(lines[start]).into_iter().enumerate() {
+            for (part, window) in
+                split_embedding_text_with_limit(lines[start], max_chunk_chars, overlap_chars)
+                    .into_iter()
+                    .enumerate()
+            {
                 append(format!("{line_start}-{line_end}:{part}"), window.to_owned());
             }
         } else {
@@ -229,7 +247,7 @@ pub fn chunk_source_text(rel_path: &str, text: &str) -> Vec<SourceChunk> {
         }
         // Avoid emitting repeatedly shorter suffixes of an already indexed
         // paragraph when there is no room to share a window with the next line.
-        if lines[end].chars().nth(EMBEDDING_CHUNK_CHARS - 1).is_some() {
+        if lines[end].chars().nth(max_chunk_chars - 1).is_some() {
             start = end;
         } else {
             let overlap = SOURCE_CHUNK_OVERLAP_LINES.min(end.saturating_sub(start + 1));
@@ -417,7 +435,10 @@ impl SourceVectorIndex {
     }
 }
 
-fn collect_source_chunks(project_root: &Path) -> Result<(usize, Vec<SourceChunk>)> {
+fn collect_source_chunks(
+    project_root: &Path,
+    max_chunk_chars: usize,
+) -> Result<(usize, Vec<SourceChunk>)> {
     let scan = scan_source_tree(project_root)?;
     let total_files = scan.files.len();
     let mut chunks = Vec::new();
@@ -430,7 +451,11 @@ fn collect_source_chunks(project_root: &Path) -> Result<(usize, Vec<SourceChunk>
             Err(err) if err.kind() == std::io::ErrorKind::InvalidData => continue,
             Err(err) => return Err(err.into()),
         };
-        chunks.extend(chunk_source_text(&rel_path, &text));
+        chunks.extend(chunk_source_text_with_limit(
+            &rel_path,
+            &text,
+            max_chunk_chars,
+        ));
     }
     Ok((total_files, chunks))
 }
@@ -473,7 +498,8 @@ pub fn sync_source_vectors(
     // section across independent Keystave processes with an advisory lock beside the derived DB.
     let _file_lock = SourceSyncFileLock::acquire(project_root)?;
     let cancelled = || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed));
-    let (total_files, chunks) = collect_source_chunks(project_root)?;
+    let profile = client.config().model_profile();
+    let (total_files, chunks) = collect_source_chunks(project_root, profile.max_chunk_chars)?;
     let total_chunks = chunks.len();
     if cancelled() {
         return Ok(SourceSyncStats {
@@ -515,7 +541,7 @@ pub fn sync_source_vectors(
             break;
         }
         let texts = batch.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
-        let vectors = match client.embed_for_sync(&texts) {
+        let vectors = match client.embed_documents_for_sync(&texts) {
             Ok(vectors) => vectors,
             // The transport also checks individual legacy requests inside a
             // batch. A settings change cancels the sync without pruning.
@@ -575,13 +601,18 @@ pub fn search_source_vectors(
         return Ok(Vec::new());
     }
     let client = client.for_source();
+    let profile = client.config().model_profile();
     let mut seen = HashSet::new();
-    let queries: Vec<_> = split_embedding_text(query.trim())
-        .into_iter()
-        .filter(|chunk| !chunk.trim().is_empty() && seen.insert(*chunk))
-        .map(str::to_owned)
-        .collect();
-    let vectors = client.embed_for_recall(&queries)?;
+    let queries: Vec<_> = split_embedding_text_with_limit(
+        query.trim(),
+        profile.max_chunk_chars,
+        profile.overlap_chars(),
+    )
+    .into_iter()
+    .filter(|chunk| !chunk.trim().is_empty() && seen.insert(*chunk))
+    .map(str::to_owned)
+    .collect();
+    let vectors = client.embed_queries_for_recall(&queries)?;
     let Some(query_vec) = vectors.first() else {
         return Ok(Vec::new());
     };
@@ -633,10 +664,14 @@ pub fn search_source_vectors(
                     return None;
                 };
                 Some(
-                    chunk_source_text(&candidate.rel_path, &text)
-                        .into_iter()
-                        .map(|c| (c.chunk_id, (c.line_start, c.line_end, c.text_hash)))
-                        .collect(),
+                    chunk_source_text_with_limit(
+                        &candidate.rel_path,
+                        &text,
+                        profile.max_chunk_chars,
+                    )
+                    .into_iter()
+                    .map(|c| (c.chunk_id, (c.line_start, c.line_end, c.text_hash)))
+                    .collect(),
                 )
             });
         if chunks

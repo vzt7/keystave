@@ -10,14 +10,88 @@ use serde_json::{json, Value};
 
 use crate::error::{KeystaveError, Result};
 
-use super::clip_text;
 use super::codec::normalize_unit_f32;
 use super::config::{
     check_transport_security, is_loopback_http_url, load_semantic_config, SemanticConfigOverride,
     SemanticProviderKind, SemanticRecallConfig,
 };
 use super::credentials::resolve_authorized_api_key;
-use super::EMBED_BATCH_SIZE;
+use super::{clip_text, split_embedding_text_with_limit, EMBED_BATCH_SIZE};
+
+const MIN_ADAPTIVE_CHUNK_CHARS: usize = 256;
+const MAX_ADAPTIVE_SPLIT_DEPTH: u8 = 4;
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct EmbedInput<'a> {
+    pub(super) prefix: &'a str,
+    pub(super) body: &'a str,
+}
+
+impl<'a> EmbedInput<'a> {
+    pub(super) fn document(profile: &super::profile::ModelProfile, body: &'a str) -> Self {
+        Self {
+            prefix: profile.document_prefix,
+            body,
+        }
+    }
+
+    pub(super) fn query(profile: &super::profile::ModelProfile, body: &'a str) -> Self {
+        Self {
+            prefix: profile.query_prefix,
+            body,
+        }
+    }
+
+    fn format_for_wire(self) -> String {
+        if self.prefix.is_empty() {
+            return self.body.to_owned();
+        }
+        let trimmed = self.body.trim_start();
+        let already = if self.prefix.starts_with("Instruct:") {
+            trimmed
+                .get(..9)
+                .is_some_and(|head| head.eq_ignore_ascii_case("instruct:"))
+        } else if self.prefix.is_ascii() {
+            trimmed
+                .get(..self.prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(self.prefix))
+        } else {
+            trimmed.starts_with(self.prefix)
+        };
+        if already {
+            return self.body.to_owned();
+        }
+        let mut out = String::with_capacity(self.prefix.len() + self.body.len());
+        out.push_str(self.prefix);
+        out.push_str(self.body);
+        out
+    }
+}
+
+enum EmbedCallError {
+    ContextLength(KeystaveError),
+    Other(KeystaveError),
+}
+
+fn is_context_length_error(status: u16, msg: &str) -> bool {
+    if !matches!(status, 400 | 413 | 422) {
+        return false;
+    }
+    let lower = msg.to_ascii_lowercase();
+    [
+        "context length",
+        "maximum context",
+        "exceeds the context",
+        "too long",
+        "token limit",
+        "max_tokens",
+        "input length",
+        "sequence length",
+        "exceeds maximum",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
 
 const MAX_HTTP_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 /// Strictly below the desktop plugin `timeoutMs` (`3_000ms`) so healthy local models never trip
@@ -99,17 +173,34 @@ impl<'a> EmbeddingClient<'a> {
         &self.normalized_url
     }
 
-    pub(super) fn embed_for_sync(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        self.embed(texts, SYNC_CONNECT_TIMEOUT, SYNC_GLOBAL_TIMEOUT)
+    pub(super) fn embed_documents_for_sync(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        let profile = self.config.model_profile();
+        let inputs: Vec<_> = texts
+            .iter()
+            .map(|text| EmbedInput::document(&profile, text))
+            .collect();
+        self.embed_inputs(&inputs, SYNC_CONNECT_TIMEOUT, SYNC_GLOBAL_TIMEOUT)
     }
 
-    pub(super) fn embed_for_recall(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        self.embed(texts, RECALL_CONNECT_TIMEOUT, RECALL_GLOBAL_TIMEOUT)
+    pub(super) fn embed_queries_for_recall(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        let profile = self.config.model_profile();
+        let inputs: Vec<_> = texts
+            .iter()
+            .map(|text| EmbedInput::query(&profile, text))
+            .collect();
+        self.embed_inputs(&inputs, RECALL_CONNECT_TIMEOUT, RECALL_GLOBAL_TIMEOUT)
     }
 
-    fn embed(
+    pub(super) fn embed_inputs_for_recall(
         &self,
-        texts: &[String],
+        inputs: &[EmbedInput<'_>],
+    ) -> Result<Vec<Vec<f32>>> {
+        self.embed_inputs(inputs, RECALL_CONNECT_TIMEOUT, RECALL_GLOBAL_TIMEOUT)
+    }
+
+    fn embed_inputs(
+        &self,
+        inputs: &[EmbedInput<'_>],
         connect_timeout: Duration,
         global_timeout: Duration,
     ) -> Result<Vec<Vec<f32>>> {
@@ -117,7 +208,7 @@ impl<'a> EmbeddingClient<'a> {
             &self.config,
             &self.normalized_url,
             self.api_key.as_deref(),
-            texts,
+            inputs,
             connect_timeout,
             global_timeout,
             &|| {
@@ -198,7 +289,10 @@ pub fn test_semantic_connection(
         }
     };
 
-    let probe = vec!["keystave semantic recall probe".to_string()];
+    let probe = [EmbedInput {
+        prefix: "",
+        body: "keystave semantic recall probe",
+    }];
     match embed_texts(
         &effective,
         &norm_url,
@@ -329,17 +423,19 @@ fn format_ollama_hint(model: &str, err_text: &str) -> Option<String> {
 }
 
 /// Calls Ollama (`/api/embed` with `/api/embeddings` fallback) or OpenAI-compatible (`/v1/embeddings`)
-/// to embed `texts` into unit-normalized `f32` vectors within a single deadline budget.
+/// to embed `inputs` into unit-normalized `f32` vectors within a single deadline budget.
+/// Automatically bisects batches and shrinks oversized inputs when a short-context provider rejects
+/// a window for exceeding its context limit.
 fn embed_texts(
     config: &SemanticRecallConfig,
     normalized_base_url: &str,
     api_key: Option<&str>,
-    texts: &[String],
+    inputs: &[EmbedInput<'_>],
     connect_timeout: Duration,
     global_timeout: Duration,
     before_send: &dyn Fn() -> Result<()>,
 ) -> Result<Vec<Vec<f32>>> {
-    if texts.is_empty() {
+    if inputs.is_empty() {
         return Ok(Vec::new());
     }
     let provider = config.provider;
@@ -358,26 +454,19 @@ fn embed_texts(
 
     // A long query can span multiple batches. A single deadline and dimension
     // check cover them all, so a failed tail never yields a partial result.
-    let mut normalized = Vec::with_capacity(texts.len());
+    let mut normalized = Vec::with_capacity(inputs.len());
     let mut expected_dims: Option<usize> = None;
-    for batch in texts.chunks(EMBED_BATCH_SIZE) {
-        let raw_vectors = match provider {
-            SemanticProviderKind::Ollama => {
-                embed_via_ollama(&http, normalized_base_url, clean_model, batch)?
-            }
-            SemanticProviderKind::OpenaiCompat => {
-                embed_via_openai_compat(&http, normalized_base_url, clean_model, api_key, batch)?
-            }
-        };
-        if raw_vectors.len() != batch.len() {
-            return Err(KeystaveError::InvalidInput(format!(
-                "Embedding count mismatch: sent {}, received {}",
-                batch.len(),
-                raw_vectors.len()
-            )));
-        }
-        for raw in raw_vectors {
-            let unit = normalize_unit_f32(&raw)?;
+    for batch in inputs.chunks(EMBED_BATCH_SIZE) {
+        let batch_vecs = embed_batch_resilient(
+            &http,
+            provider,
+            normalized_base_url,
+            clean_model,
+            api_key,
+            batch,
+            0,
+        )?;
+        for unit in batch_vecs {
             let d = expected_dims.get_or_insert(unit.len());
             if unit.len() != *d {
                 return Err(KeystaveError::InvalidInput(format!(
@@ -389,6 +478,122 @@ fn embed_texts(
         }
     }
     Ok(normalized)
+}
+
+fn embed_batch_resilient(
+    http: &EmbeddingHttp<'_>,
+    provider: SemanticProviderKind,
+    normalized_base_url: &str,
+    clean_model: &str,
+    api_key: Option<&str>,
+    batch: &[EmbedInput<'_>],
+    depth: u8,
+) -> Result<Vec<Vec<f32>>> {
+    let wire_texts: Vec<String> = batch.iter().map(|item| item.format_for_wire()).collect();
+    let raw_result = match provider {
+        SemanticProviderKind::Ollama => {
+            embed_via_ollama(http, normalized_base_url, clean_model, &wire_texts)
+        }
+        SemanticProviderKind::OpenaiCompat => {
+            embed_via_openai_compat(http, normalized_base_url, clean_model, api_key, &wire_texts)
+        }
+    };
+    match raw_result {
+        Ok(raw_vectors) => {
+            if raw_vectors.len() != batch.len() {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Embedding count mismatch: sent {}, received {}",
+                    batch.len(),
+                    raw_vectors.len()
+                )));
+            }
+            let mut normalized = Vec::with_capacity(raw_vectors.len());
+            let mut expected_dims: Option<usize> = None;
+            for raw in raw_vectors {
+                let unit = normalize_unit_f32(&raw)?;
+                let d = expected_dims.get_or_insert(unit.len());
+                if unit.len() != *d {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Inconsistent embedding dimensions in batch: expected {d}, got {}",
+                        unit.len()
+                    )));
+                }
+                normalized.push(unit);
+            }
+            Ok(normalized)
+        }
+        Err(EmbedCallError::Other(err)) => Err(err),
+        Err(EmbedCallError::ContextLength(err)) => {
+            if batch.len() > 1 {
+                let mid = batch.len() / 2;
+                let mut left = embed_batch_resilient(
+                    http,
+                    provider,
+                    normalized_base_url,
+                    clean_model,
+                    api_key,
+                    &batch[..mid],
+                    depth,
+                )?;
+                let right = embed_batch_resilient(
+                    http,
+                    provider,
+                    normalized_base_url,
+                    clean_model,
+                    api_key,
+                    &batch[mid..],
+                    depth,
+                )?;
+                left.extend(right);
+                return Ok(left);
+            }
+            let item = batch[0];
+            let body_chars = item.body.chars().count();
+            if depth >= MAX_ADAPTIVE_SPLIT_DEPTH || body_chars <= MIN_ADAPTIVE_CHUNK_CHARS {
+                return Err(err);
+            }
+            let next_max = (body_chars / 2).max(MIN_ADAPTIVE_CHUNK_CHARS);
+            let overlap = (next_max / 20).max(16).min(next_max / 2);
+            let parts = split_embedding_text_with_limit(item.body, next_max, overlap);
+            if parts.len() <= 1 {
+                return Err(err);
+            }
+            let sub_inputs: Vec<_> = parts
+                .iter()
+                .map(|part| EmbedInput {
+                    prefix: item.prefix,
+                    body: part,
+                })
+                .collect();
+            let mut sub_vecs = Vec::with_capacity(sub_inputs.len());
+            for sub_batch in sub_inputs.chunks(EMBED_BATCH_SIZE) {
+                sub_vecs.extend(embed_batch_resilient(
+                    http,
+                    provider,
+                    normalized_base_url,
+                    clean_model,
+                    api_key,
+                    sub_batch,
+                    depth + 1,
+                )?);
+            }
+            let dims = sub_vecs.first().map_or(0, Vec::len);
+            if dims == 0 || sub_vecs.iter().any(|v| v.len() != dims) {
+                return Err(KeystaveError::InvalidInput(
+                    "Inconsistent embedding dimensions across split windows".into(),
+                ));
+            }
+            // Equal-weight mean of unit sub-vectors preserves information in shorter
+            // trailing sub-windows instead of letting earlier filler drown them out.
+            let mut sum = vec![0.0f32; dims];
+            for vec in &sub_vecs {
+                for (acc, &v) in sum.iter_mut().zip(vec) {
+                    *acc += v;
+                }
+            }
+            Ok(vec![normalize_unit_f32(&sum)?])
+        }
+    }
 }
 
 fn remaining_timeout(deadline: Instant) -> Result<Duration> {
@@ -403,26 +608,30 @@ fn embed_via_ollama(
     base_url: &str,
     model: &str,
     texts: &[String],
-) -> Result<Vec<Vec<f32>>> {
+) -> std::result::Result<Vec<Vec<f32>>, EmbedCallError> {
     let url = format!("{base_url}/api/embed");
     let body = serde_json::to_vec(&json!({
         "model": model,
         "input": texts,
         "truncate": false,
-    }))?;
-    let (status, text) = http.post(&url, None, body, "Ollama embed request")?;
+    }))
+    .map_err(|e| EmbedCallError::Other(e.into()))?;
+    let (status, text) = http
+        .post(&url, None, body, "Ollama embed request")
+        .map_err(EmbedCallError::Other)?;
 
     if (200..300).contains(&status) {
-        let val: Value = serde_json::from_str(&text)?;
+        let val: Value =
+            serde_json::from_str(&text).map_err(|e| EmbedCallError::Other(e.into()))?;
         if let Some(arr) = val.get("embeddings").and_then(Value::as_array) {
-            return parse_nested_f32_arrays(arr);
+            return parse_nested_f32_arrays(arr).map_err(EmbedCallError::Other);
         }
         if let Some(single) = val.get("embedding").and_then(Value::as_array) {
-            return Ok(vec![parse_f32_array(single)?]);
+            return Ok(vec![parse_f32_array(single).map_err(EmbedCallError::Other)?]);
         }
-        return Err(KeystaveError::InvalidInput(
+        return Err(EmbedCallError::Other(KeystaveError::InvalidInput(
             "Ollama /api/embed response missing `embeddings` array".to_string(),
-        ));
+        )));
     }
 
     // Fallback to legacy `/api/embeddings` ONLY if `/api/embed` endpoint itself is missing (404
@@ -436,36 +645,46 @@ fn embed_via_ollama(
                 "model": model,
                 "prompt": prompt,
                 "truncate": false,
-            }))?;
-            let (lstatus, ltext) = http.post(
-                &legacy_url,
-                None,
-                legacy_body,
-                "Ollama legacy /api/embeddings",
-            )?;
+            }))
+            .map_err(|e| EmbedCallError::Other(e.into()))?;
+            let (lstatus, ltext) = http
+                .post(
+                    &legacy_url,
+                    None,
+                    legacy_body,
+                    "Ollama legacy /api/embeddings",
+                )
+                .map_err(EmbedCallError::Other)?;
             if !(200..300).contains(&lstatus) {
                 let lsnip = extract_error_snippet(&ltext);
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Ollama HTTP {lstatus}: {lsnip}"
-                )));
+                let err = KeystaveError::InvalidInput(format!("Ollama HTTP {lstatus}: {lsnip}"));
+                return Err(if is_context_length_error(lstatus, &lsnip) {
+                    EmbedCallError::ContextLength(err)
+                } else {
+                    EmbedCallError::Other(err)
+                });
             }
-            let lval: Value = serde_json::from_str(&ltext)?;
+            let lval: Value =
+                serde_json::from_str(&ltext).map_err(|e| EmbedCallError::Other(e.into()))?;
             let arr = lval
                 .get("embedding")
                 .and_then(Value::as_array)
                 .ok_or_else(|| {
-                    KeystaveError::InvalidInput(
+                    EmbedCallError::Other(KeystaveError::InvalidInput(
                         "Ollama /api/embeddings response missing `embedding`".to_string(),
-                    )
+                    ))
                 })?;
-            out.push(parse_f32_array(arr)?);
+            out.push(parse_f32_array(arr).map_err(EmbedCallError::Other)?);
         }
         return Ok(out);
     }
 
-    Err(KeystaveError::InvalidInput(format!(
-        "Ollama HTTP {status}: {snippet}"
-    )))
+    let err = KeystaveError::InvalidInput(format!("Ollama HTTP {status}: {snippet}"));
+    Err(if is_context_length_error(status, &snippet) {
+        EmbedCallError::ContextLength(err)
+    } else {
+        EmbedCallError::Other(err)
+    })
 }
 
 fn openai_embeddings_url(base_url: &str) -> String {
@@ -485,30 +704,38 @@ fn embed_via_openai_compat(
     model: &str,
     api_key: Option<&str>,
     texts: &[String],
-) -> Result<Vec<Vec<f32>>> {
+) -> std::result::Result<Vec<Vec<f32>>, EmbedCallError> {
     let url = openai_embeddings_url(base_url);
     let body = serde_json::to_vec(&json!({
         "model": model,
         "input": texts,
         "encoding_format": "float",
-    }))?;
-    let (status, text) = http.post(&url, api_key, body, "Embedding API request")?;
+    }))
+    .map_err(|e| EmbedCallError::Other(e.into()))?;
+    let (status, text) = http
+        .post(&url, api_key, body, "Embedding API request")
+        .map_err(EmbedCallError::Other)?;
     if !(200..300).contains(&status) {
         let snippet = extract_error_snippet(&text);
-        return Err(KeystaveError::InvalidInput(format!(
-            "Embedding API HTTP {status}: {snippet}"
-        )));
+        let err = KeystaveError::InvalidInput(format!("Embedding API HTTP {status}: {snippet}"));
+        return Err(if is_context_length_error(status, &snippet) {
+            EmbedCallError::ContextLength(err)
+        } else {
+            EmbedCallError::Other(err)
+        });
     }
-    let val: Value = serde_json::from_str(&text)?;
+    let val: Value = serde_json::from_str(&text).map_err(|e| EmbedCallError::Other(e.into()))?;
     let data = val.get("data").and_then(Value::as_array).ok_or_else(|| {
-        KeystaveError::InvalidInput("Embedding API response missing `data` array".to_string())
+        EmbedCallError::Other(KeystaveError::InvalidInput(
+            "Embedding API response missing `data` array".to_string(),
+        ))
     })?;
     if data.len() != texts.len() {
-        return Err(KeystaveError::InvalidInput(format!(
+        return Err(EmbedCallError::Other(KeystaveError::InvalidInput(format!(
             "Embedding API count mismatch: sent {}, received {}",
             texts.len(),
             data.len()
-        )));
+        ))));
     }
 
     // Strict bijection check on `data[].index` (reject duplicates, negative, or out-of-range indices).
@@ -518,35 +745,37 @@ fn embed_via_openai_compat(
             None => fallback_idx,
             Some(v) => {
                 let raw = v.as_u64().ok_or_else(|| {
-                    KeystaveError::InvalidInput(
+                    EmbedCallError::Other(KeystaveError::InvalidInput(
                         "Embedding API item has invalid non-integer `index`".to_string(),
-                    )
+                    ))
                 })?;
                 usize::try_from(raw).map_err(|_| {
-                    KeystaveError::InvalidInput("Embedding API item `index` out of range".into())
+                    EmbedCallError::Other(KeystaveError::InvalidInput(
+                        "Embedding API item `index` out of range".into(),
+                    ))
                 })?
             }
         };
         if idx >= texts.len() {
-            return Err(KeystaveError::InvalidInput(format!(
+            return Err(EmbedCallError::Other(KeystaveError::InvalidInput(format!(
                 "Embedding API item index {idx} out of bounds for batch of {}",
                 texts.len()
-            )));
+            ))));
         }
         if ordered[idx].is_some() {
-            return Err(KeystaveError::InvalidInput(format!(
+            return Err(EmbedCallError::Other(KeystaveError::InvalidInput(format!(
                 "Embedding API returned duplicate index {idx}"
-            )));
+            ))));
         }
         let emb_arr = item
             .get("embedding")
             .and_then(Value::as_array)
             .ok_or_else(|| {
-                KeystaveError::InvalidInput(
+                EmbedCallError::Other(KeystaveError::InvalidInput(
                     "Embedding API item missing `embedding` array".to_string(),
-                )
+                ))
             })?;
-        ordered[idx] = Some(parse_f32_array(emb_arr)?);
+        ordered[idx] = Some(parse_f32_array(emb_arr).map_err(EmbedCallError::Other)?);
     }
 
     ordered
@@ -554,7 +783,9 @@ fn embed_via_openai_compat(
         .enumerate()
         .map(|(idx, slot)| {
             slot.ok_or_else(|| {
-                KeystaveError::InvalidInput(format!("Embedding API response missing index {idx}"))
+                EmbedCallError::Other(KeystaveError::InvalidInput(format!(
+                    "Embedding API response missing index {idx}"
+                )))
             })
         })
         .collect()

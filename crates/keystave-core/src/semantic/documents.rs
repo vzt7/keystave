@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use super::{split_embedding_text, EMBEDDING_CHUNK_CHARS, EMBEDDING_OVERLAP_CHARS};
+use super::{split_embedding_text_with_limit, EMBEDDING_CHUNK_CHARS, EMBEDDING_OVERLAP_CHARS};
 use crate::error::{KeystaveError, Result};
 use crate::graph::{GraphDb, MAIN_BRANCH};
 use crate::mode::{NodeClass, NodeMaturity};
@@ -87,10 +87,14 @@ pub(super) fn project_read_only(project_root: &Path) -> Result<bool> {
 }
 
 impl GraphIndexSnapshot {
-    pub(super) fn read(project_root: &Path, only_branch: Option<&str>) -> Result<Self> {
+    pub(super) fn read(
+        project_root: &Path,
+        only_branch: Option<&str>,
+        max_chunk_chars: usize,
+    ) -> Result<Self> {
         let db = GraphDb::open_read_only(&project_root.join(".keystave/graph.sqlite"))?;
         let tx = db.connection().unchecked_transaction()?;
-        let snapshot = collect_indexable_docs_from_graph(&tx, only_branch)?;
+        let snapshot = collect_indexable_docs_from_graph(&tx, only_branch, max_chunk_chars)?;
         tx.commit()?;
         Ok(snapshot)
     }
@@ -164,17 +168,23 @@ fn format_principle_text(title: &str, tags: &[String], content: &str) -> String 
 fn node_chunks(
     text: String,
     body: Option<Range<usize>>,
+    max_chunk_chars: usize,
 ) -> (Vec<String>, String, Vec<Range<usize>>) {
+    let overlap_chars = if max_chunk_chars == EMBEDDING_CHUNK_CHARS {
+        EMBEDDING_OVERLAP_CHARS
+    } else {
+        (max_chunk_chars / 20).max(16).min(max_chunk_chars / 2)
+    };
     // Hash the whole document before splitting, so edits beyond the first
     // window invalidate both the vector row and any what-if inheritance.
     let hash = blake3::hash(text.as_bytes()).to_hex();
-    let windows = split_embedding_text(&text);
+    let windows = split_embedding_text_with_limit(&text, max_chunk_chars, overlap_chars);
     if windows.len() == 1 {
         return (vec![text], hash.to_string(), body.into_iter().collect());
     }
     // A legacy single-vector row can have the same full-text hash for text
     // between the new window size and the former prefix cutoff.
-    let key = format!("chunks-{EMBEDDING_CHUNK_CHARS}-{EMBEDDING_OVERLAP_CHARS}:{hash}");
+    let key = format!("chunks-{max_chunk_chars}-{overlap_chars}:{hash}");
     let mut chunks = Vec::with_capacity(windows.len());
     let mut body_spans = Vec::new();
     for window in windows.into_iter().filter(|s| !s.trim().is_empty()) {
@@ -197,6 +207,7 @@ fn node_chunks(
 fn collect_indexable_docs_from_graph(
     graph_conn: &Connection,
     only_branch: Option<&str>,
+    max_chunk_chars: usize,
 ) -> Result<GraphIndexSnapshot> {
     let mut case_meta: HashMap<String, (String, Vec<String>)> = HashMap::new();
     let mut case_tags_lower: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -329,7 +340,7 @@ fn collect_indexable_docs_from_graph(
             if text.trim().is_empty() {
                 continue;
             }
-            let (chunks, text_hash, body_spans) = node_chunks(text, body);
+            let (chunks, text_hash, body_spans) = node_chunks(text, body, max_chunk_chars);
             if only_branch == Some(branch_id.as_str()) {
                 active_branch_hashes.insert(node_id.clone(), text_hash.clone());
                 active_branch_meta.insert(

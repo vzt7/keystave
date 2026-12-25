@@ -262,21 +262,30 @@ fn local_supplements_are_reciprocal_and_keep_lexical_evidence_on_refresh() {
     };
     let mut rows = std::collections::HashMap::new();
     assert_eq!(run(&points, &rows), local(&points, &hints));
-    rows.insert("purchase".into(), vec![1., 0.]);
-    rows.insert("shelf".into(), vec![0., 1.]);
-    rows.insert("lead".into(), vec![1., 0., 0.]);
-    rows.insert("noise".into(), vec![f32::NAN, 0.]);
-    rows.insert("outside-scope".into(), vec![1., 0.]);
+    rows.insert("purchase".into(), vec![vec![1., 0.]]);
+    rows.insert("shelf".into(), vec![vec![0., 1.]]);
+    rows.insert("lead".into(), vec![vec![1., 0., 0.]]);
+    rows.insert("noise".into(), vec![vec![f32::NAN, 0.]]);
+    rows.insert("outside-scope".into(), vec![vec![1., 0.]]);
     let early = run(&points, &rows);
     assert_eq!(early.vectors, Some((2, 4)));
     assert!(has(&early, "purchase", "shelf"));
     assert_eq!(early.pairs.len(), 1);
-    rows.insert("lead".into(), vec![1., 0.]);
+    rows.insert("lead".into(), vec![vec![1., 0.]]);
     let ready = run(&points, &rows);
     assert_eq!(ready.vectors, Some((3, 4)));
     assert_eq!(ready.pairs.len(), 2);
     assert!(ready.pairs.starts_with(&early.pairs));
     assert_eq!(ready.pairs[1], ("purchase".into(), "lead".into()));
+    // Multi-window max-sim: a point whose second window aligns with another point
+    // still matches via max-sim while counting once in `vectors.0`.
+    rows.insert("purchase".into(), vec![vec![0., 1.], vec![1., 0.]]);
+    rows.insert("shelf".into(), vec![vec![-1., 0.]]);
+    let multi = run(&points, &rows);
+    assert_eq!(multi.vectors, Some((3, 4)));
+    assert!(has(&multi, "purchase", "lead"));
+    rows.insert("purchase".into(), vec![vec![1., 0.]]);
+    rows.insert("shelf".into(), vec![vec![0., 1.]]);
     points.reverse();
     assert_eq!(run(&points, &rows), ready);
     points.reverse();
@@ -307,7 +316,7 @@ fn many_near_identical_reports_keep_distinct_subject_matches_and_bound_extra_wor
             let id = format!("{tag}-{i}");
             points.push(point(&id, &format!("{district}{site}路口站点，{body}。")));
             hints.insert(id.clone(), vec![format!("{district}{site}路口移动支付")]);
-            rows.insert(id, vec![1., 0.]);
+            rows.insert(id, vec![vec![1., 0.]]);
         }
     }
     let base = local(&points, &hints);
@@ -337,11 +346,11 @@ fn many_near_identical_reports_keep_distinct_subject_matches_and_bound_extra_wor
 #[test]
 fn flat_similarity_or_a_one_sided_hub_does_not_flood_the_queue() {
     let mut points = vec![point("hub", "Signal")];
-    let mut rows = std::collections::HashMap::from([("hub".to_string(), vec![1., 0.])]);
+    let mut rows = std::collections::HashMap::from([("hub".to_string(), vec![vec![1., 0.]])]);
     for i in 0..24 {
         let id = char::from_u32(0x4e20 + i).unwrap().to_string();
         points.push(point(&id, &id));
-        rows.insert(id, vec![1., 0.]);
+        rows.insert(id, vec![vec![1., 0.]]);
     }
     let tmp = TempDir::new().unwrap();
     let run = |rows: &_| {
@@ -357,8 +366,8 @@ fn flat_similarity_or_a_one_sided_hub_does_not_flood_the_queue() {
     assert!(run(&rows).pairs.is_empty());
     // The hub has a single preferred neighbor. That neighbor has many
     // stronger matches in the cluster, so this pair isn't reciprocal.
-    rows.insert("hub".into(), vec![0.8, 0.6]);
-    rows.insert(points[1].id.clone(), vec![0.96, 0.28]);
+    rows.insert("hub".into(), vec![vec![0.8, 0.6]]);
+    rows.insert(points[1].id.clone(), vec![vec![0.96, 0.28]]);
     assert!(run(&rows).pairs.is_empty());
 }
 
@@ -537,8 +546,8 @@ fn a_local_pair_survives_a_crowded_import_and_large_index_probes() {
     points[0].sources = vec!["sources/App/team/decision.md#L1".into()];
     points[1].sources = vec!["sources/App/bugs/locale.md#L2".into()];
     let mut rows = std::collections::HashMap::from([
-        ("guide".to_string(), vec![1.0, 0.0]),
-        ("locale".to_string(), vec![0.6, 0.8]),
+        ("guide".to_string(), vec![vec![1.0, 0.0]]),
+        ("locale".to_string(), vec![vec![0.6, 0.8]]),
     ]);
     let tmp = TempDir::new().unwrap();
     let run = |nodes: &[_], rows: &_| {
@@ -558,11 +567,11 @@ fn a_local_pair_survives_a_crowded_import_and_large_index_probes() {
     for i in 0..4100 {
         let id = format!("reference-{i}");
         points.push(point(&id, &char::from_u32(0x4e00 + i).unwrap().to_string()));
-        rows.insert(id, vec![0.8, 0.6]);
+        rows.insert(id, vec![vec![0.8, 0.6]]);
     }
     assert_eq!(run(&points, &rows).pairs, expected);
     points.reverse();
     assert_eq!(run(&points, &rows).pairs, expected);
-    rows.insert("locale".into(), vec![0., 1.]);
+    rows.insert("locale".into(), vec![vec![0., 1.]]);
     assert!(run(&points, &rows).pairs.is_empty());
 }

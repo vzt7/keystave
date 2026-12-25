@@ -11,7 +11,7 @@ use tempfile::TempDir;
 
 const CACHE: &str = ".keystave/organizer-vectors.sqlite";
 type Inputs = Vec<(String, String)>;
-type Rows = HashMap<String, Vec<f32>>;
+type Rows = HashMap<String, Vec<Vec<f32>>>;
 
 fn project() -> TempDir {
     let root = TempDir::new().unwrap();
@@ -35,7 +35,7 @@ fn run(root: &Path, model: &str, width: usize, points: Inputs) -> (Rows, Vec<Str
         points,
         |text| {
             requests.push(text.to_owned());
-            Ok((1..=width).map(|n| n as f32).collect())
+            Ok(vec![(1..=width).map(|n| n as f32).collect()])
         },
         |_| true,
     )
@@ -63,7 +63,8 @@ fn fresh_and_replayed_rows_are_identical_and_edits_only_recompute_changed_points
     let (initial, calls) = run(root, "local", 3, input.clone());
     assert_eq!(calls, [input[0].1.clone(), input[1].1.clone()]);
     assert_eq!(initial.len(), 2);
-    assert!((initial["a"][0] - 1.0 / 14f32.sqrt()).abs() < 0.001);
+    assert_eq!(initial["a"].len(), 1);
+    assert!((initial["a"][0][0] - 1.0 / 14f32.sqrt()).abs() < 0.001);
     // Changing scan order or refreshing the app does not change f16 ranks.
     input.reverse();
     let (warm, calls) = run(root, "local", 3, input.clone());
@@ -91,7 +92,7 @@ fn model_identity_dimension_and_point_identity_are_all_part_of_cache_validity() 
     // A matching model alias alone must never authorize stale dimensions.
     let (rows, calls) = run(root, "v2", 4, points());
     assert_eq!(calls.len(), 2);
-    assert!(rows.values().all(|v| v.len() == 4));
+    assert!(rows.values().all(|ws| ws.len() == 1 && ws[0].len() == 4));
     let mut input = points();
     input[0].0 = "replacement".into();
     let (rows, calls) = run(root, "v2", 4, input);
@@ -127,7 +128,7 @@ fn cancellation_keeps_committed_batches_and_skips_pruning_until_a_successful_ret
         input.clone(),
         |_| {
             calls.set(calls.get() + 1);
-            Ok(vec![3., 4.])
+            Ok(vec![vec![3., 4.]])
         },
         |_| calls.get() < 34,
     );
@@ -153,9 +154,10 @@ fn interruptions_and_bad_outputs_never_publish_partial_or_invalid_batches() {
     let (before, _) = run(root, "local", 2, points());
     for value in [
         None,
-        Some(vec![1.]),
-        Some(vec![0., 0.]),
-        Some(vec![f32::NAN, 0.]),
+        Some(vec![]),
+        Some(vec![vec![1.]]),
+        Some(vec![vec![0., 0.]]),
+        Some(vec![vec![f32::NAN, 0.]]),
     ] {
         let result = index_organizer_points(
             root,
@@ -168,7 +170,7 @@ fn interruptions_and_bad_outputs_never_publish_partial_or_invalid_batches() {
                         .clone()
                         .ok_or_else(|| anyhow::anyhow!("interrupted inference"))
                 } else {
-                    Ok(vec![0., 1.])
+                    Ok(vec![vec![0., 1.]])
                 }
             },
             |_| true,
@@ -201,6 +203,67 @@ fn malformed_cached_rows_are_repaired_without_reencoding_healthy_neighbors() {
         assert_eq!(calls, ["缺货时采购"]);
         assert_eq!(initial, restored);
     }
+}
+
+#[test]
+fn multi_window_points_round_trip_and_repair_partial_window_damage() {
+    let tmp = project();
+    let root = tmp.path();
+    let input = points();
+    let mut calls = 0;
+    let initial = index_organizer_points(
+        root,
+        "e5-win",
+        2,
+        input.clone(),
+        |text| {
+            calls += 1;
+            if text.starts_with('A') {
+                Ok(vec![vec![0., 1.]])
+            } else {
+                Ok(vec![vec![1., 0.], vec![0.6, 0.8]])
+            }
+        },
+        |_| true,
+    )
+    .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(initial["a"].len(), 2);
+    assert_eq!(initial["b"].len(), 1);
+
+    let warm = index_organizer_points(
+        root,
+        "e5-win",
+        2,
+        input.clone(),
+        |_| panic!("warm multi-window cache must not re-encode"),
+        |_| true,
+    )
+    .unwrap();
+    assert_eq!(warm, initial);
+
+    // Corrupt only the second window of point "a" -> must re-encode only "a".
+    let db = Connection::open(root.join(CACHE)).unwrap();
+    db.execute(
+        "UPDATE node_vectors SET vector_f16=? WHERE node_id='a'",
+        [vec![0u8, 0x3c, 0, 0, 0, 0, 0, 0]],
+    )
+    .unwrap();
+    let mut repaired_ids = Vec::new();
+    let restored = index_organizer_points(
+        root,
+        "e5-win",
+        2,
+        input,
+        |text| {
+            repaired_ids.push(text.to_owned());
+            Ok(vec![vec![1., 0.], vec![0.6, 0.8]])
+        },
+        |_| true,
+    )
+    .unwrap();
+    assert_eq!(repaired_ids, ["缺货时采购"]);
+    assert_eq!(restored, initial);
 }
 
 #[cfg(unix)]

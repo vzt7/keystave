@@ -26,7 +26,7 @@ Detailed guide to capturing notes, configuring Auto-organize, matching options, 
 
 ## Semantic matching and model editions
 
-**Built-in semantic matching.** Both desktop editions use the same model for **Built-in semantic matching**. **Model included** works without a separate model download. **On demand** downloads about 129 MiB from [Hugging Face](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) on first use and shares a 72 MiB cache across projects. The download sends no notes or provider credentials. In-app updates keep your edition.
+**Built-in semantic matching.** Both desktop editions use the same model for **Built-in semantic matching**. **Model included** works without a separate model download. **On demand** downloads about 129 MiB from [Hugging Face](https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78) on first use and shares a 72 MiB cache across projects. The download sends no notes or provider credentials. In-app updates keep your edition.
 
 **While the model downloads.** Keystave can extract points and check keyword matches as long as your configured agent model is reachable. Failed downloads retry automatically. When the model and index are ready, Keystave checks newly discovered candidates and reuses decisions about unchanged points. Organizing a large library can still take many model calls.
 

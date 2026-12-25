@@ -1,4 +1,4 @@
-//! Reproduce the pinned MiniLM export without a general ONNX parser or a
+//! Reproduce the pinned E5-small export without a general ONNX parser or a
 //! Python runtime. The caller verifies both upstream files before conversion
 //! and the resulting bytes before publishing or using any of them.
 use anyhow::{ensure, Context, Result};
@@ -7,12 +7,12 @@ use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const LAYOUT: &[u8] = include_bytes!("../../../../../assets/organizer/layout.bin");
-const ORT_BYTES: usize = 71_283_864;
+const ORT_BYTES: usize = 71_283_856;
 const WORDS: usize = 250_037;
 const WIDTH: usize = 384;
-const TABLE_OFFSET: usize = 517_982;
-const ZERO: u8 = 180;
-const SCALE: f32 = f32::from_bits(0x3b6d9eb1);
+const TABLE_OFFSET: usize = 517_966;
+const ZERO: u8 = 143;
+const SCALE: f32 = f32::from_bits(0x3c1a8a8b);
 
 fn number(layout: &mut &[u8]) -> Result<usize> {
     let (word, rest) = layout
@@ -42,7 +42,7 @@ fn pack(table: &[u8], out: &mut Vec<u8>, stop: &AtomicBool) -> Result<Vec<u8>> {
 }
 
 pub(super) fn weights(onnx: &[u8], stop: &AtomicBool) -> Result<Vec<u8>> {
-    ensure!(onnx.len() == 118_054_609, "Unexpected ONNX size");
+    ensure!(onnx.len() == 118_054_593, "Unexpected ONNX size");
     let mut layout = LAYOUT;
     let mut out = Vec::with_capacity(ORT_BYTES);
     let mut scales = Vec::new();
@@ -98,7 +98,15 @@ pub(super) fn tokenizer(json: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     }
     #[derive(Deserialize)]
     struct Normalizer {
-        precompiled_charsmap: String,
+        #[serde(default)]
+        precompiled_charsmap: Option<String>,
+        #[serde(default)]
+        normalizers: Vec<NormalizerStep>,
+    }
+    #[derive(Deserialize)]
+    struct NormalizerStep {
+        #[serde(default)]
+        precompiled_charsmap: Option<String>,
     }
     let data: Tokenizer = serde_json::from_slice(json)?;
     let mut vocab = Vec::with_capacity(3_831_355);
@@ -107,10 +115,17 @@ pub(super) fn tokenizer(json: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         vocab.push(u8::try_from(word.len())?);
         vocab.extend_from_slice(word.as_bytes());
     }
-    Ok((
-        vocab,
-        STANDARD.decode(data.normalizer.precompiled_charsmap)?,
-    ))
+    let charsmap = data
+        .normalizer
+        .precompiled_charsmap
+        .or_else(|| {
+            data.normalizer
+                .normalizers
+                .into_iter()
+                .find_map(|step| step.precompiled_charsmap)
+        })
+        .context("Missing precompiled_charsmap in tokenizer normalizer")?;
+    Ok((vocab, STANDARD.decode(charsmap)?))
 }
 
 #[cfg(test)]
@@ -127,7 +142,8 @@ mod tests {
         let mut codes = Vec::new();
         let stop = AtomicBool::new(false);
         let scales = pack(&row, &mut codes, &stop).unwrap();
-        assert_eq!(scales, [0xb1, 0x9e, 0xed, 0x3b]);
+        let expected_scale = (14.0f32 * SCALE / 7.0).to_le_bytes();
+        assert_eq!(scales, expected_scale);
         assert_eq!(codes.len(), WIDTH / 2);
         assert_eq!(
             &codes[..8],
@@ -141,11 +157,13 @@ mod tests {
 
     #[test]
     fn tokenizer_preserves_ids_utf8_byte_lengths_and_normalizer() {
-        let input = r#"{"model":{"vocab":[["中",1.0],["a",-0.5]]},"normalizer":{"precompiled_charsmap":"AP8="}}"#;
-        let (vocab, normalization) = tokenizer(input.as_bytes()).unwrap();
+        let flat = r#"{"model":{"vocab":[["中",1.0],["a",-0.5]]},"normalizer":{"precompiled_charsmap":"AP8="}}"#;
+        let (vocab, normalization) = tokenizer(flat.as_bytes()).unwrap();
         assert_eq!(vocab, b"\0\0\x80\x3f\x03\xe4\xb8\xad\0\0\0\xbf\x01a");
         assert_eq!(normalization, [0, 255]);
-        assert!(tokenizer(input.replace("AP8=", "*").as_bytes()).is_err());
-        assert!(tokenizer(input.replace('中', &"a".repeat(256)).as_bytes()).is_err());
+        let seq = r#"{"model":{"vocab":[["中",1.0],["a",-0.5]]},"normalizer":{"type":"Sequence","normalizers":[{"type":"Precompiled","precompiled_charsmap":"AP8="},{"type":"Replace"}]}}"#;
+        assert_eq!(tokenizer(seq.as_bytes()).unwrap(), (vocab, normalization));
+        assert!(tokenizer(flat.replace("AP8=", "*").as_bytes()).is_err());
+        assert!(tokenizer(flat.replace('中', &"a".repeat(256)).as_bytes()).is_err());
     }
 }

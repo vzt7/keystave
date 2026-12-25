@@ -7,9 +7,9 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 const source = path.resolve(import.meta.dirname, "../../assets/organizer");
-export const modelFiles = ["minilm.ort", "normalizer.bin", "unigram.bin"];
+export const modelFiles = ["e5-small.ort", "normalizer.bin", "unigram.bin"];
 export const modelDirectory = (root: string) =>
-  path.join(root, "ks-home", "models", "minilm-l12-v2-w4a8-mean-v1");
+  path.join(root, "ks-home", "models", "e5-small-w4a8-win-v1");
 
 export function seedOrganizerModel(root: string) {
   const cache = modelDirectory(root);

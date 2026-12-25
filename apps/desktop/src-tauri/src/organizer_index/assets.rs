@@ -13,16 +13,16 @@ use std::{
     time::Duration,
 };
 
-const ORIGIN: &str = "https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/2c4055b12046f11709e9df2c122e59ffbdc2f900/";
+const ORIGIN: &str = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/";
 const ONNX: Asset = Asset {
     name: "onnx/model_int8.onnx",
-    bytes: 118_054_609,
-    digest: "968eaa953d49ece7246004f1b896676a583d1ebade4d7eb2563091074e073316",
+    bytes: 118_054_593,
+    digest: "55e2df6c161a973802eb35438d94794a328d5b28ce7155e8aeb868239582551c",
 };
 const TOKENIZER: Asset = Asset {
     name: "tokenizer.json",
-    bytes: 17_082_913,
-    digest: "175d1b629152f26203fa9bbc340e50e6b9e1008abac3575a7f5363ab62a8150c",
+    bytes: 17_082_730,
+    digest: "8e30c0bbbb7ebc0f4b46034ecfcb413f69e2b1c3aef9dfbb421c607f2355bad2",
 };
 
 struct Asset {
@@ -32,9 +32,9 @@ struct Asset {
 }
 
 const WEIGHTS: Asset = Asset {
-    name: "minilm.ort",
-    bytes: 71_283_864,
-    digest: "3dacc07a5710a16c0b70dee63bdf2170cd667fceab43e3e12740d811df7dea13",
+    name: "e5-small.ort",
+    bytes: 71_283_856,
+    digest: "a914ee9710bb8327aabbd0de4dba8314b0a62da88809c802e74cc1326e2eb2f1",
 };
 const VOCAB: Asset = Asset {
     name: "unigram.bin",

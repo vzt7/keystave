@@ -1,11 +1,11 @@
-"""Rebuild local MiniLM assets from two verified upstream files, offline.
+"""Rebuild local E5-small assets from two verified upstream files, offline.
 
 Use numpy==1.26.4 onnx==1.13.0 onnxruntime==1.19.2.
 Run python3 prepare.py path/to/onnx/model_int8.onnx path/to/tokenizer.json out/
 The model repository and revision are recorded in NOTICE. This is a maintainer
 utility only. The checked-in export is the reference for the runtime converter.
 Generate the small desktop layout with build_layout.py from the pinned ONNX
-input and the exact checked-in minilm.ort. ORT versions and serialization
+input and the exact checked-in e5-small.ort. ORT versions and serialization
 order can change the byte layout even when inference results are identical.
 """
 import argparse
@@ -77,7 +77,7 @@ def pack_model(data, target):
             graph.node.append(node)
     onnx.checker.check_model(model)
     opts = ort.SessionOptions()
-    opts.optimized_model_filepath = str(target / "minilm.ort")
+    opts.optimized_model_filepath = str(target / "e5-small.ort")
     # Do not persist architecture-specific operator fusions.
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     ort.InferenceSession(model.SerializeToString(), opts, providers=["CPUExecutionProvider"])
@@ -90,7 +90,15 @@ def pack_tokenizer(data, target):
             token = item.encode("utf-8")
             vocab.write(struct.pack("<fB", score, len(token)))
             vocab.write(token)
-    table = tokenizer["normalizer"]["precompiled_charsmap"]
+    norm = tokenizer["normalizer"]
+    table = norm.get("precompiled_charsmap")
+    if table is None:
+        for item in norm.get("normalizers", []):
+            if "precompiled_charsmap" in item:
+                table = item["precompiled_charsmap"]
+                break
+    if table is None:
+        raise ValueError("Missing precompiled_charsmap in tokenizer normalizer")
     (target / "normalizer.bin").write_bytes(base64.b64decode(table))
 
 
@@ -99,8 +107,8 @@ if __name__ == "__main__":
     for name in ("model", "tokenizer", "out"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
-    model_data = verified(args.model, "d6ea442ff6a891daefed7c83b2f596fc5dc66bf697e4d006236f64f34bbcf4c8")
-    tokenizer_data = verified(args.tokenizer, "b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441")
+    model_data = verified(args.model, "4d24e2bc01a447951524466ef533e52944bf48509e6552810bcee1a2711cb02c")
+    tokenizer_data = verified(args.tokenizer, "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39")
     args.out.mkdir(parents=True, exist_ok=True)
     pack_model(model_data, args.out)
     pack_tokenizer(tokenizer_data, args.out)

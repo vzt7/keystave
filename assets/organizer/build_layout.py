@@ -1,9 +1,9 @@
 """Regenerate Keystave's portable ORT conversion layout, offline.
 
 From assets/organizer, after installing onnx==1.13.0 and numpy==1.26.4:
-    python3 build_layout.py path/to/onnx/model_int8.onnx minilm.ort layout.bin
+    python3 build_layout.py path/to/onnx/model_int8.onnx e5-small.ort layout.bin
 
-Use the Xenova revision and Apache 2.0 attribution in NOTICE. The exact
+Use the Xenova revision and MIT attribution in NOTICE. The exact
 reference export is tracked alongside this script. See prepare.py for its
 graph transformation. All offsets and the quantization parameters in
 repack.rs belong to this pinned input. When changing models, update both
@@ -23,9 +23,9 @@ from pathlib import Path
 import onnx
 from onnx import numpy_helper
 
-ONNX_SHA256 = "d6ea442ff6a891daefed7c83b2f596fc5dc66bf697e4d006236f64f34bbcf4c8"
-ORT_SHA256 = "434070ab57e3d67567a9974c852e193ff8be4cb180c1569dc1b72fea6cefe4b7"
-LAYOUT_SHA256 = "459f9b71fb415d1568df9c3ae076e130603ce082fba58e96984034338493aeed"
+ONNX_SHA256 = "4d24e2bc01a447951524466ef533e52944bf48509e6552810bcee1a2711cb02c"
+ORT_SHA256 = "80e6ce79d89896889cedda47ad706c9625a3b4840ee79c6ef02c10cd94aa0ff7"
+LAYOUT_SHA256 = "ed9da1ca3d6e06c9f240cab9a8164b66eba8b1f3687141d44e26a5ebac15688e"
 
 
 def verify(data, digest):

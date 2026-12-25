@@ -22,6 +22,7 @@ mod assets;
 mod bundled;
 #[cfg(feature = "bundled-model")]
 use bundled as assets;
+mod calibration;
 #[cfg(not(feature = "bundled-model"))]
 mod download;
 #[cfg(not(feature = "bundled-model"))]
@@ -29,12 +30,13 @@ mod repack;
 mod unigram;
 use unigram::Tokenizer;
 
-pub(crate) const MODEL: &str = "minilm-l12-v2-w4a8-mean-v1";
+pub(crate) const MODEL: &str = "e5-small-w4a8-win-v1";
 const WIDTH: usize = 384;
-// MiniLM's sentence window includes the two boundary tokens. Cover every
-// token, including long CJK notes, rather than truncating the input.
-const WINDOW: usize = 126;
-const OVERLAP: usize = 12;
+// `multilingual-e5-small` supports up to 512 position embeddings including
+// `<s>`, the symmetric `"query:"` prefix tokens, and `</s>`. Long points emit
+// overlapping windows stored together for max-sim matching without tail dilution.
+const MAX_SEQ: usize = 512;
+const OVERLAP: usize = 48;
 
 // A batch borrows the same slices whether they live in the executable or
 // in verified buffers owned by the worker.
@@ -46,7 +48,50 @@ struct Assets<T = Vec<u8>> {
 
 struct Encoder<'a> {
     tokenizer: Tokenizer<'a>,
+    prefix_ids: Vec<u32>,
     session: InMemorySession<'a>,
+}
+
+fn normalize_l2(vec: &mut [f32]) -> bool {
+    let norm = vec
+        .iter()
+        .map(|&v| f64::from(v) * f64::from(v))
+        .sum::<f64>()
+        .sqrt();
+    if !norm.is_finite() || norm <= 1e-12 {
+        return false;
+    }
+    for v in vec.iter_mut() {
+        *v = (f64::from(*v) / norm) as f32;
+    }
+    true
+}
+
+/// Apply static isotropic calibration (cone centering + rank-1 language-axis
+/// removal) to a unit E5 window embedding. Falls back to the raw unit vector
+/// only if an input happens to collapse onto the cone center.
+fn calibrate_e5_window(unit: &[f32]) -> Vec<f32> {
+    let mut centered = Vec::with_capacity(WIDTH);
+    for ((&v, &mu), _) in unit
+        .iter()
+        .zip(&calibration::CONE_MEAN)
+        .zip(&calibration::LANG_AXIS)
+    {
+        centered.push(v - mu);
+    }
+    let proj: f32 = centered
+        .iter()
+        .zip(&calibration::LANG_AXIS)
+        .map(|(&v, &axis)| v * axis)
+        .sum();
+    for (v, &axis) in centered.iter_mut().zip(&calibration::LANG_AXIS) {
+        *v -= proj * axis;
+    }
+    if normalize_l2(&mut centered) {
+        centered
+    } else {
+        unit.to_vec()
+    }
 }
 
 impl<'a> Encoder<'a> {
@@ -56,49 +101,62 @@ impl<'a> Encoder<'a> {
 
     fn load(data: &'a Assets<impl AsRef<[u8]>>) -> Result<Self> {
         let tokenizer = Self::tokenizer(data)?;
+        let prefix_ids = tokenizer.encode("query:");
         let session = Session::builder()?
             .with_intra_threads(2)
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .with_intra_op_spinning(false)
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .commit_from_memory_directly(data.weights.as_ref())?;
-        Ok(Self { tokenizer, session })
+        Ok(Self {
+            tokenizer,
+            prefix_ids,
+            session,
+        })
     }
 
-    fn encode(&mut self, text: &str, stop: &AtomicBool) -> Result<Vec<f32>> {
+    fn encode(&mut self, text: &str, stop: &AtomicBool) -> Result<Vec<Vec<f32>>> {
         let ids = self.tokenizer.encode(text);
+        let window_cap = MAX_SEQ.saturating_sub(2 + self.prefix_ids.len()).max(1);
+        let overlap = OVERLAP.min(window_cap.saturating_sub(1));
         let mut tokens = ids.as_slice();
-        let mut sum = vec![0f32; WIDTH];
+        let mut windows = Vec::new();
         loop {
             ensure!(!stop.load(Ordering::Relaxed), "Index cancelled");
-            let len = WINDOW.min(tokens.len());
-            let mut ids = Vec::with_capacity(len + 2);
-            ids.push(0i64);
-            ids.extend(tokens[..len].iter().copied().map(i64::from));
-            ids.push(2);
-            let shape = [1, ids.len()];
+            let len = window_cap.min(tokens.len());
+            let seq_len = 2 + self.prefix_ids.len() + len;
+            let mut input = Vec::with_capacity(seq_len);
+            input.push(0i64);
+            input.extend(self.prefix_ids.iter().copied().map(i64::from));
+            input.extend(tokens[..len].iter().copied().map(i64::from));
+            input.push(2);
+            let shape = [1, seq_len];
             let outputs = self.session.run(ort::inputs![
-                "input_ids" => Tensor::from_array((shape,ids))?,
-                "attention_mask" => Tensor::from_array((shape,vec![1i64;len+2]))?,
-                "token_type_ids" => Tensor::from_array((shape,vec![0i64;len+2]))?,
+                "input_ids" => Tensor::from_array((shape, input))?,
+                "attention_mask" => Tensor::from_array((shape, vec![1i64; seq_len]))?,
+                "token_type_ids" => Tensor::from_array((shape, vec![0i64; seq_len]))?,
             ])?;
             let (_, data) = outputs[0].try_extract_tensor::<f32>()?;
-            ensure!(
-                data.len() == (len + 2) * WIDTH,
-                "Invalid local model output"
-            );
-            // Mean pooling followed by L2 normalization in the shared cache.
+            ensure!(data.len() == seq_len * WIDTH, "Invalid local model output");
+            // Mean pooling per window, L2 normalization, then static isotropic calibration.
+            let mut mean = vec![0f32; WIDTH];
             for token in data.as_chunks::<WIDTH>().0 {
-                for (v, component) in sum.iter_mut().zip(token) {
+                for (v, &component) in mean.iter_mut().zip(token) {
                     *v += component;
                 }
             }
+            let inv = 1.0 / (seq_len as f32);
+            for v in &mut mean {
+                *v *= inv;
+            }
+            ensure!(normalize_l2(&mut mean), "Zero-norm local model output");
+            windows.push(calibrate_e5_window(&mean));
             if len == tokens.len() {
                 break;
             }
-            tokens = &tokens[len - OVERLAP..];
+            tokens = &tokens[len - overlap..];
         }
-        Ok(sum)
+        Ok(windows)
     }
 }
 
@@ -111,32 +169,60 @@ fn test_assets() -> Assets<&'static [u8]> {
 fn test_assets() -> Assets {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/organizer");
     Assets {
-        weights: std::fs::read(dir.join("minilm.ort")).unwrap(),
+        weights: std::fs::read(dir.join("e5-small.ort")).unwrap(),
         vocab: std::fs::read(dir.join("unigram.bin")).unwrap(),
         normalization: std::fs::read(dir.join("normalizer.bin")).unwrap(),
     }
 }
 
 #[test]
-fn long_points_include_the_tail_and_honor_cancellation() {
+fn long_points_emit_multi_window_vectors_and_preserve_tail_and_cross_lingual_recall() {
     let data = test_assets();
     let mut encoder = Encoder::load(&data).unwrap();
     let stop = AtomicBool::new(false);
-    let prefix = "次日补货 stock level low. ".repeat(35);
-    let v = encoder.encode(&prefix, &stop).unwrap();
-    let w = encoder
-        .encode(
-            &(prefix + &"列车停运 Last train cancelled.".repeat(20)),
-            &stop,
-        )
+    let prefix = "次日补货 stock level low. ".repeat(120);
+    let prefix_wins = encoder.encode(&prefix, &stop).unwrap();
+    let tail_phrase = "列车停运 Last train cancelled.";
+    let combined = format!("{prefix}{}", tail_phrase.repeat(30));
+    let combined_wins = encoder.encode(&combined, &stop).unwrap();
+    let query_wins = encoder.encode(tail_phrase, &stop).unwrap();
+    assert!(
+        combined_wins.len() > 1,
+        "long >512-token point must emit multiple windows"
+    );
+    let max_sim = |a: &[Vec<f32>], b: &[Vec<f32>]| {
+        a.iter()
+            .flat_map(|x| {
+                b.iter()
+                    .map(|y| x.iter().zip(y).map(|(l, r)| l * r).sum::<f32>())
+            })
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
+    assert!(
+        max_sim(&combined_wins, &query_wins) > max_sim(&prefix_wins, &query_wins) + 0.15,
+        "tail window must match tail query cleanly without prefix dilution"
+    );
+
+    // Cross-lingual T1.10 sanity check: translation outscores unrelated same-language note.
+    let zh_rail = encoder.encode("轻轨每晚十一点后停止运行。", &stop).unwrap();
+    let en_rail = encoder
+        .encode("Light rail service ends at eleven every night.", &stop)
         .unwrap();
-    let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f32>();
-    assert!(dot(&v, &w) / (dot(&v, &v) * dot(&w, &w)).sqrt() < 0.995);
+    let zh_unrel = encoder
+        .encode("夜班护士抽签选出本周值日生。", &stop)
+        .unwrap();
+    assert!(
+        max_sim(&zh_rail, &en_rail) > max_sim(&zh_rail, &zh_unrel) + 0.15,
+        "cross-lingual match ({}) must clearly outscore unrelated zh note ({})",
+        max_sim(&zh_rail, &en_rail),
+        max_sim(&zh_rail, &zh_unrel)
+    );
+
     stop.store(true, Ordering::Release);
     assert!(encoder.encode("stop", &stop).is_err());
 }
 
-type Rows = HashMap<String, Vec<f32>>;
+type Rows = HashMap<String, Vec<Vec<f32>>>;
 
 #[derive(Default)]
 struct Progress {

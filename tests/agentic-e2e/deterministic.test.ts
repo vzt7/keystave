@@ -955,7 +955,7 @@ test("T1.10: download failure leaves keyword review live and recovery backfills 
   assert.equal(narrowed.progress.model, "downloading");
   mirror.setMode("offline");
   const offline = await until(state => state.progress.model === "offline");
-  assert.deepEqual(mirror.requests, ["minilm.ort"]);
+  assert.deepEqual(mirror.requests, ["e5-small.ort"]);
   assert.equal(offline.progress.phase, "idle");
   assert.equal(offline.progress.links, 1);
   assert.equal(offline.retryable, false);

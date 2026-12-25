@@ -266,20 +266,22 @@ impl VectorIndex {
 }
 
 /// Project-local organizer cache. The host supplies already scoped point bodies
-/// and the encoder. Sharing the graph index format, but not its file, keeps an
-/// optional provider rebuild from evicting the bundled model or vice versa.
+/// and a multi-window encoder (`Vec<Vec<f32>>` per point). Sharing the graph
+/// index format, but not its file, keeps an optional provider rebuild from
+/// evicting the bundled model or vice versa.
 pub fn index_organizer_points(
     root: &Path,
     model: &str,
     width: usize,
     inputs: Vec<(String, String)>,
-    mut encode: impl FnMut(&str) -> anyhow::Result<Vec<f32>>,
+    mut encode: impl FnMut(&str) -> anyhow::Result<Vec<Vec<f32>>>,
     mut progress: impl FnMut(usize) -> bool,
-) -> anyhow::Result<HashMap<String, Vec<f32>>> {
+) -> anyhow::Result<HashMap<String, Vec<Vec<f32>>>> {
     use super::codec::{decode_unit_f16_le, normalize_unit_f32};
     use crate::graph::MAIN_BRANCH;
     use anyhow::ensure;
 
+    ensure!(width > 0, "Organizer embedding width must be positive");
     ensure!(progress(0), "Index cancelled");
     let mut index = VectorIndex::open_path(
         &root
@@ -297,13 +299,20 @@ pub fn index_organizer_points(
         .map(|d| (d.node_id.clone(), d.text_hash.clone()))
         .collect::<HashMap<_, _>>();
     let ids = hashes.keys().cloned().collect();
-    let mut rows = HashMap::new();
+    let stride = width
+        .checked_mul(2)
+        .ok_or_else(|| anyhow::anyhow!("Organizer embedding width overflow"))?;
+    let mut rows: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
     for (id, blob) in index.candidates(MAIN_BRANCH, model, width, &ids, &hashes)? {
-        if blob.len() != width * 2 {
+        if blob.is_empty() || !blob.len().is_multiple_of(stride) {
             continue;
         }
-        if let Some(unit) = decode_unit_f16_le(&blob) {
-            rows.insert(id, unit);
+        if let Some(windows) = blob
+            .chunks_exact(stride)
+            .map(decode_unit_f16_le)
+            .collect::<Option<Vec<_>>>()
+        {
+            rows.insert(id, windows);
         }
     }
     ensure!(progress(rows.len()), "Index cancelled");
@@ -316,20 +325,29 @@ pub fn index_organizer_points(
         .filter(|d| !rows.contains_key(&d.node_id))
         .collect::<Vec<_>>();
     for batch in missing.chunks(32) {
-        let mut vectors = Vec::with_capacity(batch.len());
+        let mut blobs = Vec::with_capacity(batch.len());
         for doc in batch {
-            ensure!(progress(rows.len() + vectors.len()), "Index cancelled");
-            let v = encode(&doc.chunks[0])?;
-            ensure!(v.len() == width, "Unexpected organizer embedding width");
-            vectors.push(normalize_unit_f32(&v)?);
+            ensure!(progress(rows.len() + blobs.len()), "Index cancelled");
+            let windows = encode(&doc.chunks[0])?;
+            ensure!(!windows.is_empty(), "Empty organizer embedding windows");
+            let mut blob = Vec::with_capacity(windows.len() * stride);
+            for v in &windows {
+                ensure!(v.len() == width, "Unexpected organizer embedding width");
+                let unit = normalize_unit_f32(v)?;
+                append_unit_f16_le(&mut blob, &unit);
+            }
+            blobs.push(blob);
         }
-        ensure!(progress(rows.len() + vectors.len()), "Index cancelled");
-        let packed = NodeVectors::pack(batch, &vectors)?;
+        ensure!(progress(rows.len() + blobs.len()), "Index cancelled");
+        let packed = NodeVectors { dims: width, blobs };
         index.write_batch(model, batch, &packed)?;
         for (doc, blob) in batch.iter().zip(&packed.blobs) {
-            let unit =
-                decode_unit_f16_le(blob).ok_or_else(|| anyhow::anyhow!("Invalid local vector"))?;
-            rows.insert(doc.node_id.clone(), unit);
+            let windows = blob
+                .chunks_exact(stride)
+                .map(decode_unit_f16_le)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| anyhow::anyhow!("Invalid local vector"))?;
+            rows.insert(doc.node_id.clone(), windows);
         }
     }
     ensure!(progress(rows.len()), "Index cancelled");

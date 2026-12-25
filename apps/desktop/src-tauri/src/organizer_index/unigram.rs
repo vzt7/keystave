@@ -133,6 +133,12 @@ fn matches_reference_ids() {
             "Light rail service ends at eleven every night.",
             vec![30948, 6, 68823, 4516, 3564, 7, 99, 103155, 11907, 17431, 5],
         ),
+        (
+            "query: 轻轨每晚十一点后停止运行。",
+            vec![
+                41, 1294, 12, 6, 39687, 129281, 6824, 13936, 11196, 18318, 1826, 43793, 43565, 30,
+            ],
+        ),
     ] {
         assert_eq!(tokenizer.encode(text), expected);
     }

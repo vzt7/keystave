@@ -26,14 +26,26 @@ pub(super) struct Index<'a> {
     top_k: usize,
 }
 
-/// Local rows are already pooled by point. Borrow rather than copy the
-/// entire host index. Ignore malformed, mixed-width or out-of-scope rows.
-pub(super) fn local<'a>(catalog: &Catalog<'_>, rows: &'a HashMap<String, Vec<f32>>) -> Index<'a> {
+/// Local rows store one or more unit window vectors per point. Borrow rather
+/// than copy the host index. Ignore malformed, mixed-width or out-of-scope rows.
+pub(super) fn local<'a>(
+    catalog: &Catalog<'_>,
+    rows: &'a HashMap<String, Vec<Vec<f32>>>,
+) -> Index<'a> {
     let mut windows = Vec::new();
     let mut widths = HashMap::new();
     for (node, point) in catalog.points.iter().enumerate() {
-        if let Some(unit) = rows.get(&point.id).filter(|v| is_unit(v)) {
-            *widths.entry(unit.len()).or_insert(0usize) += 1;
+        let Some(point_windows) = rows.get(&point.id).filter(|ws| !ws.is_empty()) else {
+            continue;
+        };
+        let Some(width) = point_windows.first().map(Vec::len).filter(|&w| w > 0) else {
+            continue;
+        };
+        if !point_windows.iter().all(|v| v.len() == width && is_unit(v)) {
+            continue;
+        }
+        *widths.entry(width).or_insert(0usize) += 1;
+        for unit in point_windows {
             windows.push(Window {
                 node,
                 unit: Cow::Borrowed(unit.as_slice()),
@@ -46,7 +58,10 @@ pub(super) fn local<'a>(catalog: &Catalog<'_>, rows: &'a HashMap<String, Vec<f32
     {
         windows.retain(|w| w.unit.len() == width);
     }
-    let indexed = windows.len();
+    let mut indexed_nodes = windows.iter().map(|w| w.node).collect::<Vec<_>>();
+    indexed_nodes.sort_unstable();
+    indexed_nodes.dedup();
+    let indexed = indexed_nodes.len();
     representatives(catalog, &mut windows);
     Index {
         indexed,
@@ -181,11 +196,8 @@ pub(super) fn plugin(
         return Ok(Index::default());
     };
     let model = cfg.model_key();
-    let mut snap = GraphIndexSnapshot::read(
-        root,
-        Some(MAIN_BRANCH),
-        cfg.model_profile().max_chunk_chars,
-    )?;
+    let mut snap =
+        GraphIndexSnapshot::read(root, Some(MAIN_BRANCH), cfg.model_profile().max_chunk_chars)?;
     snap.desired_docs
         .retain(|d| d.tier == "case" && catalog.by_id.contains_key(d.node_id.as_str()));
     let Some((dims, _)) = dominant_dimensions(&snap.desired_docs, &index.metadata()?, &model)
@@ -375,10 +387,13 @@ mod tests {
         let mut index = VectorIndex::open(&root).unwrap();
         let cfg = load_semantic_config(&home, Some(&root));
         assert!(!cfg.index_sources);
-        let mut docs =
-            GraphIndexSnapshot::read(&root, Some(MAIN_BRANCH), cfg.model_profile().max_chunk_chars)
-                .unwrap()
-                .desired_docs;
+        let mut docs = GraphIndexSnapshot::read(
+            &root,
+            Some(MAIN_BRANCH),
+            cfg.model_profile().max_chunk_chars,
+        )
+        .unwrap()
+        .desired_docs;
         docs.retain(|d| d.tier == "case");
         let model = cfg.model_key();
         let first = NodeVectors::pack(&docs[..1], &[vec![1., 0.], vec![0., 1.]]).unwrap();

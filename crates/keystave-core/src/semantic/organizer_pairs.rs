@@ -186,14 +186,14 @@ pub fn organizer_pairs(
     discover(project_root, &catalog, hints, already_reviewed, index)
 }
 
-/// Supplement ordinary discovery with already-current unit vectors supplied
-/// by the host. No project secrets, provider configuration or network needed.
+/// Supplement ordinary discovery with already-current multi-window unit vectors
+/// supplied by the host. No project secrets, provider configuration or network needed.
 pub fn organizer_pairs_local(
     project_root: &Path,
     nodes: &[OrganizerContextNode],
     hints: &BTreeMap<String, Vec<String>>,
     already_reviewed: impl Fn(&str, &str) -> bool,
-    vectors: &HashMap<String, Vec<f32>>,
+    vectors: &HashMap<String, Vec<Vec<f32>>>,
 ) -> Result<OrganizerPairs> {
     let catalog = Catalog::new(nodes);
     let index = (!vectors.is_empty()).then(|| vectors::local(&catalog, vectors));

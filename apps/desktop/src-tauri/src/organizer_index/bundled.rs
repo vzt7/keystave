@@ -4,7 +4,7 @@ use super::Assets;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 pub(super) const BUNDLED: Assets<&[u8]> = Assets {
-    weights: include_bytes!("../../../../../assets/organizer/minilm.ort"),
+    weights: include_bytes!("../../../../../assets/organizer/e5-small.ort"),
     vocab: include_bytes!("../../../../../assets/organizer/unigram.bin"),
     normalization: include_bytes!("../../../../../assets/organizer/normalizer.bin"),
 };
@@ -39,9 +39,8 @@ fn offline_model_never_needs_a_shared_cache() {
     let stop = AtomicBool::new(false);
     let data = cached(home.path(), &stop).unwrap();
     let mut encoder = super::Encoder::load(&data).unwrap();
-    assert_eq!(
-        encoder.encode("末班车 Last train", &stop).unwrap().len(),
-        super::WIDTH
-    );
+    let windows = encoder.encode("末班车 Last train", &stop).unwrap();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].len(), super::WIDTH);
     assert!(!home.path().join("models").exists());
 }

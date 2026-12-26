@@ -17,7 +17,8 @@ const browser = await chromium.launch({ args: ["--disable-webgl"] });
 const mirror = await startModelMirror();
 const id = "ext.semantic-recall";
 let app, page, root;
-const guide = '[data-onboarding-panel="ready"]';
+const guide = '[data-onboarding-panel="search"]';
+const summary = '[data-onboarding-panel="ready"] [data-onboarding-edit-section="search"]';
 const action = name => page.locator(guide + ' [data-embedding-action="' + name + '"]');
 const homeFile = name => path.join(root, "ks-home", name);
 const plugins = () => JSON.parse(fs.readFileSync(homeFile("plugins.json"), "utf8"));
@@ -34,15 +35,19 @@ async function start(profile) {
   await app.load();
 }
 
-async function ready() {
+async function openSearch(cached = false) {
   // The MCP track requires neither an active project nor a chat provider.
   await page.locator('[data-onboarding-track="mcp"]').click();
   await page.locator("#onboarding-step1-next-btn").click();
   await page.locator("#onboarding-step2-primary-btn").click();
-  await action("import").waitFor();
+  await page.locator(guide + ' [data-embedding-action="' + (cached ? "cached" : "download") + '"]:enabled').waitFor();
+  assert.equal(await page.locator(guide + " [data-embedding-action]").count(), 2);
+  assert.equal(await page.locator("#onboarding-step-counter").textContent(), "03 / 04");
+  if (cached) return;
   const copy = await page.locator(guide).innerText();
   assert.match(copy, /53 MiB/);
   assert.match(copy, /72 MiB/);
+  assert.doesNotMatch(copy, /ZIP|Ollama|OpenAI/);
   await checkModel("missing", false);
 }
 
@@ -57,12 +62,15 @@ async function checkModel(model, allowed) {
 }
 
 async function checkChoice(choice, allowed) {
-  await page.locator('[data-embedding-choice="' + choice + '"] [data-embedding-action="service"]:enabled').waitFor();
+  await page.locator(summary).filter({ hasText: choice === "builtin" ? "本地 E5 已开启" : "仅关键词" }).waitFor();
+  assert.equal(await page.locator("#onboarding-step-counter").textContent(), "04 / 04");
+  assert.equal(await page.locator('[data-onboarding-panel="ready"] [data-embedding-action]').count(), 0);
   const state = plugins();
   assert.equal(state.enabled_map[id], choice === "builtin");
   assert.equal(state.settings[id].setupChoice, choice);
   assert.equal(state.settings[id].provider, "builtin");
   assert.ok(!state.settings[id].indexSources);
+  assert.ok(!state.settings[id].indexLocalSources);
   await checkModel("ready", allowed);
   assert.deepEqual(app.errors, []);
 }
@@ -83,19 +91,27 @@ try {
   assert.ok(!fs.existsSync(homeFile("plugins.json")) || !plugins().enabled_map[id]);
 
   await start("defer");
-  await ready();
+  await openSearch();
   await app.capture("01-choice");
   await action("later").click();
-  await page.locator('[data-embedding-choice="later"]').waitFor();
-  await action("service").click();
-  await page.locator('[data-plugin-toggle="ext.semantic-recall"][aria-pressed="false"]').waitFor();
-  await app.capture("02-settings");
+  await page.locator(summary).filter({ hasText: "仅关键词" }).waitFor();
+  await app.capture("02-summary");
   assert.equal(plugins().settings[id].setupChoice, "later");
+  assert.ok(!plugins().enabled_map[id]);
   await checkModel("missing", false);
 
-  await start("import");
-  await ready();
-  await action("import").click();
+  // Advanced installation stays in Settings. Reopening the guide uses the cached model.
+  await page.locator("#onboarding-finish-btn").click();
+  await page.locator("#ribbon-settings-btn").click();
+  await page.locator('[data-settings-tab="plugins"]').click();
+  await page.locator('#settings-plugins-section [data-embedding-action="import"]').click();
+  await page.locator('#settings-plugins-section [data-embedding-model-state="ready"]').waitFor();
+  assert.ok(!plugins().enabled_map[id]);
+  await checkModel("ready", false);
+  await page.locator('[data-settings-tab="about"]').click();
+  await page.locator("#settings-open-onboarding-btn").click();
+  await openSearch(true);
+  await action("cached").click();
   await checkChoice("builtin", false);
   await app.capture("03-imported");
   await page.locator("#onboarding-finish-btn").click();
@@ -104,21 +120,30 @@ try {
   await openFolder(app, vault, "empty_dir", true);
   await submit(app, vault);
   await checkRecall();
-  await start("import");
+  await start("defer");
   await checkRecall();
   await checkModel("ready", false);
   assert.deepEqual(mirror.requests, []);
 
   await start("download");
   await page.setViewportSize({ width: 1024, height: 700 });
-  await ready();
+  await openSearch();
   await app.capture("04-compact");
+  await page.locator("#onboarding-lang-toggle-btn").click();
+  await app.capture("05-english");
+  await page.locator("#onboarding-lang-toggle-btn").click();
   assert.deepEqual(mirror.requests, []);
+  mirror.setMode("hold");
   await action("download").click();
+  await page.locator(summary).filter({ hasText: "后台下载" }).waitFor();
+  assert.ok(await page.locator("#onboarding-finish-btn").isEnabled());
+  mirror.setMode("ready");
   await checkChoice("builtin", true);
   assert.deepEqual(mirror.requests, [packageName]);
+  await page.locator(summary).click();
   await action("keywords").click();
   await checkChoice("keywords", false);
+  await page.locator("#onboarding-step4-back-btn").click();
   await action("cached").click();
   await checkChoice("builtin", false);
   assert.deepEqual(mirror.requests, [packageName]);
@@ -128,6 +153,7 @@ try {
   if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});
   throw error;
 } finally {
+  mirror.setMode("offline");
   await app?.close();
   await mirror.close();
   await browser.close();

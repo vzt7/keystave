@@ -1,22 +1,21 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
-import { Button } from "#components/ui/button";
 import { useMenuHoverPill } from "#hooks/useMenuHoverPill";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
-import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { pickBestLocalRuntime } from "../agent/agentOnboardingModel.ts";
 import {
-  chooseEmbeddingKeywords,
+  currentEmbeddingChoice,
   embeddingSetupStore,
-  rememberEmbeddingChoice,
+  refreshEmbeddingSetup,
 } from "../agent/embeddingSetup.ts";
 import {
   advanceOnboardingStep,
   applyOnboardingLocalRuntime,
   applyOnboardingPreset,
   applyOnboardingProviderProtocol,
+  continueOnboardingSearch,
   copyOnboardingMcpSnippet,
   dismissFirstRunOnboarding,
   editOnboardingSection,
@@ -25,11 +24,9 @@ import {
   finishOnboardingOpenProject,
   firstRunOnboardingStore,
   isOnboardingBuiltinSaved,
-  ONBOARDING_STEP_ORDER,
   ONBOARDING_TRACK_ORDER,
   onboardingCredentials,
   openFullByokSettingsFromOnboarding,
-  openSemanticSettings,
   refreshProbeForOnboarding,
   runMcpSelfCheck,
   saveBuiltinAndAdvance,
@@ -52,6 +49,7 @@ import {
   resolveOnboardingMcpExternalStatus,
   ONBOARDING_MCP_CLIENTS,
   ONBOARDING_PROVIDER_PRESETS,
+  ONBOARDING_STEP_ORDER,
   resolveOnboardingPresetEnvVar,
   resolveReadyHeroTargets,
   type OnboardingAgentTrack,
@@ -61,7 +59,7 @@ import {
 } from "../agent/firstRunOnboardingModel.ts";
 import { t, tf } from "../core/i18n.ts";
 import { isImeKey } from "../core/keyboard.ts";
-import { readHostSemanticSettings } from "../core/semanticSourceConsent.ts";
+import { isNativeTauriWindow } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
@@ -69,11 +67,17 @@ import { resolveModelProviderBrand } from "../settings/modelProviderBrand.ts";
 import { pluginsSettingsStore } from "../settings/pluginManager.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { AgentBrandLogo, ModelProviderLogo } from "./AgentBrandLogo.tsx";
-import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { OnboardingReadyHero } from "./OnboardingReadyHero.tsx";
 import { CopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
 import { useOnboardingTrackMotion } from "./useOnboardingTrackMotion.ts";
+
+const STEP_LABELS: Record<OnboardingStep, string> = {
+  mode: "onboarding.stepMode",
+  configure: "onboarding.stepConfigure",
+  search: "onboarding.stepSearch",
+  ready: "onboarding.stepReady",
+};
 
 const TRACKS = {
   mcp: { icon: "plug", title: "onboarding.trackMcpTitle", desc: "onboarding.trackMcpDesc" },
@@ -170,6 +174,13 @@ function resolveAsideEditorialCopy(
       copyKey: "onboarding.asideCopyMode",
     };
   }
+  if (currentStep === "search") {
+    return {
+      kickerKey: "onboarding.asideKickerSearch",
+      headlineKey: "onboarding.asideHeadlineSearch",
+      copyKey: "onboarding.asideCopySearch",
+    };
+  }
   if (currentStep === "ready") {
     return {
       kickerKey: "onboarding.asideKickerReady",
@@ -202,6 +213,7 @@ const SUMMARY_SECTIONS = {
   "agent-perm": { subtab: "builtin", title: "onboarding.summaryAgentPermTitle" },
   mcp: { subtab: "mcp", title: "onboarding.summaryMcpTitle" },
   "mcp-perm": { subtab: "mcp", title: "onboarding.summaryMcpPermTitle" },
+  search: { subtab: null, title: "onboarding.stepSearch" },
 } as const;
 
 function SummaryRow({ section, icon, detail }: {
@@ -217,7 +229,8 @@ function SummaryRow({ section, icon, detail }: {
       data-onboarding-edit-section={section}
       onClick={(ev) => {
         ev.stopPropagation();
-        editOnboardingSection(subtab);
+        if (subtab) editOnboardingSection(subtab);
+        else transitionOnboardingStep("search");
       }}
     >
       <span className="ks-onb-summary-left">
@@ -225,47 +238,118 @@ function SummaryRow({ section, icon, detail }: {
         <span className="ks-onb-summary-title">{t(title)}</span>
       </span>
       <span className="ks-onb-summary-right">
-        <span className="ks-onb-summary-detail">{detail}</span>
+        <span className="ks-onb-summary-detail" aria-live={section === "search" ? "polite" : undefined}>{detail}</span>
         <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
       </span>
     </button>
   );
 }
 
-function SearchSetup({ lang }: { lang: "zh" | "en" }) {
-  const { busy, choice } = useStore(embeddingSetupStore);
+function useSearchSetup() {
+  const setup = useStore(embeddingSetupStore);
   useStore(pluginsSettingsStore, s => s.revision);
-  const enabled = wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled;
-  const service = enabled && readHostSemanticSettings(wb.pluginHost).provider !== "builtin";
-  const keywords = !enabled && choice === "keywords";
-  const later = !enabled && choice === "later";
+  const choice = currentEmbeddingChoice();
+  const service = choice === "service";
+  const ready = setup.loaded && setup.model === "ready";
+  const active = choice === "builtin" && ready;
+  const downloading = setup.model === "downloading" && setup.loaded && !setup.error;
+  return { ...setup, choice, service, ready, active, downloading };
+}
+
+function SearchSummaryRow() {
+  const { service, active, busy, downloading, error, loaded, choice } = useSearchSetup();
+  const detail = service ? "onboarding.searchService"
+    : downloading ? "onboarding.searchDownloading"
+    : busy ? "embedding.working"
+    : active ? "onboarding.searchEnabled"
+    : (loaded && error) || choice === "builtin" ? "onboarding.searchFailed"
+    : "embedding.keywords";
   return (
-    <section className="ks-onb-search ks-onb-stagger-2" data-embedding-choice={choice}
-      aria-labelledby="onboarding-search-title">
-      <h3 id="onboarding-search-title">{t("embedding.title")}</h3>
-      <p>{t("embedding.hint")}</p>
-      <EmbeddingModelActions lang={lang} enablePlugin />
-      <div className="ks-embedding-actions">
-        <Button type="button" variant="ghost" size="sm" data-embedding-action="service"
-          title={t("embedding.serviceHint")} disabled={busy}
-          onClick={openSemanticSettings}>
-          <Icon name="plug" />{t("embedding.service")}
-        </Button>
-        <Button type="button" variant="ghost" size="sm" data-embedding-action="keywords"
-          disabled={busy || keywords} onClick={() => void chooseEmbeddingKeywords()}>
-          <Icon name="search" />{t("embedding.keywords")}
-        </Button>
-        {!enabled && !keywords && !later && (
-          <Button type="button" variant="ghost" size="sm" data-embedding-action="later"
-            disabled={busy} onClick={() => rememberEmbeddingChoice("later")}>
-            {t("embedding.later")}
-          </Button>
+    <SummaryRow section="search" icon={<Icon name="search" className="ks-onb-summary-icon" />} detail={t(detail)} />
+  );
+}
+
+function SearchSetup() {
+  const { loaded, model, busy, error, allowed, choice, service, ready, active, downloading } = useSearchSetup();
+  const preview = !isNativeTauriWindow();
+  const pending = busy || downloading;
+  const canChoose = !preview && !service && !pending;
+  const retry = model === "offline" || Boolean(error);
+  const primary = !canChoose || active ? "continue" : ready ? "cached" : "download";
+  const secondary = choice === "builtin" || (retry && allowed) ? "keywords" : "later";
+  const label = primary === "continue" ? "onboarding.continueBtn"
+    : !loaded && error ? "onboarding.searchCheckAgain"
+    : primary === "cached" ? "embedding.enable"
+    : retry ? "embedding.retryEnable" : "embedding.downloadEnable";
+  const status = service ? "embedding.serviceActive"
+    : preview ? "embedding.desktop"
+    : downloading ? "embedding.downloading"
+    : busy ? "embedding.working"
+    : !loaded ? error ? "onboarding.searchUnavailable" : "embedding.checking"
+    : active ? "onboarding.searchEnabled"
+    : ready ? "embedding.ready"
+    : "embedding.size";
+
+  return (
+    <div className="ks-onb-panel-inner" data-embedding-choice={choice} data-embedding-model-state={model}>
+      <div className="ks-onb-head ks-onb-stagger-1">
+        <h2 className="ks-onb-title" id="onboarding-search-title">
+          {t(active || service ? "onboarding.searchOnTitle" : "embedding.title")}
+        </h2>
+        <p className="ks-onb-subtitle">{t("embedding.hint")}</p>
+      </div>
+      <div className="ks-onb-search ks-onb-stagger-2">
+        {!service && (
+          <dl className="ks-onb-search-comparison">
+            <div>
+              <dt>
+                <Icon name="sparkles" />
+                {t("onboarding.searchOn")}
+                {!active && <span>{t("embedding.recommended")}</span>}
+              </dt>
+              <dd>{t("onboarding.searchOnHint")}</dd>
+            </div>
+            <div>
+              <dt><Icon name="search" />{t("onboarding.searchOff")}</dt>
+              <dd>{t(secondary === "keywords" ? "onboarding.searchDisableHint" : "onboarding.searchOffHint")}</dd>
+            </div>
+          </dl>
+        )}
+        <div className="ks-onb-status-line" role="status"
+          data-state={service || active ? "ok" : pending ? "pending" : "idle"}>
+          {t(status)}
+        </div>
+        {canChoose && loaded && retry && !active && (
+          <div className="ks-onb-status-line" data-state="warn" role="alert">{t("onboarding.searchFailed")}</div>
         )}
       </div>
-      {(service || keywords || later) && (
-        <p role="status">{t(service ? "embedding.serviceActive" : keywords ? "embedding.keywordsActive" : "embedding.savedLater")}</p>
-      )}
-    </section>
+      <div className="ks-onb-footer ks-onb-stagger-3">
+        <div className="ks-onb-footer-inner">
+          <button type="button" className="ks-onb-btn-secondary" id="onboarding-step3-back-btn"
+            onClick={() => transitionOnboardingStep("configure")}>
+            <Icon name="arrowLeft" className="ks-onb-btn-icon" />
+            {t("onboarding.backBtn")}
+          </button>
+          <div className="ks-onb-footer-actions">
+            {canChoose && (
+              <button type="button" className="ks-modal-cancel-btn" id="onboarding-step3-skip-btn"
+                data-embedding-action={secondary} onClick={() => void continueOnboardingSearch(secondary)}>
+                {t(secondary === "keywords" ? "onboarding.searchDisable" : "embedding.later")}
+              </button>
+            )}
+            <button type="button" className="ks-modal-submit-btn" id="onboarding-step3-primary-btn"
+              data-embedding-action={primary} disabled={canChoose && !loaded && !error}
+              onClick={() => {
+                if (canChoose && !loaded) void refreshEmbeddingSetup();
+                else void continueOnboardingSearch(primary);
+              }}>
+              {t(label)}
+              <Icon name="arrowRight" className="ks-onb-btn-icon" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -458,12 +542,9 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
         ? t("onboarding.configMcpSubtitle")
         : t("onboarding.configBuiltinSubtitle");
 
-  const step2PrimaryLabel =
-    effectiveSubtab === "builtin"
-      ? s.track === "both"
-        ? t("onboarding.saveAndNextSubtabBtn")
-        : t("onboarding.saveContinueBtn")
-      : t("onboarding.continueReadyBtn");
+  const step2PrimaryLabel = effectiveSubtab === "builtin" && s.track === "both"
+    ? t("onboarding.saveAndNextSubtabBtn")
+    : t("onboarding.saveContinueBtn");
 
   const builtinBrand =
     byokReady && eff
@@ -561,6 +642,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
       data-onboarding-layout="fullscreen-editorial"
       data-onboarding-dir={s.stepDirection}
       data-onboarding-step={s.step}
+      style={{ "--onb-step-index": activeStepIdx, "--onb-step-count": ONBOARDING_STEP_ORDER.length } as CSSProperties}
       data-onboarding-active-track={s.track}
       data-onboarding-active-subtab={effectiveSubtab}
       data-mcp-external-state={externalMcpStatus.state}
@@ -581,31 +663,25 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           </span>
         </div>
 
-        <div className="ks-onb-steps" role="tablist" aria-label="Onboarding Steps">
+        <div className="ks-onb-steps" role="tablist" aria-label={t("onboarding.steps")}>
           <span className="ks-onb-step-slider" data-slot="tab-slider" aria-hidden="true" />
-          {(
-            [
-              { step: "mode", labelKey: "onboarding.stepMode" },
-              { step: "configure", labelKey: "onboarding.stepConfigure" },
-              { step: "ready", labelKey: "onboarding.stepReady" },
-            ] as const
-          ).map((item, idx) => {
-            const isActive = s.step === item.step;
+          {ONBOARDING_STEP_ORDER.map((step, idx) => {
+            const isActive = s.step === step;
             const isDone = idx < activeStepIdx;
             const canNavigate = idx <= activeStepIdx;
             return (
               <button
-                key={item.step}
+                key={step}
                 type="button"
                 className={`ks-onb-step-btn${isActive ? " active" : ""}${isDone ? " is-done" : ""}`}
                 role="tab"
                 aria-selected={isActive ? "true" : "false"}
                 aria-disabled={canNavigate ? "false" : "true"}
                 disabled={!canNavigate}
-                data-onboarding-step-nav={item.step}
+                data-onboarding-step-nav={step}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  if (canNavigate && item.step !== s.step) transitionOnboardingStep(item.step);
+                  if (canNavigate && step !== s.step) transitionOnboardingStep(step);
                 }}
               >
                 {isDone ? (
@@ -615,7 +691,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     {`0${idx + 1}`}
                   </span>
                 )}
-                <span>{t(item.labelKey)}</span>
+                <span>{t(STEP_LABELS[step])}</span>
               </button>
             );
           })}
@@ -1499,7 +1575,15 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             </div>
           </div>
 
-          {/* Step 3: Ready Summary */}
+          {/* Step 3: Optional semantic search */}
+          <div className="ks-onb-panel" data-onboarding-panel="search" hidden={s.step !== "search"}
+            aria-labelledby="onboarding-search-title">
+            <div className="ks-onb-panel-scroll">
+              {overlayShown && s.step === "search" && <SearchSetup />}
+            </div>
+          </div>
+
+          {/* Step 4: Ready Summary */}
           <div className="ks-onb-panel" data-onboarding-panel="ready" hidden={s.step !== "ready"}>
             <div className="ks-onb-panel-scroll">
               <div className="ks-onb-panel-inner">
@@ -1547,22 +1631,22 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       />
                     </>
                   )}
+                  {isReadyStepShown && <SearchSummaryRow />}
                 </div>
 
-                {isReadyStepShown && <SearchSetup lang={lang} />}
                 <div className="ks-onb-footer ks-onb-stagger-3">
                   <div className="ks-onb-footer-inner">
                     <button
                       type="button"
                       className="ks-onb-btn-secondary"
-                      id="onboarding-step3-back-btn"
+                      id="onboarding-step4-back-btn"
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        transitionOnboardingStep("configure");
+                        transitionOnboardingStep("search");
                       }}
                     >
                       <Icon name="arrowLeft" className="ks-onb-btn-icon" />
-                      <span>{t("onboarding.backEditBtn")}</span>
+                      <span>{t("onboarding.backBtn")}</span>
                     </button>
                     <div className="ks-onb-footer-actions">
                       <button

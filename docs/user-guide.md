@@ -26,9 +26,11 @@ Detailed guide to capturing notes, configuring Auto-organize, matching options, 
 
 ## Semantic search and the E5 model
 
-**Choose how to search.** The final step of the first-run guide offers local E5, an embedding service, keywords only, or setup later. You can finish without installing a model. For local search, choose **Download and enable**, import the E5 ZIP, or enable an existing installation. Once ready, **Semantic Recall** adds matches by meaning to keyword results in both Chat and MCP. An English question can find a point written in Chinese. Leave the minimum score blank for the recommended threshold.
+**Choose how to search.** In step 3 of the first-run guide, choose **Turn on and download E5** to find related points by meaning in Chat and MCP. An English question can find a point written in Chinese. You can finish setup while E5 downloads. If E5 is already installed, choose **Turn on E5**.
 
-**Install E5.** All desktop installers are On-demand. Downloading the multilingual E5 Small package from GitHub uses about 53 MiB. For an offline computer, copy **keystave-e5-small-w4a8-win-v1.zip** from [the release downloads](https://github.com/vzt7/keystave/releases) and select the unopened ZIP in the guide, **Settings → Plugins → Semantic Recall**, or **Auto-organize**. The same package works on all supported platforms. Keystave verifies it and stores about 72 MiB once per user. Local matching needs no embedding API key.
+Choose **Not now** to skip the download. You can still take notes, chat and search by keyword, though you may miss points that use different words. Select **Search** on the summary to change your choice or retry. Later, open **Settings → Plugins → Semantic Recall**.
+
+**Install E5.** All desktop installers are On-demand. Downloading the multilingual E5 Small package from GitHub uses about 53 MiB. For an offline computer, copy **keystave-e5-small-w4a8-win-v1.zip** from [the release downloads](https://github.com/vzt7/keystave/releases) and select the unopened ZIP in **Settings → Plugins → Semantic Recall** or **Auto-organize**. The same package works on all supported platforms. Keystave verifies it and stores about 72 MiB once per user. Local matching needs no embedding API key.
 
 **Private releases.** Automatic updates and in-app E5 downloads require public access. For private releases, use a GitHub account with repository access to open [Releases](https://github.com/vzt7/keystave/releases), download the installer and E5 ZIP, then update manually and import the ZIP. The app cannot fetch private files through your browser session.
 
@@ -40,7 +42,7 @@ Detailed guide to capturing notes, configuring Auto-organize, matching options, 
 
 **While E5 is unavailable.** Search still uses keywords. Auto-organize can extract points and review keyword matches whenever your configured agent is reachable. With local matching selected, it checks new candidates as the model and index become ready, reusing decisions on unchanged points. You can use Auto-organize with Semantic Recall switched off. The two share E5 files and keep separate indexes.
 
-**Using your own embedding model.** Select Ollama or an OpenAI-compatible service in **Semantic Recall**. Existing service configurations are preserved. To use that index for Auto-organize, select **Semantic Recall plugin** in **Organization settings**. New setups suggest this when the plugin is enabled with an external service. Existing projects keep their saved choice. **Keywords only** skips embeddings for Auto-organize.
+**Using your own embedding model.** Select Ollama or an OpenAI-compatible service in **Semantic Recall**. Leave the minimum score blank for the recommended threshold. Existing service configurations are preserved. To use that index for Auto-organize, select **Semantic Recall plugin** in **Organization settings**. New setups suggest this when the plugin is enabled with an external service. Existing projects keep their saved choice. **Keywords only** skips embeddings for Auto-organize.
 
 **Optional source indexing.** By default the plugin searches structured points. To include original notes and line references, enable **Index sources notes locally** for this project. The separate **Index sources notes** permission applies when using an embedding service. Local approval never authorizes sending notes to a service. Leave **Auto Incremental Index** on to keep the plugin index current.
 

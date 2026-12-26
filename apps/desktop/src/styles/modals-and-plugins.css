@@ -2302,7 +2302,7 @@
   .ks-plugin-card[data-plugin-id="ext.semantic-recall"] .ks-plugin-setting-text {
     width: 240px;
   }
-  /* Model setup is shared by onboarding, the plugin pane and Auto-organize. */
+  /* The plugin pane and Auto-organize share model file controls. */
   .ks-embedding-model {
     display: flex;
     flex-wrap: wrap;
@@ -2321,11 +2321,6 @@
   .ks-embedding-copy strong {
     color: var(--text-primary);
     font-weight: 550;
-  }
-  .ks-embedding-copy span {
-    margin-inline-start: 8px;
-    color: var(--status-active);
-    font-size: 11px;
   }
   .ks-embedding-actions {
     display: flex;

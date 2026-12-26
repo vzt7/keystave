@@ -25,11 +25,18 @@ import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { buildMcpClientSnippet, buildMcpSelfCheckRpc, summarizeMcpSelfCheck } from "../tray/trayModel.ts";
 import { pickBestLocalRuntime } from "./agentOnboardingModel.ts";
 import { renderAgentPanel } from "./agentRender.ts";
-import { embeddingSetupStore, refreshEmbeddingSetup } from "./embeddingSetup.ts";
+import {
+  chooseEmbeddingKeywords,
+  embeddingSetupStore,
+  installEmbeddingModel,
+  refreshEmbeddingSetup,
+  rememberEmbeddingChoice,
+} from "./embeddingSetup.ts";
 import {
   isLoopbackBaseUrl,
   onboardingEndpointError,
   ONBOARDING_PROVIDER_PRESETS,
+  ONBOARDING_STEP_ORDER,
   readFirstRunOnboardingState,
   resolveDefaultOnboardingMcpClient,
   resolveOnboardingPresetEnvVar,
@@ -100,7 +107,6 @@ export interface FirstRunOnboardingStoreState {
   renderTick: number;
 }
 
-export const ONBOARDING_STEP_ORDER: readonly OnboardingStep[] = ["mode", "configure", "ready"];
 export const ONBOARDING_TRACK_ORDER: readonly OnboardingAgentTrack[] = ["mcp", "builtin", "both"];
 const VALID_AGENT_PERMS = new Set(["read_only", "confirm_writes", "confirm_risky", "autonomous"]);
 const VALID_MCP_PERMS = new Set(["read_only", "confirm_writes", "allow_writes"]);
@@ -260,9 +266,8 @@ export function transitionOnboardingStep(
   const prevIdx = ONBOARDING_STEP_ORDER.indexOf(prev.step);
   const nextIdx = ONBOARDING_STEP_ORDER.indexOf(nextStep);
   if (prevIdx < 0 || nextIdx < 0) return false;
-  if (nextIdx > prevIdx && !options.allowForward) return false;
-  if (nextStep === "ready") {
-    if (prev.step !== "configure") return false;
+  if (nextIdx > prevIdx && (!options.allowForward || nextIdx !== prevIdx + 1)) return false;
+  if (nextIdx > prevIdx && (nextStep === "search" || nextStep === "ready")) {
     if (prev.track !== "mcp" && !isOnboardingBuiltinSaved(prev)) return false;
     if (prev.track !== "builtin" && (prev.subtab !== "mcp" || wb.SNAP?.mcp_permission !== prev.mcpPermission)) {
       return false;
@@ -270,6 +275,7 @@ export function transitionOnboardingStep(
   }
   const stepDirection = nextIdx < prevIdx ? "backward" : "forward";
   firstRunOnboardingStore.setState({ ...invalidatePending(), step: nextStep, stepDirection });
+  if (nextStep === "search") void refreshEmbeddingSetup();
   if (nextStep === "ready") {
     void refreshProbeForOnboarding({ silent: true });
   }
@@ -279,6 +285,33 @@ export function transitionOnboardingStep(
 /** Advances only through an explicit primary action. Header step tabs use the guarded transition. */
 export function advanceOnboardingStep(nextStep: OnboardingStep): boolean {
   return transitionOnboardingStep(nextStep, { allowForward: true });
+}
+
+/** Only the click advances the guide. Model setup can outlive it. */
+export async function continueOnboardingSearch(action: "download" | "cached" | "later" | "keywords" | "continue") {
+  const s = firstRunOnboardingStore.getState();
+  if (!s.isOpen || s.step !== "search") return;
+  if (!advanceOnboardingStep("ready")) {
+    // The host's saved permissions or provider changed while this step was open.
+    const builtin = s.track !== "mcp" && !isOnboardingBuiltinSaved(s);
+    transitionOnboardingStep("configure");
+    setOnboardingSubtab(builtin ? "builtin" : "mcp");
+    const status = { state: "error", text: t("onboarding.saveNotConfirmed") } as const;
+    firstRunOnboardingStore.setState(builtin ? { byokStatus: status } : { mcpStatus: status });
+    return;
+  }
+  if (action === "continue") return;
+  if (action === "later") return rememberEmbeddingChoice("later");
+  const ok = action === "keywords" ? await chooseEmbeddingKeywords() : await installEmbeddingModel(action, true);
+  if (ok || !embeddingSetupStore.getState().error) return;
+  const { isOpen, step } = firstRunOnboardingStore.getState();
+  if (action === "keywords" || !isOpen || (step !== "ready" && step !== "search")) {
+    showToast(t(action === "keywords" ? "onboarding.searchChangeFailed" : "onboarding.searchFailed"), "E5", {
+      type: "warning",
+      timeout: 10_000,
+      action: { label: t("embedding.setup"), onClick: openSemanticSettings },
+    });
+  }
 }
 
 export function selectOnboardingTrack(
@@ -420,7 +453,7 @@ export function openFullByokSettingsFromOnboarding(): void {
   deps.onOpenFullByokSettings?.();
 }
 
-/** Keep the ready step open underneath Settings, as for advanced agent setup. */
+/** Focus the provider controls from a model setup notification. */
 export function openSemanticSettings(): void {
   openSettingsModalAtTab("plugins");
   window.requestAnimationFrame?.(() => {
@@ -783,7 +816,7 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
     if (s.track === "both") {
       setOnboardingSubtab("mcp");
     } else {
-      advanceOnboardingStep("ready");
+      advanceOnboardingStep("search");
     }
   } finally {
     if (revision === requestRevision) firstRunOnboardingStore.setState({ busy: false });
@@ -810,7 +843,7 @@ export async function saveMcpAndAdvance(): Promise<void> {
         return;
       }
     }
-    if (!advanceOnboardingStep("ready")) {
+    if (!advanceOnboardingStep("search")) {
       firstRunOnboardingStore.setState({ mcpStatus: { state: "error", text: t("onboarding.saveNotConfirmed") } });
     }
   } finally {

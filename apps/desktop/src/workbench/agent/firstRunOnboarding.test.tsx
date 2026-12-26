@@ -198,9 +198,13 @@ let mockProbe: AgentEnvironmentProbe = {
 
 const embeddingActions: string[] = [];
 let modelCached = false;
+let failDownload = false;
+let downloadAllowed = false;
 beforeEach(() => {
   embeddingActions.length = 0;
   modelCached = false;
+  failDownload = false;
+  downloadAllowed = false;
   embeddingSetupStore.setState(embeddingSetupStore.getInitialState());
   ipcCalls.length = 0;
   delayedIpc = undefined;
@@ -248,8 +252,13 @@ beforeEach(() => {
           const action = String(args.action);
           embeddingActions.push(action);
           if (delayedIpc?.command === cmd) await delayedIpc.wait;
+          if (action === "download") {
+            downloadAllowed = true;
+            if (failDownload) throw new Error("Network unavailable");
+          }
+          if (action === "revoke") downloadAllowed = false;
           if (action === "download" || action === "import") modelCached = true;
-          return { model: modelCached ? "ready" : "missing", allowed: false };
+          return { model: modelCached ? "ready" : "missing", allowed: downloadAllowed };
         }
         if (cmd === "probe_agent_environment") {
           return mockProbe;
@@ -378,55 +387,148 @@ function searchButton(action: string) {
   return document.querySelector<HTMLButtonElement>(`[data-embedding-action="${action}"]`)!;
 }
 
-async function showReadyStep(track: "builtin" | "mcp" | "both") {
-  await act(async () => {
-    firstRunOnboardingStore.setState({ track, step: "ready", isOpen: true, visible: true });
-  });
+async function skipSearchStep() {
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("search"));
+  fireEvent.click(searchButton("later"));
+  expect(firstRunOnboardingStore.getState().step).toBe("ready");
 }
 
-test.each(["builtin", "mcp", "both"] as const)("the %s guide leaves search optional and opens provider settings without changing the plugin", async (track) => {
+async function showSearchStep(track: "builtin" | "mcp" | "both") {
+  wireFirstRunOnboarding({ onSwitchLanguage: lang => { wb.currentLang = lang; } });
+  await act(async () => { openFirstRunOnboarding({ source: "manual" }); });
+  fireEvent.click(document.querySelector(`[data-onboarding-track="${track}"]`)!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  await act(async () => { fireEvent.click(byId("onboarding-step2-primary-btn")); });
+  if (track === "both") {
+    expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", subtab: "mcp" });
+    expect(embeddingActions).toEqual([]);
+    await act(async () => { fireEvent.click(byId("onboarding-step2-primary-btn")); });
+  }
+  expect(firstRunOnboardingStore.getState().step).toBe("search");
+}
+
+test.each(["builtin", "mcp", "both"] as const)("the %s guide offers a separate, optional E5 step", async track => {
   const host = mockSearchPlugin();
-  await showReadyStep(track);
-  expect(document.querySelector("[data-embedding-model-state]")?.textContent).toContain("53 MiB");
-  expect(searchButton("download").textContent).toBe("下载并启用");
-  expect(searchButton("import").textContent).toContain("ZIP");
-  fireEvent.click(searchButton("service"));
-  expect(dialogStore.getState().settings).toMatchObject({ open: true, activeTab: "plugins" });
-  expect(firstRunOnboardingStore.getState().isOpen).toBe(true);
-  dialogStore.getState().closeSettings();
+  await showSearchStep(track);
+  const panel = document.querySelector<HTMLElement>('[data-onboarding-panel="search"]')!;
+  expect(panel.hidden).toBe(false);
+  expect(byId("onboarding-step-counter").textContent).toBe("03 / 04");
+  expect(byId("onboarding-aside-kicker").textContent).toBe("03 / 搜索");
+  expect(document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="ready"]')!.disabled).toBe(true);
+  expect(panel.textContent).toContain("本机");
+  expect(panel.textContent).toContain("关键词");
+  expect(panel.textContent).toContain("53 MiB");
+  expect(panel.textContent).not.toMatch(/向量|ZIP|Ollama|OpenAI/);
+  expect(panel.querySelectorAll("[data-embedding-action]")).toHaveLength(2);
+  expect(searchButton("download").textContent).toBe("开启并下载 E5");
+  expect(searchButton("later").textContent).toBe("暂不开启");
+  fireEvent.click(byId("onboarding-lang-toggle-btn"));
+  expect(searchButton("download").textContent).toBe("Turn on and download E5");
+  expect(panel.textContent).toContain("keywords");
   fireEvent.click(searchButton("later"));
+  expect(byId("onboarding-step-counter").textContent).toBe("04 / 04");
+  expect(byId("onboarding-aside-kicker").textContent).toBe("04 / FINISH");
+  expect(summaryDetail("search")).toBe("Keywords only");
+  expect(document.querySelector("[data-embedding-action]")).toBeNull();
   expect(host.settings.get("setupChoice")).toBe("later");
   expect(host.setPluginEnabled).not.toHaveBeenCalled();
-  expect([...new Set(embeddingActions)]).toEqual(["status"]);
-  await act(async () => { fireEvent.click(searchButton("keywords")); });
-  expect(host.settings.get("setupChoice")).toBe("keywords");
-  expect(host.setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", false);
-  expect(embeddingActions.filter(action => action !== "status")).toEqual(["revoke"]);
-  expect(searchButton("keywords").disabled).toBe(true);
+  expect(embeddingActions).toEqual(["status"]);
+  fireEvent.click(byId("onboarding-step4-back-btn"));
+  expect(firstRunOnboardingStore.getState().step).toBe("search");
+  fireEvent.click(byId("onboarding-step3-back-btn"));
+  expect(firstRunOnboardingStore.getState()).toMatchObject({
+    step: "configure", track, subtab: track === "builtin" ? "builtin" : "mcp",
+  });
 });
 
-test("ready step enables cached E5 without downloading it again", async () => {
+test("the summary revisits cached E5 without a second download or a new source grant", async () => {
   modelCached = true;
   const host = mockSearchPlugin();
-  await showReadyStep("mcp");
+  await showSearchStep("mcp");
   expect(searchButton("download")).toBeNull();
   await act(async () => { fireEvent.click(searchButton("cached")); });
   expect([...new Set(embeddingActions)]).toEqual(["status"]);
   expect(host.setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", true);
-  expect(document.querySelector("[data-embedding-model-state]")?.textContent).toContain("已为对话和 MCP 启用");
+  expect([...host.settings.keys()]).toEqual(["provider", "setupChoice"]);
+  expect(summaryDetail("search")).toBe("本地 E5 已开启");
+  fireEvent.click(document.querySelector('[data-onboarding-edit-section="search"]')!);
+  expect(searchButton("cached")).toBeNull();
+  await act(async () => { fireEvent.click(searchButton("keywords")); });
+  expect(summaryDetail("search")).toBe("仅关键词");
+  expect(host.settings.get("setupChoice")).toBe("keywords");
+  expect(host.setPluginEnabled).toHaveBeenLastCalledWith("ext.semantic-recall", false);
+  expect(embeddingActions.filter(action => action !== "status")).toEqual(["revoke"]);
 });
 
-test.each(["import", "download"])("E5 %s can finish after entering the workbench", async (action) => {
-  const host = mockSearchPlugin();
-  await showReadyStep("both");
-  const resume = pauseIpc("embedding_model");
-  await act(async () => { fireEvent.click(searchButton(action)); });
+test("a configured search service keeps its provider and needs no E5 download", async () => {
+  const host = mockSearchPlugin(true, "ollama");
+  await showSearchStep("mcp");
+  expect(searchButton("download")).toBeNull();
+  expect(searchButton("later")).toBeNull();
+  fireEvent.click(searchButton("continue"));
+  expect(summaryDetail("search")).toBe("使用现有服务");
   expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect(host.setPluginSetting).not.toHaveBeenCalled();
+  expect(embeddingActions.filter(a => a !== "status")).toEqual([]);
+});
+
+test("E5 downloads in the background and can finish after entering the workbench", async () => {
+  const host = mockSearchPlugin();
+  await showSearchStep("both");
+  const resume = pauseIpc("embedding_model");
+  await act(async () => { fireEvent.click(searchButton("download")); });
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect(summaryDetail("search")).toContain("后台下载");
+  fireEvent.click(byId("onboarding-step4-back-btn"));
+  expect(searchButton("download")).toBeNull();
+  fireEvent.click(searchButton("continue"));
   fireEvent.click(byId("onboarding-finish-btn"));
   expect(firstRunOnboardingStore.getState().isOpen).toBe(false);
   await resume();
   expect(host.setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", true);
-  expect(embeddingActions.filter(a => a !== "status")).toEqual([action]);
+  expect(embeddingActions.filter(a => a !== "status")).toEqual(["download"]);
+});
+
+test("a failed download keeps keywords available and can be retried from the summary", async () => {
+  const host = mockSearchPlugin();
+  await showSearchStep("mcp");
+  failDownload = true;
+  await act(async () => { fireEvent.click(searchButton("download")); });
+  expect(summaryDetail("search")).toContain("暂用关键词");
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  fireEvent.click(document.querySelector('[data-onboarding-step-nav="search"]')!);
+  expect(searchButton("download").textContent).toContain("重试");
+  expect(searchButton("keywords").textContent).toBe("改用关键词");
+  failDownload = false;
+  await act(async () => { fireEvent.click(searchButton("download")); });
+  expect(summaryDetail("search")).toBe("本地 E5 已开启");
+  expect(host.setPluginEnabled).toHaveBeenCalledTimes(1);
+});
+
+test("a failed background download after finishing the guide offers recovery in Settings", async () => {
+  const host = mockSearchPlugin();
+  await showSearchStep("mcp");
+  const toast = vi.spyOn(dom, "showToast");
+  const resume = pauseIpc("embedding_model");
+  failDownload = true;
+  await act(async () => { fireEvent.click(searchButton("download")); });
+  fireEvent.click(byId("onboarding-finish-btn"));
+  await resume();
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect(readFirstRunOnboardingState()?.status).toBe("completed");
+  expect(toast.mock.lastCall?.[0]).toContain("暂用关键词");
+  toast.mock.lastCall?.[2]?.action?.onClick();
+  expect(dialogStore.getState().settings).toMatchObject({ open: true, activeTab: "plugins" });
+});
+
+test("a changed host permission returns to configuration before starting a download", async () => {
+  const host = mockSearchPlugin();
+  await showSearchStep("mcp");
+  wb.SNAP = { ...wb.SNAP!, mcp_permission: "read_only" };
+  fireEvent.click(searchButton("download"));
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", subtab: "mcp", mcpStatus: { state: "error" } });
+  expect(embeddingActions).toEqual(["status"]);
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
 });
 
 test("an existing project gets a one-time setup link without changing the plugin or downloading", async () => {
@@ -625,8 +727,9 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   expect(overlay.hidden).toBe(false);
   expect(overlay.getAttribute("data-open")).toBe("true");
   expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
-  expect(byId("onboarding-step-counter").textContent).toBe("01 / 03");
+  expect(byId("onboarding-step-counter").textContent).toBe("01 / 04");
   expect(document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="configure"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="search"]')?.disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="ready"]')?.disabled).toBe(true);
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-step-nav="ready"]')!);
   expect(overlay.getAttribute("data-onboarding-step")).toBe("mode");
@@ -714,6 +817,8 @@ test("future onboarding steps stay locked while skip remains available", () => {
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   const readyNav = document.querySelector<HTMLButtonElement>('[data-onboarding-step-nav="ready"]')!;
   expect(readyNav.disabled).toBe(true);
+  expect(advanceOnboardingStep("ready")).toBe(false);
+  expect(embeddingActions).toEqual([]);
   fireEvent.click(readyNav);
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
 
@@ -722,7 +827,7 @@ test("future onboarding steps stay locked while skip remains available", () => {
   expect(readFirstRunOnboardingState()?.status).toBe("skipped");
 });
 
-test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK save, and step 3 finish", async () => {
+test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK save, and step 4 finish", async () => {
   const onOpenCreateProject = vi.fn();
   wireFirstRunOnboarding({
     onSwitchLanguage: (lang) => {
@@ -742,7 +847,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   const overlay = byId("ks-first-run-onboarding");
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
-  expect(byId("onboarding-step-counter").textContent).toBe("02 / 03");
+  expect(byId("onboarding-step-counter").textContent).toBe("02 / 04");
 
   // Navigating back flips direction to "backward", then forward flips back to "forward".
   fireEvent.click(byId("onboarding-step2-back-btn"));
@@ -769,7 +874,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   fireEvent.click(eyeBtn);
   expect(apiKeyEl.type).toBe("password");
 
-  // Enter API key + choose confirm_writes permission -> updates sliding permission index, saves IPC, clears input, advances to ready.
+  // Save credentials and permissions before the optional search step.
   expect(byId("onboarding-provider-presets").querySelector(".ks-onb-preset-slider")).not.toBeNull();
   const agentPermRow = byId("onboarding-agent-permission-row");
   expect(agentPermRow.querySelector(".ks-onb-perm-slider")).not.toBeNull();
@@ -780,13 +885,11 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   expect(byId("onboarding-topo-perm-meta").textContent).toContain("写入前确认");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
-  await vi.waitFor(() => {
-    expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
-  });
-  expect(byId("onboarding-step-counter").textContent).toBe("03 / 03");
+  await skipSearchStep();
+  expect(byId("onboarding-step-counter").textContent).toBe("04 / 04");
   expect(byId("onboarding-visual-stage").getAttribute("data-byok-ready")).toBe("true");
   expect(readyWaveLinked()).toBe("false");
-  expect(summarySections()).toEqual(["builtin", "agent-perm"]);
+  expect(summarySections()).toEqual(["builtin", "agent-perm", "search"]);
   expect(summaryDetail("agent-perm")).toBe("写入前确认");
   expect(byId("onboarding-summary-list").textContent).toContain("连接未验证（deepseek-chat）");
 
@@ -831,6 +934,7 @@ test("both tracks require a saved built-in draft even via controller calls or ke
   fireEvent.click(mcpTab);
   act(() => setOnboardingSubtab("mcp"));
   await saveMcpAndAdvance();
+  expect(advanceOnboardingStep("search")).toBe(false);
   expect(advanceOnboardingStep("ready")).toBe(false);
   expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", subtab: "builtin" });
   expect(ipcCalls).toEqual([]);
@@ -922,15 +1026,13 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   expect(byId("onboarding-mcp-permission-row").getAttribute("data-active-perm-index")).toBe("1");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
-  await vi.waitFor(() => {
-    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
-  });
+  await skipSearchStep();
   expect(ipcCalls.find((c) => c.command === "set_mcp_permission")?.payload).toEqual({
     level: "confirm_writes",
   });
   expect(mcpSummaryDetail()).toBe("已复制 Cursor 配置，等待客户端接通");
   expect(readyWaveLinked()).toBe("false");
-  expect(summarySections()).toEqual(["builtin", "agent-perm", "mcp", "mcp-perm"]);
+  expect(summarySections()).toEqual(["builtin", "agent-perm", "mcp", "mcp-perm", "search"]);
   expect(summaryDetail("agent-perm")).toBe("高危操作确认");
   expect(summaryDetail("mcp-perm")).toBe("写入前确认");
 
@@ -938,7 +1040,7 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   expect(firstRunOnboardingStore.getState()).toMatchObject({ track: "both", step: "configure", subtab: "mcp" });
   fireEvent.click(document.querySelector('[data-onboarding-mcp-perm="allow_writes"]')!);
   fireEvent.click(byId("onboarding-step2-primary-btn"));
-  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+  await skipSearchStep();
   expect(summaryDetail("mcp-perm")).toBe("允许写入");
   expect(summaryDetail("agent-perm")).toBe("高危操作确认");
   fireEvent.click(document.querySelector('[data-onboarding-edit-section="agent-perm"]')!);
@@ -951,10 +1053,11 @@ test("the saved title and MCP status stay separate from write permissions in bot
   fireEvent.click(byId("onboarding-step1-next-btn"));
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
+  fireEvent.click(searchButton("later"));
   const title = () => document.querySelector('[data-onboarding-panel="ready"] .ks-onb-title')?.textContent;
   expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
   expect(title()).toBe("配置已保存");
-  expect(summarySections()).toEqual(["mcp", "mcp-perm"]);
+  expect(summarySections()).toEqual(["mcp", "mcp-perm", "search"]);
   expect(byId("onboarding-aside-headline").textContent).toBe("配置摘要");
   expect(document.getElementById("onboarding-aside-copy")).toBeNull();
   expect(document.querySelector(".ks-onb-visual-caption")).toBeNull();
@@ -993,7 +1096,8 @@ test("MCP-only setup ignores an existing built-in model and points back to the a
   act(() => openFirstRunOnboarding({ source: "manual" }));
   fireEvent.click(byId("onboarding-step1-next-btn"));
   fireEvent.click(byId("onboarding-step2-primary-btn"));
-  expect(summarySections()).toEqual(["mcp", "mcp-perm"]);
+  fireEvent.click(searchButton("later"));
+  expect(summarySections()).toEqual(["mcp", "mcp-perm", "search"]);
   expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')?.hidden).toBe(true);
   expect(byId("onboarding-ready-project-hint").textContent).toBe("回到「研究笔记」随手记录，或在画布上探索关联。");
   expect(byId("onboarding-finish-label").textContent).toBe("打开当前项目");
@@ -1019,6 +1123,7 @@ test.each(["denied", "missing"])("a %s clipboard leaves the snippet selectable w
     expect(window.getSelection()?.toString()).toBe(byId("onboarding-mcp-code").textContent);
     expect(firstRunOnboardingStore.getState().copiedMcpClient).toBeNull();
     fireEvent.click(byId("onboarding-step2-primary-btn"));
+    fireEvent.click(searchButton("later"));
     expect(mcpSummaryDetail()).toBe("内置 MCP 服务待命，尚未接入外部客户端");
   } finally {
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
@@ -1040,9 +1145,7 @@ test("built-in MCP self-check does not claim an external client is connected", a
   expect(byId("ks-first-run-onboarding").getAttribute("data-mcp-external-state")).toBe("pending");
 
   fireEvent.click(byId("onboarding-step2-primary-btn"));
-  await vi.waitFor(() => {
-    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
-  });
+  await skipSearchStep();
   expect(mcpSummaryDetail()).toBe("内置 MCP 服务自检通过，外部客户端尚未接通");
   expect(readyWaveLinked()).toBe("false");
 });
@@ -1060,6 +1163,7 @@ test("the ready wave keeps moving after entry and stops on reduced motion or ste
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
   try {
     fireEvent.click(byId("onboarding-step2-primary-btn"));
+    fireEvent.click(searchButton("later"));
     vi.advanceTimersByTime(1600);
     clearRect.mockClear();
     vi.advanceTimersByTime(100);
@@ -1075,7 +1179,7 @@ test("the ready wave keeps moving after entry and stops on reduced motion or ste
     reduced.dispatchEvent(new Event("change"));
     vi.advanceTimersByTime(100);
     expect(clearRect).toHaveBeenCalled();
-    fireEvent.click(byId("onboarding-step3-back-btn"));
+    fireEvent.click(byId("onboarding-step4-back-btn"));
     clearRect.mockClear();
     vi.advanceTimersByTime(100);
     expect(clearRect).not.toHaveBeenCalled();
@@ -1086,7 +1190,7 @@ test("the ready wave keeps moving after entry and stops on reduced motion or ste
   }
 });
 
-test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3 ledger quick-edit", async () => {
+test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 4 ledger quick-edit", async () => {
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -1118,15 +1222,13 @@ test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("builtin");
 
-  // Save local Ollama -> jumps directly to Step 3 Ready summary.
+  // Save local Ollama and skip search setup to reach the summary.
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')!);
   fireEvent.click(byId("onboarding-step2-primary-btn"));
-  await vi.waitFor(() => {
-    expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
-  });
+  await skipSearchStep();
 
   // The built-in summary never adds MCP. Changing tracks is explicit in Step 1.
-  expect(summarySections()).toEqual(["builtin", "agent-perm"]);
+  expect(summarySections()).toEqual(["builtin", "agent-perm", "search"]);
   fireEvent.click(document.querySelector('[data-onboarding-edit-section="agent-perm"]')!);
   expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", track: "builtin", subtab: "builtin" });
   fireEvent.click(document.querySelector('[data-onboarding-step-nav="mode"]')!);
@@ -1149,9 +1251,7 @@ test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3
 
   // Back via Step 2 -> ready -> edit builtin ledger row returns to builtin subtab.
   fireEvent.click(byId("onboarding-step2-primary-btn"));
-  await vi.waitFor(() => {
-    expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
-  });
+  await skipSearchStep();
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-edit-section="builtin"]')!);
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(overlay.getAttribute("data-onboarding-dir")).toBe("backward");
@@ -1402,8 +1502,8 @@ test("all supported agent brand logos render valid SVG geometry without Cherry S
   expect(promptSvg.querySelectorAll("linearGradient[id]").length).toBe(2);
 
   expect(byId("onboarding-env-strip").querySelector(".ks-onb-env-more")?.textContent).toBe("+2");
-  // Step 1 clients, Step 2 tabs, and Step 3 ready hero mount simultaneously; gradient/mask/filter IDs must never collide.
-  // Installed-only tools (without `configured: true`) keep Step 3 on the single `prompt` fallback tile.
+  // Step 1 clients, Step 2 tabs, and Step 4 ready hero mount simultaneously; gradient/mask/filter IDs must never collide.
+  // Installed-only tools (without `configured: true`) keep Step 4 on the single `prompt` fallback tile.
   const readyHeroLogos = document.querySelectorAll(
     ".ks-onb-ready-hero [data-agent-brand-logo] svg",
   ).length;
@@ -1422,7 +1522,7 @@ test("all supported agent brand logos render valid SVG geometry without Cherry S
   expect(new Set(svgDefIds).size).toBe(svgDefIds.length);
 });
 
-test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuinely configured & live MCP clients", async () => {
+test("Step 4 ready hero renders frameless twin-squircle logo pairing with genuinely configured & live MCP clients", async () => {
   expect(matchLiveMcpAgentToClientId("mcp:cursor")).toBe("cursor");
   expect(matchLiveMcpAgentToClientId("Windsurf")).toBe("windsurf");
   expect(matchLiveMcpAgentToClientId("antigravity")).toBe("antigravity");
@@ -1537,7 +1637,7 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="mcp"]')!);
   fireEvent.click(byId("onboarding-step1-next-btn"));
 
-  // Simulate user configuring Keystave MCP inside Antigravity & Codex before advancing to Step 3.
+  // Simulate user configuring Keystave MCP inside Antigravity & Codex before advancing to Step 4.
   mockProbe = {
     ...mockProbe,
     external_clients: [
@@ -1550,8 +1650,8 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
 
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
+  await skipSearchStep();
   await vi.waitFor(() => {
-    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
     const heroNow = document.querySelector<HTMLElement>(
       '.ks-onb-ready-hero[data-ready-hero="twin-squircle-pairing"]',
     );
@@ -1665,7 +1765,7 @@ test.each([
     await vi.waitFor(() => expect(firstRunOnboardingStore.getState().connection).toBe(state));
   }
   fireEvent.click(byId("onboarding-step2-primary-btn"));
-  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+  await skipSearchStep();
   expect(byId("onboarding-summary-list").textContent).toContain(`${label}（qwen2.5:14b）`);
   expect(readyWaveLinked()).toBe(state === "verified" ? "true" : "false");
   expect(ipcCalls.filter(({ command }) => command === "byok_test_connection")).toHaveLength(state === "untested" ? 0 : 1);
@@ -1702,7 +1802,7 @@ test("advanced settings keep Step 2 open and refresh only the provider draft on 
     expect(byId<HTMLInputElement>("onboarding-byok-apikey").placeholder).toContain("已保存");
     expect(readFirstRunOnboardingState()).toBeNull();
     fireEvent.click(byId("onboarding-step2-primary-btn"));
-    await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+    await skipSearchStep();
     const saves = ipcCalls.filter((call) => call.command === "configure_byok_provider");
     expect(saves.at(-1)?.payload.models).toEqual(models);
     expect(saves.at(-1)?.payload.api_key).toBeUndefined();
@@ -1738,7 +1838,7 @@ test("Custom Provider starts blank, isolates credentials, and saves a typed ID w
   fireEvent.change(key, { target: { value: "custom-key" } });
   fireEvent.click(custom);
   fireEvent.click(byId("onboarding-step2-primary-btn"));
-  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().step).toBe("ready"));
+  await skipSearchStep();
   expect(ipcCalls.map((c) => c.command)).toEqual(["configure_byok_provider"]);
   expect(ipcCalls[0]?.payload).toMatchObject({
     provider: "openai-compatible", base_url: "https://api.example.com/v1", model: "my-chat",
@@ -1766,7 +1866,7 @@ test("a pending preset fetch cannot replace a custom draft or pass its env key o
   });
 });
 
-test("Step 2 built-in presets and Step 3 builtin hero unify on ModelProviderLogo from the brand registry", async () => {
+test("Step 2 built-in presets and Step 4 builtin hero unify on ModelProviderLogo from the brand registry", async () => {
   wireFirstRunOnboarding();
   act(() => {
     openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
@@ -1789,14 +1889,12 @@ test("Step 2 built-in presets and Step 3 builtin hero unify on ModelProviderLogo
     ).not.toBeNull();
   }
 
-  // Pick DeepSeek, provide a key, and advance to Step 3: hero & summary show DeepSeek logo.
+  // Pick DeepSeek, provide a key, and advance to Step 4: hero & summary show DeepSeek logo.
   fireEvent.click(presetsRoot.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
   fireEvent.change(byId("onboarding-byok-apikey"), { target: { value: "sk-deepseek-test" } });
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
-  await vi.waitFor(() => {
-    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
-  });
+  await skipSearchStep();
 
   const hero = document.querySelector<HTMLElement>(
     '.ks-onb-ready-hero[data-ready-hero="twin-squircle-pairing"]',

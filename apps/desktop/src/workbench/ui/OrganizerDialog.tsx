@@ -269,7 +269,7 @@ export function OrganizerDialog(props: Props) {
             </div>
             {retrieval === "local" && <>
               <small>{t("organizer.downloadHint")}</small>
-              <EmbeddingModelActions lang={wb.currentLang === "en" ? "en" : "zh"} enablePlugin={false} />
+              <EmbeddingModelActions lang={wb.currentLang === "en" ? "en" : "zh"} />
             </>}
             {retrieval === "plugin" && <div className="ks-org-row justify-between">
               <p>{needsPlugin ? t("organizer.enablePlugin") : matchingHint ?? t("organizer.pluginHint")}</p>

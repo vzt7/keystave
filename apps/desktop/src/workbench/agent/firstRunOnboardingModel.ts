@@ -6,7 +6,8 @@ export const FIRST_RUN_ONBOARDING_STORAGE_KEY = "keystave_first_run_onboarding_v
 
 export type FirstRunOnboardingPersistStatus = "completed" | "skipped";
 
-export type OnboardingStep = "mode" | "configure" | "ready";
+export const ONBOARDING_STEP_ORDER = ["mode", "configure", "search", "ready"] as const;
+export type OnboardingStep = (typeof ONBOARDING_STEP_ORDER)[number];
 export type OnboardingAgentTrack = "builtin" | "mcp" | "both";
 export type OnboardingConfigureSubtab = "builtin" | "mcp";
 export type OnboardingMcpClientId =

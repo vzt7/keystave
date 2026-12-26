@@ -392,7 +392,7 @@
 .ks-onb-steps {
   position: relative;
   display: inline-grid;
-  grid-template-columns: repeat(3, minmax(96px, 1fr));
+  grid-template-columns: repeat(var(--onb-step-count, 4), minmax(96px, 1fr));
   align-items: center;
   gap: 2px;
   padding: 3px;
@@ -407,21 +407,14 @@
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc((100% - 10px) / 3);
+  width: calc((100% - 4px) / var(--onb-step-count, 4) - 2px);
+  transform: translate3d(calc((100% + 2px) * var(--onb-step-index, 0)), 0, 0);
   border-radius: 6px;
   background: #16161b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   transition: transform var(--onb-motion-dur) var(--onb-ease-spatial);
   pointer-events: none;
   z-index: 0;
-}
-
-.ks-onboarding-overlay[data-onboarding-step="configure"] .ks-onb-step-slider {
-  transform: translate3d(calc(100% + 2px), 0, 0);
-}
-
-.ks-onboarding-overlay[data-onboarding-step="ready"] .ks-onb-step-slider {
-  transform: translate3d(calc(200% + 4px), 0, 0);
 }
 
 .ks-onb-step-btn {
@@ -537,19 +530,14 @@
   inset: 0;
   background: #f59e0b;
   transform-origin: left center;
-  transform: scaleX(0.3333);
+  transform: scaleX(calc((var(--onb-step-index, 0) + 1) / var(--onb-step-count, 4)));
   transition:
     transform var(--onb-motion-slow) var(--ease-spring),
     background-color 0.28s ease;
 }
 
-.ks-onboarding-overlay[data-onboarding-step="configure"] .ks-onb-progress-fill {
-  transform: scaleX(0.6667);
-}
-
 .ks-onboarding-overlay[data-onboarding-step="ready"] .ks-onb-progress-fill {
-  transform: scaleX(1);
-  background: #10b981;
+  background: var(--status-active);
 }
 
 /* ── Quiet Narrow Rail + Single-Focus Main Stage ── */
@@ -2008,37 +1996,55 @@
   cursor: not-allowed;
 }
 
-/* ── Step 3: Logo pairing and connection wave ── */
-.ks-onb-panel[data-onboarding-panel="ready"] .ks-onb-panel-inner {
-  gap: 18px;
-}
-
+/* ── Step 3: Optional semantic search ── */
 .ks-onb-search {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  display: grid;
+  gap: 12px;
 }
 
-.ks-onb-search h3 {
+.ks-onb-search-comparison {
   margin: 0;
+  border-block: 1px solid var(--border-hairline);
+}
+
+.ks-onb-search-comparison > div {
+  padding: 18px 0;
+}
+
+.ks-onb-search-comparison > div + div {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.ks-onb-search-comparison dt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-size: 14px;
   color: var(--text-primary);
-  font-weight: 550;
+  font-weight: 600;
 }
 
-.ks-onb-search p {
-  margin: 0;
+.ks-onb-search-comparison [data-slot="icon"] {
+  width: 16px;
   color: var(--text-secondary);
+}
+
+.ks-onb-search-comparison dt span:not([data-slot]) {
   font-size: 12px;
-  line-height: 1.5;
+  font-weight: 500;
+  color: var(--status-active);
 }
 
-.ks-onb-search .ks-embedding-model {
-  margin-block: 6px;
+.ks-onb-search-comparison dd {
+  margin: 5px 0 0 26px;
+  line-height: 1.6;
+  font-size: 13.5px;
+  color: var(--text-secondary);
 }
 
-.ks-onb-search > .ks-embedding-actions {
-  margin-inline-start: -10px;
+/* ── Step 4: Logo pairing and connection wave ── */
+.ks-onb-panel[data-onboarding-panel="ready"] .ks-onb-panel-inner {
+  gap: 18px;
 }
 
 .ks-onb-ready-hero {

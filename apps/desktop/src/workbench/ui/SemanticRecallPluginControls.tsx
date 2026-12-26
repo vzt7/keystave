@@ -360,7 +360,7 @@ export function SemanticRecallPluginControls({
 
   return (
     <div className="ks-semantic-controls" data-semantic-recall-controls="true">
-      {builtin && <EmbeddingModelActions lang={lang} enablePlugin={false} manageDownloads />}
+      {builtin && <EmbeddingModelActions lang={lang} manageDownloads />}
       <div className="ks-semantic-privacy-note" data-semantic-privacy-provider={settings.provider}>
         {builtin ? (
           <span data-semantic-model-state={model}>
@@ -505,7 +505,7 @@ export function SemanticRecallPluginControls({
           <summary className="ks-plugin-slots-summary">
             {resolveI18nText(lang, "embedding.manageLocal")} <Icon name="chevronDown" className="size-3" />
           </summary>
-          <EmbeddingModelActions lang={lang} enablePlugin={false} manageDownloads />
+          <EmbeddingModelActions lang={lang} manageDownloads />
         </details>
       )}
 

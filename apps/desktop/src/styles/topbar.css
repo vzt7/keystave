@@ -309,6 +309,12 @@
   #agent-guide-controls .ks-btn:disabled { opacity: 0.65; cursor: wait; }
   #agent-guide-toggle[aria-pressed="true"] [data-slot="icon"] { color: var(--text-primary); }
   #agent-guide-controls .ks-btn:focus-visible { outline: 1px solid var(--text-secondary); }
+  #agent-guide-settings[aria-expanded="true"] {
+    color: var(--text-primary);
+    background: var(--surface-control-hover);
+  }
+  #agent-guide-settings[aria-expanded="true"] [data-slot="icon"]:last-child { transform: rotate(180deg); }
+  #agent-guide-settings[data-split="true"] { padding: 0 5px; }
   .topbar-right[data-topbar-density]:not([data-topbar-density="full"]) {
     gap: 3px;
   }

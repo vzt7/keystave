@@ -1189,13 +1189,15 @@ test("Step 1 slides hover and selection independently across the track rows", ()
   expect(hover.style.opacity).toBe("0");
 });
 
-test("track particles retarget on keyboard input, respect reduced motion and stop on double-click", () => {
+test("track particles smooth late frames, retarget continuously and stop on reduced motion or double-click", () => {
   wireFirstRunOnboarding();
   act(() => openFirstRunOnboarding({ source: "manual" }));
   const group = document.querySelector<HTMLElement>(".ks-onb-track-list")!;
   const canvas = group.querySelector("canvas")!;
   const choices = group.querySelectorAll<HTMLButtonElement>('[role="radio"]');
   const ctx = { clearRect: vi.fn(), setTransform: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(), stroke: vi.fn() };
+  const setWidth = vi.spyOn(canvas, "width", "set");
+  const setHeight = vi.spyOn(canvas, "height", "set");
   const bounds = vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 64, 282));
   const context = vi.spyOn(canvas, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
   const rings = Array.from(group.querySelectorAll(".ks-onb-track-radio"), (ring, i) =>
@@ -1205,18 +1207,32 @@ test("track particles retarget on keyboard input, respect reduced motion and sto
   const media = vi.spyOn(window, "matchMedia").mockReturnValue(reduced);
   const preference = vi.spyOn(reduced, "matches", "get").mockReturnValue(false);
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  const schedule = requestAnimationFrame;
+  let lag = 0;
+  const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(
+    (callback) => schedule((now) => callback(now + lag)),
+  );
   try {
     fireEvent.click(choices[0]);
     expect(context).not.toHaveBeenCalled();
     fireEvent.click(choices[1]);
     vi.advanceTimersByTime(240);
     expect(group.hasAttribute("data-moving")).toBe(true);
+    // A missed 100 ms in the middle of a 90 px trip should not skip a third of the row.
+    const before = ctx.arc.mock.calls.at(-1)!;
+    lag = 100;
+    vi.advanceTimersToNextFrame();
     const last = ctx.arc.mock.calls.at(-1)!;
+    expect(last[1] - before[1]).toBeGreaterThan(0);
+    expect(last[1] - before[1]).toBeLessThan(10);
     ctx.arc.mockClear();
+    lag = 0;
     fireEvent.keyDown(choices[1], { key: "ArrowDown" });
     expect(document.activeElement).toBe(choices[2]);
     expect(choices[2].getAttribute("aria-checked")).toBe("true");
-    expect(ctx.arc.mock.calls.at(-1)?.slice(0, 2)).toEqual(last.slice(0, 2));
+    expect(ctx.arc.mock.calls.at(-1)).toEqual(last);
+    expect(setWidth).toHaveBeenCalledTimes(1);
+    expect(setHeight).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(800);
     expect(group.hasAttribute("data-moving")).toBe(false);
 
@@ -1238,8 +1254,9 @@ test("track particles retarget on keyboard input, respect reduced motion and sto
     vi.advanceTimersByTime(800);
     expect(ctx.clearRect).not.toHaveBeenCalled();
   } finally {
+    raf.mockRestore();
     vi.useRealTimers();
-    for (const spy of [bounds, context, ...rings, preference, media]) spy.mockRestore();
+    for (const spy of [bounds, context, setWidth, setHeight, ...rings, preference, media]) spy.mockRestore();
   }
 });
 

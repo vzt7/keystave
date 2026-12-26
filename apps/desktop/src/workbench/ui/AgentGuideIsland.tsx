@@ -93,7 +93,7 @@ export function AgentGuideIsland() {
       {builtin && (
         <Popover>
           <PopoverTrigger id="agent-guide-settings" className="ks-btn" disabled={restoring}
-            title={settings} aria-label={settings} data-split={!!direct}>
+            openOnHover delay={120} closeDelay={140} aria-label={settings} data-split={!!direct}>
             {!direct && (
               <>
                 <Icon name={following || mcp ? "navigation" : "eyeOff"} />

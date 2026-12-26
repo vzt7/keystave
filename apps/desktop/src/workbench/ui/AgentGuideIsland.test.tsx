@@ -164,6 +164,23 @@ test("Follow can pause before a turn independently of composer selection and res
   expect(toggle.getAttribute("aria-checked")).toBe("true");
 });
 
+test("hovering Follow shows both switches without changing preferences or stealing focus", async () => {
+  render(<AgentGuideIsland />);
+  const trigger = btn("settings");
+  const composer = document.querySelector<HTMLTextAreaElement>("#agent-composer-input")!;
+  composer.focus();
+  fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+  fireEvent.mouseEnter(trigger);
+  fireEvent.mouseMove(trigger);
+  const agent = await screen.findByRole("switch", { name: "跟随助理" });
+  expect(agent.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("switch", { name: "跟随 MCP" }).getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(composer);
+  fireEvent.mouseLeave(trigger, { relatedTarget: document.body });
+  fireEvent.mouseMove(document.body, { clientX: 500, clientY: 500 });
+  await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+});
+
 test("Follow settings reflect MCP preferences and close on Escape without leaving Chat", async () => {
   wb.activeStageMode = "preview";
   render(<AgentGuideIsland />);

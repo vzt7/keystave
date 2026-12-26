@@ -1,0 +1,10 @@
+{
+  "v0.1.4": {
+    "highlights": [
+      "**Chat and MCP** can now search across languages with local E5. No embedding API key required.",
+      "**First-run setup** lets you choose E5, an embedding service, or keyword search.",
+      "**Auto-organize** finds related passages in long notes, even with Semantic Recall turned off."
+    ],
+    "model_note": "**E5 is now a separate download.** Install it in Keystave, or save the {model} before upgrading offline. Import the ZIP under **Settings → Plugins → Semantic Recall**."
+  }
+}

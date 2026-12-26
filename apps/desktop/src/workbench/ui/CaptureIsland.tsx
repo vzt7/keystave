@@ -159,7 +159,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
         <button type="button" id="top-organizer-status" className="ks-btn ks-status-chip" data-tone={tone}
           aria-haspopup="dialog" disabled={locked || !state}
           aria-label={statusTitle} title={statusTitle} onClick={edit}>
-          <Icon name="extractNodes" />
+          <Icon name="layers" />
           <span className="ks-organizer-label">{label}{count && <span> {count}</span>}</span>
         </button>, statusHost,
       )}

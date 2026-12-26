@@ -447,7 +447,7 @@ test("the organizer ghost button keeps the status label next to the project swit
   const top = element("top-organizer-status");
   expect(element("project-select").nextElementSibling).toBe(top.parentElement);
   expect(top.classList.contains("ks-btn")).toBe(true);
-  expect(top.querySelector('[data-mgc="mgc_workflow_line"]')).not.toBeNull();
+  expect(top.querySelector('[data-mgc="mgc_layers_line"]')).not.toBeNull();
   expect(top.querySelector<HTMLElement>(".ks-organizer-label")!.hidden).toBe(false);
   expect(top.title).toBe("自动整理已关");
   expect(top.getAttribute("aria-label")).toBe(top.title);

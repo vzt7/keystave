@@ -89,6 +89,7 @@ import {
 import { wireSidebarScrolling } from "./workbench/sidebar/sidebarControls.ts";
 import { initSidebarExplorerInteractions } from "./workbench/sidebar/sidebarExplorer.ts";
 import { wireCanvasToolbarFit } from "./workbench/toolbar/canvasToolbarFit.ts";
+import { wireTopbarFit } from "./workbench/toolbar/topbarFit.ts";
 import { initCustomSelectsAndMenuHoverTransitions } from "./workbench/toolbar/customSelect.ts";
 import {
   wireCanvasControls,
@@ -789,6 +790,7 @@ function wireHudControls(): void {
   wireProjectTopbarActions();
   wireCanvasDocScopeToggle();
   wireCanvasControls();
+  wireTopbarFit();
   wireCanvasToolbarFit();
   wireModalBackdrops();
   initAgentPanelInteractions();

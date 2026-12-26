@@ -12,6 +12,8 @@ import { hudStore } from "../core/hudStore.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { fitCanvasToolbar } from "../toolbar/canvasToolbarFit.ts";
+import { wireTopbarFit } from "../toolbar/topbarFit.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
 import { AgentGuideIsland } from "./AgentGuideIsland.tsx";
 
@@ -24,9 +26,18 @@ const start = () => beginAgentGuideTurn("answer");
 beforeAll(() => wireGlobalShortcuts());
 beforeEach(() => {
   document.body.innerHTML = `
-    <div id="agent-guide-controls"></div>
+    <div class="topbar-left"></div>
+    <div class="topbar-right"><div id="agent-guide-controls"></div><div id="top-open-target-split"></div></div>
     <div id="ks-react-portal"></div>
-    <div id="ks-graph-pane"><canvas></canvas><div id="canvas-help-popover"></div></div>
+    <div id="unified-main-stage" data-stage-mode="canvas">
+      <div id="ks-graph-pane">
+        <div class="pane-tab-bar" style="padding: 0 12px 0 260px; gap: 8px">
+          <div class="pane-tab-group"><div id="scope-dropdown-wrap"></div></div>
+          <div class="pane-tab-context"></div><div class="pane-tab-group"></div>
+        </div>
+        <canvas></canvas><div id="canvas-help-popover"></div>
+      </div>
+    </div>
     <div id="agent-chat-feed"></div>
     <textarea id="agent-composer-input">Keep my draft</textarea>`;
   agentGuideStore.setState(agentGuideStore.getInitialState(), true);
@@ -70,7 +81,57 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-test("the top bar can pause before a turn independently of composer selection and resume without replay", async () => {
+test("Follow moves beside Canvas documents and releases its header space without duplicating controls", async () => {
+  render(<AgentGuideIsland />);
+  const left = document.querySelector<HTMLElement>(".topbar-left")!;
+  const right = document.querySelector<HTMLElement>(".topbar-right")!;
+  const bar = document.querySelector<HTMLElement>(".pane-tab-bar")!;
+  const scope = document.getElementById("scope-dropdown-wrap")!;
+  let width = 528;
+  Object.defineProperty(bar, "clientWidth", { get: () => width });
+  const target = document.getElementById("top-open-target-split")!;
+  const controls = document.getElementById("agent-guide-controls")!;
+  const trigger = btn("settings");
+  let resize!: () => void;
+  let edge = 130;
+  Object.defineProperties(left, { scrollWidth: { value: 160 }, clientWidth: { get: () => edge } });
+  right.getBoundingClientRect = () => ({ left: edge }) as DOMRect;
+  target.getBoundingClientRect = () => ({ left: 200 }) as DOMRect;
+  const starts: Record<string, number> = { full: 90, compact: 120, short: 145 };
+  controls.getBoundingClientRect = () => ({ left: starts[right.dataset.topbarDensity!] }) as DOMRect;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const dispose = wireTopbarFit();
+  expect(right.dataset.topbarDensity).toBe("short");
+  expect(left.dataset.topbarDensity).toBe("tight");
+  fitCanvasToolbar(bar);
+  await waitFor(() => expect(right.dataset.topbarDensity).toBe("full"));
+  expect(scope.nextElementSibling).toBe(controls);
+  expect(btn("settings")).toBe(trigger);
+  expect(trigger.closest(".topbar-right")).toBeNull();
+  edge = 170;
+  resize();
+  expect(left.dataset.topbarDensity).toBe("full");
+  edge = 100;
+  width = 420;
+  fitCanvasToolbar(bar);
+  expect(target.previousElementSibling).toBe(controls);
+  width = 528;
+  fitCanvasToolbar(bar);
+  expect(scope.nextElementSibling).toBe(controls);
+  document.getElementById("unified-main-stage")!.dataset.stageMode = "preview";
+  fitCanvasToolbar(bar);
+  await waitFor(() => expect(right.dataset.topbarDensity).toBe("compact"));
+  expect(target.previousElementSibling).toBe(controls);
+  expect(btn("settings")).toBe(trigger);
+  expect(document.querySelectorAll("#agent-guide-controls")).toHaveLength(1);
+  dispose?.();
+});
+
+test("Follow can pause before a turn independently of composer selection and resume without replay", async () => {
   render(<AgentGuideIsland />);
   const trigger = btn("settings");
   expect(trigger.textContent).toBe("跟随");

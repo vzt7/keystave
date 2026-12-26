@@ -18,33 +18,8 @@ import type { RuntimeSnapshot } from "../core/types.ts";
 import { expandRightDrawer, setStageMode } from "../drawer/rightDrawer.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import { modelIdentity, OrganizerDialog } from "./OrganizerDialog.tsx";
+import { organizerBadge, OrganizerRibbonButton, organizerStatus } from "./OrganizerStatus.tsx";
 import { useHudStore } from "./useHudStore.ts";
-
-type OrganizerState = ReturnType<typeof organizerStore.getState>;
-
-function organizerBadge(state: OrganizerState | null) {
-  if (!state) return ["", t("organizer.title")];
-  if (state.reauthorize) return ["warning", t("organizer.reauthorize")];
-  if (state.error) return ["danger", t("organizer.error")];
-  const p = state.progress;
-  if (state.enabled && state.ready && p) {
-    const tone = state.review.length ? "warning" : "info";
-    if (p.phase === "scan" && state.retrieval === "local" && p.vectors && p.vectors.indexed < p.vectors.total)
-      return [tone, t("organizer.localIndex"), `${p.vectors.indexed}/${p.vectors.total}`];
-    if (p.phase === "scan") return [tone, t("organizer.scan")];
-    if (p.phase === "extract") return [tone, t("organizer.extract"), `${p.extracted}/${p.total}`];
-    if (p.phase === "link") return [tone, t("organizer.link"), `${p.checked}/${p.checks}`];
-    if (p.phase === "waiting" && !state.review.length) return [tone, t("organizer.waiting")];
-  }
-  if (state.review.length) return ["warning", tf("organizer.review", { n: state.review.length })];
-  if (!state.enabled) return ["", t("organizer.off")];
-  if (!state.ready) return ["warning", t("organizer.wait")];
-  if (state.busy) return ["info", t("organizer.busy")];
-  if (state.pending) return ["info", tf("organizer.pending", { n: state.pending })];
-  if (state.retrieval === "local" && p?.model === "downloading") return ["info", t("organizer.downloading")];
-  if (state.retrieval === "local" && (p?.model === "offline" || p?.model === "missing")) return ["active", t("organizer.keywordFallback")];
-  return ["active", t(p?.total ? "organizer.ready" : "organizer.on")];
-}
 
 async function openSource(key: string, path: string) {
   if (key !== captureScope(wb.SNAP)) return;
@@ -83,55 +58,16 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const field = useRef<HTMLTextAreaElement>(null);
   const previous = useRef(false);
   const locked = snapshot.active_branch_id !== "main" || snapshot.read_only_newer_format;
-  const [tone, label, count] = organizerBadge(state);
-  const status = count ? `${label} ${count}` : label;
+  const badge = organizerBadge(state);
+  const { tone, label } = badge;
+  const status = organizerStatus(badge);
   const statusHost = document.getElementById("organizer-status-host");
-  const title = t("organizer.title");
-  const statusTitle = locked ? `${title} · ${t("capture.locked")}` : [...new Set([
-    status.startsWith(title) ? "" : title, status, state?.review.length ? tf("organizer.review", { n: state.review.length }) : "",
-  ])].filter(Boolean).join(" · ");
   const folder = state ? destinationOf(state) : "…";
   const selection = state && selectionOf(state);
   const excluded = state?.enabled && selection && !selection.entire && !includes(selection.rules, folder);
   const destination = activeProjectDisplayLabel(snapshot) + "/" + folder + "/";
   const latest = draft.receipts[0];
   const last = state?.last;
-
-  // Each side fits independently so organizer progress never hides the open-target label.
-  useLayoutEffect(() => {
-    const left = statusHost?.closest<HTMLElement>(".topbar-left");
-    const right = document.querySelector<HTMLElement>(".topbar-right");
-    if (!left || !right || !statusHost || typeof ResizeObserver === "undefined") return;
-    const fit = () => {
-      const leftEdge = left.getBoundingClientRect().right;
-      for (const density of ["full", "phase", "icons", "tight"]) {
-        left.dataset.topbarDensity = density;
-        if (statusHost.getBoundingClientRect().right <= leftEdge + 0.5) break;
-      }
-      const first = right.querySelector("#agent-guide-controls:not(:empty), #top-open-target-split");
-      if (!first) return;
-      const rightEdge = right.getBoundingClientRect().left;
-      for (const density of ["full", "compact", "short"]) {
-        right.dataset.topbarDensity = density;
-        if (first.getBoundingClientRect().left >= rightEdge - 0.5) break;
-      }
-    };
-    const resize = new ResizeObserver(fit);
-    const mutations = new MutationObserver(fit);
-    for (const track of [left, right]) {
-      resize.observe(track);
-      mutations.observe(track, { subtree: true, childList: true, characterData: true });
-    }
-    document.fonts?.addEventListener("loadingdone", fit);
-    fit();
-    return () => {
-      resize.disconnect();
-      mutations.disconnect();
-      document.fonts?.removeEventListener("loadingdone", fit);
-      delete left.dataset.topbarDensity;
-      delete right.dataset.topbarDensity;
-    };
-  }, [statusHost]);
 
   useLayoutEffect(() => {
     if (active) field.current?.focus({ preventScroll: true });
@@ -156,12 +92,8 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   return (
     <div className="ks-capture" data-mode={active ? "note" : "chat"}>
       {statusHost && createPortal(
-        <button type="button" id="top-organizer-status" className="ks-btn ks-status-chip" data-tone={tone}
-          aria-haspopup="dialog" disabled={locked || !state}
-          aria-label={statusTitle} title={statusTitle} onClick={edit}>
-          <Icon name="layers" />
-          <span className="ks-organizer-label">{label}{count && <span> {count}</span>}</span>
-        </button>, statusHost,
+        <OrganizerRibbonButton badge={badge} reviews={state?.review.length ?? 0}
+          locked={!!locked} disabled={!state} onClick={edit} />, statusHost,
       )}
       {active && (
         <div className="ks-capture-log">

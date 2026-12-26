@@ -178,11 +178,13 @@
     border-color: var(--border-strong);
   }
   .ks-topbar .ks-btn,
+  #agent-guide-controls .ks-btn,
   .ks-topbar select.ks-select {
     background-color: transparent;
     border-color: transparent;
   }
   .ks-topbar .ks-btn:hover,
+  #agent-guide-controls .ks-btn:hover,
   .ks-topbar select.ks-select:hover {
     background-color: var(--surface-control-hover);
     color: var(--text-primary);
@@ -267,35 +269,7 @@
   }
 
 
-  /* Keep the organizer next to the project switcher as its status changes. */
-  #organizer-status-host:empty { display: none; }
-  #organizer-status-host {
-    display: flex;
-    flex-shrink: 0;
-  }
-  #top-organizer-status {
-    position: relative;
-    height: 26px;
-    padding: 0 7px;
-    font-variant-numeric: tabular-nums;
-  }
-  #top-organizer-status svg { width: 15px; height: 15px; }
-  #top-organizer-status::before {
-    position: absolute;
-    top: 3px;
-    left: 18px;
-    box-shadow: none;
-  }
-  #top-organizer-status[data-tone=""]::before { display: none; }
-  #top-organizer-status:disabled {
-    background: transparent;
-    color: var(--text-muted);
-    cursor: default;
-  }
-  #top-organizer-status:focus-visible { outline: 1px solid var(--text-secondary); outline-offset: -1px; }
-  .topbar-left[data-topbar-density="phase"] .ks-organizer-label > span,
-  .topbar-left:is([data-topbar-density="icons"], [data-topbar-density="tight"]) .ks-organizer-label { display: none; }
-  /* At maximum zoom, keep both actions reachable even beside macOS traffic lights. */
+  /* Leave room for the project switcher at maximum zoom beside macOS traffic lights. */
   .topbar-left[data-topbar-density="tight"] .brand-pill { display: none; }
   /* Keep guide controls available in Chat, in the canvas, and with the drawer closed. */
   #agent-guide-controls:empty { display: none; }

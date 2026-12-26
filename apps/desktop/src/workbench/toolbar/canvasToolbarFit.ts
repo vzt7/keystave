@@ -2,6 +2,8 @@
 // drawer, so it drops trigger badges, then the right group's labels, then every label until it fits.
 // Measuring beats fixed breakpoints here: labels change with language and plugins add buttons.
 
+import { CANVAS_MIN_VISIBLE_WIDTH } from "../drawer/drawerModel.ts";
+
 export const CANVAS_TOOLBAR_DENSITIES = ["full", "compact", "icons-right", "icons"] as const;
 export type CanvasToolbarDensity = (typeof CANVAS_TOOLBAR_DENSITIES)[number];
 
@@ -16,13 +18,30 @@ export function pickCanvasToolbarDensity(
   return CANVAS_TOOLBAR_DENSITIES[CANVAS_TOOLBAR_DENSITIES.length - 1];
 }
 
+// Move the portal host, keeping the same switches and direct controls across stages.
+// At high zoom the two panels can leave less than the reserved icon-only width.
+function placeGuide(bar: HTMLElement, onCanvas: boolean): void {
+  const guide = document.getElementById("agent-guide-controls");
+  if (!guide) return;
+  if (onCanvas) {
+    const scope = bar.querySelector("#scope-dropdown-wrap");
+    if (scope && scope.nextElementSibling !== guide) scope.after(guide);
+  } else {
+    const target = document.getElementById("top-open-target-split");
+    if (target && target.previousElementSibling !== guide) target.before(guide);
+  }
+}
+
 export function fitCanvasToolbar(bar: HTMLElement): void {
-  if (bar.closest?.("#unified-main-stage")?.getAttribute("data-stage-mode") === "preview") {
+  if (bar.closest("#unified-main-stage")?.getAttribute("data-stage-mode") === "preview") {
+    placeGuide(bar, false);
     return;
   }
   const style = getComputedStyle(bar);
-  const available = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  // The preview stage collapses the canvas pane to 0px; keep the last density until it comes back.
+  const inset = parseFloat(style.paddingRight);
+  const available = bar.clientWidth - parseFloat(style.paddingLeft) - inset;
+  // Left padding includes the pinned sidebar. Only the two equal insets belong to the toolbar.
+  placeGuide(bar, available + 2 * inset >= CANVAS_MIN_VISIBLE_WIDTH);
   if (available <= 0) return;
   const gap = parseFloat(style.columnGap) || 0;
   const groups = Array.from(bar.querySelectorAll<HTMLElement>(":scope > .pane-tab-group"));
@@ -32,7 +51,8 @@ export function fitCanvasToolbar(bar: HTMLElement): void {
         (child) => !(child as HTMLElement).hidden && child.getAttribute("hidden") === null,
       ).length
     : 0;
-  const contextBudget = visibleContextCount > 0 ? Math.min(220, visibleContextCount * 116) + gap : 0;
+  // Even an empty flex context separates the two groups with a gap on each side.
+  const contextBudget = contextEl ? Math.min(220, visibleContextCount * 116) + gap : 0;
   const density = pickCanvasToolbarDensity(available, (candidate) => {
     bar.dataset.toolbarDensity = candidate;
     const contentWidth = groups.reduce((sum, group) => sum + group.getBoundingClientRect().width, 0);
@@ -61,9 +81,11 @@ export function wireCanvasToolbarFit(): void {
     observer.observe(group);
   });
   const contextEl = bar.querySelector<HTMLElement>(":scope > .pane-tab-context");
-  if (contextEl && typeof MutationObserver !== "undefined") {
+  if (typeof MutationObserver !== "undefined") {
     const mutObserver = new MutationObserver(scheduleFit);
-    mutObserver.observe(contextEl, {
+    const stage = bar.closest("#unified-main-stage");
+    if (stage) mutObserver.observe(stage, { attributes: true, attributeFilter: ["data-stage-mode"] });
+    if (contextEl) mutObserver.observe(contextEl, {
       childList: true,
       subtree: true,
       attributes: true,

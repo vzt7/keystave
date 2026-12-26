@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { discussNodesWithAgent, onAgentFeedClick } from "../agent/agentFeedActions.ts";
 import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
@@ -43,8 +43,10 @@ beforeEach(() => {
   }
   document.body.innerHTML = `
     <div id="ks-react-portal"></div>
-    <div class="topbar-left"><select id="project-select"></select><div id="organizer-status-host" data-react-island="organizer-status"></div></div>
-    <div class="topbar-right"><div id="agent-guide-controls"><button></button></div><div id="top-open-target-split"></div></div>
+    <nav id="ks-ribbon">
+      <div id="organizer-status-host" data-react-island="organizer-status"></div>
+      <div id="ribbon-settings-btn"></div>
+    </nav>
     <div id="agent-panel-view" data-byok-ready="false">
       <div id="capture-host" data-react-island="capture"></div>
       <textarea id="agent-composer-input" disabled></textarea>
@@ -328,6 +330,7 @@ test("background download and automatic fallback do not block work or add review
   const top = element("top-organizer-status");
   act(() => organizerStore.setState({ ready: true, enabled: true, progress }));
   expect(top.textContent).toBe("语义模型下载中");
+  expect(top.dataset.progress).toBe("indeterminate");
   fireEvent.click(top);
   const dialog = element("organizer-dialog");
   expect(dialog.textContent).toContain("下载后自动补查");
@@ -348,6 +351,7 @@ test("background download and automatic fallback do not block work or add review
   expect(element("organizer-retry").textContent).toBe("重试失败项");
   act(() => organizerStore.setState({ progress: { ...progress, phase: "scan", model: undefined }, review: [], retryable: false }));
   expect(top.textContent).toBe("匹配要点 0/10");
+  expect(top.dataset.progress).toBe("known");
   expect(dialog.textContent).not.toContain("下载");
   expect(element("organizer-retry")).toBeNull();
   act(() => organizerStore.setState({ progress: offline }));
@@ -443,20 +447,51 @@ test("a review draft includes every cited node and direct neighbor without a mod
   discuss.mockRestore();
 });
 
-test("the organizer ghost button keeps the status label next to the project switcher", () => {
-  const top = element("top-organizer-status");
-  expect(element("project-select").nextElementSibling).toBe(top.parentElement);
-  expect(top.classList.contains("ks-btn")).toBe(true);
-  expect(top.querySelector('[data-mgc="mgc_layers_line"]')).not.toBeNull();
-  expect(top.querySelector<HTMLElement>(".ks-organizer-label")!.hidden).toBe(false);
-  expect(top.title).toBe("自动整理已关");
-  expect(top.getAttribute("aria-label")).toBe(top.title);
+test("the organizer sits directly above Settings and names its state even when off", () => {
+  const button = element("top-organizer-status");
+  expect(button.parentElement?.nextElementSibling).toBe(element("ribbon-settings-btn"));
+  expect(button.classList.contains("ribbon-icon")).toBe(true);
+  expect(button.querySelector('[data-mgc="mgc_layers_line"]')).not.toBeNull();
+  expect(button.getAttribute("aria-label")).toBe("自动整理已关");
+  expect(button.querySelector(".ks-organizer-ring")).toBeNull();
   act(() => organizerStore.setState({ enabled: true, ready: true }));
-  expect(top.textContent).toBe("自动整理已开");
-  expect(top.title).toBe(top.textContent);
+  expect(button.getAttribute("aria-label")).toBe("自动整理已开");
+  expect(button.dataset.tone).toBe("active");
+  expect(button.querySelector(".ks-organizer-ring")).toBeNull();
 });
 
-test("top-bar progress stays available outside the drawer and opens details without starting work", () => {
+test("the ribbon reports live phase progress and review together without estimating unknown totals", async () => {
+  const button = element("top-organizer-status");
+  const progress = { phase: "extract" as const, total: 4, extracted: 1, checks: 0, checked: 0, links: 0 };
+  act(() => organizerStore.setState({ enabled: true, ready: true, progress }));
+  const arc = () => button.querySelector(".ks-organizer-ring circle:last-child");
+  expect(arc()?.getAttribute("stroke-dashoffset")).toBe("75");
+  act(() => button.focus());
+  const tip = await screen.findByRole("tooltip");
+  expect(tip.closest("#ks-react-portal")).not.toBeNull();
+  expect(tip.textContent).toContain("25%");
+  expect(tip.querySelector("progress")?.max).toBe(4);
+  act(() => organizerStore.setState({
+    review: [{ path: "a.md", reason: "review" }],
+    progress: { ...progress, phase: "link", checked: 2, checks: 3 },
+  }));
+  expect(button.dataset.tone).toBe("warning");
+  expect(button.getAttribute("aria-label")).toBe("自动整理 · 检查关联 2/3 · 待复核 1 项");
+  expect(tip.textContent).toContain("66%");
+  expect(tip.textContent).toContain("待复核 1 项");
+  expect(tip.querySelector("progress")?.value).toBe(2);
+  act(() => organizerStore.setState({ progress: { ...progress, phase: "link" } }));
+  expect(button.dataset.progress).toBe("indeterminate");
+  expect(tip.querySelector("progress")).toBeNull();
+  expect(tip.textContent).not.toMatch(/%|0\/0/);
+  act(() => organizerStore.setState({ progress: { ...progress, phase: "waiting" }, review: [] }));
+  expect(arc()).toBeNull();
+  expect(button.textContent).toBe("等待处理");
+  expect(configureOrganizer).not.toHaveBeenCalled();
+  expect(retryOrganizer).not.toHaveBeenCalled();
+});
+
+test("ribbon progress stays available outside the drawer and opens details without starting work", () => {
   const top = element("top-organizer-status");
   expect(top.closest("#agent-panel-view")).toBeNull();
   expect(top.textContent).toBe("自动整理已关");
@@ -516,7 +551,7 @@ test("top-bar progress stays available outside the drawer and opens details with
   expect(retryOrganizer).not.toHaveBeenCalled();
 });
 
-test("grant renewal is visible in the top bar and still requires explicit consent", () => {
+test("grant renewal is visible in the ribbon and still requires explicit consent", () => {
   act(() => organizerStore.setState({ ready: true, enabled: false, reauthorize: true }));
   const top = element("top-organizer-status");
   expect(top.textContent).toBe("请重新授权");
@@ -527,50 +562,4 @@ test("grant renewal is visible in the top bar and still requires explicit consen
   expect(element("organizer-apply").textContent).toBe("授权并开启");
   expect(element("organizer-dialog").textContent).toContain("额外调用模型");
   expect(configureOrganizer).not.toHaveBeenCalled();
-});
-
-test("top bar tracks collapse independently and preserve the full organizer status", () => {
-  cleanup();
-  const host = element("organizer-status-host");
-  const left = host.parentElement!;
-  const guide = element("agent-guide-controls");
-  const right = guide.parentElement!;
-  let resize!: () => void;
-  let leftLimit = 160;
-  let rightLimit = 80;
-  const statusEnds: Record<string, number> = { full: 300, phase: 240, icons: 180, tight: 100 };
-  const guideStarts: Record<string, number> = { full: 90, compact: 120, short: 145 };
-  left.getBoundingClientRect = () => ({ right: leftLimit }) as DOMRect;
-  host.getBoundingClientRect = () => ({ right: statusEnds[left.dataset.topbarDensity!] }) as DOMRect;
-  right.getBoundingClientRect = () => ({ left: rightLimit }) as DOMRect;
-  guide.getBoundingClientRect = () => ({ left: guideStarts[right.dataset.topbarDensity!] }) as DOMRect;
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(private onResize: () => void) {}
-    observe(target: Element) { if (target === left) resize = this.onResize; }
-    disconnect() {}
-  });
-  const progress = { phase: "link" as const, total: 100, extracted: 100, checks: 1024, checked: 85, links: 21 };
-  organizerStore.setState({ enabled: true, ready: true, progress });
-  const view = render(<CaptureIsland />);
-  const button = element("top-organizer-status");
-  expect(left.dataset.topbarDensity).toBe("tight");
-  expect(right.dataset.topbarDensity).toBe("full");
-  expect(button.getAttribute("aria-label")).toContain("检查关联 85/1024");
-  expect(button.title).toBe(button.getAttribute("aria-label"));
-  leftLimit = 210;
-  resize();
-  expect(left.dataset.topbarDensity).toBe("icons");
-  leftLimit = 250;
-  rightLimit = 100;
-  resize();
-  expect(left.dataset.topbarDensity).toBe("phase");
-  expect(right.dataset.topbarDensity).toBe("compact");
-  leftLimit = 350;
-  rightLimit = 130;
-  resize();
-  expect(left.dataset.topbarDensity).toBe("full");
-  expect(right.dataset.topbarDensity).toBe("short");
-  view.unmount();
-  expect(left.dataset.topbarDensity).toBeUndefined();
-  expect(right.dataset.topbarDensity).toBeUndefined();
 });

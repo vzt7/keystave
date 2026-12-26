@@ -201,6 +201,13 @@
     padding-left: 7px;
     padding-right: 7px;
   }
+  .pane-tab-bar:not([data-toolbar-density="full"]) #agent-guide-return .ks-guide-label,
+  .pane-tab-bar[data-toolbar-density="icons"] #agent-guide-controls .ks-guide-label {
+    display: none;
+  }
+  .pane-tab-bar[data-toolbar-density="icons"] #agent-guide-controls .ks-btn {
+    padding-inline: 4px;
+  }
   .ks-toolbar-droplist {
     position: absolute;
     top: calc(100% + 5px);

@@ -267,25 +267,36 @@
   }
 
 
-  /* The status can shrink down to its dot and icon before crowding the stage tabs. */
+  /* Keep the organizer next to the project switcher as its status changes. */
   #organizer-status-host:empty { display: none; }
   #organizer-status-host {
     display: flex;
     flex-shrink: 0;
   }
   #top-organizer-status {
+    position: relative;
     height: 26px;
     padding: 0 7px;
-    gap: 5px;
-    cursor: pointer;
     font-variant-numeric: tabular-nums;
   }
-  #top-organizer-status:disabled { cursor: default; }
-  #top-organizer-status:hover:not(:disabled) {
-    background: var(--surface-control-hover);
-    color: var(--text-primary);
+  #top-organizer-status svg { width: 15px; height: 15px; }
+  #top-organizer-status::before {
+    position: absolute;
+    top: 3px;
+    left: 18px;
+    box-shadow: none;
   }
-  #top-organizer-status:focus-visible { outline: 1px solid var(--text-secondary); }
+  #top-organizer-status[data-tone=""]::before { display: none; }
+  #top-organizer-status:disabled {
+    background: transparent;
+    color: var(--text-muted);
+    cursor: default;
+  }
+  #top-organizer-status:focus-visible { outline: 1px solid var(--text-secondary); outline-offset: -1px; }
+  .topbar-left[data-topbar-density="phase"] .ks-organizer-label > span,
+  .topbar-left:is([data-topbar-density="icons"], [data-topbar-density="tight"]) .ks-organizer-label { display: none; }
+  /* At maximum zoom, keep both actions reachable even beside macOS traffic lights. */
+  .topbar-left[data-topbar-density="tight"] .brand-pill { display: none; }
   /* Keep guide controls available in Chat, in the canvas, and with the drawer closed. */
   #agent-guide-controls:empty { display: none; }
   #agent-guide-controls {
@@ -303,10 +314,7 @@
   }
   .topbar-right[data-topbar-density]:not([data-topbar-density="full"]) .ks-open-target-label,
   .topbar-right[data-topbar-density]:not([data-topbar-density="full"]) #agent-guide-return .ks-guide-label,
-  .topbar-right:is([data-topbar-density="short"], [data-topbar-density="phase"], [data-topbar-density="icons"]) .ks-guide-label,
-  .topbar-right[data-topbar-density="phase"] .ks-organizer-label > span,
-  .topbar-right[data-topbar-density="icons"] .ks-organizer-label { display: none; }
+  .topbar-right[data-topbar-density="short"] .ks-guide-label { display: none; }
   .topbar-right[data-topbar-density]:not([data-topbar-density="full"]) #agent-guide-controls .ks-btn {
     padding: 0 4px;
   }
-  .topbar-right[data-topbar-density="icons"] #top-organizer-status { padding: 0 5px; }

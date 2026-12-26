@@ -187,6 +187,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.equal(html.includes('id="save-status-text"'), false);
   assert.ok(html.includes('data-topbar-layout="in-flow-grid-centered"'));
   assert.ok(html.includes("topbar-center"));
+  assert.match(html, /class="topbar-left">[\s\S]*?id="project-select"[^>]*><\/select>\s*<div id="organizer-status-host"/);
   assert.ok(html.includes('data-mgc="mgc_cube_line"'));
   assert.ok(html.includes('data-mgc="mgc_document_2_line"'));
   assert.ok(html.includes('id="toggle-right-drawer-btn"'));

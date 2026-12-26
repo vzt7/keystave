@@ -86,8 +86,9 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const [tone, label, count] = organizerBadge(state);
   const status = count ? `${label} ${count}` : label;
   const statusHost = document.getElementById("organizer-status-host");
-  const statusTitle = locked ? t("capture.locked") : [...new Set([
-    t("organizer.title"), status, state?.review.length ? tf("organizer.review", { n: state.review.length }) : "",
+  const title = t("organizer.title");
+  const statusTitle = locked ? `${title} · ${t("capture.locked")}` : [...new Set([
+    status.startsWith(title) ? "" : title, status, state?.review.length ? tf("organizer.review", { n: state.review.length }) : "",
   ])].filter(Boolean).join(" · ");
   const folder = state ? destinationOf(state) : "…";
   const selection = state && selectionOf(state);
@@ -96,30 +97,39 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const latest = draft.receipts[0];
   const last = state?.last;
 
-  // Available space varies with zoom, the return button and the open target's
-  // localized name. Collapse labels in stages, keeping every action reachable.
+  // Each side fits independently so organizer progress never hides the open-target label.
   useLayoutEffect(() => {
-    const bar = statusHost?.closest<HTMLElement>(".topbar-right");
-    if (!bar || !statusHost || typeof ResizeObserver === "undefined") return;
+    const left = statusHost?.closest<HTMLElement>(".topbar-left");
+    const right = document.querySelector<HTMLElement>(".topbar-right");
+    if (!left || !right || !statusHost || typeof ResizeObserver === "undefined") return;
     const fit = () => {
-      const { left, width } = bar.getBoundingClientRect();
-      if (!width) return;
-      for (const density of ["full", "compact", "short", "phase", "icons"]) {
-        bar.dataset.topbarDensity = density;
-        if (statusHost.getBoundingClientRect().left >= left - 0.5) break;
+      const leftEdge = left.getBoundingClientRect().right;
+      for (const density of ["full", "phase", "icons", "tight"]) {
+        left.dataset.topbarDensity = density;
+        if (statusHost.getBoundingClientRect().right <= leftEdge + 0.5) break;
+      }
+      const first = right.querySelector("#agent-guide-controls:not(:empty), #top-open-target-split");
+      if (!first) return;
+      const rightEdge = right.getBoundingClientRect().left;
+      for (const density of ["full", "compact", "short"]) {
+        right.dataset.topbarDensity = density;
+        if (first.getBoundingClientRect().left >= rightEdge - 0.5) break;
       }
     };
     const resize = new ResizeObserver(fit);
-    resize.observe(bar);
     const mutations = new MutationObserver(fit);
-    mutations.observe(bar, { subtree: true, childList: true, characterData: true });
+    for (const track of [left, right]) {
+      resize.observe(track);
+      mutations.observe(track, { subtree: true, childList: true, characterData: true });
+    }
     document.fonts?.addEventListener("loadingdone", fit);
     fit();
     return () => {
       resize.disconnect();
       mutations.disconnect();
       document.fonts?.removeEventListener("loadingdone", fit);
-      delete bar.dataset.topbarDensity;
+      delete left.dataset.topbarDensity;
+      delete right.dataset.topbarDensity;
     };
   }, [statusHost]);
 
@@ -146,7 +156,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   return (
     <div className="ks-capture" data-mode={active ? "note" : "chat"}>
       {statusHost && createPortal(
-        <button type="button" id="top-organizer-status" className="ks-status-chip" data-tone={tone}
+        <button type="button" id="top-organizer-status" className="ks-btn ks-status-chip" data-tone={tone}
           aria-haspopup="dialog" disabled={locked || !state}
           aria-label={statusTitle} title={statusTitle} onClick={edit}>
           <Icon name="extractNodes" />

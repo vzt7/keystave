@@ -43,7 +43,8 @@ beforeEach(() => {
   }
   document.body.innerHTML = `
     <div id="ks-react-portal"></div>
-    <div class="topbar-right"><div id="organizer-status-host" data-react-island="organizer-status"></div></div>
+    <div class="topbar-left"><select id="project-select"></select><div id="organizer-status-host" data-react-island="organizer-status"></div></div>
+    <div class="topbar-right"><div id="agent-guide-controls"><button></button></div><div id="top-open-target-split"></div></div>
     <div id="agent-panel-view" data-byok-ready="false">
       <div id="capture-host" data-react-island="capture"></div>
       <textarea id="agent-composer-input" disabled></textarea>
@@ -442,6 +443,19 @@ test("a review draft includes every cited node and direct neighbor without a mod
   discuss.mockRestore();
 });
 
+test("the organizer ghost button keeps the status label next to the project switcher", () => {
+  const top = element("top-organizer-status");
+  expect(element("project-select").nextElementSibling).toBe(top.parentElement);
+  expect(top.classList.contains("ks-btn")).toBe(true);
+  expect(top.querySelector('[data-mgc="mgc_workflow_line"]')).not.toBeNull();
+  expect(top.querySelector<HTMLElement>(".ks-organizer-label")!.hidden).toBe(false);
+  expect(top.title).toBe("自动整理已关");
+  expect(top.getAttribute("aria-label")).toBe(top.title);
+  act(() => organizerStore.setState({ enabled: true, ready: true }));
+  expect(top.textContent).toBe("自动整理已开");
+  expect(top.title).toBe(top.textContent);
+});
+
 test("top-bar progress stays available outside the drawer and opens details without starting work", () => {
   const top = element("top-organizer-status");
   expect(top.closest("#agent-panel-view")).toBeNull();
@@ -515,38 +529,48 @@ test("grant renewal is visible in the top bar and still requires explicit consen
   expect(configureOrganizer).not.toHaveBeenCalled();
 });
 
-test("narrow top bars keep the status and its full accessible name, restoring labels when space returns", () => {
+test("top bar tracks collapse independently and preserve the full organizer status", () => {
   cleanup();
   const host = element("organizer-status-host");
-  const bar = host.parentElement!;
+  const left = host.parentElement!;
+  const guide = element("agent-guide-controls");
+  const right = guide.parentElement!;
   let resize!: () => void;
-  let left = 195;
-  const positions: Record<string, number> = { full: 90, compact: 120, short: 145, phase: 180, icons: 200 };
-  bar.getBoundingClientRect = () => ({ left, width: 230 }) as DOMRect;
-  host.getBoundingClientRect = () => ({ left: positions[bar.dataset.topbarDensity!] }) as DOMRect;
+  let leftLimit = 160;
+  let rightLimit = 80;
+  const statusEnds: Record<string, number> = { full: 300, phase: 240, icons: 180, tight: 100 };
+  const guideStarts: Record<string, number> = { full: 90, compact: 120, short: 145 };
+  left.getBoundingClientRect = () => ({ right: leftLimit }) as DOMRect;
+  host.getBoundingClientRect = () => ({ right: statusEnds[left.dataset.topbarDensity!] }) as DOMRect;
+  right.getBoundingClientRect = () => ({ left: rightLimit }) as DOMRect;
+  guide.getBoundingClientRect = () => ({ left: guideStarts[right.dataset.topbarDensity!] }) as DOMRect;
   vi.stubGlobal("ResizeObserver", class {
-    onResize: () => void;
-    constructor(onResize: () => void) { this.onResize = onResize; }
-    observe(target: Element) { if (target === bar) resize = this.onResize; }
+    constructor(private onResize: () => void) {}
+    observe(target: Element) { if (target === left) resize = this.onResize; }
     disconnect() {}
   });
-  try {
-    const progress = { phase: "link" as const, total: 100, extracted: 100, checks: 1024, checked: 85, links: 21 };
-    organizerStore.setState({ enabled: true, ready: true, progress });
-    const view = render(<CaptureIsland />);
-    const button = element("top-organizer-status");
-    expect(bar.dataset.topbarDensity).toBe("icons");
-    expect(button.getAttribute("aria-label")).toContain("检查关联 85/1024");
-    expect(button.title).toBe(button.getAttribute("aria-label"));
-    left = 165;
-    resize();
-    expect(bar.dataset.topbarDensity).toBe("phase");
-    left = 80;
-    resize();
-    expect(bar.dataset.topbarDensity).toBe("full");
-    view.unmount();
-    expect(bar.dataset.topbarDensity).toBeUndefined();
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  const progress = { phase: "link" as const, total: 100, extracted: 100, checks: 1024, checked: 85, links: 21 };
+  organizerStore.setState({ enabled: true, ready: true, progress });
+  const view = render(<CaptureIsland />);
+  const button = element("top-organizer-status");
+  expect(left.dataset.topbarDensity).toBe("tight");
+  expect(right.dataset.topbarDensity).toBe("full");
+  expect(button.getAttribute("aria-label")).toContain("检查关联 85/1024");
+  expect(button.title).toBe(button.getAttribute("aria-label"));
+  leftLimit = 210;
+  resize();
+  expect(left.dataset.topbarDensity).toBe("icons");
+  leftLimit = 250;
+  rightLimit = 100;
+  resize();
+  expect(left.dataset.topbarDensity).toBe("phase");
+  expect(right.dataset.topbarDensity).toBe("compact");
+  leftLimit = 350;
+  rightLimit = 130;
+  resize();
+  expect(left.dataset.topbarDensity).toBe("full");
+  expect(right.dataset.topbarDensity).toBe("short");
+  view.unmount();
+  expect(left.dataset.topbarDensity).toBeUndefined();
+  expect(right.dataset.topbarDensity).toBeUndefined();
 });

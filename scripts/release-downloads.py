@@ -59,8 +59,12 @@ def render(release: dict, repo: str, tag: str) -> str:
         "Keystave uses one on-demand desktop installer per platform and format. "
         "Keyword search works without downloading a model.",
         "",
-        "For local semantic matching, download E5 in the app or import the "
-        + link(re.escape(MODEL), "E5 model ZIP") + " offline. The same ZIP works on all platforms.",
+        "For local semantic matching, import the " + link(re.escape(MODEL), "E5 model ZIP")
+        + " in **Settings → Plugins → Semantic Recall**. The same ZIP works on all platforms.",
+        "",
+        "Automatic updates and in-app E5 downloads require public access. "
+        "If this release requires sign-in, use an authorized GitHub account to download "
+        "the installer and ZIP here, then run the installer and import the ZIP.",
         "",
         "For offline upgrades from a desktop with an included model, save the E5 ZIP before updating. "
         "Auto-organize still uses your separately configured agent model.",
@@ -122,6 +126,7 @@ def self_test() -> None:
     output = notes(names + ["latest.json", "latest-bundled.json", stem + "_x64.app.tar.gz", stem + "_x64.dmg.sig"], manual)
     assert output.endswith(manual) and "·" not in output
     assert "| Platform | Desktop (on demand) | CLI & MCP |" in output
+    assert "requires sign-in" in output and "import the ZIP" in output
     assert output.count(MODEL) == 1 and "/bundled-" not in output
     assert len(re.findall(r"\[(?:dmg|exe|msi|deb|rpm|zip|tar\.gz) \(1\.0 MiB\)\]", output.replace("&nbsp;", " "))) == 15
     rows = [line for line in output.splitlines() if line.startswith("| **")]

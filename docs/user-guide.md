@@ -30,6 +30,8 @@ Detailed guide to capturing notes, configuring Auto-organize, matching options, 
 
 **Install E5.** All desktop installers are On-demand. Downloading the multilingual E5 Small package from GitHub uses about 53 MiB. For an offline computer, copy **keystave-e5-small-w4a8-win-v1.zip** from [the release downloads](https://github.com/vzt7/keystave/releases) and select the unopened ZIP in the guide, **Settings → Plugins → Semantic Recall**, or **Auto-organize**. The same package works on all supported platforms. Keystave verifies it and stores about 72 MiB once per user. Local matching needs no embedding API key.
 
+**Private releases.** Automatic updates and in-app E5 downloads require public access. For private releases, use a GitHub account with repository access to open [Releases](https://github.com/vzt7/keystave/releases), download the installer and E5 ZIP, then update manually and import the ZIP. The app cannot fetch private files through your browser session.
+
 **Using only the CLI.** Run `keystave model status` to check the shared local installation. Use `keystave model download` or `keystave model import <zip>` to install E5. Use `keystave model revoke` to stop automatic downloads. These commands leave the plugin switch unchanged.
 
 **Download permission.** Choosing download allows Keystave to fetch this version again if files go missing or need repair. The download sends no notes or provider keys. You can revoke this permission in plugin settings without deleting the model. Offline import grants no download permission. Installing from settings or Auto-organize leaves the plugin switch unchanged.

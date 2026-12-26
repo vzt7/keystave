@@ -26,9 +26,11 @@ Detailed guide to capturing notes, configuring Auto-organize, matching options, 
 
 ## Semantic search and the E5 model
 
-**Choose how to search.** In step 3 of the first-run guide, choose **Turn on and download E5** to find related points by meaning in Chat and MCP. An English question can find a point written in Chinese. You can finish setup while E5 downloads. If E5 is already installed, choose **Turn on E5**.
+**Choose how to search.** In step 3 of the first-run guide, choose **Download and turn on** to find related points by meaning in Chat and MCP. An English question can find a point written in Chinese. You can finish setup while the download runs. If the files are already installed, choose **Turn on semantic search**.
 
-Choose **Not now** to skip the download. You can still take notes, chat and search by keyword, though you may miss points that use different words. Select **Search** on the summary to change your choice or retry. Later, open **Settings → Plugins → Semantic Recall**.
+Choose **Not now** to skip the download. You can still take notes, chat and search by keyword, though you may miss points that use different words. Select **Search** on the summary to change your choice or retry.
+
+**Customize in Plugins** opens **Semantic Recall** right from step 3. You can import an offline package or select your own service. To use that service, enable the plugin. Close Settings to return to the same step. You can also open **Settings → Plugins → Semantic Recall** later.
 
 **Install E5.** All desktop installers are On-demand. Downloading the multilingual E5 Small package from GitHub uses about 53 MiB. For an offline computer, copy **keystave-e5-small-w4a8-win-v1.zip** from [the release downloads](https://github.com/vzt7/keystave/releases) and select the unopened ZIP in **Settings → Plugins → Semantic Recall** or **Auto-organize**. The same package works on all supported platforms. Keystave verifies it and stores about 72 MiB once per user. Local matching needs no embedding API key.
 

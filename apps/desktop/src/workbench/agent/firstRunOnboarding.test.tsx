@@ -407,7 +407,7 @@ async function showSearchStep(track: "builtin" | "mcp" | "both") {
   expect(firstRunOnboardingStore.getState().step).toBe("search");
 }
 
-test.each(["builtin", "mcp", "both"] as const)("the %s guide offers a separate, optional E5 step", async track => {
+test.each(["builtin", "mcp", "both"] as const)("the %s guide offers semantic search without model jargon", async track => {
   const host = mockSearchPlugin();
   await showSearchStep(track);
   const panel = document.querySelector<HTMLElement>('[data-onboarding-panel="search"]')!;
@@ -418,12 +418,15 @@ test.each(["builtin", "mcp", "both"] as const)("the %s guide offers a separate, 
   expect(panel.textContent).toContain("本机");
   expect(panel.textContent).toContain("关键词");
   expect(panel.textContent).toContain("53 MiB");
-  expect(panel.textContent).not.toMatch(/向量|ZIP|Ollama|OpenAI/);
+  expect(panel.textContent).not.toMatch(/E5|向量|模型|MCP|ZIP|Ollama|OpenAI/i);
   expect(panel.querySelectorAll("[data-embedding-action]")).toHaveLength(2);
-  expect(searchButton("download").textContent).toBe("开启并下载 E5");
+  expect(searchButton("download").textContent).toBe("下载并开启");
   expect(searchButton("later").textContent).toBe("暂不开启");
+  expect(byId("onboarding-search-customize-btn").textContent).toBe("在插件中自定义");
   fireEvent.click(byId("onboarding-lang-toggle-btn"));
-  expect(searchButton("download").textContent).toBe("Turn on and download E5");
+  expect(searchButton("download").textContent).toBe("Download and turn on");
+  expect(byId("onboarding-search-customize-btn").textContent).toBe("Customize in Plugins");
+  expect(panel.textContent).not.toMatch(/E5|embedding|model|MCP|ZIP|Ollama|OpenAI/i);
   expect(panel.textContent).toContain("keywords");
   fireEvent.click(searchButton("later"));
   expect(byId("onboarding-step-counter").textContent).toBe("04 / 04");
@@ -441,16 +444,34 @@ test.each(["builtin", "mcp", "both"] as const)("the %s guide offers a separate, 
   });
 });
 
+test("customizing search opens Plugins over step 3 without starting a download or enabling a service", async () => {
+  const host = mockSearchPlugin(false, "ollama");
+  await showSearchStep("both");
+  const customize = byId("onboarding-search-customize-btn");
+  expect(customize.getAttribute("aria-haspopup")).toBe("dialog");
+  fireEvent.click(customize);
+  expect(dialogStore.getState().settings).toMatchObject({ open: true, activeTab: "plugins" });
+  dialogStore.getState().closeSettings();
+  expect(firstRunOnboardingStore.getState()).toMatchObject({ isOpen: true, step: "search", track: "both" });
+  expect(document.querySelector('[data-onboarding-panel="search"]')?.textContent).toContain("自定义搜索服务尚未开启");
+  fireEvent.click(searchButton("later"));
+  expect(summaryDetail("search")).toBe("仅关键词");
+  expect(host.settings.get("provider")).toBe("ollama");
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect(embeddingActions).toEqual(["status"]);
+});
+
 test("the summary revisits cached E5 without a second download or a new source grant", async () => {
   modelCached = true;
   const host = mockSearchPlugin();
   await showSearchStep("mcp");
   expect(searchButton("download")).toBeNull();
+  expect(searchButton("cached").textContent).toBe("开启语义搜索");
   await act(async () => { fireEvent.click(searchButton("cached")); });
   expect([...new Set(embeddingActions)]).toEqual(["status"]);
   expect(host.setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", true);
   expect([...host.settings.keys()]).toEqual(["provider", "setupChoice"]);
-  expect(summaryDetail("search")).toBe("本地 E5 已开启");
+  expect(summaryDetail("search")).toBe("已在本机开启");
   fireEvent.click(document.querySelector('[data-onboarding-edit-section="search"]')!);
   expect(searchButton("cached")).toBeNull();
   await act(async () => { fireEvent.click(searchButton("keywords")); });
@@ -465,8 +486,10 @@ test("a configured search service keeps its provider and needs no E5 download", 
   await showSearchStep("mcp");
   expect(searchButton("download")).toBeNull();
   expect(searchButton("later")).toBeNull();
+  expect(byId("onboarding-search-customize-btn").textContent).toBe("在插件中自定义");
+  expect(document.querySelector('[data-onboarding-panel="search"]')?.textContent).not.toContain("E5");
   fireEvent.click(searchButton("continue"));
-  expect(summaryDetail("search")).toBe("使用现有服务");
+  expect(summaryDetail("search")).toBe("使用自定义服务");
   expect(host.setPluginEnabled).not.toHaveBeenCalled();
   expect(host.setPluginSetting).not.toHaveBeenCalled();
   expect(embeddingActions.filter(a => a !== "status")).toEqual([]);
@@ -479,6 +502,7 @@ test("E5 downloads in the background and can finish after entering the workbench
   await act(async () => { fireEvent.click(searchButton("download")); });
   expect(host.setPluginEnabled).not.toHaveBeenCalled();
   expect(summaryDetail("search")).toContain("后台下载");
+  expect(summaryDetail("search")).not.toContain("E5");
   fireEvent.click(byId("onboarding-step4-back-btn"));
   expect(searchButton("download")).toBeNull();
   fireEvent.click(searchButton("continue"));
@@ -497,11 +521,11 @@ test("a failed download keeps keywords available and can be retried from the sum
   expect(summaryDetail("search")).toContain("暂用关键词");
   expect(host.setPluginEnabled).not.toHaveBeenCalled();
   fireEvent.click(document.querySelector('[data-onboarding-step-nav="search"]')!);
-  expect(searchButton("download").textContent).toContain("重试");
+  expect(searchButton("download").textContent).toBe("重试并开启");
   expect(searchButton("keywords").textContent).toBe("改用关键词");
   failDownload = false;
   await act(async () => { fireEvent.click(searchButton("download")); });
-  expect(summaryDetail("search")).toBe("本地 E5 已开启");
+  expect(summaryDetail("search")).toBe("已在本机开启");
   expect(host.setPluginEnabled).toHaveBeenCalledTimes(1);
 });
 
@@ -517,6 +541,7 @@ test("a failed background download after finishing the guide offers recovery in 
   expect(host.setPluginEnabled).not.toHaveBeenCalled();
   expect(readFirstRunOnboardingState()?.status).toBe("completed");
   expect(toast.mock.lastCall?.[0]).toContain("暂用关键词");
+  expect(toast.mock.lastCall?.[1]).toBe("语义搜索");
   toast.mock.lastCall?.[2]?.action?.onClick();
   expect(dialogStore.getState().settings).toMatchObject({ open: true, activeTab: "plugins" });
 });

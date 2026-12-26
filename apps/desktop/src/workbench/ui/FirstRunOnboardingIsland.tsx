@@ -27,6 +27,7 @@ import {
   ONBOARDING_TRACK_ORDER,
   onboardingCredentials,
   openFullByokSettingsFromOnboarding,
+  openSemanticSettings,
   refreshProbeForOnboarding,
   runMcpSelfCheck,
   saveBuiltinAndAdvance,
@@ -60,6 +61,7 @@ import {
 import { t, tf } from "../core/i18n.ts";
 import { isImeKey } from "../core/keyboard.ts";
 import { isNativeTauriWindow } from "../core/ipc.ts";
+import { readHostSemanticSettings } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
@@ -260,7 +262,7 @@ function SearchSummaryRow() {
   const { service, active, busy, downloading, error, loaded, choice } = useSearchSetup();
   const detail = service ? "onboarding.searchService"
     : downloading ? "onboarding.searchDownloading"
-    : busy ? "embedding.working"
+    : busy ? "onboarding.searchPreparing"
     : active ? "onboarding.searchEnabled"
     : (loaded && error) || choice === "builtin" ? "onboarding.searchFailed"
     : "embedding.keywords";
@@ -271,6 +273,7 @@ function SearchSummaryRow() {
 
 function SearchSetup() {
   const { loaded, model, busy, error, allowed, choice, service, ready, active, downloading } = useSearchSetup();
+  const customDisabled = !service && choice !== "builtin" && readHostSemanticSettings(wb.pluginHost).provider !== "builtin";
   const preview = !isNativeTauriWindow();
   const pending = busy || downloading;
   const canChoose = !preview && !service && !pending;
@@ -282,10 +285,10 @@ function SearchSetup() {
     : primary === "cached" ? "embedding.enable"
     : retry ? "embedding.retryEnable" : "embedding.downloadEnable";
   const status = service ? "embedding.serviceActive"
-    : preview ? "embedding.desktop"
+    : preview ? "onboarding.searchDesktop"
     : downloading ? "embedding.downloading"
-    : busy ? "embedding.working"
-    : !loaded ? error ? "onboarding.searchUnavailable" : "embedding.checking"
+    : busy ? "onboarding.searchPreparing"
+    : !loaded ? error ? "onboarding.searchUnavailable" : "onboarding.searchChecking"
     : active ? "onboarding.searchEnabled"
     : ready ? "embedding.ready"
     : "embedding.size";
@@ -296,7 +299,7 @@ function SearchSetup() {
         <h2 className="ks-onb-title" id="onboarding-search-title">
           {t(active || service ? "onboarding.searchOnTitle" : "embedding.title")}
         </h2>
-        <p className="ks-onb-subtitle">{t("embedding.hint")}</p>
+        <p className="ks-onb-subtitle">{t(customDisabled ? "onboarding.searchCustomDisabled" : "embedding.hint")}</p>
       </div>
       <div className="ks-onb-search ks-onb-stagger-2">
         {!service && (
@@ -315,9 +318,16 @@ function SearchSetup() {
             </div>
           </dl>
         )}
-        <div className="ks-onb-status-line" role="status"
-          data-state={service || active ? "ok" : pending ? "pending" : "idle"}>
-          {t(status)}
+        <div className="ks-onb-probe-bar">
+          <span className="ks-onb-status-line" role="status"
+            data-state={service || active ? "ok" : pending ? "pending" : "idle"}>
+            {t(status)}
+          </span>
+          <button type="button" className="ks-onb-inline-action" id="onboarding-search-customize-btn"
+            aria-haspopup="dialog" onClick={openSemanticSettings}>
+            <Icon name="plug" className="ks-onb-btn-icon" />
+            {t("onboarding.searchCustomize")}
+          </button>
         </div>
         {canChoose && loaded && retry && !active && (
           <div className="ks-onb-status-line" data-state="warn" role="alert">{t("onboarding.searchFailed")}</div>

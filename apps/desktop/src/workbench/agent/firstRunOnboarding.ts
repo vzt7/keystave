@@ -306,7 +306,7 @@ export async function continueOnboardingSearch(action: "download" | "cached" | "
   if (ok || !embeddingSetupStore.getState().error) return;
   const { isOpen, step } = firstRunOnboardingStore.getState();
   if (action === "keywords" || !isOpen || (step !== "ready" && step !== "search")) {
-    showToast(t(action === "keywords" ? "onboarding.searchChangeFailed" : "onboarding.searchFailed"), "E5", {
+    showToast(t(action === "keywords" ? "onboarding.searchChangeFailed" : "onboarding.searchFailed"), t("onboarding.stepSearch"), {
       type: "warning",
       timeout: 10_000,
       action: { label: t("embedding.setup"), onClick: openSemanticSettings },
@@ -453,7 +453,7 @@ export function openFullByokSettingsFromOnboarding(): void {
   deps.onOpenFullByokSettings?.();
 }
 
-/** Focus the provider controls from a model setup notification. */
+/** Open the provider controls above the current guide step or workbench. */
 export function openSemanticSettings(): void {
   openSettingsModalAtTab("plugins");
   window.requestAnimationFrame?.(() => {
@@ -485,7 +485,7 @@ async function suggestLocalModelAfterUpgrade(): Promise<void> {
     if (!loaded || busy || (model === "ready" && !ambiguous) || model === "downloading" ||
         (choice !== "unknown" && choice !== "builtin") || firstRunOnboardingStore.getState().isOpen) return;
     markEmbeddingGuideSeen();
-    showToast(t("embedding.upgrade"), "E5", {
+    showToast(t("embedding.upgrade"), t("onboarding.stepSearch"), {
       id: "embedding-upgrade",
       type: "info",
       description: t(ambiguous ? "embedding.legacyProvider" : "embedding.upgradeHint"),

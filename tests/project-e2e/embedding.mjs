@@ -47,7 +47,7 @@ async function openSearch(cached = false) {
   const copy = await page.locator(guide).innerText();
   assert.match(copy, /53 MiB/);
   assert.match(copy, /72 MiB/);
-  assert.doesNotMatch(copy, /ZIP|Ollama|OpenAI/);
+  assert.doesNotMatch(copy, /E5|模型|向量|ZIP|Ollama|OpenAI/i);
   await checkModel("missing", false);
 }
 
@@ -62,7 +62,7 @@ async function checkModel(model, allowed) {
 }
 
 async function checkChoice(choice, allowed) {
-  await page.locator(summary).filter({ hasText: choice === "builtin" ? "本地 E5 已开启" : "仅关键词" }).waitFor();
+  await page.locator(summary).filter({ hasText: choice === "builtin" ? "已在本机开启" : "仅关键词" }).waitFor();
   assert.equal(await page.locator("#onboarding-step-counter").textContent(), "04 / 04");
   assert.equal(await page.locator('[data-onboarding-panel="ready"] [data-embedding-action]').count(), 0);
   const state = plugins();
@@ -89,6 +89,31 @@ try {
   await page.locator("#empty-workspace-open-btn").waitFor();
   await checkModel("missing", false);
   assert.ok(!fs.existsSync(homeFile("plugins.json")) || !plugins().enabled_map[id]);
+
+  // Open the exact plugin card, keep search optional and reflect changes back in the guide.
+  await start("custom");
+  await openSearch();
+  const customize = page.locator("#onboarding-search-customize-btn");
+  const provider = page.locator('[data-plugin-setting-plugin="ext.semantic-recall"][data-plugin-setting-key="provider"]');
+  await customize.click();
+  await provider.waitFor();
+  await app.capture("06-plugins");
+  assert.ok(await provider.evaluate(el => el === document.activeElement));
+  await provider.selectOption("ollama");
+  await page.keyboard.press("Escape");
+  await page.locator("#ks-settings-modal").waitFor({ state: "hidden" });
+  await page.locator(guide).filter({ hasText: "自定义搜索服务尚未开启" }).waitFor();
+  assert.ok(!plugins().enabled_map[id]);
+  await customize.click();
+  await page.locator('[data-plugin-toggle="ext.semantic-recall"][aria-pressed="false"]').click();
+  await page.locator('[data-plugin-toggle="ext.semantic-recall"][aria-pressed="true"]').waitFor();
+  await page.keyboard.press("Escape");
+  await action("continue").click();
+  await page.locator(summary).filter({ hasText: "使用自定义服务" }).waitFor();
+  assert.equal(plugins().settings[id].provider, "ollama");
+  assert.ok(plugins().enabled_map[id]);
+  await checkModel("missing", false);
+  assert.deepEqual(mirror.requests, []);
 
   await start("defer");
   await openSearch();
@@ -131,6 +156,7 @@ try {
   await app.capture("04-compact");
   await page.locator("#onboarding-lang-toggle-btn").click();
   await app.capture("05-english");
+  assert.doesNotMatch(await page.locator(guide).innerText(), /E5|embedding|model|ZIP|Ollama|OpenAI/i);
   await page.locator("#onboarding-lang-toggle-btn").click();
   assert.deepEqual(mirror.requests, []);
   mirror.setMode("hold");
@@ -147,7 +173,7 @@ try {
   await action("cached").click();
   await checkChoice("builtin", false);
   assert.deepEqual(mirror.requests, [packageName]);
-  console.log("MCP onboarding: skip, defer, settings, offline import, restart, download, keywords and cached E5 passed");
+  console.log("MCP onboarding: skip, custom provider, defer, offline import, restart, download, keywords and cached E5 passed");
 } catch (error) {
   console.error("Failure", app?.errors, app?.calls.slice(-15), mirror.requests);
   if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});

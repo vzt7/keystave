@@ -135,6 +135,7 @@ test("Follow can pause before a turn independently of composer selection and res
   render(<AgentGuideIsland />);
   const trigger = btn("settings");
   expect(trigger.textContent).toBe("跟随");
+  expect(trigger.querySelector('[data-mgc="mgc_navigation_line"]')).not.toBeNull();
   expect(document.querySelectorAll("#agent-guide-controls button")).toHaveLength(1);
   fireEvent.click(trigger);
   const toggle = await screen.findByRole("switch", { name: "跟随助理" });

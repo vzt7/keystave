@@ -451,7 +451,7 @@ test("the organizer sits directly above Settings and names its state even when o
   const button = element("top-organizer-status");
   expect(button.parentElement?.nextElementSibling).toBe(element("ribbon-settings-btn"));
   expect(button.classList.contains("ribbon-icon")).toBe(true);
-  expect(button.querySelector('[data-mgc="mgc_layers_line"]')).not.toBeNull();
+  expect(button.querySelector('[data-mgc="mgc_inbox_sparkles_line"]')).not.toBeNull();
   expect(button.getAttribute("aria-label")).toBe("自动整理已关");
   expect(button.querySelector(".ks-organizer-ring")).toBeNull();
   act(() => organizerStore.setState({ enabled: true, ready: true }));

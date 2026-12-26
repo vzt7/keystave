@@ -63,7 +63,7 @@ export function OrganizerRibbonButton({ badge, reviews, locked, disabled, onClic
         data-tone={tone} data-progress={progress ? (meter ? "known" : "indeterminate") : undefined}
         aria-haspopup="dialog" aria-label={description} onClick={onClick}
         render={<button type="button" disabled={locked || disabled} />}>
-        <Icon name="layers" />
+        <Icon name="inboxSparkles" />
         {progress && (
           <svg className="ks-organizer-ring" aria-hidden="true" viewBox="0 0 28 28" fill="none" strokeWidth="1.6">
             <circle cx="14" cy="14" r="12" stroke="var(--status-info)" opacity=".24" />

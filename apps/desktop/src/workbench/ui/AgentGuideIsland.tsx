@@ -74,7 +74,7 @@ export function AgentGuideIsland() {
           aria-pressed={following} aria-label={t("agent.guideFollow")}
           title={t(following ? "agent.guideFollowTip" : "agent.guideReferencesTip")}
           onClick={() => setAgentFollowing(!following)}>
-          <Icon name={following ? "eye" : "eyeOff"} />
+          <Icon name={following ? "navigation" : "eyeOff"} />
           <span className="ks-guide-label" aria-live="polite">
             {t(following ? "agent.guidePause" : "agent.guideReferences")}
           </span>
@@ -96,7 +96,7 @@ export function AgentGuideIsland() {
             title={settings} aria-label={settings} data-split={!!direct}>
             {!direct && (
               <>
-                <Icon name={following || mcp ? "eye" : "eyeOff"} />
+                <Icon name={following || mcp ? "navigation" : "eyeOff"} />
                 <span className="ks-guide-label">{summary}</span>
               </>
             )}

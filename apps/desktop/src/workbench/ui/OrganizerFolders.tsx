@@ -8,7 +8,7 @@ import { includes, invalidFolder, leaf, parent, selectTree, under, type Folder, 
 import { renameCaptureFolder, setCaptureFolder } from "../agent/organizer.ts";
 
 export const fmt = (n: number) => n.toLocaleString("en-US");
-const notes = (n: number) => tf("organizer.total", { n: fmt(n) });
+const notes = (n: number) => tf(n === 1 ? "organizer.totalOne" : "organizer.total", { n: fmt(n) });
 export interface FolderProps {
   index: FolderIndex;
   capture: string;
@@ -70,8 +70,10 @@ function FolderTree({ index, capture, project, selection, saving, pick, change, 
     setOnly(false);
   }
   const find = only ? t("organizer.findSelected") : tf("organizer.find", { n: fmt(index.count) });
+  // The root is indexed too. A lone Inbox needs no search or selection filter.
+  const single = pick === undefined && index.folders.size === 2 && !flat;
   return <div className="ks-folder-browser">
-    <div className="ks-org-row">
+    {!single && <div className="ks-org-row">
       <div className="ks-folder-search">
         <Icon name="search" />
         <Input ref={search} type="text" value={query} aria-label={find} placeholder={find} autoComplete="off"
@@ -88,8 +90,8 @@ function FolderTree({ index, capture, project, selection, saving, pick, change, 
         <Icon name="folderPlus" />{t("capture.newFolder")}</Button> :
         <Button id="organizer-selected" variant={only ? "secondary" : "outline"} size="sm" aria-pressed={only}
           onClick={() => { setQuery(""); setOnly(!only); }}>{only && <Icon name="check" />}{t("organizer.selectedOnly")}</Button>}
-    </div>
-    <div className="ks-folder-tree" ref={list} role="group" aria-label={t(pick ? "capture.location" : "organizer.folder")}>
+    </div>}
+    <div className="ks-folder-tree" data-single={single} ref={list} role="group" aria-label={t(pick ? "capture.location" : "organizer.folder")}>
       {!rows.length && <p className="ks-org-empty">{t(only && !query ? "organizer.emptyFolder" : "organizer.noResults")}</p>}
       {rows.map(({ path, total, selected, children, checked, mixed, exists }) => {
         const open = expanded.has(path);
@@ -98,7 +100,7 @@ function FolderTree({ index, capture, project, selection, saving, pick, change, 
         const excluded = only && selection.rules.get(path) === false;
         return <div key={path} className="ks-folder-line" data-flat={flat}
           style={{ paddingInlineStart: flat ? 0 : Math.min(path.split("/").length - 1, 6) * 1.2 + "em" }}>
-          {!flat && (children.length ?
+          {!single && !flat && (children.length ?
             <Button variant="ghost" size="icon-xs" aria-expanded={open} aria-label={tf(open ? "organizer.collapse" : "organizer.expand", { path })}
               onClick={() => {
                 const dirs = new Set(expanded);
@@ -122,7 +124,7 @@ function FolderTree({ index, capture, project, selection, saving, pick, change, 
               </span>
               {flat && <small>{[project, parent(path)].filter(Boolean).join("/").split("/").join(" / ")}</small>}
             </span>
-            <small>{partial && selected > 0 ? fmt(selected) + " / " : ""}{notes(total)}</small>
+            {(!single || total > 0) && <small>{partial && selected > 0 ? fmt(selected) + " / " : ""}{notes(total)}</small>}
           </label>
           {flat && <Button size="icon-xs" variant="ghost" aria-label={tf("organizer.locate", {path})} onClick={() => locate(path)}>
             <Icon name="chevronDown" className="-rotate-90" /></Button>}
@@ -136,25 +138,27 @@ export function ScopePicker(props: FolderProps & { change: (selection: Selection
   const { selection, change, capture, index, saving } = props;
   const { entire, rules } = selection;
   const total = index.root.selected;
-  return <>
-    <div className="grid gap-2">
+  const chosen = entire || rules.size > 0;
+  return <section className="ks-org-scope">
+    <div className="ks-org-row justify-between flex-wrap">
       <h3>{t("organizer.scope")}</h3>
-      <div className="ks-org-modes">
-        {[false, true].map(all => <label key={String(all)}>
-          <input id={all ? "organizer-all" : "organizer-one"} type="radio" name="organizer-mode" className="ks-org-option"
-            checked={entire === all} disabled={saving} onChange={() => change({ entire: all, rules })} />
-          {t(all ? "organizer.all" : "organizer.folder")}{all && <small>{notes(index.root.total)}</small>}
-        </label>)}
-      </div>
+      <small role="status" className={chosen ? undefined : "ks-org-warning"}>
+        {total ? tf("organizer.selected", { notes: notes(total) }) :
+          t(chosen ? "organizer.pendingFirst" : "organizer.emptyFolder")}
+      </small>
+    </div>
+    <div className="ks-org-modes">
+      {[false, true].map(all => <label key={String(all)}>
+        <input id={all ? "organizer-all" : "organizer-one"} type="radio" name="organizer-mode" className="ks-org-option"
+          checked={entire === all} disabled={saving} onChange={() => change({ entire: all, rules })} />
+        {t(all ? "organizer.all" : "organizer.folder")}{all && index.root.total > 0 && <small>{notes(index.root.total)}</small>}
+      </label>)}
     </div>
     {!entire && <FolderTree {...props} change={(path, flag) => change({ entire, rules: selectTree(rules, path, flag) })} />}
-    <div className="ks-org-summary" aria-live="polite">
-      <h3>{total ? tf("organizer.selected", { n: fmt(total) }) :
-        t(entire || rules.size ? "organizer.pendingFirst" : "organizer.emptyFolder")}</h3>
-      <p>{t(entire ? "organizer.allHint" : "organizer.folderHint")}</p>
-      {!entire && rules.size > 0 && !includes(rules, capture) && <p className="ks-org-warning">{tf("organizer.notIncluded", { path: capture })}</p>}
-    </div>
-  </>;
+    <small>{t(entire ? "organizer.allHint" : "organizer.folderHint")}</small>
+    {!entire && rules.size > 0 && !includes(rules, capture) &&
+      <small role="status" className="ks-org-warning">{tf("organizer.notIncluded", { path: capture })}</small>}
+  </section>;
 }
 
 export function DestinationPicker(props: FolderProps & {

@@ -165,6 +165,53 @@ test("saving one message omits private reasoning, references and other transcrip
 
 const folder = (name: string) => document.querySelector<HTMLInputElement>('.ks-folder-tree input[value="' + name + '"]')!;
 
+test("a lone Inbox has a compact scope and an installed E5 stays separate from Agent setup", async () => {
+  vi.stubGlobal("__TAURI__", { core: { invoke: vi.fn(async () => ({ model: "ready", allowed: false })) } });
+  await act(async () => element("top-organizer-status").click());
+  const dialog = element("organizer-dialog");
+  expect(folder("Inbox").checked).toBe(true);
+  expect(dialog.querySelector(".ks-folder-search")).toBeNull();
+  expect(dialog.querySelector(".ks-org-scope [role=status]")?.textContent).toContain("暂无笔记");
+  const matching = dialog.querySelector(".ks-org-matching")!;
+  expect(matching.querySelector("[role=status]")?.textContent).toContain("已安装");
+  expect(matching.textContent).toContain("离线匹配");
+  expect(matching.querySelector("[data-embedding-action]")).toBeNull();
+  const footer = dialog.querySelector("[data-slot=dialog-footer]")!;
+  expect(footer.textContent).toContain("配置 Agent 语言模型");
+  expect(footer.textContent).not.toContain("高危操作确认");
+  fireEvent.click(folder("Inbox"));
+  expect(dialog.querySelector(".ks-org-scope [role=status]")?.textContent).toContain("请至少选择");
+  expect(configureOrganizer).not.toHaveBeenCalled();
+});
+
+test("the scope count tracks a single note and the entire project", async () => {
+  wb.currentLang = "en";
+  act(() => update({
+    vault_files: [{ rel_path: "sources/Inbox/first.md" }, { rel_path: "sources/second.md" }],
+  } as RuntimeSnapshot));
+  await act(async () => element("top-organizer-status").click());
+  const summary = element("organizer-dialog").querySelector(".ks-org-scope [role=status]")!;
+  expect(summary.textContent).toBe("1 note selected");
+  fireEvent.click(element("organizer-all"));
+  expect(summary.textContent).toBe("2 notes selected");
+});
+
+test("an available Agent model only prompts for missing permissions and multiple folders keep search", () => {
+  act(() => update({
+    agent_permission: "confirm_writes", source_dirs: ["Inbox", "Research"],
+    byok: { byok_configured: true, effective_config: { enabled: true, model: "notes" } },
+  } as RuntimeSnapshot));
+  fireEvent.click(element("top-organizer-status"));
+  const dialog = element("organizer-dialog");
+  expect(dialog.querySelector(".ks-folder-search")).not.toBeNull();
+  expect(dialog.querySelector("#organizer-selected")).not.toBeNull();
+  const footer = dialog.querySelector("[data-slot=dialog-footer]")!;
+  expect(footer.textContent).toContain("高危操作确认");
+  expect(footer.textContent).toContain("完全自主");
+  expect(footer.textContent).not.toContain("语言模型");
+  expect(element("organizer-next")).toBeNull();
+});
+
 test("directory changes work without a model, while model consent is explicit and scope-bound", async () => {
   fireEvent.click(element("capture-mode-note"));
   fireEvent.click(element("capture-destination"));

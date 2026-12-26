@@ -199,14 +199,21 @@ async function run(s: Session, action?: Action) {
   }
 }
 
+export function organizerRequirements(snap: RuntimeSnapshot) {
+  const cfg = snap.byok?.effective_config;
+  const needsModel = !cfg?.enabled || !cfg.model || !snap.byok?.byok_configured;
+  const needsPermission = gateFor(normalizePermission(snap.agent_permission), classifyToolCall(ORGANIZE, {})) !== "allow";
+  return { needsModel, needsPermission };
+}
+
 export function syncOrganizer(snap: RuntimeSnapshot, force = false) {
   const scope = projectScope(snap);
   const project = JSON.stringify(scope);
   const cfg = snap.byok?.effective_config;
   const model = { model: cfg?.model ?? "", provider: cfg?.provider ?? "", base_url: cfg?.base_url ?? "" };
   const revision = snap.revisions?.config ?? 0;
-  const ready = !!cfg?.enabled && !!model.model && !!snap.byok?.byok_configured &&
-    gateFor(normalizePermission(snap.agent_permission), classifyToolCall(ORGANIZE, {})) === "allow";
+  const { needsModel, needsPermission } = organizerRequirements(snap);
+  const ready = !needsModel && !needsPermission;
   const key = JSON.stringify([project, revision, model, ready]);
   const files = snap.revisions?.files ?? 0;
   if (!scope.project_root || scope.branch_id !== "main" || snap.read_only_newer_format || !getTauriInvoke()) {

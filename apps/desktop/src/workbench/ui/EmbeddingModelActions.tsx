@@ -12,10 +12,11 @@ import { isNativeTauriWindow } from "../core/ipc.ts";
 
 /** Settings and Auto-organize install files only. The guide can also opt into Chat and MCP. */
 export function EmbeddingModelActions({
-  lang, manageDownloads = false,
+  lang, manageDownloads = false, compact = false,
 }: {
   lang: "zh" | "en";
   manageDownloads?: boolean;
+  compact?: boolean;
 }) {
   const { loaded, model, busy, error, allowed } = useStore(embeddingSetupStore);
   useEffect(() => { void refreshEmbeddingSetup(); }, []);
@@ -38,8 +39,16 @@ export function EmbeddingModelActions({
   return (
     <div className="ks-embedding-model" data-embedding-model-state={model}>
       <div className="ks-embedding-copy">
-        <strong>{text("embedding.model")}</strong>
-        <div role="status">{text(detail)}</div>
+        {compact && detail === "embedding.ready" ? (
+          <div role="status" className="ks-org-model">
+            <span className="ks-status-chip" data-tone="active" data-size="compact">{text("organizer.installed")}</span>
+            <span>{text("organizer.offlineHint")}</span>
+          </div>
+        ) : <>
+          {!compact && <strong>{text("embedding.model")}</strong>}
+          {compact && canDownload && !preview && <div>{text("organizer.downloadHint")}</div>}
+          <div role="status">{text(detail)}</div>
+        </>}
       </div>
       {!preview && (canImport || canRevoke) && (
         <div className="ks-embedding-actions">

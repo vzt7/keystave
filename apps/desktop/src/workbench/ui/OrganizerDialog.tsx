@@ -12,7 +12,7 @@ import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts
 import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
 import { captureScope } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval, type OrganizerProgress } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, organizerRequirements, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval, type OrganizerProgress } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -194,6 +194,12 @@ export function OrganizerDialog(props: Props) {
   const retryDownload = overview && state.retrieval === "local" && state.progress?.model === "offline" && !state.retryable;
   const canRetry = (state.retryable || retryDownload) && state.enabled && state.ready && !state.busy;
   const settings = screen === "settings";
+  const { needsModel, needsPermission } = organizerRequirements(snapshot);
+  const requirement = needsPermission
+    ? tf(needsModel ? "organizer.requirements" : "organizer.permissionRequired", {
+        risky: t("onboarding.permConfirmRisky"), auto: t("onboarding.permAutonomous"),
+      })
+    : t("organizer.modelRequired");
   const title = {
     settings: t(state.enabled || state.configured ? "organizer.settings" : "organizer.start"),
     overview: browse?.topic || t(browse ? "organizer.linkList" : "organizer.title"),
@@ -259,27 +265,23 @@ export function OrganizerDialog(props: Props) {
           {settings && <>
             {state.reauthorize && <p role="status">{t("organizer.renewHint")}</p>}
             <ScopePicker {...shared} change={change} />
-            <div className="ks-org-row justify-between">
-              <label htmlFor="organizer-retrieval">{t("organizer.retrieval")}</label>
-              <Select value={retrieval} disabled={saving} onValueChange={value => { if (value) setRetrieval(value); }}>
-                <SelectTrigger id="organizer-retrieval" className="w-fit">{t(`organizer.retrieval.${retrieval}`)}</SelectTrigger>
-                <SelectContent>{(["local", "plugin", "off"] as const).map(mode =>
-                  <SelectItem key={mode} value={mode}>{t(`organizer.retrieval.${mode}`)}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-            {retrieval === "local" && <>
-              <small>{t("organizer.downloadHint")}</small>
-              <EmbeddingModelActions lang={wb.currentLang === "en" ? "en" : "zh"} />
-            </>}
-            {retrieval === "plugin" && <div className="ks-org-row justify-between">
-              <p>{needsPlugin ? t("organizer.enablePlugin") : matchingHint ?? t("organizer.pluginHint")}</p>
-              <Button variant="ghost" size="sm" onClick={() => { close(); openSettingsModalAtTab("plugins"); }}>
-                {t("organizer.pluginSettings")}<Icon name="arrowRight" />
-              </Button>
-            </div>}
-            {!state.ready && <p>{tf("organizer.requirements", {
-              risky: t("onboarding.permConfirmRisky"), auto: t("onboarding.permAutonomous"),
-            })}</p>}
+            <section className="ks-org-matching">
+              <div className="ks-org-row justify-between flex-wrap">
+                <label htmlFor="organizer-retrieval">{t("organizer.retrieval")}</label>
+                <Select value={retrieval} disabled={saving} onValueChange={value => { if (value) setRetrieval(value); }}>
+                  <SelectTrigger id="organizer-retrieval" className="w-fit">{t(`organizer.retrieval.${retrieval}`)}</SelectTrigger>
+                  <SelectContent>{(["local", "plugin", "off"] as const).map(mode =>
+                    <SelectItem key={mode} value={mode}>{t(`organizer.retrieval.${mode}`)}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              {retrieval === "local" && <EmbeddingModelActions compact lang={wb.currentLang === "en" ? "en" : "zh"} />}
+              {retrieval === "plugin" && <div className="ks-org-row justify-between">
+                <p>{needsPlugin ? t("organizer.enablePlugin") : matchingHint ?? t("organizer.pluginHint")}</p>
+                <Button variant="ghost" size="sm" onClick={() => { close(); openSettingsModalAtTab("plugins"); }}>
+                  {t("organizer.pluginSettings")}<Icon name="arrowRight" />
+                </Button>
+              </div>}
+            </section>
           </>}
           {screen === "confirm" && <>
             <div className="grid gap-2">
@@ -316,17 +318,22 @@ export function OrganizerDialog(props: Props) {
           {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose}
             acknowledge={id => void submit(() => acknowledgeReview(id), state.review.length === 1)} />}
         </div>
-        {settings && <DialogFooter className="flex-row flex-wrap items-center">
+        {settings && <DialogFooter className="ks-org-setup-footer flex-row flex-wrap items-center">
+          {!state.ready && <small className="ks-org-requirement">
+            <Icon name={needsModel ? "robot" : "shieldAlert"} />{requirement}
+          </small>}
           {state.enabled && <Button id="organizer-pause" className="mr-auto" variant="ghost" disabled={saving}
             onClick={() => go("pause")}>{t("organizer.pause")}</Button>}
-          {changed && <Button variant="ghost" onClick={back}>{t("modal.cancelBtn")}</Button>}
-          {!state.ready ?
-            <Button disabled={saving} onClick={() => { close(); openSettingsModalAtTab("byok"); }}>
-              {t("organizer.modelSettings")}<Icon name="arrowRight" />
-            </Button> :
-            <Button id="organizer-next" disabled={saving || invalid || (changed && needsPlugin)} onClick={() => changed ? go("confirm") : close()}>
-              {t(changed ? "organizer.next" : "organizer.doneBtn")}{changed && <Icon name="arrowRight" />}
-            </Button>}
+          <div className="ks-org-row ml-auto flex-wrap justify-end">
+            {changed && <Button variant="ghost" onClick={back}>{t("modal.cancelBtn")}</Button>}
+            {!state.ready ?
+              <Button disabled={saving} onClick={() => { close(); openSettingsModalAtTab("byok"); }}>
+                {t(needsModel ? "organizer.modelSettings" : "settings.agentPermissionLabel")}<Icon name="arrowRight" />
+              </Button> :
+              <Button id="organizer-next" disabled={saving || invalid || (changed && needsPlugin)} onClick={() => changed ? go("confirm") : close()}>
+                {t(changed ? "organizer.next" : "organizer.doneBtn")}{changed && <Icon name="arrowRight" />}
+              </Button>}
+          </div>
         </DialogFooter>}
         {(screen === "confirm" || screen === "pause") && <DialogFooter className="flex-row flex-wrap">
           <Button variant="ghost" disabled={saving} onClick={back}>{t(screen === "pause" ? "modal.cancelBtn" : "organizer.adjust")}</Button>

@@ -33,7 +33,6 @@ import {
   resolveConfiguredMcpClientIds,
   resolveDefaultOnboardingMcpClient,
   resolveOnboardingMcpExternalStatus,
-  resolveOnboardingPresetModels,
   resolveReadyHeroTargets,
   resolveRecommendedOnboardingTrack,
   shouldAutoOpenFirstRunOnboarding,
@@ -286,8 +285,8 @@ beforeEach(() => {
                 global_config: {
                   enabled: Boolean(payload.enabled ?? true),
                   provider: String(payload.provider ?? "openai-compatible"),
-                  model: String(payload.model ?? "qwen2.5:14b"),
-                  models: (payload.models as string[] | undefined) ?? [String(payload.model ?? "qwen2.5:14b")],
+                  model: String(payload.model ?? ""),
+                  models: (payload.models as string[] | undefined) ?? [String(payload.model ?? "")],
                   base_url: String(payload.base_url ?? "http://127.0.0.1:11434/v1"),
                   api_key_set: Boolean(payload.api_key),
                   api_key_hint: "",
@@ -306,8 +305,8 @@ beforeEach(() => {
                 effective_config: {
                   enabled: Boolean(payload.enabled ?? true),
                   provider: String(payload.provider ?? "openai-compatible"),
-                  model: String(payload.model ?? "qwen2.5:14b"),
-                  models: (payload.models as string[] | undefined) ?? [String(payload.model ?? "qwen2.5:14b")],
+                  model: String(payload.model ?? ""),
+                  models: (payload.models as string[] | undefined) ?? [String(payload.model ?? "")],
                   base_url: String(payload.base_url ?? "http://127.0.0.1:11434/v1"),
                   api_key_set: Boolean(payload.api_key),
                   api_key_hint: "",
@@ -398,6 +397,7 @@ async function showSearchStep(track: "builtin" | "mcp" | "both") {
   await act(async () => { openFirstRunOnboarding({ source: "manual" }); });
   fireEvent.click(document.querySelector(`[data-onboarding-track="${track}"]`)!);
   fireEvent.click(byId("onboarding-step1-next-btn"));
+  if (track !== "mcp") fireEvent.click(byId("onboarding-apply-local-btn"));
   await act(async () => { fireEvent.click(byId("onboarding-step2-primary-btn")); });
   if (track === "both") {
     expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", subtab: "mcp" });
@@ -725,18 +725,36 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
   ).toBe(true);
 });
 
-test("cloud onboarding presets stay blank until their endpoint returns a model", () => {
-  for (const preset of [
-    { id: "deepseek", provider: "openai-compatible", catalogProvider: "deepseek" },
-    { id: "openrouter", provider: "openai-compatible", catalogProvider: "openrouter" },
-    { id: "openai", provider: "openai", catalogProvider: "openai" },
-  ] as const) {
-    const models = resolveOnboardingPresetModels(preset);
-    expect(models).toEqual([]);
+test("discovery and preset changes offer models without choosing one for the user", async () => {
+  await openBuiltinStep();
+  const field = byId<HTMLInputElement>("onboarding-byok-model");
+  const meta = byId("onboarding-topo-builtin-meta");
+  expect(field.value).toBe("");
+  expect(meta.textContent).toBe("未选择");
+  expect(document.querySelectorAll("[data-onboarding-pick-model]")).toHaveLength(2);
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  expect(byId("onboarding-byok-status").textContent).toContain("请选择模型");
+  expect(ipcCalls).toEqual([]);
+
+  fireEvent.click(document.querySelector('[data-onboarding-pick-model="deepseek-r1:14b"]')!);
+  expect(meta.textContent).toBe("deepseek-r1:14b");
+  fireEvent.click(byId("onboarding-step2-back-btn"));
+  fireEvent.click(document.querySelector('[data-onboarding-track="mcp"]')!);
+  expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')!.hidden).toBe(true);
+  fireEvent.click(document.querySelector('[data-onboarding-track="both"]')!);
+  expect(meta.textContent).toBe("deepseek-r1:14b");
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+
+  for (const preset of ["lmstudio", "ollama", "deepseek", "openrouter", "openai"]) {
+    fireEvent.click(document.querySelector(`[data-onboarding-preset="${preset}"]`)!);
+    expect(field.value).toBe("");
+    expect(meta.textContent).toBe("未选择");
   }
-  expect(
-    resolveOnboardingPresetModels({ id: "lmstudio", provider: "openai-compatible", model: "local-model" }),
-  ).toEqual(["local-model"]);
+  fireEvent.click(byId("onboarding-apply-local-btn"));
+  expect(field.value).toBe("qwen2.5:14b");
+  expect(meta.textContent).toBe(field.value);
+  fireEvent.change(byId("onboarding-byok-baseurl"), { target: { value: "http://localhost:9080/v1" } });
+  expect(meta.textContent).toBe("未选择");
 });
 
 test("auto-opens on fresh install and can be skipped and reopened manually", async () => {
@@ -884,7 +902,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   // Select DeepSeek preset -> updates live topology readout & blocks save without API key.
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
   expect(byId<HTMLInputElement>("onboarding-byok-baseurl").value).toBe("https://api.deepseek.com/v1");
-  expect(byId("onboarding-topo-builtin-meta").textContent).toBe("");
+  expect(byId("onboarding-topo-builtin-meta").textContent).toBe("未选择");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(byId("onboarding-byok-status").getAttribute("data-state")).toBe("error");
@@ -905,9 +923,10 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   expect(agentPermRow.querySelector(".ks-onb-perm-slider")).not.toBeNull();
   expect(agentPermRow.getAttribute("data-active-perm-index")).toBe("2");
   fireEvent.change(apiKeyEl, { target: { value: "sk-deepseek-secret-1234" } });
+  fireEvent.change(byId("onboarding-byok-model"), { target: { value: "deepseek-chat" } });
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-agent-perm="confirm_writes"]')!);
   expect(agentPermRow.getAttribute("data-active-perm-index")).toBe("1");
-  expect(byId("onboarding-topo-perm-meta").textContent).toContain("写入前确认");
+  expect(byId("onboarding-topo-agent-perm-meta").textContent).toContain("写入前确认");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await skipSearchStep();
@@ -964,6 +983,7 @@ test("both tracks require a saved built-in draft even via controller calls or ke
   expect(firstRunOnboardingStore.getState()).toMatchObject({ step: "configure", subtab: "builtin" });
   expect(ipcCalls).toEqual([]);
 
+  fireEvent.click(byId("onboarding-apply-local-btn"));
   fireEvent.keyDown(byId("ks-first-run-onboarding"), { key: "Enter", metaKey: true });
   await vi.waitFor(() => expect(firstRunOnboardingStore.getState().subtab).toBe("mcp"));
   fireEvent.click(byId("onboarding-step2-back-btn"));
@@ -986,6 +1006,7 @@ test("both tracks recheck saved permissions before writing MCP settings", async 
   act(() => openFirstRunOnboarding({ source: "manual" }));
   fireEvent.click(document.querySelector('[data-onboarding-track="both"]')!);
   fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.change(byId("onboarding-byok-model"), { target: { value: "local-chat" } });
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   await vi.waitFor(() => expect(firstRunOnboardingStore.getState().subtab).toBe("mcp"));
   fireEvent.click(document.querySelector('[data-onboarding-mcp-perm="read_only"]')!);
@@ -1024,7 +1045,7 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   expect(byId("onboarding-config-subtabs").hidden).toBe(false);
 
   // Built-in local Ollama saves without API key and switches subtab to MCP.
-  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')!);
+  fireEvent.click(byId("onboarding-apply-local-btn"));
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await vi.waitFor(() => {
@@ -1119,7 +1140,14 @@ test("MCP-only setup ignores an existing built-in model and points back to the a
   hudStore.getState().setSnapshot(snap);
   wireFirstRunOnboarding({ onSwitchLanguage: applyLanguage });
   act(() => openFirstRunOnboarding({ source: "manual" }));
+  const builtin = document.querySelector<HTMLElement>('[data-spec-row="builtin"]')!;
+  expect(builtin.hidden).toBe(true);
+  fireEvent.click(document.querySelector('[data-onboarding-track="builtin"]')!);
+  expect(builtin.hidden).toBe(false);
+  expect(byId("onboarding-topo-builtin-meta").textContent).toBe("qwen2.5:14b");
+  fireEvent.click(document.querySelector('[data-onboarding-track="mcp"]')!);
   fireEvent.click(byId("onboarding-step1-next-btn"));
+  expect(builtin.hidden).toBe(true);
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   fireEvent.click(searchButton("later"));
   expect(summarySections()).toEqual(["mcp", "mcp-perm", "search"]);
@@ -1248,7 +1276,7 @@ test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 4
   expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("builtin");
 
   // Save local Ollama and skip search setup to reach the summary.
-  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')!);
+  fireEvent.click(byId("onboarding-apply-local-btn"));
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   await skipSearchStep();
 
@@ -1421,6 +1449,9 @@ test("default MCP track advances directly to Step 2 MCP panel without extra sele
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="both"]')!);
   expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')!.hidden).toBe(false);
   expect(document.querySelector<HTMLElement>('[data-spec-row="mcp"]')!.hidden).toBe(false);
+  expect(byId("onboarding-topo-builtin-meta").textContent).toBe("未选择");
+  expect(byId("onboarding-topo-agent-perm-meta").textContent).toBe("高危操作确认");
+  expect(byId("onboarding-topo-mcp-perm-meta").textContent).toBe("写入前确认");
 
   fireEvent.keyDown(overlay, { key: "ArrowDown" });
   expect(overlay.getAttribute("data-onboarding-active-track")).toBe("mcp");
@@ -1738,6 +1769,7 @@ test.each(["back", "skip"])("a delayed model list cannot save after %s, even on 
 
 test("back during a dispatched save prevents follow-up permission writes and navigation", async () => {
   await openBuiltinStep();
+  fireEvent.click(byId("onboarding-apply-local-btn"));
   fireEvent.click(document.querySelector('[data-onboarding-agent-perm="read_only"]')!);
   const resume = pauseIpc("configure_byok_provider");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
@@ -1762,6 +1794,7 @@ test("a late MCP permission reply cannot finish a skipped guide", async () => {
 
 test.each(["model", "apikey"])("changing the %s clears successful and in-flight connection checks", async (field) => {
   await openBuiltinStep();
+  fireEvent.click(byId("onboarding-apply-local-btn"));
   const testBtn = byId("onboarding-test-connection-btn");
   const input = byId(`onboarding-byok-${field}`);
   fireEvent.click(testBtn);
@@ -1784,6 +1817,8 @@ test.each([
 ] as const)("an undetected local provider can be saved with %s connection status", async (state, label) => {
   mockProbe.local_runtimes = [];
   await openBuiltinStep();
+  expect(byId<HTMLInputElement>("onboarding-byok-model").value).toBe("");
+  fireEvent.change(byId("onboarding-byok-model"), { target: { value: "offline-chat" } });
   if (state !== "untested") {
     connectionOk = state === "verified";
     fireEvent.click(byId("onboarding-test-connection-btn"));
@@ -1791,7 +1826,7 @@ test.each([
   }
   fireEvent.click(byId("onboarding-step2-primary-btn"));
   await skipSearchStep();
-  expect(byId("onboarding-summary-list").textContent).toContain(`${label}（qwen2.5:14b）`);
+  expect(byId("onboarding-summary-list").textContent).toContain(`${label}（offline-chat）`);
   expect(readyWaveLinked()).toBe(state === "verified" ? "true" : "false");
   expect(ipcCalls.filter(({ command }) => command === "byok_test_connection")).toHaveLength(state === "untested" ? 0 : 1);
 });
@@ -1917,6 +1952,9 @@ test("Step 2 built-in presets and Step 4 builtin hero unify on ModelProviderLogo
   // Pick DeepSeek, provide a key, and advance to Step 4: hero & summary show DeepSeek logo.
   fireEvent.click(presetsRoot.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
   fireEvent.change(byId("onboarding-byok-apikey"), { target: { value: "sk-deepseek-test" } });
+  fireEvent.click(byId("onboarding-fetch-models-btn"));
+  await vi.waitFor(() => expect(firstRunOnboardingStore.getState().fetchingModels).toBe(false));
+  fireEvent.click(document.querySelector('[data-onboarding-pick-model="deepseek-chat"]')!);
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await skipSearchStep();
@@ -1952,13 +1990,16 @@ test("cloud preset refreshes endpoint models when a saved BYOK credential is alr
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
 
   await vi.waitFor(() => {
-    expect(byId<HTMLInputElement>("onboarding-byok-model").value).toBe("deepseek-chat");
+    expect(firstRunOnboardingStore.getState().fetchedModels).toEqual(["deepseek-chat", "deepseek-reasoner"]);
   });
-  expect(byId<HTMLInputElement>("onboarding-byok-model").value).not.toBe(
-    resolveOnboardingPresetModels({
-      id: "deepseek",
-      provider: "openai-compatible",
-      catalogProvider: "deepseek",
-    })[0],
-  );
+  const model = byId<HTMLInputElement>("onboarding-byok-model");
+  expect(model.value).toBe("");
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => expect(byId("onboarding-byok-status").textContent).toContain("请选择模型"));
+  expect(model.value).toBe("");
+  fireEvent.change(model, { target: { value: "unlisted" } });
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => expect(byId("onboarding-byok-status").textContent).toContain("请重新选择"));
+  expect(model.value).toBe("unlisted");
+  expect(ipcCalls.some(c => c.command === "configure_byok_provider")).toBe(false);
 });

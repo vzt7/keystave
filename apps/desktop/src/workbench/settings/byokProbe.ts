@@ -113,8 +113,6 @@ function reportFailure(text: string, manual: boolean) {
 export interface RefreshByokModelsOptions {
   /** Skip when the list for this endpoint is already loaded (opening the pane, switching scope). */
   auto?: boolean;
-  /** After a provider preset switch: drop the preset's guessed models the provider does not list. */
-  prunePresetModels?: boolean;
   /** The fetch button: hold the busy state briefly and toast a failure, so a click never looks ignored. */
   explicit?: boolean;
 }
@@ -176,7 +174,7 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
     if (seq !== probeSeq) return;
     const curr = byokSettingsStore.getState();
     let activeModel = curr.activeModel;
-    if (options.prunePresetModels || (manual && !curr.modelInput.trim() && !activeModel)) {
+    if (manual && !curr.modelInput.trim() && !activeModel) {
       const next = reconcileByokModelsWithRemote(curr.models, curr.activeModel, models);
       wb.editingByokModels = next.models;
       wb.editingActiveModel = next.activeModel;

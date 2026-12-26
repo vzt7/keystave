@@ -31,14 +31,8 @@ import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
-function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: string } {
-  if (prov === "openai") {
-    return {
-      baseUrl: "https://api.openai.com/v1",
-      model: "",
-    };
-  }
-  return { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" };
+function presetBaseUrl(prov: PiProviderKind): string {
+  return prov === "openai" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434/v1";
 }
 
 export function AgentQuickConfirmPopoverPortal() {
@@ -139,7 +133,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   const [quickProvider, setQuickProvider] = useState<PiProviderKind>("openai-compatible");
   const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:11434/v1");
   const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("qwen2.5:14b");
+  const [model, setModel] = useState("");
   const [quickPhase, setQuickPhase] = useState<"idle" | "listing" | "saving">("idle");
   const quickRequest = useRef(0);
   const settingsOpen = useStore(dialogStore, (s) => s.settings.open);
@@ -208,13 +202,12 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   }, [snap?.active_project_id, snap?.active_project_root, settingsOpen]);
 
   const selectQuickProvider = (prov: PiProviderKind) => {
-    if (prov === quickProvider && defaultPresetValues(prov).baseUrl === baseUrl.trim()) return;
+    if (prov === quickProvider && presetBaseUrl(prov) === baseUrl.trim()) return;
     cancelQuick();
     setApiKey("");
     setQuickProvider(prov);
-    const defaults = defaultPresetValues(prov);
-    setBaseUrl(defaults.baseUrl);
-    setModel(defaults.model);
+    setBaseUrl(presetBaseUrl(prov));
+    setModel("");
     const envHit = wb.agentEnvProbe?.env_keys?.find((k) => k.provider === prov && k.present);
     setQuickStatus({
       text: envHit ? t("agent.quickEnvHint").replace("{env}", envHit.env_var) : "",
@@ -232,11 +225,11 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     const cleanUrl = params.baseUrl.trim() || "http://127.0.0.1:11434/v1";
     const cleanKey = params.apiKey?.trim() || undefined;
     // A detected provider credential belongs to the preset, never an arbitrary edited URL.
-    const detectedEnvVar = !cleanKey && cleanUrl === defaultPresetValues(params.provider).baseUrl
+    const detectedEnvVar = !cleanKey && cleanUrl === presetBaseUrl(params.provider)
       ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === params.provider && k.present)?.env_var
       : undefined;
     const isLocal = isLocalChatEndpoint(params.provider, cleanUrl);
-    let cleanModel = params.model.trim() || (isLocal ? "qwen2.5:14b" : "");
+    let cleanModel = params.model.trim();
     const config = {
       scope: "global" as const,
       provider: params.provider,
@@ -261,8 +254,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
         cleanModel ||= models[0]?.trim() ?? "";
       }
       if (!cleanModel) {
-        const text = lang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
-        setQuickStatus({ state: "error", text });
+        setQuickStatus({ state: "error", text: t("settings.byokChooseModel") });
         return;
       }
       setQuickPhase("saving");
@@ -556,7 +548,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                         <input
                           type="text"
                           id="agent-quick-model-input"
-                          placeholder="qwen2.5:14b / provider-model-id"
+                          placeholder="provider-model-id"
                           value={model}
                           spellCheck={false}
                           autoComplete="off"

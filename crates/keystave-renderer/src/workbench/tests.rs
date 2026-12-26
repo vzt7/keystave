@@ -56,6 +56,32 @@ fn disabled_router_view_clears_legacy_chat_models() {
 }
 
 #[test]
+fn local_setup_never_invents_a_chat_model() {
+    let home = tempfile::tempdir().unwrap();
+    let mut wb =
+        WorkbenchController::new_with_home(home.path().to_owned(), None, 320, 240).unwrap();
+    for (enabled, model) in [(true, ""), (true, "chosen"), (false, "chosen")] {
+        wb.configure_byok_provider(
+            "global",
+            false,
+            enabled,
+            "ollama",
+            model,
+            vec![model.into()],
+            "http://127.0.0.1:11434/v1",
+            None,
+            None,
+        )
+        .unwrap();
+        let saved = wb.effective_router_config();
+        let configured = enabled && !model.is_empty();
+        assert_eq!(wb.resolve_byok_snapshot().byok_configured, configured);
+        assert_eq!(saved.model, if configured { model } else { "" });
+        assert_eq!(saved.models, if configured { vec![model] } else { vec![] });
+    }
+}
+
+#[test]
 fn stored_key_only_survives_an_unchanged_endpoint() {
     let existing = router("openai", "https://api.openai.com/v1", "sk-keep");
     assert_eq!(

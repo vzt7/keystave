@@ -157,6 +157,12 @@ test("AgentLaunchpadIsland renders single-column tabs, auto-selects MCP when con
   expect(document.getElementById("agent-launchpad-mcp-card")?.hidden).toBe(true);
   expect(document.getElementById("agent-launchpad-local-detect")?.hidden).toBe(false);
 
+  // The detected model is available separately from the manual setup form.
+  expect((document.getElementById("agent-quick-model-input") as HTMLInputElement).value).toBe("");
+  fireEvent.click(document.getElementById("agent-quick-enable-btn")!);
+  expect(document.getElementById("agent-quick-status")?.textContent).toContain("请选择模型");
+  expect(calls.some(c => c.command === "configure_byok_provider")).toBe(false);
+
   // Clicking local Ollama enable button opens #agent-quick-confirm-popover in #ks-react-portal
   const localEnableBtn = document.querySelector<HTMLButtonElement>('[data-quick-local-enable="true"]')!;
   fireEvent.click(localEnableBtn);

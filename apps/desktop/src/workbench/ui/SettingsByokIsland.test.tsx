@@ -153,6 +153,18 @@ test("relocating the same project clears the previous directory's unsaved BYOK k
   expect(byokSettingsStore.getState().apiKey).toBe("");
 });
 
+test("local settings never fill in or save an assumed model when switching presets", async () => {
+  render(<><SettingsByokIsland /><Toaster /></>);
+  fireEvent.click(document.querySelector('[data-provider-preset="openai"]')!);
+  fireEvent.click(document.querySelector('[data-provider-preset="openai-compatible"]')!);
+  await waitFor(() => expect(byokSettingsStore.getState().fetchingModels).toBe(false));
+  expect(byokSettingsStore.getState()).toMatchObject({ modelInput: "", activeModel: "", models: [] });
+  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
+  fireEvent.click(document.getElementById("byok-enabled-toggle-btn")!);
+  expect(byokSettingsStore.getState().probeStatus.state).toBe("error");
+  expect(calls.some(c => c.command === "configure_byok_provider")).toBe(false);
+});
+
 test("SettingsByokIsland switches provider presets, manages model chips, saves global config, and clears ephemeral apiKey", async () => {
   render(
     <>
@@ -558,7 +570,7 @@ test("model drafts stay separate across settings tabs and policies and expire on
   await saveByokSettings();
   const save = calls.find(c => c.command === "configure_byok_provider")!;
   expect(save.payload).toMatchObject({ scope: "project", override_global: false });
-  expect(save.payload.model).not.toBe("project-draft");
+  expect(save.payload).toMatchObject({ model: "", models: [] });
   expect(save.payload.api_key).toBeUndefined();
   selectByokScopeTab("global");
   expect(state()).toMatchObject({ baseUrl: "http://127.0.0.1:9918/v1", modelInput: "global-draft" });

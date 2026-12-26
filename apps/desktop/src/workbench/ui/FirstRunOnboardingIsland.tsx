@@ -463,24 +463,17 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const editorial = resolveAsideEditorialCopy(s.step, s.track, effectiveSubtab);
 
   const eff = snap?.byok?.effective_config;
-  const activeModel = s.step === "ready" && byokReady && eff?.model ? eff.model : s.model.trim();
+  const activeModel = s.step === "ready" ? (byokReady ? eff?.model.trim() : "") : s.model.trim();
   const hasBuiltin = s.track !== "mcp";
   const hasMcp = s.track !== "builtin";
-  const showBuiltinSpec = hasBuiltin || (s.step !== "ready" && byokReady);
-  const showMcpSpec = hasMcp || (s.step !== "ready" && (mcpServiceReady || s.copiedMcpClient !== null));
   const trackModeLabel =
     s.track === "mcp"
       ? t("onboarding.topoModeMcp")
       : s.track === "builtin"
         ? t("onboarding.topoModeBuiltin")
         : t("onboarding.topoModeBoth");
-  const builtinTopoMeta = activeModel;
-  const permTopoMeta = tf("onboarding.topoPermSummary", {
-    perm:
-      effectiveSubtab === "mcp" || s.track === "mcp"
-        ? permissionDisplayLabel("mcp", s.mcpPermission)
-        : permissionDisplayLabel("agent", s.agentPermission),
-  });
+  const permissionKinds: ("agent" | "mcp")[] =
+    s.track === "both" ? ["agent", "mcp"] : hasBuiltin ? ["agent"] : ["mcp"];
 
   const probe = wb.agentEnvProbe;
   const local = pickBestLocalRuntime(probe);
@@ -775,16 +768,16 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   {trackModeLabel}
                 </span>
               </div>
-              <div className="ks-onb-spec-row" data-spec-row="builtin" hidden={!showBuiltinSpec}>
+              <div className="ks-onb-spec-row" data-spec-row="builtin" hidden={!hasBuiltin}>
                 <span className="ks-onb-spec-key">
                   <Icon name="robot" className="ks-onb-spec-icon" />
                   <span>{t("onboarding.topoBuiltinNode")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-builtin-meta">
-                  {builtinTopoMeta}
+                  {activeModel || t("onboarding.modelUnset")}
                 </span>
               </div>
-              <div className="ks-onb-spec-row" data-spec-row="mcp" hidden={!showMcpSpec}>
+              <div className="ks-onb-spec-row" data-spec-row="mcp" hidden={!hasMcp}>
                 <span className="ks-onb-spec-key">
                   <Icon name="plug" className="ks-onb-spec-icon" />
                   <span>{t("onboarding.topoMcpNode")}</span>
@@ -793,15 +786,17 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   {clientDisplayLabel(s.mcpClient, lang)}
                 </span>
               </div>
-              <div className="ks-onb-spec-row" data-spec-row="perm" hidden={s.step === "ready"}>
-                <span className="ks-onb-spec-key">
-                  <Icon name="shieldCheck" className="ks-onb-spec-icon" />
-                  <span>{t("onboarding.topoPermLabel")}</span>
-                </span>
-                <span className="ks-onb-spec-val" id="onboarding-topo-perm-meta">
-                  {permTopoMeta}
-                </span>
-              </div>
+              {permissionKinds.map((kind) => (
+                <div key={kind} className="ks-onb-spec-row" data-spec-row="perm" hidden={s.step === "ready"}>
+                  <span className="ks-onb-spec-key">
+                    <Icon name="shieldCheck" className="ks-onb-spec-icon" />
+                    <span>{t(kind === "agent" ? "onboarding.topoAgentPerm" : "onboarding.topoMcpPerm")}</span>
+                  </span>
+                  <span className="ks-onb-spec-val" id={`onboarding-topo-${kind}-perm-meta`}>
+                    {permissionDisplayLabel(kind, kind === "agent" ? s.agentPermission : s.mcpPermission)}
+                  </span>
+                </div>
+              ))}
               <div className="ks-onb-spec-row" data-spec-row="vault">
                 <span className="ks-onb-spec-key">
                   <Icon name="folder" className="ks-onb-spec-icon" />

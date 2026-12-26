@@ -44,10 +44,6 @@ export interface OnboardingPresetSpec {
   labelEn: string;
   provider: PiProviderKind;
   baseUrl: string;
-  /** Local presets may provide a fallback. Cloud presets stay empty until their endpoint responds. */
-  model?: string;
-  /** Provider key used by catalog search metadata, when it differs from the runtime kind. */
-  catalogProvider?: string;
   /** Named cloud presets verify model IDs against the endpoint before saving. */
   requiresModelList: boolean;
 }
@@ -59,8 +55,6 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     labelEn: "Ollama",
     provider: "openai-compatible",
     baseUrl: "http://127.0.0.1:11434/v1",
-    model: "qwen2.5:14b",
-    catalogProvider: "ollama",
     requiresModelList: false,
   },
   {
@@ -69,7 +63,6 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     labelEn: "LM Studio",
     provider: "openai-compatible",
     baseUrl: "http://127.0.0.1:1234/v1",
-    model: "local-model",
     requiresModelList: false,
   },
   {
@@ -78,7 +71,6 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     labelEn: "DeepSeek",
     provider: "openai-compatible",
     baseUrl: "https://api.deepseek.com/v1",
-    catalogProvider: "deepseek",
     requiresModelList: true,
   },
   {
@@ -87,7 +79,6 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     labelEn: "OpenRouter",
     provider: "openai-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
-    catalogProvider: "openrouter",
     requiresModelList: true,
   },
   {
@@ -96,7 +87,6 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
     labelEn: "OpenAI",
     provider: "openai",
     baseUrl: "https://api.openai.com/v1",
-    catalogProvider: "openai",
     requiresModelList: true,
   },
   {
@@ -117,23 +107,6 @@ const ONBOARDING_PRESET_ENV_VARS: Partial<Record<OnboardingPresetId, string>> = 
 
 export function resolveOnboardingPresetEnvVar(presetId: OnboardingPresetId): string | null {
   return ONBOARDING_PRESET_ENV_VARS[presetId] ?? null;
-}
-
-/**
- * Returns the local fallback model for an onboarding preset. Cloud presets intentionally return
- * an empty list until their endpoint returns a model ID.
- */
-export function resolveOnboardingPresetModels(
-  preset: Pick<OnboardingPresetSpec, "id" | "provider" | "catalogProvider" | "model">,
-): string[] {
-  const fallback = preset.model?.trim();
-  return fallback ? [fallback] : [];
-}
-
-export function resolveOnboardingPresetModel(
-  preset: Pick<OnboardingPresetSpec, "id" | "provider" | "catalogProvider" | "model">,
-): string {
-  return resolveOnboardingPresetModels(preset)[0] ?? "";
 }
 
 export interface OnboardingMcpClientSpec {
@@ -388,7 +361,7 @@ export function validateOnboardingBuiltinForm(
   if (!model) {
     return {
       ok: false,
-      message: zh ? "请填写默认模型 ID" : "Enter a default model ID",
+      message: zh ? "请选择模型或填写模型 ID" : "Choose a model or enter a model ID",
     };
   }
   const hasKey =

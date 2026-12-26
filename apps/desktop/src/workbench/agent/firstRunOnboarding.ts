@@ -40,7 +40,6 @@ import {
   readFirstRunOnboardingState,
   resolveDefaultOnboardingMcpClient,
   resolveOnboardingPresetEnvVar,
-  resolveOnboardingPresetModel,
   resolveRecommendedOnboardingTrack,
   shouldAutoOpenFirstRunOnboarding,
   validateOnboardingBuiltinForm,
@@ -250,6 +249,7 @@ function resetEndpointState() {
     ...resetConnection(),
     apiKey: "",
     apiKeyVisible: false,
+    model: "",
     fetchedModels: [],
   };
 }
@@ -344,7 +344,7 @@ export function editOnboardingSection(targetSubtab: OnboardingConfigureSubtab): 
   transitionOnboardingStep("configure");
 }
 
-export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
+export function applyOnboardingPreset(presetId: OnboardingPresetId, useDetectedModel = false): void {
   const preset = ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === presetId);
   if (!preset) return;
 
@@ -355,8 +355,8 @@ export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
     (rt) => rt.id === preset.id && rt.reachable && rt.models.length > 0,
   );
   const baseUrl = local?.base_url || preset.baseUrl;
-  const model = local?.models[0] || resolveOnboardingPresetModel(preset);
   const sameEndpoint = previous.provider === preset.provider && previous.baseUrl.trim() === baseUrl;
+  const model = useDetectedModel && local ? local.models[0]! : sameEndpoint ? previous.model : "";
 
   firstRunOnboardingStore.setState({
     ...resetEndpointState(),
@@ -366,13 +366,13 @@ export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
     model,
     apiKey: sameEndpoint ? previous.apiKey : "",
     fetchedModels: local ? [...local.models] : [],
-    byokStatus: local
+    byokStatus: useDetectedModel && local
       ? { state: "ok", text: tf("onboarding.localAppliedStatus", { runtime: local.label, model }) }
       : { state: "idle", text: "" },
   });
 
   if (preset.requiresModelList && onboardingCredentials(firstRunOnboardingStore.getState()).hasCredential) {
-    void fetchModelsForOnboarding({ preferAvailable: true });
+    void fetchModelsForOnboarding();
   }
 }
 
@@ -392,7 +392,7 @@ export function applyOnboardingProviderProtocol(nextProv: PiProviderKind): void 
 
 export function applyOnboardingLocalRuntime(): void {
   const local = pickBestLocalRuntime(wb.agentEnvProbe);
-  if (local) applyOnboardingPreset(local.runtimeId === "lmstudio" ? "lmstudio" : "ollama");
+  if (local) applyOnboardingPreset(local.runtimeId === "lmstudio" ? "lmstudio" : "ollama", true);
 }
 
 export function setOnboardingBaseUrl(nextBaseUrl: string): void {
@@ -402,7 +402,6 @@ export function setOnboardingBaseUrl(nextBaseUrl: string): void {
     ...(prev.baseUrl.trim() === nextBaseUrl.trim() ? {} : resetEndpointState()),
     baseUrl: nextBaseUrl,
     selectedPreset,
-    model: selectedPreset === "custom" && prev.selectedPreset !== "custom" ? "" : prev.model,
   });
 }
 
@@ -512,18 +511,16 @@ export function finishOnboardingOpenProject(): void {
 
 function syncGlobalByokDraft(): void {
   const cfg = wb.SNAP?.byok?.global_config;
-  if (!cfg) return;
-  const provider = normalizePiProvider(cfg.provider);
-  const baseUrl = cfg.base_url || "http://127.0.0.1:11434/v1";
+  const provider = normalizePiProvider(cfg?.provider);
+  const baseUrl = cfg?.base_url || "http://127.0.0.1:11434/v1";
   const selectedPreset = inferPresetFromEndpoint(provider, baseUrl);
-  const preset = ONBOARDING_PROVIDER_PRESETS.find((p) => p.id === selectedPreset);
   firstRunOnboardingStore.setState({
     ...resetEndpointState(),
     provider,
     baseUrl,
     selectedPreset,
-    model: (cfg.model || cfg.models?.[0] || (cfg.enabled ? preset?.model : "") || "").trim(),
-    fetchedModels: cfg.enabled ? [...(cfg.models ?? [])] : [],
+    model: cfg?.enabled ? cfg.model.trim() : "",
+    fetchedModels: cfg?.enabled ? [...(cfg.models ?? [])] : [],
   });
 }
 
@@ -561,22 +558,12 @@ export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Pr
       patch.mcpClient = resolveDefaultOnboardingMcpClient(probe);
     }
 
-    const local = pickBestLocalRuntime(probe);
-    if (
-      local &&
-      prev.step === "mode" &&
-      prev.selectedPreset !== "custom" &&
-      !prev.apiKey &&
-      !wb.SNAP?.byok?.byok_configured &&
-      prev.fetchedModels.length === 0 &&
-      isLoopbackBaseUrl(prev.baseUrl)
-    ) {
+    // Discovery may finish after the user has started editing the form.
+    const local = probe.local_runtimes?.find(
+      (rt) => rt.reachable && rt.id === prev.selectedPreset && rt.base_url === prev.baseUrl.trim(),
+    );
+    if (local && !prev.apiKey && !prev.fetchedModels.length) {
       patch.fetchedModels = [...local.models];
-      patch.connection = "untested";
-      patch.byokStatus = { state: "idle", text: "" };
-      patch.baseUrl = local.baseUrl;
-      patch.model = local.model;
-      patch.selectedPreset = local.runtimeId === "lmstudio" ? "lmstudio" : "ollama";
     }
     firstRunOnboardingStore.setState(patch);
   } finally {
@@ -588,7 +575,7 @@ export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Pr
   }
 }
 
-export async function fetchModelsForOnboarding(options: { preferAvailable?: boolean } = {}): Promise<void> {
+export async function fetchModelsForOnboarding(): Promise<void> {
   const s = firstRunOnboardingStore.getState();
   if (s.fetchingModels || s.testingConnection || s.busy) return;
   const revision = requestRevision;
@@ -608,11 +595,7 @@ export async function fetchModelsForOnboarding(options: { preferAvailable?: bool
     if (local) {
       firstRunOnboardingStore.setState({
         fetchedModels: [...local.models],
-        byokStatus: describeByokModelList(
-          local.models,
-          currentModel || local.models[0]!,
-          wb.currentLang,
-        ),
+        byokStatus: describeByokModelList(local.models, currentModel, wb.currentLang),
       });
     } else {
       firstRunOnboardingStore.setState({
@@ -639,16 +622,9 @@ export async function fetchModelsForOnboarding(options: { preferAvailable?: bool
     })) as string[];
     if (revision !== requestRevision) return;
     const fetchedModels = Array.isArray(models) ? models : [];
-    const selectedModel = firstRunOnboardingStore.getState().model.trim();
-    const nextModel =
-      fetchedModels.length > 0 && (!selectedModel || (options.preferAvailable && !fetchedModels.includes(selectedModel)))
-        ? fetchedModels[0]!
-        : selectedModel;
     firstRunOnboardingStore.setState({
       fetchedModels,
-      model: nextModel,
-      connection: nextModel === currentModel ? s.connection : "untested",
-      byokStatus: describeByokModelList(fetchedModels, nextModel, wb.currentLang),
+      byokStatus: describeByokModelList(fetchedModels, currentModel, wb.currentLang),
     });
   } catch (err) {
     if (revision !== requestRevision) return;
@@ -732,19 +708,17 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
   if (s.busy || s.fetchingModels || s.testingConnection) return;
   const revision = requestRevision;
   const baseUrl = s.baseUrl.trim();
-  let model = s.model.trim();
+  const model = s.model.trim();
   const apiKey = s.apiKey.trim();
   const preset = ONBOARDING_PROVIDER_PRESETS.find((entry) => entry.id === s.selectedPreset);
   const { hasCredential, hasStoredApiKey, hasEnvApiKey, envVar } = onboardingCredentials(s);
   if (preset?.requiresModelList && hasCredential) {
-    await fetchModelsForOnboarding({ preferAvailable: true });
+    await fetchModelsForOnboarding();
     if (revision !== requestRevision) return;
     s = firstRunOnboardingStore.getState();
     if (s.apiKey.trim() !== apiKey || s.byokStatus.state === "error") return;
-    model = s.model.trim();
-    if (!model || !s.fetchedModels.includes(model)) {
-      const msg = wb.currentLang === "zh" ? "请先获取服务商返回的模型" : "Fetch the provider's models first";
-      firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: msg } });
+    if (model && !s.fetchedModels.includes(model)) {
+      firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: t("settings.byokUnlistedModel") } });
       return;
     }
   }

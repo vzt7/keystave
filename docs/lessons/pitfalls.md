@@ -413,3 +413,6 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 
 ### [PIT-74] Returns revive deleted steps
 - Recheck branch generation and node on return. Guarded by `documentSession.test.tsx`.
+
+### [PIT-79] Local discovery looks like a saved model
+- Keep suggestions separate from the selection. Guards in `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.

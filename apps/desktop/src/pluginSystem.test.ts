@@ -4,6 +4,7 @@ import {
   type PluginContext,
   type PluginHostEnvironment,
   type PluginSlotKind,
+  type SemanticSeedsHostRequest,
   KeystavePluginHost,
   SEMANTIC_RECALL_PLUGIN_ID,
   clearRiskAssessmentMemoCache,
@@ -5236,11 +5237,11 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
       saveProject: async () => {},
     },
   });
-  let lazyFetchCount = 0;
+  const lazyFetches: SemanticSeedsHostRequest[] = [];
   bootHost.registerBuiltinPlugins([
     createSemanticRecallExtensionPlugin({
-      fetchSeeds: async () => {
-        lazyFetchCount += 1;
+      fetchSeeds: async (request) => {
+        lazyFetches.push(request);
         return [{ nodeId: "f-lazy", score: 0.88 }];
       },
     }),
@@ -5257,8 +5258,8 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
   assert.strictEqual(bootSavedPayloads[0].model, "text-embedding-3-small");
 
   assert.strictEqual(bootHost.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state, "dormant");
-  assert.strictEqual(lazyFetchCount, 0);
-  const lazySeeds = await bootHost.collectRecallSeeds({
+  assert.strictEqual(lazyFetches.length, 0);
+  const query = {
     projectId: "proj-mock",
     branchId: "main",
     query: "latency",
@@ -5267,12 +5268,27 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
     caseIds: [],
     tags: [],
     limit: 10,
-  });
+  };
+  const lazySeeds = await bootHost.collectRecallSeeds(query);
   assert.strictEqual(bootHost.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state, "active");
-  assert.strictEqual(lazyFetchCount, 1);
+  assert.strictEqual(lazyFetches.length, 1);
   assert.deepStrictEqual(lazySeeds, [
     { node_id: "f-lazy", score: 0.88, provider: SEMANTIC_RECALL_PLUGIN_ID },
   ]);
+
+  // Missing thresholds must reach Rust as missing, even through real schema fallback on boot.
+  assert.ok(!("minScore" in bootSavedPayloads[0]));
+  assert.ok(!("min_score" in lazyFetches[0].settings_override));
+  bootHost.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "minScore", 0.305);
+  bootHost.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "model", "multilingual-e5-base");
+  await bootHost.collectRecallSeeds(query);
+  assert.strictEqual(lazyFetches[1].settings_override.min_score, 0.305);
+  bootHost.resetPluginSettings(SEMANTIC_RECALL_PLUGIN_ID, "minScore");
+  await bootHost.flushPersistence();
+  assert.ok(!("minScore" in bootSavedPayloads.at(-1)!));
+  await bootHost.collectRecallSeeds(query);
+  assert.strictEqual(lazyFetches[2].settings_override.model, "multilingual-e5-base");
+  assert.ok(!("min_score" in lazyFetches[2].settings_override));
 
   // 3. Structural recall (no query/queries) skips host fetch
   const emptyStructural = await host.collectRecallSeeds({

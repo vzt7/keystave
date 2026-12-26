@@ -37,6 +37,7 @@ afterEach(() => {
   closeAllKsModals();
   unmountRoot?.();
   unmountRoot = null;
+  vi.unstubAllGlobals();
   wb.pluginHost = null;
   wb.SNAP = null;
   cleanup();
@@ -183,7 +184,6 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     ["reuseByokKey", true],
     ["apiKeyEnv", ""],
     ["topK", 12],
-    ["minScore", 0.48],
     ["autoIndex", true],
   ]);
 
@@ -208,9 +208,24 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
       settingsMap.set(key, val);
       return val;
     }),
-    resetPluginSettings: vi.fn(),
+    resetPluginSettings: vi.fn((_pid: string, key: string) => settingsMap.delete(key)),
     reloadPlugin: vi.fn(async () => true),
   } as unknown as typeof wb.pluginHost;
+
+  const statusRequests: Record<string, unknown>[] = [];
+  const invoke = async (
+    _cmd: string,
+    args: { command: string; payload: { settings_override: Record<string, unknown> } },
+  ) => {
+    if (args.command !== "semantic_recall_status") return null;
+    const settings = args.payload.settings_override;
+    statusRequests.push(settings);
+    return {
+      snapshot_omitted: true,
+      result: { ...settings, indexed_nodes: 0, total_nodes: 0, recommended_min_score: 0.37 },
+    };
+  };
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
 
   // P1-1: mounting while `#settings-plugins-section` is absent (`targetEl === null`) and then
   // re-rendering once it exists must never violate React's Rules of Hooks!
@@ -241,7 +256,12 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
 
   expect(settingsMap.get("baseUrl")).toBe("https://api.openai.com/v1");
   expect(settingsMap.get("model")).toBe("text-embedding-3-small");
-  expect(settingsMap.get("minScore")).toBe(0.3);
+  expect(settingsMap.has("minScore")).toBe(false);
+  await waitFor(() =>
+    expect(paneEl.querySelector("[data-semantic-status-text]")?.textContent).toContain("推荐阈值 0.37"),
+  );
+  expect(statusRequests.at(-1)?.model).toBe("text-embedding-3-small");
+  expect(statusRequests.at(-1)).not.toHaveProperty("min_score");
   expect(paneEl.querySelector('[data-semantic-key-row="true"]')).not.toBeNull();
   expect(paneEl.querySelector('[data-plugin-setting-key="reuseByokKey"]')).not.toBeNull();
   expect(
@@ -321,10 +341,9 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     fireEvent.change(providerSelect, { target: { value: "ollama" } });
     renderSettingsPluginsManager();
   });
-  expect(settingsMap.get("minScore")).toBe(0.48);
+  expect(settingsMap.has("minScore")).toBe(false);
 
-  // Switching model auto-calibrates minScore when still at the previous model's recommended floor,
-  // and preserves user-customized minScore values on subsequent switches.
+  // Model switches never persist a recommendation or erase an identical manual value.
   const modelInput = paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="model"]')!;
   await act(async () => {
     fireEvent.change(modelInput, { target: { value: "qwen3-embedding:0.6b" } });
@@ -332,22 +351,35 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     renderSettingsPluginsManager();
   });
   expect(settingsMap.get("model")).toBe("qwen3-embedding:0.6b");
-  expect(settingsMap.get("minScore")).toBe(0.4);
+  expect(settingsMap.has("minScore")).toBe(false);
 
   const minScoreInput = paneEl.querySelector<HTMLInputElement>(
     '[data-plugin-setting-key="minScore"]',
   )!;
+  expect(minScoreInput.value).toBe("");
+  expect(minScoreInput.placeholder).toBe("自动");
   await act(async () => {
-    fireEvent.change(minScoreInput, { target: { value: "0.62" } });
-    renderSettingsPluginsManager();
+    fireEvent.change(minScoreInput, { target: { value: "0.40" } });
+    fireEvent.blur(minScoreInput);
   });
-  expect(settingsMap.get("minScore")).toBe(0.62);
+  expect(settingsMap.get("minScore")).toBe(0.4);
   await act(async () => {
     fireEvent.change(modelInput, { target: { value: "bge-m3" } });
     fireEvent.blur(modelInput);
     renderSettingsPluginsManager();
   });
-  expect(settingsMap.get("minScore")).toBe(0.62);
+  expect(settingsMap.get("minScore")).toBe(0.4);
+  await act(async () => {
+    fireEvent.change(providerSelect, { target: { value: "openai_compat" } });
+    fireEvent.change(providerSelect, { target: { value: "ollama" } });
+  });
+  expect(settingsMap.get("minScore")).toBe(0.4);
+  await act(async () => {
+    fireEvent.change(minScoreInput, { target: { value: "" } });
+    fireEvent.blur(minScoreInput);
+  });
+  expect(settingsMap.has("minScore")).toBe(false);
+  expect(settingsMap.get("model")).toBe("bge-m3");
   const ollamaUrlInput = paneEl.querySelector<HTMLInputElement>(
     '[data-plugin-setting-key="baseUrl"]',
   )!;

@@ -7,7 +7,6 @@ import {
   SEMANTIC_DEFAULT_OPENAI_MODEL,
   SEMANTIC_DEFAULT_OPENAI_URL,
   SEMANTIC_RECALL_PLUGIN_ID,
-  recommendedMinScoreForModel,
   resolveLocalizedText,
 } from "../../pluginSystem.ts";
 import { showToast } from "../core/dom.ts";
@@ -107,69 +106,25 @@ export function SettingsPluginsIsland({
               : SEMANTIC_DEFAULT_OLLAMA_URL,
           );
         }
-        let nextModel = curModel;
         if (
           !curModel ||
           curModel === SEMANTIC_DEFAULT_OLLAMA_MODEL ||
           curModel === SEMANTIC_DEFAULT_OPENAI_MODEL
         ) {
-          nextModel =
+          const nextModel =
             nextProvider === "openai_compat"
               ? SEMANTIC_DEFAULT_OPENAI_MODEL
               : SEMANTIC_DEFAULT_OLLAMA_MODEL;
           wb.pluginHost.setPluginSetting(pid, "model", nextModel);
         }
-        const curMinScore = wb.pluginHost.getPluginSetting<number | undefined>(
-          pid,
-          "minScore",
-          undefined,
-        );
-        const prevRecommended = recommendedMinScoreForModel(
-          curModel || SEMANTIC_DEFAULT_OLLAMA_MODEL,
-        );
-        const nextRecommended = recommendedMinScoreForModel(
-          nextModel ||
-            (nextProvider === "openai_compat"
-              ? SEMANTIC_DEFAULT_OPENAI_MODEL
-              : SEMANTIC_DEFAULT_OLLAMA_MODEL),
-        );
-        if (
-          curMinScore === undefined ||
-          Math.abs(Number(curMinScore) - prevRecommended) < 1e-6
-        ) {
-          wb.pluginHost.setPluginSetting(pid, "minScore", nextRecommended);
-        }
         renderSettingsPluginsManager();
         return true;
       }
-      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "model") {
-        const provider = String(
-          wb.pluginHost.getPluginSetting(pid, "provider", "ollama"),
-        );
-        const fallbackModel =
-          provider === "openai_compat"
-            ? SEMANTIC_DEFAULT_OPENAI_MODEL
-            : SEMANTIC_DEFAULT_OLLAMA_MODEL;
-        const prevModel =
-          String(wb.pluginHost.getPluginSetting(pid, "model", fallbackModel)).trim() ||
-          fallbackModel;
-        const nextModel = String(value ?? "").trim();
-        const effectiveNext = nextModel || fallbackModel;
-        const curMinScore = wb.pluginHost.getPluginSetting<number | undefined>(
-          pid,
-          "minScore",
-          undefined,
-        );
-        wb.pluginHost.setPluginSetting(pid, key, nextModel);
-        if (
-          curMinScore === undefined ||
-          Math.abs(Number(curMinScore) - recommendedMinScoreForModel(prevModel)) < 1e-6
-        ) {
-          wb.pluginHost.setPluginSetting(
-            pid,
-            "minScore",
-            recommendedMinScoreForModel(effectiveNext),
-          );
+      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "minScore") {
+        if (value === "") {
+          wb.pluginHost.resetPluginSettings(pid, key);
+        } else {
+          wb.pluginHost.setPluginSetting(pid, key, Number(value));
         }
         renderSettingsPluginsManager();
         return true;
@@ -259,7 +214,7 @@ export function SettingsPluginsIsland({
     [clearAllSemanticDrafts, zh],
   );
 
-  const commitSemanticStringDraft = useCallback(
+  const commitSemanticDraft = useCallback(
     (key: string): boolean => {
       if (!Object.prototype.hasOwnProperty.call(semanticDraftsRef.current, key)) return true;
       const draftVal = semanticDraftsRef.current[key];
@@ -289,12 +244,12 @@ export function SettingsPluginsIsland({
     const keys = Object.keys(semanticDraftsRef.current);
     let allOk = true;
     for (const k of keys) {
-      if (!commitSemanticStringDraft(k)) {
+      if (!commitSemanticDraft(k)) {
         allOk = false;
       }
     }
     return allOk;
-  }, [commitSemanticStringDraft]);
+  }, [commitSemanticDraft]);
 
   const targetEl = inline
     ? null
@@ -540,22 +495,10 @@ export function SettingsPluginsIsland({
                       return null;
                     }
                     const fLabel = resolveLocalizedText(field.label, lang);
-                    const effectiveDefault =
-                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "minScore"
-                        ? recommendedMinScoreForModel(
-                            String(
-                              wb.pluginHost!.getPluginSetting(
-                                def.id,
-                                "model",
-                                SEMANTIC_DEFAULT_OLLAMA_MODEL,
-                              ),
-                            ),
-                          )
-                        : field.default;
                     const rawCurVal = wb.pluginHost!.getPluginSetting(
                       def.id,
                       field.key,
-                      effectiveDefault,
+                      field.default,
                       def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
                         ? { scope: "project" }
                         : undefined,
@@ -608,7 +551,9 @@ export function SettingsPluginsIsland({
                         </label>
                       );
                     }
-                    if (field.type === "string") {
+                    const isSemanticScore =
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "minScore";
+                    if (field.type === "string" || isSemanticScore) {
                       const ph = resolveLocalizedText(field.placeholder, lang);
                       const isSemanticDeferred = def.id === SEMANTIC_RECALL_PLUGIN_ID;
                       const displayVal =
@@ -620,11 +565,16 @@ export function SettingsPluginsIsland({
                         <label key={field.key} className="ks-plugin-setting-item">
                           <span>{fLabel}</span>
                           <input
-                            type="text"
-                            className="ks-input ks-plugin-setting-text"
+                            type={isSemanticScore ? "number" : "text"}
+                            className={isSemanticScore
+                              ? "ks-input ks-plugin-setting-number"
+                              : "ks-input ks-plugin-setting-text"}
+                            min={field.min}
+                            max={field.max}
+                            step={field.step}
                             data-plugin-setting-plugin={def.id}
                             data-plugin-setting-key={field.key}
-                            data-plugin-setting-type="string"
+                            data-plugin-setting-type={field.type}
                             value={displayVal}
                             placeholder={ph || undefined}
                             onChange={(ev) => {
@@ -636,14 +586,14 @@ export function SettingsPluginsIsland({
                             }}
                             onBlur={() => {
                               if (isSemanticDeferred) {
-                                commitSemanticStringDraft(field.key);
+                                commitSemanticDraft(field.key);
                               }
                             }}
                             onKeyDown={(ev) => {
                               if (!isSemanticDeferred || isImeKey(ev.nativeEvent)) return;
                               if (ev.key === "Enter") {
                                 ev.preventDefault();
-                                commitSemanticStringDraft(field.key);
+                                commitSemanticDraft(field.key);
                                 (ev.currentTarget as HTMLInputElement).blur();
                               } else if (ev.key === "Escape") {
                                 ev.preventDefault();

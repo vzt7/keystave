@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  SEMANTIC_DEFAULT_OLLAMA_MODEL,
-  SEMANTIC_DEFAULT_OLLAMA_URL,
   SEMANTIC_RECALL_PLUGIN_ID,
   normalizeSemanticRecallSettings,
   toSemanticSettingsOverride,
@@ -59,24 +57,12 @@ function readCurrentSemanticSettings() {
   }
   return normalizeSemanticRecallSettings({
     provider: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "provider", "ollama"),
-    baseUrl: host.getPluginSetting(
-      SEMANTIC_RECALL_PLUGIN_ID,
-      "baseUrl",
-      SEMANTIC_DEFAULT_OLLAMA_URL,
-    ),
-    model: host.getPluginSetting(
-      SEMANTIC_RECALL_PLUGIN_ID,
-      "model",
-      SEMANTIC_DEFAULT_OLLAMA_MODEL,
-    ),
+    baseUrl: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "baseUrl", ""),
+    model: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "model", ""),
     reuseByokKey: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "reuseByokKey", true),
     apiKeyEnv: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "apiKeyEnv", ""),
     topK: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 12),
-    minScore: host.getPluginSetting<number | undefined>(
-      SEMANTIC_RECALL_PLUGIN_ID,
-      "minScore",
-      undefined,
-    ),
+    minScore: host.getPluginSetting<number | null>(SEMANTIC_RECALL_PLUGIN_ID, "minScore", null),
     autoIndex: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "autoIndex", true),
     indexSources:
       Boolean(
@@ -346,6 +332,10 @@ export function SemanticRecallPluginControls({
         ? "healthy"
         : undefined;
 
+  const recommendedScore =
+    status?.provider === settings.provider && status.model === settings.model
+      ? status.recommended_min_score
+      : undefined;
   const statusText = status
     ? status.indexing_in_progress
       ? zh
@@ -436,6 +426,11 @@ export function SemanticRecallPluginControls({
           />
           <span className="ks-semantic-status-text" data-semantic-status-text="true">
             {statusText}
+            {recommendedScore !== undefined
+              ? zh
+                ? ` · 推荐阈值 ${recommendedScore.toFixed(2)}`
+                : ` · Recommended score ${recommendedScore.toFixed(2)}`
+              : null}
           </span>
         </div>
 

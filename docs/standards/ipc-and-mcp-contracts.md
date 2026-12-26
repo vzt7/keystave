@@ -36,6 +36,8 @@ Tauri invoke handlers live in [`desktop_shell.rs`](../../apps/desktop/src-tauri/
 
 The webview applies the returned snapshot independently of command success. Write flows inspect `error` in both full and slim replies before closing a form, changing the view or showing success. A missing reply to a project command leaves the write unconfirmed.
 
+`semantic_recall_status` returns `recommended_min_score` for the selected model, including unsaved previews. Omit `min_score` from overrides to use the persisted threshold or the automatic model recommendation.
+
 Required fields must be supplied, including `api_key` for `semantic_recall_set_api_key` (send an explicit empty string to clear). `snapshot_revisions` returns counters without installing a snapshot. The webview receives `project_mode_schema` as a result-only reply. Mode validation and preview always include `errors` and `warnings` arrays.
 
 ### Project write isolation

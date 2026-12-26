@@ -14,71 +14,6 @@ export const SEMANTIC_DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 export const SEMANTIC_DEFAULT_OLLAMA_MODEL = "bge-m3";
 export const SEMANTIC_DEFAULT_OPENAI_URL = "https://api.openai.com/v1";
 export const SEMANTIC_DEFAULT_OPENAI_MODEL = "text-embedding-3-small";
-export const SEMANTIC_DEFAULT_MIN_SCORE = 0.48;
-
-/**
- * Mirror of `crates/keystave-core/src/semantic/profile.rs::recommended_min_score_for_model`.
- * Provides a calibrated cosine similarity floor per model family when the user has not
- * manually tuned `minScore`.
- */
-export function recommendedMinScoreForModel(model: string): number {
-  const lower = model.trim().toLowerCase();
-  const afterSlash = lower.split("/").pop() ?? lower;
-  const base = afterSlash.split(":")[0] ?? afterSlash;
-  if (base === "bge-m3" || base.startsWith("bge-m3-") || base.startsWith("bge-m3_")) {
-    return SEMANTIC_DEFAULT_MIN_SCORE;
-  }
-  if (base.startsWith("text-embedding-3-")) {
-    return 0.3;
-  }
-  if (base === "text-embedding-ada-002") {
-    return 0.72;
-  }
-  if (base.startsWith("qwen3-embedding")) {
-    return 0.4;
-  }
-  if (base.includes("e5-") && base.includes("instruct")) {
-    return 0.55;
-  }
-  if (
-    base.startsWith("multilingual-e5-") ||
-    base.startsWith("e5-small") ||
-    base.startsWith("e5-base") ||
-    base.startsWith("e5-large")
-  ) {
-    return 0.72;
-  }
-  if (base.startsWith("nomic-embed-text")) {
-    return SEMANTIC_DEFAULT_MIN_SCORE;
-  }
-  if (
-    base === "bge-small" ||
-    base === "bge-base" ||
-    base === "bge-large" ||
-    base.startsWith("bge-small-") ||
-    base.startsWith("bge-base-") ||
-    base.startsWith("bge-large-")
-  ) {
-    return SEMANTIC_DEFAULT_MIN_SCORE;
-  }
-  if (base.startsWith("mxbai-embed")) {
-    return SEMANTIC_DEFAULT_MIN_SCORE;
-  }
-  if (base.startsWith("snowflake-arctic-embed")) {
-    return 0.45;
-  }
-  if (base.startsWith("embeddinggemma") || base.startsWith("embedding-gemma")) {
-    return 0.4;
-  }
-  if (
-    base === "all-minilm" ||
-    base.startsWith("all-minilm-") ||
-    base.includes("multilingual-minilm")
-  ) {
-    return 0.42;
-  }
-  return SEMANTIC_DEFAULT_MIN_SCORE;
-}
 
 export interface SemanticRecallPluginSettings {
   provider: "ollama" | "openai_compat";
@@ -87,7 +22,8 @@ export interface SemanticRecallPluginSettings {
   reuseByokKey: boolean;
   apiKeyEnv: string;
   topK: number;
-  minScore: number;
+  // null leaves calibration to the Rust model profile shared by Chat and MCP.
+  minScore: number | null;
   autoIndex: boolean;
   indexSources: boolean;
 }
@@ -113,7 +49,7 @@ export interface SemanticSeedsHostRequest {
     reuse_byok_key: boolean;
     api_key_env: string;
     top_k: number;
-    min_score: number;
+    min_score?: number;
     auto_index: boolean;
     index_sources: boolean;
   };
@@ -140,12 +76,10 @@ export function normalizeSemanticRecallSettings(
   const apiKeyEnv = typeof raw.apiKeyEnv === "string" ? raw.apiKeyEnv.trim() : "";
   const rawTopK = Number(raw.topK);
   const topK = Number.isFinite(rawTopK) ? Math.max(1, Math.min(32, Math.round(rawTopK))) : 12;
-  const hasExplicitMinScore =
-    raw.minScore !== undefined && raw.minScore !== null && raw.minScore !== "";
-  const rawMinScore = hasExplicitMinScore ? Number(raw.minScore) : Number.NaN;
-  const minScore = Number.isFinite(rawMinScore)
-    ? Math.max(0.2, Math.min(0.9, Math.round(rawMinScore * 100) / 100))
-    : recommendedMinScoreForModel(model);
+  const minScore =
+    typeof raw.minScore === "number" && Number.isFinite(raw.minScore)
+      ? Math.max(0.2, Math.min(0.9, raw.minScore))
+      : null;
   const autoIndex = raw.autoIndex === undefined ? true : Boolean(raw.autoIndex);
   const indexSources = raw.indexSources === undefined ? false : Boolean(raw.indexSources);
   return {
@@ -173,7 +107,7 @@ export function toSemanticSettingsOverride(
     reuse_byok_key: settings.reuseByokKey,
     api_key_env: settings.apiKeyEnv,
     top_k: settings.topK,
-    min_score: settings.minScore,
+    ...(settings.minScore === null ? {} : { min_score: settings.minScore }),
     auto_index: settings.autoIndex,
     index_sources: settings.indexSources,
   };
@@ -254,12 +188,13 @@ export function createSemanticRecallExtensionPlugin(
         },
         {
           key: "minScore",
-          label: { zh: "最低相似度", en: "Min Score" },
+          label: { zh: "最低相似度（留空自动）", en: "Min Score (blank for auto)" },
           type: "number",
-          default: 0.48,
+          default: "",
+          placeholder: { zh: "自动", en: "Auto" },
           min: 0.2,
           max: 0.9,
-          step: 0.02,
+          step: 0.01,
         },
         {
           key: "autoIndex",
@@ -279,12 +214,12 @@ export function createSemanticRecallExtensionPlugin(
       const readSettings = (): SemanticRecallPluginSettings =>
         normalizeSemanticRecallSettings({
           provider: ctx.settings.get<string>("provider", "ollama"),
-          baseUrl: ctx.settings.get<string>("baseUrl", SEMANTIC_DEFAULT_OLLAMA_URL),
-          model: ctx.settings.get<string>("model", SEMANTIC_DEFAULT_OLLAMA_MODEL),
+          baseUrl: ctx.settings.get<string>("baseUrl", ""),
+          model: ctx.settings.get<string>("model", ""),
           reuseByokKey: ctx.settings.get<boolean>("reuseByokKey", true),
           apiKeyEnv: ctx.settings.get<string>("apiKeyEnv", ""),
           topK: ctx.settings.get<number>("topK", 12),
-          minScore: ctx.settings.get<number | undefined>("minScore", undefined),
+          minScore: ctx.settings.get<number | null>("minScore", null),
           autoIndex: ctx.settings.get<boolean>("autoIndex", true),
           indexSources:
             Boolean(ctx.settings.get<boolean>("indexSources", false, { scope: "project" })) &&

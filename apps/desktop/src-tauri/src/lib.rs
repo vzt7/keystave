@@ -4823,6 +4823,7 @@ kinds:
                 }),
             )
             .expect("status with unsaved override");
+        assert_eq!(st_unsaved["result"]["recommended_min_score"], json!(0.30));
         assert_eq!(st_unsaved["result"]["has_embedding_api_key"], json!(true));
         assert_eq!(st_unsaved["result"]["effective_key_source"], json!("none"));
 

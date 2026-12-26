@@ -35,7 +35,6 @@ export interface SemanticRecallStatusResult {
   model: string;
   model_key: string;
   recommended_min_score: number;
-  model_bundled: boolean;
   model_state?: "ready" | "downloading" | "offline" | "missing";
   has_embedding_api_key: boolean;
   effective_key_source: "local" | "dedicated_secret" | "env" | "byok_reused" | "none" | string;

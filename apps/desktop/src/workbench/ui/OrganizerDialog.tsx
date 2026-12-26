@@ -9,6 +9,8 @@ import { destinationOf, equalSelection, folderIndex, selectionOf, selectTree } f
 import { DestinationPicker, fmt, ScopePicker } from "./OrganizerFolders.tsx";
 import { OrganizerLinks, type Browse } from "./OrganizerLinks.tsx";
 import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
+import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
+import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
 import { captureScope } from "../agent/captureStore.ts";
 import { acknowledgeReview, configureOrganizer, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval, type OrganizerProgress } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
@@ -69,7 +71,8 @@ function Progress({ progress: p, local }: { progress: OrganizerProgress; local: 
         </>
       )}
       {local && p.model ? (
-        <p role="status">{t(p.model === "downloading" ? "organizer.modelDownloading" : "organizer.modelOffline")}</p>
+        <p role="status">{t(p.model === "downloading" ? "organizer.modelDownloading" :
+          p.model === "missing" ? "organizer.modelMissing" : "organizer.modelOffline")}</p>
       ) : p.vectors && (!local || p.vectors.indexed < p.vectors.total) && (
         <ProgressRow label={t(local ? "organizer.localIndex" : "organizer.vectorIndex")} current={p.vectors.indexed} total={p.vectors.total} />
       )}
@@ -174,12 +177,10 @@ export function OrganizerDialog(props: Props) {
   // Prefer independent local matching for E5. Existing grants keep their saved choice.
   const initialRetrieval = state.enabled || state.configured
     ? state.retrieval
-    : plugin && !builtin ? "plugin" : "local";
+    : plugin && !builtin ? "plugin" : currentEmbeddingChoice() === "keywords" ? "off" : "local";
   const [retrieval, setRetrieval] = useState<Retrieval>(initialRetrieval);
   const needsPlugin = retrieval === "plugin" && !plugin;
-  const matchingHint = state.model_bundled
-    ? t(`organizer.bundledHint.${retrieval}`)
-    : retrieval === "plugin" && builtin ? t("organizer.builtinPluginHint") : undefined;
+  const matchingHint = retrieval === "plugin" && builtin ? t("organizer.builtinPluginHint") : undefined;
   const reviewLabel = tf("organizer.review", { n: state.review.length });
   const project = activeProjectDisplayLabel(snapshot);
   const previous = useMemo(() => selectionOf(state), [state.folder, state.capture, state.rules]);
@@ -266,7 +267,10 @@ export function OrganizerDialog(props: Props) {
                   <SelectItem key={mode} value={mode}>{t(`organizer.retrieval.${mode}`)}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            {retrieval === "local" && <small>{matchingHint ?? t("organizer.downloadHint")}</small>}
+            {retrieval === "local" && <>
+              <small>{t("organizer.downloadHint")}</small>
+              <EmbeddingModelActions lang={wb.currentLang === "en" ? "en" : "zh"} enablePlugin={false} />
+            </>}
             {retrieval === "plugin" && <div className="ks-org-row justify-between">
               <p>{needsPlugin ? t("organizer.enablePlugin") : matchingHint ?? t("organizer.pluginHint")}</p>
               <Button variant="ghost" size="sm" onClick={() => { close(); openSettingsModalAtTab("plugins"); }}>

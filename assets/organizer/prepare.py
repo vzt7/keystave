@@ -3,10 +3,10 @@
 Use numpy==1.26.4 onnx==1.13.0 onnxruntime==1.19.2.
 Run python3 prepare.py path/to/onnx/model_int8.onnx path/to/tokenizer.json out/
 The model repository and revision are recorded in NOTICE. This is a maintainer
-utility only. The checked-in export is the reference for the runtime converter.
-Generate the small desktop layout with build_layout.py from the pinned ONNX
-input and the exact checked-in e5-small.ort. ORT versions and serialization
-order can change the byte layout even when inference results are identical.
+utility only. scripts/build-model-package.py packages the checked-in export.
+ORT versions and serialization order can change the byte layout even when
+inference results are identical. Changing the export requires a new model
+cache key, download filename and verified digests in the client and packager.
 """
 import argparse
 import base64

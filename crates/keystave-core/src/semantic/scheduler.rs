@@ -133,7 +133,7 @@ fn schedule(project_root: &Path, ks_home: &Path, task: Task) {
             let mut job = job;
             let root = &job.key;
             let cfg = load_semantic_config(&home, Some(root));
-            if !cfg.enabled || !cfg.auto_index {
+            if !cfg.can_auto_index(&home) {
                 return;
             }
             job.failed = true;

@@ -14,9 +14,11 @@ use keystave_core::{
 use keystave_renderer::{WhatIfStepExtras, WorkbenchController};
 use serde_json::{json, Value};
 
+mod embedding_model;
 #[cfg(test)]
 mod ipc_contract_tests;
 mod ipc_payloads;
+pub use embedding_model::ModelAction;
 mod organizer;
 mod organizer_index;
 pub use organizer::check_relay;
@@ -96,7 +98,7 @@ impl SemanticSyncJob {
             // A queued write can outlive a settings change. Check host consent and the
             // project's opt-in again before walking the source tree.
             let cfg = load_semantic_config(&self.home_dir, Some(&self.project_root));
-            if !cfg.enabled || !cfg.auto_index || !cfg.index_sources {
+            if !cfg.can_auto_index(&self.home_dir) || !cfg.index_sources {
                 return Ok(Default::default());
             }
             let source = keystave_core::sync_source_vectors(
@@ -731,8 +733,7 @@ impl TauriHostBridge {
             return;
         };
         let cfg = load_semantic_config(&ctx.home_dir, Some(&root));
-        if cfg.enabled
-            && cfg.auto_index
+        if cfg.can_auto_index(&ctx.home_dir)
             && (scope == SemanticSyncScope::Project || cfg.index_sources)
         {
             // Don't resurrect work for a previous project if the active vault changed while

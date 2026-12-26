@@ -1088,7 +1088,7 @@ fn source_hits_for_recall(
         return Vec::new();
     }
     let query = source_recall_query(req);
-    if cfg.auto_index && !query.is_empty() {
+    if !query.is_empty() && cfg.can_auto_index(ks_home) {
         crate::semantic::schedule_cli_source_check(root, ks_home);
     }
     crate::semantic::search_source_vectors(root, ks_home, true, &query, None, None, None)

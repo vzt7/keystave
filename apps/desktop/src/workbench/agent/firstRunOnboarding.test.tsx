@@ -1,6 +1,8 @@
 // First-run guided Agent setup model & React Island flow tests (`#ks-first-run-onboarding`).
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { dialogStore } from "../core/dialogStore.ts";
+import * as dom from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
@@ -9,6 +11,7 @@ import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
 import { applyLanguage } from "../language.ts";
 import { saveByokSettings } from "../settings/byokSettings.ts";
 import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
+import { embeddingSetupStore } from "./embeddingSetup.ts";
 import { FirstRunOnboardingIsland } from "../ui/FirstRunOnboardingIsland.tsx";
 import {
   advanceOnboardingStep,
@@ -193,7 +196,12 @@ let mockProbe: AgentEnvironmentProbe = {
   external_clients: [],
 };
 
+const embeddingActions: string[] = [];
+let modelCached = false;
 beforeEach(() => {
+  embeddingActions.length = 0;
+  modelCached = false;
+  embeddingSetupStore.setState(embeddingSetupStore.getInitialState());
   ipcCalls.length = 0;
   delayedIpc = undefined;
   connectionOk = true;
@@ -236,6 +244,13 @@ beforeEach(() => {
   (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
     core: {
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "embedding_model") {
+          const action = String(args.action);
+          embeddingActions.push(action);
+          if (delayedIpc?.command === cmd) await delayedIpc.wait;
+          if (action === "download" || action === "import") modelCached = true;
+          return { model: modelCached ? "ready" : "missing", allowed: false };
+        }
         if (cmd === "probe_agent_environment") {
           return mockProbe;
         }
@@ -330,12 +345,142 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  dialogStore.getState().closeSettings();
+  wb.pluginHost = null;
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   resetFirstRunOnboardingRuntimeForTest();
   unmountRoot?.();
   unmountRoot = null;
   cleanup();
   document.body.replaceChildren();
+});
+
+function mockSearchPlugin(enabled = false, provider = "builtin") {
+  const record = { enabled };
+  const settings = new Map<string, unknown>([["provider", provider]]);
+  const setPluginEnabled = vi.fn(async (_id: string, value: boolean) => {
+    record.enabled = value;
+    return true;
+  });
+  const setPluginSetting = vi.fn((_id: string, key: string, value: unknown) => settings.set(key, value));
+  wb.pluginHost = {
+    flushPersistence: async () => {},
+    getPlugin: () => record,
+    getPluginSetting: (_id: string, key: string, fallback: unknown) => settings.get(key) ?? fallback,
+    setPluginSetting,
+    setPluginEnabled,
+  } as unknown as typeof wb.pluginHost;
+  return { settings, setPluginEnabled, setPluginSetting };
+}
+
+function searchButton(action: string) {
+  return document.querySelector<HTMLButtonElement>(`[data-embedding-action="${action}"]`)!;
+}
+
+async function showReadyStep(track: "builtin" | "mcp" | "both") {
+  await act(async () => {
+    firstRunOnboardingStore.setState({ track, step: "ready", isOpen: true, visible: true });
+  });
+}
+
+test.each(["builtin", "mcp", "both"] as const)("the %s guide leaves search optional and opens provider settings without changing the plugin", async (track) => {
+  const host = mockSearchPlugin();
+  await showReadyStep(track);
+  expect(document.querySelector("[data-embedding-model-state]")?.textContent).toContain("53 MiB");
+  expect(searchButton("download").textContent).toBe("下载并启用");
+  expect(searchButton("import").textContent).toContain("ZIP");
+  fireEvent.click(searchButton("service"));
+  expect(dialogStore.getState().settings).toMatchObject({ open: true, activeTab: "plugins" });
+  expect(firstRunOnboardingStore.getState().isOpen).toBe(true);
+  dialogStore.getState().closeSettings();
+  fireEvent.click(searchButton("later"));
+  expect(host.settings.get("setupChoice")).toBe("later");
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect([...new Set(embeddingActions)]).toEqual(["status"]);
+  await act(async () => { fireEvent.click(searchButton("keywords")); });
+  expect(host.settings.get("setupChoice")).toBe("keywords");
+  expect(host.setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", false);
+  expect(embeddingActions.filter(action => action !== "status")).toEqual(["revoke"]);
+  expect(searchButton("keywords").disabled).toBe(true);
+});
+
+test("ready step enables cached E5 without downloading it again", async () => {
+  modelCached = true;
+  const host = mockSearchPlugin();
+  await showReadyStep("mcp");
+  expect(searchButton("download")).toBeNull();
+  await act(async () => { fireEvent.click(searchButton("cached")); });
+  expect([...new Set(embeddingActions)]).toEqual(["status"]);
+  expect(host.setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", true);
+  expect(document.querySelector("[data-embedding-model-state]")?.textContent).toContain("已为对话和 MCP 启用");
+});
+
+test.each(["import", "download"])("E5 %s can finish after entering the workbench", async (action) => {
+  const host = mockSearchPlugin();
+  await showReadyStep("both");
+  const resume = pauseIpc("embedding_model");
+  await act(async () => { fireEvent.click(searchButton(action)); });
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  fireEvent.click(byId("onboarding-finish-btn"));
+  expect(firstRunOnboardingStore.getState().isOpen).toBe(false);
+  await resume();
+  expect(host.setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", true);
+  expect(embeddingActions.filter(a => a !== "status")).toEqual([action]);
+});
+
+test("an existing project gets a one-time setup link without changing the plugin or downloading", async () => {
+  const toast = vi.spyOn(dom, "showToast");
+  const host = mockSearchPlugin();
+  const snap = makeFreshSnapshot({ has_active_project: true });
+  for (let launch = 0; launch < 2; launch++) {
+    await act(async () => {
+      resetFirstRunOnboardingRuntimeForTest();
+      maybeAutoOpenFirstRunOnboarding(snap);
+    });
+  }
+  expect(firstRunOnboardingStore.getState().isOpen).toBe(false);
+  expect(toast).toHaveBeenCalledTimes(1);
+  expect(toast.mock.calls[0]?.[2]?.id).toBe("embedding-upgrade");
+  toast.mock.calls[0]?.[2]?.action?.onClick();
+  expect(dialogStore.getState().settings).toMatchObject({ open: true, activeTab: "plugins" });
+  expect(embeddingActions).toEqual(["status"]);
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect(host.setPluginSetting).not.toHaveBeenCalled();
+});
+
+test("an enabled-only legacy profile offers Ollama recovery without contacting a service", async () => {
+  const toast = vi.spyOn(dom, "showToast");
+  const host = mockSearchPlugin(true);
+  host.settings.delete("provider");
+  await act(async () => { maybeAutoOpenFirstRunOnboarding(makeFreshSnapshot({ has_active_project: true })); });
+  expect(toast.mock.calls[0]?.[2]?.description).toContain("Ollama");
+  expect(embeddingActions).toEqual(["status"]);
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect(host.setPluginSetting).not.toHaveBeenCalled();
+});
+
+test("skipping onboarding and existing external services suppress the migration prompt", async () => {
+  const toast = vi.spyOn(dom, "showToast");
+  const host = mockSearchPlugin(true, "ollama");
+  const snap = makeFreshSnapshot({ has_active_project: true });
+  await act(async () => { maybeAutoOpenFirstRunOnboarding(snap); });
+  expect(toast).not.toHaveBeenCalled();
+  await act(async () => {
+    resetFirstRunOnboardingRuntimeForTest();
+    openFirstRunOnboarding();
+    dismissFirstRunOnboarding();
+  });
+  toast.mockClear();
+  mockSearchPlugin();
+  await act(async () => {
+    resetFirstRunOnboardingRuntimeForTest();
+    maybeAutoOpenFirstRunOnboarding(snap);
+  });
+  expect(toast).not.toHaveBeenCalled();
+  expect(embeddingActions).toEqual([]);
+  expect(host.setPluginEnabled).not.toHaveBeenCalled();
+  expect(host.setPluginSetting).not.toHaveBeenCalled();
 });
 
 test("pure first-run onboarding gating, storage, recommendations, and validation", () => {

@@ -18,6 +18,7 @@ pub struct Download(Mutex<State>);
 enum State {
     #[default]
     Unknown,
+    Missing,
     Ready,
     Fetching {
         stop: Arc<AtomicBool>,
@@ -56,14 +57,19 @@ impl State {
                 Self::failed(now, attempt)
             };
         }
+        // A manual import, cache removal or another process's repair can
+        // change the model independently of the organizer's retry timer.
+        if !repair && assets::local_model_state(home) == "ready" {
+            *self = Self::Ready;
+            return;
+        }
+        if !assets::local_model_download_allowed(home) {
+            *self = Self::Missing;
+            return;
+        }
         let attempt = match self {
             Self::Offline { retry, .. } if now < *retry => return,
             Self::Offline { attempt, .. } => *attempt,
-            Self::Ready if !repair => return,
-            Self::Unknown if !repair && assets::present(home) => {
-                *self = Self::Ready;
-                return;
-            }
             _ => 0,
         };
         let stop = Arc::new(AtomicBool::new(false));
@@ -93,6 +99,7 @@ impl Download {
 
     pub fn status(&self) -> Option<&'static str> {
         match *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            State::Missing => Some("missing"),
             State::Fetching { .. } => Some("downloading"),
             State::Offline { .. } => Some("offline"),
             _ => None,
@@ -125,11 +132,13 @@ impl Download {
 
 #[test]
 fn automatic_retry_backs_off_without_holding_up_polling() {
+    let home = tempfile::tempdir().unwrap();
+    assets::set_local_model_download_allowed(home.path(), true).unwrap();
     let now = Instant::now();
     for (attempt, seconds) in [30, 120, 600, 1800, 1800].into_iter().enumerate() {
         let mut state = State::failed(now, attempt);
         let next = now + Duration::from_secs(seconds);
-        state.advance(Path::new(""), false, next - Duration::from_secs(1));
+        state.advance(home.path(), false, next - Duration::from_secs(1));
         assert!(matches!(state, State::Offline { retry, .. } if retry == next));
     }
 }

@@ -2,10 +2,12 @@
 // Markup & event wiring live in `workbench/ui/FirstRunOnboardingIsland.tsx`.
 import { createStore } from "zustand/vanilla";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
+import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { COPY_FEEDBACK_MS, writeClipboardText } from "../core/clipboard.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, getTauriInvoke, probeAgentEnvironment } from "../core/ipc.ts";
+import { readHostSemanticSettings } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import type { LangCode, RuntimeSnapshot } from "../core/types.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
@@ -19,9 +21,11 @@ import {
   type ByokProbeStatus,
 } from "../settings/byokModel.ts";
 import { normalizePiProvider, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
+import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { buildMcpClientSnippet, buildMcpSelfCheckRpc, summarizeMcpSelfCheck } from "../tray/trayModel.ts";
 import { pickBestLocalRuntime } from "./agentOnboardingModel.ts";
 import { renderAgentPanel } from "./agentRender.ts";
+import { embeddingSetupStore, refreshEmbeddingSetup } from "./embeddingSetup.ts";
 import {
   isLoopbackBaseUrl,
   onboardingEndpointError,
@@ -102,6 +106,7 @@ const VALID_AGENT_PERMS = new Set(["read_only", "confirm_writes", "confirm_risky
 const VALID_MCP_PERMS = new Set(["read_only", "confirm_writes", "allow_writes"]);
 const CLOSE_DISSOLVE_MS = 200;
 const DEFAULT_API_KEY_PLACEHOLDER = "sk-...";
+const EMBEDDING_GUIDE_SEEN = "keystave_e5_guide_seen_v1";
 
 function createInitialState(): FirstRunOnboardingStoreState {
   return {
@@ -413,6 +418,50 @@ export function switchOnboardingLanguage(): void {
 export function openFullByokSettingsFromOnboarding(): void {
   firstRunOnboardingStore.setState({ ...invalidatePending(), apiKeyVisible: false });
   deps.onOpenFullByokSettings?.();
+}
+
+/** Keep the ready step open underneath Settings, as for advanced agent setup. */
+export function openSemanticSettings(): void {
+  openSettingsModalAtTab("plugins");
+  window.requestAnimationFrame?.(() => {
+    const provider = document.querySelector<HTMLSelectElement>(
+      `#ks-settings-modal [data-plugin-setting-plugin="${SEMANTIC_RECALL_PLUGIN_ID}"][data-plugin-setting-key="provider"]`,
+    );
+    provider?.focus({ preventScroll: true });
+    provider?.closest(".ks-plugin-card")?.scrollIntoView?.({ block: "start" });
+  });
+}
+
+// This UI marker suppresses repeated prompts. It never grants download or indexing permission.
+function markEmbeddingGuideSeen(): void {
+  try { window.localStorage.setItem(EMBEDDING_GUIDE_SEEN, "1"); } catch { /* Storage unavailable. */ }
+}
+
+async function suggestLocalModelAfterUpgrade(): Promise<void> {
+  try {
+    if (window.localStorage.getItem(EMBEDDING_GUIDE_SEEN)) return;
+    await wb.pluginHost?.flushPersistence?.();
+    if (readHostSemanticSettings(wb.pluginHost).provider !== "builtin") return;
+    await refreshEmbeddingSetup();
+    const { loaded, busy, choice, model } = embeddingSetupStore.getState();
+    // An older enabled-only record may refer to implicit Ollama or E5.
+    // Keep the local default. A project's vector index cannot authorize a service.
+    const ambiguous = choice === "builtin" && !wb.pluginHost?.getPluginSetting(
+      SEMANTIC_RECALL_PLUGIN_ID, "provider", null, { scope: "global" },
+    );
+    if (!loaded || busy || (model === "ready" && !ambiguous) || model === "downloading" ||
+        (choice !== "unknown" && choice !== "builtin") || firstRunOnboardingStore.getState().isOpen) return;
+    markEmbeddingGuideSeen();
+    showToast(t("embedding.upgrade"), "E5", {
+      id: "embedding-upgrade",
+      type: "info",
+      description: t(ambiguous ? "embedding.legacyProvider" : "embedding.upgradeHint"),
+      action: { label: t("embedding.setup"), onClick: openSemanticSettings },
+      timeout: 12_000,
+    });
+  } catch {
+    // An optional migration hint must never interrupt the workbench.
+  }
 }
 
 export function finishOnboardingEnterWorkbench(): void {
@@ -863,6 +912,7 @@ export function closeFirstRunOnboarding(
   const pending = invalidatePending();
   if (persistStatus) {
     writeFirstRunOnboardingState(persistStatus, currentTrack);
+    markEmbeddingGuideSeen();
   }
 
   const reducedMotion =
@@ -913,6 +963,9 @@ export function maybeAutoOpenFirstRunOnboarding(snap: RuntimeSnapshot | null | u
   const persisted = readFirstRunOnboardingState();
   if (shouldAutoOpenFirstRunOnboarding({ snap, persisted, alreadyEvaluated: false })) {
     openFirstRunOnboarding({ resetToFirstStep: true, source: "auto" });
+  } else if (snap.has_active_project && snap.system_tray?.runtime_mode !== "headless_mcp" &&
+      snap.system_tray?.window_visible !== false && getTauriInvoke()) {
+    void suggestLocalModelAfterUpgrade();
   }
 }
 

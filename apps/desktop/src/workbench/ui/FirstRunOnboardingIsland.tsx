@@ -2,8 +2,15 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { Button } from "#components/ui/button";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
+import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { pickBestLocalRuntime } from "../agent/agentOnboardingModel.ts";
+import {
+  chooseEmbeddingKeywords,
+  embeddingSetupStore,
+  rememberEmbeddingChoice,
+} from "../agent/embeddingSetup.ts";
 import {
   advanceOnboardingStep,
   applyOnboardingLocalRuntime,
@@ -21,6 +28,7 @@ import {
   ONBOARDING_TRACK_ORDER,
   onboardingCredentials,
   openFullByokSettingsFromOnboarding,
+  openSemanticSettings,
   refreshProbeForOnboarding,
   runMcpSelfCheck,
   saveBuiltinAndAdvance,
@@ -52,12 +60,15 @@ import {
 } from "../agent/firstRunOnboardingModel.ts";
 import { t, tf } from "../core/i18n.ts";
 import { isImeKey } from "../core/keyboard.ts";
+import { readHostSemanticSettings } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
 import { resolveModelProviderBrand } from "../settings/modelProviderBrand.ts";
+import { pluginsSettingsStore } from "../settings/pluginManager.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { AgentBrandLogo, ModelProviderLogo } from "./AgentBrandLogo.tsx";
+import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { OnboardingReadyHero } from "./OnboardingReadyHero.tsx";
 import { CopyFeedback } from "./CopyFeedback.tsx";
 import { useHudStore } from "./useHudStore.ts";
@@ -217,6 +228,43 @@ function SummaryRow({ section, icon, detail }: {
         <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
       </span>
     </button>
+  );
+}
+
+function SearchSetup({ lang }: { lang: "zh" | "en" }) {
+  const { busy, choice } = useStore(embeddingSetupStore);
+  useStore(pluginsSettingsStore, s => s.revision);
+  const enabled = wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled;
+  const service = enabled && readHostSemanticSettings(wb.pluginHost).provider !== "builtin";
+  const keywords = !enabled && choice === "keywords";
+  const later = !enabled && choice === "later";
+  return (
+    <section className="ks-onb-search ks-onb-stagger-2" data-embedding-choice={choice}
+      aria-labelledby="onboarding-search-title">
+      <h3 id="onboarding-search-title">{t("embedding.title")}</h3>
+      <p>{t("embedding.hint")}</p>
+      <EmbeddingModelActions lang={lang} enablePlugin />
+      <div className="ks-embedding-actions">
+        <Button type="button" variant="ghost" size="sm" data-embedding-action="service"
+          title={t("embedding.serviceHint")} disabled={busy}
+          onClick={openSemanticSettings}>
+          <Icon name="plug" />{t("embedding.service")}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" data-embedding-action="keywords"
+          disabled={busy || keywords} onClick={() => void chooseEmbeddingKeywords()}>
+          <Icon name="search" />{t("embedding.keywords")}
+        </Button>
+        {!enabled && !keywords && !later && (
+          <Button type="button" variant="ghost" size="sm" data-embedding-action="later"
+            disabled={busy} onClick={() => rememberEmbeddingChoice("later")}>
+            {t("embedding.later")}
+          </Button>
+        )}
+      </div>
+      {(service || keywords || later) && (
+        <p role="status">{t(service ? "embedding.serviceActive" : keywords ? "embedding.keywordsActive" : "embedding.savedLater")}</p>
+      )}
+    </section>
   );
 }
 
@@ -1486,6 +1534,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   )}
                 </div>
 
+                {isReadyStepShown && <SearchSetup lang={lang} />}
                 <div className="ks-onb-footer ks-onb-stagger-3">
                   <div className="ks-onb-footer-inner">
                     <button

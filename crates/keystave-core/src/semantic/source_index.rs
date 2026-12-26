@@ -633,8 +633,10 @@ pub(super) fn prefetch_source_vectors(
     if !cfg.enabled || !cfg.index_sources || query.is_empty() {
         return Ok((Vec::new(), false));
     }
-    let can_sync =
-        || cfg.auto_index && matches!(super::documents::project_read_only(project_root), Ok(false));
+    let can_sync = || {
+        cfg.can_auto_index(ks_home)
+            && matches!(super::documents::project_read_only(project_root), Ok(false))
+    };
     let Some(index) = SourceVectorIndex::read_only(project_root)? else {
         // Never replace an existing index with an unknown schema version.
         return Ok((
@@ -644,7 +646,7 @@ pub(super) fn prefetch_source_vectors(
     };
     let (current, stale) = index.model_coverage(&cfg.model_key())?;
     let missing = cfg.provider == super::SemanticProviderKind::Builtin
-        && crate::embedding::model_state(ks_home) != "ready";
+        && crate::embedding::local_model_state(ks_home) != "ready";
     let needs_sync = (stale || (current && missing)) && can_sync();
     let hits = if current && !missing {
         search_source_index(&index, project_root, ks_home, query, None, None, None)

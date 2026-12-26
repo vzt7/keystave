@@ -161,6 +161,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             ack_window_release,
             snapshot_revisions,
             pick_project_directory,
+            embedding_model,
             reveal_in_file_manager,
             list_open_targets,
             open_project_with_target,
@@ -594,6 +595,25 @@ fn byok_proxy_stream(
         }
     });
     Ok(())
+}
+
+/// The caller cannot supply a URL, file path, cache directory or model ID.
+#[tauri::command]
+async fn embedding_model(
+    state: State<'_, ShellState>,
+    action: keystave_desktop_tauri::ModelAction,
+) -> Result<Value, String> {
+    let bridge = state.bridge.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bridge.embedding_model(action, || {
+            rfd::FileDialog::new()
+                .add_filter("Keystave E5", &["zip"])
+                .pick_file()
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Opens the native OS folder picker so the user can choose an existing or newly created folder
@@ -1685,6 +1705,7 @@ mod tests {
                 ack_window_release,
                 snapshot_revisions,
                 pick_project_directory,
+                embedding_model,
                 reveal_in_file_manager,
                 list_open_targets,
                 open_project_with_target,
@@ -2095,6 +2116,25 @@ mod tests {
     }
 
     #[test]
+    fn embedding_model_requires_a_known_action_and_no_active_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bridge =
+            TauriHostBridge::open_workspace(tmp.path().to_owned(), None, 320, 240).unwrap();
+        let app = mock_shell_app_with_bridge(Arc::new(bridge));
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let status = get_ipc_response(&main, invoke("embedding_model", json!({"action":"status"})))
+            .unwrap()
+            .deserialize::<Value>()
+            .unwrap();
+        assert_eq!(status, json!({"model":"missing", "allowed":false}));
+        assert!(
+            get_ipc_response(&main, invoke("embedding_model", json!({"action":"allow"}))).is_err()
+        );
+    }
+
+    #[test]
     fn main_window_capability_allows_hud_ipc() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let app = mock_shell_app(tmp.path());
@@ -2370,6 +2410,7 @@ mod tests {
             "non-main window must be denied snapshot_revisions by the ACL"
         );
         for (cmd, body) in [
+            ("embedding_model", json!({"action":"status"})),
             ("list_open_targets", json!({})),
             ("open_project_with_target", json!({ "targetId": "finder" })),
             ("app_update_check", json!({ "checkRemote": false })),

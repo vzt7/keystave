@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useStore } from "zustand";
+import { Icon } from "#components/icon";
 import {
   SEMANTIC_RECALL_PLUGIN_ID,
   toSemanticSettingsOverride,
 } from "../../pluginSystem.ts";
+import { embeddingSetupStore, refreshEmbeddingSetup } from "../agent/embeddingSetup.ts";
 import { showToast } from "../core/dom.ts";
+import { resolveI18nText } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import type {
   SemanticRecallStatusResult,
@@ -13,6 +17,7 @@ import { projectScope } from "../core/projectScope.ts";
 import { readHostSemanticSettings } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import { renderSettingsPluginsManager } from "../settings/pluginManager.ts";
+import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 export interface SemanticRecallPluginControlsProps {
@@ -51,35 +56,6 @@ function isLoopbackUrl(rawUrl: string): boolean {
 
 function readCurrentSemanticSettings() {
   return readHostSemanticSettings(wb.pluginHost, wb.SNAP?.active_project_root);
-}
-
-function builtinModelStatus(status: SemanticRecallStatusResult | null, zh: boolean): string {
-  if (status?.model_bundled) {
-    return zh ? "模型已随应用安装，无需下载。" : "The model is included in this edition.";
-  }
-  switch (status?.model_state) {
-    case "ready":
-      return zh ? "模型已缓存，可离线使用。" : "The cached model is ready offline.";
-    case "downloading":
-      return zh ? "正在下载模型，下载完成前可继续按关键词查找。" : "Downloading the model. Keyword search remains available.";
-    case "offline":
-      return zh ? "模型下载未完成，请联网后重试。" : "The download is incomplete. Reconnect and retry.";
-    case "missing":
-      return zh
-        ? "首次使用从 Hugging Face 下载约 129 MiB，缓存约 72 MiB，所有项目和自动整理共用。"
-        : "First use downloads about 129 MiB from Hugging Face. All projects and Auto-organize share a 72 MiB cache.";
-    default:
-      return "";
-  }
-}
-
-function testButtonLabel(status: SemanticRecallStatusResult | null, builtin: boolean, testing: boolean, zh: boolean) {
-  if (builtin && status?.model_state === "downloading") return zh ? "下载中…" : "Downloading…";
-  if (testing) return zh ? "测试中…" : "Testing…";
-  if (!builtin) return zh ? "测试连接" : "Test Connection";
-  if (status?.model_state === "missing") return zh ? "下载并测试" : "Download and test";
-  if (status?.model_state === "offline") return zh ? "重试下载" : "Retry download";
-  return zh ? "测试模型" : "Test model";
 }
 
 function keySourceLabel(source: string, zh: boolean): string {
@@ -125,7 +101,10 @@ export function SemanticRecallPluginControls({
   const status = lastStatus?.provider === settings.provider && lastStatus.model === settings.model
     ? lastStatus
     : null;
-  const downloading = builtin && status?.model_state === "downloading";
+  const model = useStore(embeddingSetupStore, s => s.model);
+  const busy = useStore(embeddingSetupStore, s => s.busy);
+  const downloading = builtin && (model === "downloading" || busy);
+  const needsModel = builtin && (model !== "ready" || busy);
   const [testResult, setTestResult] = useState<SemanticRecallTestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -155,6 +134,10 @@ export function SemanticRecallPluginControls({
       if (!mountedRef.current || reqSeq !== statusReqSeqRef.current) return;
       if (!res.error && res.result && typeof res.result === "object") {
         setStatus(res.result);
+        if (cur.provider === "builtin" && res.result.model_state &&
+            res.result.model_state !== embeddingSetupStore.getState().model) {
+          void refreshEmbeddingSetup();
+        }
       }
     } catch {
       // Ignore in non-host environments
@@ -202,6 +185,8 @@ export function SemanticRecallPluginControls({
     filesRev,
     enabled,
     settingsRevision,
+    model,
+    busy,
     settings.provider,
     settings.baseUrl,
     settings.model,
@@ -310,6 +295,8 @@ export function SemanticRecallPluginControls({
   const handleSync = async (forceRebuild: boolean) => {
     const origin = projectScope(wb.SNAP);
     if (onBeforeAction?.() === false) return;
+    // Committing a new endpoint can pause the plugin.
+    if (!wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled) return;
     setSyncing(true);
     try {
       await wb.pluginHost?.flushPersistence?.();
@@ -326,6 +313,10 @@ export function SemanticRecallPluginControls({
       } else {
         if (syncSeq === statusReqSeqRef.current && res.result && "indexing_in_progress" in res.result) {
           setStatus(res.result);
+        if (cur.provider === "builtin" && res.result.model_state &&
+            res.result.model_state !== embeddingSetupStore.getState().model) {
+          void refreshEmbeddingSetup();
+        }
         } else {
           void refreshStatus();
         }
@@ -369,13 +360,13 @@ export function SemanticRecallPluginControls({
 
   return (
     <div className="ks-semantic-controls" data-semantic-recall-controls="true">
+      {builtin && <EmbeddingModelActions lang={lang} enablePlugin={false} manageDownloads />}
       <div className="ks-semantic-privacy-note" data-semantic-privacy-provider={settings.provider}>
         {builtin ? (
-          <span data-semantic-model-state={status?.model_state}>
+          <span data-semantic-model-state={model}>
             {zh
-              ? "内置 E5 在本机计算向量，无需密钥。Chat 和自动整理仍会使用各自配置的语言模型。"
-              : "Built-in E5 computes embeddings on this device without an API key. Chat and Auto-organize still use your configured language model."}
-            {" "}{builtinModelStatus(status, zh)}
+              ? "本地 E5 在本机计算向量，无需密钥。Chat 和自动整理仍会使用各自配置的语言模型。"
+              : "Local E5 computes embeddings on this device without an API key. Chat and Auto-organize still use your configured language model."}
           </span>
         ) : isOpenAi
           ? zh
@@ -465,16 +456,18 @@ export function SemanticRecallPluginControls({
             type="button"
             className="ks-btn plugin-ctrl-btn"
             data-semantic-test-btn="true"
-            disabled={testing || downloading}
+            disabled={testing || needsModel}
             onClick={() => void handleTestConnection()}
           >
-            {testButtonLabel(status, builtin, testing, zh)}
+            {testing ? zh ? "测试中…" : "Testing…"
+              : builtin ? zh ? "测试模型" : "Test model"
+              : zh ? "测试连接" : "Test Connection"}
           </button>
           <button
             type="button"
             className="ks-btn plugin-ctrl-btn"
             data-semantic-sync-btn="true"
-            disabled={syncing || downloading || status?.indexing_in_progress === true}
+            disabled={!enabled || !activeProjectId || syncing || needsModel || status?.indexing_in_progress === true}
             onClick={() => void handleSync(false)}
           >
             {zh ? "增量索引" : "Sync Vectors"}
@@ -483,7 +476,7 @@ export function SemanticRecallPluginControls({
             type="button"
             className="ks-btn ks-settings-ghost-btn plugin-ctrl-btn"
             data-semantic-rebuild-btn="true"
-            disabled={syncing || downloading || status?.indexing_in_progress === true}
+            disabled={!enabled || !activeProjectId || syncing || needsModel || status?.indexing_in_progress === true}
             onClick={() => void handleSync(true)}
           >
             {zh ? "重建索引" : "Rebuild"}
@@ -506,6 +499,15 @@ export function SemanticRecallPluginControls({
           {testResult.hint ? <div className="ks-semantic-feedback-hint">{testResult.hint}</div> : null}
         </div>
       ) : null}
+
+      {!builtin && (
+        <details className="ks-plugin-slots-details">
+          <summary className="ks-plugin-slots-summary">
+            {resolveI18nText(lang, "embedding.manageLocal")} <Icon name="chevronDown" className="size-3" />
+          </summary>
+          <EmbeddingModelActions lang={lang} enablePlugin={false} manageDownloads />
+        </details>
+      )}
 
       {status?.last_error ? (
         <div className="ks-semantic-feedback is-error" data-semantic-last-error="true">

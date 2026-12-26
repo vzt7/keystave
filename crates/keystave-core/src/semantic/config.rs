@@ -218,6 +218,16 @@ impl Default for SemanticRecallConfig {
 }
 
 impl SemanticRecallConfig {
+    /// Enabling local matching alone cannot authorize a model download.
+    /// Skip pointless retries while waiting for the user to install E5.
+    pub fn can_auto_index(&self, ks_home: &Path) -> bool {
+        self.enabled
+            && self.auto_index
+            && (self.provider != SemanticProviderKind::Builtin
+                || crate::embedding::local_model_state(ks_home) == "ready"
+                || crate::embedding::local_model_download_allowed(ks_home))
+    }
+
     pub fn model_profile(&self) -> ModelProfile {
         if self.provider == SemanticProviderKind::Builtin {
             builtin_profile()

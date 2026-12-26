@@ -30,7 +30,7 @@ import {
   resolvePhysicalVaultPath,
   startMockSseServer,
 } from "./harness.ts";
-import { modelDirectory, modelFiles, seedOrganizerModel, startModelMirror } from "./organizerModel.ts";
+import { modelDirectory, modelFiles, modelPackage, packageName, seedOrganizerModel, startModelMirror } from "./organizerModel.ts";
 
 async function openFixture(t: TestContext, datasetId: string) {
   const { tempRoot, vaultDir, mode, cleanup } = createSeededTempVault({ datasetId });
@@ -899,7 +899,8 @@ test("T1.9: default offline embeddings discover a cross-language pair, fail open
 async function organizerWithMirror(t: TestContext) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-model-")));
   const mirror = await startModelMirror("hold");
-  const start = () => HeadlessWorkbenchHost.start(null, root, { modelOrigin: mirror.origin });
+  const start = (archive?: string) =>
+    HeadlessWorkbenchHost.start(null, root, { modelOrigin: mirror.origin, modelPackage: archive });
   let app: HeadlessWorkbenchHost;
   t.after(async () => {
     await mirror.close();
@@ -917,9 +918,9 @@ async function organizerWithMirror(t: TestContext) {
     await app.ipc("configure_byok_provider", model);
     return project;
   }
-  async function restart() {
+  async function restart(archive?: string) {
     await app.close();
-    app = await start();
+    app = await start(archive);
   }
   async function extract(project: string, texts: string[], hints: string[][] = []) {
     texts.forEach((s, i) => fs.writeFileSync(path.join(project, i + ".md"), s));
@@ -950,6 +951,8 @@ async function organizerWithMirror(t: TestContext) {
 test("T1.10: download failure leaves keyword review live and recovery backfills only unseen pairs", async (t) => {
   const { root, mirror, open, restart, org, poll, extract, until } = await organizerWithMirror(t);
   const project = await open("first");
+  // A prior explicit grant allows the independent organizer to retry, even with the plugin off.
+  fs.writeFileSync(path.join(root, "ks-home", "model-download-consent"), "e5-small-w4a8-win-v1");
   const configure = () => org("configure", { enabled: true, entire: true });
   assert.equal((await configure()).retrieval, "local");
   const inbox = path.join(project, "Inbox");
@@ -983,7 +986,7 @@ test("T1.10: download failure leaves keyword review live and recovery backfills 
   assert.equal(narrowed.progress.model, "downloading");
   mirror.setMode("offline");
   const offline = await until(state => state.progress.model === "offline");
-  assert.deepEqual(mirror.requests, ["e5-small.ort"]);
+  assert.deepEqual(mirror.requests, [packageName]);
   assert.equal(offline.progress.phase, "idle");
   assert.equal(offline.progress.links, 1);
   assert.equal(offline.retryable, false);
@@ -1003,7 +1006,7 @@ test("T1.10: download failure leaves keyword review live and recovery backfills 
   assert.equal(final.progress.links, 2);
   assert.equal(final.progress.checked, seen.size);
   assert.deepEqual(final.progress.vectors, { indexed: texts.length, total: texts.length });
-  assert.deepEqual(mirror.requests.slice(1).sort(), modelFiles);
+  assert.deepEqual(mirror.requests.slice(1), [packageName]);
   for (const name of modelFiles) assert.ok(fs.statSync(path.join(modelDirectory(root), name)).isFile());
   const derived = path.join(project, ".keystave", "cases", "organized-notes.md");
   const saved = fs.readFileSync(derived, "utf8");
@@ -1023,7 +1026,7 @@ test("T1.10: download failure leaves keyword review live and recovery backfills 
   const cached = await until(state => !!state.job);
   assert.deepEqual(cached.progress.vectors, { indexed: 2, total: 2 });
   assert.equal(cached.job.pairs.length, 1);
-  assert.equal(mirror.requests.length, 1 + modelFiles.length);
+  assert.equal(mirror.requests.length, 2);
 });
 
 test("T1.11: a configured plugin or a keyword-only grant skips model downloads", async t => {
@@ -1081,6 +1084,12 @@ test("T1.12: cold built-in plugin keeps keyword recall live and shares recovered
   assert.deepEqual(mirror.requests, []);
   assert.ok(!fs.existsSync(modelDirectory(root)));
 
+  // An upgraded user can have an enabled plugin without a grant for this model.
+  assert.deepEqual(await seeds(), []);
+  assert.equal((await app.ipc("semantic_recall_test")).result.ok, false);
+  assert.equal((await status()).model_state, "missing");
+  assert.deepEqual(mirror.requests, []);
+  fs.writeFileSync(path.join(root, "ks-home", "model-download-consent"), "e5-small-w4a8-win-v1");
   // Leave the first response suspended through both the seed lookup and the actual Chat tool.
   assert.deepEqual(await seeds(), []);
   await waitForModel("downloading");
@@ -1091,7 +1100,7 @@ test("T1.12: cold built-in plugin keeps keyword recall live and shares recovered
   assert.equal(recall.result.nodes[0].id, "n-002");
   mirror.setMode("offline");
   await waitForModel("offline");
-  assert.deepEqual(mirror.requests, ["e5-small.ort"]);
+  assert.deepEqual(mirror.requests, [packageName]);
   mirror.setMode("ready");
   const probe = (await app.ipc("semantic_recall_test")).result;
   assert.ok(probe.ok, probe.message);
@@ -1110,5 +1119,67 @@ test("T1.12: cold built-in plugin keeps keyword recall live and shares recovered
   assert.equal(review.job.pairs.length, 1);
   assert.deepEqual(review.progress.vectors, { indexed: 2, total: 2 });
   assert.ok(fs.existsSync(path.join(other, ".keystave/organizer-vectors.sqlite")));
-  assert.deepEqual(mirror.requests.slice(1).sort(), modelFiles);
+  assert.deepEqual(mirror.requests.slice(1), [packageName]);
+});
+
+test("T1.13: first-run download and offline import install the same model without enabling a service", { timeout: 60_000 }, async (t) => {
+  const mirror = await startModelMirror("ready");
+  t.after(() => mirror.close());
+  for (const source of ["import", "download"] as const) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-setup-")));
+    const start = () => HeadlessWorkbenchHost.start(null, root, {
+      modelOrigin: mirror.origin, modelPackage: modelPackage(),
+    });
+    let app = await start();
+    try {
+      const setup = (action: string) => app.dispatch("embedding_model", { action });
+      assert.equal(app.snap.has_active_project, false);
+      assert.deepEqual(await setup("status"), { model: "missing", allowed: false });
+      assert.equal((await app.ipc("semantic_recall_test")).result.ok, false);
+      assert.deepEqual(mirror.requests, []);
+      const allowed = source === "download";
+      assert.deepEqual(await setup(source), { model: "ready", allowed });
+      assert.deepEqual(mirror.requests, allowed ? [packageName] : []);
+      assert.equal((await app.ipc("semantic_recall_status")).result.enabled, false);
+      assert.equal((await app.ipc("semantic_recall_test")).result.dims, 384);
+      await app.close();
+      app = await start();
+      assert.deepEqual(await setup("status"), { model: "ready", allowed });
+      assert.deepEqual(await setup("revoke"), { model: "ready", allowed: false });
+      assert.equal((await app.ipc("semantic_recall_test")).result.dims, 384);
+      assert.deepEqual(mirror.requests, allowed ? [packageName] : []);
+    } finally {
+      await app.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("T1.14: a legacy organizer grant never authorizes a new download and recovers from an offline ZIP", { timeout: 45_000 }, async (t) => {
+  const setup = await organizerWithMirror(t);
+  const { app, org, poll, open, mirror, root, extract } = setup;
+  const project = await open("legacy");
+  const old = path.join(root, "ks-home/models/minilm-l12-v2-w4a8-mean-v1");
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, "minilm.ort"), "old");
+  const granted = await org("configure", { enabled: true, entire: true, retrieval: "local" });
+  assert.equal(granted.progress.model, "missing");
+  await extract(project, ["轻轨每晚十一点后停止运行。", "Light rail service ends at eleven every night."]);
+  const idle = await setup.until(s => s.progress.phase === "idle");
+  assert.equal(idle.progress.model, "missing");
+  assert.deepEqual(mirror.requests, []);
+  assert.equal(await app.dispatch("embedding_model", { action: "import" }), null);
+  assert.equal((await poll()).job, undefined);
+  await setup.restart(modelPackage());
+  const restored = await setup.until(s => s.progress.phase === "idle");
+  assert.equal(restored.retrieval, "local");
+  assert.equal(restored.progress.model, "missing");
+  assert.deepEqual(mirror.requests, []);
+  assert.deepEqual(await setup.app.dispatch("embedding_model", { action: "import" }), { model: "ready", allowed: false });
+  assert.equal((await setup.app.ipc("semantic_recall_status")).result.enabled, false);
+  const { job } = await setup.until(s => !!s.job);
+  assert.equal(job.phase, "link");
+  assert.equal(job.pairs.length, 1);
+  assert.deepEqual(mirror.requests, []);
+  assert.equal(fs.readFileSync(path.join(old, "minilm.ort"), "utf8"), "old");
 });

@@ -51,9 +51,25 @@ fn main() -> Result<()> {
         let command = req.get("command").and_then(Value::as_str).unwrap_or("");
         let payload = req.get("payload").cloned().unwrap_or_else(|| json!({}));
 
-        let result = serde_json::from_value(req["knownRevisions"].clone())
-            .context("invalid knownRevisions")
-            .and_then(|known| bridge.dispatch_ipc_command_with_revisions(command, payload, known));
+        // Model setup belongs to the native shell. The test driver supplies
+        // a fixture picker and cannot accept a path or URL in its IPC payload.
+        let result = if command == "embedding_model" {
+            serde_json::from_value(payload["action"].clone())
+                .context("invalid model action")
+                .and_then(|action| {
+                    bridge.embedding_model(action, || {
+                        std::env::var_os("KEYSTAVE_TEST_MODEL_PACKAGE")
+                            .filter(|p| !p.is_empty())
+                            .map(PathBuf::from)
+                    })
+                })
+        } else {
+            serde_json::from_value(req["knownRevisions"].clone())
+                .context("invalid knownRevisions")
+                .and_then(|known| {
+                    bridge.dispatch_ipc_command_with_revisions(command, payload, known)
+                })
+        };
         let reply = match result {
             Ok(data) => json!({ "id": id, "ok": true, "data": data }),
             Err(err) => json!({ "id": id, "ok": false, "error": format!("{err:#}") }),

@@ -14,18 +14,41 @@ pub const W_MEETING_SOURCE_FILENAME: &str = "2026-06-17-w-meeting.md";
 
 pub const E5_RECALL_QUERY: &str = "Light rail service ends at eleven every night.";
 
+/// Build the same seven-file ZIP as the release job without a Python or
+/// network dependency in Rust tests.
+pub fn e5_package(temp: &Path) -> std::path::PathBuf {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/organizer");
+    let path = temp.join(format!("keystave-{}.zip", crate::embedding::MODEL));
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(6));
+    for name in [
+        "e5-small.ort",
+        "normalizer.bin",
+        "unigram.bin",
+        "NOTICE",
+        "LICENSE-MIT",
+        "LICENSE-ORT",
+        "ThirdPartyNotices.txt",
+    ] {
+        zip.start_file(name, options).unwrap();
+        let mut src = fs::File::open(assets.join(name)).unwrap();
+        std::io::copy(&mut src, &mut zip).unwrap();
+    }
+    zip.finish().unwrap();
+    path
+}
+
 /// An English query has no lexical match in either Chinese note or node id.
 /// Preload the real E5 assets so even release-mode test binaries stay offline.
 pub fn init_with_e5_recall_sample(home: &Path, root: &Path) -> Result<Vault> {
     fs::create_dir_all(home)?;
-    #[cfg(not(feature = "bundled-model"))]
-    {
-        let model = home.join("models").join(crate::embedding::MODEL);
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/organizer");
-        fs::create_dir_all(&model)?;
-        for name in ["e5-small.ort", "unigram.bin", "normalizer.bin"] {
-            fs::copy(assets.join(name), model.join(name))?;
-        }
+    let model = home.join("models").join(crate::embedding::MODEL);
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/organizer");
+    fs::create_dir_all(&model)?;
+    for name in ["e5-small.ort", "unigram.bin", "normalizer.bin"] {
+        fs::copy(assets.join(name), model.join(name))?;
     }
     let mut vault = Vault::init_bare(root)?;
     fs::write(

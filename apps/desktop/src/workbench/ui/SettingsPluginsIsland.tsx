@@ -52,6 +52,15 @@ function isValidSemanticBaseUrlDraft(raw: string): boolean {
   }
 }
 
+function pauseForNewEndpoint(): void {
+  const host = wb.pluginHost;
+  if (!host?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled) return;
+  // The kernel disables synchronously and queues the saved switch before settings writes.
+  // Changing a provider or typing a new URL must not send graph text while configuring it.
+  void host.setPluginEnabled(SEMANTIC_RECALL_PLUGIN_ID, false);
+  showToast(t("embedding.paused"), "PLUGIN");
+}
+
 export function SettingsPluginsIsland({
   inline = false,
   container,
@@ -87,6 +96,9 @@ export function SettingsPluginsIsland({
       if (!wb.pluginHost) return false;
       if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "provider") {
         clearAllSemanticDrafts();
+        if (value !== "builtin" && value !== readHostSemanticSettings(wb.pluginHost).provider) {
+          pauseForNewEndpoint();
+        }
         // Keep hidden external settings intact while the built-in model is selected.
         wb.pluginHost.setPluginSetting(pid, key, value);
         if (value === "builtin") {
@@ -141,6 +153,7 @@ export function SettingsPluginsIsland({
           );
           return false;
         }
+        if (trimmed !== readHostSemanticSettings(wb.pluginHost).baseUrl) pauseForNewEndpoint();
         wb.pluginHost.setPluginSetting(pid, key, trimmed);
         renderSettingsPluginsManager();
         return true;
@@ -278,6 +291,12 @@ export function SettingsPluginsIsland({
     if (!rec || rec.trustTier === "builtin") return;
     const targetEnabled = !rec.enabled;
     if (pid === SEMANTIC_RECALL_PLUGIN_ID) {
+      if (targetEnabled && !commitAllSemanticDrafts()) return;
+      // Persist the selected default explicitly. Older versions used different
+      // defaults and left no provider field when only the switch was toggled.
+      if (targetEnabled && !wb.pluginHost.getPluginSetting(pid, "provider", null, { scope: "global" })) {
+        wb.pluginHost.setPluginSetting(pid, "provider", readHostSemanticSettings(wb.pluginHost).provider);
+      }
       clearAllSemanticDrafts();
     }
     const ok = await wb.pluginHost.setPluginEnabled(pid, targetEnabled);
@@ -433,8 +452,11 @@ export function SettingsPluginsIsland({
                     </button>
                   ) : (
                     <button
+                      // Committing a URL on blur can pause indexing before the click lands.
+                      key={semantic ? String(isEnabled) : undefined}
                       type="button"
                       className={`ks-btn plugin-ctrl-btn${isEnabled ? " active" : ""}`}
+                      aria-pressed={isEnabled}
                       data-plugin-toggle={def.id}
                       title={
                         isEnabled
@@ -454,9 +476,9 @@ export function SettingsPluginsIsland({
                         ? zh
                           ? "已启用"
                           : "Enabled"
-                        : zh
-                          ? "已停用"
-                          : "Disabled"}
+                        : semantic
+                          ? zh ? "启用" : "Enable"
+                          : zh ? "已停用" : "Disabled"}
                     </button>
                   )}
 
@@ -483,7 +505,9 @@ export function SettingsPluginsIsland({
                 <div className="ks-plugin-card-error" data-plugin-error={def.id}>
                   {record.error ?? ""}
                 </div>
-              ) : isDormant ? (
+              ) : semantic && !isEnabled ? (
+                <div className="ks-plugin-card-standby">{t("embedding.disabled")}</div>
+              ) : isDormant && !semantic ? (
                 <div className="ks-plugin-card-standby" data-plugin-dormant={def.id}>
                   {zh
                     ? "已启用，按需延迟加载（将在首次触发对应命令或工具时激活）"
@@ -497,7 +521,7 @@ export function SettingsPluginsIsland({
                 </div>
               ) : null}
 
-              {(record.active || record.enabled) &&
+              {(record.active || record.enabled || semantic) &&
               settingsSchema.length > 0 &&
               wb.pluginHost ? (
                 <div className="ks-plugin-card-settings" data-plugin-settings-for={def.id}>
@@ -523,6 +547,7 @@ export function SettingsPluginsIsland({
                             data-plugin-setting-plugin={def.id}
                             data-plugin-setting-key={field.key}
                             data-plugin-setting-type="boolean"
+                            disabled={Boolean(semantic && isSourceToggle && !isEnabled)}
                             checked={Boolean(curVal)}
                             onChange={(ev) =>
                               handleSettingChange(def.id, field.key, ev.target.checked)
@@ -645,9 +670,7 @@ export function SettingsPluginsIsland({
                 </div>
               ) : null}
 
-              {def.id === SEMANTIC_RECALL_PLUGIN_ID &&
-              (record.active || record.enabled) &&
-              wb.pluginHost ? (
+              {def.id === SEMANTIC_RECALL_PLUGIN_ID && wb.pluginHost ? (
                 <SemanticRecallPluginControls
                   lang={lang}
                   enabled={isEnabled}

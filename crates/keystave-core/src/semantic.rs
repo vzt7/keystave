@@ -118,7 +118,6 @@ pub struct SemanticRecallStatus {
     pub model: String,
     pub model_key: String,
     pub recommended_min_score: f64,
-    pub model_bundled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_state: Option<String>,
     pub has_embedding_api_key: bool,
@@ -191,8 +190,7 @@ pub fn inspect_semantic_status(
         model: cfg.model,
         model_key,
         recommended_min_score: profile.default_min_score,
-        model_bundled: cfg!(feature = "bundled-model"),
-        model_state: builtin.then(|| crate::embedding::model_state(ks_home).to_owned()),
+        model_state: builtin.then(|| crate::embedding::local_model_state(ks_home).to_owned()),
         has_embedding_api_key,
         effective_key_source: key_source.as_str().to_string(),
         total_nodes,

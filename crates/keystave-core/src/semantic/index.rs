@@ -268,7 +268,7 @@ impl VectorIndex {
 /// Project-local organizer cache. The host supplies already scoped point bodies
 /// and a multi-window encoder (`Vec<Vec<f32>>` per point). Sharing the graph
 /// index format, but not its file, keeps an optional provider rebuild from
-/// evicting the bundled model or vice versa.
+/// evicting the local organizer model or vice versa.
 pub fn index_organizer_points(
     root: &Path,
     model: &str,

@@ -5,6 +5,7 @@ import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectSco
 import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
 import { captureScope, captureStore } from "../agent/captureStore.ts";
 import { acknowledgeReview, configureOrganizer, setCaptureFolder, pauseOrganizer, organizerStore, retryOrganizer, saveCapture } from "../agent/organizer.ts";
+import { embeddingSetupStore } from "../agent/embeddingSetup.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -47,6 +48,8 @@ beforeEach(() => {
       <div id="capture-host" data-react-island="capture"></div>
       <textarea id="agent-composer-input" disabled></textarea>
     </div>`;
+  vi.stubGlobal("__TAURI__", { core: { invoke: vi.fn(async () => ({ model: "missing", allowed: false })) } });
+  embeddingSetupStore.setState({ ...embeddingSetupStore.getInitialState(), loaded: true }, true);
   wb.currentLang = "zh";
   wb.activeStageMode = "preview";
   wb.rightPanelView = "agent";
@@ -61,6 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   dialogStore.getState().closeAll();
   organizerStore.setState(organizerStore.getInitialState(), true);
   captureStore.setState(captureStore.getInitialState(), true);
@@ -182,8 +186,8 @@ test("directory changes work without a model, while model consent is explicit an
 test("granting the whole project takes confirmation and both retries and pausing are explicit", async () => {
   act(() => organizerStore.setState({ ready: true }));
   fireEvent.click(element("organizer-settings"));
-  expect(element("organizer-retrieval").textContent).toContain("内置语义匹配");
-  expect(element("organizer-dialog").textContent).toContain("72 MiB，所有项目共用");
+  expect(element("organizer-retrieval").textContent).toContain("本地 E5 匹配");
+  expect(element("organizer-dialog").querySelector('[data-embedding-action="import"]')).not.toBeNull();
   expect(folder("Inbox").checked).toBe(true);
   fireEvent.click(folder("Inbox"));
   expect(element("organizer-next").disabled).toBe(true);
@@ -192,7 +196,7 @@ test("granting the whole project takes confirmation and both retries and pausing
   fireEvent.click(element("organizer-next"));
   expect(element("organizer-dialog").textContent).toContain("发送全文");
   expect(element("organizer-dialog").textContent).toContain("额外调用模型");
-  expect(element("organizer-dialog").textContent).toContain("首次从 Hugging Face 下载约 129 MiB");
+  expect(element("organizer-dialog").textContent).toContain("模型未安装时按关键词查找");
   expect(element("organizer-dialog").textContent).toContain("模型就绪后自动补查");
   expect(element("organizer-apply").textContent).toContain("整个项目");
   expect(configureOrganizer).not.toHaveBeenCalled();
@@ -221,24 +225,45 @@ test("granting the whole project takes confirmation and both retries and pausing
 });
 
 test.each([
-  ["zh", "已包含本机语义模型，无需另行下载", "检查关联仍由 Agent 负责", "额外调用模型"],
-  ["en", "No extra download is needed", "Your Agent still extracts points", "additional model calls"],
-] as const)("bundled edition explains local matching and Agent calls in %s", (lang, included, agent, cost) => {
+  ["zh", "独立于插件运行", "检查关联仍由 Agent 负责", "额外调用模型"],
+  ["en", "with the plugin off", "Your Agent still extracts points", "additional model calls"],
+] as const)("independent E5 setup offers an optional package and discloses Agent calls in %s", (lang, independent, agent, cost) => {
   wb.currentLang = lang;
-  act(() => organizerStore.setState({ ready: true, model_bundled: true }));
+  act(() => organizerStore.setState({ ready: true }));
   fireEvent.click(element("top-organizer-status"));
   const dialog = element("organizer-dialog");
-  expect(dialog.textContent).toContain(included);
-  expect(dialog.textContent).not.toMatch(/Hugging Face|MiB/);
+  expect(dialog.textContent).toContain(independent);
+  expect(dialog.querySelector('[data-embedding-action="download"]')).not.toBeNull();
+  expect(dialog.querySelector('[data-embedding-action="import"]')).not.toBeNull();
   fireEvent.click(element("organizer-next"));
-  expect(dialog.textContent).toContain(included);
   expect(dialog.textContent).toContain(agent);
   expect(dialog.textContent).toContain(cost);
-  expect(dialog.textContent).not.toMatch(/Hugging Face|MiB/);
+  expect(dialog.textContent).not.toContain("Hugging Face");
   expect(configureOrganizer).not.toHaveBeenCalled();
 });
 
-test.each([false, true])("first setup suggests an enabled external provider and leaves earlier matching choices alone (bundled %s)", async bundled => {
+test("an explicit keyword preference defaults new projects to keywords and keeps prior grants", async () => {
+  const previous = wb.pluginHost;
+  wb.pluginHost = {
+    getPlugin: () => ({ enabled: false }),
+    getPluginSetting: (_id: string, key: string, fallback: unknown) => key === "setupChoice" ? "keywords" : fallback,
+  } as unknown as typeof wb.pluginHost;
+  try {
+    act(() => organizerStore.setState({ ready: true }));
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-retrieval").textContent).toBe("仅按关键词");
+    fireEvent.click(element("organizer-next"));
+    await act(async () => element("organizer-apply").click());
+    expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith(expect.anything(), "off");
+    act(() => organizerStore.setState({ configured: true, retrieval: "local" }));
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-retrieval").textContent).toContain("本地 E5 匹配");
+  } finally {
+    wb.pluginHost = previous;
+  }
+});
+
+test("first setup suggests an enabled external provider and leaves earlier matching choices alone", async () => {
   const previous = wb.pluginHost;
   wb.pluginHost = {
     getPlugin: () => ({ enabled: true }),
@@ -246,14 +271,12 @@ test.each([false, true])("first setup suggests an enabled external provider and 
       key === "provider" ? "ollama" : fallback,
   } as unknown as typeof wb.pluginHost;
   try {
-    act(() => organizerStore.setState({ ready: true, model_bundled: bundled }));
+    act(() => organizerStore.setState({ ready: true }));
     fireEvent.click(element("top-organizer-status"));
     expect(element("organizer-retrieval").textContent).toContain("使用语义召回插件");
-    if (bundled) expect(element("organizer-dialog").textContent).not.toContain("下载");
     fireEvent.click(element("organizer-next"));
     expect(element("organizer-dialog").textContent).toContain("使用插件的图谱索引");
-    if (bundled) expect(element("organizer-dialog").textContent).not.toContain("下载");
-    else expect(element("organizer-dialog").textContent).toContain("跳过内置模型下载");
+    expect(element("organizer-dialog").textContent).toContain("无需安装本地 E5");
     expect(element("organizer-dialog").textContent).not.toContain("72 MiB");
     expect(configureOrganizer).not.toHaveBeenCalled();
     await act(async () => element("organizer-apply").click());
@@ -263,8 +286,7 @@ test.each([false, true])("first setup suggests an enabled external provider and 
     expect(element("organizer-retrieval").textContent).toBe("仅按关键词");
     fireEvent.click(element("organizer-next"));
     expect(element("organizer-dialog").textContent).toContain("按关键词、别名和已有关系查找");
-    if (bundled) expect(element("organizer-dialog").textContent).not.toContain("下载");
-    else expect(element("organizer-dialog").textContent).toContain("无需下载语义模型");
+    expect(element("organizer-dialog").textContent).toContain("无需下载语义模型");
     expect(element("organizer-dialog").textContent).not.toContain("72 MiB");
   } finally {
     wb.pluginHost = previous;
@@ -280,7 +302,7 @@ test("built-in E5 suggests independent matching and keeps a previously selected 
   try {
     act(() => organizerStore.setState({ ready: true, retrieval: "plugin" }));
     fireEvent.click(element("top-organizer-status"));
-    expect(element("organizer-retrieval").textContent).toBe("内置语义匹配");
+    expect(element("organizer-retrieval").textContent).toBe("本地 E5 匹配");
     fireEvent.click(element("organizer-next"));
     expect(element("organizer-dialog").textContent).toContain("本机计算向量");
     expect(element("organizer-dialog").textContent).not.toContain("向量服务才会");
@@ -291,7 +313,7 @@ test("built-in E5 suggests independent matching and keeps a previously selected 
     fireEvent.click(element("top-organizer-status"));
     expect(element("organizer-retrieval").textContent).toBe("使用语义召回插件");
     expect(element("organizer-dialog").textContent).toContain("共用缓存");
-    expect(element("organizer-dialog").textContent).not.toContain("跳过内置模型下载");
+    expect(element("organizer-dialog").textContent).not.toContain("无需安装本地 E5");
   } finally {
     wb.pluginHost = previous;
   }

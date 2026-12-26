@@ -78,6 +78,23 @@ fn default_e5_recalls_translations_and_consented_sources_over_both_mcp_paths() {
     let config = load_semantic_config(&home, Some(&root));
     assert_eq!(config.provider.as_str(), "builtin");
     assert!(!config.index_sources);
+    // Older installations may only have MiniLM. Enabling the plugin,
+    // reading a project or polling MCP cannot opt them into E5 downloads.
+    let models = home.join("models");
+    let current = models.join(keystave_core::embedding::MODEL);
+    let previous = models.join("minilm-l12-v2-w4a8-mean-v1");
+    fs::rename(&current, &previous).unwrap();
+    assert!(!config.can_auto_index(&home));
+    assert!(prefetch_mcp_recall_seeds(&home, Some(&root), &rpc)
+        .1
+        .is_empty());
+    assert!(stdio(&root, &home, &rpc).nodes.is_empty());
+    assert_eq!(stdio(&root, &home, &recall("轻轨")).nodes[0].id, "n-002");
+    assert!(sync_project_vectors(&root, &home, None, false, None).is_err());
+    assert!(!current.exists());
+    assert!(!vectors_db_path(&root).exists());
+    fs::rename(previous, current).unwrap();
+    assert!(config.can_auto_index(&home));
     let stats = sync_project_vectors(&root, &home, None, false, None).unwrap();
     assert_eq!((stats.indexed_nodes, stats.dims), (2, 384));
     assert!(!source_vectors_db_path(&root).exists());
@@ -186,14 +203,16 @@ fn http_prefetch_repairs_an_inactive_source_only_index_without_inline_downloads(
     configure("ollama", true, true);
     assert_eq!(prefetch().1, refresh);
 
-    // The on-demand edition can lose its model independently of the index.
+    // An intact index never grants download permission for a missing model.
     configure("builtin", true, false);
     let models = home.join("models");
-    if models.is_dir() {
-        fs::rename(&models, home.join("offline")).unwrap();
-        assert_eq!(prefetch().1, refresh);
-        assert!(!models.exists());
-    }
+    fs::rename(&models, home.join("offline")).unwrap();
+    assert!(prefetch().1.is_empty());
+    assert!(!models.exists());
+    keystave_core::embedding::set_local_model_download_allowed(&home, true).unwrap();
+    assert_eq!(prefetch().1, refresh);
+    assert!(!models.exists());
+    keystave_core::embedding::set_local_model_download_allowed(&home, false).unwrap();
     fs::remove_file(root.join("note.md")).unwrap();
     assert_eq!(sync().source.unwrap().total_chunks, 0);
     assert!(prefetch().1.is_empty());

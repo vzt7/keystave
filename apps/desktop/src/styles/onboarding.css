@@ -2014,11 +2014,43 @@
 }
 
 /* ── Step 3: Logo pairing and connection wave ── */
+.ks-onb-panel[data-onboarding-panel="ready"] .ks-onb-panel-inner {
+  gap: 18px;
+}
+
+.ks-onb-search {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ks-onb-search h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-primary);
+  font-weight: 550;
+}
+
+.ks-onb-search p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ks-onb-search .ks-embedding-model {
+  margin-block: 6px;
+}
+
+.ks-onb-search > .ks-embedding-actions {
+  margin-inline-start: -10px;
+}
+
 .ks-onb-ready-hero {
   display: inline-flex;
   align-items: center;
   padding: 8px 0;
-  margin-bottom: 12px;
+  margin-bottom: 4px;
   width: fit-content;
   max-width: 100%;
   user-select: none;
@@ -2127,7 +2159,7 @@
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  padding: 15px 8px;
+  padding: 10px 8px;
   border: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   background: transparent;

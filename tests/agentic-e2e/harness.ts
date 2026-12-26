@@ -382,7 +382,7 @@ export class HeadlessWorkbenchHost {
   public static async start(
     vaultDir: string | null,
     tempRoot: string,
-    options: { modelOrigin?: string } = {},
+    options: { modelOrigin?: string; modelPackage?: string } = {},
   ): Promise<HeadlessWorkbenchHost> {
     const bin = resolveAgentIpcBin();
     if (options.modelOrigin) {
@@ -400,6 +400,7 @@ export class HeadlessWorkbenchHost {
       cwd: tempRoot,
       env: {
         ...process.env,
+        KEYSTAVE_TEST_MODEL_PACKAGE: options.modelPackage ?? "",
         ...(options.modelOrigin ? { KEYSTAVE_TEST_MODEL_ORIGIN: options.modelOrigin } : {}),
         KEYSTAVE_VAULT: "",
         KEYSTAVE_HOME: home,

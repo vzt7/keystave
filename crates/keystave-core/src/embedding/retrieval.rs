@@ -1,5 +1,5 @@
-//! Interactive queries only read verified local assets. Explicit probes and
-//! background sync may provision them. The worker accepts one window per
+//! Interactive queries only read verified local assets. With download consent,
+//! probes and sync can provision them. The worker accepts one window per
 //! caller at a time so an entire bulk sync cannot queue ahead of a query.
 use super::{assets, normalize_l2, Encoder, Purpose, WIDTH};
 use anyhow::{anyhow, ensure, Result};
@@ -9,24 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(feature = "bundled-model")]
-pub(crate) fn model_state(_: &Path) -> &'static str {
-    "ready"
-}
-
-#[cfg(not(feature = "bundled-model"))]
-pub(crate) fn model_state(home: &Path) -> &'static str {
-    assets::status(home)
-}
-
-#[cfg(feature = "bundled-model")]
-pub(crate) fn prepare(_: &Path, _: &AtomicBool, _: bool) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(not(feature = "bundled-model"))]
 pub(crate) fn prepare(home: &Path, stop: &AtomicBool, manual: bool) -> Result<()> {
-    if model_state(home) != "ready" || manual {
+    if assets::local_model_state(home) != "ready" || manual {
         assets::provision(home, stop, manual)?;
     }
     Ok(())
@@ -94,7 +78,6 @@ fn run(rx: mpsc::Receiver<Request>) {
         let mut encoder = match encoder {
             Ok(model) => model,
             Err(err) => {
-                #[cfg(not(feature = "bundled-model"))]
                 assets::needs_repair(&home);
                 let _ = request.reply.send(Err(err));
                 let Ok(next) = rx.recv() else { return };

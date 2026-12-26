@@ -47,7 +47,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 
 | Doc | Scope (read & update when changing) | Primary areas |
 | :--- | :--- | :--- |
-| [`docs/user-guide.md`](docs/user-guide.md) | End-user desktop guide: quick capture, Auto-organize scope/privacy, semantic matching/editions, canvas/timeline/What-If, external MCP | `README.md`, `apps/desktop/`, `crates/ks/` |
+| [`docs/user-guide.md`](docs/user-guide.md) | End-user desktop guide: quick capture, Auto-organize scope/privacy, semantic matching/model installation, canvas/timeline/What-If, external MCP | `README.md`, `apps/desktop/`, `crates/ks/` |
 | [`docs/arch/storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md) | Vault layout, `.md` sync, SQLite graph/FTS5, bi-temporal queries, undo, secrets storage | `crates/keystave-core/`, `tests/datasets/` |
 | [`docs/arch/system-and-host.md`](docs/arch/system-and-host.md) | Tauri host shell, `keystave-renderer` state, system tray, updater, release scripts | `apps/desktop/src-tauri/`, `crates/keystave-renderer/`, `workbench/tray/` |
 | [`docs/standards/ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md) | Tauri/`dispatch_ipc` commands, MCP tools (stdio & HTTP), confirmation flow, bearer auth | `crates/ks/`, `crates/keystave-core/` (MCP), `apps/desktop/src-tauri/` (IPC/MCP), `workbench/core/` (IPC) |
@@ -80,12 +80,14 @@ Local working plans under `docs/plans/` are gitignored and never committed; fini
 
 ## 4. Verification Gates
 
-The [CI workflow](.github/workflows/ci.yml) runs the four Python checks first. Prose-only changes stop there. Changes confined to the desktop webview sources, HTML or `DESIGN.md`, optionally with prose, run frontend checks and the Linux Rust, T1 and Chromium suites. All other changes, including fixture Markdown, run the full matrix with macOS and Windows. Manual runs and unavailable comparison commits also select the full matrix.
+The [CI workflow](.github/workflows/ci.yml) runs the Python checks first. Prose-only changes stop there. Changes confined to the desktop webview sources, HTML or `DESIGN.md`, optionally with prose, run frontend checks and the Linux Rust, T1 and Chromium suites. All other changes, including fixture Markdown, run the full matrix with macOS and Windows. Manual runs and unavailable comparison commits also select the full matrix.
 
 ```bash
 python3 scripts/check-docs.py
 python3 scripts/check-version.py
 python3 scripts/build-updater-manifest.py --self-test
+python3 scripts/build-model-package.py --self-test
+python3 scripts/release-downloads.py --self-test
 python3 scripts/seed-mock-data.py --verify-manifest
 
 # Frontend (build first if apps/desktop/src/ or index.html changed)

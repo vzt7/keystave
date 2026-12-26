@@ -12,27 +12,21 @@ use std::{
         Condvar, Mutex,
     },
 };
-#[cfg(not(feature = "bundled-model"))]
 mod assets;
-#[cfg(feature = "bundled-model")]
-mod bundled;
-#[cfg(feature = "bundled-model")]
-use bundled as assets;
 mod calibration;
-#[cfg(not(feature = "bundled-model"))]
 mod download;
-#[cfg(not(feature = "bundled-model"))]
-mod repack;
+mod package;
 mod unigram;
 use unigram::Tokenizer;
 
-#[cfg(feature = "bundled-model")]
-pub use bundled::Download;
-#[cfg(not(feature = "bundled-model"))]
+pub use assets::{
+    download_local_model, import_local_model, local_model_download_allowed, local_model_state,
+    set_local_model_download_allowed,
+};
 pub use download::Download;
 pub mod points;
 mod retrieval;
-pub(crate) use retrieval::{model_state, prepare, retrieve};
+pub(crate) use retrieval::{prepare, retrieve};
 
 pub(crate) const RETRIEVAL_MODEL_KEY: &str =
     "builtin::multilingual-e5-small::w4a8-query-passage-cal-v1";
@@ -64,12 +58,11 @@ fn window_spans(tokenizer: &Tokenizer<'_>, text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-// A batch borrows the same slices whether they live in the executable or
-// in verified buffers owned by the worker.
-struct Assets<T = Vec<u8>> {
-    weights: T,
-    vocab: T,
-    normalization: T,
+// The inference session borrows only the buffers verified by the loader.
+struct Assets {
+    weights: Vec<u8>,
+    vocab: Vec<u8>,
+    normalization: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,11 +157,11 @@ fn calibrate_e5_window(unit: &[f32]) -> Vec<f32> {
 }
 
 impl<'a> Encoder<'a> {
-    fn tokenizer(data: &'a Assets<impl AsRef<[u8]>>) -> Result<Tokenizer<'a>> {
+    fn tokenizer(data: &'a Assets) -> Result<Tokenizer<'a>> {
         Tokenizer::load(&data.vocab, &data.normalization)
     }
 
-    fn load(data: &'a Assets<impl AsRef<[u8]>>) -> Result<Self> {
+    fn load(data: &'a Assets) -> Result<Self> {
         let tokenizer = Self::tokenizer(data)?;
         let query = tokenizer.encode("query:");
         let passage = tokenizer.encode("passage:");
@@ -177,7 +170,7 @@ impl<'a> Encoder<'a> {
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .with_intra_op_spinning(false)
             .map_err(|e| anyhow::anyhow!("{e}"))?
-            .commit_from_memory_directly(data.weights.as_ref())?;
+            .commit_from_memory_directly(&data.weights)?;
         Ok(Self {
             tokenizer,
             query,
@@ -238,12 +231,7 @@ impl<'a> Encoder<'a> {
     }
 }
 
-#[cfg(all(test, feature = "bundled-model"))]
-fn test_assets() -> Assets<&'static [u8]> {
-    assets::BUNDLED
-}
-
-#[cfg(all(test, not(feature = "bundled-model")))]
+#[cfg(test)]
 fn test_assets() -> Assets {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/organizer");
     Assets {

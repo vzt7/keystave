@@ -30,6 +30,7 @@ toml.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+zip = { version = "9.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
@@ -41,7 +42,6 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 rustix = { version = "1", features = ["fs"] }
 
 [features]
-bundled-model = []
 # The former starter sample (`fixtures`), for tests only. Enable it from `[dev-dependencies]`
 # so it never reaches a shipped binary.
 test-fixtures = []

@@ -194,7 +194,7 @@ pub fn search_semantic_seeds_detailed(
     if result.is_err() && client.config().provider == super::SemanticProviderKind::Builtin {
         return Ok((
             Vec::new(),
-            client.config().auto_index && !project_read_only(project_root)?,
+            client.can_auto_index() && !project_read_only(project_root)?,
             false,
         ));
     }
@@ -374,7 +374,11 @@ fn search_with_client(
 
     // Never fetch model files or wait for a bulk pass on the interactive path.
     if client.local_model_missing() {
-        return Ok((Vec::new(), cfg.auto_index && !read_only_newer, false));
+        return Ok((
+            Vec::new(),
+            client.can_auto_index() && !read_only_newer,
+            false,
+        ));
     }
     let read_index = VectorIndex::read_only(project_root)?;
     let existing_meta = read_index

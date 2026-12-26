@@ -37,6 +37,7 @@ jobs:
           python3 scripts/check-docs.py
           python3 scripts/check-version.py
           python3 scripts/build-updater-manifest.py --self-test
+          python3 scripts/build-model-package.py --self-test
           python3 scripts/release-downloads.py --self-test
           python3 scripts/seed-mock-data.py --verify-manifest
 
@@ -104,7 +105,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       # Keep debug assertions, but avoid duplicating debug symbols across
-      # integration tests and the two desktop builds on hosted runners.
+      # integration tests and desktop builds on hosted runners.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     strategy:
@@ -157,29 +158,25 @@ jobs:
       - name: Run Clippy lints
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Build E5 package for offline import and loopback download tests
+        run: python3 scripts/build-model-package.py
+
       - name: Run Rust workspace tests
         run: cargo test --workspace
-
-      - name: Check the desktop edition with the model included
-        run: |
-          cargo clippy -p keystave-desktop-tauri --all-targets --features bundled-model -- -D warnings
-          cargo test -p keystave-core --features bundled-model --lib embedding::
-          cargo test -p keystave-desktop-tauri --features bundled-model
 
       - name: Build headless IPC bridge & run T1 deterministic Agentic E2E
         run: |
           cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
           pnpm --filter @keystave/desktop run test:agentic
 
-      - name: Check project imports and automatic note organization in Chromium
+      - name: Check project imports, first-run model setup and automatic note organization in Chromium
         id: imports
         if: runner.os == 'Linux'
         timeout-minutes: 12
         run: |
           pnpm exec playwright install --with-deps --only-shell chromium
           node tests/project-e2e/run.mjs
-          node tests/project-e2e/organizer.mjs
-          cargo build -p keystave-desktop-tauri --features bundled-model --example agent_ipc_stdio
+          node tests/project-e2e/embedding.mjs
           node tests/project-e2e/organizer.mjs
 
       - name: Save failed import diagnostics
@@ -191,6 +188,7 @@ jobs:
           path: |
             target/project-e2e/*/failure.json
             target/project-e2e/*/failure.png
+            target/embedding-e2e/failure.png
             target/organizer-e2e/failure.png
             target/organizer-e2e/evidence.json
           if-no-files-found: ignore

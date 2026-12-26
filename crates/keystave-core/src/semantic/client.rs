@@ -202,7 +202,11 @@ impl<'a> EmbeddingClient<'a> {
 
     pub(super) fn local_model_missing(&self) -> bool {
         self.config.provider == SemanticProviderKind::Builtin
-            && embedding::model_state(self.ks_home) != "ready"
+            && embedding::local_model_state(self.ks_home) != "ready"
+    }
+
+    pub(super) fn can_auto_index(&self) -> bool {
+        self.config.can_auto_index(self.ks_home)
     }
 
     pub(super) fn prepare_for_sync(&self, cancel: Option<&AtomicBool>) -> Result<()> {

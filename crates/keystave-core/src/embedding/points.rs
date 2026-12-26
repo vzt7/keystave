@@ -49,6 +49,9 @@ pub fn index_points(
         |text| {
             if model.is_none() {
                 let inputs = assets::cached(home, &progress.stop).inspect_err(|_| {
+                    if !progress.stop.load(Ordering::Acquire) {
+                        assets::needs_repair(home);
+                    }
                     progress.needs_model.store(true, Ordering::Release);
                 })?;
                 model = Some(Encoder::load(data.get_or_init(|| inputs))?);
@@ -68,6 +71,9 @@ pub fn index_points(
         } else {
             // A warm cache needs only the tokenizer for long points.
             inputs = assets::cached_tokenizer(home, &progress.stop).inspect_err(|_| {
+                if !progress.stop.load(Ordering::Acquire) {
+                    assets::needs_repair(home);
+                }
                 progress.needs_model.store(true, Ordering::Release);
             })?;
             cached = Tokenizer::load(&inputs.0, &inputs.1)?;

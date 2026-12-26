@@ -29,7 +29,7 @@ Now edit the second file in any editor to “We need to finish by 7:10 pm becaus
 
 ## Start with one note
 
-1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows or Linux. Pick **Model included** to bundle local semantic matching in the installer, or **On demand** for a smaller download. Open a local folder and start writing offline.
+1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows or Linux. Open a folder and start writing offline. The On-demand installer supports keyword search immediately. For local semantic search, download E5 during setup or import its ZIP offline.
 2. **Choose Note** or press **Cmd/Ctrl+Shift+J** to capture a Markdown file (`Inbox/` by default). Press Enter to save, Shift+Enter for a new line.
 3. **Connect a model** (Ollama, LM Studio, or an OpenAI-compatible API with tool calls) to use **Chat** or turn on **Auto-organize** for selected folders.
 
@@ -38,7 +38,7 @@ See the **[User Guide](docs/user-guide.md)** for full setup, matching options, c
 ## Highlights
 
 - **Your files stay yours.** Source notes remain plain Markdown in your project folder, ready for your editor, Git and backups. Structured links, alternative scenarios and a rebuildable search index live in `.keystave/` ([files & offline work](docs/user-guide.md#files-offline-work-and-long-notes)).
-- **Auto-organize with on-device matching.** Extracts points with line citations, matches related notes locally across languages, and reviews candidate links with your configured model — or lets you use your own embedding model or keywords only ([setup & matching](docs/user-guide.md#auto-organize-setup-and-scope), [model editions](docs/user-guide.md#semantic-matching-and-model-editions)).
+- **Auto-organize with on-device matching.** Extracts points with line citations, matches related notes locally across languages, and reviews candidate links with your configured model — or lets you use your own embedding model or keywords only ([setup & matching](docs/user-guide.md#auto-organize-setup-and-scope), [E5 setup](docs/user-guide.md#semantic-search-and-the-e5-model)).
 - **Semantic search in Chat and MCP.** Enable Semantic Recall to find related points across languages with the same on-device E5 model. Original notes require a separate project permission. Auto-organize works independently of the plugin.
 - **Canvas, timeline and What-If.** Follow cited connections yourself, let the agent guide the view, inspect what stood on a given day on the timeline, or test alternatives on a **What-If** branch ([canvas & review](docs/user-guide.md#reviewing-changes-and-exploring-the-canvas)).
 - **Built-in agent and external MCP.** Connect Ollama, LM Studio, or an OpenAI-compatible API, or use Cursor, Codex CLI, OpenCode, DSH or Pi over MCP (writes require confirmation by default). Share canvas selections with **Copy for MCP** and watch external edits live with **Follow MCP** ([external agents & MCP](docs/user-guide.md#external-agents-and-mcp)).

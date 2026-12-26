@@ -2302,6 +2302,45 @@
   .ks-plugin-card[data-plugin-id="ext.semantic-recall"] .ks-plugin-setting-text {
     width: 240px;
   }
+  /* Model setup is shared by onboarding, the plugin pane and Auto-organize. */
+  .ks-embedding-model {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .ks-embedding-copy {
+    flex: 1 1 215px;
+    min-width: 0;
+  }
+  .ks-embedding-copy strong {
+    color: var(--text-primary);
+    font-weight: 550;
+  }
+  .ks-embedding-copy span {
+    margin-inline-start: 8px;
+    color: var(--status-active);
+    font-size: 11px;
+  }
+  .ks-embedding-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    color: var(--text-primary);
+  }
+  .ks-embedding-actions [data-slot="button"] {
+    cursor: pointer;
+  }
+  .ks-embedding-model [role="alert"] {
+    flex-basis: 100%;
+    color: var(--status-stale);
+  }
   .ks-semantic-controls {
     display: flex;
     flex-direction: column;

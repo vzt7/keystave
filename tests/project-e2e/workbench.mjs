@@ -2,23 +2,24 @@
 // the asset origin in Playwright so there is no local web / WebSocket server.
 import assert from "node:assert/strict";
 import path from "node:path";
+import fs from "node:fs";
 import { DESKTOP_DIR, HeadlessWorkbenchHost } from "../agentic-e2e/harness.ts";
 
 const origin = "https://keystave.test";
 const assets = new Set(["/index.html", "/workbench-bundle.js", "/workbench-bundle.css",
   "/canvas-compute-worker.js", "/icon.png", "/favicon.ico", "/apple-touch-icon.png"]);
 
-export async function boot(browser, root, output, dist = path.join(DESKTOP_DIR, "dist")) {
-  const host = await HeadlessWorkbenchHost.start(null, root);
+export async function boot(browser, root, output, dist = path.join(DESKTOP_DIR, "dist"), options = {}) {
+  const host = await HeadlessWorkbenchHost.start(null, root, options);
   try {
-    return await bindWorkbench(browser, host, output, dist);
+    return await bindWorkbench(browser, host, output, dist, root);
   } catch (error) {
     await host.close();
     throw error;
   }
 }
 
-async function bindWorkbench(browser, host, output, dist) {
+async function bindWorkbench(browser, host, output, dist, root) {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai",
     deviceScaleFactor: 1, serviceWorkers: "block",
@@ -60,8 +61,22 @@ async function bindWorkbench(browser, host, output, dist) {
         case "agent_session_list":
         case "agent_session_load": return [];
         case "probe_agent_environment":
-        case "app_update_check":
-        case "plugin_state_load": return null;
+        case "app_update_check": return null;
+        case "embedding_model":
+          calls.push("embedding_model:" + args.action);
+          return await host.dispatch(cmd, args);
+        case "plugin_state_load": {
+          const file = path.join(root, "ks-home", "plugins.json");
+          if (!fs.existsSync(file)) return null;
+          return { global: JSON.parse(fs.readFileSync(file, "utf8")), project: null,
+            project_id: host.snap.active_project_id, project_root: host.snap.active_project_root };
+        }
+        case "plugin_state_save": {
+          assert.equal(args.scope, "global");
+          fs.mkdirSync(path.join(root, "ks-home"), { recursive: true });
+          fs.writeFileSync(path.join(root, "ks-home", "plugins.json"), JSON.stringify(args.data));
+          return null;
+        }
         default: throw new Error("Unhandled native command " + cmd);
       }
     } catch (error) {

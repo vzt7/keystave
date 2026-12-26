@@ -541,6 +541,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-ack-window-release",
     "allow-snapshot-revisions",
     "allow-pick-project-directory",
+    "allow-embedding-model",
     "allow-reveal-in-file-manager",
     "allow-list-open-targets",
     "allow-open-project-with-target",

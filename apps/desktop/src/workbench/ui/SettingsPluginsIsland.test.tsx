@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HUD_PORTAL_ID } from "#lib/portal";
+import { embeddingSetupStore } from "../agent/embeddingSetup.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { closeAllKsModals } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
@@ -15,6 +16,7 @@ let rootEl: HTMLElement;
 let unmountRoot: (() => void) | null = null;
 
 beforeEach(() => {
+  embeddingSetupStore.setState(embeddingSetupStore.getInitialState());
   wb.currentLang = "zh";
   hudStore.getState().setLang("zh");
 
@@ -422,38 +424,53 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   expect(paneEl.querySelector(`[data-plugin-reload="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
 });
 
-test("built-in E5 shows model state and never starts a download just by opening settings", async () => {
+async function renderSemanticSettings(enabled: boolean) {
   const { createSemanticRecallExtensionPlugin } = await import("../../pluginSystem.ts");
   const record = {
-    trustTier: "official", enabled: true, active: false, state: "dormant", error: null,
-    definition: createSemanticRecallExtensionPlugin(),
+    trustTier: "official", enabled, active: false, state: enabled ? "dormant" : "disabled",
+    error: null, definition: createSemanticRecallExtensionPlugin(),
   };
+  const settings = new Map<string, unknown>();
+  const setPluginEnabled = vi.fn(async (_id: string, next: boolean) => {
+    record.enabled = next;
+    record.state = next ? "dormant" : "disabled";
+    return true;
+  });
+  const setPluginSetting = vi.fn((_id: string, key: string, value: unknown) => settings.set(key, value));
   wb.pluginHost = {
     getInstalledPlugins: () => [record],
     getPlugin: () => record,
-    getPluginSetting: (_id: string, _key: string, fallback: unknown) => fallback,
+    getPluginSetting: (_id: string, key: string, fallback: unknown) => settings.get(key) ?? fallback,
+    setPluginSetting,
+    setPluginEnabled,
   } as unknown as typeof wb.pluginHost;
+  const actions: string[] = [];
   const commands: string[] = [];
-  let modelState = "missing";
-  let bundled = false;
+  let model = "missing";
+  let allowed = false;
   const invoke = async (
-    _cmd: string,
-    args: { command: string; payload: { settings_override: Record<string, unknown> } },
+    cmd: string,
+    args: { action: string; command: string; payload: { settings_override: Record<string, unknown> } },
   ) => {
-    commands.push(args.command);
-    const config = args.payload.settings_override;
-    expect(config).toMatchObject({
-      provider: "builtin", model: "multilingual-e5-small", base_url: "",
-      index_sources: false, reuse_byok_key: false, api_key_env: "",
-    });
-    if (args.command === "semantic_recall_test") {
-      modelState = modelState === "missing" ? "offline" : "downloading";
-      return { snapshot_omitted: true, result: null };
+    if (cmd === "embedding_model") {
+      actions.push(args.action);
+      if (args.action === "download") {
+        allowed = true;
+        if (model === "missing") {
+          model = "offline";
+          throw new Error("Network unavailable");
+        }
+        model = "ready";
+      }
+      if (args.action === "import") model = "ready";
+      if (args.action === "revoke") allowed = false;
+      return { model, allowed };
     }
+    commands.push(args.command);
     return {
       snapshot_omitted: true,
       result: {
-        ...config, model_bundled: bundled, model_state: modelState,
+        ...args.payload.settings_override, model_state: model,
         total_nodes: 3, indexed_nodes: 0, recommended_min_score: 0.20,
       },
     };
@@ -461,30 +478,75 @@ test("built-in E5 shows model state and never starts a download just by opening 
   vi.stubGlobal("__TAURI__", { core: { invoke } });
   const root = renderRootSync(rootEl, <SettingsPluginsIsland />);
   unmountRoot = () => root.unmount();
+  const action = (id: string) => paneEl.querySelector<HTMLButtonElement>(`[data-embedding-action="${id}"]`)!;
+  await waitFor(() => expect(action("download")).not.toBeNull());
+  return { action, actions, commands, setPluginEnabled, setPluginSetting };
+}
+
+test("E5 can be downloaded, retried and kept offline while the plugin is off", async () => {
+  const { action, actions, commands, setPluginEnabled, setPluginSetting } = await renderSemanticSettings(false);
   expect(paneEl.querySelector<HTMLSelectElement>('[data-plugin-setting-key="provider"]')?.value).toBe("builtin");
   for (const key of ["model", "baseUrl", "reuseByokKey", "apiKeyEnv", "indexSources"]) {
     expect(paneEl.querySelector(`[data-plugin-setting-key="${key}"]`)).toBeNull();
   }
-  const privacy = paneEl.querySelector('[data-semantic-privacy-provider="builtin"]')!;
-  const check = paneEl.querySelector<HTMLButtonElement>("[data-semantic-test-btn]")!;
-  await waitFor(() => expect(privacy.textContent).toContain("129 MiB"));
+  expect([...new Set(actions)]).toEqual(["status"]);
   expect(commands).toEqual(["semantic_recall_status"]);
-  expect(check.textContent).toBe("下载并测试");
-  fireEvent.click(check);
-  await waitFor(() => expect(check.textContent).toBe("重试下载"));
-  expect(privacy.textContent).toContain("请联网后重试");
-  fireEvent.click(check);
-  await waitFor(() => expect(check.textContent).toBe("下载中…"));
+  expect(paneEl.querySelector("[data-embedding-model-state]")?.textContent).toContain("53 MiB");
+  const check = paneEl.querySelector<HTMLButtonElement>("[data-semantic-test-btn]")!;
   expect(check.disabled).toBe(true);
-  modelState = "ready";
-  act(() => renderSettingsPluginsManager());
-  await waitFor(() => expect(privacy.textContent).toContain("已缓存"));
-  expect(check.textContent).toBe("测试模型");
-  expect(check.disabled).toBe(false);
-  bundled = true;
-  act(() => renderSettingsPluginsManager());
-  await waitFor(() => expect(privacy.textContent).toContain("已随应用安装"));
-  expect(privacy.textContent).not.toContain("Hugging Face");
+  fireEvent.click(action("download"));
+  await waitFor(() => expect(action("download")?.textContent).toBe("重试下载"));
+  expect(paneEl.querySelector('[role="alert"]')?.textContent).toContain("Network unavailable");
+  fireEvent.click(action("download"));
+  await waitFor(() => expect(check.disabled).toBe(false));
+  expect(paneEl.querySelector("[data-embedding-model-state=ready]")?.textContent).toContain("已安装");
+  expect(paneEl.querySelector<HTMLButtonElement>("[data-semantic-sync-btn]")?.disabled).toBe(true);
+  expect(action("download")).toBeNull();
+  fireEvent.click(action("revoke"));
+  await waitFor(() => expect(action("revoke")).toBeNull());
+  expect(paneEl.querySelector("[data-embedding-model-state=ready]")).not.toBeNull();
+  expect(actions.filter(a => a !== "status")).toEqual(["download", "download", "revoke"]);
+  expect(setPluginEnabled).not.toHaveBeenCalled();
+  expect(setPluginSetting).not.toHaveBeenCalled();
+});
+
+test("enabling the default provider writes it explicitly before the switch", async () => {
+  const { setPluginSetting, setPluginEnabled, actions } = await renderSemanticSettings(false);
+  await act(async () => { fireEvent.click(paneEl.querySelector<HTMLButtonElement>("[data-plugin-toggle]")!); });
+  expect(setPluginSetting).toHaveBeenCalledWith("ext.semantic-recall", "provider", "builtin");
+  expect(setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", true);
+  expect(setPluginSetting.mock.invocationCallOrder[0]).toBeLessThan(setPluginEnabled.mock.invocationCallOrder[0]!);
+  expect([...new Set(actions)]).toEqual(["status"]);
+});
+
+test("switching to an external service pauses indexing until explicitly enabled", async () => {
+  const { action, actions, setPluginEnabled, setPluginSetting } = await renderSemanticSettings(true);
+  const provider = paneEl.querySelector<HTMLSelectElement>('[data-plugin-setting-key="provider"]')!;
+  fireEvent.change(provider, { target: { value: "ollama" } });
+  expect(setPluginEnabled).toHaveBeenCalledWith("ext.semantic-recall", false);
+  expect(setPluginEnabled.mock.invocationCallOrder[0]).toBeLessThan(setPluginSetting.mock.invocationCallOrder[0]!);
+  expect(provider.value).toBe("ollama");
+  const toggle = paneEl.querySelector<HTMLButtonElement>("[data-plugin-toggle]")!;
+  expect(toggle.textContent).toBe("启用");
+  const address = paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="baseUrl"]')!;
+  fireEvent.change(address, { target: { value: "https://bad@host" } });
+  fireEvent.click(toggle);
+  expect(setPluginEnabled).toHaveBeenCalledTimes(1);
+  fireEvent.change(address, { target: { value: "https://example.org" } });
+  await act(async () => { fireEvent.click(toggle); });
+  expect(setPluginEnabled).toHaveBeenLastCalledWith("ext.semantic-recall", true);
+  const enabledToggle = paneEl.querySelector<HTMLButtonElement>("[data-plugin-toggle]")!;
+  expect(enabledToggle.textContent).toBe("已启用");
+  fireEvent.change(address, { target: { value: "https://another.example.org" } });
+  fireEvent.blur(address);
+  expect(setPluginEnabled).toHaveBeenLastCalledWith("ext.semantic-recall", false);
+  expect(enabledToggle.isConnected).toBe(false);
+  // Auto-organize can still import its local model without changing the selected service.
+  fireEvent.click(action("import"));
+  await waitFor(() => expect(paneEl.querySelector("[data-embedding-model-state=ready]")).not.toBeNull());
+  expect(actions.filter(a => a !== "status")).toEqual(["import"]);
+  expect(provider.value).toBe("ollama");
+  expect(setPluginEnabled).toHaveBeenCalledTimes(3);
 });
 
 test("project source indexing requires host consent and remembers it outside project state", async () => {

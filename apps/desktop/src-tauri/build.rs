@@ -7,6 +7,7 @@ fn main() {
             "ack_window_release",
             "snapshot_revisions",
             "pick_project_directory",
+            "embedding_model",
             "reveal_in_file_manager",
             "list_open_targets",
             "open_project_with_target",

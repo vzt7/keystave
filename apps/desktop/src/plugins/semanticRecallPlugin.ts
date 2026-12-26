@@ -159,8 +159,8 @@ export function createSemanticRecallExtensionPlugin(
       name: { zh: "语义向量召回", en: "Semantic Recall" },
       version: "0.1.0",
       description: {
-        zh: "让 Chat 和 MCP 按语义查找节点和笔记。默认在本机使用内置 E5，按需版首次使用从 Hugging Face 下载约 129 MiB。也可选择 Ollama 或 OpenAI 兼容接口。",
-        en: "Find related nodes and notes in Chat and MCP. Built-in E5 runs locally by default. The on-demand edition downloads about 129 MiB from Hugging Face on first use. Ollama and OpenAI-compatible endpoints are also supported.",
+        zh: "让 Chat 和 MCP 按语义查找节点和笔记。可下载约 53 MiB 的 E5 模型包或离线导入，在本机运行。也可选择 Ollama 或 OpenAI 兼容接口。",
+        en: "Find related nodes and notes in Chat and MCP. Download the 53 MiB E5 package or import it offline for local matching. Ollama and OpenAI-compatible endpoints are also supported.",
       },
       author: "Keystave",
       trustTier: "official",
@@ -174,7 +174,7 @@ export function createSemanticRecallExtensionPlugin(
           type: "select",
           default: "builtin",
           options: [
-            { value: "builtin", label: { zh: "内置 E5（本机）", en: "Built-in E5 (local)" } },
+            { value: "builtin", label: { zh: "本地 E5 Small", en: "Local E5 Small" } },
             { value: "ollama", label: { zh: "Ollama", en: "Ollama" } },
             {
               value: "openai_compat",

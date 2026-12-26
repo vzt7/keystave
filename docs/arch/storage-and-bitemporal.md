@@ -7,7 +7,7 @@
 
 ## 1. Colocated Multi-Project Vault Layout
 
-Each project has one explicit user directory. The application home (`~/.keystave/` or `$KEYSTAVE_HOME`) stores global settings, secrets, the registry and, in the on-demand edition, a [shared model cache](system-and-host.md). All notes and vector indexes stay with their project.
+Each project has one explicit user directory. The application home (`~/.keystave/` or `$KEYSTAVE_HOME`) stores global settings, secrets, the registry and an optional [shared model cache](system-and-host.md). All notes and vector indexes stay with their project.
 
 ```text
 ~/.keystave/                         # Global app home ($KEYSTAVE_HOME, Unix 0700) — zero project data
@@ -17,7 +17,8 @@ Each project has one explicit user directory. The application home (`~/.keystave
 ├── plugins.json.lock                # Cross-process lock for global plugin state merges
 ├── config.toml                      # Non-secret global preferences: router routing & api_key_env, permissions, default_theme (0600)
 ├── secrets.enc                      # AES-256-GCM host secrets (BYOK keys, embedding_api_key & MCP HTTP bearer token; master key in macOS Keychain / Windows DPAPI / Linux Secret Service; 0600 secrets.toml fallback when no OS keyring is available; legacy config.toml keys auto-migrate & scrub)
-├── models/<model-id>/               # On-demand edition only. Verified matching assets shared across projects
+├── models/<model-id>/               # Verified E5 files shared across projects, with an adjacent install lock
+├── model-download-consent            # Exact model revision authorized for download by this user
 ├── modes/*.yml                      # Global user mode library (schemas-and-modes.md §2)
 └── themes/*.yml                     # Global custom canvas themes (schemas-and-modes.md §3)
 
@@ -49,7 +50,7 @@ Each project has one explicit user directory. The application home (`~/.keystave
 - Project relocation preserves the registry ID. A queued write still belongs to the [canonical directory captured at its origin](../standards/ipc-and-mcp-contracts.md#project-write-isolation). Session and plugin workers receive that verified path.
 - **Logical `rel_path` & internal `project_id`**: Projects receive stable internal IDs while UI always shows human names ([PIT-05](../lessons/pitfalls.md)). IPC paths use logical prefixes (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`, `what-if/<slug>.md`) and reject `..` traversal or `.keystave` access under `sources/`.
 - **Built-in organizer vectors**. The [point cache](../../crates/keystave-core/src/semantic/index.rs) reuses the graph vector multi-window schema in a separate database. Each row concatenates normalized 384-component binary16 window vectors (`e5-small-w4a8-win-v1`), model version, main-branch point ID and full content hash.
-  Both editions share the same model identity, so switching editions reuses matching rows. The bundled edition reads the model from the executable and leaves the shared download cache untouched. The host supplies only verified managed points in scope, writes resumable batches of up to 32 misses, and prunes obsolete entries after a successful sync. The plugin rebuilds its own indexes independently. See [incremental cache tests](../../crates/keystave-core/tests/organizer_point_cache.rs).
+  Upgrades reuse matching rows for the same model identity. A different model such as MiniLM cannot supply E5 vectors. The host supplies only verified managed points in scope, writes resumable batches of up to 32 misses, and prunes obsolete entries after a successful sync. The plugin rebuilds its own indexes independently. See [incremental cache tests](../../crates/keystave-core/tests/organizer_point_cache.rs).
 - **Graph vectors**. The built-in retrieval identity includes the quantized model and query/passage contract version. Its 384-component vectors are separate from calibrated organizer points and externally served models, even with identical names and dimensions. Each node or principle keeps one row per indexed branch in `.keystave/vectors.sqlite`. The blob concatenates normalized `f16` vectors in window order. `dims` is the width of one vector. Short inputs keep their original hash. Longer inputs include all formatted text and the chunking parameters in the hash. An old prefix-only vector is ineligible until refreshed. A node is replaced only after all its windows succeed. See [retrieval and batching](../modules/plugin-kernel.md).
 - **Optional source chunk vectors**: The project-local `ext.semantic-recall` settings `indexLocalSources` (built-in) and `indexSources` (Ollama or OpenAI-compatible) default to `false`. Each requires its own host-only confirmation keyed by canonical project root in `~/.keystave/plugins.json` (`indexSourcesLocalConsent` and `indexSourcesConsent`, respectively). The host checks the selected backend under lock. Generic settings saves cannot grant consent. Both modes use the derived `.keystave/source-vectors.sqlite`. Each row stores a deterministic chunk identity, logical `rel_path`, one-based inclusive `line_start` and `line_end`, content hash, and embedding identity.
   Long single lines use additional window identifiers under the same line range. Search merges hits on the same range and verifies the exact window. Undecodable files contribute no chunks. A successful scan prunes obsolete windows, including those for removed and newly undecodable sources.

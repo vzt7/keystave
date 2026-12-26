@@ -6,5 +6,12 @@
       "**Auto-organize** finds related passages in long notes, even with Semantic Recall turned off."
     ],
     "model_note": "**E5 is now a separate download.** Install it in Keystave, or save the {model} before upgrading offline. Import the ZIP under **Settings → Plugins → Semantic Recall**."
+  },
+  "v0.1.5": {
+    "highlights": [
+      "**First-run setup** lets you choose your chat model and set up semantic search in a separate, optional step.",
+      "**Auto-organize** shows progress above Settings and tells you which model or permission you still need.",
+      "**Follow** lets you control the built-in agent and MCP separately from one menu."
+    ]
   }
 }

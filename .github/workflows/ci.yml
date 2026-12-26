@@ -89,6 +89,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify release drafts require manual publication
+        run: node --test scripts/release-workflow.test.mjs
+
       - name: Build desktop frontend bundle
         run: pnpm --filter @keystave/desktop run build
 

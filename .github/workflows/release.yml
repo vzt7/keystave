@@ -6,11 +6,6 @@ on:
       - main
   workflow_dispatch:
     inputs:
-      draft:
-        description: 'Keep GitHub Release as draft instead of auto-publishing'
-        required: false
-        type: boolean
-        default: false
       prerelease:
         description: 'Mark release as pre-release (auto-enabled for -alpha/-beta/-rc)'
         required: false
@@ -26,18 +21,23 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Rerunning a single job can reuse old prepare-release outputs after a
+  # maintainer has published the draft or rebuilt it from another commit.
+  CHECK_DRAFT: >-
+    if .draft == true and (.id | tostring) == env.RELEASE_ID
+    and .tag_name == env.TAG and .target_commitish == env.TARGET_SHA
+    then . else error("Expected the same unpublished draft and build commit") end
 
 jobs:
   prepare-release:
     name: Check Cargo.toml Version & Prepare Draft
     runs-on: ubuntu-24.04
     outputs:
-      should_release: ${{ steps.meta.outputs.should_release }}
+      should_build: ${{ steps.meta.outputs.should_build }}
       target_sha: ${{ steps.meta.outputs.target_sha }}
       release_id: ${{ steps.meta.outputs.release_id }}
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
-      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -55,13 +55,13 @@ jobs:
           VERSION="$(python3 scripts/check-version.py --print)"
           TAG="v${VERSION}"
 
-          PUBLISHED_URL="$(
-            gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              --jq "[.[] | select(.tag_name == \"${TAG}\" and .draft == false)][0].html_url // empty"
-          )"
+          releases="repos/$GITHUB_REPOSITORY/releases"
+          matches="$(gh api --paginate "$releases?per_page=100" \
+            | jq -sc --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)]')"
+          PUBLISHED_URL="$(jq -r 'map(select(.draft == false))[0].html_url // empty' <<< "$matches")"
           if [[ -n "${PUBLISHED_URL}" ]]; then
             echo "Version ${VERSION} (${TAG}) is already published (${PUBLISHED_URL}); skipping."
-            echo "should_release=false" >> "${GITHUB_OUTPUT}"
+            echo "should_build=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
@@ -81,14 +81,18 @@ jobs:
             IS_PRERELEASE="false"
           fi
 
-          EXISTING_DRAFT_ID="$(
-            gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              --jq "[.[] | select(.tag_name == \"${TAG}\" and .draft == true)][0].id // empty"
-          )"
-
-          if [[ -n "${EXISTING_DRAFT_ID}" ]]; then
-            echo "Reusing existing draft release id=${EXISTING_DRAFT_ID} for ${TAG}"
-            RELEASE_ID="${EXISTING_DRAFT_ID}"
+          RELEASE_ID="$(jq -r 'map(select(.draft))[0].id // empty' <<< "$matches")"
+          if [[ -n "$RELEASE_ID" ]]; then
+            # Never replace a draft under review on a later push or a stale retry.
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+              gh api --method PATCH "$releases/$RELEASE_ID" -f tag_name="$TAG" \
+                -f target_commitish="$TARGET_SHA" -F prerelease="$IS_PRERELEASE" >/dev/null
+            elif [[ "$(jq -r '.[0].target_commitish' <<< "$matches")" != "$TARGET_SHA" ]]; then
+              echo "Draft $TAG targets another commit. Run Release manually to rebuild it." >> "$GITHUB_STEP_SUMMARY"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Reusing draft $RELEASE_ID for $TAG"
           else
             gh api --method POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
               -f tag_name="${TAG}" \
@@ -108,20 +112,25 @@ jobs:
             echo "Created draft release id=${RELEASE_ID} for ${TAG}"
           fi
 
+          export TAG TARGET_SHA RELEASE_ID
+          gh api "$releases/$RELEASE_ID" | jq -e "$CHECK_DRAFT" >/dev/null
           {
-            echo "should_release=true"
+            echo "should_build=true"
             echo "target_sha=${TARGET_SHA}"
             echo "release_id=${RELEASE_ID}"
             echo "tag=${TAG}"
             echo "version=${VERSION}"
-            echo "is_prerelease=${IS_PRERELEASE}"
           } >> "${GITHUB_OUTPUT}"
 
   build-artifacts:
     name: Build (${{ matrix.label }})
     needs: prepare-release
-    if: needs.prepare-release.outputs.should_release == 'true'
+    if: needs.prepare-release.outputs.should_build == 'true'
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+      TARGET_SHA: ${{ needs.prepare-release.outputs.target_sha }}
+      TAG: ${{ needs.prepare-release.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -203,7 +212,6 @@ jobs:
       - name: Verify Cargo.toml version & prepare Tauri action metadata
         shell: bash
         env:
-          TAG: ${{ needs.prepare-release.outputs.tag }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           set -euo pipefail
@@ -318,6 +326,14 @@ jobs:
           PY
           fi
 
+      - name: Verify draft before uploading desktop packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e "$CHECK_DRAFT" >/dev/null
+
       - name: Build on-demand desktop
         uses: tauri-apps/tauri-action@v1
         env:
@@ -325,6 +341,7 @@ jobs:
         with:
           projectPath: apps/desktop
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
+          releaseDraft: true
           args: ${{ matrix.tauri_args }}
           uploadUpdaterJson: false
           uploadWorkflowArtifacts: false
@@ -339,7 +356,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
           RUST_TARGET: ${{ matrix.rust_target }}
           ARCHIVE_EXT: ${{ matrix.archive_ext }}
@@ -367,6 +383,7 @@ jobs:
             tar -czf "${ARCHIVE_NAME}" -C dist-cli "${STAGE_NAME}"
           fi
 
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e "$CHECK_DRAFT" >/dev/null
           EXISTING_ASSET_ID="$(
             gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
               --jq "[.[] | select(.name == \"${ARCHIVE_NAME}\")][0].id // empty"
@@ -385,12 +402,12 @@ jobs:
             "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=$encoded_name" \
             > /dev/null
 
-  publish-release:
-    name: Tag, Checksums & Publish Release
+  finalize-draft:
+    name: Prepare Draft for Manual Review
     needs:
       - prepare-release
       - build-artifacts
-    if: needs.prepare-release.outputs.should_release == 'true'
+    if: needs.prepare-release.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout release scripts and shared E5 assets
@@ -401,22 +418,29 @@ jobs:
             scripts
             assets/organizer
 
-      - name: Build E5 package, update feeds, checksums and download links before publishing
+      - name: Add E5, update feeds, checksums and release notes to the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
           TARGET_SHA: ${{ needs.prepare-release.outputs.target_sha }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
-          IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
-          KEEP_DRAFT: ${{ inputs.draft }}
           SIGNED_UPDATES: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           set -euo pipefail
           release="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
           read_draft() {
-            gh api "$release" > release.json
-            jq -e '.draft == true' release.json >/dev/null
+            gh api "$release" | jq -e "$CHECK_DRAFT" > release.json
+            # Existing tags override the draft target. Check lightweight and
+            # annotated tags without creating a tag before the reviewer approves.
+            refs="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+            if [[ -n "$refs" ]]; then
+              git fetch --no-tags --depth=1 origin "refs/tags/$TAG"
+              if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$TARGET_SHA" ]]; then
+                echo "::error::$TAG no longer points to the built commit $TARGET_SHA."
+                exit 1
+              fi
+            fi
             gh api --paginate "$release/assets?per_page=100" | jq -s 'add' > assets.json
             jq --slurpfile uploaded assets.json '.assets = $uploaded[0]' release.json > draft.json
           }
@@ -451,6 +475,7 @@ jobs:
           (cd release-assets && sha256sum -- * | sort -k 2) > SHA256SUMS.txt
           mv SHA256SUMS.txt release-assets/
 
+          gh api "$release" | jq -e "$CHECK_DRAFT" >/dev/null
           for name in "$model_name" latest.json latest-bundled.json SHA256SUMS.txt; do
             prior=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' draft.json)
             if [[ -n "$prior" ]]; then
@@ -474,40 +499,15 @@ jobs:
           read_draft
           python3 scripts/release-downloads.py --release-json draft.json \
             --repo "$GITHUB_REPOSITORY" --tag "$TAG" --output release-notes.md
-          # GitHub can replace a draft's tag with an untagged-* placeholder
-          # when PATCH omits tag_name. Keep the release and its links together.
+
+          # Keep the tag explicit when editing the draft, otherwise GitHub
+          # can substitute an untagged-* placeholder.
           gh api --method PATCH "$release" -F body=@release-notes.md -f tag_name="$TAG" \
-            | jq -e --arg tag "$TAG" '.draft and .tag_name == $tag' > /dev/null
-
-          if [[ "${KEEP_DRAFT}" == "true" ]]; then
-            echo "Release ${TAG} kept as draft per workflow input."
-          else
-            if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
-              if ! gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-                -f ref="refs/tags/${TAG}" -f sha="${TARGET_SHA}" > /dev/null; then
-                echo "::error::Could not create ${TAG}. Check tag permissions and main. To resume, create ${TAG} at ${TARGET_SHA} and rerun the failed job."
-                exit 1
-              fi
-              echo "Created git tag ${TAG} -> ${TARGET_SHA}"
-            fi
-            # Resolve annotated and lightweight tags to the built commit.
-            git fetch --no-tags --depth=1 origin "refs/tags/${TAG}"
-            if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$TARGET_SHA" ]]; then
-              echo "::error::${TAG} no longer points to the built commit ${TARGET_SHA}."
-              exit 1
-            fi
-
-            MAKE_LATEST="true"
-            if [[ "${IS_PRERELEASE}" == "true" ]]; then
-              MAKE_LATEST="false"
-            fi
-            HTML_URL="$(
-              gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-                -f tag_name="${TAG}" \
-                -F draft=false \
-                -F prerelease="${IS_PRERELEASE}" \
-                -f make_latest="${MAKE_LATEST}" \
-                --jq .html_url
-            )"
-            echo "Published release ${TAG}: ${HTML_URL}"
-          fi
+            | jq -e "$CHECK_DRAFT" > ready.json
+          url="$(jq -er .html_url ready.json)"
+          {
+            echo "### [Review $TAG]($url)"
+            echo
+            echo "Built from $TARGET_SHA. The release is still a draft."
+            echo "Check the notes, files, release type and CI results, then select **Publish release** on GitHub."
+          } >> "$GITHUB_STEP_SUMMARY"

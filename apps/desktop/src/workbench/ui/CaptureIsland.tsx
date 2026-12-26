@@ -96,7 +96,8 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const latest = draft.receipts[0];
   const last = state?.last;
 
-  // Fit localized progress and guide actions as zoom and navigation change.
+  // Available space varies with zoom, the return button and the open target's
+  // localized name. Collapse labels in stages, keeping every action reachable.
   useLayoutEffect(() => {
     const bar = statusHost?.closest<HTMLElement>(".topbar-right");
     if (!bar || !statusHost || typeof ResizeObserver === "undefined") return;

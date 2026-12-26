@@ -191,8 +191,7 @@
   .ks-open-target-split {
     display: inline-flex;
     align-items: stretch;
-    height: 26px;
-    border-radius: var(--radius-item);
+    border-radius: 6px;
     border: 1px solid var(--border-control);
     background: rgba(255, 255, 255, 0.025);
     flex-shrink: 0;
@@ -208,7 +207,7 @@
     border-radius: 0;
   }
   .ks-topbar .ks-open-target-split > .ks-open-target-primary {
-    padding: 0 8px;
+    padding: 4px 8px;
   }
   .ks-open-target-divider {
     width: 1px;
@@ -217,7 +216,7 @@
     flex-shrink: 0;
   }
   .ks-topbar .ks-open-target-split > .ks-open-target-caret {
-    padding: 0 5.5px;
+    padding: 4px 5.5px;
     color: var(--text-secondary);
   }
   .ks-topbar .ks-open-target-split > .ks-open-target-caret svg {
@@ -286,11 +285,7 @@
     background: var(--surface-control-hover);
     color: var(--text-primary);
   }
-  .topbar-right:not([data-topbar-density="icons"]) #top-organizer-status [data-slot="icon"] {
-    display: none;
-  }
-  #top-organizer-status:focus-visible,
-  .topbar-right .ks-btn:focus-visible { outline: 1px solid var(--text-secondary); outline-offset: -1px; }
+  #top-organizer-status:focus-visible { outline: 1px solid var(--text-secondary); }
   /* Keep guide controls available in Chat, in the canvas, and with the drawer closed. */
   #agent-guide-controls:empty { display: none; }
   #agent-guide-controls {
@@ -301,15 +296,12 @@
   }
   #agent-guide-controls .ks-btn { height: 26px; padding: 0 7px; }
   #agent-guide-controls .ks-btn:disabled { opacity: 0.65; cursor: wait; }
-  #agent-guide-settings[aria-expanded="true"] {
-    color: var(--text-primary);
-    background: var(--surface-control-hover);
-  }
-  #agent-guide-settings[aria-expanded="true"] [data-slot="icon"]:last-child { transform: rotate(180deg); }
-  #agent-guide-settings[data-split="true"] { padding: 0 5px; }
+  #agent-guide-toggle[aria-pressed="true"] [data-slot="icon"] { color: var(--text-primary); }
+  #agent-guide-controls .ks-btn:focus-visible { outline: 1px solid var(--text-secondary); }
   .topbar-right[data-topbar-density]:not([data-topbar-density="full"]) {
     gap: 3px;
   }
+  .topbar-right[data-topbar-density]:not([data-topbar-density="full"]) .ks-open-target-label,
   .topbar-right[data-topbar-density]:not([data-topbar-density="full"]) #agent-guide-return .ks-guide-label,
   .topbar-right:is([data-topbar-density="short"], [data-topbar-density="phase"], [data-topbar-density="icons"]) .ks-guide-label,
   .topbar-right[data-topbar-density="phase"] .ks-organizer-label > span,

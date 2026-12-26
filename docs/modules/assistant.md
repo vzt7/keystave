@@ -38,9 +38,7 @@ For the external surface only, the [T3 runner](../../tests/agentic-e2e/t3Runner.
 
 ## 2. Panel, Composer & Context Chips
 
-Users can [save a note directly](workbench-and-editor.md) or ask the agent in Chat to write and maintain their Markdown notes. With **Follow canvas selection** enabled, the composer shows references from the canvas selection before the user sends a message (`agentContext.ts`). The built-in agent can focus related nodes, show a time slice or open source documents through `keystave_navigate` (`agentFeedActions.ts`).
-
-The top bar groups independent agent and MCP switches under **Follow**. During an answer or guided visit, the active guide has a direct toggle beside the dropdown arrow. Without a configured assistant, **Follow MCP** is a single button.
+Users can [save a note directly](workbench-and-editor.md) or ask the agent in Chat to write and maintain their Markdown notes. With **Follow canvas selection** enabled, the composer shows references from the canvas selection before the user sends a message (`agentContext.ts`). The built-in agent can focus related nodes, show a time slice or open source documents through `keystave_navigate` (`agentFeedActions.ts`). External MCP and built-in guidance have separate controls.
 
 - **Follow agent** ([top bar](../../apps/desktop/src/workbench/ui/AgentGuideIsland.tsx), [interaction tests](../../apps/desktop/src/workbench/ui/AgentGuideIsland.test.tsx)). With the built-in assistant configured, the top bar controls automatic navigation in both Chat and Canvas. It starts enabled for each window. Choose **References only** by pausing, or take over directly by selecting, panning, zooming or scrubbing during an answer or guided visit. A gesture can precede the first tool call. Pausing leaves the answer running and preserves the composer's independent selection setting.
   - Pausing either guide or taking over during a jump stops the spatial camera at its displayed position and keeps the return point. Resuming accepts future jumps without replaying skipped ones or interrupting the user's zoom.

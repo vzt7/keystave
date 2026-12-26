@@ -26,11 +26,12 @@ HEADER = "| Platform | Desktop | CLI & MCP |"
 LINK_GAP = "&nbsp;" * 3
 START = "<!-- keystave-downloads:start -->"
 END = "<!-- keystave-downloads:end -->"
-# A pasted Markdown preview can lack the hidden markers. Match just the table,
-# one model paragraph and checksum line, even when the asset names or sizes change.
+# A pasted preview can lack the markers. Recognize both checksum styles and
+# the optional migration paragraph without consuming other hand-written text.
 PREVIEW = re.compile(
     rf"^### Downloads\n\n{re.escape(HEADER)}\n(?:\| .*\|\n){{{len(ROWS) + 1}}}\n"
-    r".*\[E5 ZIP \(.*? MiB\)\].*\n\n\[SHA-256 checksums\]\(https://[^\n)]+/SHA256SUMS\.txt\)$",
+    r"(?:.*\[E5 ZIP \(.*? MiB\)\].*\n\n)?"
+    r"(?:Verify downloads with the )?\[SHA-256 checksums\]\(https://[^\n)]+/SHA256SUMS\.txt\)\.?$",
     re.MULTILINE,
 )
 # Recognize only the old generated table and its checksum line in reused drafts.
@@ -55,11 +56,13 @@ def render(release: dict, repo: str, tag: str) -> str:
     if any(name.startswith("bundled-Keystave_") for name in assets):
         raise ValueError("Draft still contains obsolete desktop bundles")
 
-    def link(pattern: str, label: str) -> str:
+    def link(pattern: str, label: str, *, show_size: bool = False) -> str:
         matches = [n for n in assets if re.fullmatch(pattern, n, re.IGNORECASE)]
         if len(matches) != 1:
             raise ValueError(f"Expected one uploaded asset matching {pattern}, found {matches}")
         name = matches[0]
+        if show_size:
+            label += f"&nbsp;({assets[name] / 2**20:.1f}&nbsp;MiB)"
         return f"[{label}]({base}{quote(name, safe='')})"
 
     lines = ["### Downloads", "", HEADER, "| --- | --- | --- |"]
@@ -77,43 +80,57 @@ def render(release: dict, repo: str, tag: str) -> str:
                 "EXE": rf"_{arch}-setup",
                 "MSI": rf"_{arch}(?:_[a-z]+-[a-z]+)?",
             }.get(fmt, rf"_{arch}")
-            links.append(link(rf"Keystave[_-]{version}{suffix}\.{fmt}", fmt))
+            links.append(link(rf"Keystave[_-]{version}{suffix}\.{fmt}", fmt.lower(), show_size=True))
         cells.append(LINK_GAP.join(links))
         ext = "zip" if "windows" in target else "tar.gz"
-        cells.append(link(re.escape(f"keystave-cli-{tag}-{target}.{ext}"), "ZIP" if ext == "zip" else ext))
+        cells.append(link(re.escape(f"keystave-cli-{tag}-{target}.{ext}"), ext, show_size=True))
         lines.append("| " + " | ".join(cells) + " |")
     notes = json.loads(NOTES.read_text(encoding="utf-8")).get(tag, {})
     highlights = notes.get("highlights", [])
     if not isinstance(highlights, list) or not all(isinstance(s, str) and s.strip() for s in highlights):
         raise ValueError(f"Expected a list of non-empty highlights for {tag}")
-    model = link(re.escape(MODEL), f"E5 ZIP ({assets[MODEL] / 2**20:.1f} MiB)")
-    model_note = notes.get("model_note", "{model}")
-    if not isinstance(model_note, str) or model_note.count("{model}") != 1:
-        raise ValueError("Expected exactly one {model} link in model_note")
-    lines.extend(["", model_note.replace("{model}", model), "", link(r"SHA256SUMS\.txt", "SHA-256 checksums")])
+    # The app still needs the E5 asset. Only link it in explicit migration instructions.
+    if "model_note" in notes:
+        model_note = notes["model_note"]
+        if not isinstance(model_note, str) or model_note.count("{model}") != 1:
+            raise ValueError("Expected exactly one {model} link in model_note")
+        model = link(re.escape(MODEL), f"E5 ZIP ({assets[MODEL] / 2**20:.1f} MiB)")
+        lines.extend(["", model_note.replace("{model}", model)])
+    checksums = link(r"SHA256SUMS\.txt", "SHA-256 checksums")
+    lines.extend(["", f"Verify downloads with the {checksums}."])
     return compose(release.get("body") or "", "\n".join(lines), highlights, repo, tag)
 
 
 def compose(body: str, downloads: str, highlights: list[str], repo: str, tag: str) -> str:
     section = f"{START}\n{downloads}\n{END}"
+    base = f"https://github.com/{repo}"
+    history = rf"{re.escape(base)}/(?:compare|commits)/[^\s)]+"
+
+    def refresh(before: str, after: str) -> str:
+        # The previous template put its footer just outside the managed block.
+        # GitHub shortens a bare comparison URL to the version range.
+        after = re.sub(
+            rf"\A((?:\r?\n)+)\[Full changelog\]\(({history})\)(?=\r?\n|\Z)",
+            r"\1**Full Changelog**: \2", after,
+        )
+        return before + section + after
+
     if START in body or END in body:
         if body.count(START) != 1 or body.count(END) != 1 or body.index(START) > body.index(END):
             raise ValueError("Malformed Downloads markers in release body")
         before, _, rest = body.partition(START)
         previous, _, after = rest.partition(END)
-        # After the first render, leave edits outside the managed block untouched.
         if HEADER in previous:
-            return before + section + after
+            return refresh(before, after)
         body = before + after
     body = body.replace("\r\n", "\n")
-    updated, count = PREVIEW.subn(lambda _: section, body, count=1)
-    if count:
-        return updated
+    preview = PREVIEW.search(body)
+    if preview:
+        return refresh(body[:preview.start()], body[preview.end():])
     body = LEGACY.sub("", body, count=1).strip()
 
     # GitHub's generated notes may contain only a comparison link (direct pushes).
-    base = f"https://github.com/{repo}"
-    compare = re.search(rf"^\*\*Full Changelog\*\*:\s*({re.escape(base)}/compare/\S+)$", body, re.M)
+    compare = re.search(rf"^\*\*Full Changelog\*\*:\s*({history})$", body, re.M)
     if compare:
         body = (body[:compare.start()] + body[compare.end():]).strip()
     url = compare[1] if compare else f"{base}/commits/{quote(tag, safe='')}"
@@ -128,7 +145,7 @@ def compose(body: str, downloads: str, highlights: list[str], repo: str, tag: st
         body = changes.strip()
         if body and not body.startswith("## "):
             body = f"{CHANGES}\n\n{body}"
-    return "\n\n".join(part for part in (body, section, f"[Full changelog]({url})") if part) + "\n"
+    return "\n\n".join(part for part in (body, section, f"**Full Changelog**: {url}") if part) + "\n"
 
 
 def self_test() -> None:
@@ -155,15 +172,19 @@ def self_test() -> None:
     assert output.startswith(manual) and "·" not in output
     assert "| Platform | Desktop | CLI & MCP |" in output and "sign-in" not in output
     assert "before upgrading" not in output and "is now a separate download" not in output
-    assert output.count(MODEL) == 1 and "/bundled-" not in output
-    assert output.count("MiB") == 1 and "\n\n[E5 ZIP (1.0 MiB)](" in output
+    assert MODEL not in output and "E5 ZIP" not in output and "/bundled-" not in output
+    assert output.count("MiB") == 15
+    checksums = f"[SHA-256 checksums](https://github.com/owner/repo/releases/download/{quote(tag)}/SHA256SUMS.txt)"
+    assert f"\n\nVerify downloads with the {checksums}.\n{END}" in output
     rows = [line for line in output.splitlines() if line.startswith(("| macOS", "| Linux", "| Windows"))]
     assert len(rows) == len(ROWS) and "<br" not in output
     for row, (name, target, formats) in zip(rows, ROWS):
         platform, on_demand, cli = (cell.strip() for cell in row.strip("|").split("|"))
         assert platform == name and "(" not in platform
-        assert re.findall(r"\[([^]]+)\]", on_demand) == list(formats)
-        assert cli.startswith("[ZIP](" if "windows" in target else "[tar.gz](")
+        size = "&nbsp;(1.0&nbsp;MiB)"
+        assert re.findall(r"\[([^]]+)\]", on_demand) == [fmt.lower() + size for fmt in formats]
+        ext = "zip" if "windows" in target else "tar.gz"
+        assert cli.startswith(f"[{ext}{size}](")
         assert on_demand.count(LINK_GAP) == len(formats) - 1
     assert notes(names[::-1], output) == output
     edited = "Before\n" + output + "After\n"
@@ -172,18 +193,49 @@ def self_test() -> None:
         [n.replace("+", ".") if n.endswith(".dmg") else n for n in names]
     )
     urls = re.findall(r"\]\((https://[^)]+/releases/download/[^)]+)\)", output)
-    assert len(urls) == 17 and set(urls) == {
-        f"https://github.com/owner/repo/releases/download/{quote(tag)}/{quote(n)}" for n in names
+    assert len(urls) == 16 and set(urls) == {
+        f"https://github.com/owner/repo/releases/download/{quote(tag)}/{quote(n)}" for n in names if n != MODEL
     }
     compare = f"https://github.com/owner/repo/compare/v0.1.4...{tag}"
     footer = f"**Full Changelog**: {compare}\r\n"
     generated = notes(names, "## What's Changed\r\n\r\n* Improve search\r\n\r\n" + footer)
     assert generated.startswith("### What’s new\n\n* Improve search\n\n")
-    assert generated.endswith(f"{END}\n\n[Full changelog]({compare})\n")
+    assert generated.endswith(f"{END}\n\n**Full Changelog**: {compare}\n")
     assert generated.count(compare) == 1 and notes(names, generated) == generated
     assert CHANGES not in notes(names, footer) and CHANGES not in notes(names)
     assert CHANGES not in notes(names, "## What's Changed\n\n" + footer)
-    assert notes(names).endswith(f"[Full changelog](https://github.com/owner/repo/commits/{quote(tag)})\n")
+    commits = f"https://github.com/owner/repo/commits/{quote(tag)}"
+    assert notes(names).endswith(f"**Full Changelog**: {commits}\n")
+
+    # Refresh both marked drafts and pasted previews from the previous template.
+    def unmarked(text: str) -> str:
+        return text.replace(START + "\n", "").replace(END + "\n", "")
+
+    previous = generated.replace(f"**Full Changelog**: {compare}", f"[Full changelog]({compare})")
+    previous = previous.replace(
+        f"Verify downloads with the {checksums}.",
+        f"[E5 ZIP (53.2 MiB)](https://example.com/{MODEL})\n\n{checksums}",
+    )
+    assert notes(names, previous.replace(compare, commits)) == generated.replace(compare, commits)
+    for draft in (previous, unmarked(previous), unmarked(generated)):
+        assert notes(names, draft) == generated
+        assert notes(names, "Before\n" + draft + "After\n") == "Before\n" + generated + "After\n"
+    custom = generated.replace(f"**Full Changelog**: {compare}", "[Full changelog](https://example.com/log)")
+    assert notes(names, custom) == custom
+
+    # Round each uploaded file's actual byte size independently, including CLI archives.
+    files = [n.replace(version, "0.1.5") for n in names]
+    examples = {
+        "Keystave_0.1.5_x64-setup.exe": (14885778, "exe (14.2 MiB)"),
+        "Keystave_0.1.5_x64_en-US.msi": (20201472, "msi (19.3 MiB)"),
+        "keystave-cli-v0.1.5-x86_64-pc-windows-msvc.zip": (10686833, "zip (10.2 MiB)"),
+    }
+    assets = [{"name": n, "size": examples[n][0] if n in examples else 1048576} for n in files]
+    sized = render({"tag_name": "v0.1.5", "assets": assets}, "owner/repo", "v0.1.5")
+    assert "E5 ZIP" not in sized and MODEL not in sized and "·" not in sized
+    for name, (_, label) in examples.items():
+        assert f"[{label}](https://github.com/owner/repo/releases/download/v0.1.5/{name})" in sized.replace("&nbsp;", " ")
+    assert notes(files, unmarked(sized).replace("\n", "\r\n"), "v0.1.5") == notes(files, "", "v0.1.5")
 
     # Only the version that introduced the standalone model needs migration copy.
     current = [n.replace(version, "0.1.4") for n in names]
@@ -192,8 +244,8 @@ def self_test() -> None:
     assert approved.startswith("### What’s new\n\n- **Chat and MCP**") and approved.count("\n- **") == 3
     assert "before upgrading offline" in approved and "·" not in approved
     assert approved.index(HEADER) < approved.index("[E5 ZIP") < approved.index("[SHA-256")
-    assert approved.index("[SHA-256") < approved.index("[Full changelog]")
-    preview = approved.replace(START + "\n", "").replace(END + "\n", "")
+    assert approved.index("[SHA-256") < approved.index("**Full Changelog**")
+    preview = unmarked(approved)
     assert notes(current, preview, "v0.1.4") == approved
     stale = preview.replace("1.0 MiB", "2.0 MiB").replace("\n", "\r\n")
     assert notes(current, stale, "v0.1.4") == approved

@@ -8,17 +8,8 @@ function smooth(t: number) {
   return u * u * (3 - 2 * u);
 }
 
-// Ease into a steady cruise so the tiny dots don't race through the middle rows.
-function travel(u: number) {
-  const ramp = 0.2;
-  const edge = Math.min(u, 1 - u);
-  const distance = edge < ramp ? edge * edge / (2 * ramp) : edge - ramp / 2;
-  const progress = distance / (1 - ramp);
-  return u < 0.5 ? progress : 1 - progress;
-}
-
 // Scatter a jittered grid once per selection, so individual dots follow smooth paths.
-function scatter(x: number, y: number) {
+function scatter(x: number, y: number, direction: number) {
   const dots = [];
   const jitter = () => 2 * Math.random() - 1;
   for (let row = -7; row <= 7; row++) {
@@ -32,7 +23,7 @@ function scatter(x: number, y: number) {
       const hue = Math.random();
       dots.push({
         x: x + across * 2.6,
-        y: y + along * 2.6,
+        y: y + direction * along * 2.6,
         vx: 0,
         vy: 0,
         alpha: 0,
@@ -42,9 +33,8 @@ function scatter(x: number, y: number) {
         phase,
         drift,
         offset: jitter(),
-        lag: clamp(0.5 - 0.48 * along + 0.072 * drift),
-        radius: 0.36 + strength * 0.48 + Math.random() * 0.53,
-        opacity: 0.23 + strength * 0.5 + Math.random() * 0.23,
+        radius: 0.36 + strength * 0.48 + Math.random() * 0.53 + 0.18 * along,
+        opacity: 0.23 + strength * 0.5 + Math.random() * 0.23 + 0.13 * along,
         highlight: hue > 0.9 ? "#ffeac4" : hue > 0.61 ? "#ffdb92" : null,
       });
     }
@@ -81,9 +71,15 @@ export function useOnboardingTrackMotion(visible: boolean, selected: number) {
     const from = centers[old];
     const to = centers[selected];
     if (!from || !to) return;
-    const distance = to.y - from.y;
-    const duration = 430 + Math.min(220, Math.abs(distance) * 0.95);
-    const arc = Math.abs(old - selected) > 1 ? 10 : 1.2;
+    // On a reversal the cloud can still be far from the previously selected row.
+    const startY = continuing
+      ? continuing.dots.reduce((sum, dot) => sum + dot.y, 0) / continuing.dots.length
+      : from.y;
+    const distance = Math.abs(to.y - startY);
+    const direction = Math.sign(to.y - startY);
+    const duration = 425 + Math.min(235, distance * 1.18);
+    const rowHeight = Math.abs(centers[1].y - centers[0].y);
+    const arc = 3 + 9 * smooth((distance - rowHeight) / Math.max(rowHeight, 1));
     const accent = getComputedStyle(canvas).color;
     const scale = Math.max(2, Math.min(3, window.devicePixelRatio));
     const width = Math.round(box.width * scale);
@@ -93,11 +89,17 @@ export function useOnboardingTrackMotion(visible: boolean, selected: number) {
     ctx.setTransform(canvas.width / box.width, 0, 0, canvas.height / box.height, 0, 0);
 
     // A rapid change starts at the previous frame, including each dot's velocity.
-    const dots = continuing?.dots ?? scatter(from.x, from.y);
-    const origins = dots.map(({ x, y, vx, vy, alpha, size }) => ({ x, y, vx, vy, alpha, size }));
+    const dots = continuing?.dots ?? scatter(from.x, from.y, direction);
+    const origins = dots.map(({ x, y, vx, vy, alpha, size, along, drift, offset }) => {
+      // Reorder by the current position on a turn so the former tail can lead.
+      const lead = continuing ? Math.tanh(direction * (y - startY) / 20 + 0.25 * along) : along;
+      const lag = clamp(0.5 - 0.48 * lead + 0.1 * drift);
+      const delay = continuing ? 0 : 0.16 * lag ** 1.5;
+      const end = 0.75 + 0.24 * lag + 0.01 * offset;
+      return { x, y, vx, vy, alpha, size, lead, delay, end };
+    });
     const initial = continuing?.cores ?? centers.map((_, i) => Number(i === old));
     const cores = [...initial];
-    const phase = Math.random() * Math.PI * 2;
     let frame = 0;
     let last = performance.now();
     let elapsed = 0;
@@ -134,11 +136,11 @@ export function useOnboardingTrackMotion(visible: boolean, selected: number) {
       }
       const t = clamp(elapsed / duration);
       if (t === 1) return finish();
-      const carry = elapsed * Math.exp(-12 * t) * (1 - t);
+      const carry = elapsed * Math.exp(-7 * t) * (1 - t);
       const blend = continuing ? smooth(t / 0.23) : 1;
       ctx.clearRect(0, 0, box.width, box.height);
-      const release = 1 - smooth(t / 0.235);
-      const settle = smooth((t - 0.737) / 0.232) + 0.07 * Math.sin(Math.PI * clamp((t - 0.865) / 0.135));
+      const release = 1 - smooth(t / 0.21);
+      const settle = smooth((t - 0.64) / 0.28) + 0.05 * Math.sin(Math.PI * clamp((t - 0.8) / 0.2)) ** 2;
       centers.forEach(({ x, y }, i) => {
         const size = initial[i] * release + (i === selected ? settle : 0);
         cores[i] = size;
@@ -147,18 +149,18 @@ export function useOnboardingTrackMotion(visible: boolean, selected: number) {
       });
       dots.forEach((dot, i) => {
         const a = origins[i];
-        const delay = 0.265 * dot.lag * (continuing ? 0.36 : 1);
-        const end = 0.73 + 0.265 * dot.lag + 0.009 * dot.offset;
-        const u = clamp((t - delay) / (end - delay));
-        const spread = Math.sin(Math.PI * u) ** 1.13;
-        const sway = Math.sin(phase + t * 5.9 + 2.65 * dot.along);
-        const side =
-          arc + 12.2 * dot.across + 4.8 * sway + 2.7 * Math.sin(dot.phase + t * 5.1) + 1.8 * dot.drift;
-        const lift = 2.8 * dot.offset + 1.9 * Math.sin(t * 6.1 + dot.phase);
-        const progress = travel(u);
+        const u = clamp((t - a.delay) / (a.end - a.delay));
+        // The bend and the lead both taper to zero with zero slope at each end.
+        const spread = (4 * u * (1 - u)) ** 2;
+        const progress = smooth(u) + spread * (0.07 + 0.06 * a.lead + 0.08 * (1 - 2 * u));
+        const turn = Math.PI * progress;
+        const cos = Math.cos(turn);
+        const curl = dot.across * cos + dot.drift * Math.sin(turn);
+        const side = arc + direction * 6 * cos + (10.5 - 2.5 * a.lead) * curl;
+        const lift = 2.2 * dot.offset + 1.6 * Math.sin(dot.phase + 2 * turn);
         const x = mix(a.x, to.x, progress) + spread * side + a.vx * carry;
-        const y = mix(a.y, to.y, progress) + Math.sign(distance) * spread * lift + a.vy * carry;
-        const fade = smooth(u / 0.157) * smooth((1 - u) / 0.146);
+        const y = mix(a.y, to.y, progress) + direction * spread * lift + a.vy * carry;
+        const fade = smooth(u / 0.16) * smooth((1 - u) / 0.22);
         const light = dot.opacity * (0.89 + 0.11 * Math.sin(dot.phase + 7.1 * t));
         dot.alpha = mix(a.alpha, fade * light, blend);
         dot.size = mix(a.size, dot.radius * (0.76 + 0.29 * spread), blend);

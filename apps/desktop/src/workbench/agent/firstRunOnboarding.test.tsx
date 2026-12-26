@@ -1236,6 +1236,17 @@ test("track particles smooth late frames, retarget continuously and stop on redu
     vi.advanceTimersByTime(800);
     expect(group.hasAttribute("data-moving")).toBe(false);
 
+    // Reverse a two-row flight. The trailing points should now lead back
+    // toward the bottom row, without collapsing into a horizontal line.
+    fireEvent.click(choices[0]);
+    vi.advanceTimersByTime(256);
+    fireEvent.click(choices[2]);
+    vi.advanceTimersByTime(272);
+    ctx.arc.mockClear();
+    vi.advanceTimersToNextFrame();
+    const heights = ctx.arc.mock.calls.map(([, y]) => y);
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(25);
+
     fireEvent.click(choices[0]);
     preference.mockReturnValue(true);
     reduced.dispatchEvent(new Event("change"));

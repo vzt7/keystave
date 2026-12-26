@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble Tauri v2 update feeds for the on-demand desktop.
 
-Called by `.github/workflows/release.yml` in `publish-release` after all matrix
+Called by `.github/workflows/release.yml` in `finalize-draft` after all matrix
 `build-artifacts` jobs finish. Older model-included installs request
 `latest-bundled.json`. They get the same signed packages as `latest.json`
 with an additional notice about moving the model out of the installer.

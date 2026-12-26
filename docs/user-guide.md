@@ -50,7 +50,7 @@ When a note changes in a way that conflicts with an earlier decision, Auto-organ
 
 - **Review a change.** Open the source to check the wording. For a cited node on the canvas, choose **View canvas** or **Discuss in Chat**. Discussion prepares a draft for you to send. **Mark reviewed** dismisses that finding for this revision and leaves the graph unchanged.
 - **Explore on your own.** Select a decision on the canvas. Follow a connection to the reason and open its citation to check the original passage.
-- **Ask for a guided view.** Select a node (such as a meeting time) and check that **Follow agent** is on. Ask the built-in agent, “Show me why we chose 7:30. Focus on the reason, then open the cited note.” Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
+- **Ask for a guided view.** Open the **Follow** dropdown in the top right and turn on **Follow agent**. Select a node and ask the built-in agent, “Show me why we chose 7:30. Focus on the reason, then open the cited note.” Move the canvas yourself or click **Pause following** to take over. In **References only** mode, you choose which links to open. **Return to start** restores the selection, time and branch from before the first jump.
 
 **Multi-select and Chat drafts.** To ask about two notes together, select one node and Shift-click the other. For a larger group, click **Box select** beside the zoom level and drag around the nodes. Hold Shift to add more. Choose **Discuss in Chat** to add the selection to your draft. Check the references above your message before sending. **Clear** removes the canvas selection and keeps the references you pinned.
 
@@ -59,6 +59,8 @@ When a note changes in a way that conflicts with an earlier decision, Auto-organ
 ## Files, offline work, and long notes
 
 Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios and a search index you can rebuild. You can still use your editor, Git and backups.
+
+Click the app icon in the top right to open the project folder. Use the arrow beside it to choose another app or copy the folder path.
 
 Auto-organize writes to `.keystave/cases/organized-notes.md` and leaves the source files intact. Missing sources, manually edited nodes and uncertain matches may need review. Old claims can remain visible until you resolve them.
 
@@ -80,4 +82,4 @@ Auto-organize writes to `.keystave/cases/organized-notes.md` and leaves the sour
 
 **Share a selection with an external agent.** In Canvas or Board, select nodes such as the meeting time and the last bus. Choose **Copy for MCP**, review the project ID, node IDs, file paths, date and branches, then copy and paste into the external chat. Ask “Use these recall arguments to check the plan as of this date. Which notes support it?” Your selection and draft stay private until you share them. The MCP project scope in Settings controls which project files the client can read, including files outside your selection.
 
-**Follow MCP.** **Follow MCP** shows new external writes in your current canvas view. When an edit comes in, move the canvas to take over or use the separate MCP switch in the top bar. Keystave remembers your choice. Pausing lets you review edits from **History** without changing write permissions. **Return to start** restores your previous view and pauses following.
+**Follow MCP** shows new external edits in your current canvas view. Find the switch under **Follow** in the top right. If you haven't set up the built-in agent, click **Follow MCP** directly. Move the canvas to take over or click **Pause MCP follow**. Keystave remembers your choice. You can still review edits in **History** and write permissions stay the same. **Return to start** restores your previous view and pauses following.

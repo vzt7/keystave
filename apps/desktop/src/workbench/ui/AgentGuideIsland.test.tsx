@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { buildUserActionTools, type NavigateAction } from "../../piUserActions.ts";
 import { navigateForAgent, onAgentFeedClick, toggleAgentFollowCanvas } from "../agent/agentFeedActions.ts";
@@ -25,6 +25,7 @@ beforeAll(() => wireGlobalShortcuts());
 beforeEach(() => {
   document.body.innerHTML = `
     <div id="agent-guide-controls"></div>
+    <div id="ks-react-portal"></div>
     <div id="ks-graph-pane"><canvas></canvas><div id="canvas-help-popover"></div></div>
     <div id="agent-chat-feed"></div>
     <textarea id="agent-composer-input">Keep my draft</textarea>`;
@@ -71,13 +72,21 @@ afterEach(() => {
 
 test("the top bar can pause before a turn independently of composer selection and resume without replay", async () => {
   render(<AgentGuideIsland />);
-  const toggle = btn("toggle");
-  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  const trigger = btn("settings");
+  expect(trigger.textContent).toBe("跟随");
+  expect(document.querySelectorAll("#agent-guide-controls button")).toHaveLength(1);
+  fireEvent.click(trigger);
+  const toggle = await screen.findByRole("switch", { name: "跟随助理" });
+  const external = screen.getByRole("switch", { name: "跟随 MCP" });
+  expect(toggle.closest("#ks-react-portal")).not.toBeNull();
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
   toggleAgentFollowCanvas();
   expect(wb.agentFollowCanvas).toBe(false);
-  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(toggle);
-  expect(toggle.textContent).toContain("仅给引用");
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(external.getAttribute("aria-checked")).toBe("true");
+  expect(trigger.textContent).toBe("跟随 MCP");
   const invoke = vi.fn();
   vi.stubGlobal("__TAURI__", { core: { invoke } });
   const targets: [NavigateAction, string][] = [
@@ -90,7 +99,39 @@ test("the top bar can pause before a turn independently of composer selection an
   fireEvent.click(toggle);
   expect(wb.focusedNodeKey).toBe("m-101");
   expect(wb.agentFollowCanvas).toBe(false);
-  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+});
+
+test("Follow settings reflect MCP preferences and close on Escape without leaving Chat", async () => {
+  wb.activeStageMode = "preview";
+  render(<AgentGuideIsland />);
+  const trigger = btn("settings");
+  fireEvent.click(trigger);
+  const external = await screen.findByRole("switch", { name: "跟随 MCP" });
+  fireEvent.click(external);
+  expect(readMcpFollowPreference()).toBe(false);
+  expect(guide().following).toBe(true);
+  expect(trigger.textContent).toBe("跟随助理");
+  act(() => setAgentFollowing(false));
+  expect(trigger.textContent).toBe("跟随已暂停");
+  act(() => setMcpFollowing(true));
+  expect(external.getAttribute("aria-checked")).toBe("true");
+  fireEvent.keyDown(external, { key: "Escape" });
+  await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  expect(wb.activeStageMode).toBe("preview");
+});
+
+test("one-click pause is available before the first tool and clears after a turn without a visit", () => {
+  render(<AgentGuideIsland />);
+  let end!: () => void;
+  act(() => { end = start(); });
+  expect(btn("toggle").textContent).toBe("暂停跟随");
+  fireEvent.click(btn("toggle"));
+  expect(guide().following).toBe(false);
+  expect(btn("toggle").textContent).toBe("仅给引用");
+  act(end);
+  expect(btn("toggle")).toBeNull();
+  expect(btn("settings").textContent).toBe("跟随 MCP");
 });
 
 test("manual navigation before the first tool wins, including keyboard and wheel, but reading the answer does not pause", async () => {
@@ -165,6 +206,7 @@ test("return after multiple jumps restores the first location, pauses and keeps 
   fireEvent.click(btn("return"));
   await waitFor(() => expect(btn("return")).toBeNull());
   expect(wb.focusedNodeKey).toBe("m-101");
+  expect(guide().following).toBe(false);
   expect(btn("toggle").getAttribute("aria-pressed")).toBe("false");
   expect(document.querySelector("textarea")!.value).toBe("Keep my draft");
 });
@@ -292,6 +334,7 @@ test("the separate MCP switch works without BYOK, persists, and resumes future w
   render(<AgentGuideIsland />);
   const external = document.getElementById("mcp-guide-toggle")!;
   expect(btn("toggle")).toBeNull();
+  expect(btn("settings")).toBeNull();
   expect(external.getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(external);
   await publish(mcpEdit("paused"));

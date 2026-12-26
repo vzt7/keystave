@@ -465,6 +465,38 @@ fn long_source_query_reaches_the_last_batch_and_reports_provider_rejection() {
 }
 
 #[test]
+fn source_context_retry_rechecks_permission_and_cancellation_before_resending() {
+    for revoke in [true, false] {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        let root = tmp.path().join("project");
+        let _vault = Vault::init_bare(&root).unwrap();
+        let plugins = home.join("plugins.json");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let server = MockSourceEmbedServer::with_request_hook(0, 1, move || {
+            if revoke {
+                let mut state: Value =
+                    serde_json::from_slice(&fs::read(&plugins).unwrap()).unwrap();
+                state["settings"][SEMANTIC_RECALL_PLUGIN_ID]
+                    [keystave_core::SOURCE_INDEX_CONSENT_SETTING] = json!({});
+                fs::write(&plugins, serde_json::to_vec(&state).unwrap()).unwrap();
+            } else {
+                flag.store(true, Ordering::Relaxed);
+            }
+        });
+        write_global_plugins(&home, &server.base_url());
+        opt_in_project_sources(&root);
+        grant_source_index_consent(&home, &root);
+        fs::write(root.join("notes.md"), "PROVIDER_REJECT ".repeat(80)).unwrap();
+        let stats = sync_source_vectors(&root, &home, true, None, false, Some(&cancel)).unwrap();
+        assert!(stats.cancelled);
+        assert_eq!(stats.embedded_now, 0);
+        assert_eq!(server.embedded_texts.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[test]
 fn source_upload_stops_between_batches_if_another_process_revokes_consent() {
     let tmp = TempDir::new().unwrap();
     let home = tmp.path().join("home");

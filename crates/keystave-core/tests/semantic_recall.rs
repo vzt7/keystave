@@ -217,6 +217,22 @@ fn handle_mock_http_connection(
                 .unwrap_or_default();
             embed_requests.fetch_add(1, Ordering::Relaxed);
             embedded_texts.fetch_add(inputs.len(), Ordering::Relaxed);
+            let limit = match model {
+                "short-600" => 600,
+                "short-400" => 400,
+                "single-256" => 256,
+                _ => usize::MAX,
+            };
+            if inputs.iter().any(|s| s.chars().count() > limit)
+                || (model == "single-256" && inputs.len() > 1)
+            {
+                write_http_json(
+                    stream,
+                    400,
+                    &json!({"error":"input exceeds maximum context length"}),
+                );
+                return;
+            }
             if mode == "reject_tail" && inputs.iter().any(|s| s.contains("REJECT_LAST")) {
                 write_http_json(stream, 400, &json!({"error": "last window rejected"}));
                 return;
@@ -793,6 +809,75 @@ fn same_model_different_endpoint_reembeds_and_retrieves_in_new_embedding_space()
             .collect::<Vec<_>>(),
         vec!["f-endpoint"],
         "query and document vectors must come from the new endpoint"
+    );
+}
+
+#[test]
+fn context_retries_rebatch_long_documents_and_stop_at_the_http_budget_or_cancellation() {
+    let server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    let nodes = (0..32)
+        .map(|i| UpsertNodeInput {
+            id: format!("long-{i}"),
+            kind: "fact".into(),
+            content: "记录".repeat(870),
+            ..Default::default()
+        })
+        .collect();
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "long".into(),
+                branch_id: MAIN_BRANCH.into(),
+                nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+    let sync = |model, cancel| {
+        write_plugins_json(
+            &home,
+            true,
+            json!({
+                "provider": "ollama", "model": model, "baseUrl": server.base_url()
+            }),
+        );
+        server.embed_requests.store(0, Ordering::Relaxed);
+        server.request_started.store(false, Ordering::Relaxed);
+        sync_project_vectors(&root, &home, None, true, cancel)
+    };
+    let count = || server.embed_requests.load(Ordering::Relaxed);
+    let cancelled = sync("short-400", Some(&server.request_started)).unwrap();
+    assert!(cancelled.cancelled);
+    assert_eq!((cancelled.embedded_now, count()), (0, 1));
+    for (model, max_requests) in [("short-600", 7), ("short-400", 11)] {
+        let result = sync(model, None).unwrap();
+        assert_eq!(result.embedded_now, 32);
+        assert!(
+            (2..=max_requests).contains(&count()),
+            "{model}: {} requests",
+            count()
+        );
+    }
+    let err = sync("single-256", None).unwrap_err();
+    assert!(err.to_string().contains("retry limit"));
+    assert_eq!(count(), 40);
+    // The last batch failed after some successful sub-requests. All prior
+    // rows must still belong to the last fully successful model.
+    write_plugins_json(
+        &home,
+        true,
+        json!({
+            "provider": "ollama", "model": "short-400", "baseUrl": server.base_url()
+        }),
+    );
+    assert_eq!(
+        inspect_semantic_status(Some(&root), &home, None, false, None).indexed_nodes,
+        32
     );
 }
 

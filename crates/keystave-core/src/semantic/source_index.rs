@@ -541,10 +541,11 @@ pub fn sync_source_vectors(
             break;
         }
         let texts = batch.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
-        let vectors = match client.embed_documents_for_sync(&texts) {
+        let vectors = match client.embed_documents_for_sync(&texts, cancel_flag) {
             Ok(vectors) => vectors,
             // The transport also checks individual legacy requests inside a
             // batch. A settings change cancels the sync without pruning.
+            Err(_) if cancelled() => break,
             Err(_) if !client.source_settings_current() => {
                 permission_revoked = true;
                 break;

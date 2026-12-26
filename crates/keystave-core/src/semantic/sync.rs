@@ -108,7 +108,11 @@ pub fn sync_project_vectors(
         let mut vectors = Vec::with_capacity(count);
         while vectors.len() < count {
             let inputs = texts.by_ref().take(EMBED_BATCH_SIZE).collect::<Vec<_>>();
-            vectors.extend(client.embed_documents_for_sync(&inputs)?);
+            match client.embed_documents_for_sync(&inputs, cancel_flag) {
+                Ok(batch) => vectors.extend(batch),
+                Err(_) if cancelled() => break 'sync,
+                Err(err) => return Err(err),
+            }
             if cancelled() {
                 break 'sync;
             }

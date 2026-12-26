@@ -3,6 +3,7 @@
 //! uses its own short input and can test unsaved settings.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,9 @@ use super::credentials::resolve_authorized_api_key;
 use super::{clip_text, split_embedding_text_with_limit, EMBED_BATCH_SIZE};
 
 const MIN_ADAPTIVE_CHUNK_CHARS: usize = 256;
-const MAX_ADAPTIVE_SPLIT_DEPTH: u8 = 4;
+// Leave room for a legacy Ollama 404 and one request per prompt, while
+// bounding all retries and sub-window requests for each original batch.
+const MAX_BATCH_REQUESTS: usize = EMBED_BATCH_SIZE + 8;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct EmbedInput<'a> {
@@ -173,13 +176,22 @@ impl<'a> EmbeddingClient<'a> {
         &self.normalized_url
     }
 
-    pub(super) fn embed_documents_for_sync(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+    pub(super) fn embed_documents_for_sync(
+        &self,
+        texts: &[String],
+        cancel_flag: Option<&AtomicBool>,
+    ) -> Result<Vec<Vec<f32>>> {
         let profile = self.config.model_profile();
         let inputs: Vec<_> = texts
             .iter()
             .map(|text| EmbedInput::document(&profile, text))
             .collect();
-        self.embed_inputs(&inputs, SYNC_CONNECT_TIMEOUT, SYNC_GLOBAL_TIMEOUT)
+        self.embed_inputs(
+            &inputs,
+            SYNC_CONNECT_TIMEOUT,
+            SYNC_GLOBAL_TIMEOUT,
+            cancel_flag,
+        )
     }
 
     pub(super) fn embed_queries_for_recall(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
@@ -188,14 +200,14 @@ impl<'a> EmbeddingClient<'a> {
             .iter()
             .map(|text| EmbedInput::query(&profile, text))
             .collect();
-        self.embed_inputs(&inputs, RECALL_CONNECT_TIMEOUT, RECALL_GLOBAL_TIMEOUT)
+        self.embed_inputs(&inputs, RECALL_CONNECT_TIMEOUT, RECALL_GLOBAL_TIMEOUT, None)
     }
 
     pub(super) fn embed_inputs_for_recall(
         &self,
         inputs: &[EmbedInput<'_>],
     ) -> Result<Vec<Vec<f32>>> {
-        self.embed_inputs(inputs, RECALL_CONNECT_TIMEOUT, RECALL_GLOBAL_TIMEOUT)
+        self.embed_inputs(inputs, RECALL_CONNECT_TIMEOUT, RECALL_GLOBAL_TIMEOUT, None)
     }
 
     fn embed_inputs(
@@ -203,6 +215,7 @@ impl<'a> EmbeddingClient<'a> {
         inputs: &[EmbedInput<'_>],
         connect_timeout: Duration,
         global_timeout: Duration,
+        cancel_flag: Option<&AtomicBool>,
     ) -> Result<Vec<Vec<f32>>> {
         embed_texts(
             &self.config,
@@ -212,6 +225,9 @@ impl<'a> EmbeddingClient<'a> {
             connect_timeout,
             global_timeout,
             &|| {
+                if cancel_flag.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    return Err(KeystaveError::InvalidInput("Embedding cancelled".into()));
+                }
                 if self.source && !self.source_settings_current() {
                     return Err(KeystaveError::InvalidInput(
                         "Source embedding authorization or model settings changed".into(),
@@ -346,19 +362,23 @@ struct EmbeddingHttp<'a> {
     connect_timeout: Duration,
     deadline: Instant,
     before_send: &'a dyn Fn() -> Result<()>,
+    requests_left: usize,
 }
 
 impl EmbeddingHttp<'_> {
     /// Keep authorization and deadline enforcement at the single outbound
     /// boundary, including individual legacy requests inside a batch.
     fn post(
-        &self,
+        &mut self,
         url: &str,
         api_key: Option<&str>,
         body: Vec<u8>,
         operation: &str,
     ) -> Result<(u16, String)> {
         (self.before_send)()?;
+        self.requests_left = self.requests_left.checked_sub(1).ok_or_else(|| {
+            KeystaveError::InvalidInput("Embedding context length retry limit reached".into())
+        })?;
         let remaining = remaining_timeout(self.deadline)?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_connect(Some(self.connect_timeout.min(remaining)))
@@ -424,8 +444,7 @@ fn format_ollama_hint(model: &str, err_text: &str) -> Option<String> {
 
 /// Calls Ollama (`/api/embed` with `/api/embeddings` fallback) or OpenAI-compatible (`/v1/embeddings`)
 /// to embed `inputs` into unit-normalized `f32` vectors within a single deadline budget.
-/// Automatically bisects batches and shrinks oversized inputs when a short-context provider rejects
-/// a window for exceeding its context limit.
+/// Reuse lower input and batch limits learned from context rejections across this call.
 fn embed_texts(
     config: &SemanticRecallConfig,
     normalized_base_url: &str,
@@ -446,153 +465,130 @@ fn embed_texts(
         ));
     }
     check_transport_security(provider, normalized_base_url, api_key.is_some())?;
-    let http = EmbeddingHttp {
+    let mut http = EmbeddingHttp {
         connect_timeout,
         deadline: Instant::now() + global_timeout,
         before_send,
+        requests_left: 0,
     };
 
     // A long query can span multiple batches. A single deadline and dimension
     // check cover them all, so a failed tail never yields a partial result.
     let mut normalized = Vec::with_capacity(inputs.len());
-    let mut expected_dims: Option<usize> = None;
+    let mut limits = BatchLimits::default();
     for batch in inputs.chunks(EMBED_BATCH_SIZE) {
-        let batch_vecs = embed_batch_resilient(
-            &http,
-            provider,
-            normalized_base_url,
-            clean_model,
-            api_key,
-            batch,
-            0,
-        )?;
-        for unit in batch_vecs {
-            let d = expected_dims.get_or_insert(unit.len());
-            if unit.len() != *d {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Inconsistent embedding dimensions in batch: expected {d}, got {}",
-                    unit.len()
-                )));
+        http.requests_left = MAX_BATCH_REQUESTS;
+        normalized.extend(limits.embed(batch, |texts| match provider {
+            SemanticProviderKind::Ollama => {
+                embed_via_ollama(&mut http, normalized_base_url, clean_model, texts)
             }
-            normalized.push(unit);
-        }
+            SemanticProviderKind::OpenaiCompat => {
+                embed_via_openai_compat(&mut http, normalized_base_url, clean_model, api_key, texts)
+            }
+        })?);
     }
     Ok(normalized)
 }
 
-fn embed_batch_resilient(
-    http: &EmbeddingHttp<'_>,
-    provider: SemanticProviderKind,
-    normalized_base_url: &str,
-    clean_model: &str,
-    api_key: Option<&str>,
-    batch: &[EmbedInput<'_>],
-    depth: u8,
-) -> Result<Vec<Vec<f32>>> {
-    let wire_texts: Vec<String> = batch.iter().map(|item| item.format_for_wire()).collect();
-    let raw_result = match provider {
-        SemanticProviderKind::Ollama => {
-            embed_via_ollama(http, normalized_base_url, clean_model, &wire_texts)
+struct BatchLimits {
+    chars: usize,
+    items: usize,
+    dims: Option<usize>,
+}
+
+impl Default for BatchLimits {
+    fn default() -> Self {
+        Self {
+            chars: super::EMBEDDING_CHUNK_CHARS,
+            items: EMBED_BATCH_SIZE,
+            dims: None,
         }
-        SemanticProviderKind::OpenaiCompat => {
-            embed_via_openai_compat(http, normalized_base_url, clean_model, api_key, &wire_texts)
-        }
-    };
-    match raw_result {
-        Ok(raw_vectors) => {
-            if raw_vectors.len() != batch.len() {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Embedding count mismatch: sent {}, received {}",
-                    batch.len(),
-                    raw_vectors.len()
-                )));
+    }
+}
+
+impl BatchLimits {
+    /// Shrink all pending inputs together, then pack the sub-windows back into
+    /// full requests. Keep one result per original input, including when its
+    /// sub-windows straddle requests. Never resubmit a completed input.
+    fn embed(
+        &mut self,
+        batch: &[EmbedInput<'_>],
+        mut send: impl FnMut(&[String]) -> std::result::Result<Vec<Vec<f32>>, EmbedCallError>,
+    ) -> Result<Vec<Vec<f32>>> {
+        let mut output = Vec::with_capacity(batch.len());
+        'retry: while output.len() < batch.len() {
+            let mut chunks = Vec::with_capacity(batch.len());
+            for &item in &batch[output.len()..] {
+                if item.body.len() <= self.chars {
+                    chunks.push((item, true));
+                    continue;
+                }
+                let overlap = (self.chars / 20).max(16);
+                let windows = split_embedding_text_with_limit(item.body, self.chars, overlap);
+                for (index, body) in windows.iter().enumerate() {
+                    chunks.push((EmbedInput { body, ..item }, index + 1 == windows.len()));
+                }
             }
-            let mut normalized = Vec::with_capacity(raw_vectors.len());
-            let mut expected_dims: Option<usize> = None;
-            for raw in raw_vectors {
-                let unit = normalize_unit_f32(&raw)?;
-                let d = expected_dims.get_or_insert(unit.len());
-                if unit.len() != *d {
+            let mut sum: Vec<f32> = Vec::new();
+            for request in chunks.chunks(self.items) {
+                let texts: Vec<_> = request
+                    .iter()
+                    .map(|(input, _)| input.format_for_wire())
+                    .collect();
+                let vectors = match send(&texts) {
+                    Ok(response) => response,
+                    Err(EmbedCallError::Other(err)) => return Err(err),
+                    Err(EmbedCallError::ContextLength(err)) => {
+                        let longest = request
+                            .iter()
+                            .map(|(input, _)| input.body.chars().count())
+                            .max()
+                            .unwrap();
+                        if longest > MIN_ADAPTIVE_CHUNK_CHARS {
+                            self.chars = (longest / 2).max(MIN_ADAPTIVE_CHUNK_CHARS);
+                        } else if request.len() > 1 {
+                            // Provider may limit the combined tokens in one request.
+                            self.items = request.len() / 2;
+                        } else {
+                            return Err(err);
+                        }
+                        // Re-split the original body of an unfinished input so
+                        // failed attempts never accumulate extra overlapping tails.
+                        continue 'retry;
+                    }
+                };
+                if vectors.len() != request.len() {
                     return Err(KeystaveError::InvalidInput(format!(
-                        "Inconsistent embedding dimensions in batch: expected {d}, got {}",
-                        unit.len()
+                        "Embedding count mismatch: sent {}, received {}",
+                        request.len(),
+                        vectors.len()
                     )));
                 }
-                normalized.push(unit);
-            }
-            Ok(normalized)
-        }
-        Err(EmbedCallError::Other(err)) => Err(err),
-        Err(EmbedCallError::ContextLength(err)) => {
-            if batch.len() > 1 {
-                let mid = batch.len() / 2;
-                let mut left = embed_batch_resilient(
-                    http,
-                    provider,
-                    normalized_base_url,
-                    clean_model,
-                    api_key,
-                    &batch[..mid],
-                    depth,
-                )?;
-                let right = embed_batch_resilient(
-                    http,
-                    provider,
-                    normalized_base_url,
-                    clean_model,
-                    api_key,
-                    &batch[mid..],
-                    depth,
-                )?;
-                left.extend(right);
-                return Ok(left);
-            }
-            let item = batch[0];
-            let body_chars = item.body.chars().count();
-            if depth >= MAX_ADAPTIVE_SPLIT_DEPTH || body_chars <= MIN_ADAPTIVE_CHUNK_CHARS {
-                return Err(err);
-            }
-            let next_max = (body_chars / 2).max(MIN_ADAPTIVE_CHUNK_CHARS);
-            let overlap = (next_max / 20).max(16).min(next_max / 2);
-            let parts = split_embedding_text_with_limit(item.body, next_max, overlap);
-            if parts.len() <= 1 {
-                return Err(err);
-            }
-            let sub_inputs: Vec<_> = parts
-                .iter()
-                .map(|part| EmbedInput {
-                    prefix: item.prefix,
-                    body: part,
-                })
-                .collect();
-            let mut sub_vecs = Vec::with_capacity(sub_inputs.len());
-            for sub_batch in sub_inputs.chunks(EMBED_BATCH_SIZE) {
-                sub_vecs.extend(embed_batch_resilient(
-                    http,
-                    provider,
-                    normalized_base_url,
-                    clean_model,
-                    api_key,
-                    sub_batch,
-                    depth + 1,
-                )?);
-            }
-            let dims = sub_vecs.first().map_or(0, Vec::len);
-            if dims == 0 || sub_vecs.iter().any(|v| v.len() != dims) {
-                return Err(KeystaveError::InvalidInput(
-                    "Inconsistent embedding dimensions across split windows".into(),
-                ));
-            }
-            // Equal-weight mean of unit sub-vectors preserves information in shorter
-            // trailing sub-windows instead of letting earlier filler drown them out.
-            let mut sum = vec![0.0f32; dims];
-            for vec in &sub_vecs {
-                for (acc, &v) in sum.iter_mut().zip(vec) {
-                    *acc += v;
+                for ((_, last), vector) in request.iter().zip(vectors) {
+                    let unit = normalize_unit_f32(&vector)?;
+                    let dims = self.dims.get_or_insert(unit.len());
+                    if unit.len() != *dims {
+                        return Err(KeystaveError::InvalidInput(format!(
+                            "Inconsistent embedding dimensions in batch: expected {dims}, got {}",
+                            unit.len()
+                        )));
+                    }
+                    if sum.is_empty() && *last {
+                        output.push(unit);
+                    } else {
+                        sum.resize(*dims, 0.0);
+                        for (value, part) in sum.iter_mut().zip(unit) {
+                            *value += part;
+                        }
+                        if *last {
+                            output.push(normalize_unit_f32(&sum)?);
+                            sum.clear();
+                        }
+                    }
                 }
             }
-            Ok(vec![normalize_unit_f32(&sum)?])
         }
+        Ok(output)
     }
 }
 
@@ -604,7 +600,7 @@ fn remaining_timeout(deadline: Instant) -> Result<Duration> {
 }
 
 fn embed_via_ollama(
-    http: &EmbeddingHttp<'_>,
+    http: &mut EmbeddingHttp<'_>,
     base_url: &str,
     model: &str,
     texts: &[String],
@@ -699,7 +695,7 @@ fn openai_embeddings_url(base_url: &str) -> String {
 }
 
 fn embed_via_openai_compat(
-    http: &EmbeddingHttp<'_>,
+    http: &mut EmbeddingHttp<'_>,
     base_url: &str,
     model: &str,
     api_key: Option<&str>,
@@ -816,6 +812,58 @@ fn parse_nested_f32_arrays(arr: &[Value]) -> Result<Vec<Vec<f32>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_windows_keep_original_order_prefix_and_cross_request_dimensions() {
+        let long = ["甲".repeat(1_800), "乙".repeat(1_800)];
+        let inputs = (0..32)
+            .map(|i| EmbedInput {
+                prefix: if i % 2 == 0 { "query: " } else { "passage: " },
+                body: &long[i % 2],
+            })
+            .collect::<Vec<_>>();
+        let mut limits = BatchLimits::default();
+        let mut requests = 0;
+        for expected in [7, 12] {
+            let vectors = limits
+                .embed(&inputs, |pieces| {
+                    requests += 1;
+                    assert!(pieces.len() <= EMBED_BATCH_SIZE);
+                    if pieces.iter().any(|s| s.chars().count() > 600) {
+                        return Err(EmbedCallError::ContextLength(KeystaveError::InvalidInput(
+                            "exceeds maximum context length".into(),
+                        )));
+                    }
+                    Ok(pieces
+                        .iter()
+                        .map(|s| {
+                            if s.starts_with("query: 甲") {
+                                vec![1., 0.]
+                            } else {
+                                assert!(s.starts_with("passage: 乙"));
+                                vec![0., 1.]
+                            }
+                        })
+                        .collect())
+                })
+                .unwrap();
+            assert_eq!(requests, expected);
+            assert_eq!(
+                vectors,
+                [vec![1., 0.], vec![0., 1.]]
+                    .into_iter()
+                    .cycle()
+                    .take(32)
+                    .collect::<Vec<_>>()
+            );
+        }
+        let err = limits
+            .embed(&inputs[..1], |pieces| Ok(vec![vec![1.]; pieces.len()]))
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Inconsistent embedding dimensions"));
+    }
 
     #[test]
     fn openai_urls_keep_an_existing_version_prefix() {

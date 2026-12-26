@@ -1,10 +1,11 @@
 pub mod mcp;
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
-use anyhow::Result;
+use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
-use keystave_core::Vault;
+use keystave_core::{embedding, Vault};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -49,6 +50,11 @@ enum Commands {
         #[arg(long)]
         vault: Option<PathBuf>,
     },
+    /// Manage the shared local E5 model without opening a project or changing plugins
+    Model {
+        #[command(subcommand)]
+        action: ModelAction,
+    },
     /// Run non-blocking schema & structural lint checks for the active mode
     Lint {
         /// Output findings as JSON
@@ -58,6 +64,47 @@ enum Commands {
         #[arg(long)]
         vault: Option<PathBuf>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum ModelAction {
+    /// Show local availability and download permission as JSON
+    Status,
+    /// Allow downloads of this E5 revision and install it if missing or damaged
+    Download,
+    /// Verify and install the official E5 ZIP offline without changing download permission
+    Import { zip: PathBuf },
+    /// Revoke download permission and keep the installed model
+    Revoke,
+}
+
+fn manage_model(action: ModelAction) -> Result<()> {
+    let home = keystave_core::resolve_keystave_home_dir()
+        .context("Set KEYSTAVE_HOME to an absolute application directory")?;
+    ensure!(
+        !keystave_core::is_untrusted_project_ks_home(&home, None),
+        "KEYSTAVE_HOME must be outside project directories"
+    );
+    match action {
+        ModelAction::Status => {}
+        ModelAction::Download => {
+            embedding::set_local_model_download_allowed(&home, true)?;
+            embedding::download_local_model(&home, &AtomicBool::new(false)).context(
+                "E5 installation failed. Run `keystave model revoke` to withdraw download permission.",
+            )?;
+        }
+        ModelAction::Import { zip } => embedding::import_local_model(&home, &zip)?,
+        ModelAction::Revoke => embedding::set_local_model_download_allowed(&home, false)?,
+    }
+    println!(
+        "{:#}",
+        serde_json::json!({
+            "model": embedding::MODEL,
+            "state": embedding::local_model_state(&home),
+            "download_allowed": embedding::local_model_download_allowed(&home),
+        })
+    );
+    Ok(())
 }
 
 fn require_vault_path(explicit: Option<&std::path::Path>) -> Result<PathBuf> {
@@ -117,6 +164,7 @@ fn main() -> Result<()> {
                 mcp::run_mcp_stdio_optional(None)?;
             }
         }
+        Commands::Model { action } => manage_model(action)?,
         Commands::Lint { json, vault } => {
             let vault_path = require_vault_path(vault.as_deref())?;
             let mut v = Vault::open(&vault_path)?;

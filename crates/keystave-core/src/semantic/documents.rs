@@ -23,7 +23,14 @@ pub(super) struct IndexableNodeDoc {
     pub(super) text_hash: String,
     // Byte ranges relative to the corresponding chunks. Omitted for short
     // cases where the organizer already includes the complete node.
-    body_spans: Vec<Range<usize>>,
+    body_spans: Vec<BodySpan>,
+}
+
+#[derive(Debug, Clone)]
+struct BodySpan {
+    chunk: Range<usize>,
+    /// Byte position in the original trimmed body, before adding metadata.
+    offset: usize,
 }
 
 impl IndexableNodeDoc {
@@ -41,9 +48,20 @@ impl IndexableNodeDoc {
     pub(super) fn excerpt(&self, window: usize) -> &str {
         self.body_spans
             .get(window)
-            .and_then(|span| self.chunks[window].get(span.clone()))
+            .and_then(|span| self.chunks[window].get(span.chunk.clone()))
             .unwrap_or_default()
             .trim()
+    }
+
+    pub(super) fn body_range(&self, window: usize, content: &str) -> Option<Range<usize>> {
+        let span = self.body_spans.get(window)?;
+        let start = content.len() - content.trim_start().len() + span.offset;
+        let range = start..start + span.chunk.len();
+        // The graph snapshot and scoped host input may have been read at
+        // different times. Never attach stale offsets to a changed body.
+        (!range.is_empty()
+            && content.get(range.clone())? == &self.chunks[window][span.chunk.clone()])
+            .then_some(range)
     }
 }
 
@@ -169,7 +187,7 @@ fn node_chunks(
     text: String,
     body: Option<Range<usize>>,
     max_chunk_chars: usize,
-) -> (Vec<String>, String, Vec<Range<usize>>) {
+) -> (Vec<String>, String, Vec<BodySpan>) {
     let overlap_chars = if max_chunk_chars == EMBEDDING_CHUNK_CHARS {
         EMBEDDING_OVERLAP_CHARS
     } else {
@@ -180,7 +198,11 @@ fn node_chunks(
     let hash = blake3::hash(text.as_bytes()).to_hex();
     let windows = split_embedding_text_with_limit(&text, max_chunk_chars, overlap_chars);
     if windows.len() == 1 {
-        return (vec![text], hash.to_string(), body.into_iter().collect());
+        let spans = body
+            .into_iter()
+            .map(|chunk| BodySpan { chunk, offset: 0 })
+            .collect();
+        return (vec![text], hash.to_string(), spans);
     }
     // A legacy single-vector row can have the same full-text hash for text
     // between the new window size and the former prefix cutoff.
@@ -194,7 +216,10 @@ fn node_chunks(
             let offset = window.as_ptr() as usize - text.as_ptr() as usize;
             let start = range.start.saturating_sub(offset).min(window.len());
             let end = range.end.saturating_sub(offset).min(window.len());
-            body_spans.push(start..end);
+            body_spans.push(BodySpan {
+                chunk: start..end,
+                offset: offset.saturating_sub(range.start),
+            });
         }
         chunks.push(window.to_owned());
     }

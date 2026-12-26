@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -659,6 +660,11 @@ impl Vault {
 }
 
 impl OrganizerContextNode {
+    /// Only truncated nodes need additional context from a matched window.
+    pub fn needs_summary(&self) -> bool {
+        self.content.chars().nth(ORGANIZER_SUMMARY_CHARS).is_some()
+    }
+
     /// Check the full logical source path, allowing anchors and quoted text.
     pub fn cites_source(&self, path: &str) -> bool {
         cites(&self.sources, path)
@@ -672,6 +678,56 @@ impl OrganizerContextNode {
         }
         self.sources.truncate(4);
         self.edges.clear();
+    }
+
+    /// One shared budget per point, regardless of how many leased pairs
+    /// mention it. Repeated hits share a slot. Show both ends of an oversized
+    /// window so the last fact in a long body can reach the reviewer.
+    pub fn summarize_for_link(&mut self, mut spans: Vec<Range<usize>>) {
+        if !spans.is_empty() && self.needs_summary() {
+            let text = &self.content;
+            spans.retain(|r| text.get(r.clone()).is_some_and(|s| !s.trim().is_empty()));
+            spans.sort_unstable_by_key(|r| (r.start, r.end));
+            spans.dedup();
+            const PREFIX: usize = 96;
+            let share = (ORGANIZER_SUMMARY_CHARS - PREFIX - 1) / spans.len().max(1);
+            if !spans.is_empty() && share >= 4 {
+                // Give unused space from short hits back to the opening.
+                let reserved: usize = spans
+                    .iter()
+                    .map(|r| 1 + text[r.clone()].chars().take(share - 1).count())
+                    .sum();
+                let prefix = ORGANIZER_SUMMARY_CHARS - 1 - reserved;
+                let mut end = text.char_indices().nth(prefix).unwrap().0;
+                let mut summary = text[..end].to_owned();
+                for span in spans {
+                    let start = span.start.max(end);
+                    if start >= span.end {
+                        continue;
+                    }
+                    if start > end {
+                        summary.push('…');
+                    }
+                    let hit = &text[start..span.end];
+                    if hit.chars().nth(share - 1).is_some() {
+                        let head = (share - 2) / 2;
+                        summary.extend(hit.chars().take(head));
+                        summary.push('…');
+                        let tail_len = share - 2 - head;
+                        let tail = hit.char_indices().rev().nth(tail_len - 1).unwrap().0;
+                        summary.push_str(&hit[tail..]);
+                    } else {
+                        summary.push_str(hit);
+                    }
+                    end = span.end;
+                }
+                if end < text.len() {
+                    summary.push('…');
+                }
+                self.content = summary;
+            }
+        }
+        self.summarize();
     }
 
     fn from_case(node: &AstNode, owned: bool) -> Self {

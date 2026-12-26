@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 
 use super::{pair, Catalog, Pair};
@@ -16,6 +17,8 @@ use crate::Result;
 struct Window<'a> {
     node: usize,
     unit: Cow<'a, [f32]>,
+    // UTF-8 byte range in the point body. Empty for untruncated points.
+    span: (usize, usize),
 }
 
 #[derive(Default)]
@@ -31,6 +34,7 @@ pub(super) struct Index<'a> {
 pub(super) fn local<'a>(
     catalog: &Catalog<'_>,
     rows: &'a HashMap<String, Vec<Vec<f32>>>,
+    spans: &HashMap<String, Vec<Range<usize>>>,
 ) -> Index<'a> {
     let mut windows = Vec::new();
     let mut widths = HashMap::new();
@@ -45,10 +49,16 @@ pub(super) fn local<'a>(
             continue;
         }
         *widths.entry(width).or_insert(0usize) += 1;
-        for unit in point_windows {
+        let ranges = spans
+            .get(&point.id)
+            .filter(|rs| rs.len() == point_windows.len());
+        for (i, unit) in point_windows.iter().enumerate() {
             windows.push(Window {
                 node,
                 unit: Cow::Borrowed(unit.as_slice()),
+                span: ranges
+                    .map(|rs| (rs[i].start, rs[i].end))
+                    .unwrap_or_default(),
             });
         }
     }
@@ -233,9 +243,15 @@ pub(super) fn plugin(
             continue;
         };
         indexed += 1;
-        windows.extend(parts.into_iter().map(|unit| Window {
-            node,
-            unit: Cow::Owned(unit),
+        windows.extend(parts.into_iter().enumerate().map(|(i, unit)| {
+            Window {
+                node,
+                unit: Cow::Owned(unit),
+                span: doc
+                    .body_range(i, &catalog.points[node].content)
+                    .map(|range| (range.start, range.end))
+                    .unwrap_or_default(),
+            }
         }));
     }
     windows.sort_by_key(|w| w.node);
@@ -251,13 +267,15 @@ pub(super) fn plugin(
 // Score ties are broken deterministically by content order. Keep only the
 // best example per neighboring template and a single overflow item for
 // detecting ties. Memory is linear even for a dense cluster of near copies.
-type Neighbor = (Reverse<u16>, Pair, usize);
+type Spans = [(usize, usize); 2];
+type Hit = (Reverse<u16>, Pair, Spans);
+type Neighbor = (Hit, usize);
 
 fn offer(list: &mut Vec<Neighbor>, candidate: Neighbor, top_k: usize) {
     if list.len() > top_k && list[top_k] <= candidate {
         return;
     }
-    if let Some(i) = list.iter().position(|v| v.2 == candidate.2) {
+    if let Some(i) = list.iter().position(|v| v.1 == candidate.1) {
         if list[i] <= candidate {
             return;
         }
@@ -271,34 +289,29 @@ fn offer(list: &mut Vec<Neighbor>, candidate: Neighbor, top_k: usize) {
 // The overflow neighbor estimates the local background. Apply a relative
 // margin in the global ranking and reject ties at both cutoffs. Already
 // reviewed pairs stay in the ranking to avoid exposing weaker hits on rescan.
-fn reciprocal(
-    mut near: Vec<Vec<Neighbor>>,
-    k: usize,
-    relative_margin: bool,
-    extra: &mut Vec<(Reverse<u16>, Pair)>,
-) {
+fn reciprocal(mut near: Vec<Vec<Neighbor>>, k: usize, relative_margin: bool, extra: &mut Vec<Hit>) {
     for list in &mut near {
-        if let Some(&(Reverse(tail), _, _)) = list.get(k) {
-            let (Reverse(best), _, _) = list[0];
+        if let Some(&((Reverse(tail), ..), _)) = list.get(k) {
+            let ((Reverse(best), ..), _) = list[0];
             let floor = if relative_margin {
                 tail + (best - tail) / 4
             } else {
                 tail
             };
-            list.retain(|&(Reverse(score), _, _)| score > floor);
+            list.retain(|&((Reverse(score), ..), _)| score > floor);
         }
     }
     for (i, list) in near.iter().enumerate() {
-        for &(score, ids, j) in list {
-            if i < j && near[j].contains(&(score, ids, i)) {
-                extra.push((score, ids));
+        for &(hit, j) in list {
+            if i < j && near[j].contains(&(hit, i)) {
+                extra.push(hit);
             }
         }
     }
 }
 
 impl Index<'_> {
-    pub(super) fn supplement(&self, catalog: &Catalog<'_>) -> Vec<Pair> {
+    pub(super) fn supplement(&self, catalog: &Catalog<'_>) -> Vec<(Pair, Spans)> {
         if self.windows.len() < 2 {
             return Vec::new();
         }
@@ -332,11 +345,17 @@ impl Index<'_> {
                 return;
             }
             let score = Reverse((similarity * 1000.0).round() as u16);
-            offer(&mut near[ga], (score, ids, gb), self.top_k);
-            offer(&mut near[gb], (score, ids, ga), self.top_k);
+            let spans = if a.node == ids.0 {
+                [a.span, b.span]
+            } else {
+                [b.span, a.span]
+            };
+            let hit = (score, ids, spans);
+            offer(&mut near[ga], (hit, gb), self.top_k);
+            offer(&mut near[gb], (hit, ga), self.top_k);
             if similarity >= 0.30 && folders[ids.0].is_some() && folders[ids.0] == folders[ids.1] {
-                offer(&mut local[ga], (score, ids, gb), local_k);
-                offer(&mut local[gb], (score, ids, ga), local_k);
+                offer(&mut local[ga], (hit, gb), local_k);
+                offer(&mut local[gb], (hit, ga), local_k);
             }
         });
         let mut extra = Vec::new();
@@ -344,7 +363,10 @@ impl Index<'_> {
         reciprocal(local, local_k, false, &mut extra);
         extra.sort_unstable();
         extra.dedup();
-        extra.into_iter().map(|(_, ids)| ids).collect()
+        extra
+            .into_iter()
+            .map(|(_, ids, spans)| (ids, spans))
+            .collect()
     }
 }
 
@@ -415,6 +437,10 @@ mod tests {
         let ready = discover(&points);
         assert_eq!(ready.vectors, Some((2, 2)));
         assert_eq!(ready.pairs, [("a".to_string(), "b".to_string())]);
+        let span = ready.evidence["a"]["b"].clone();
+        assert!(span.start > 0);
+        assert!(points[0].content[span].ends_with("迟迟未能入睡"));
+        assert!(!ready.evidence.contains_key("b"));
         assert_eq!(discover(&points), ready);
         fs::write(file, source.replace("caffeine", "rainfall")).unwrap();
         vault.sync_all().unwrap();
@@ -436,6 +462,7 @@ mod tests {
         let windows: Vec<_> = (0..2048)
             .map(|node| Window {
                 node,
+                span: (0, 0),
                 unit: Cow::Borrowed(&left[..]),
             })
             .collect();
@@ -455,6 +482,7 @@ mod tests {
                 unit[node % 63 + 1] = 1.;
                 Window {
                     node,
+                    span: (0, 0),
                     unit: Cow::Owned(unit),
                 }
             })

@@ -1,6 +1,7 @@
 //! Second-pass candidate discovery, entirely local. Input texts are graph
 //! points, not raw source files. A candidate is never evidence for an edge.
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::path::Path;
 
 use super::{load_semantic_config, vectors_db_path, VECTORS_DB_FILE};
@@ -14,6 +15,9 @@ mod vectors;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OrganizerPairs {
     pub pairs: Vec<(String, String)>,
+    /// For each long endpoint, the body byte range matched to each partner.
+    /// Keys are directional so a caller may reorder or revisit existing edges.
+    pub evidence: BTreeMap<String, BTreeMap<String, Range<usize>>>,
     /// Current main-branch case nodes indexed, and total in scope.
     pub vectors: Option<(usize, usize)>,
 }
@@ -195,8 +199,27 @@ pub fn organizer_pairs_local(
     already_reviewed: impl Fn(&str, &str) -> bool,
     vectors: &HashMap<String, Vec<Vec<f32>>>,
 ) -> Result<OrganizerPairs> {
+    organizer_pairs_local_with_spans(
+        project_root,
+        nodes,
+        hints,
+        already_reviewed,
+        vectors,
+        &HashMap::new(),
+    )
+}
+
+/// As above, with original UTF-8 body ranges aligned with each point's vectors.
+pub fn organizer_pairs_local_with_spans(
+    project_root: &Path,
+    nodes: &[OrganizerContextNode],
+    hints: &BTreeMap<String, Vec<String>>,
+    already_reviewed: impl Fn(&str, &str) -> bool,
+    vectors: &HashMap<String, Vec<Vec<f32>>>,
+    spans: &HashMap<String, Vec<Range<usize>>>,
+) -> Result<OrganizerPairs> {
     let catalog = Catalog::new(nodes);
-    let index = (!vectors.is_empty()).then(|| vectors::local(&catalog, vectors));
+    let index = (!vectors.is_empty()).then(|| vectors::local(&catalog, vectors, spans));
     discover(project_root, &catalog, hints, already_reviewed, index)
 }
 
@@ -229,17 +252,27 @@ fn discover(
     }
     // Rank the channels independently. A delayed index must never displace
     // a lexical match or reset a decision about an unchanged pair.
-    let vectors = index.map(|index| {
+    let mut found = OrganizerPairs::default();
+    found.vectors = index.map(|index| {
         let known: HashSet<_> = selected.iter().copied().collect();
-        selected.extend(
-            index
-                .supplement(catalog)
-                .into_iter()
-                .filter(|p| !known.contains(p)),
-        );
+        for ((a, b), spans) in index.supplement(catalog) {
+            // Retain the winning windows even when keywords already selected
+            // this pair, or the host is revisiting a changed existing edge.
+            for (i, j, (start, end)) in [(a, b, spans[0]), (b, a, spans[1])] {
+                if start < end {
+                    found
+                        .evidence
+                        .entry(catalog.points[i].id.clone())
+                        .or_default()
+                        .insert(catalog.points[j].id.clone(), start..end);
+                }
+            }
+            if !known.contains(&(a, b)) {
+                selected.push((a, b));
+            }
+        }
         (index.indexed, catalog.points.len())
     });
-    let mut pairs = Vec::new();
     for (a, b) in selected {
         if catalog.connected.contains(&(a, b)) {
             continue;
@@ -249,12 +282,12 @@ fn discover(
         } else {
             (b, a)
         };
-        pairs.push((
+        found.pairs.push((
             catalog.points[from].id.clone(),
             catalog.points[to].id.clone(),
         ));
     }
-    Ok(OrganizerPairs { pairs, vectors })
+    Ok(found)
 }
 
 // Use complete model-provided aliases as high-confidence keys, alongside

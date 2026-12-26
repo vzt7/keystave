@@ -242,6 +242,12 @@ pub(super) fn cached(home: &Path, stop: &AtomicBool) -> Result<Assets> {
     load_with(home, stop, |_| anyhow::bail!("Model needs repair"))
 }
 
+pub(super) fn cached_tokenizer(home: &Path, stop: &AtomicBool) -> Result<(Vec<u8>, Vec<u8>)> {
+    let dir = cache_directory(home)?;
+    let get = |asset: Asset| asset.get(&dir, stop, &|_| anyhow::bail!("Tokenizer needs repair"));
+    Ok((get(VOCAB)?, get(NORMALIZATION)?))
+}
+
 pub(super) fn load(home: &Path, stop: &AtomicBool) -> Result<Assets> {
     let normalization = Cell::new(None);
     load_with(home, stop, |name| fetch(name, stop, &normalization))
@@ -306,11 +312,14 @@ mod tests {
         // An intact length alone does not qualify a cached item for inference.
         let norm = cache.join(NORMALIZATION.name);
         fs::write(&norm, vec![0; NORMALIZATION.bytes]).unwrap();
+        assert!(cached_tokenizer(home.path(), &stop).is_err());
         assert!(load(&|_| Ok(Box::new(Cursor::new(vec![1; NORMALIZATION.bytes])))).is_err());
         assert_eq!(fs::read(&norm).unwrap(), vec![0; NORMALIZATION.bytes]);
         drop(load(&fetch).unwrap());
         assert_eq!(*requests.borrow(), [NORMALIZATION.name]);
-        assert_eq!(fs::read_dir(cache).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
+        fs::remove_file(cache.join(WEIGHTS.name)).unwrap();
+        assert!(cached_tokenizer(home.path(), &stop).is_ok());
     }
 
     #[test]

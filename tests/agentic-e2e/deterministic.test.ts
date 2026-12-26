@@ -17,6 +17,7 @@ import {
   type PiToolConfirmation,
 } from "../../apps/desktop/src/piAgentRuntime.ts";
 import { projectScope } from "../../apps/desktop/src/workbench/core/projectScope.ts";
+import { organizerRequest } from "../../apps/desktop/src/workbench/agent/organizerPrompt.ts";
 import {
   buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
@@ -713,7 +714,8 @@ test("T1.8: a late vector index adds a new pair without replaying extraction or 
   const home = path.join(root, "ks-home"), project = path.join(root, "project");
   fs.mkdirSync(home);
   fs.mkdirSync(project);
-  const list = ["新生儿须接受听力筛查", "母婴用品展会即将开幕", "宝宝能否听见周围的声音要尽早确认"];
+  const tail = "宝宝能否听见周围的声音要尽早确认";
+  const list = ["新生儿须接受听力筛查", "母婴用品展会即将开幕", "甲".repeat(2200) + tail];
   list.forEach((s, i) => fs.writeFileSync(path.join(project, i + ".md"), s));
   let release!: () => void;
   const latch = new Promise<void>(resolve => { release = resolve; });
@@ -724,7 +726,8 @@ test("T1.8: a late vector index adds a new pair without replaying extraction or 
     for await (const data of req) body += data;
     count++;
     await latch;
-    const embeddings = JSON.parse(body).input.map((text: string) => text.includes("展会") ? [0, 1] : [1, 0]);
+    const embeddings = JSON.parse(body).input.map((text: string) =>
+      text.includes("展会") ? [0, 1, 0] : text.includes("甲") && !text.includes(tail) ? [0, 0, 1] : [1, 0, 0]);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ embeddings }));
   });
@@ -768,7 +771,14 @@ test("T1.8: a late vector index adds a new pair without replaying extraction or 
   const check = async (indices: number[], relation: string) => {
     const { job } = await poll();
     assert.equal(job.phase, "link");
-    assert.deepEqual(job.context.map((n: any) => n.content).sort(), indices.map(i => list[i]).sort());
+    const request = organizerRequest(job, model.model, "zh");
+    const { points } = JSON.parse(request.messages[1].content);
+    assert.deepEqual(points.map((n: any) => n.sources[0]).sort(), indices.map(i => `sources/${i}.md#L1`));
+    for (const point of points) {
+      assert.ok([...point.content].length <= 800);
+      if (point.sources[0] === "sources/2.md#L1") assert.ok(point.content.endsWith(tail));
+      else assert.ok(list.includes(point.content));
+    }
     const [[from, target]] = job.pairs;
     return org("apply", { token: job.token, proposal: { decisions: [{ from, target, relation }] } });
   };
@@ -797,14 +807,18 @@ test("T1.9: default offline embeddings discover a cross-language pair, fail open
   seedOrganizerModel(root);
   const project = path.join(root, "notes"), cache = path.join(project, ".keystave", "organizer-vectors.sqlite");
   fs.mkdirSync(project);
-  const app = await HeadlessWorkbenchHost.start(null, root);
+  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
+  const start = async () => {
+    const app = await HeadlessWorkbenchHost.start(null, root);
+    await app.ipc("open_or_init_project_directory", { path: project });
+    await app.ipc("configure_byok_provider", model);
+    return app;
+  };
+  let app = await start();
   t.after(async () => {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
-  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
-  await app.ipc("open_or_init_project_directory", { path: project });
-  await app.ipc("configure_byok_provider", model);
   const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
   const configure = (retrieval?: string) => org("configure", { enabled: true, entire: true, retrieval });
   const poll = () => org("poll", { scan: true });
@@ -837,14 +851,28 @@ test("T1.9: default offline embeddings discover a cross-language pair, fail open
 
   // No shared terms, hints, extraction nominations or plugin setup.
   assert.equal((await configure()).retrieval, "local");
-  await extract("rail", ["轻轨每晚十一点后停止运行。", "Light rail service ends at eleven every night."]);
+  const rail = "轻轨每晚十一点后停止运行。";
+  const long = "次日补货 stock level low. ".repeat(120) + rail.repeat(42);
+  await extract("rail", [long, "Light rail service ends at eleven every night."]);
   const waiting = await poll();
   assert.equal(waiting.job, undefined);
   assert.equal(waiting.progress.phase, "scan");
   assert.deepEqual(waiting.progress.vectors, { indexed: 0, total: 2 });
   const ready = await settled();
   assert.deepEqual(ready.progress.vectors, { indexed: 2, total: 2 });
-  assert.equal((await decide(ready.job)).progress.links, 1);
+  const request = organizerRequest(ready.job, model.model, "zh");
+  const { points } = JSON.parse(request.messages[1].content);
+  const point = points.find((n: any) => n.sources[0] === "sources/rail0.md#L1");
+  assert.ok(point.content.includes(rail), "winning tail window must reach link review");
+  assert.ok([...point.content].length <= 800);
+  assert.ok(!request.messages[1].content.includes(long));
+  await org("fail", { token: ready.job.token, reason: "invalid" });
+  await app.close();
+  app = await start();
+  await org("retry");
+  const retry = await settled();
+  assert.deepEqual(organizerRequest(retry.job, model.model, "zh"), request);
+  assert.equal((await decide(retry.job)).progress.links, 1);
   assert.equal((await settled()).job, undefined);
   assert.ok(fs.statSync(cache).isFile());
   assert.ok(!fs.existsSync(path.join(project, ".keystave", "vectors.sqlite")));

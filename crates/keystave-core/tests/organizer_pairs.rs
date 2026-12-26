@@ -237,6 +237,59 @@ fn plugin_graph_cache_is_independent_of_source_consent_and_stamps_follow_cache_c
 }
 
 #[test]
+fn link_review_shares_one_budget_across_distinct_partner_windows() {
+    let tmp = TempDir::new().unwrap();
+    let prefix = "开场".repeat(500);
+    let middle = format!("甲站{}中转", "中".repeat(900));
+    let tail = format!("乙站{}终点", "末".repeat(900));
+    let mut manual = point("route", &format!("{prefix}{middle}{tail}"));
+    manual.owned = false;
+    let start = prefix.len();
+    let split = start + middle.len();
+    let ranges = vec![0..start, start..split, split..manual.content.len()];
+    let rows = std::collections::HashMap::from([
+        (
+            "route".into(),
+            vec![vec![0., 0., 1.], vec![1., 0., 0.], vec![0., 1., 0.]],
+        ),
+        ("change".into(), vec![vec![1., 0., 0.]]),
+        ("end".into(), vec![vec![0., 1., 0.]]),
+    ]);
+    let found = keystave_core::semantic::organizer_pairs_local_with_spans(
+        tmp.path(),
+        &[
+            manual.clone(),
+            point("change", "change trains"),
+            point("end", "last stop"),
+        ],
+        &Hints::new(),
+        |_, _| false,
+        &rows,
+        &std::collections::HashMap::from([("route".into(), ranges.clone())]),
+    )
+    .unwrap();
+    assert_eq!(found.pairs.len(), 2);
+    assert!(found.pairs.iter().all(|(_, b)| b == "route"));
+    let evidence = &found.evidence["route"];
+    assert_eq!(evidence["change"], ranges[1]);
+    assert_eq!(evidence["end"], ranges[2]);
+    manual.summarize_for_link(vec![
+        evidence["end"].clone(),
+        evidence["change"].clone(),
+        evidence["end"].clone(),
+        1..3,
+        0..usize::MAX,
+    ]);
+    for expected in ["开场", "甲站", "中转", "乙站", "终点"] {
+        assert!(manual.content.contains(expected));
+    }
+    assert_eq!(manual.content.matches("乙站").count(), 1);
+    assert!(manual.content.chars().count() <= 800);
+    assert!(!manual.owned);
+    assert_eq!(manual.sources, ["sources/notes/route.md#L1"]);
+}
+
+#[test]
 fn local_supplements_are_reciprocal_and_keep_lexical_evidence_on_refresh() {
     let mut points = vec![
         point("purchase", "库存只够三天销量时才下单。"),

@@ -2,19 +2,20 @@
 //! discovery. Only the leased pairs can be accepted or rejected by the model.
 use super::*;
 use crate::{
-    organizer_index::{IndexStatus, MODEL},
+    organizer_index::{IndexStatus, Rows, MODEL},
     TauriHostBridge, WriteOrigin,
 };
 use keystave_core::{
-    semantic::{organizer_pairs, organizer_pairs_local, organizer_vector_stamp},
+    semantic::{organizer_pairs, organizer_pairs_local_with_spans, organizer_vector_stamp},
     vault::{organizer_revision, OrganizerContextNode, OrganizerLink},
 };
+use std::ops::Range;
 
 // Batching limits one reply, never the number of pairs the queue can check.
 const BATCH: usize = 16;
 // Changing how candidates are ranked must wake idle projects without
 // re-embedding points or reopening decisions about unchanged evidence.
-const RANKING_VERSION: u8 = 1;
+const RANKING_VERSION: u8 = 2;
 // Negative and positive decisions share the same ledger across this
 // temporary keyword pass and the final pass with local vectors.
 const WAITING_MODEL: &str = "awaiting-local-model";
@@ -61,6 +62,11 @@ struct Pair {
     revision: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<String>,
+    // Positions only. Re-read the scoped, revision-checked bodies on lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    a_span: Option<Range<usize>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    b_span: Option<Range<usize>>,
 }
 
 fn key(a: &str, b: &str) -> String {
@@ -87,6 +93,18 @@ impl Pair {
             b,
             revision,
             previous: None,
+            a_span: None,
+            b_span: None,
+        }
+    }
+
+    fn evidence(&self, id: &str) -> Option<Range<usize>> {
+        if id == self.a {
+            self.a_span.clone()
+        } else if id == self.b {
+            self.b_span.clone()
+        } else {
+            None
         }
     }
 }
@@ -212,6 +230,10 @@ impl LinkProgress {
                 p.previous = Some(relation.to_owned());
                 pending.push(p);
             }
+        }
+        for p in &mut pending {
+            p.a_span = found.evidence.get(&p.a).and_then(|e| e.get(&p.b)).cloned();
+            p.b_span = found.evidence.get(&p.b).and_then(|e| e.get(&p.a)).cloned();
         }
         let current: BTreeMap<_, _> = pending.iter().map(|p| (p.key(), &p.revision)).collect();
         self.failures
@@ -612,10 +634,17 @@ impl Queue {
         let current = self.progress.linking.plan.as_ref().is_some_and(|plan| {
             plan.graph == graph
                 && plan.stamp == stamp
-                && plan
-                    .pending
-                    .iter()
-                    .all(|p| versions.contains_key(&p.a) && versions.contains_key(&p.b))
+                && plan.pending.iter().all(|p| {
+                    let (a, b) = if p.a < p.b {
+                        (&p.a, &p.b)
+                    } else {
+                        (&p.b, &p.a)
+                    };
+                    versions
+                        .get(a)
+                        .zip(versions.get(b))
+                        .is_some_and(|(x, y)| revision(x, y) == p.revision)
+                })
         });
         if !current {
             let reviewed =
@@ -623,7 +652,7 @@ impl Queue {
             let mut found = if self.plugin_retrieval() {
                 organizer_pairs(&self.root, &self.home, &nodes, &hints, reviewed)?
             } else {
-                let mut vectors = std::collections::HashMap::new();
+                let mut rows = Rows::default();
                 let mut progress = None;
                 if self.grant.retrieval == Retrieval::Local
                     && stamp.as_deref() != Some(WAITING_MODEL)
@@ -633,10 +662,10 @@ impl Queue {
                         .organizer_index
                         .request(&self.home, &self.root, &nodes)
                     {
-                        IndexStatus::Ready(rows) => {
+                        IndexStatus::Ready(ready) => {
                             stamp = Some(MODEL.into());
-                            progress = Some((rows.len(), total));
-                            vectors = rows;
+                            progress = Some((ready.vectors.len(), total));
+                            rows = ready;
                         }
                         IndexStatus::Pending(key, done) => {
                             stamp = Some(key);
@@ -649,8 +678,14 @@ impl Queue {
                         IndexStatus::Failed => stamp = Some(FAILED_INDEX.into()),
                     }
                 }
-                let mut local =
-                    organizer_pairs_local(&self.root, &nodes, &hints, reviewed, &vectors)?;
+                let mut local = organizer_pairs_local_with_spans(
+                    &self.root,
+                    &nodes,
+                    &hints,
+                    reviewed,
+                    &rows.vectors,
+                    &rows.spans,
+                )?;
                 local.vectors = progress;
                 local
             };
@@ -697,7 +732,8 @@ impl Queue {
             .into_iter()
             .filter(|n| ids.contains(&n.id))
             .map(|mut n| {
-                n.summarize();
+                let spans = pairs.iter().filter_map(|p| p.evidence(&n.id)).collect();
+                n.summarize_for_link(spans);
                 n
             })
             .collect();

@@ -1,9 +1,10 @@
 //! SentencePiece unigram segmentation for the verified XLM-R vocabulary.
 //! Keeping slices into the immutable word table avoids a heap trie per byte.
-//! We only need IDs, not offsets, decoding or training.
+//! Emit token IDs for inference and original byte offsets for link review.
 use anyhow::Result;
 use spm_precompiled::Precompiled;
 use std::collections::HashMap;
+use unicode_segmentation::UnicodeSegmentation;
 
 const UNKNOWN: u32 = 3;
 const SPACE: char = '▁';
@@ -48,10 +49,34 @@ impl<'a> Tokenizer<'a> {
     }
 
     pub(super) fn encode(&self, text: &str) -> Vec<u32> {
+        self.segment(&self.normalizer.normalize_string(text), |id, _| id)
+    }
+
+    /// Boundary i precedes token i. The model sees normalized text, but the
+    /// reviewer may only receive slices of the original point. SentencePiece
+    /// normalizes each extended grapheme independently. If it expands, snap
+    /// internal boundaries to the end of that original grapheme.
+    pub(super) fn boundaries(&self, text: &str) -> Vec<usize> {
+        let normalized = self.normalizer.normalize_string(text);
+        let mut ends = self.segment(&normalized, |_, end| end);
+        if normalized != text {
+            let mut pending = ends.iter_mut().peekable();
+            let mut offset = 0;
+            for (start, grapheme) in text.grapheme_indices(true) {
+                offset += self.normalizer.normalize_string(grapheme).len();
+                while let Some(end) = pending.next_if(|end| **end <= offset) {
+                    *end = start + grapheme.len();
+                }
+            }
+        }
+        ends.insert(0, 0);
+        ends
+    }
+
+    fn segment<T>(&self, normalized: &str, emit: impl Fn(u32, usize) -> T) -> Vec<T> {
         let mut output = Vec::new();
         let mut path = Vec::new();
         let mut word = String::new();
-        let normalized = self.normalizer.normalize_string(text);
         for segment in normalized.split_whitespace() {
             word.clear();
             if !segment.starts_with(SPACE) {
@@ -93,11 +118,15 @@ impl<'a> Tokenizer<'a> {
             }
             let base = output.len();
             let mut end = word.len();
+            let mut previous_unknown = false;
             while end > 0 {
                 let step = path[end];
-                if step.id != UNKNOWN || output.len() == base || output.last() != Some(&UNKNOWN) {
-                    output.push(step.id);
+                if step.id != UNKNOWN || !previous_unknown {
+                    let offset = segment.as_ptr() as usize - normalized.as_ptr() as usize;
+                    let prefix = word.len() - segment.len();
+                    output.push(emit(step.id, offset + end.saturating_sub(prefix)));
                 }
+                previous_unknown = step.id == UNKNOWN;
                 end = step.prev;
             }
             output[base..].reverse();
@@ -141,5 +170,10 @@ fn matches_reference_ids() {
         ),
     ] {
         assert_eq!(tokenizer.encode(text), expected);
+        let offsets = tokenizer.boundaries(text);
+        assert_eq!(offsets.len(), expected.len() + 1);
+        assert_eq!(offsets[0], 0);
+        assert_eq!(offsets.last(), Some(&text.len()));
+        assert!(offsets.iter().all(|&i| text.is_char_boundary(i)));
     }
 }

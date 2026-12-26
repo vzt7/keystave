@@ -21,6 +21,7 @@ keystave-core = { path = "../../../crates/keystave-core" }
 keystave-renderer = { path = "../../../crates/keystave-renderer" }
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "download-binaries"] }
 spm_precompiled = "0.1.4"
+unicode-segmentation = "1"
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true

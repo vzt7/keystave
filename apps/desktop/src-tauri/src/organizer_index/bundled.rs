@@ -13,6 +13,13 @@ pub(super) fn cached(_: &Path, _: &AtomicBool) -> anyhow::Result<Assets<&'static
     Ok(BUNDLED)
 }
 
+pub(super) fn cached_tokenizer(
+    _: &Path,
+    _: &AtomicBool,
+) -> anyhow::Result<(&'static [u8], &'static [u8])> {
+    Ok((BUNDLED.vocab, BUNDLED.normalization))
+}
+
 // Keep the organizer's scheduling path identical in both editions. The
 // bundled edition has no network worker, mutable state or pending downloads.
 #[derive(Default)]

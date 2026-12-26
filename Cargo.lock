@@ -2470,6 +2470,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "tempfile",
+ "unicode-segmentation",
  "ureq",
  "uuid",
  "windows-sys 0.59.0",

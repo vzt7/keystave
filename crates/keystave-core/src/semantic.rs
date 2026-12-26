@@ -56,7 +56,8 @@ pub use config::{
 };
 pub use index::{index_organizer_points, vectors_db_path, VECTORS_DB_FILE};
 pub use organizer_pairs::{
-    organizer_pairs, organizer_pairs_local, organizer_vector_stamp, OrganizerPairs,
+    organizer_pairs, organizer_pairs_local, organizer_pairs_local_with_spans,
+    organizer_vector_stamp, OrganizerPairs,
 };
 pub use profile::{model_profile, recommended_min_score_for_model, ModelProfile};
 pub use provider::{prefetch_mcp_recall_seeds, PrecomputedSemanticRecall, SemanticSeedProvider};

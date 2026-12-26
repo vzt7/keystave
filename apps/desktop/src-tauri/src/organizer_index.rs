@@ -8,6 +8,7 @@ use ort::{
 };
 use std::{
     collections::HashMap,
+    ops::Range,
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -37,6 +38,26 @@ const WIDTH: usize = 384;
 // overlapping windows stored together for max-sim matching without tail dilution.
 const MAX_SEQ: usize = 512;
 const OVERLAP: usize = 48;
+
+fn windows(tokens: usize, prefix: usize) -> impl Iterator<Item = Range<usize>> {
+    let cap = MAX_SEQ.saturating_sub(2 + prefix).max(1);
+    let overlap = OVERLAP.min(cap - 1);
+    std::iter::successors(Some(0..cap.min(tokens)), move |range| {
+        (range.end < tokens).then(|| {
+            let start = range.end - overlap;
+            start..tokens.min(start + cap)
+        })
+    })
+}
+
+/// Recover the exact body windows even for a warm cache, without running
+/// inference or putting raw text into the organizer's persistent queue.
+fn window_spans(tokenizer: &Tokenizer<'_>, text: &str) -> Vec<Range<usize>> {
+    let offsets = tokenizer.boundaries(text);
+    windows(offsets.len() - 1, tokenizer.encode("query:").len())
+        .map(|range| offsets[range.start]..offsets[range.end])
+        .collect()
+}
 
 // A batch borrows the same slices whether they live in the executable or
 // in verified buffers owned by the worker.
@@ -117,18 +138,14 @@ impl<'a> Encoder<'a> {
 
     fn encode(&mut self, text: &str, stop: &AtomicBool) -> Result<Vec<Vec<f32>>> {
         let ids = self.tokenizer.encode(text);
-        let window_cap = MAX_SEQ.saturating_sub(2 + self.prefix_ids.len()).max(1);
-        let overlap = OVERLAP.min(window_cap.saturating_sub(1));
-        let mut tokens = ids.as_slice();
-        let mut windows = Vec::new();
-        loop {
+        let mut results = Vec::new();
+        for range in windows(ids.len(), self.prefix_ids.len()) {
             ensure!(!stop.load(Ordering::Relaxed), "Index cancelled");
-            let len = window_cap.min(tokens.len());
-            let seq_len = 2 + self.prefix_ids.len() + len;
+            let seq_len = 2 + self.prefix_ids.len() + range.len();
             let mut input = Vec::with_capacity(seq_len);
             input.push(0i64);
             input.extend(self.prefix_ids.iter().copied().map(i64::from));
-            input.extend(tokens[..len].iter().copied().map(i64::from));
+            input.extend(ids[range].iter().copied().map(i64::from));
             input.push(2);
             let shape = [1, seq_len];
             let outputs = self.session.run(ort::inputs![
@@ -150,13 +167,9 @@ impl<'a> Encoder<'a> {
                 *v *= inv;
             }
             ensure!(normalize_l2(&mut mean), "Zero-norm local model output");
-            windows.push(calibrate_e5_window(&mean));
-            if len == tokens.len() {
-                break;
-            }
-            tokens = &tokens[len - overlap..];
+            results.push(calibrate_e5_window(&mean));
         }
-        Ok(windows)
+        Ok(results)
     }
 }
 
@@ -185,6 +198,10 @@ fn long_points_emit_multi_window_vectors_and_preserve_tail_and_cross_lingual_rec
     let tail_phrase = "列车停运 Last train cancelled.";
     let combined = format!("{prefix}{}", tail_phrase.repeat(30));
     let combined_wins = encoder.encode(&combined, &stop).unwrap();
+    let spans = window_spans(&encoder.tokenizer, &combined);
+    assert_eq!(spans.len(), combined_wins.len());
+    assert!(combined[spans.last().unwrap().clone()].ends_with(tail_phrase));
+    assert!(spans.windows(2).all(|s| s[1].start < s[0].end));
     let query_wins = encoder.encode(tail_phrase, &stop).unwrap();
     assert!(
         combined_wins.len() > 1,
@@ -222,7 +239,11 @@ fn long_points_emit_multi_window_vectors_and_preserve_tail_and_cross_lingual_rec
     assert!(encoder.encode("stop", &stop).is_err());
 }
 
-type Rows = HashMap<String, Vec<Vec<f32>>>;
+#[derive(Default)]
+pub(crate) struct Rows {
+    pub(crate) vectors: HashMap<String, Vec<Vec<f32>>>,
+    pub(crate) spans: HashMap<String, Vec<Range<usize>>>,
+}
 
 #[derive(Default)]
 struct Progress {
@@ -290,7 +311,7 @@ impl LocalIndex {
         let mut inputs: Vec<_> = nodes.iter().filter(|n| n.owned).collect();
         if inputs.is_empty() {
             self.cancel_index();
-            return IndexStatus::Ready(Rows::new());
+            return IndexStatus::Ready(Rows::default());
         }
         inputs.sort_unstable_by_key(|n| &n.id);
         for n in &inputs {
@@ -318,6 +339,11 @@ impl LocalIndex {
         let progress = state.clone();
         let home = home.to_owned();
         let root = root.to_owned();
+        let long: Vec<_> = inputs
+            .iter()
+            .filter(|n| n.needs_summary())
+            .map(|n| (n.id.clone(), n.content.clone()))
+            .collect();
         let bodies = inputs
             .into_iter()
             .map(|n| (n.id.clone(), n.content.clone()))
@@ -334,7 +360,7 @@ impl LocalIndex {
                 // No unsafe lifetimes or persistent heap copy between batches.
                 let data = std::cell::OnceCell::new();
                 let mut model = None;
-                index_organizer_points(
+                let vectors = index_organizer_points(
                     &root,
                     MODEL,
                     WIDTH,
@@ -353,7 +379,27 @@ impl LocalIndex {
                         progress.done.fetch_max(done, Ordering::Relaxed);
                         !progress.stop.load(Ordering::Acquire)
                     },
-                )
+                )?;
+                let mut spans = HashMap::new();
+                if !long.is_empty() {
+                    let (inputs, cached);
+                    let tokenizer = if let Some(encoder) = &model {
+                        &encoder.tokenizer
+                    } else {
+                        // A warm cache needs only the tokenizer for long points.
+                        inputs =
+                            assets::cached_tokenizer(&home, &progress.stop).inspect_err(|_| {
+                                progress.needs_model.store(true, Ordering::Release);
+                            })?;
+                        cached = Tokenizer::load(inputs.0.as_ref(), inputs.1.as_ref())?;
+                        &cached
+                    };
+                    for (id, text) in long {
+                        ensure!(!progress.stop.load(Ordering::Acquire), "Index cancelled");
+                        spans.insert(id, window_spans(tokenizer, &text));
+                    }
+                }
+                Ok(Rows { vectors, spans })
             })
         else {
             return IndexStatus::Failed;

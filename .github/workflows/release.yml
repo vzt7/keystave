@@ -318,9 +318,7 @@ jobs:
           PY
           fi
 
-      # Keep the existing filenames for the on-demand edition. Upload the
-      # second build under distinct names, including the updater signatures.
-      - name: Build desktop with on-demand model
+      - name: Build on-demand desktop
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -328,25 +326,6 @@ jobs:
           projectPath: apps/desktop
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
           args: ${{ matrix.tauri_args }}
-          uploadUpdaterJson: false
-          uploadWorkflowArtifacts: false
-          retryAttempts: 2
-
-      # Tauri's macOS archive and the installer names on disk are the same
-      # in both builds. Keep the compiler cache, isolate the finished bundles.
-      - name: Set aside the uploaded on-demand bundles
-        shell: bash
-        run: mv "target/${{ matrix.rust_target }}/release/bundle" "$RUNNER_TEMP/on-demand"
-
-      - name: Build desktop with model included
-        uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: apps/desktop
-          releaseId: ${{ needs.prepare-release.outputs.release_id }}
-          args: ${{ matrix.tauri_args }} --features bundled-model
-          releaseAssetNamePattern: 'bundled-[name]_[version]_[arch][setup][ext]'
           uploadUpdaterJson: false
           uploadWorkflowArtifacts: false
           retryAttempts: 2
@@ -414,13 +393,15 @@ jobs:
     if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout release scripts
+      - name: Checkout release scripts and shared E5 assets
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release.outputs.target_sha }}
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            assets/organizer
 
-      - name: Build both update feeds, checksums and download links before publishing
+      - name: Build E5 package, update feeds, checksums and download links before publishing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
@@ -441,10 +422,19 @@ jobs:
           }
           read_draft
           mkdir -p release-assets
-          # Never reuse generated metadata from an earlier attempt.
-          jq -r '.assets[] | select(.name != "latest.json" and .name != "latest-bundled.json" and .name != "SHA256SUMS.txt") | [.id, .name] | @tsv' draft.json \
+          model=$(python3 scripts/build-model-package.py --output-dir release-assets)
+          model_name=${model##*/}
+          # Rebuild generated files from this commit on every attempt. Old drafts
+          # may also have installers and signatures from the retired second build.
+          jq -r '.assets[] | [.id, .name] | @tsv' draft.json \
           | while IFS=$'\t' read -r asset_id asset_name; do
               [[ "$asset_name" != */* && "$asset_name" != .* ]]
+              case "$asset_name" in
+                latest.json|latest-bundled.json|SHA256SUMS.txt|"$model_name") continue ;;
+                bundled-Keystave_*)
+                  gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+                  continue ;;
+              esac
               echo "Downloading $asset_name ($asset_id)..."
               curl -fsSL --retry 3 \
                 -H "Authorization: Bearer $GH_TOKEN" \
@@ -455,13 +445,13 @@ jobs:
 
           if [[ "$SIGNED_UPDATES" == "true" ]]; then
             common=(--assets-dir release-assets --repo "$GITHUB_REPOSITORY" --tag "$TAG" --version "$VERSION" --require-complete)
-            python3 scripts/build-updater-manifest.py "${common[@]}" --output release-assets/latest.json
-            python3 scripts/build-updater-manifest.py "${common[@]}" --bundled --output release-assets/latest-bundled.json
+            python3 scripts/build-updater-manifest.py "${common[@]}" \
+              --output release-assets/latest.json --legacy-output release-assets/latest-bundled.json
           fi
           (cd release-assets && sha256sum -- * | sort -k 2) > SHA256SUMS.txt
           mv SHA256SUMS.txt release-assets/
 
-          for name in latest.json latest-bundled.json SHA256SUMS.txt; do
+          for name in "$model_name" latest.json latest-bundled.json SHA256SUMS.txt; do
             prior=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' draft.json)
             if [[ -n "$prior" ]]; then
               gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$prior"
@@ -469,13 +459,15 @@ jobs:
             [[ -f "release-assets/$name" ]] || continue
             mime=application/json
             if [[ "$name" == "SHA256SUMS.txt" ]]; then mime=text/plain; fi
+            if [[ "$name" == "$model_name" ]]; then mime=application/zip; fi
             curl -fsSL --retry 3 \
               -X POST \
               -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Content-Type: $mime; charset=utf-8" \
+              -H "Content-Type: $mime" \
               --data-binary "@release-assets/$name" \
               "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$name" \
-              > /dev/null
+              | jq -e --arg name "$name" --argjson bytes "$(wc -c < "release-assets/$name")" \
+                '.name == $name and .state == "uploaded" and .size == $bytes' > /dev/null
           done
 
           # Build links from the actual uploaded assets and keep any manual draft edits.

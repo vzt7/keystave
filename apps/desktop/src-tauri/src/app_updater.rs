@@ -15,15 +15,6 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 pub const RELEASES_LATEST_URL: &str = "https://github.com/vzt7/keystave/releases/latest";
 
-// The default channel stays in tauri.conf.json for existing installations.
-// The bundled build must never silently lose its offline model on update.
-#[cfg(feature = "bundled-model")]
-fn bundled_feed() -> tauri::Url {
-    format!("{RELEASES_LATEST_URL}/download/latest-bundled.json")
-        .parse()
-        .expect("static HTTPS updater URL")
-}
-
 /// Holds the most recently discovered [`Update`] and guards against concurrent installs.
 #[derive(Default)]
 pub struct UpdaterSlot {
@@ -116,12 +107,12 @@ pub async fn check<R: Runtime>(
         return Ok(status_from_update(&current_version, guard.as_ref()));
     }
 
-    let builder = app.updater_builder().timeout(Duration::from_secs(30));
-    #[cfg(feature = "bundled-model")]
-    let builder = builder
-        .endpoints(vec![bundled_feed()])
+    // All new installs follow latest.json, including upgrades from the legacy feed.
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(30))
+        .build()
         .map_err(|e| format!("{e:#}"))?;
-    let updater = builder.build().map_err(|e| format!("{e:#}"))?;
     let found = updater.check().await.map_err(|e| format!("{e:#}"))?;
     let status = status_from_update(&current_version, found.as_ref());
     let mut guard = slot
@@ -216,15 +207,6 @@ pub async fn install_pending<P>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(feature = "bundled-model")]
-    #[test]
-    fn bundled_installs_use_a_separate_signed_feed() {
-        assert_eq!(
-            bundled_feed().as_str(),
-            "https://github.com/vzt7/keystave/releases/latest/download/latest-bundled.json"
-        );
-    }
 
     #[test]
     fn updater_only_requests_release_after_download_and_obeys_editor_veto() {

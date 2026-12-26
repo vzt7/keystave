@@ -1,4 +1,4 @@
-Keystave built-in multilingual matching
+Keystave on-demand multilingual matching
 
 multilingual-e5-small by intfloat / Microsoft (MIT License)
 https://huggingface.co/intfloat/multilingual-e5-small
@@ -9,8 +9,7 @@ Keystave contributors modified the INT8 ONNX model by packing the word
 embedding table at four bits per component with per-row scales, gathering
 before decoding and exporting a portable ORT graph. Unigram vocabulary
 and normalization data are repacked from the matching tokenizer. The
-application includes a conversion layout derived from this export with
-graph metadata, small constants and offsets into the original tensors.
+optional E5 package contains these three files for local inference.
 See LICENSE-MIT for the model license.
 
 ONNX Runtime 1.22.0 by Microsoft Corporation

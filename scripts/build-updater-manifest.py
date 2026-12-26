@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Assembles a Tauri v2 updater manifest for one desktop edition.
+"""Assemble Tauri v2 update feeds for the on-demand desktop.
 
 Called by `.github/workflows/release.yml` in `publish-release` after all matrix
-`build-artifacts` jobs finish. Each edition has a separate manifest
-(`latest.json` or `latest-bundled.json`) and every `{os}-{arch}-{installer}` + `{os}-{arch}` target key
-(`darwin-*`, `windows-*-nsis` / `msi`, `linux-*-deb` / `rpm`) is populated.
+`build-artifacts` jobs finish. Older model-included installs request
+`latest-bundled.json`. They get the same signed packages as `latest.json`
+with an additional notice about moving the model out of the installer.
 
 Usage:
     python3 scripts/build-updater-manifest.py --self-test
@@ -13,7 +13,7 @@ Usage:
         --repo vzt7/keystave \
         --tag v0.2.0 \
         --version 0.2.0 \
-        --output release-assets/latest.json
+        --output release-assets/latest.json --legacy-output release-assets/latest-bundled.json
 """
 
 from __future__ import annotations
@@ -69,7 +69,6 @@ def build_manifest(
     version: str,
     notes: str | None = None,
     pub_date: str | None = None,
-    bundled: bool = False,
 ) -> dict[str, object] | None:
     # Rebuild only from the current files. Reused drafts can still contain
     # stale manifests and signatures from an earlier attempt.
@@ -77,7 +76,7 @@ def build_manifest(
     fallback_candidates: list[tuple[str, dict[str, str]]] = []
     for sig_path in sorted(assets_dir.glob("*.sig")):
         asset_name = sig_path.name[: -len(".sig")]
-        if asset_name.startswith("bundled-") != bundled:
+        if asset_name.startswith("bundled-"):
             continue
         asset_path = assets_dir / asset_name
         if not asset_path.is_file():
@@ -112,6 +111,18 @@ def build_manifest(
     }
 
 
+def legacy_feed(manifest: dict[str, object], repo: str, tag: str) -> dict[str, object]:
+    notice = (
+        "更新后安装包将不再包含模型（包括旧版 MiniLM）。如需离线使用且尚未缓存 E5，请先从发布页下载 E5 模型 ZIP，"
+        "更新后在设置中导入。模型就绪前仍可使用关键词检索。\n\n"
+        "This installer no longer includes models such as MiniLM. If E5 is not already cached, save the E5 ZIP "
+        "from the release page before updating and import it in Settings after installation. "
+        "Keyword search remains available.\n"
+        f"https://github.com/{repo}/releases/tag/{quote(tag, safe='')}"
+    )
+    return {**manifest, "notes": notice}
+
+
 def run_self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -133,7 +144,7 @@ def run_self_test() -> int:
         (root / "latest.json").write_text(
             json.dumps({"platforms": {"stale": {"url": "bad", "signature": "bad"}}}), encoding="utf-8"
         )
-        assert build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0", bundled=True) is None
+        # A retry can see stale bundled assets even though this release only builds on demand.
         for name, sig in sample_assets.items():
             name = "bundled-" + name.replace("_en-US", "").replace("-0.2.0-1.", "_0.2.0_")
             (root / name).write_bytes(b"bundled")
@@ -175,15 +186,19 @@ def run_self_test() -> int:
             assert platforms[key]["url"].startswith(
                 "https://github.com/vzt7/keystave/releases/download/v0.2.0/"
             )
-        bundled = build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0", bundled=True)
-        assert bundled and set(bundled["platforms"]) == set(expected_sigs)
-        for key, entry in bundled["platforms"].items():
-            assert entry["signature"] == "BUNDLED_" + expected_sigs[key]
-            assert "/bundled-Keystave_" in entry["url"]
+        legacy = legacy_feed(manifest, "vzt7/keystave", "v0.2.0")
+        assert legacy["platforms"] == platforms and legacy["version"] == manifest["version"]
+        assert "MiniLM" in legacy["notes"] and "E5" in legacy["notes"]
+        assert "https://github.com/vzt7/keystave/releases/tag/v0.2.0" in legacy["notes"]
+        assert manifest["notes"] == "Release highlights"
         assert all("/bundled-" not in p["url"] for p in platforms.values())
-        (root / "bundled-Keystave_0.2.0_x64-setup.exe.sig").unlink()
-        fallback = build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0", bundled=True)
-        assert fallback["platforms"]["windows-x86_64"]["signature"] == "BUNDLED_SIG_WIN_X64_MSI"
+        (root / "Keystave_0.2.0_x64-setup.exe.sig").unlink()
+        fallback = build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0")
+        assert fallback["platforms"]["windows-x86_64"]["signature"] == "SIG_WIN_X64_MSI"
+        assert "windows-x86_64-nsis" not in fallback["platforms"]
+        (root / "Keystave_0.2.0_x64_en-US.msi.sig").unlink()
+        missing = build_manifest(root, "vzt7/keystave", "v0.2.0", "0.2.0")
+        assert "windows-x86_64" not in missing["platforms"]
     print("build-updater-manifest: self-test ok", file=sys.stderr)
     return 0
 
@@ -191,7 +206,7 @@ def run_self_test() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Tauri v2 latest.json updater manifest.")
     parser.add_argument("--self-test", action="store_true", help="Run deterministic unit check.")
-    parser.add_argument("--bundled", action="store_true", help="Include only the model-included edition.")
+    parser.add_argument("--legacy-output", type=Path, help="Also write latest-bundled.json for upgrades.")
     parser.add_argument("--require-complete", action="store_true", help="Require all signed release targets.")
     parser.add_argument("--assets-dir", type=Path, help="Directory holding release assets + .sig files.")
     parser.add_argument("--repo", help="GitHub owner/repo, e.g. vzt7/keystave.")
@@ -213,7 +228,6 @@ def main() -> int:
         tag=args.tag,
         version=args.version,
         notes=args.notes,
-        bundled=args.bundled,
     )
     if args.require_complete:
         expected = {
@@ -228,11 +242,12 @@ def main() -> int:
         print("build-updater-manifest: no signed updater assets found; skipping latest.json", file=sys.stderr)
         return 0
 
-    args.output.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(
-        f"build-updater-manifest: wrote {args.output} ({len(manifest['platforms'])} target keys)",
-        file=sys.stderr,
-    )
+    outputs = [(args.output, manifest)]
+    if args.legacy_output:
+        outputs.append((args.legacy_output, legacy_feed(manifest, args.repo, args.tag)))
+    for output, feed in outputs:
+        output.write_text(json.dumps(feed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"build-updater-manifest: wrote {output} ({len(feed['platforms'])} target keys)", file=sys.stderr)
     return 0
 
 

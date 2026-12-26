@@ -1159,6 +1159,36 @@ test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3
   expect(byId("onboarding-builtin-panel").hidden).toBe(false);
 });
 
+test("Step 1 slides hover and selection independently across the track rows", () => {
+  wireFirstRunOnboarding();
+  const group = document.querySelector<HTMLElement>(".ks-onb-track-list")!;
+  const choices = group.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  choices.forEach((choice, i) => {
+    Object.defineProperties(choice, {
+      offsetTop: { value: 5 + i * 90 },
+      offsetHeight: { value: 90 },
+      offsetWidth: { value: 500 },
+    });
+  });
+  act(() => openFirstRunOnboarding({ source: "manual" }));
+  const selection = group.querySelector<HTMLElement>('[data-slot="tab-slider"]')!;
+  const hover = group.querySelector<HTMLElement>('[data-slot="menu-hover-pill"]')!;
+  expect(selection.style.transform).toBe("translate3d(0px, 5px, 0)");
+  fireEvent.pointerOver(choices[1]);
+  expect(hover.style.transform).toBe("translate3d(0, 95px, 0)");
+  fireEvent.pointerOver(choices[2]);
+  expect(hover.style.transform).toBe("translate3d(0, 185px, 0)");
+  expect(choices[0].getAttribute("aria-checked")).toBe("true");
+  expect(selection.style.transform).toBe("translate3d(0px, 5px, 0)");
+
+  fireEvent.click(choices[2]);
+  expect(selection.style.transform).toBe("translate3d(0px, 185px, 0)");
+  fireEvent.pointerLeave(group);
+  fireEvent.keyDown(choices[2], { key: "ArrowUp" });
+  expect(selection.style.transform).toBe("translate3d(0px, 95px, 0)");
+  expect(hover.style.opacity).toBe("0");
+});
+
 test("track particles retarget on keyboard input, respect reduced motion and stop on double-click", () => {
   wireFirstRunOnboarding();
   act(() => openFirstRunOnboarding({ source: "manual" }));

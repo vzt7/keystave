@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { Button } from "#components/ui/button";
+import { useMenuHoverPill } from "#hooks/useMenuHoverPill";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { pickBestLocalRuntime } from "../agent/agentOnboardingModel.ts";
@@ -277,6 +278,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
 
   const sectionRef = useRef<HTMLElement>(null);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
+  const trackListRef = useRef<HTMLDivElement>(null);
   const mcpTabsRef = useRef<HTMLDivElement>(null);
   const mcpCodeRef = useRef<HTMLElement>(null);
   const mcpTabSliderRef = useRef<HTMLSpanElement>(null);
@@ -294,7 +296,18 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const effectiveSubtabPre: OnboardingConfigureSubtab =
     s.track === "mcp" ? "mcp" : s.track === "builtin" ? "builtin" : s.subtab;
   const overlayShown = s.isOpen || s.closing;
+  const modeVisible = overlayShown && s.step === "mode";
   const isReadyStepShown = overlayShown && s.step === "ready";
+  useMenuHoverPill(trackListRef, {
+    enabled: modeVisible,
+    itemSelector: ".ks-onb-track-card",
+    trackFocus: false,
+  });
+  useSlidingTabIndicator(
+    trackListRef,
+    { isVisible: modeVisible, activeSelector: '[role="radio"][aria-checked="true"]', axis: "y" },
+    [s.track, lang, s.renderTick],
+  );
   const trackCanvas = useOnboardingTrackMotion(
     s.isOpen && s.step === "mode",
     ONBOARDING_TRACK_ORDER.indexOf(s.track),
@@ -749,7 +762,9 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 </div>
 
                 <div className="ks-onb-stagger-2">
-                  <div className="ks-onb-track-list" role="radiogroup" aria-labelledby="onboarding-heading">
+                  <div ref={trackListRef} className="ks-onb-track-list" role="radiogroup" aria-labelledby="onboarding-heading">
+                    <span className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
+                    <span className="ks-tab-slider" data-slot="tab-slider" aria-hidden="true" />
                     {ONBOARDING_TRACK_ORDER.map((track) => {
                       const { icon, title, desc } = TRACKS[track];
                       const selected = s.track === track;

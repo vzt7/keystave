@@ -880,15 +880,39 @@
 .ks-onb-track-list {
   --track-accent: #ffb22e;
   --track-tint: rgba(255, 178, 46, 0.08);
+  --track-inset: 5px;
+  --track-radius: 11px;
   position: relative;
   isolation: isolate;
   display: grid;
   grid-auto-rows: 1fr;
   min-height: 282px;
-  padding: 5px;
+  padding: var(--track-inset);
   border: 1px solid #25252b;
   border-radius: 16px;
   background: #0f0f12;
+}
+
+/* The pointer wash slides underneath the raised selection. Both sit behind the labels. */
+.ks-onb-track-list > :is(.ks-menu-hover-pill, .ks-tab-slider) {
+  inset-inline: var(--track-inset);
+  width: auto;
+  border-radius: var(--track-radius);
+}
+
+.ks-onb-track-list > .ks-menu-hover-pill {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: transparent;
+}
+
+.ks-onb-track-list > .ks-tab-slider {
+  border-color: #303036;
+  background: #1b1b20;
+  box-shadow: 0 2px 6px rgba(5, 5, 6, 0.26);
+}
+
+.ks-onb-track-list:has([aria-checked="true"]:hover) > .ks-tab-slider {
+  background-color: #1e1e24;
 }
 
 .ks-onb-track-card {
@@ -899,48 +923,24 @@
   width: 100%;
   min-width: 0;
   padding: 16px 17px 16px 12px;
-  border-radius: 11px;
+  border-radius: var(--track-radius);
   border: 1px solid transparent;
   background: transparent;
   color: #d1d1db;
   text-align: left;
   cursor: pointer;
   font-family: var(--font-sans);
-  transition:
-    background-color var(--dur-hover-pill) ease,
-    color var(--dur-interactive) ease;
-}
-
-/* Fade the lifted surface independently of the hover tint. Keep all text in place. */
-.ks-onb-track-card::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -1px;
-  border: 1px solid #303036;
-  border-radius: inherit;
-  background: #1b1b20;
-  box-shadow: 0 2px 6px rgba(5, 5, 6, 0.26);
-  opacity: 0;
-  transform: scale(0.994);
-  transition:
-    opacity var(--onb-motion-fast) ease,
-    transform var(--onb-motion-dur) var(--ease-spatial),
-    background-color var(--dur-hover-pill) ease;
+  transition: color var(--dur-interactive) ease;
 }
 
 .ks-onb-track-card[aria-checked="true"] {
   color: #faf9f5;
 }
 
-.ks-onb-track-card[aria-checked="true"]::before {
-  opacity: 1;
-  transform: scale(1);
-}
-
 .ks-onb-track-card + .ks-onb-track-card::after {
   content: "";
   position: absolute;
+  z-index: -1;
   top: -1px;
   left: 60px;
   right: 17px;
@@ -1071,12 +1071,7 @@
 }
 
 .ks-onb-track-card[aria-checked="false"]:hover {
-  background-color: rgba(255, 255, 255, 0.035);
   color: #ececf1;
-}
-
-.ks-onb-track-card[aria-checked="true"]:hover::before {
-  background-color: #1e1e24;
 }
 
 .ks-onb-track-card[aria-checked="false"]:hover .ks-onb-track-icon {
@@ -2278,7 +2273,6 @@
   }
 
   #ks-first-run-onboarding .ks-onb-track-card,
-  #ks-first-run-onboarding .ks-onb-track-card::before,
   #ks-first-run-onboarding .ks-onb-track-card::after,
   #ks-first-run-onboarding :is(.ks-onb-track-icon, .ks-onb-track-desc, .ks-onb-track-hint, .ks-onb-track-radio),
   #ks-first-run-onboarding .ks-onb-step-slider,

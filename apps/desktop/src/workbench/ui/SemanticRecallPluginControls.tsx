@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   SEMANTIC_RECALL_PLUGIN_ID,
-  normalizeSemanticRecallSettings,
   toSemanticSettingsOverride,
 } from "../../pluginSystem.ts";
 import { showToast } from "../core/dom.ts";
@@ -11,7 +10,7 @@ import type {
   SemanticRecallTestResult,
 } from "../core/ipcContracts.ts";
 import { projectScope } from "../core/projectScope.ts";
-import { hasSemanticSourceIndexConsent } from "../core/semanticSourceConsent.ts";
+import { readHostSemanticSettings } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import { renderSettingsPluginsManager } from "../settings/pluginManager.ts";
 import { useHudStore } from "./useHudStore.ts";
@@ -51,26 +50,36 @@ function isLoopbackUrl(rawUrl: string): boolean {
 }
 
 function readCurrentSemanticSettings() {
-  const host = wb.pluginHost;
-  if (!host) {
-    return normalizeSemanticRecallSettings({});
+  return readHostSemanticSettings(wb.pluginHost, wb.SNAP?.active_project_root);
+}
+
+function builtinModelStatus(status: SemanticRecallStatusResult | null, zh: boolean): string {
+  if (status?.model_bundled) {
+    return zh ? "模型已随应用安装，无需下载。" : "The model is included in this edition.";
   }
-  return normalizeSemanticRecallSettings({
-    provider: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "provider", "ollama"),
-    baseUrl: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "baseUrl", ""),
-    model: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "model", ""),
-    reuseByokKey: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "reuseByokKey", true),
-    apiKeyEnv: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "apiKeyEnv", ""),
-    topK: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 12),
-    minScore: host.getPluginSetting<number | null>(SEMANTIC_RECALL_PLUGIN_ID, "minScore", null),
-    autoIndex: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "autoIndex", true),
-    indexSources:
-      Boolean(
-        host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "indexSources", false, {
-          scope: "project",
-        }),
-      ) && hasSemanticSourceIndexConsent(host, wb.SNAP?.active_project_root),
-  });
+  switch (status?.model_state) {
+    case "ready":
+      return zh ? "模型已缓存，可离线使用。" : "The cached model is ready offline.";
+    case "downloading":
+      return zh ? "正在下载模型，下载完成前可继续按关键词查找。" : "Downloading the model. Keyword search remains available.";
+    case "offline":
+      return zh ? "模型下载未完成，请联网后重试。" : "The download is incomplete. Reconnect and retry.";
+    case "missing":
+      return zh
+        ? "首次使用从 Hugging Face 下载约 129 MiB，缓存约 72 MiB，所有项目和自动整理共用。"
+        : "First use downloads about 129 MiB from Hugging Face. All projects and Auto-organize share a 72 MiB cache.";
+    default:
+      return "";
+  }
+}
+
+function testButtonLabel(status: SemanticRecallStatusResult | null, builtin: boolean, testing: boolean, zh: boolean) {
+  if (builtin && status?.model_state === "downloading") return zh ? "下载中…" : "Downloading…";
+  if (testing) return zh ? "测试中…" : "Testing…";
+  if (!builtin) return zh ? "测试连接" : "Test Connection";
+  if (status?.model_state === "missing") return zh ? "下载并测试" : "Download and test";
+  if (status?.model_state === "offline") return zh ? "重试下载" : "Retry download";
+  return zh ? "测试模型" : "Test model";
 }
 
 function keySourceLabel(source: string, zh: boolean): string {
@@ -96,20 +105,27 @@ export function SemanticRecallPluginControls({
 }: SemanticRecallPluginControlsProps) {
   const zh = lang === "zh";
   const settings = readCurrentSemanticSettings();
+  const builtin = settings.provider === "builtin";
   const isOpenAi = settings.provider === "openai_compat";
   const isLocalOllama = !isOpenAi && isLoopbackUrl(settings.baseUrl);
-  const sourcePrivacyNote = settings.indexSources
-    ? zh
-      ? "已开启 sources/ 自由笔记索引。项目原文会分段发送至 Embedding 接口，引用保留文件路径和行号。自动整理也会用该接口查找语义相关的节点。"
-      : "The sources/ chunk index is enabled. Project notes are sent in chunks to the Embedding endpoint. Citations retain file paths and line numbers. Auto-organize also uses this endpoint to find related points."
-    : zh
-      ? "sources/ 自由笔记索引默认关闭"
-      : "The sources/ chunk index is off by default";
+  const sourcePrivacyNote = !settings.indexSources
+    ? zh ? "当前项目未开启 sources/ 自由笔记索引。" : "The sources/ index is off for this project."
+    : builtin
+      ? zh
+        ? "本项目的 sources/ 笔记在本机分段索引。外部接口需要单独授权。"
+        : "This project’s sources/ notes are indexed on this device. External endpoints require separate permission."
+      : zh
+        ? "本项目的 sources/ 笔记会分段发送至 Embedding 接口，引用保留文件路径和行号。"
+        : "This project’s sources/ notes are sent in chunks to the Embedding endpoint. Citations retain file paths and line numbers.";
   const activeProjectId = useHudStore((s) => s.snapshot?.active_project_id ?? "");
   const sceneRev = useHudStore((s) => s.snapshot?.revisions?.scene ?? 0);
 
   const filesRev = useHudStore((s) => s.snapshot?.revisions?.files ?? 0);
-  const [status, setStatus] = useState<SemanticRecallStatusResult | null>(null);
+  const [lastStatus, setStatus] = useState<SemanticRecallStatusResult | null>(null);
+  const status = lastStatus?.provider === settings.provider && lastStatus.model === settings.model
+    ? lastStatus
+    : null;
+  const downloading = builtin && status?.model_state === "downloading";
   const [testResult, setTestResult] = useState<SemanticRecallTestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -153,6 +169,10 @@ export function SemanticRecallPluginControls({
   }, [activeProjectId]);
 
   useEffect(() => {
+    if (!isOpenAi) setDraftApiKey("");
+  }, [isOpenAi]);
+
+  useEffect(() => {
     testReqSeqRef.current += 1;
     setTestResult(null);
   }, [
@@ -189,13 +209,14 @@ export function SemanticRecallPluginControls({
     settings.apiKeyEnv,
   ]);
 
+  const pollStatus = Boolean(status?.indexing_in_progress || downloading || (builtin && testing));
   useEffect(() => {
-    if (!status?.indexing_in_progress) return;
+    if (!pollStatus) return;
     const timer = window.setInterval(() => {
       void refreshStatus();
     }, 1200);
     return () => window.clearInterval(timer);
-  }, [status?.indexing_in_progress, refreshStatus]);
+  }, [pollStatus, refreshStatus]);
 
   const recoverIfCircuitBroken = async () => {
     if (wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state === "circuit-broken") {
@@ -213,6 +234,7 @@ export function SemanticRecallPluginControls({
     try {
       await wb.pluginHost?.flushPersistence?.();
       const cur = readCurrentSemanticSettings();
+      if (cur.provider !== "openai_compat") return;
       const res = await callIpcResult("semantic_recall_set_api_key", {
         api_key: key,
         base_url: cur.baseUrl,
@@ -260,7 +282,7 @@ export function SemanticRecallPluginControls({
       const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_test", {
         settings_override: toSemanticSettingsOverride(cur, enabled),
-        ...(draftApiKey.trim() ? { draft_api_key: draftApiKey.trim() } : {}),
+        ...(cur.provider === "openai_compat" && draftApiKey.trim() ? { draft_api_key: draftApiKey.trim() } : {}),
       });
       if (!mountedRef.current || reqSeq !== testReqSeqRef.current) return;
       if (res.error) {
@@ -324,18 +346,15 @@ export function SemanticRecallPluginControls({
     }
   };
 
-  const dotLevel = status?.last_error
+  const dotLevel = status?.last_error || status?.model_state === "offline"
     ? "critical"
-    : status?.indexing_in_progress
+    : status?.indexing_in_progress || downloading
       ? "warning"
       : status && status.total_nodes > 0 && status.indexed_nodes >= status.total_nodes
         ? "healthy"
         : undefined;
 
-  const recommendedScore =
-    status?.provider === settings.provider && status.model === settings.model
-      ? status.recommended_min_score
-      : undefined;
+  const recommendedScore = status?.recommended_min_score;
   const statusText = status
     ? status.indexing_in_progress
       ? zh
@@ -351,7 +370,14 @@ export function SemanticRecallPluginControls({
   return (
     <div className="ks-semantic-controls" data-semantic-recall-controls="true">
       <div className="ks-semantic-privacy-note" data-semantic-privacy-provider={settings.provider}>
-        {isOpenAi
+        {builtin ? (
+          <span data-semantic-model-state={status?.model_state}>
+            {zh
+              ? "内置 E5 在本机计算向量，无需密钥。Chat 和自动整理仍会使用各自配置的语言模型。"
+              : "Built-in E5 computes embeddings on this device without an API key. Chat and Auto-organize still use your configured language model."}
+            {" "}{builtinModelStatus(status, zh)}
+          </span>
+        ) : isOpenAi
           ? zh
             ? "隐私说明：开启后节点标题、标签与正文会发送至所选 Embedding 接口以生成向量，向量本身保存在本地 .keystave/vectors.sqlite。"
             : "Privacy: node titles, tags, and text are sent to the configured Embedding endpoint to compute local vectors in .keystave/vectors.sqlite."
@@ -439,22 +465,16 @@ export function SemanticRecallPluginControls({
             type="button"
             className="ks-btn plugin-ctrl-btn"
             data-semantic-test-btn="true"
-            disabled={testing}
+            disabled={testing || downloading}
             onClick={() => void handleTestConnection()}
           >
-            {testing
-              ? zh
-                ? "测试中…"
-                : "Testing..."
-              : zh
-                ? "测试连接"
-                : "Test Connection"}
+            {testButtonLabel(status, builtin, testing, zh)}
           </button>
           <button
             type="button"
             className="ks-btn plugin-ctrl-btn"
             data-semantic-sync-btn="true"
-            disabled={syncing || status?.indexing_in_progress === true}
+            disabled={syncing || downloading || status?.indexing_in_progress === true}
             onClick={() => void handleSync(false)}
           >
             {zh ? "增量索引" : "Sync Vectors"}
@@ -463,7 +483,7 @@ export function SemanticRecallPluginControls({
             type="button"
             className="ks-btn ks-settings-ghost-btn plugin-ctrl-btn"
             data-semantic-rebuild-btn="true"
-            disabled={syncing || status?.indexing_in_progress === true}
+            disabled={syncing || downloading || status?.indexing_in_progress === true}
             onClick={() => void handleSync(true)}
           >
             {zh ? "重建索引" : "Rebuild"}
@@ -479,8 +499,8 @@ export function SemanticRecallPluginControls({
           <div>
             {testResult.ok
               ? zh
-                ? `连接成功：${testResult.model}（${testResult.dims} 维，${testResult.latency_ms}ms）`
-                : `Connected: ${testResult.model} (${testResult.dims}d, ${testResult.latency_ms}ms)`
+                ? `测试成功 · ${testResult.model}（${testResult.dims} 维，${testResult.latency_ms}ms）`
+                : `Test passed · ${testResult.model} (${testResult.dims}d, ${testResult.latency_ms}ms)`
               : testResult.message}
           </div>
           {testResult.hint ? <div className="ks-semantic-feedback-hint">{testResult.hint}</div> : null}

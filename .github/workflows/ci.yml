@@ -163,6 +163,7 @@ jobs:
       - name: Check the desktop edition with the model included
         run: |
           cargo clippy -p keystave-desktop-tauri --all-targets --features bundled-model -- -D warnings
+          cargo test -p keystave-core --features bundled-model --lib embedding::
           cargo test -p keystave-desktop-tauri --features bundled-model
 
       - name: Build headless IPC bridge & run T1 deterministic Agentic E2E

@@ -24,7 +24,9 @@ struct Step {
 }
 
 impl<'a> Tokenizer<'a> {
-    pub(super) fn load(mut bytes: &'a [u8], normalization: &[u8]) -> Result<Self> {
+    pub(super) fn load<T: AsRef<[u8]>>(vocab: &'a T, normalization: &T) -> Result<Self> {
+        let mut bytes = vocab.as_ref();
+        let normalization = normalization.as_ref();
         let mut vocab = HashMap::with_capacity(250002);
         let mut min_score = 0.0f32;
         let mut max_chars = 0;

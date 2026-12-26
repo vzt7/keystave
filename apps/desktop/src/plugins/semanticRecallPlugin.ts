@@ -4,19 +4,28 @@
 // Rust host IPC path so API keys never enter the WebView and external MCP shares the same index.
 import {
   type KeystavePluginDefinition,
+  type PluginSettingsBridge,
   type RecallSeedCandidate,
   defineKeystavePlugin,
 } from "./pluginContracts.ts";
 
 export const SEMANTIC_RECALL_PLUGIN_ID = "ext.semantic-recall";
-export const SEMANTIC_SOURCE_INDEX_CONSENT_KEY = "indexSourcesConsent";
+export const SEMANTIC_BUILTIN_MODEL = "multilingual-e5-small";
 export const SEMANTIC_DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 export const SEMANTIC_DEFAULT_OLLAMA_MODEL = "bge-m3";
 export const SEMANTIC_DEFAULT_OPENAI_URL = "https://api.openai.com/v1";
 export const SEMANTIC_DEFAULT_OPENAI_MODEL = "text-embedding-3-small";
 
+export type SemanticProvider = "builtin" | "ollama" | "openai_compat";
+
+export function semanticSourceIndexKeys(builtin: boolean) {
+  return builtin
+    ? { toggle: "indexLocalSources", consent: "indexSourcesLocalConsent" } as const
+    : { toggle: "indexSources", consent: "indexSourcesConsent" } as const;
+}
+
 export interface SemanticRecallPluginSettings {
-  provider: "ollama" | "openai_compat";
+  provider: SemanticProvider;
   baseUrl: string;
   model: string;
   reuseByokKey: boolean;
@@ -43,7 +52,7 @@ export interface SemanticSeedsHostRequest {
   limit: number;
   settings_override: {
     enabled: boolean;
-    provider: "ollama" | "openai_compat";
+    provider: SemanticProvider;
     base_url: string;
     model: string;
     reuse_byok_key: boolean;
@@ -62,18 +71,23 @@ export interface SemanticRecallPluginDeps {
 export function normalizeSemanticRecallSettings(
   raw: Partial<Record<keyof SemanticRecallPluginSettings, unknown>>,
 ): SemanticRecallPluginSettings {
-  const provider: "ollama" | "openai_compat" =
-    raw.provider === "openai_compat" ? "openai_compat" : "ollama";
+  // Older installations could configure Ollama without persisting the provider field.
+  const savedUrl = typeof raw.baseUrl === "string" ? raw.baseUrl.trim() : "";
+  const savedModel = typeof raw.model === "string" ? raw.model.trim() : "";
+  const selected = typeof raw.provider === "string" ? raw.provider.trim().toLowerCase() : null;
+  const legacyOllama = selected === null && (savedUrl || savedModel);
+  const provider = selected === "openai_compat" || selected === "openai-compat" || selected === "openai"
+    ? "openai_compat"
+    : selected === "ollama" || legacyOllama ? "ollama" : "builtin";
+  const builtin = provider === "builtin";
   const defaultUrl =
     provider === "ollama" ? SEMANTIC_DEFAULT_OLLAMA_URL : SEMANTIC_DEFAULT_OPENAI_URL;
   const defaultModel =
     provider === "ollama" ? SEMANTIC_DEFAULT_OLLAMA_MODEL : SEMANTIC_DEFAULT_OPENAI_MODEL;
-  const baseUrl =
-    typeof raw.baseUrl === "string" && raw.baseUrl.trim() ? raw.baseUrl.trim() : defaultUrl;
-  const model =
-    typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : defaultModel;
-  const reuseByokKey = raw.reuseByokKey === undefined ? true : Boolean(raw.reuseByokKey);
-  const apiKeyEnv = typeof raw.apiKeyEnv === "string" ? raw.apiKeyEnv.trim() : "";
+  const baseUrl = builtin ? "" : savedUrl || defaultUrl;
+  const model = builtin ? SEMANTIC_BUILTIN_MODEL : savedModel || defaultModel;
+  const reuseByokKey = !builtin && (raw.reuseByokKey === undefined || raw.reuseByokKey === true);
+  const apiKeyEnv = !builtin && typeof raw.apiKeyEnv === "string" ? raw.apiKeyEnv.trim() : "";
   const rawTopK = Number(raw.topK);
   const topK = Number.isFinite(rawTopK) ? Math.max(1, Math.min(32, Math.round(rawTopK))) : 12;
   const minScore =
@@ -93,6 +107,29 @@ export function normalizeSemanticRecallSettings(
     autoIndex,
     indexSources,
   };
+}
+
+/** Keep the panel, Chat and Rust on the same trusted settings scopes. */
+export function readSemanticRecallSettings(
+  get: PluginSettingsBridge["get"],
+  projectRoot?: string | null,
+): SemanticRecallPluginSettings {
+  const global = { scope: "global" } as const;
+  const settings = normalizeSemanticRecallSettings({
+    provider: get("provider", null, global),
+    baseUrl: get("baseUrl", get("base_url", null, global), global),
+    model: get("model", null, global),
+    reuseByokKey: get("reuseByokKey", true, global),
+    apiKeyEnv: get("apiKeyEnv", "", global),
+    topK: get("topK", 12),
+    minScore: get("minScore", null),
+    autoIndex: get("autoIndex", true, global),
+  });
+  const keys = semanticSourceIndexKeys(settings.provider === "builtin");
+  const consent = get<Record<string, unknown>>(keys.consent, {}, global);
+  settings.indexSources = !!projectRoot && consent?.[projectRoot] === true &&
+    get<boolean>(keys.toggle, false, { scope: "project" }) === true;
+  return settings;
 }
 
 export function toSemanticSettingsOverride(
@@ -122,8 +159,8 @@ export function createSemanticRecallExtensionPlugin(
       name: { zh: "语义向量召回", en: "Semantic Recall" },
       version: "0.1.0",
       description: {
-        zh: "基于本地 Ollama 或 OpenAI 兼容 Embedding 接口计算节点向量并缓存到 .keystave/vectors.sqlite。可按项目选择把 sources/ 自由笔记切成独立 chunk 索引并返回文件路径与行号引用。",
-        en: "Computes node embeddings via local Ollama or OpenAI-compatible /v1/embeddings into .keystave/vectors.sqlite. Projects can opt into a separate sources/ chunk index with file and line citations.",
+        zh: "让 Chat 和 MCP 按语义查找节点和笔记。默认在本机使用内置 E5，按需版首次使用从 Hugging Face 下载约 129 MiB。也可选择 Ollama 或 OpenAI 兼容接口。",
+        en: "Find related nodes and notes in Chat and MCP. Built-in E5 runs locally by default. The on-demand edition downloads about 129 MiB from Hugging Face on first use. Ollama and OpenAI-compatible endpoints are also supported.",
       },
       author: "Keystave",
       trustTier: "official",
@@ -135,9 +172,10 @@ export function createSemanticRecallExtensionPlugin(
           key: "provider",
           label: { zh: "向量后端", en: "Provider" },
           type: "select",
-          default: "ollama",
+          default: "builtin",
           options: [
-            { value: "ollama", label: { zh: "Ollama（本地离线）", en: "Ollama (Local Offline)" } },
+            { value: "builtin", label: { zh: "内置 E5（本机）", en: "Built-in E5 (local)" } },
+            { value: "ollama", label: { zh: "Ollama", en: "Ollama" } },
             {
               value: "openai_compat",
               label: { zh: "OpenAI 兼容 API（BYOK）", en: "OpenAI-Compatible API (BYOK)" },
@@ -148,7 +186,7 @@ export function createSemanticRecallExtensionPlugin(
           key: "baseUrl",
           label: { zh: "接口地址", en: "Base URL" },
           type: "string",
-          default: SEMANTIC_DEFAULT_OLLAMA_URL,
+          default: "",
           placeholder: {
             zh: "http://127.0.0.1:11434 或 https://api.openai.com/v1",
             en: "http://127.0.0.1:11434 or https://api.openai.com/v1",
@@ -158,7 +196,7 @@ export function createSemanticRecallExtensionPlugin(
           key: "model",
           label: { zh: "向量模型", en: "Embedding Model" },
           type: "string",
-          default: SEMANTIC_DEFAULT_OLLAMA_MODEL,
+          default: "",
           placeholder: {
             zh: "bge-m3 / qwen3-embedding:0.6b / text-embedding-3-small",
             en: "bge-m3 / qwen3-embedding:0.6b / text-embedding-3-small",
@@ -203,6 +241,12 @@ export function createSemanticRecallExtensionPlugin(
           default: true,
         },
         {
+          key: "indexLocalSources",
+          label: { zh: "在本机索引 sources 自由笔记", en: "Index sources notes locally" },
+          type: "boolean",
+          default: false,
+        },
+        {
           key: "indexSources",
           label: { zh: "索引 sources 自由笔记", en: "Index sources notes" },
           type: "boolean",
@@ -211,27 +255,6 @@ export function createSemanticRecallExtensionPlugin(
       ],
     },
     activate(ctx) {
-      const readSettings = (): SemanticRecallPluginSettings =>
-        normalizeSemanticRecallSettings({
-          provider: ctx.settings.get<string>("provider", "ollama"),
-          baseUrl: ctx.settings.get<string>("baseUrl", ""),
-          model: ctx.settings.get<string>("model", ""),
-          reuseByokKey: ctx.settings.get<boolean>("reuseByokKey", true),
-          apiKeyEnv: ctx.settings.get<string>("apiKeyEnv", ""),
-          topK: ctx.settings.get<number>("topK", 12),
-          minScore: ctx.settings.get<number | null>("minScore", null),
-          autoIndex: ctx.settings.get<boolean>("autoIndex", true),
-          indexSources:
-            Boolean(ctx.settings.get<boolean>("indexSources", false, { scope: "project" })) &&
-            Boolean(
-              ctx.settings.get<Record<string, unknown>>(
-                SEMANTIC_SOURCE_INDEX_CONSENT_KEY,
-                {},
-                { scope: "global" },
-              )?.[ctx.getSnapshot()?.active_project_root ?? ""] === true,
-            ),
-        });
-
       ctx.registerRecallSeedProvider({
         id: SEMANTIC_RECALL_PLUGIN_ID,
         label: { zh: "语义向量召回", en: "Semantic Recall" },
@@ -245,7 +268,10 @@ export function createSemanticRecallExtensionPlugin(
               (queryCtx.queries && queryCtx.queries.some((q) => q.trim().length > 0)),
           );
           if (!hasQuery) return [];
-          const settings = readSettings();
+          const settings = readSemanticRecallSettings(
+            ctx.settings.get,
+            ctx.getSnapshot()?.active_project_root,
+          );
           return deps.fetchSeeds({
             branch_id: queryCtx.branchId || "main",
             query: queryCtx.query,

@@ -878,7 +878,7 @@ export interface PluginStateBundle {
 export interface PluginPersistenceBackend {
   load(projectId?: string | null): Promise<PluginStateBundle>;
   saveGlobal(state: PersistedGlobalPluginStore): Promise<void>;
-  mergeSemanticSourceIndexConsent?(projectRoot: string): Promise<PersistedGlobalPluginStore>;
+  mergeSemanticSourceIndexConsent?(projectRoot: string, builtin: boolean): Promise<PersistedGlobalPluginStore>;
   saveProject(projectId: string, state: PersistedProjectPluginStore, projectRoot: string): Promise<void>;
 }
 

@@ -8,15 +8,17 @@ import {
   SEMANTIC_DEFAULT_OPENAI_URL,
   SEMANTIC_RECALL_PLUGIN_ID,
   resolveLocalizedText,
+  semanticSourceIndexKeys,
 } from "../../pluginSystem.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { isImeKey } from "../core/keyboard.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
-import { projectScope } from "../core/projectScope.ts";
+import { matchesScope, projectScope } from "../core/projectScope.ts";
 import {
   grantSemanticSourceIndexConsent,
   hasSemanticSourceIndexConsent,
+  readHostSemanticSettings,
 } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -85,14 +87,13 @@ export function SettingsPluginsIsland({
       if (!wb.pluginHost) return false;
       if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "provider") {
         clearAllSemanticDrafts();
-        const nextProvider = value === "openai_compat" ? "openai_compat" : "ollama";
-        const curUrl = String(
-          wb.pluginHost.getPluginSetting(pid, "baseUrl", SEMANTIC_DEFAULT_OLLAMA_URL),
-        ).trim();
-        const curModel = String(
-          wb.pluginHost.getPluginSetting(pid, "model", SEMANTIC_DEFAULT_OLLAMA_MODEL),
-        ).trim();
-        wb.pluginHost.setPluginSetting(pid, key, nextProvider);
+        // Keep hidden external settings intact while the built-in model is selected.
+        wb.pluginHost.setPluginSetting(pid, key, value);
+        if (value === "builtin") {
+          renderSettingsPluginsManager();
+          return true;
+        }
+        const { baseUrl: curUrl, model: curModel } = readHostSemanticSettings(wb.pluginHost);
         if (
           !curUrl ||
           curUrl === SEMANTIC_DEFAULT_OLLAMA_URL ||
@@ -101,7 +102,7 @@ export function SettingsPluginsIsland({
           wb.pluginHost.setPluginSetting(
             pid,
             "baseUrl",
-            nextProvider === "openai_compat"
+            value === "openai_compat"
               ? SEMANTIC_DEFAULT_OPENAI_URL
               : SEMANTIC_DEFAULT_OLLAMA_URL,
           );
@@ -112,7 +113,7 @@ export function SettingsPluginsIsland({
           curModel === SEMANTIC_DEFAULT_OPENAI_MODEL
         ) {
           const nextModel =
-            nextProvider === "openai_compat"
+            value === "openai_compat"
               ? SEMANTIC_DEFAULT_OPENAI_MODEL
               : SEMANTIC_DEFAULT_OLLAMA_MODEL;
           wb.pluginHost.setPluginSetting(pid, "model", nextModel);
@@ -159,7 +160,11 @@ export function SettingsPluginsIsland({
         renderSettingsPluginsManager();
         return true;
       }
-      if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "indexSources") {
+      if (
+        pid === SEMANTIC_RECALL_PLUGIN_ID &&
+        (key === "indexSources" || key === "indexLocalSources")
+      ) {
+        const builtin = key === "indexLocalSources";
         const enable = Boolean(value);
         if (!enable) {
           wb.pluginHost.setPluginSetting(pid, key, false, { scope: "project" });
@@ -174,17 +179,21 @@ export function SettingsPluginsIsland({
           );
           return false;
         }
-        if (hasSemanticSourceIndexConsent(wb.pluginHost, scope.project_root)) {
+        if (hasSemanticSourceIndexConsent(wb.pluginHost, scope.project_root, builtin)) {
           wb.pluginHost.setPluginSetting(pid, key, true, { scope: "project" });
           renderSettingsPluginsManager();
           return true;
         }
         openActionConfirmModal({
           scope,
-          actionKey: `semantic-source-index-consent::${scope.project_id}`,
+          actionKey: `semantic-source-index-consent::${key}::${scope.project_id}`,
           tone: "warning",
           title: zh ? "确认索引 sources/ 自由笔记" : "Confirm sources/ note indexing",
-          description: zh
+          description: builtin
+            ? zh
+              ? "内置 E5 会在本机分段索引整个项目的 sources/ 笔记，包括自动整理目录以外的笔记。切换到外部向量接口时，这项授权不适用。"
+              : "Built-in E5 indexes notes across the entire project on this device, including notes outside the Auto-organize folder. This permission applies only to the built-in model."
+            : zh
             ? "开启后，整个项目的 sources/ 笔记都会分段发送到当前 Embedding 接口，包括自动整理目录以外的笔记。自动整理也会将正在处理的原文发给该接口，查找措辞不同的相关节点。"
             : "The Embedding endpoint receives chunks of all sources/ notes in this project, including notes outside the Auto-organize folder. Auto-organize also sends the note being processed to this endpoint to find related points phrased differently.",
           targetBadge: "sources/",
@@ -193,13 +202,15 @@ export function SettingsPluginsIsland({
           onConfirm: async () => {
             if (
               !wb.pluginHost ||
-              !(await grantSemanticSourceIndexConsent(wb.pluginHost, scope.project_root))
+              !matchesScope(scope, wb.SNAP) ||
+              !(await grantSemanticSourceIndexConsent(wb.pluginHost, scope.project_root, builtin))
             ) {
               return;
             }
             // Persist the host-only consent before the project override. Rust gates the latter
             // on the global marker, so this ordering avoids a scheduler race during first enable.
             await wb.pluginHost.flushPersistence?.();
+            if (!matchesScope(scope, wb.SNAP)) return;
             wb.pluginHost.setPluginSetting(pid, key, true, { scope: "project" });
             await wb.pluginHost.flushPersistence?.();
             renderSettingsPluginsManager();
@@ -223,7 +234,9 @@ export function SettingsPluginsIsland({
         return true;
       }
       const curPersisted = String(
-        wb.pluginHost.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, key) ?? "",
+        wb.pluginHost.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, key, undefined,
+          key === "minScore" ? undefined : { scope: "global" },
+        ) ?? "",
       );
       if (draftVal.trim() === curPersisted.trim()) {
         updateSemanticDraft(key, undefined);
@@ -338,6 +351,9 @@ export function SettingsPluginsIsland({
         {plugins.map((record) => {
           const def = record.definition.manifest;
           const isEnabled = record.enabled;
+          const semantic = def.id === SEMANTIC_RECALL_PLUGIN_ID
+            ? readHostSemanticSettings(wb.pluginHost, wb.SNAP?.active_project_root)
+            : null;
           const isBuiltin = record.trustTier === "builtin";
           const name = resolveLocalizedText(def.name, lang);
           const desc = resolveLocalizedText(def.description, lang);
@@ -486,31 +502,18 @@ export function SettingsPluginsIsland({
               wb.pluginHost ? (
                 <div className="ks-plugin-card-settings" data-plugin-settings-for={def.id}>
                   {settingsSchema.map((field) => {
-                    if (
-                      def.id === SEMANTIC_RECALL_PLUGIN_ID &&
-                      (field.key === "reuseByokKey" || field.key === "apiKeyEnv") &&
-                      wb.pluginHost!.getPluginSetting<string>(def.id, "provider", "ollama") !==
-                        "openai_compat"
-                    ) {
-                      return null;
+                    const isSourceToggle = field.key === "indexSources" || field.key === "indexLocalSources";
+                    if (semantic) {
+                      const builtin = semantic.provider === "builtin";
+                      if (builtin && (field.key === "baseUrl" || field.key === "model")) return null;
+                      if (semantic.provider !== "openai_compat" &&
+                          (field.key === "reuseByokKey" || field.key === "apiKeyEnv")) return null;
+                      if (isSourceToggle && field.key !== semanticSourceIndexKeys(builtin).toggle) return null;
                     }
                     const fLabel = resolveLocalizedText(field.label, lang);
-                    const rawCurVal = wb.pluginHost!.getPluginSetting(
-                      def.id,
-                      field.key,
-                      field.default,
-                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
-                        ? { scope: "project" }
-                        : undefined,
-                    );
-                    const curVal =
-                      def.id === SEMANTIC_RECALL_PLUGIN_ID && field.key === "indexSources"
-                        ? Boolean(rawCurVal) &&
-                          hasSemanticSourceIndexConsent(
-                            wb.pluginHost,
-                            wb.SNAP?.active_project_root,
-                          )
-                        : rawCurVal;
+                    const curVal = semantic
+                      ? semantic[isSourceToggle ? "indexSources" : field.key as keyof typeof semantic]
+                      : wb.pluginHost!.getPluginSetting(def.id, field.key, field.default);
                     if (field.type === "boolean") {
                       return (
                         <label key={field.key} className="ks-plugin-setting-item">

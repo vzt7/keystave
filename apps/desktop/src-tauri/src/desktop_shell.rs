@@ -1060,6 +1060,7 @@ async fn plugin_state_save(
 async fn plugin_state_merge_source_index_consent(
     state: State<'_, ShellState>,
     project_root: String,
+    builtin: bool,
 ) -> Result<plugin_storage::GlobalPluginStateFile, String> {
     let (home_dir, active_root) = state
         .bridge
@@ -1078,15 +1079,19 @@ async fn plugin_state_merge_source_index_consent(
     if requested_root != active_root {
         return Err("Project changed before source-index consent was saved".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let (merged, semantic_indexing_changed) = tauri::async_runtime::spawn_blocking(move || {
         if keystave_core::is_untrusted_project_ks_home(&home_dir, Some(&active_root)) {
             anyhow::bail!("Refusing to persist global plugin state inside a project directory");
         }
-        plugin_storage::merge_global_semantic_source_consent(&home_dir, &active_root)
+        plugin_storage::merge_global_semantic_source_consent(&home_dir, &active_root, builtin)
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("{e:#}"))
+    .map_err(|e| format!("{e:#}"))?;
+    if semantic_indexing_changed {
+        state.bridge.notify_plugin_state_saved();
+    }
+    Ok(merged)
 }
 
 /// Stops the stream started with `request_id` at its next event (the agent run was aborted).
@@ -2526,11 +2531,22 @@ mod tests {
             json!(50)
         );
 
+        for invalid in [
+            json!({ "projectRoot": project_root }),
+            json!({ "projectRoot": project_root, "builtin": false }),
+            json!({ "projectRoot": tmp.path(), "builtin": true }),
+        ] {
+            assert!(get_ipc_response(
+                &main,
+                invoke("plugin_state_merge_source_index_consent", invalid),
+            )
+            .is_err());
+        }
         let merged_consent = get_ipc_response(
             &main,
             invoke(
                 "plugin_state_merge_source_index_consent",
-                json!({ "projectRoot": project_root }),
+                json!({ "projectRoot": project_root, "builtin": true }),
             ),
         )
         .expect("source index consent merge")
@@ -2539,9 +2555,13 @@ mod tests {
         let consent_key = project_root.to_string_lossy().to_string();
         assert_eq!(
             merged_consent.settings[keystave_core::SEMANTIC_RECALL_PLUGIN_ID]
-                [keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+                [keystave_core::LOCAL_SOURCE_INDEX_CONSENT_SETTING]
                 .get(&consent_key),
             Some(&json!(true))
+        );
+        assert!(
+            !merged_consent.settings[keystave_core::SEMANTIC_RECALL_PLUGIN_ID]
+                .contains_key(keystave_core::SOURCE_INDEX_CONSENT_SETTING)
         );
 
         let wrong_proj = get_ipc_response(

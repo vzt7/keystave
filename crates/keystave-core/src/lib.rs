@@ -5,6 +5,7 @@ pub mod agent_rules;
 pub mod ast;
 pub mod canvas_theme;
 pub mod clock;
+pub mod embedding;
 pub mod error;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
@@ -102,8 +103,9 @@ pub use semantic::{
     SemanticSeedProvider, SemanticSyncStats, SemanticTestResult, SourceChunk, SourceSyncStats,
     SourceVectorHit, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_EMBED_MODEL,
     DEFAULT_OPENAI_EMBED_BASE_URL, DEFAULT_OPENAI_EMBED_MODEL, DEFAULT_SEMANTIC_MIN_SCORE,
-    DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE,
-    SEMANTIC_RECALL_PLUGIN_ID, SOURCE_INDEX_CONSENT_SETTING, VECTORS_DB_FILE,
+    DEFAULT_SEMANTIC_TOP_K, LOCAL_SOURCE_INDEX_CONSENT_SETTING, MAX_SEMANTIC_MIN_SCORE,
+    MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE, SEMANTIC_RECALL_PLUGIN_ID,
+    SOURCE_INDEX_CONSENT_SETTING, VECTORS_DB_FILE,
 };
 pub use vault::{
     scan_source_tree, validate_api_key_env_name, AgentSection, DistillPrincipleResponse,

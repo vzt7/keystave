@@ -1,5 +1,4 @@
-//! Test-only sample vault content: the "W partnership" case, its source note and principles
-//! that `Vault::init` used to seed into every vault. Compiled for this crate's tests and for
+//! Test-only sample vaults. Compiled for this crate's tests and for
 //! crates that enable the `test-fixtures` feature from `[dev-dependencies]`; the shipped binaries
 //! never contain it.
 
@@ -12,6 +11,33 @@ use crate::vault::Vault;
 pub const W_PARTNERSHIP_CASE_ID: &str = "2025-w-partnership";
 pub const W_MEETING_SOURCE_PATH: &str = "sources/2026-06-17-w-meeting.md";
 pub const W_MEETING_SOURCE_FILENAME: &str = "2026-06-17-w-meeting.md";
+
+pub const E5_RECALL_QUERY: &str = "Light rail service ends at eleven every night.";
+
+/// An English query has no lexical match in either Chinese note or node id.
+/// Preload the real E5 assets so even release-mode test binaries stay offline.
+pub fn init_with_e5_recall_sample(home: &Path, root: &Path) -> Result<Vault> {
+    fs::create_dir_all(home)?;
+    #[cfg(not(feature = "bundled-model"))]
+    {
+        let model = home.join("models").join(crate::embedding::MODEL);
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/organizer");
+        fs::create_dir_all(&model)?;
+        for name in ["e5-small.ort", "unigram.bin", "normalizer.bin"] {
+            fs::copy(assets.join(name), model.join(name))?;
+        }
+    }
+    let mut vault = Vault::init_bare(root)?;
+    fs::write(
+        root.join(".keystave/cases/notes.md"),
+        "---\ncase_id: notes\ntitle: 记录\n---\n\
+         - [fact] #n-001 夜班护士抽签选出本周值日生。\n\
+         - [fact] #n-002 轻轨每晚十一点后停止运行。\n",
+    )?;
+    fs::write(root.join("timetable.md"), "轻轨每晚十一点后停止运行。")?;
+    vault.sync_all()?;
+    Ok(vault)
+}
 
 /// Writes the sample case, source note and principles into the vault at `root`, replacing its
 /// principles file. The next sync indexes them.

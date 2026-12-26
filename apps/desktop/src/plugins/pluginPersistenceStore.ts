@@ -12,6 +12,7 @@ import {
   type PluginStateBundle,
   type PluginStorageScopeOptions,
 } from "./pluginContracts.ts";
+import { SEMANTIC_RECALL_PLUGIN_ID, semanticSourceIndexKeys } from "./semanticRecallPlugin.ts";
 
 // ============================================================================
 // Dedicated Plugin Persistence, Layered Global/Project Storage & Settings Store
@@ -244,23 +245,15 @@ export class PluginPersistenceStore {
   }
 
   /** Merges host-only source-index consent through the backend's locked read-modify-write path. */
-  async mergeSemanticSourceIndexConsent(projectRoot: string): Promise<boolean> {
+  async mergeSemanticSourceIndexConsent(projectRoot: string, builtin: boolean): Promise<boolean> {
     if (!this.backend?.mergeSemanticSourceIndexConsent) return false;
     await this.flushPendingSaves();
     try {
-      const merged = await this.backend.mergeSemanticSourceIndexConsent(projectRoot);
-      const consent = merged.settings["ext.semantic-recall"]?.indexSourcesConsent ?? {};
-      setNestedValue(
-        this.globalState.settings,
-        "ext.semantic-recall",
-        "indexSourcesConsent",
-        consent,
-      );
-      this.notifyListeners(
-        "ext.semantic-recall",
-        "indexSourcesConsent",
-        consent,
-      );
+      const merged = await this.backend.mergeSemanticSourceIndexConsent(projectRoot, builtin);
+      const key = semanticSourceIndexKeys(builtin).consent;
+      const consent = merged.settings[SEMANTIC_RECALL_PLUGIN_ID]?.[key] ?? {};
+      setNestedValue(this.globalState.settings, SEMANTIC_RECALL_PLUGIN_ID, key, consent);
+      this.notifyListeners(SEMANTIC_RECALL_PLUGIN_ID, key, consent);
       return true;
     } catch (err) {
       console.warn("[KeystavePluginHost] Failed merging source-index consent:", err);

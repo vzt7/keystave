@@ -238,9 +238,13 @@ test.each([
   expect(configureOrganizer).not.toHaveBeenCalled();
 });
 
-test.each([false, true])("first setup suggests an enabled plugin and leaves earlier matching choices alone (bundled %s)", async bundled => {
+test.each([false, true])("first setup suggests an enabled external provider and leaves earlier matching choices alone (bundled %s)", async bundled => {
   const previous = wb.pluginHost;
-  wb.pluginHost = { getPlugin: () => ({ enabled: true }) } as unknown as typeof wb.pluginHost;
+  wb.pluginHost = {
+    getPlugin: () => ({ enabled: true }),
+    getPluginSetting: (_id: string, key: string, fallback: unknown) =>
+      key === "provider" ? "ollama" : fallback,
+  } as unknown as typeof wb.pluginHost;
   try {
     act(() => organizerStore.setState({ ready: true, model_bundled: bundled }));
     fireEvent.click(element("top-organizer-status"));
@@ -262,6 +266,32 @@ test.each([false, true])("first setup suggests an enabled plugin and leaves earl
     if (bundled) expect(element("organizer-dialog").textContent).not.toContain("下载");
     else expect(element("organizer-dialog").textContent).toContain("无需下载语义模型");
     expect(element("organizer-dialog").textContent).not.toContain("72 MiB");
+  } finally {
+    wb.pluginHost = previous;
+  }
+});
+
+test("built-in E5 suggests independent matching and keeps a previously selected plugin", async () => {
+  const previous = wb.pluginHost;
+  wb.pluginHost = {
+    getPlugin: () => ({ enabled: true }),
+    getPluginSetting: (_id: string, _key: string, fallback: unknown) => fallback,
+  } as unknown as typeof wb.pluginHost;
+  try {
+    act(() => organizerStore.setState({ ready: true, retrieval: "plugin" }));
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-retrieval").textContent).toBe("内置语义匹配");
+    fireEvent.click(element("organizer-next"));
+    expect(element("organizer-dialog").textContent).toContain("本机计算向量");
+    expect(element("organizer-dialog").textContent).not.toContain("向量服务才会");
+    await act(async () => element("organizer-apply").click());
+    expect(configureOrganizer).toHaveBeenCalledExactlyOnceWith(expect.anything(), "local");
+
+    act(() => organizerStore.setState({ configured: true, retrieval: "plugin" }));
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-retrieval").textContent).toBe("使用语义召回插件");
+    expect(element("organizer-dialog").textContent).toContain("共用缓存");
+    expect(element("organizer-dialog").textContent).not.toContain("跳过内置模型下载");
   } finally {
     wb.pluginHost = previous;
   }

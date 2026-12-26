@@ -7,6 +7,134 @@ use std::net::TcpListener;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+#[test]
+fn chat_uses_builtin_seeds_and_keeps_local_and_service_source_consent_separate() {
+    use keystave_core::fixtures::{init_with_e5_recall_sample, E5_RECALL_QUERY};
+
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("notes");
+    drop(init_with_e5_recall_sample(&home, &root).unwrap());
+    let root = root.canonicalize().unwrap();
+    let bridge = TauriHostBridge::open_workspace(home.clone(), Some(&root), 800, 600).unwrap();
+    let ctx = bridge.read_context.read().unwrap().clone();
+    let project = root.to_string_lossy().into_owned();
+    fs::write(
+        root.join(".keystave/plugin-state.json"),
+        json!({
+            "settings": {"ext.semantic-recall": {"indexLocalSources":true, "indexSources":true}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let configure = |enabled: bool, provider: &str, local: bool, service: bool| {
+        fs::write(
+            home.join("plugins.json"),
+            json!({
+                "enabled_map":{"ext.semantic-recall":enabled},
+                "settings":{"ext.semantic-recall":{
+                    "provider":provider, "autoIndex":false,
+                    "indexSourcesLocalConsent":{(project.as_str()):local},
+                    "indexSourcesConsent":{(project.as_str()):service}
+                }}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        bridge.notify_plugin_state_saved();
+    };
+    let status = || {
+        bridge
+            .dispatch_ipc_command("semantic_recall_status", json!({}))
+            .unwrap()["result"]
+            .clone()
+    };
+    let sync = || bridge.dispatch_current("semantic_recall_sync", json!({"wait":true}));
+    // The bundled plugin supplies seeds to the assistant; source hits come from
+    // the host on both the full and revision-matched read paths.
+    let seeds = || {
+        let request = json!({
+            "query": E5_RECALL_QUERY, "branch_id": "main", "limit": 1,
+            "settings_override": {
+                "provider": "builtin", "enabled": true,
+                "base_url": "", "model": "multilingual-e5-small"
+            }
+        });
+        let reply = bridge
+            .dispatch_ipc_command("semantic_recall_seeds", request)
+            .unwrap();
+        reply["result"]["seeds"].clone()
+    };
+    let chat = |seeds: &Value, revisions| {
+        let request = json!({
+            "project_id": ctx.active_project_id, "project_root": root,
+            "tool": "keystave_recall",
+            "arguments": {"query": E5_RECALL_QUERY, "external_seeds": seeds}
+        });
+        let response = bridge
+            .dispatch_current_with_revisions("agent_tool_call", request, revisions)
+            .unwrap();
+        serde_json::from_value::<keystave_core::RecallResponse>(response["result"].clone()).unwrap()
+    };
+
+    // Existing service consent does not authorize local indexing.
+    configure(true, "builtin", false, true);
+    let initial = status();
+    assert_eq!(initial["provider"], "builtin");
+    assert_eq!(initial["configured"], true);
+    assert_eq!(initial["recommended_min_score"], 0.20);
+    assert_eq!(initial["model_state"], "ready");
+    assert_eq!(initial["effective_key_source"], "local");
+    assert_eq!(initial["has_embedding_api_key"], false);
+    // A stale webview override must never turn a local query into a service call.
+    let stale = bridge.dispatch_ipc_command(
+        "semantic_recall_seeds",
+        json!({
+            "query": E5_RECALL_QUERY,
+            "settings_override": {"provider": "ollama", "base_url": "http://127.0.0.1:9"}
+        }),
+    );
+    assert!(stale.unwrap_err().to_string().contains("backend changed"));
+    let graph = sync().unwrap();
+    assert_eq!(graph["result"]["indexed_nodes"], 2);
+    assert!(graph["result"].get("source").is_none());
+    assert!(!keystave_core::source_vectors_db_path(&root).exists());
+    let indexed = status();
+    assert_eq!(indexed["indexed_nodes"], 2);
+    assert_eq!(indexed["dims"], 384);
+    let candidates = seeds();
+    assert_eq!(candidates[0]["node_id"], "n-002");
+    let graph_only = chat(&candidates, None);
+    assert_eq!(graph_only.nodes[0].id, "n-002");
+    assert!(graph_only.source_hits.is_empty());
+
+    configure(true, "builtin", true, false);
+    let indexed = sync().unwrap();
+    assert_eq!(indexed["result"]["embedded_now"], 0);
+    assert_eq!(indexed["result"]["source"]["indexed_chunks"], 1);
+    for revisions in [None, Some(ctx.revisions)] {
+        let recall = chat(&candidates, revisions);
+        assert_eq!(recall.nodes[0].id, "n-002");
+        let hit = &recall.source_hits[0];
+        assert_eq!(hit.rel_path, "sources/timetable.md");
+        assert_eq!(
+            hit.project_id.as_deref(),
+            Some(ctx.active_project_id.as_str())
+        );
+    }
+
+    // Existing local consent cannot authorize a service after a provider switch.
+    configure(true, "ollama", true, false);
+    assert!(!load_semantic_config(&home, Some(&root)).index_sources);
+    configure(false, "builtin", true, false);
+    assert_eq!(status()["enabled"], false);
+    assert!(sync().is_err());
+    let disabled = seeds();
+    assert_eq!(disabled, json!([]));
+    let recall = chat(&disabled, Some(ctx.revisions));
+    assert!(recall.nodes.is_empty() && recall.source_hits.is_empty());
+}
+
 struct Notes {
     bridge: Arc<TauriHostBridge>,
     home: PathBuf,

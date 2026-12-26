@@ -178,7 +178,7 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   );
   const pluginDef = createSemanticRecallExtensionPlugin();
   const settingsMap = new Map<string, unknown>([
-    ["provider", "ollama"],
+    // Legacy Ollama profiles often only persisted the URL or model.
     ["baseUrl", "http://127.0.0.1:11434"],
     ["model", "bge-m3"],
     ["reuseByokKey", true],
@@ -337,6 +337,17 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   expect(urlInput.value).toBe("https://api.openai.com/v1");
 
   // P3-2: remote Ollama baseUrl displays remote-host privacy warning instead of "never leaves this machine"
+  fireEvent.change(paneEl.querySelector('[data-semantic-api-key-input]')!, {
+    target: { value: "unsaved-draft" },
+  });
+  fireEvent.change(providerSelect, { target: { value: "builtin" } });
+  expect(paneEl.querySelector('[data-plugin-setting-key="baseUrl"]')).toBeNull();
+  expect(paneEl.querySelector('[data-semantic-key-row]')).toBeNull();
+  expect(settingsMap.get("apiKeyEnv")).toBe("OPENAI_API_KEY");
+  fireEvent.change(providerSelect, { target: { value: "openai_compat" } });
+  expect(paneEl.querySelector<HTMLInputElement>('[data-semantic-api-key-input]')?.value).toBe("");
+  expect(paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="apiKeyEnv"]')?.value)
+    .toBe("OPENAI_API_KEY");
   await act(async () => {
     fireEvent.change(providerSelect, { target: { value: "ollama" } });
     renderSettingsPluginsManager();
@@ -392,6 +403,14 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
     paneEl.querySelector('[data-semantic-privacy-provider="ollama"]')?.textContent,
   ).toContain("192.168.1.50:11434");
 
+  fireEvent.change(modelInput, { target: { value: "custom-e5" } });
+  fireEvent.blur(modelInput);
+  fireEvent.change(providerSelect, { target: { value: "builtin" } });
+  fireEvent.change(providerSelect, { target: { value: "ollama" } });
+  expect(paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="model"]')?.value).toBe("custom-e5");
+  expect(paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="baseUrl"]')?.value)
+    .toBe("http://192.168.1.50:11434");
+
   // P2-12: `circuit-broken` enabled plugin must keep its settings & controls visible for recovery
   records[0].state = "circuit-broken";
   records[0].error = "provider timed out 3 times";
@@ -401,6 +420,71 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
   expect(paneEl.querySelector('[data-semantic-recall-controls="true"]')).not.toBeNull();
   expect(paneEl.querySelector(`[data-plugin-reload="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
+});
+
+test("built-in E5 shows model state and never starts a download just by opening settings", async () => {
+  const { createSemanticRecallExtensionPlugin } = await import("../../pluginSystem.ts");
+  const record = {
+    trustTier: "official", enabled: true, active: false, state: "dormant", error: null,
+    definition: createSemanticRecallExtensionPlugin(),
+  };
+  wb.pluginHost = {
+    getInstalledPlugins: () => [record],
+    getPlugin: () => record,
+    getPluginSetting: (_id: string, _key: string, fallback: unknown) => fallback,
+  } as unknown as typeof wb.pluginHost;
+  const commands: string[] = [];
+  let modelState = "missing";
+  let bundled = false;
+  const invoke = async (
+    _cmd: string,
+    args: { command: string; payload: { settings_override: Record<string, unknown> } },
+  ) => {
+    commands.push(args.command);
+    const config = args.payload.settings_override;
+    expect(config).toMatchObject({
+      provider: "builtin", model: "multilingual-e5-small", base_url: "",
+      index_sources: false, reuse_byok_key: false, api_key_env: "",
+    });
+    if (args.command === "semantic_recall_test") {
+      modelState = modelState === "missing" ? "offline" : "downloading";
+      return { snapshot_omitted: true, result: null };
+    }
+    return {
+      snapshot_omitted: true,
+      result: {
+        ...config, model_bundled: bundled, model_state: modelState,
+        total_nodes: 3, indexed_nodes: 0, recommended_min_score: 0.20,
+      },
+    };
+  };
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  const root = renderRootSync(rootEl, <SettingsPluginsIsland />);
+  unmountRoot = () => root.unmount();
+  expect(paneEl.querySelector<HTMLSelectElement>('[data-plugin-setting-key="provider"]')?.value).toBe("builtin");
+  for (const key of ["model", "baseUrl", "reuseByokKey", "apiKeyEnv", "indexSources"]) {
+    expect(paneEl.querySelector(`[data-plugin-setting-key="${key}"]`)).toBeNull();
+  }
+  const privacy = paneEl.querySelector('[data-semantic-privacy-provider="builtin"]')!;
+  const check = paneEl.querySelector<HTMLButtonElement>("[data-semantic-test-btn]")!;
+  await waitFor(() => expect(privacy.textContent).toContain("129 MiB"));
+  expect(commands).toEqual(["semantic_recall_status"]);
+  expect(check.textContent).toBe("下载并测试");
+  fireEvent.click(check);
+  await waitFor(() => expect(check.textContent).toBe("重试下载"));
+  expect(privacy.textContent).toContain("请联网后重试");
+  fireEvent.click(check);
+  await waitFor(() => expect(check.textContent).toBe("下载中…"));
+  expect(check.disabled).toBe(true);
+  modelState = "ready";
+  act(() => renderSettingsPluginsManager());
+  await waitFor(() => expect(privacy.textContent).toContain("已缓存"));
+  expect(check.textContent).toBe("测试模型");
+  expect(check.disabled).toBe(false);
+  bundled = true;
+  act(() => renderSettingsPluginsManager());
+  await waitFor(() => expect(privacy.textContent).toContain("已随应用安装"));
+  expect(privacy.textContent).not.toContain("Hugging Face");
 });
 
 test("project source indexing requires host consent and remembers it outside project state", async () => {
@@ -425,8 +509,7 @@ test("project source indexing requires host consent and remembers it outside pro
       defVal: unknown,
       options?: { scope?: "global" | "project" },
     ) => {
-      const scopedKey =
-        key === "indexSources" && options?.scope === "project" ? "project:indexSources" : key;
+      const scopedKey = options?.scope === "project" ? `project:${key}` : key;
       return settingsMap.get(scopedKey) ?? defVal;
     },
   );
@@ -437,13 +520,12 @@ test("project source indexing requires host consent and remembers it outside pro
       value: unknown,
       options?: { scope?: "global" | "project" },
     ) => {
-      const scopedKey =
-        key === "indexSources" && options?.scope === "project" ? "project:indexSources" : key;
+      const scopedKey = options?.scope === "project" ? `project:${key}` : key;
       settingsMap.set(scopedKey, value);
     },
   );
-  const mergeSemanticSourceIndexConsent = vi.fn(async (projectRoot: string) => {
-    settingsMap.set("indexSourcesConsent", { [projectRoot]: true });
+  const mergeSemanticSourceIndexConsent = vi.fn(async (projectRoot: string, builtin: boolean) => {
+    settingsMap.set(builtin ? "indexSourcesLocalConsent" : "indexSourcesConsent", { [projectRoot]: true });
     return true;
   });
   const records = [
@@ -501,7 +583,7 @@ test("project source indexing requires host consent and remembers it outside pro
   expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).not.toBeNull();
   fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
   await waitFor(() => {
-    expect(mergeSemanticSourceIndexConsent).toHaveBeenCalledWith("/tmp/project-1");
+    expect(mergeSemanticSourceIndexConsent).toHaveBeenCalledWith("/tmp/project-1", false);
     expect(setPluginSetting).toHaveBeenCalledWith(
       SEMANTIC_RECALL_PLUGIN_ID,
       "indexSources",
@@ -539,4 +621,23 @@ test("project source indexing requires host consent and remembers it outside pro
     true,
     { scope: "project" },
   );
+
+  const provider = paneEl.querySelector<HTMLSelectElement>('[data-plugin-setting-key="provider"]')!;
+  fireEvent.change(provider, { target: { value: "builtin" } });
+  const local = paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="indexLocalSources"]')!;
+  expect(local.checked).toBe(false);
+  expect(paneEl.querySelector('[data-plugin-setting-key="indexSources"]')).toBeNull();
+  fireEvent.click(local);
+  expect(portal.querySelector("#ks-action-confirm-modal")?.textContent).toContain("本机分段索引");
+  fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
+  await waitFor(() => {
+    expect(mergeSemanticSourceIndexConsent).toHaveBeenCalledWith("/tmp/project-1", true);
+    expect(local.checked).toBe(true);
+  });
+  fireEvent.click(local);
+  expect(settingsMap.get("project:indexLocalSources")).toBe(false);
+  expect(settingsMap.get("project:indexSources")).toBe(true);
+  fireEvent.change(provider, { target: { value: "ollama" } });
+  expect(paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="indexSources"]')?.checked)
+    .toBe(true);
 });

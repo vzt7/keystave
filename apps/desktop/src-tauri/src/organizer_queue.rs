@@ -243,10 +243,11 @@ impl Queue {
         }
         // An enabled embedding provider is already a user's choice. Never
         // override a saved local, plugin or keyword-only preference.
-        if queue.grant.provider.is_empty()
-            && keystave_core::semantic::load_semantic_config(home, Some(&queue.root)).enabled
-        {
-            queue.grant.retrieval = Retrieval::Plugin;
+        if queue.grant.provider.is_empty() {
+            let plugin = keystave_core::load_semantic_config(home, Some(&queue.root));
+            if plugin.enabled && plugin.provider != keystave_core::SemanticProviderKind::Builtin {
+                queue.grant.retrieval = Retrieval::Plugin;
+            }
         }
         Ok(queue)
     }

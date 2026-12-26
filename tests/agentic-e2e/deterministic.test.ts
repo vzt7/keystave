@@ -944,7 +944,7 @@ async function organizerWithMirror(t: TestContext) {
     }
     assert.fail("Organizer did not reach expected state");
   }
-  return { root, mirror, open, restart, org, poll, extract, until };
+  return { root, mirror, open, restart, org, poll, extract, until, get app() { return app; } };
 }
 
 test("T1.10: download failure leaves keyword review live and recovery backfills only unseen pairs", async (t) => {
@@ -1051,4 +1051,64 @@ test("T1.11: a configured plugin or a keyword-only grant skips model downloads",
   }
   assert.deepEqual(mirror.requests, []);
   assert.ok(!fs.existsSync(modelDirectory(root)));
+});
+
+test("T1.12: cold built-in plugin keeps keyword recall live and shares recovered E5 assets with Auto-organize", { timeout: 60_000 }, async t => {
+  const host = await organizerWithMirror(t);
+  const { root, mirror, app, open, restart, org, extract, until } = host;
+  const project = await open("plugin");
+  const rail = "轻轨每晚十一点后停止运行。";
+  const query = "Light rail service ends at eleven every night.";
+  fs.writeFileSync(path.join(project, ".keystave/cases/notes.md"),
+    `---\ncase_id: notes\ntitle: 记录\n---\n- [fact] #n-002 ${rail}\n`);
+  await app.ipc("rebuild_active_vault_index");
+  const enable = (enabled: boolean) => fs.writeFileSync(path.join(root, "ks-home", "plugins.json"),
+    JSON.stringify({ version: 1, enabled_map: { "ext.semantic-recall": enabled } }));
+  const status = async () => (await host.app.ipc("semantic_recall_status")).result;
+  const seeds = async () => (await app.ipc("semantic_recall_seeds", { query })).result.seeds;
+  async function waitForModel(state: string) {
+    for (let i = 0; i < 500; i++) {
+      const s = await status();
+      if (s.model_state === state && (state === "downloading" ? mirror.requests.length > 0 : !s.indexing_in_progress)) return;
+      await delay(25);
+    }
+    assert.fail("Model did not reach " + state);
+  }
+  enable(true);
+  const cold = await status();
+  assert.equal(cold.provider, "builtin");
+  assert.equal(cold.model_state, "missing");
+  assert.deepEqual(mirror.requests, []);
+  assert.ok(!fs.existsSync(modelDirectory(root)));
+
+  // Leave the first response suspended through both the seed lookup and the actual Chat tool.
+  assert.deepEqual(await seeds(), []);
+  await waitForModel("downloading");
+  const { project_id, project_root } = projectScope(app.snap);
+  const recall = await app.ipc("agent_tool_call", {
+    project_id, project_root, tool: "keystave_recall", arguments: { query: "轻轨每晚" },
+  });
+  assert.equal(recall.result.nodes[0].id, "n-002");
+  mirror.setMode("offline");
+  await waitForModel("offline");
+  assert.deepEqual(mirror.requests, ["e5-small.ort"]);
+  mirror.setMode("ready");
+  const probe = (await app.ipc("semantic_recall_test")).result;
+  assert.ok(probe.ok, probe.message);
+  assert.equal(probe.dims, 384);
+  await app.ipc("semantic_recall_sync", { wait: true });
+  assert.equal((await seeds())[0].node_id, "n-002");
+
+  const other = await open("independent");
+  assert.equal((await org("configure", { enabled: true, entire: true })).retrieval, "local");
+  enable(false);
+  mirror.setMode("offline");
+  await restart();
+  assert.equal((await status()).enabled, false);
+  await extract(other, [rail, query]);
+  const review = await until(state => !!state.job);
+  assert.equal(review.job.pairs.length, 1);
+  assert.deepEqual(review.progress.vectors, { indexed: 2, total: 2 });
+  assert.ok(fs.existsSync(path.join(other, ".keystave/organizer-vectors.sqlite")));
+  assert.deepEqual(mirror.requests.slice(1).sort(), modelFiles);
 });

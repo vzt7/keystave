@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Default)]
-pub(crate) struct Download(Mutex<State>);
+pub struct Download(Mutex<State>);
 
 #[derive(Default)]
 enum State {
@@ -71,7 +71,7 @@ impl State {
         let home = home.to_owned();
         *self = match std::thread::Builder::new()
             .name("organizer-model".into())
-            .spawn(move || assets::load(&home, &cancelled).is_ok())
+            .spawn(move || assets::provision(&home, &cancelled, true).is_ok())
         {
             Ok(handle) => Self::Fetching {
                 stop,
@@ -84,14 +84,14 @@ impl State {
 }
 
 impl Download {
-    pub(crate) fn advance(&self, home: &Path, repair: bool) {
+    pub fn advance(&self, home: &Path, repair: bool) {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .advance(home, repair, Instant::now());
     }
 
-    pub(crate) fn status(&self) -> Option<&'static str> {
+    pub fn status(&self) -> Option<&'static str> {
         match *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
             State::Fetching { .. } => Some("downloading"),
             State::Offline { .. } => Some("offline"),
@@ -99,7 +99,7 @@ impl Download {
         }
     }
 
-    pub(crate) fn report(&self, result: &mut serde_json::Value) {
+    pub fn report(&self, result: &mut serde_json::Value) {
         if result["enabled"] == true && result["retrieval"] == "local" {
             if let Some(status) = self.status() {
                 result["progress"]["model"] = status.into();
@@ -107,14 +107,14 @@ impl Download {
         }
     }
 
-    pub(crate) fn retry(&self) {
+    pub fn retry(&self) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let State::Offline { retry, .. } = &mut *state {
             *retry = Instant::now();
         }
     }
 
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let State::Fetching { stop, .. } = &*state {
             stop.store(true, Ordering::Release);

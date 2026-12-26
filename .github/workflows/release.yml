@@ -379,7 +379,7 @@ jobs:
             cp "target/${RUST_TARGET}/release/keystave" "${STAGE_DIR}/"
             chmod +x "${STAGE_DIR}/keystave"
           fi
-          cp README.md LICENSE "${STAGE_DIR}/"
+          cp README.md LICENSE assets/organizer/{NOTICE,LICENSE-MIT,LICENSE-ORT,ThirdPartyNotices.txt} "${STAGE_DIR}/"
 
           ARCHIVE_NAME="keystave-cli-v${VERSION}-${RUST_TARGET}.${ARCHIVE_EXT}"
           if [[ "${ARCHIVE_EXT}" == "zip" ]]; then

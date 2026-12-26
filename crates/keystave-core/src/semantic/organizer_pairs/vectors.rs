@@ -418,7 +418,11 @@ mod tests {
         .desired_docs;
         docs.retain(|d| d.tier == "case");
         let model = cfg.model_key();
-        let first = NodeVectors::pack(&docs[..1], &[vec![1., 0.], vec![0., 1.]]).unwrap();
+        // The default model's smaller context can produce more than two windows.
+        let mut windows = vec![vec![1., 0.]; docs[0].chunks.len()];
+        assert!(windows.len() > 1);
+        *windows.last_mut().unwrap() = vec![0., 1.];
+        let first = NodeVectors::pack(&docs[..1], &windows).unwrap();
         index.write_batch(&model, &docs[..1], &first).unwrap();
         let partial = stamp();
         let before = discover(&points);

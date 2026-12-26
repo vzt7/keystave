@@ -182,7 +182,7 @@ pub fn search_semantic_seeds_detailed(
     let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
         return Ok((Vec::new(), false, false));
     };
-    let (hits, needs_bg, needs_force) = search_with_client(
+    let result = search_with_client(
         project_root,
         &client,
         req,
@@ -190,7 +190,15 @@ pub fn search_semantic_seeds_detailed(
         limit_override,
         query_cache,
         None,
-    )?;
+    );
+    if result.is_err() && client.config().provider == super::SemanticProviderKind::Builtin {
+        return Ok((
+            Vec::new(),
+            client.config().auto_index && !project_read_only(project_root)?,
+            false,
+        ));
+    }
+    let (hits, needs_bg, needs_force) = result?;
     let seeds = hits
         .into_iter()
         .map(|hit| ExternalRecallSeed {
@@ -364,6 +372,10 @@ fn search_with_client(
         return Ok((Vec::new(), false, false));
     }
 
+    // Never fetch model files or wait for a bulk pass on the interactive path.
+    if client.local_model_missing() {
+        return Ok((Vec::new(), cfg.auto_index && !read_only_newer, false));
+    }
     let read_index = VectorIndex::read_only(project_root)?;
     let existing_meta = read_index
         .as_ref()
@@ -410,6 +422,9 @@ fn search_with_client(
         && !dirty_docs.is_empty()
         && cfg.auto_index
         && dirty_docs.len() <= INLINE_CATCHUP_MAX_DIRTY
+        && (cfg.provider != super::SemanticProviderKind::Builtin
+            || dirty_docs.iter().map(|doc| doc.chunks.len()).sum::<usize>()
+                <= INLINE_CATCHUP_MAX_DIRTY)
     {
         // Inline indexing shares the query's deadline and provider batches.
         let cached_q = query_cache
@@ -433,6 +448,9 @@ fn search_with_client(
         }
 
         let all_vecs = client.embed_inputs_for_recall(&combined_inputs)?;
+        if !client.settings_current() {
+            return Ok((Vec::new(), false, false));
+        }
         let (doc_vecs, q_slice) = all_vecs.split_at(dirty_len);
         query_vecs = match cached_q {
             Some(q) => q,

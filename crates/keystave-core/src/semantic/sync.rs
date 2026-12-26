@@ -52,7 +52,8 @@ pub fn sync_project_vectors(
         ));
     }
 
-    let cancelled = || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed));
+    let cancelled =
+        || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) || !client.settings_current();
     let profile = client.config().model_profile();
     let snap = GraphIndexSnapshot::read(project_root, None, profile.max_chunk_chars)?;
     let total_nodes = snap.desired_docs.len();
@@ -62,6 +63,13 @@ pub fn sync_project_vectors(
             cancelled: true,
             ..Default::default()
         });
+    }
+    if total_nodes > 0 {
+        if let Err(err) = client.prepare_for_sync(cancel_flag) {
+            if !cancelled() {
+                return Err(err);
+            }
+        }
     }
     let mut index = VectorIndex::open(project_root)?;
     let model_key = client.config().model_key();

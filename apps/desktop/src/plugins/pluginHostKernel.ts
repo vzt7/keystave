@@ -463,8 +463,8 @@ export class KeystavePluginHost {
     await this.persistence.flushPendingSaves();
   }
 
-  async mergeSemanticSourceIndexConsent(projectRoot: string): Promise<boolean> {
-    const merged = await this.persistence.mergeSemanticSourceIndexConsent(projectRoot);
+  async mergeSemanticSourceIndexConsent(projectRoot: string, builtin: boolean): Promise<boolean> {
+    const merged = await this.persistence.mergeSemanticSourceIndexConsent(projectRoot, builtin);
     if (merged) this.onSettingsMutated();
     return merged;
   }

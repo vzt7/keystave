@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const LAYOUT: &[u8] = include_bytes!("../../../../../assets/organizer/layout.bin");
+const LAYOUT: &[u8] = include_bytes!("../../../../assets/organizer/layout.bin");
 const ORT_BYTES: usize = 71_283_856;
 const WORDS: usize = 250_037;
 const WIDTH: usize = 384;

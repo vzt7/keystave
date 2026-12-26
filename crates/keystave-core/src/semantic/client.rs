@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::embedding;
 use crate::error::{KeystaveError, Result};
 
 use super::codec::normalize_unit_f32;
@@ -26,6 +27,7 @@ const MAX_BATCH_REQUESTS: usize = EMBED_BATCH_SIZE + 8;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct EmbedInput<'a> {
+    purpose: embedding::Purpose,
     pub(super) prefix: &'a str,
     pub(super) body: &'a str,
 }
@@ -33,6 +35,7 @@ pub(super) struct EmbedInput<'a> {
 impl<'a> EmbedInput<'a> {
     pub(super) fn document(profile: &super::profile::ModelProfile, body: &'a str) -> Self {
         Self {
+            purpose: embedding::Purpose::Passage,
             prefix: profile.document_prefix,
             body,
         }
@@ -40,6 +43,7 @@ impl<'a> EmbedInput<'a> {
 
     pub(super) fn query(profile: &super::profile::ModelProfile, body: &'a str) -> Self {
         Self {
+            purpose: embedding::Purpose::Query,
             prefix: profile.query_prefix,
             body,
         }
@@ -108,6 +112,7 @@ const TEST_GLOBAL_TIMEOUT: Duration = Duration::from_secs(12);
 
 pub(super) struct EmbeddingClient<'a> {
     config: SemanticRecallConfig,
+    saved_model_key: String,
     normalized_url: String,
     api_key: Option<String>,
     project_root: &'a Path,
@@ -133,17 +138,32 @@ impl<'a> EmbeddingClient<'a> {
             // opt out, but cannot restore a revoked project or host grant.
             config.index_sources &= saved.index_sources;
         }
-        let normalized_url = config.normalized_base_url()?;
-        let (api_key, _) = resolve_authorized_api_key(
-            ks_home,
-            Some(project_root),
-            &saved,
-            &config,
-            &normalized_url,
-            None,
-        )?;
-        check_transport_security(config.provider, &normalized_url, api_key.is_some())?;
+        // A queued webview request must never switch a local project to
+        // network inference, or carry source consent across this boundary.
+        if (saved.provider == SemanticProviderKind::Builtin)
+            != (config.provider == SemanticProviderKind::Builtin)
+        {
+            return Err(KeystaveError::InvalidInput(
+                "Embedding backend changed. Refresh the saved settings.".into(),
+            ));
+        }
+        let (normalized_url, api_key) = if config.provider == SemanticProviderKind::Builtin {
+            (String::new(), None)
+        } else {
+            let url = config.normalized_base_url()?;
+            let (key, _) = resolve_authorized_api_key(
+                ks_home,
+                Some(project_root),
+                &saved,
+                &config,
+                &url,
+                None,
+            )?;
+            check_transport_security(config.provider, &url, key.is_some())?;
+            (url, key)
+        };
         Ok(Some(Self {
+            saved_model_key: saved.model_key(),
             config,
             normalized_url,
             api_key,
@@ -160,12 +180,16 @@ impl<'a> EmbeddingClient<'a> {
         self
     }
 
-    pub(super) fn source_settings_current(&self) -> bool {
+    /// Stdio and desktop can change settings independently. Even an in-flight
+    /// local write must not replace rows indexed by the newly selected backend.
+    pub(super) fn settings_current(&self) -> bool {
         let current = load_semantic_config(self.ks_home, Some(self.project_root));
-        self.config.index_sources
-            && current.enabled
-            && current.index_sources
-            && current.model_key() == self.config.model_key()
+        current.enabled
+            && current.model_key() == self.saved_model_key
+            && (!self.source
+                || (self.config.index_sources
+                    && current.index_sources
+                    && self.config.model_key() == self.saved_model_key))
     }
 
     pub(super) fn config(&self) -> &SemanticRecallConfig {
@@ -174,6 +198,23 @@ impl<'a> EmbeddingClient<'a> {
 
     pub(super) fn normalized_url(&self) -> &str {
         &self.normalized_url
+    }
+
+    pub(super) fn local_model_missing(&self) -> bool {
+        self.config.provider == SemanticProviderKind::Builtin
+            && embedding::model_state(self.ks_home) != "ready"
+    }
+
+    pub(super) fn prepare_for_sync(&self, cancel: Option<&AtomicBool>) -> Result<()> {
+        if self.config.provider == SemanticProviderKind::Builtin {
+            embedding::prepare(
+                self.ks_home,
+                cancel.unwrap_or(&AtomicBool::new(false)),
+                false,
+            )
+            .map_err(local_error)?;
+        }
+        Ok(())
     }
 
     pub(super) fn embed_documents_for_sync(
@@ -217,6 +258,30 @@ impl<'a> EmbeddingClient<'a> {
         global_timeout: Duration,
         cancel_flag: Option<&AtomicBool>,
     ) -> Result<Vec<Vec<f32>>> {
+        let check = || {
+            if cancel_flag.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(KeystaveError::InvalidInput("Embedding cancelled".into()));
+            }
+            if !self.settings_current() {
+                return Err(KeystaveError::InvalidInput(
+                    "Embedding authorization or model settings changed".into(),
+                ));
+            }
+            Ok(())
+        };
+        if self.config.provider == SemanticProviderKind::Builtin {
+            let deadline = Instant::now() + global_timeout;
+            let mut vectors = Vec::with_capacity(inputs.len());
+            for input in inputs {
+                check()?;
+                vectors.push(
+                    embedding::retrieve(self.ks_home, input.body, input.purpose, deadline)
+                        .map_err(local_error)?,
+                );
+            }
+            check()?;
+            return Ok(vectors);
+        }
         embed_texts(
             &self.config,
             &self.normalized_url,
@@ -224,19 +289,13 @@ impl<'a> EmbeddingClient<'a> {
             inputs,
             connect_timeout,
             global_timeout,
-            &|| {
-                if cancel_flag.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                    return Err(KeystaveError::InvalidInput("Embedding cancelled".into()));
-                }
-                if self.source && !self.source_settings_current() {
-                    return Err(KeystaveError::InvalidInput(
-                        "Source embedding authorization or model settings changed".into(),
-                    ));
-                }
-                Ok(())
-            },
+            &check,
         )
     }
+}
+
+fn local_error(err: anyhow::Error) -> KeystaveError {
+    KeystaveError::InvalidInput(format!("Built-in E5: {err}"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,6 +327,32 @@ pub fn test_semantic_connection(
     }
     let started = Instant::now();
 
+    if effective.provider == SemanticProviderKind::Builtin {
+        let result = if super::config::is_untrusted_project_ks_home(ks_home, project_root) {
+            Err(anyhow::anyhow!("Invalid model cache location"))
+        } else {
+            embedding::prepare(ks_home, &AtomicBool::new(false), true).and_then(|_| {
+                embedding::retrieve(
+                    ks_home,
+                    "keystave semantic recall probe",
+                    embedding::Purpose::Query,
+                    Instant::now() + TEST_GLOBAL_TIMEOUT,
+                )
+            })
+        };
+        return SemanticTestResult {
+            ok: result.is_ok(),
+            provider: effective.provider,
+            model: effective.model,
+            dims: result.as_ref().map_or(0, Vec::len),
+            latency_ms: started.elapsed().as_millis() as u64,
+            message: match result {
+                Ok(_) => "Built-in E5 ready".into(),
+                Err(err) => local_error(err).to_string(),
+            },
+            hint: None,
+        };
+    }
     let norm_url = match effective.normalized_base_url() {
         Ok(u) => u,
         Err(err) => {
@@ -306,6 +391,7 @@ pub fn test_semantic_connection(
     };
 
     let probe = [EmbedInput {
+        purpose: embedding::Purpose::Query,
         prefix: "",
         body: "keystave semantic recall probe",
     }];
@@ -333,6 +419,7 @@ pub fn test_semantic_connection(
         Err(err) => {
             let msg = err.to_string();
             let hint = match effective.provider {
+                SemanticProviderKind::Builtin => None,
                 SemanticProviderKind::Ollama => format_ollama_hint(&effective.model, &msg),
                 SemanticProviderKind::OpenaiCompat => {
                     if api_key.is_none() && !is_loopback_http_url(&norm_url) {
@@ -479,6 +566,9 @@ fn embed_texts(
     for batch in inputs.chunks(EMBED_BATCH_SIZE) {
         http.requests_left = MAX_BATCH_REQUESTS;
         normalized.extend(limits.embed(batch, |texts| match provider {
+            SemanticProviderKind::Builtin => Err(EmbedCallError::Other(
+                KeystaveError::InvalidInput("Built-in E5 has no HTTP transport".into()),
+            )),
             SemanticProviderKind::Ollama => {
                 embed_via_ollama(&mut http, normalized_base_url, clean_model, texts)
             }
@@ -814,10 +904,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cross_process_changes_invalidate_a_pending_graph_batch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let configure = |enabled, provider| {
+            std::fs::write(
+                home.join("plugins.json"),
+                json!({
+                    "enabled_map": {"ext.semantic-recall": enabled},
+                    "settings": {"ext.semantic-recall": {"provider": provider}}
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        configure(true, "builtin");
+        let local = EmbeddingClient::for_project(&root, &home, None)
+            .unwrap()
+            .unwrap();
+        assert!(local.settings_current());
+        configure(true, "ollama");
+        assert!(!local.settings_current());
+        let service = EmbeddingClient::for_project(&root, &home, None)
+            .unwrap()
+            .unwrap();
+        configure(false, "ollama");
+        assert!(!service.settings_current());
+        configure(true, "builtin");
+        assert!(!service.settings_current());
+    }
+
+    #[test]
     fn adaptive_windows_keep_original_order_prefix_and_cross_request_dimensions() {
         let long = ["甲".repeat(1_800), "乙".repeat(1_800)];
         let inputs = (0..32)
             .map(|i| EmbedInput {
+                purpose: if i % 2 == 0 {
+                    embedding::Purpose::Query
+                } else {
+                    embedding::Purpose::Passage
+                },
                 prefix: if i % 2 == 0 { "query: " } else { "passage: " },
                 body: &long[i % 2],
             })

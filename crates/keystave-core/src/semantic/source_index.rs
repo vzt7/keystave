@@ -433,6 +433,18 @@ impl SourceVectorIndex {
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
     }
+
+    /// Separate index seeks distinguish an empty vault from a partial or
+    /// completed provider change without scanning the stored vectors.
+    fn model_coverage(&self, model_key: &str) -> Result<(bool, bool)> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM source_chunks WHERE model_key = ?1),
+                    EXISTS(SELECT 1 FROM source_chunks WHERE model_key < ?1)
+                 OR EXISTS(SELECT 1 FROM source_chunks WHERE model_key > ?1)",
+            [model_key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }
 }
 
 fn collect_source_chunks(
@@ -497,7 +509,8 @@ pub fn sync_source_vectors(
     // The process-local guard above coalesces callers in one process. Keep the same critical
     // section across independent Keystave processes with an advisory lock beside the derived DB.
     let _file_lock = SourceSyncFileLock::acquire(project_root)?;
-    let cancelled = || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed));
+    let cancelled =
+        || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) || !client.settings_current();
     let profile = client.config().model_profile();
     let (total_files, chunks) = collect_source_chunks(project_root, profile.max_chunk_chars)?;
     let total_chunks = chunks.len();
@@ -510,6 +523,13 @@ pub fn sync_source_vectors(
         });
     }
 
+    if total_chunks > 0 {
+        if let Err(err) = client.prepare_for_sync(cancel_flag) {
+            if !cancelled() {
+                return Err(err);
+            }
+        }
+    }
     let mut index = SourceVectorIndex::open(project_root)?;
     let model_key = client.config().model_key();
     let existing = index.metadata()?;
@@ -535,7 +555,6 @@ pub fn sync_source_vectors(
     };
     let skipped = total_chunks.saturating_sub(pending.len());
     let mut embedded_now = 0;
-    let mut permission_revoked = false;
     for batch in pending.chunks(EMBED_BATCH_SIZE) {
         if cancelled() {
             break;
@@ -546,10 +565,6 @@ pub fn sync_source_vectors(
             // The transport also checks individual legacy requests inside a
             // batch. A settings change cancels the sync without pruning.
             Err(_) if cancelled() => break,
-            Err(_) if !client.source_settings_current() => {
-                permission_revoked = true;
-                break;
-            }
             Err(err) => return Err(err),
         };
         if cancelled() {
@@ -558,7 +573,7 @@ pub fn sync_source_vectors(
         index.write_batch(&model_key, batch, &vectors)?;
         embedded_now += batch.len();
     }
-    let cancelled = permission_revoked || cancelled();
+    let cancelled = cancelled();
     let deleted_stale = if cancelled {
         0
     } else {
@@ -595,10 +610,64 @@ pub fn search_source_vectors(
     let Some(index) = SourceVectorIndex::read_only(project_root)? else {
         return Ok(Vec::new());
     };
+    search_source_index(
+        &index,
+        project_root,
+        ks_home,
+        query,
+        limit_override,
+        min_score_override,
+        override_cfg,
+    )
+}
+
+/// HTTP MCP can target inactive projects with no graph nodes or watcher.
+/// Request a background pass independently of graph catch-up, and never
+/// provision model files or contact a provider for an unusable index here.
+pub(super) fn prefetch_source_vectors(
+    project_root: &Path,
+    ks_home: &Path,
+    query: &str,
+) -> Result<(Vec<SourceVectorHit>, bool)> {
+    let cfg = super::config::load_semantic_config(ks_home, Some(project_root));
+    if !cfg.enabled || !cfg.index_sources || query.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let can_sync =
+        || cfg.auto_index && matches!(super::documents::project_read_only(project_root), Ok(false));
+    let Some(index) = SourceVectorIndex::read_only(project_root)? else {
+        // Never replace an existing index with an unknown schema version.
+        return Ok((
+            Vec::new(),
+            !source_vectors_db_path(project_root).is_file() && can_sync(),
+        ));
+    };
+    let (current, stale) = index.model_coverage(&cfg.model_key())?;
+    let missing = cfg.provider == super::SemanticProviderKind::Builtin
+        && crate::embedding::model_state(ks_home) != "ready";
+    let needs_sync = (stale || (current && missing)) && can_sync();
+    let hits = if current && !missing {
+        search_source_index(&index, project_root, ks_home, query, None, None, None)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Ok((hits, needs_sync))
+}
+
+fn search_source_index(
+    index: &SourceVectorIndex,
+    project_root: &Path,
+    ks_home: &Path,
+    query: &str,
+    limit_override: Option<usize>,
+    min_score_override: Option<f64>,
+    override_cfg: Option<&SemanticConfigOverride>,
+) -> Result<Vec<SourceVectorHit>> {
     let Some(client) = EmbeddingClient::for_project(project_root, ks_home, override_cfg)? else {
         return Ok(Vec::new());
     };
-    if !client.config().index_sources {
+    if !client.config().index_sources || client.local_model_missing() {
         return Ok(Vec::new());
     }
     let client = client.for_source();

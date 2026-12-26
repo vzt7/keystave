@@ -1,6 +1,6 @@
 //! Route-3 Semantic Recall Engine (`ext.semantic-recall` host core).
 //!
-//! Provides local Ollama (`/api/embed`) and OpenAI-compatible (`/v1/embeddings`) vector
+//! Provides built-in E5, local Ollama (`/api/embed`) and OpenAI-compatible (`/v1/embeddings`) vector
 //! embedding, incremental `.keystave/vectors.sqlite` storage (pre-normalized IEEE-754 `f16`
 //! blobs), an opt-in independent `.keystave/source-vectors.sqlite` chunk index,
 //! zero-duplication `what-if/*` branch delta overlays, and a [`crate::graph::RecallSeedProvider`]
@@ -51,8 +51,9 @@ pub use config::{
     source_index_consent_granted, SemanticConfigOverride, SemanticProviderKind,
     SemanticRecallConfig, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_EMBED_MODEL,
     DEFAULT_OPENAI_EMBED_BASE_URL, DEFAULT_OPENAI_EMBED_MODEL, DEFAULT_SEMANTIC_MIN_SCORE,
-    DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE,
-    SEMANTIC_RECALL_PLUGIN_ID, SOURCE_INDEX_CONSENT_SETTING,
+    DEFAULT_SEMANTIC_TOP_K, LOCAL_SOURCE_INDEX_CONSENT_SETTING, MAX_SEMANTIC_MIN_SCORE,
+    MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE, SEMANTIC_RECALL_PLUGIN_ID,
+    SOURCE_INDEX_CONSENT_SETTING,
 };
 pub use index::{index_organizer_points, vectors_db_path, VECTORS_DB_FILE};
 pub use organizer_pairs::{
@@ -117,6 +118,9 @@ pub struct SemanticRecallStatus {
     pub model: String,
     pub model_key: String,
     pub recommended_min_score: f64,
+    pub model_bundled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_state: Option<String>,
     pub has_embedding_api_key: bool,
     pub effective_key_source: String,
     pub total_nodes: usize,
@@ -145,24 +149,25 @@ pub fn inspect_semantic_status(
     let model_key = cfg.model_key();
     let (has_embedding_api_key, key_source) =
         resolve_embedding_api_key_passive(ks_home, project_root, &saved, &cfg);
-    let norm_url_opt = cfg.normalized_base_url().ok();
-    let url_ok = norm_url_opt.is_some();
-    let has_remote_key = matches!(
-        key_source,
-        ResolvedKeySource::DedicatedSecret | ResolvedKeySource::Env | ResolvedKeySource::ByokReused
-    );
-    let transport_ok = norm_url_opt
-        .as_deref()
-        .is_some_and(|u| check_transport_security(cfg.provider, u, has_remote_key).is_ok());
-    let env_ok =
-        cfg.api_key_env.trim().is_empty() || validate_api_key_env_name(&cfg.api_key_env).is_ok();
-    let auth_ok = match cfg.provider {
-        SemanticProviderKind::Ollama => true,
-        SemanticProviderKind::OpenaiCompat => {
-            has_remote_key || norm_url_opt.as_deref().is_some_and(is_loopback_http_url)
-        }
-    };
-    let configured = url_ok && transport_ok && env_ok && !cfg.model.trim().is_empty() && auth_ok;
+    let builtin = cfg.provider == SemanticProviderKind::Builtin;
+    let configured = builtin
+        || cfg.normalized_base_url().is_ok_and(|url| {
+            let has_remote_key = matches!(
+                key_source,
+                ResolvedKeySource::DedicatedSecret
+                    | ResolvedKeySource::Env
+                    | ResolvedKeySource::ByokReused
+            );
+            let auth_ok = cfg.provider != SemanticProviderKind::OpenaiCompat
+                || has_remote_key
+                || is_loopback_http_url(&url);
+            let env_ok = cfg.api_key_env.trim().is_empty()
+                || validate_api_key_env_name(&cfg.api_key_env).is_ok();
+            auth_ok
+                && env_ok
+                && !cfg.model.trim().is_empty()
+                && check_transport_security(cfg.provider, &url, has_remote_key).is_ok()
+        });
 
     let profile = cfg.model_profile();
     let snap = project_root
@@ -186,6 +191,8 @@ pub fn inspect_semantic_status(
         model: cfg.model,
         model_key,
         recommended_min_score: profile.default_min_score,
+        model_bundled: cfg!(feature = "bundled-model"),
+        model_state: builtin.then(|| crate::embedding::model_state(ks_home).to_owned()),
         has_embedding_api_key,
         effective_key_source: key_source.as_str().to_string(),
         total_nodes,

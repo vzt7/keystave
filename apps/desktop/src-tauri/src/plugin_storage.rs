@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
+use keystave_core::{
+    LOCAL_SOURCE_INDEX_CONSENT_SETTING, SEMANTIC_RECALL_PLUGIN_ID, SOURCE_INDEX_CONSENT_SETTING,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -112,6 +115,8 @@ const SEMANTIC_GLOBAL_ONLY_KEYS: &[&str] = &[
     "reuse_byok_key",
     "autoIndex",
     "auto_index",
+    LOCAL_SOURCE_INDEX_CONSENT_SETTING,
+    SOURCE_INDEX_CONSENT_SETTING,
 ];
 
 fn validate_and_sanitize_nested_maps(
@@ -125,7 +130,7 @@ fn validate_and_sanitize_nested_maps(
         let mut keys_to_drop: Vec<String> = Vec::new();
         for (key, val) in entries.iter() {
             validate_entry_key(key).with_context(|| format!("in {label} for '{plugin_id}'"))?;
-            if plugin_id == keystave_core::SEMANTIC_RECALL_PLUGIN_ID {
+            if plugin_id == SEMANTIC_RECALL_PLUGIN_ID {
                 // Security invariant (P0-2): project-local `.keystave/plugin-state.json` must NEVER
                 // control semantic endpoint, provider, model, or credential selection.
                 if is_project_scope && SEMANTIC_GLOBAL_ONLY_KEYS.contains(&key.as_str()) {
@@ -280,13 +285,26 @@ fn load_global_unlocked(home_dir: &Path) -> Result<GlobalPluginStateFile> {
 
 pub fn save_global(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()> {
     let _lock = GlobalPluginStateLock::acquire(home_dir)?;
-    // Consent markers are monotonic host decisions. Preserve markers written by another
-    // process even when this caller is saving an older full-state snapshot for another setting.
+    // A generic snapshot cannot create grants, erase another process's grants,
+    // or copy a local grant into the external provider's consent map.
+    let current = load_global_unlocked(home_dir)?;
     let mut merged = state.clone();
-    let path = global_file_path(home_dir);
-    if path.is_file() {
-        let current = load_global_unlocked(home_dir)?;
-        merge_source_consent_markers(&current, &mut merged);
+    let settings = merged
+        .settings
+        .entry(SEMANTIC_RECALL_PLUGIN_ID.into())
+        .or_default();
+    for key in [
+        LOCAL_SOURCE_INDEX_CONSENT_SETTING,
+        SOURCE_INDEX_CONSENT_SETTING,
+    ] {
+        settings.remove(key);
+        if let Some(marker) = current
+            .settings
+            .get(SEMANTIC_RECALL_PLUGIN_ID)
+            .and_then(|s| s.get(key))
+        {
+            settings.insert(key.into(), marker.clone());
+        }
     }
     save_global_unlocked(home_dir, &merged)
 }
@@ -299,56 +317,33 @@ fn save_global_unlocked(home_dir: &Path, state: &GlobalPluginStateFile) -> Resul
     write_json_atomic(&global_file_path(home_dir), &normalized)
 }
 
-fn merge_source_consent_markers(
-    current: &GlobalPluginStateFile,
-    incoming: &mut GlobalPluginStateFile,
-) {
-    let Some(existing) = current
-        .settings
-        .get(keystave_core::SEMANTIC_RECALL_PLUGIN_ID)
-        .and_then(|settings| settings.get(keystave_core::SOURCE_INDEX_CONSENT_SETTING))
-        .and_then(Value::as_object)
-    else {
-        return;
-    };
-    let semantic = incoming
-        .settings
-        .entry(keystave_core::SEMANTIC_RECALL_PLUGIN_ID.to_string())
-        .or_default();
-    let marker = semantic
-        .entry(keystave_core::SOURCE_INDEX_CONSENT_SETTING.to_string())
-        .or_insert_with(|| serde_json::json!({}));
-    if !marker.is_object() {
-        *marker = serde_json::json!({});
-    }
-    let target = marker
-        .as_object_mut()
-        .expect("source consent marker is normalized to an object");
-    for (root, granted) in existing {
-        if granted.as_bool() == Some(true) {
-            target.insert(root.clone(), Value::Bool(true));
-        }
-    }
-}
-
-/// Merges the host-only source-index consent marker under a cross-process lock. Generic plugin
-/// saves carry a complete snapshot and can therefore lose a concurrent update. This narrow
-/// read-modify-write path reloads the latest global state while holding the lock first.
+/// Check the confirmation's provider and merge the matching grant under the
+/// same cross-process lock. Report when a saved project opt-in became effective.
 pub fn merge_global_semantic_source_consent(
     home_dir: &Path,
     project_root: &Path,
-) -> Result<GlobalPluginStateFile> {
+    builtin: bool,
+) -> Result<(GlobalPluginStateFile, bool)> {
     let _lock = GlobalPluginStateLock::acquire(home_dir)?;
+    let previous = keystave_core::load_semantic_config(home_dir, Some(project_root));
+    if (previous.provider == keystave_core::SemanticProviderKind::Builtin) != builtin {
+        bail!("Embedding provider changed before source-index consent was saved");
+    }
+    let key = if builtin {
+        LOCAL_SOURCE_INDEX_CONSENT_SETTING
+    } else {
+        SOURCE_INDEX_CONSENT_SETTING
+    };
     let mut state = load_global_unlocked(home_dir)?;
     let root_key = keystave_core::canonical_or_logical_path(project_root)
         .to_string_lossy()
         .into_owned();
     let semantic = state
         .settings
-        .entry(keystave_core::SEMANTIC_RECALL_PLUGIN_ID.to_string())
+        .entry(SEMANTIC_RECALL_PLUGIN_ID.to_string())
         .or_default();
     let marker = semantic
-        .entry(keystave_core::SOURCE_INDEX_CONSENT_SETTING.to_string())
+        .entry(key.to_string())
         .or_insert_with(|| serde_json::json!({}));
     if !marker.is_object() {
         *marker = serde_json::json!({});
@@ -358,7 +353,8 @@ pub fn merge_global_semantic_source_consent(
         .expect("source consent marker is normalized to an object")
         .insert(root_key, serde_json::Value::Bool(true));
     save_global_unlocked(home_dir, &state)?;
-    Ok(state)
+    let next = keystave_core::load_semantic_config(home_dir, Some(project_root));
+    Ok((state, previous.index_sources != next.index_sources))
 }
 
 struct GlobalPluginStateLock {
@@ -669,18 +665,19 @@ mod tests {
 
         let home_a = home.clone();
         let first_a = first.clone();
-        let left =
-            std::thread::spawn(move || merge_global_semantic_source_consent(&home_a, &first_a));
+        let left = std::thread::spawn(move || {
+            merge_global_semantic_source_consent(&home_a, &first_a, true)
+        });
         let home_b = home.clone();
         let second_b = second.clone();
-        let right =
-            std::thread::spawn(move || merge_global_semantic_source_consent(&home_b, &second_b));
+        let right = std::thread::spawn(move || {
+            merge_global_semantic_source_consent(&home_b, &second_b, true)
+        });
         left.join().unwrap().expect("first consent grant");
         right.join().unwrap().expect("second consent grant");
 
         let state = load_global(&home).expect("merged global state");
-        let marker = state.settings[keystave_core::SEMANTIC_RECALL_PLUGIN_ID]
-            [keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+        let marker = state.settings[SEMANTIC_RECALL_PLUGIN_ID][LOCAL_SOURCE_INDEX_CONSENT_SETTING]
             .as_object()
             .expect("consent marker object");
         assert_eq!(marker.len(), 2);
@@ -703,9 +700,17 @@ mod tests {
         fs::create_dir_all(&first).unwrap();
         fs::create_dir_all(&second).unwrap();
 
-        merge_global_semantic_source_consent(&home, &first).unwrap();
+        let mut global = GlobalPluginStateFile::default();
+        global
+            .settings
+            .entry(SEMANTIC_RECALL_PLUGIN_ID.into())
+            .or_default()
+            .insert("provider".into(), json!("ollama"));
+        save_global(&home, &global).unwrap();
+        let (_, changed) = merge_global_semantic_source_consent(&home, &first, false).unwrap();
+        assert!(!changed, "a host grant alone cannot opt in the project");
         let mut stale = load_global(&home).unwrap();
-        merge_global_semantic_source_consent(&home, &second).unwrap();
+        merge_global_semantic_source_consent(&home, &second, false).unwrap();
         stale
             .settings
             .entry("ext.risk-radar".to_string())
@@ -714,10 +719,91 @@ mod tests {
         save_global(&home, &stale).unwrap();
 
         let state = load_global(&home).unwrap();
-        let marker = state.settings[keystave_core::SEMANTIC_RECALL_PLUGIN_ID]
-            [keystave_core::SOURCE_INDEX_CONSENT_SETTING]
+        let marker = state.settings[SEMANTIC_RECALL_PLUGIN_ID][SOURCE_INDEX_CONSENT_SETTING]
             .as_object()
             .expect("consent marker object");
         assert_eq!(marker.len(), 2);
+    }
+
+    #[test]
+    fn local_and_external_grants_require_matching_confirmations_and_survive_generic_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join("project");
+        let mut opt_in = ProjectPluginStateFile::default();
+        let toggles = opt_in
+            .settings
+            .entry(SEMANTIC_RECALL_PLUGIN_ID.into())
+            .or_default();
+        toggles.insert("indexLocalSources".into(), json!(true));
+        toggles.insert("indexSources".into(), json!(true));
+        save_project(&project, &opt_in).unwrap();
+        let key = project
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut generic = GlobalPluginStateFile::default();
+        generic
+            .enabled_map
+            .insert(SEMANTIC_RECALL_PLUGIN_ID.into(), true);
+        let cfg = || keystave_core::load_semantic_config(&home, Some(&project));
+        let merge = |builtin| merge_global_semantic_source_consent(&home, &project, builtin);
+        for (builtin, provider, marker) in [
+            (true, "builtin", LOCAL_SOURCE_INDEX_CONSENT_SETTING),
+            (false, "ollama", SOURCE_INDEX_CONSENT_SETTING),
+        ] {
+            let settings = generic
+                .settings
+                .entry(SEMANTIC_RECALL_PLUGIN_ID.into())
+                .or_default();
+            settings.insert("provider".into(), json!(provider));
+            settings.insert(marker.into(), json!({(key.clone()): true}));
+            save_global(&home, &generic).unwrap();
+            assert!(!cfg().index_sources);
+            assert!(merge(!builtin).is_err());
+            assert!(!cfg().index_sources);
+            let (granted, changed) = merge(builtin).unwrap();
+            assert!(changed && cfg().index_sources);
+            assert_eq!(
+                granted.settings[SEMANTIC_RECALL_PLUGIN_ID][marker][&key],
+                true
+            );
+            assert!(!merge(builtin).unwrap().1);
+            generic.settings.remove(SEMANTIC_RECALL_PLUGIN_ID);
+        }
+        save_global(&home, &GlobalPluginStateFile::default()).unwrap();
+        let state = load_global(&home).unwrap();
+        for marker in [
+            LOCAL_SOURCE_INDEX_CONSENT_SETTING,
+            SOURCE_INDEX_CONSENT_SETTING,
+        ] {
+            assert_eq!(
+                state.settings[SEMANTIC_RECALL_PLUGIN_ID][marker][&key],
+                true
+            );
+        }
+    }
+
+    #[test]
+    fn project_state_rejects_both_host_only_consent_maps_and_drops_planted_keys() {
+        let project = tempfile::tempdir().unwrap();
+        for key in [
+            LOCAL_SOURCE_INDEX_CONSENT_SETTING,
+            SOURCE_INDEX_CONSENT_SETTING,
+        ] {
+            let mut state = ProjectPluginStateFile::default();
+            let settings = state
+                .settings
+                .entry(SEMANTIC_RECALL_PLUGIN_ID.into())
+                .or_default();
+            settings.insert(key.into(), json!({"forged": true}));
+            settings.insert("topK".into(), json!(7));
+            assert!(save_project(project.path(), &state).is_err());
+            write_json_atomic(&project_file_path(project.path()), &state).unwrap();
+            let loaded = load_project(project.path()).unwrap();
+            assert!(!loaded.settings[SEMANTIC_RECALL_PLUGIN_ID].contains_key(key));
+            assert_eq!(loaded.settings[SEMANTIC_RECALL_PLUGIN_ID]["topK"], 7);
+        }
     }
 }

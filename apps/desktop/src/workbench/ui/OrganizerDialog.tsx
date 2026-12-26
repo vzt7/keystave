@@ -14,6 +14,7 @@ import { acknowledgeReview, configureOrganizer, pauseOrganizer, organizerStore, 
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
+import { readHostSemanticSettings } from "../core/semanticSourceConsent.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
@@ -169,12 +170,16 @@ export function OrganizerDialog(props: Props) {
   const scope = state.project;
   const model = modelLabel(snapshot);
   const plugin = wb.pluginHost?.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.enabled;
-  // The plugin may have been enabled since the first status poll. Only
-  // suggest it on initial setup. Existing grants keep their saved choice.
-  const initialRetrieval = !state.enabled && !state.configured && plugin ? "plugin" : state.retrieval;
+  const builtin = plugin && readHostSemanticSettings(wb.pluginHost).provider === "builtin";
+  // Prefer independent local matching for E5. Existing grants keep their saved choice.
+  const initialRetrieval = state.enabled || state.configured
+    ? state.retrieval
+    : plugin && !builtin ? "plugin" : "local";
   const [retrieval, setRetrieval] = useState<Retrieval>(initialRetrieval);
   const needsPlugin = retrieval === "plugin" && !plugin;
-  const bundledHint = state.model_bundled ? t(`organizer.bundledHint.${retrieval}`) : undefined;
+  const matchingHint = state.model_bundled
+    ? t(`organizer.bundledHint.${retrieval}`)
+    : retrieval === "plugin" && builtin ? t("organizer.builtinPluginHint") : undefined;
   const reviewLabel = tf("organizer.review", { n: state.review.length });
   const project = activeProjectDisplayLabel(snapshot);
   const previous = useMemo(() => selectionOf(state), [state.folder, state.capture, state.rules]);
@@ -261,9 +266,9 @@ export function OrganizerDialog(props: Props) {
                   <SelectItem key={mode} value={mode}>{t(`organizer.retrieval.${mode}`)}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            {retrieval === "local" && <small>{bundledHint ?? t("organizer.downloadHint")}</small>}
+            {retrieval === "local" && <small>{matchingHint ?? t("organizer.downloadHint")}</small>}
             {retrieval === "plugin" && <div className="ks-org-row justify-between">
-              <p>{needsPlugin ? t("organizer.enablePlugin") : bundledHint ?? t("organizer.pluginHint")}</p>
+              <p>{needsPlugin ? t("organizer.enablePlugin") : matchingHint ?? t("organizer.pluginHint")}</p>
               <Button variant="ghost" size="sm" onClick={() => { close(); openSettingsModalAtTab("plugins"); }}>
                 {t("organizer.pluginSettings")}<Icon name="arrowRight" />
               </Button>
@@ -284,8 +289,8 @@ export function OrganizerDialog(props: Props) {
               {model && <span className="ks-capture-model"><Icon name="chip" />{model}</span>}
               <p>{t("organizer.disclosure")}</p>
               <p>{t("organizer.cost")}</p>
-              <p>{bundledHint ?? t(`organizer.retrievalHint.${retrieval}`)}</p>
-              {plugin && <p>{t("organizer.vectorDisclosure")}</p>}
+              <p>{matchingHint ?? t(`organizer.retrievalHint.${retrieval}`)}</p>
+              {plugin && <p>{t(builtin ? "organizer.localVectorDisclosure" : "organizer.vectorDisclosure")}</p>}
             </div>
           </>}
           {screen === "pause" && <p>{tf("organizer.pauseHint", { folder: capture })}</p>}

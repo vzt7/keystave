@@ -13,6 +13,7 @@ use crate::projects::has_project_vault_markers;
 use super::profile::{model_profile, ModelProfile};
 
 pub const SEMANTIC_RECALL_PLUGIN_ID: &str = "ext.semantic-recall";
+pub const BUILTIN_EMBED_MODEL: &str = "multilingual-e5-small";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
 pub const DEFAULT_OLLAMA_EMBED_MODEL: &str = "bge-m3";
 pub const DEFAULT_OPENAI_EMBED_BASE_URL: &str = "https://api.openai.com/v1";
@@ -22,8 +23,9 @@ pub const MAX_SEMANTIC_TOP_K: usize = 32;
 pub const DEFAULT_SEMANTIC_MIN_SCORE: f64 = 0.48;
 pub const MIN_SEMANTIC_MIN_SCORE: f64 = 0.20;
 pub const MAX_SEMANTIC_MIN_SCORE: f64 = 0.90;
-/// Host-only consent marker for project-level `indexSources` opt-in. The marker lives in the
-/// global plugin state and is keyed by the canonical project root, never in project files.
+/// Local and service source indexing each require a host-only confirmation.
+/// Both maps are keyed by canonical project root, never stored in project files.
+pub const LOCAL_SOURCE_INDEX_CONSENT_SETTING: &str = "indexSourcesLocalConsent";
 pub const SOURCE_INDEX_CONSENT_SETTING: &str = "indexSourcesConsent";
 
 /// Ancestor-aware canonicalization: resolves relative paths against the current working directory,
@@ -130,6 +132,7 @@ pub fn is_untrusted_project_ks_home(ks_home: &Path, project_root: Option<&Path>)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SemanticProviderKind {
+    Builtin,
     Ollama,
     OpenaiCompat,
 }
@@ -137,6 +140,7 @@ pub enum SemanticProviderKind {
 impl SemanticProviderKind {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "builtin" => Some(Self::Builtin),
             "ollama" => Some(Self::Ollama),
             "openai_compat" | "openai-compat" | "openai" => Some(Self::OpenaiCompat),
             _ => None,
@@ -145,6 +149,7 @@ impl SemanticProviderKind {
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Builtin => "builtin",
             Self::Ollama => "ollama",
             Self::OpenaiCompat => "openai_compat",
         }
@@ -152,6 +157,7 @@ impl SemanticProviderKind {
 
     pub const fn default_base_url(self) -> &'static str {
         match self {
+            Self::Builtin => "",
             Self::Ollama => DEFAULT_OLLAMA_BASE_URL,
             Self::OpenaiCompat => DEFAULT_OPENAI_EMBED_BASE_URL,
         }
@@ -159,6 +165,7 @@ impl SemanticProviderKind {
 
     pub const fn default_model(self) -> &'static str {
         match self {
+            Self::Builtin => BUILTIN_EMBED_MODEL,
             Self::Ollama => DEFAULT_OLLAMA_EMBED_MODEL,
             Self::OpenaiCompat => DEFAULT_OPENAI_EMBED_MODEL,
         }
@@ -183,17 +190,26 @@ pub struct SemanticRecallConfig {
     pub index_sources: bool,
 }
 
+fn builtin_profile() -> ModelProfile {
+    // Centering and language-axis removal spread out local E5 scores.
+    // Remote E5 models still use their own uncalibrated profile.
+    ModelProfile {
+        default_min_score: 0.20,
+        ..model_profile(BUILTIN_EMBED_MODEL)
+    }
+}
+
 impl Default for SemanticRecallConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            provider: SemanticProviderKind::Ollama,
-            base_url: DEFAULT_OLLAMA_BASE_URL.to_string(),
-            model: DEFAULT_OLLAMA_EMBED_MODEL.to_string(),
-            reuse_byok_key: true,
+            provider: SemanticProviderKind::Builtin,
+            base_url: String::new(),
+            model: BUILTIN_EMBED_MODEL.to_string(),
+            reuse_byok_key: false,
             api_key_env: String::new(),
             top_k: DEFAULT_SEMANTIC_TOP_K,
-            min_score: DEFAULT_SEMANTIC_MIN_SCORE,
+            min_score: builtin_profile().default_min_score,
             min_score_explicit: false,
             auto_index: true,
             index_sources: false,
@@ -203,10 +219,17 @@ impl Default for SemanticRecallConfig {
 
 impl SemanticRecallConfig {
     pub fn model_profile(&self) -> ModelProfile {
-        model_profile(&self.model)
+        if self.provider == SemanticProviderKind::Builtin {
+            builtin_profile()
+        } else {
+            model_profile(&self.model)
+        }
     }
 
     pub fn model_key(&self) -> String {
+        if self.provider == SemanticProviderKind::Builtin {
+            return crate::embedding::RETRIEVAL_MODEL_KEY.to_owned();
+        }
         // The same model name can expose different embedding spaces behind different
         // OpenAI-compatible gateways or Ollama hosts. Include the normalized endpoint so a
         // provider switch cannot silently compare query vectors from one endpoint with document
@@ -245,6 +268,9 @@ impl SemanticRecallConfig {
         if let Some(ref raw_provider) = ov.provider {
             if let Some(p) = SemanticProviderKind::parse(raw_provider) {
                 let changed = p != self.provider;
+                if changed && self.provider == SemanticProviderKind::Builtin {
+                    self.reuse_byok_key = true;
+                }
                 self.provider = p;
                 if changed && ov.base_url.is_none() {
                     self.base_url = p.default_base_url().to_string();
@@ -275,6 +301,12 @@ impl SemanticRecallConfig {
         }
         if let Some(ref env) = ov.api_key_env {
             self.api_key_env = env.trim().to_string();
+        }
+        if self.provider == SemanticProviderKind::Builtin {
+            self.model = BUILTIN_EMBED_MODEL.to_owned();
+            self.base_url.clear();
+            self.api_key_env.clear();
+            self.reuse_byok_key = false;
         }
         if let Some(top_k) = ov.top_k {
             self.top_k = top_k.clamp(1, MAX_SEMANTIC_TOP_K);
@@ -366,6 +398,7 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
         return cfg;
     }
 
+    let mut consent = false;
     let global_path = ks_home.join("plugins.json");
     if let Ok(raw) = fs::read_to_string(&global_path) {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
@@ -382,6 +415,8 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
                 .and_then(|s| s.get(SEMANTIC_RECALL_PLUGIN_ID))
             {
                 apply_settings_json(&mut cfg, settings, false);
+                consent = project_root
+                    .is_some_and(|root| has_source_consent(settings, cfg.provider, root));
             }
         }
     }
@@ -398,28 +433,38 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
                 }
             }
         }
-        if cfg.index_sources && !source_index_consent_granted(ks_home, root) {
-            cfg.index_sources = false;
-        }
+        cfg.index_sources &= consent;
     }
 
     cfg
 }
 
 pub fn source_index_consent_granted(ks_home: &Path, project_root: &Path) -> bool {
-    let key = canonical_or_logical_path(project_root)
-        .to_string_lossy()
-        .into_owned();
+    if is_untrusted_project_ks_home(ks_home, Some(project_root)) {
+        return false;
+    }
     let Ok(raw) = fs::read_to_string(ks_home.join("plugins.json")) else {
         return false;
     };
     let Ok(val) = serde_json::from_str::<Value>(&raw) else {
         return false;
     };
-    val.get("settings")
-        .and_then(|settings| settings.get(SEMANTIC_RECALL_PLUGIN_ID))
-        .and_then(|semantic| semantic.get(SOURCE_INDEX_CONSENT_SETTING))
-        .and_then(|consents| consents.get(&key))
+    let settings = &val["settings"][SEMANTIC_RECALL_PLUGIN_ID];
+    let mut cfg = SemanticRecallConfig::default();
+    apply_settings_json(&mut cfg, settings, false);
+    has_source_consent(settings, cfg.provider, project_root)
+}
+
+fn has_source_consent(settings: &Value, provider: SemanticProviderKind, root: &Path) -> bool {
+    let marker = if provider == SemanticProviderKind::Builtin {
+        LOCAL_SOURCE_INDEX_CONSENT_SETTING
+    } else {
+        SOURCE_INDEX_CONSENT_SETTING
+    };
+    let key = canonical_or_logical_path(root);
+    settings
+        .get(marker)
+        .and_then(|consents| consents.get(key.to_string_lossy().as_ref()))
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
@@ -447,6 +492,16 @@ fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value, tuning_only:
         if let Some(s) = obj.get("model").and_then(Value::as_str) {
             ov.model = Some(s.to_string());
         }
+        // Before Builtin, changing an implicit Ollama endpoint or model
+        // did not necessarily persist the provider selector.
+        if ov.provider.is_none()
+            && [ov.base_url.as_deref(), ov.model.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|s| !s.trim().is_empty())
+        {
+            ov.provider = Some("ollama".to_string());
+        }
         if let Some(b) = obj
             .get("reuseByokKey")
             .or_else(|| obj.get("reuse_byok_key"))
@@ -470,9 +525,14 @@ fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value, tuning_only:
         }
     }
     if tuning_only {
+        let (key, alias) = if cfg.provider == SemanticProviderKind::Builtin {
+            ("indexLocalSources", "index_local_sources")
+        } else {
+            ("indexSources", "index_sources")
+        };
         if let Some(b) = obj
-            .get("indexSources")
-            .or_else(|| obj.get("index_sources"))
+            .get(key)
+            .or_else(|| obj.get(alias))
             .and_then(Value::as_bool)
         {
             ov.index_sources = Some(b);
@@ -613,6 +673,11 @@ pub fn normalize_base_url(provider: SemanticProviderKind, raw_url: &str) -> Resu
     };
     let clean_path = raw_path.trim_end_matches('/');
     let final_path = match provider {
+        SemanticProviderKind::Builtin => {
+            return Err(KeystaveError::InvalidInput(
+                "Built-in E5 has no endpoint".into(),
+            ))
+        }
         SemanticProviderKind::Ollama => clean_path
             .strip_suffix("/api/embed")
             .or_else(|| clean_path.strip_suffix("/api/embeddings"))
@@ -721,6 +786,42 @@ mod tests {
             true
         )
         .is_ok());
+    }
+
+    #[test]
+    fn builtin_is_fixed_and_legacy_service_settings_keep_their_provider() {
+        let mut cfg = SemanticRecallConfig::default();
+        assert!(!cfg.enabled);
+        assert_eq!(cfg.provider, SemanticProviderKind::Builtin);
+        let builtin_key = cfg.model_key();
+        assert_ne!(builtin_key, crate::embedding::MODEL);
+        assert_eq!(cfg.min_score, 0.20);
+        assert_eq!(model_profile(BUILTIN_EMBED_MODEL).default_min_score, 0.72);
+        apply_settings_json(
+            &mut cfg,
+            &json!({
+                "provider": "builtin", "baseUrl": "https://example.org",
+                "model": "different", "reuseByokKey": true, "apiKeyEnv": "UNUSED",
+            }),
+            false,
+        );
+        assert_eq!(cfg.model, BUILTIN_EMBED_MODEL);
+        assert!(cfg.base_url.is_empty() && cfg.api_key_env.is_empty() && !cfg.reuse_byok_key);
+        assert_eq!(builtin_key, cfg.model_key());
+        for settings in [
+            json!({"provider": "ollama"}),
+            json!({"baseUrl": "http://localhost:19833"}),
+            json!({"model": BUILTIN_EMBED_MODEL}),
+        ] {
+            let mut old = SemanticRecallConfig::default();
+            apply_settings_json(&mut old, &settings, false);
+            assert_eq!(old.provider, SemanticProviderKind::Ollama);
+            assert_ne!(old.model_key(), builtin_key);
+        }
+        apply_settings_json(&mut cfg, &json!({"provider": "openai_compat"}), false);
+        assert_eq!(cfg.model, DEFAULT_OPENAI_EMBED_MODEL);
+        assert_eq!(cfg.min_score, 0.30);
+        assert!(cfg.reuse_byok_key);
     }
 
     #[test]

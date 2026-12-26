@@ -1,4 +1,5 @@
 // Workbench wire contract. Regenerate the host declarations with pnpm --filter @keystave/desktop sync:ipc.
+import type { SemanticProvider } from "../../plugins/semanticRecallPlugin.ts";
 import type { ExternalRecallSeedPayload, UpsertNodeInput, WhatIfBatchReceipt } from "../../piHostTools.ts";
 import type {
   ModeChangePreview, ModeDraftValidation, ModeLibraryEntry, ModeSchemaManifest, ProjectDirectoryInspection,
@@ -15,7 +16,7 @@ export type UpsertStructuredNodeInput = Omit<UpsertNodeInput, "id" | "event_time
 
 export interface SemanticConfigOverridePayload {
   enabled?: boolean;
-  provider?: "ollama" | "openai_compat" | string;
+  provider?: SemanticProvider;
   base_url?: string;
   model?: string;
   reuse_byok_key?: boolean;
@@ -23,16 +24,19 @@ export interface SemanticConfigOverridePayload {
   top_k?: number;
   min_score?: number;
   auto_index?: boolean;
+  index_sources?: boolean;
 }
 
 export interface SemanticRecallStatusResult {
   enabled: boolean;
   configured: boolean;
-  provider: "ollama" | "openai_compat";
+  provider: SemanticProvider;
   base_url: string;
   model: string;
   model_key: string;
   recommended_min_score: number;
+  model_bundled: boolean;
+  model_state?: "ready" | "downloading" | "offline" | "missing";
   has_embedding_api_key: boolean;
   effective_key_source: "local" | "dedicated_secret" | "env" | "byok_reused" | "none" | string;
   total_nodes: number;
@@ -45,7 +49,7 @@ export interface SemanticRecallStatusResult {
 
 export interface SemanticRecallTestResult {
   ok: boolean;
-  provider: "ollama" | "openai_compat";
+  provider: SemanticProvider;
   model: string;
   dims: number;
   latency_ms: number;

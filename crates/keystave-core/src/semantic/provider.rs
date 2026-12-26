@@ -16,7 +16,7 @@ use crate::projects;
 use super::config::{canonical_or_logical_path, load_semantic_config, SEMANTIC_RECALL_PLUGIN_ID};
 use super::scheduler::schedule_cli_background_sync;
 use super::search::{collect_query_phrases, search_semantic_seeds_detailed, SemanticQueryVecCache};
-use super::source_index::search_source_vectors;
+use super::source_index::prefetch_source_vectors;
 
 /// Precomputed semantic seeds collected off the `WorkbenchController` mutex before handling
 /// `POST /api/mcp` `keystave_recall` requests, preventing network I/O from stalling desktop IPC.
@@ -187,14 +187,9 @@ pub fn prefetch_mcp_recall_seeds(
         )
         .unwrap_or_default();
         precomputed.insert(&root, seeds);
-        let cfg = load_semantic_config(ks_home, Some(&root));
         let source_query = collect_query_phrases(&req).join(" ");
-        let source_hits = if cfg.index_sources {
-            search_source_vectors(&root, ks_home, true, &source_query, None, None, None)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let (source_hits, sources_need_bg) =
+            prefetch_source_vectors(&root, ks_home, &source_query).unwrap_or_default();
         precomputed.insert_source_hits(
             &root,
             source_hits
@@ -208,17 +203,8 @@ pub fn prefetch_mcp_recall_seeds(
                 })
                 .collect(),
         );
-        if needs_bg {
+        if needs_bg || sources_need_bg {
             needs_bg_roots.push((canonical_or_logical_path(&root), needs_force));
-        }
-        if !needs_bg
-            && cfg.enabled
-            && cfg.auto_index
-            && cfg.index_sources
-            && !source_query.is_empty()
-            && !super::source_index::source_vectors_db_path(&root).is_file()
-        {
-            needs_bg_roots.push((canonical_or_logical_path(&root), false));
         }
     }
 

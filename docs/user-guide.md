@@ -26,13 +26,15 @@ Detailed guide to capturing notes, configuring Auto-organize, matching options, 
 
 ## Semantic matching and model editions
 
-**Built-in semantic matching.** Both desktop editions use the same model for **Built-in semantic matching**. **Model included** works without a separate model download. **On demand** downloads about 129 MiB from [Hugging Face](https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78) on first use and shares a 72 MiB cache across projects. The download sends no notes or provider credentials. In-app updates keep your edition.
+**Search by meaning in Chat and MCP.** Turn on **Semantic Recall** in **Settings → Plugins** to add semantic search to keyword results. New configurations use multilingual E5 on your device. No embedding API key is needed. Both Chat and external MCP clients use this setting. A question in English can find a point written in Chinese. Leave the minimum score blank for the recommended threshold. Auto-organize works with the plugin off.
+
+**Built-in semantic matching.** Auto-organize and Semantic Recall share the same E5 model files. Each builds its own index for its task. **Model included** works without a separate model download. **On demand** downloads about 129 MiB from [Hugging Face](https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78) on first use and shares a 72 MiB cache across projects. The download sends no notes or provider credentials. In-app updates keep your edition.
 
 **While the model downloads.** Keystave can extract points and check keyword matches as long as your configured agent model is reachable. Failed downloads retry automatically. When the model and index are ready, Keystave checks newly discovered candidates and reuses decisions about unchanged points. Organizing a large library can still take many model calls.
 
-**Using your own embedding model.** Choose **Semantic Recall plugin** in **Organization settings**. New setups suggest it if the plugin is already enabled. Existing projects keep their saved choice. Both the plugin and **Keywords only** skip the on-demand download.
+**Using your own embedding model.** Select Ollama or an OpenAI-compatible service in **Semantic Recall**. Existing service configurations are preserved. To use that index for Auto-organize, select **Semantic Recall plugin** in **Organization settings**. New setups suggest this when the plugin is enabled with an external service. Existing projects keep their saved choice. **Keywords only** skips embeddings for Auto-organize.
 
-**Optional source indexing.** The plugin can use its graph index alone. Enabling **Index sources notes** separately allows the embedding endpoint to receive chunks of eligible notes across the **whole project**, including folders outside Auto-organize. Leave **Auto Incremental Index** on to keep the plugin index current.
+**Optional source indexing.** By default the plugin searches structured points. To include original notes and line references, enable **Index sources notes locally** for this project. The separate **Index sources notes** permission applies when using an embedding service. Local approval never authorizes sending notes to a service. Leave **Auto Incremental Index** on to keep the plugin index current.
 
 ## Reviewing changes and exploring the canvas
 
@@ -61,7 +63,7 @@ Auto-organize writes to `.keystave/cases/organized-notes.md` and leaves the sour
 
 **Chat.** In Chat, the selected model can receive your message, project context and tool results. When the agent reads a document, the result includes its full text. A single turn can include several documents. You can use a local model. External clients handle information according to their own settings.
 
-**Optional source indexing.** If you enable **Index sources notes** in the **Semantic Recall plugin**, your embedding endpoint can receive chunks of eligible notes across the **whole project**, including folders outside Auto-organize.
+**Optional source indexing.** Built-in E5 computes embeddings on your device. A configured embedding service receives queries and structured point text. Enabling **Index sources notes** also lets the service receive chunks of eligible notes across the **whole project**, including folders outside Auto-organize. Switching back to a service restores its own saved permission.
 
 ## External agents and MCP
 

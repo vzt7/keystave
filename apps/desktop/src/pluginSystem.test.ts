@@ -18,6 +18,7 @@ import {
   evaluateSceneRiskAssessments,
   formatPluginAgentMarkdownToHtml,
   getOrBuildVaultGraphIndex,
+  normalizeSemanticRecallSettings,
   sanitizePluginHtmlFragment,
 } from "./pluginSystem.ts";
 import { KeystavePiAgentRuntime } from "./piAgentRuntime.ts";
@@ -5118,6 +5119,93 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
   midFlightNextProject = "";
   const closedMidFlight = await host2.collectRecallSeeds({ ...queryCtx, projectId: "default" });
   assert.deepStrictEqual(closedMidFlight, []);
+});
+
+test("ext.semantic-recall preserves legacy Ollama settings and isolates built-in E5", () => {
+  assert.equal(normalizeSemanticRecallSettings({}).provider, "builtin");
+  assert.equal(normalizeSemanticRecallSettings({ baseUrl: " ", model: "" }).provider, "builtin");
+  assert.equal(normalizeSemanticRecallSettings({ baseUrl: "http://localhost:9911" }).provider, "ollama");
+  assert.equal(normalizeSemanticRecallSettings({ model: "bge-m3" }).provider, "ollama");
+  const openai = normalizeSemanticRecallSettings({ provider: "openai_compat" });
+  assert.equal(openai.model, "text-embedding-3-small");
+  assert.equal(openai.baseUrl, "https://api.openai.com/v1");
+  const local = normalizeSemanticRecallSettings({ ...openai, provider: "builtin", apiKeyEnv: "VECTORS_KEY" });
+  assert.equal(local.model, "multilingual-e5-small");
+  assert.equal(local.baseUrl, "");
+  assert.equal(local.apiKeyEnv, "");
+  assert.equal(local.reuseByokKey, false);
+});
+
+test("ext.semantic-recall uses the host provider and independent local and external source grants", async () => {
+  const globals = globalThis as Record<string, unknown>;
+  const previous = globals.window;
+  const id = SEMANTIC_RECALL_PLUGIN_ID;
+  const root = "/proj-mock";
+  const merges: unknown[] = [];
+  globals.window = {
+    __TAURI_INTERNALS__: {
+      invoke: async (command: string, args: Record<string, unknown>) => {
+        if (command === "plugin_state_load") {
+          return {
+            global: { enabled_map: { [id]: true }, settings: {} },
+            project_id: "proj-mock", project_root: root,
+            // A project cannot set the endpoint, provide its own consent or choose a backend.
+            project: { settings: { [id]: {
+              provider: "openai_compat", model: "forged", baseUrl: "https://example.org",
+              indexLocalSources: true, indexSources: true,
+              indexSourcesConsent: { [root]: true }, indexSourcesLocalConsent: { [root]: true },
+            } } },
+          };
+        }
+        if (command === "plugin_state_merge_source_index_consent") {
+          merges.push(args);
+          const key = args.builtin ? "indexSourcesLocalConsent" : "indexSourcesConsent";
+          return { settings: { [id]: { [key]: { [root]: true } } } };
+        }
+      },
+    },
+  };
+  try {
+    const env = createMockEnvironment({ ...createMockSnapshot(), active_project_root: root });
+    env.persistenceBackend = createTauriPluginPersistenceBackend();
+    const host = new KeystavePluginHost(env);
+    const requests: SemanticSeedsHostRequest[] = [];
+    host.registerBuiltinPlugins([createSemanticRecallExtensionPlugin({
+      fetchSeeds: async (request) => { requests.push(request); return []; },
+    })]);
+    await host.hydratePersistenceFromHost("proj-mock", root);
+    const recall = async () => {
+      await host.collectRecallSeeds({
+        projectId: "proj-mock", branchId: "main", query: "latency",
+        queries: [], entities: [], caseIds: [], tags: [], limit: 10,
+      });
+      return requests.pop()!.settings_override;
+    };
+    const initial = await recall();
+    assert.equal(initial.provider, "builtin");
+    assert.equal(initial.model, "multilingual-e5-small");
+    assert.equal(initial.base_url, "");
+    assert.equal(initial.index_sources, false);
+    assert.equal(await host.mergeSemanticSourceIndexConsent(root, true), true);
+    assert.equal((await recall()).index_sources, true);
+    host.setPluginSetting(id, "provider", "ollama");
+    const external = await recall();
+    assert.equal(external.provider, "ollama");
+    assert.equal(external.model, "bge-m3");
+    assert.equal(external.index_sources, false);
+    assert.equal(await host.mergeSemanticSourceIndexConsent(root, false), true);
+    assert.equal((await recall()).index_sources, true);
+    assert.deepEqual(merges, [
+      { projectRoot: root, builtin: true }, { projectRoot: root, builtin: false },
+    ]);
+    host.setPluginSetting(id, "indexLocalSources", false, { scope: "project" });
+    host.setPluginSetting(id, "provider", "builtin");
+    assert.equal((await recall()).index_sources, false);
+    await host.flushPersistence();
+  } finally {
+    if (previous === undefined) delete globals.window;
+    else globals.window = previous;
+  }
 });
 
 test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecall, forwards normalized settings, and fails open", async () => {

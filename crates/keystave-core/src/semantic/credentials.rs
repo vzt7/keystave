@@ -121,7 +121,7 @@ pub(super) fn resolve_embedding_api_key_passive(
     saved: &SemanticRecallConfig,
     effective: &SemanticRecallConfig,
 ) -> (bool, ResolvedKeySource) {
-    if effective.provider == SemanticProviderKind::Ollama {
+    if effective.provider != SemanticProviderKind::OpenaiCompat {
         return (false, ResolvedKeySource::Local);
     }
     if is_untrusted_project_ks_home(ks_home, project_root) {
@@ -190,7 +190,7 @@ pub(super) fn resolve_embedding_api_key_passive(
 }
 
 /// Resolves an authorized embedding API key with strict anti-exfiltration enforcement:
-/// - `ollama` never receives any API key.
+/// - Built-in E5 and `ollama` never receives any API key.
 /// - `draft_api_key` (only from explicit Test Connection form) is used directly when supplied.
 /// - Persisted secrets (`embedding_api_key` bound to its saved origin, or same-origin
 ///   OpenAI-compatible BYOK key when `saved.reuse_byok_key && effective.reuse_byok_key`) and
@@ -205,7 +205,7 @@ pub(super) fn resolve_authorized_api_key(
     norm_url: &str,
     draft_api_key: Option<&str>,
 ) -> Result<(Option<String>, ResolvedKeySource)> {
-    if effective.provider == SemanticProviderKind::Ollama {
+    if effective.provider != SemanticProviderKind::OpenaiCompat {
         return Ok((None, ResolvedKeySource::Local));
     }
     if let Some(draft) = draft_api_key.map(str::trim).filter(|s| !s.is_empty()) {

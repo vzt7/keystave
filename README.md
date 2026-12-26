@@ -39,9 +39,10 @@ See the **[User Guide](docs/user-guide.md)** for full setup, matching options, c
 
 - **Your files stay yours.** Source notes remain plain Markdown in your project folder, ready for your editor, Git and backups. Structured links, alternative scenarios and a rebuildable search index live in `.keystave/` ([files & offline work](docs/user-guide.md#files-offline-work-and-long-notes)).
 - **Auto-organize with on-device matching.** Extracts points with line citations, matches related notes locally across languages, and reviews candidate links with your configured model — or lets you use your own embedding model or keywords only ([setup & matching](docs/user-guide.md#auto-organize-setup-and-scope), [model editions](docs/user-guide.md#semantic-matching-and-model-editions)).
+- **Semantic search in Chat and MCP.** Enable Semantic Recall to find related points across languages with the same on-device E5 model. Original notes require a separate project permission. Auto-organize works independently of the plugin.
 - **Canvas, timeline and What-If.** Follow cited connections yourself, let the agent guide the view, inspect what stood on a given day on the timeline, or test alternatives on a **What-If** branch ([canvas & review](docs/user-guide.md#reviewing-changes-and-exploring-the-canvas)).
 - **Built-in agent and external MCP.** Connect Ollama, LM Studio, or an OpenAI-compatible API, or use Cursor, Codex CLI, OpenCode, DSH or Pi over MCP (writes require confirmation by default). Share canvas selections with **Copy for MCP** and watch external edits live with **Follow MCP** ([external agents & MCP](docs/user-guide.md#external-agents-and-mcp)).
-- **Explicit data boundaries.** Notes stay offline until you authorize Auto-organize or send a Chat message, and every change can be inspected and undone in **History** ([data sent to AI models](docs/user-guide.md#data-sent-to-ai-models)).
+- **Explicit data boundaries.** You choose what the agent and embedding service can access. Every change can be inspected and undone in **History** ([data sent to AI models](docs/user-guide.md#data-sent-to-ai-models)).
 
 <details>
 <summary>CLI and headless MCP</summary>

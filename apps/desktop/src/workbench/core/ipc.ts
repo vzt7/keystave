@@ -204,11 +204,13 @@ export async function savePluginHostState(
 
 export async function mergeSemanticSourceIndexConsent(
   projectRoot: string,
+  builtin: boolean,
 ): Promise<PersistedGlobalPluginStore> {
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) throw new Error("Source-index consent requires the native host");
   const raw = (await tauriInvoke("plugin_state_merge_source_index_consent", {
     projectRoot,
+    builtin,
   })) as {
     version?: number;
     enabled_map?: Record<string, boolean>;

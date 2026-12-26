@@ -1,8 +1,6 @@
 //! The shared cache holds only the three immutable model assets. Neither the
 //! URL nor a cache path comes from a project, the webview, or provider config.
-pub(crate) use super::download::Download;
 use super::{repack, Assets, MODEL};
-use crate::organizer_queue::write_private;
 use anyhow::{ensure, Result};
 use std::{
     cell::Cell,
@@ -10,7 +8,8 @@ use std::{
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
 };
 
 const ORIGIN: &str = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/";
@@ -141,7 +140,11 @@ impl Asset {
         // never cost another full download of the weights.
         check_entry(&dir.parent().unwrap().symlink_metadata()?)?;
         check_entry(&dir.symlink_metadata()?)?;
-        write_private(&path, &bytes)?;
+        use std::io::Write;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&bytes)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&path)?;
         Ok(bytes)
     }
 }
@@ -191,7 +194,7 @@ fn fetch(
             return request(format!("http://127.0.0.1:{port}/{name}"), true);
         }
         let seed = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../assets/organizer")
+            .join("../../assets/organizer")
             .join(name);
         if !example && seed.is_file() {
             return Ok(Box::new(File::open(seed)?));
@@ -230,12 +233,7 @@ fn fetch(
 // File presence is a scheduling hint, never an integrity check. Even a
 // warm start must verify the exact buffers passed to the inference runtime.
 pub(super) fn present(home: &Path) -> bool {
-    let dir = home.join("models").join(MODEL);
-    [WEIGHTS, VOCAB, NORMALIZATION].iter().all(|a| {
-        dir.join(a.name)
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() == a.bytes as u64)
-    })
+    status(home) == "ready"
 }
 
 pub(super) fn cached(home: &Path, stop: &AtomicBool) -> Result<Assets> {
@@ -248,9 +246,83 @@ pub(super) fn cached_tokenizer(home: &Path, stop: &AtomicBool) -> Result<(Vec<u8
     Ok((get(VOCAB)?, get(NORMALIZATION)?))
 }
 
-pub(super) fn load(home: &Path, stop: &AtomicBool) -> Result<Assets> {
+// A different process may repair the same cache after a failed download.
+// A changed timestamp only clears the failed hint. The worker still verifies
+// every digest before it creates a new inference session.
+type Stamp = [Option<SystemTime>; 3];
+
+fn stamp(home: &Path) -> Stamp {
+    let dir = home.join("models").join(MODEL);
+    [WEIGHTS, VOCAB, NORMALIZATION].map(|asset| {
+        let meta = dir.join(asset.name).symlink_metadata().ok()?;
+        if meta.is_file() && meta.len() == asset.bytes as u64 {
+            meta.modified().ok()
+        } else {
+            None
+        }
+    })
+}
+
+enum Transfer {
+    Downloading,
+    Failed(Instant, Stamp),
+    Repair(Stamp),
+}
+
+// Provisioning is serialized across the two consumers. The separate
+// status lock never spans I/O and is safe for settings polls.
+static STATUS: Mutex<Option<(PathBuf, Transfer)>> = Mutex::new(None);
+
+pub(super) fn status(home: &Path) -> &'static str {
+    let current = stamp(home);
+    let slot = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, state)) = slot.as_ref().filter(|(path, _)| path == home) {
+        match state {
+            Transfer::Downloading => return "downloading",
+            Transfer::Failed(_, old) if *old == current => return "offline",
+            Transfer::Repair(old) if *old == current => return "missing",
+            _ => {}
+        }
+    }
+    if current.iter().all(Option::is_some) {
+        "ready"
+    } else {
+        "missing"
+    }
+}
+
+pub(super) fn needs_repair(home: &Path) {
+    let current = stamp(home);
+    let mut slot = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+    if !matches!(*slot, Some((_, Transfer::Downloading))) {
+        *slot = Some((home.to_owned(), Transfer::Repair(current)));
+    }
+}
+
+pub(super) fn provision(home: &Path, stop: &AtomicBool, manual: bool) -> Result<()> {
+    static TRANSFER: Mutex<()> = Mutex::new(());
+    let _guard = TRANSFER.lock().unwrap_or_else(|e| e.into_inner());
+    check(stop)?;
+    {
+        let mut slot = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+        if !manual
+            && matches!(&*slot, Some((path, Transfer::Failed(at, _)))
+            if path == home && at.elapsed() < Duration::from_secs(30))
+        {
+            anyhow::bail!("Local E5 download unavailable, retry later");
+        }
+        *slot = Some((home.to_owned(), Transfer::Downloading));
+    }
     let normalization = Cell::new(None);
-    load_with(home, stop, |name| fetch(name, stop, &normalization))
+    let result = load_with(home, stop, |name| fetch(name, stop, &normalization));
+    let failed = (result.is_err() && !stop.load(Ordering::Acquire)).then(|| {
+        (
+            home.to_owned(),
+            Transfer::Failed(Instant::now(), stamp(home)),
+        )
+    });
+    *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = failed;
+    result.map(drop)
 }
 
 fn load_with(
@@ -274,7 +346,7 @@ mod tests {
     use std::{cell::RefCell, io::Cursor};
 
     fn seed(name: &str) -> Result<Box<dyn Read>> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/organizer");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/organizer");
         Ok(Box::new(File::open(dir.join(name))?))
     }
 
@@ -320,6 +392,17 @@ mod tests {
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
         fs::remove_file(cache.join(WEIGHTS.name)).unwrap();
         assert!(cached_tokenizer(home.path(), &stop).is_ok());
+    }
+
+    #[test]
+    fn another_process_can_repair_a_cache_after_a_failed_load() {
+        let home = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        needs_repair(home.path());
+        assert_eq!(status(home.path()), "missing");
+        drop(load_with(home.path(), &stop, seed).unwrap());
+        assert_eq!(status(home.path()), "ready");
+        assert!(cached(home.path(), &stop).is_ok());
     }
 
     #[test]

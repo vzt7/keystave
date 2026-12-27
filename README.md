@@ -3,10 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/github/v/release/vzt7/keystave?style=flat-square&label=Release&color=27272a" alt="Release" /></a>
-  <a href="https://github.com/vzt7/keystave/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vzt7/keystave/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
-  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-27272a?style=flat-square" alt="Platform: macOS | Windows | Linux" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-27272a?style=flat-square" alt="License: MITNC-1.0" /></a>
+  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/github/v/release/vzt7/keystave?label=release&amp;labelColor=30363D&amp;color=111111" alt="Release" /></a>
+  <a href="https://github.com/vzt7/keystave/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vzt7/keystave/ci.yml?branch=main&amp;label=CI&amp;labelColor=30363D&amp;logo=github&amp;logoColor=white" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111111?labelColor=30363D" alt="License: MITNC-1.0" /></a>
+  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/badge/macOS-000000?logo=apple&amp;logoColor=white" alt="macOS" /></a>
+  <a href="https://github.com/vzt7/keystave/releases"><img src="assets/badges/windows.svg" alt="Windows" /></a>
+  <a href="https://github.com/vzt7/keystave/releases"><img src="assets/badges/linux.svg" alt="Linux" /></a>
 </p>
 
 # Keystave

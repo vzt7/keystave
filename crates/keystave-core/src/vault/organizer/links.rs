@@ -2,9 +2,8 @@
 //! edges. Node fields and the existing edge set always come from Markdown.
 
 use super::{
-    digest, fingerprint, invalid, organized_case, positive_group, read_optional, source_path_guard,
-    AstNode, CaseWrite, OrganizerContextNode, OrganizerEdge, OrganizerState, Result,
-    UpsertCaseRequest, UpsertNodeInput, Vault, CASE, CASE_PATH,
+    digest, fingerprint, invalid, positive_group, read_optional, source_path_guard, AstNode, Cases,
+    OrganizerContextNode, OrganizerEdge, OrganizerState, Result, UpsertNodeInput, Vault,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,8 +61,8 @@ fn owners(states: &BTreeMap<String, OrganizerState>) -> Result<BTreeMap<&str, &s
     Ok(owners)
 }
 
-fn verified(node: &AstNode, state: &OrganizerState) -> Result<bool> {
-    Ok(fingerprint(node, state.path())?
+fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Result<bool> {
+    Ok(fingerprint(node, state.path(), case)?
         .is_some_and(|hash| state.fingerprints.get(&node.id) == Some(&hash)))
 }
 
@@ -157,20 +156,18 @@ impl Vault {
         Ok(nodes)
     }
 
-    /// Preflight the organizer's own file once, before requesting link
+    /// Preflight the organizer's files once, before requesting link
     /// judgments. Source bytes are checked again inside the write transaction.
     pub fn organizer_writable_nodes(
         &self,
         states: &BTreeMap<String, OrganizerState>,
     ) -> Result<BTreeSet<String>> {
         let paths = owners(states)?;
-        let raw = read_optional(&self.mutation_path(CASE_PATH)?)?;
+        let cases = Cases::load(self, paths.keys().copied())?;
         let mut writable = BTreeSet::new();
-        for node in organized_case(raw.as_deref())? {
-            if let Some(path) = paths.get(node.id.as_str()) {
-                if verified(&node, &states[*path])? {
-                    writable.insert(node.id);
-                }
+        for (id, (case, node)) in cases.nodes {
+            if verified(&node, &states[paths[id.as_str()]], &case)? {
+                writable.insert(id);
             }
         }
         Ok(writable)
@@ -253,12 +250,14 @@ impl Vault {
         self.with_write_batch(|vault| {
             vault.check_link_sources(states)?;
             vault.sync_all()?;
-            let before = read_optional(&vault.mutation_path(CASE_PATH)?)?;
-            let managed: BTreeMap<_, _> = organized_case(before.as_deref())?
-                .into_iter()
-                .filter(|n| expected.contains_key(&n.id))
-                .map(|n| (n.id.clone(), n))
-                .collect();
+            let mut cases = Cases::load(
+                vault,
+                expected
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|id| paths.contains_key(*id)),
+            )?;
+            let managed = &cases.nodes;
             for (id, revision) in expected {
                 let node = vault
                     .organizer_candidate(id)?
@@ -267,10 +266,10 @@ impl Vault {
                     return Err(invalid("related node changed during link review"));
                 }
                 if let Some(path) = paths.get(id.as_str()) {
-                    let previous = managed
+                    let (case, previous) = managed
                         .get(id)
                         .ok_or_else(|| invalid("missing managed node"))?;
-                    if !verified(previous, &states[*path])? {
+                    if !verified(previous, &states[*path], case)? {
                         return Err(invalid("managed node changed during link review"));
                     }
                 }
@@ -296,7 +295,7 @@ impl Vault {
                 }
                 let input = updates
                     .entry(edge.from.clone())
-                    .or_insert_with(|| managed[&edge.from].to_upsert_node_input());
+                    .or_insert_with(|| managed[&edge.from].1.to_upsert_node_input());
                 let group = positive_group(input, &edge.relation)?;
                 let target = format!("#{}", edge.target);
                 let Some(index) = group.iter().position(|id| id == &target) else {
@@ -311,41 +310,29 @@ impl Vault {
                 }
                 let input = updates
                     .entry(link.from.clone())
-                    .or_insert_with(|| managed[&link.from].to_upsert_node_input());
+                    .or_insert_with(|| managed[&link.from].1.to_upsert_node_input());
                 positive_group(input, &link.relation)?.push(link.target.clone());
             }
             let mut next = states.clone();
             if !updates.is_empty() {
-                let mut touched: BTreeSet<_> = updates.keys().cloned().collect();
-                let request = UpsertCaseRequest {
-                    case_id: CASE.to_owned(),
-                    section_heading: Some("Notes".to_owned()),
-                    nodes: updates.into_values().collect(),
-                    allow_replace_edges: !retired.is_empty(),
-                    ..Default::default()
-                };
-                vault.validate_tool_sources(&request)?;
-                vault.upsert_checked(
-                    &request,
-                    "organizer",
-                    false,
-                    None,
-                    CaseWrite::Organizer(before.as_deref()),
-                )?;
-                let after = read_optional(&vault.mutation_path(CASE_PATH)?)?;
-                for node in organized_case(after.as_deref())? {
-                    if touched.remove(&node.id) {
-                        let path = paths[node.id.as_str()];
-                        let hash = fingerprint(&node, path)?
-                            .ok_or_else(|| invalid("missing updated fingerprint"))?;
-                        next.get_mut(path)
-                            .unwrap()
-                            .fingerprints
-                            .insert(node.id, hash);
-                    }
+                let mut grouped = BTreeMap::<String, Vec<_>>::new();
+                let mut touched = BTreeMap::new();
+                for (id, input) in updates {
+                    let case = &managed[&id].0;
+                    touched.insert(id, case.clone());
+                    grouped.entry(case.clone()).or_default().push(input);
                 }
-                if !touched.is_empty() {
-                    return Err(invalid("missing updated nodes"));
+                cases.write(vault, grouped, !retired.is_empty())?;
+                for (id, case) in touched {
+                    let (_, node) = cases
+                        .nodes
+                        .get(&id)
+                        .filter(|(actual, _)| actual == &case)
+                        .ok_or_else(|| invalid("missing updated node"))?;
+                    let path = paths[id.as_str()];
+                    let hash = fingerprint(node, path, &case)?
+                        .ok_or_else(|| invalid("missing updated fingerprint"))?;
+                    next.get_mut(path).unwrap().fingerprints.insert(id, hash);
                 }
             }
             vault.check_link_sources(states)?;

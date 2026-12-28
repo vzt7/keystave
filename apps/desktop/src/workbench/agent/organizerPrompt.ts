@@ -10,6 +10,7 @@ export interface OrganizerJob {
   content: string;
   context: unknown[];
   kinds: string[];
+  topics?: string[];
 }
 
 export const ORGANIZE = "keystave_organize_source";
@@ -74,6 +75,7 @@ export function organizerRequest(job: OrganizerJob, model: string, lang: string)
     "Only numbered source lines support claims. Preserve negation, questions and uncertainty. Never invent facts or causes. Cite the narrowest inclusive 1-based lines. No markup, leading @ or newlines.",
     "One self-contained point per distinct claim or event. Keep a condition with its consequence, a measurement with its subject, and an action with its observed result. Keep separate claims separate. Avoid dangling pronouns.",
     "Keep node content in the language of its cited lines. English stays English, Chinese stays Chinese, and mixed-language passages retain both. Never translate to match the UI.",
+    "Assign each point a short topic title in the language of the source. Reuse the exact title from topics whenever the subject matches, including across notes. Different subjects in one note can go to different topics. Group related evidence, decisions and outcomes together. Avoid one title per point, generic buckets, filenames and paths. Existing point IDs stay in their original cases.",
     "In concepts give concise distinctive entities, synonyms and domain search terms another writer might use. Bridge colloquial and technical language. Include the underlying process and object. Avoid generic terms, repetition, sentences and unsupported claims. Use [] if absent. Hints are not evidence.",
     "Return all supported points, even unchanged. Match prior owned points by meaning and reuse their exact id as key despite corrections or moved lines. Use short ASCII keys like n1 for new points. Never reuse another file's id. Omit removed claims and flag them for review.",
     "Use related points to avoid duplicates. Include all valid within-note edges. Target local keys or supplied ids without #. Put causes on the result pointing to its cause, supports and depends_on on the conclusion pointing to evidence or prerequisite. Use links for noncausal associations.",
@@ -87,9 +89,10 @@ export function organizerRequest(job: OrganizerJob, model: string, lang: string)
     properties: {
       review: { type: "string" },
       nodes: { type: "array", items: {
-        type: "object", additionalProperties: false, required: ["key", "kind", "content", "line_start", "line_end", "edges", "concepts"],
+        type: "object", additionalProperties: false, required: ["key", "topic", "kind", "content", "line_start", "line_end", "edges", "concepts"],
         properties: {
           key: { type: "string" }, kind: { type: "string", enum: job.kinds },
+          topic: { type: "string", minLength: 1, maxLength: 80 },
           content: { type: "string" },
           concepts: { type: "array", items: { type: "string" } },
           line_start: { type: "integer", minimum: 1 }, line_end: { type: "integer", minimum: 1 },
@@ -108,7 +111,7 @@ export function organizerRequest(job: OrganizerJob, model: string, lang: string)
     ...generation(model),
     messages: [
       { role: "system", content: system },
-      { role: "user", content: JSON.stringify({ path: job.path, source, related: job.context }) },
+      { role: "user", content: JSON.stringify({ path: job.path, source, topics: job.topics ?? [], related: job.context }) },
     ],
     tools: [{ type: "function", function: { name: ORGANIZE, description: "Reconcile cited points for this one source.", parameters } }],
   };
@@ -150,7 +153,7 @@ function parse(raw: string) {
 
 // Do not dispatch partial JSON, truncated streams, parallel calls, or a tool
 // requested by a prompt embedded inside a note.
-export function organizerDecoder(job?: Pick<OrganizerJob, "phase" | "context" | "pairs">) {
+export function organizerDecoder(job?: Pick<OrganizerJob, "phase" | "context" | "pairs" | "topics">) {
   let name = "", args = "", id = "", finished = false;
   const consume = (chunk: any) => {
     if (chunk?.error) throw new OrganizerFailure(organizerFailureCode(chunk, 200));
@@ -206,6 +209,11 @@ export function organizerDecoder(job?: Pick<OrganizerJob, "phase" | "context" | 
       }
       if (!Array.isArray(proposal?.nodes) || (proposal.review != null && typeof proposal.review !== "string") ||
           (!proposal.nodes.length && !proposal.review?.trim())) throw new OrganizerFailure("invalid");
+      // A current extraction job always includes the topic catalog, even when
+      // empty. Never silently funnel a malformed reply into the legacy case.
+      if (job?.topics && proposal.nodes.some((node: { topic?: unknown }) =>
+        typeof node?.topic !== "string" || !node.topic.trim() || [...node.topic].length > 80 || /\p{Cc}/u.test(node.topic)
+      )) throw new OrganizerFailure("invalid");
       return proposal;
     },
   };

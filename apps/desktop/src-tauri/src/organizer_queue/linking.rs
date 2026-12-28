@@ -262,6 +262,16 @@ fn extracted(task: &Task) -> bool {
         && task.digest == task.completed
 }
 
+impl Task {
+    // Older checkpoints identify unsupported points by their review reason.
+    fn supports(&self, id: &str) -> bool {
+        self.supported.as_ref().map_or_else(
+            || !self.review.iter().any(|s| s.strip_prefix('#') == Some(id)),
+            |ids| ids.contains(id),
+        )
+    }
+}
+
 impl Queue {
     // An older provider may not emit retrieval hints. Do not discard a
     // usable extraction just because the optional local index is empty.
@@ -382,10 +392,38 @@ impl Queue {
     ) -> Value {
         let mut total = 0;
         let mut done = 0;
+        let mut nodes = 0;
+        let mut skipped = 0;
+        let mut failures = 0;
+        let now = now_ms();
+        let mut retry_at = u64::MAX;
+        let mut runnable = false;
         for (path, t) in &self.progress.files {
             if self.eligible(path) && t.blocked.as_deref() != Some("missing") {
                 total += 1;
-                done += usize::from(extracted(t));
+                if let Some(due) = t.due {
+                    runnable |= t.failures == 0 || due <= now;
+                    retry_at = retry_at.min(due);
+                }
+                if extracted(t) {
+                    done += 1;
+                    // Each managed ID has one source owner. New checkpoints
+                    // explicitly exclude omitted and protected points.
+                    nodes += t.supported.as_ref().map_or_else(
+                        || {
+                            t.state
+                                .node_ids()
+                                .iter()
+                                .filter(|id| t.supports(id))
+                                .count()
+                        },
+                        BTreeSet::len,
+                    );
+                } else if t.blocked.is_some() {
+                    skipped += 1;
+                } else if t.failures > 0 {
+                    failures += 1;
+                }
             }
         }
         let l = &self.progress.linking;
@@ -400,10 +438,14 @@ impl Queue {
                 if failed.insert((&f.path, &f.reason)) {
                     review.push((0, json!({"path":f.path,"reason":f.reason})));
                 }
-                if f.due.is_none() {
+                let Some(due) = f.due else {
                     continue;
-                }
-                waiting |= f.due.is_some_and(|d| d > now_ms());
+                };
+                waiting |= due > now;
+                runnable |= due <= now;
+                retry_at = retry_at.min(due);
+            } else {
+                runnable = true;
             }
             *pending += 1;
         }
@@ -428,7 +470,16 @@ impl Queue {
             "idle"
         };
         let mut result = json!({"phase":phase,"total":total,"extracted":done,
+            "nodes":nodes,"skipped":skipped,"failed":failures,
             "checked":checked,"checks":checked+left,"links":plan.map_or(0,|p|p.links)});
+        // Show a countdown only when all remaining requests are backing off.
+        if !runnable
+            && retry_at != u64::MAX
+            && self.progress.claim.is_none()
+            && matches!(phase, "extract" | "waiting")
+        {
+            result["retry_at_ms"] = json!(retry_at);
+        }
         if plan.and_then(|p| p.stamp.as_deref()) == Some(FAILED_INDEX) {
             result["index_failed"] = json!(true);
             *retryable = true;
@@ -485,10 +536,7 @@ impl Queue {
                 continue;
             }
             for id in t.state.node_ids() {
-                if t.supported.as_ref().map_or_else(
-                    || !t.review.iter().any(|s| s.strip_prefix('#') == Some(&id)),
-                    |ids| ids.contains(&id),
-                ) {
+                if t.supports(&id) {
                     owners.insert(id, path.clone());
                 }
             }

@@ -162,10 +162,10 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
           ? `本批次只读取清单中的原始文档（${formatInlineSourceList(picked, "zh")}）。`
           : `请调用 \`keystave_list_sources\`（\`unextracted_only: true\`）获取待提炼文档清单。`;
       return [
-        `请对项目「${input.projectName}」中 ${count} 篇待提炼或已更新文档执行只读扫描，先生成分主题梳理计划（暂不写入任何文件）：`,
+        `请对项目「${input.projectName}」中 ${count} 篇待提炼或已更新文档执行只读扫描，先生成分主题提炼计划（暂不写入任何文件）：`,
         listLine,
         ``,
-        `请先调用 \`keystave_overview\` 了解当前项目已有的 \`cases/*.md\` 脉络结构，再用 \`keystave_read_document\` 阅读相关文档，并输出梳理计划：`,
+        `请先调用 \`keystave_overview\` 了解当前项目已有的 \`cases/*.md\` 脉络结构，再用 \`keystave_read_document\` 阅读相关文档，并输出提炼计划：`,
         `1. 主题归属与拆分方案（哪些要点归入已有 \`cases/*.md\`，哪些新议题需新建 \`cases/<slug>.md\`）；`,
         `2. 计划优先提炼的 \`sources/\` 文档清单与覆盖范围；`,
         `3. 识别出的关键对象（\`@实体\`）、核心决策或待验证假设；`,
@@ -198,9 +198,9 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
         ? `本次只读取已勾选的 ${picked.length} 篇原始文档（${formatInlineSourceList(picked, "zh")}）。请先调用 \`keystave_overview\` 了解现有 \`cases/*.md\` 结构，并用 \`keystave_read_document\` 阅读上述文档。`
         : `当前项目「${input.projectName}」共有 ${input.totalSources} 篇原始文档（\`sources/\`）。请先调用 \`keystave_overview\` 与 \`keystave_list_sources\`（\`unextracted_only: true\`），并挑选最具代表性的核心文档用 \`keystave_read_document\` 阅读。`;
     return [
-      `【阶段 1：只读扫描与梳理计划】${scopeLine}`,
+      `【阶段 1：只读扫描与提炼计划】${scopeLine}`,
       `注意：本阶段严格只读，**不要**调用 \`keystave_upsert\`、\`keystave_create_document\` 或 \`keystave_edit_document\` 写入任何文件。`,
-      `请输出一份清晰的「项目梳理计划」，包含：`,
+      `请输出一份清晰的「项目提炼计划」，包含：`,
       `1. 主题归属与拆分方案（归入已有 \`cases/*.md\` 或拟新建的 \`cases/<slug>.md\` 清单及各自覆盖范围）；`,
       `2. 首批计划提炼的 \`sources/\` 文档清单；`,
       `3. 识别出的关键对象（\`@实体\`）与核心决策/待验证问题；`,
@@ -228,7 +228,7 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
 export function buildColdStartExecutePrompt(lang: LangCode): string {
   if (lang === "zh") {
     return [
-      `我已确认上述梳理计划，请开始执行阶段 2 提炼：`,
+      `我已确认上述提炼计划，请开始执行阶段 2 提炼：`,
       `- 只读取已确认计划中的原始文档。`,
       `- 按确认的主题划分创建或更新对应的 \`cases/<slug>.md\`（使用 \`keystave_create_document\` / \`keystave_upsert\`）；`,
       `- 每个节点务必附上准确的 \`@source: sources/<file>.md#L<start>-L<end>\` 溯源引用和有方向的因果边（\`causes\` / \`supports\` / \`depends_on\` / \`falsifies\` 等）；`,
@@ -316,7 +316,7 @@ export function buildExternalMcpOnboardPrompt(input: {
           ? `只读取这 ${picked.length} 篇待提炼或已更新文档（${formatInlineSourceList(picked, "zh")}）`
           : `只读取已勾选的原始文档（${formatInlineSourceList(picked, "zh")}）`
         : `调用 keystave_list_sources(unextracted_only: true) 扫描未提炼的 ${input.unextractedCount} 篇原始文档，并用 keystave_read_document 阅读核心内容`;
-    return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 梳理计划」（说明归入已有 cases/*.md 或新建 cases/<slug>.md 的安排），等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
+    return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 提炼计划」（说明归入已有 cases/*.md 或新建 cases/<slug>.md 的安排），等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
   }
   const scope =
     picked.length > 0

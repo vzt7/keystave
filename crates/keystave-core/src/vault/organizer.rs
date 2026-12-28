@@ -9,18 +9,19 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{batch::read_optional, mutations::CaseWrite, UpsertCaseRequest, Vault};
+use super::{batch::read_optional, UpsertCaseRequest, Vault};
 use crate::{
     is_valid_node_id, local_today, normalize_kind, parse_case_markdown, AstNode, CaseMetaPatch,
     KeystaveError, NodeClass, NodeStatus, RecallRequest, Result, UpsertNodeInput,
 };
 
 mod links;
+mod topics;
 pub use links::{organizer_revision, OrganizerLink};
+use topics::Cases;
 
 pub(crate) const ORGANIZER_SUMMARY_CHARS: usize = 800;
 const CASE: &str = "organized-notes";
-const CASE_PATH: &str = "cases/organized-notes.md";
 const MARKER: &str = "keystave-organizer-v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +35,9 @@ pub struct OrganizerProposal {
 pub struct OrganizerNode {
     /// Temporary key in this proposal, or a previous owned ID to revise.
     pub key: String,
+    /// Human-readable topic title. Earlier providers omitted this field.
+    #[serde(default)]
+    pub topic: String,
     pub kind: String,
     pub content: String,
     pub line_start: usize,
@@ -102,6 +106,8 @@ impl OrganizerState {
 pub struct OrganizerResult {
     pub state: OrganizerState,
     pub mutation_id: Option<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
     pub node_ids: Vec<String>,
     /// Local proposal keys mapped to the verified IDs managed by this note.
     #[serde(default)]
@@ -132,7 +138,7 @@ fn cites(sources: &[String], path: &str) -> bool {
 
 // Ignore line drift and a checked source rename. Everything else, including
 // changes to the anchor, entities, status, heading or links, retires ownership.
-fn fingerprint(node: &AstNode, path: &str) -> Result<Option<String>> {
+fn fingerprint(node: &AstNode, path: &str, case: &str) -> Result<Option<String>> {
     if node.sources.len() != 1 || node.status != NodeStatus::Active {
         return Ok(None);
     }
@@ -145,20 +151,14 @@ fn fingerprint(node: &AstNode, path: &str) -> Result<Option<String>> {
     let mut canonical = node.clone();
     canonical.line_number = 0;
     canonical.sources[0] = anchor.to_owned();
-    Ok(Some(digest(&serde_json::to_vec(&canonical)?)))
-}
-
-fn organized_case(raw: Option<&str>) -> Result<Vec<AstNode>> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
+    // Retain the original digest for legacy checkpoints. A point moved
+    // between topic files by hand must never retain write ownership.
+    let bytes = if case == CASE {
+        serde_json::to_vec(&canonical)?
+    } else {
+        serde_json::to_vec(&(case, canonical))?
     };
-    let doc = parse_case_markdown(raw)?;
-    if doc.frontmatter.case_id != CASE || !doc.frontmatter.tags.iter().any(|tag| tag == MARKER) {
-        return Err(invalid(
-            "cases/organized-notes.md belongs to another document",
-        ));
-    }
-    Ok(doc.nodes)
+    Ok(Some(digest(&bytes)))
 }
 
 fn source_path_guard(path: &str) -> Result<()> {
@@ -174,7 +174,7 @@ fn source_path_guard(path: &str) -> Result<()> {
 }
 
 struct Baseline {
-    before: Option<String>,
+    cases: Cases,
     context: Vec<OrganizerContextNode>,
     review: BTreeSet<String>,
     blocked: bool,
@@ -256,8 +256,7 @@ impl Vault {
         source: &str,
         state: &OrganizerState,
     ) -> Result<Baseline> {
-        let before = read_optional(&self.mutation_path(CASE_PATH)?)?;
-        let nodes = organized_case(before.as_deref())?;
+        let cases = Cases::load(self, state.fingerprints.keys().map(String::as_str))?;
         let moved = !state.path.is_empty() && path != state.path;
         if moved {
             source_path_guard(&state.path)?;
@@ -269,44 +268,41 @@ impl Vault {
         let mut context = Vec::new();
         let mut seen = BTreeSet::new();
         let mut review: BTreeSet<String> = state.node_ids().into_iter().collect();
-        for node in &nodes {
-            let expected = state.fingerprints.get(&node.id);
-            if expected.is_none() && !cites(&node.sources, path) {
-                continue;
-            }
-            let owned = if let Some(hash) = expected {
-                node.id.contains("-org-")
-                    && !state.path.is_empty()
-                    && (fingerprint(node, path)?.as_ref() == Some(hash)
-                        || (same_bytes && fingerprint(node, &state.path)?.as_ref() == Some(hash)))
-            } else {
-                false
-            };
+        for (id, (case, node)) in &cases.nodes {
+            let hash = &state.fingerprints[id];
+            let owned = id.contains("-org-")
+                && !state.path.is_empty()
+                && (fingerprint(node, path, case)?.as_ref() == Some(hash)
+                    || (same_bytes
+                        && fingerprint(node, &state.path, case)?.as_ref() == Some(hash)));
             if owned {
-                review.remove(&node.id);
-            } else {
-                review.insert(node.id.clone());
+                review.remove(id);
             }
-            seen.insert(node.id.clone());
+            seen.insert(id.clone());
             context.push(OrganizerContextNode::from_case(node, owned));
         }
 
         // Never duplicate an extraction after undo, a crash between the case
         // commit and host checkpoint, a manual correction or a lost checkpoint.
-        let blocked = !review.is_empty();
+        let mut blocked = !review.is_empty();
         let mut cited = self.db.connection().prepare_cached(
-            "SELECT id,kind,content,sources_json FROM nodes
-             WHERE branch_id='main' AND tier='case' AND case_id != ?2
+            "SELECT n.id,n.kind,n.content,n.sources_json,
+                    EXISTS (SELECT 1 FROM json_each(c.tags_json) WHERE value=?2)
+             FROM nodes n JOIN cases c ON c.case_id=n.case_id
+             WHERE n.branch_id='main' AND n.tier='case'
              AND EXISTS (SELECT 1 FROM json_each(sources_json)
                WHERE value=?1 OR substr(value,1,length(?1)+1)=?1||'#'
                   OR substr(value,1,length(?1)+2)=?1||' \"')
              ORDER BY id",
         )?;
-        let mut rows = cited.query([path, CASE])?;
+        let mut rows = cited.query([path, MARKER])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            blocked |= row.get::<_, bool>(4)?;
             review.insert(id.clone());
-            seen.insert(id.clone());
             context.push(OrganizerContextNode {
                 id,
                 owned: false,
@@ -376,16 +372,21 @@ impl Vault {
             }
         }
 
-        for node in nodes
-            .iter()
-            .rev()
-            .filter(|n| n.status == NodeStatus::Active && seen.insert(n.id.clone()))
-            .take(12)
-        {
-            context.push(OrganizerContextNode::from_case(node, false));
+        let mut recent = self.db.connection().prepare_cached(
+            "SELECT n.id FROM nodes n JOIN cases c ON c.case_id=n.case_id
+             WHERE n.branch_id='main' AND n.tier='case' AND n.status='active' AND n.is_folded=0
+             AND EXISTS (SELECT 1 FROM json_each(c.tags_json) WHERE value=?1)
+             AND n.id NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY n.rowid DESC LIMIT 12",
+        )?;
+        let mut rows = recent.query(rusqlite::params![MARKER, serde_json::to_string(&seen)?])?;
+        while let Some(row) = rows.next()? {
+            if let Some(node) = self.organizer_candidate(&row.get::<_, String>(0)?)? {
+                context.push(node);
+            }
         }
         Ok(Baseline {
-            before,
+            cases,
             context,
             review,
             blocked,
@@ -469,6 +470,7 @@ impl Vault {
             return Ok(OrganizerResult {
                 state: state.clone(),
                 mutation_id: None,
+                topics: Vec::new(),
                 node_ids: Vec::new(),
                 aliases: BTreeMap::new(),
                 candidates: BTreeSet::new(),
@@ -541,11 +543,16 @@ impl Vault {
             managed.push((node, id, matched));
         }
 
-        let mut updates = Vec::new();
+        let mut updates = BTreeMap::<String, Vec<_>>::new();
+        let mut destinations = BTreeMap::new();
+        let mut node_ids = Vec::new();
         let mut edges = 0;
         let mut candidates = BTreeSet::new();
         let mut seen_links = self.retained_links(&sources)?;
         for (node, id, old) in managed {
+            let case = baseline.cases.destination(self, &id, &node.topic)?;
+            node_ids.push(id.clone());
+            destinations.insert(id.clone(), case.clone());
             let mut input = UpsertNodeInput {
                 id: id.clone(),
                 kind: normalize_kind(&node.kind),
@@ -583,7 +590,7 @@ impl Vault {
             }) {
                 continue;
             }
-            updates.push(input);
+            updates.entry(case).or_default().push(input);
         }
 
         // Missing nodes may still be referenced elsewhere. Keep their text
@@ -595,57 +602,29 @@ impl Vault {
                 .filter(|id| !ids.contains(*id))
                 .cloned(),
         );
-        let mutation_id = if updates.is_empty() {
-            None
-        } else {
-            let request = UpsertCaseRequest {
-                case_id: CASE.into(),
-                case_meta: baseline.before.is_none().then(|| CaseMetaPatch {
-                    title: Some("Organized notes".into()),
-                    tags: Some(vec![MARKER.into()]),
-                    ..Default::default()
-                }),
-                section_heading: Some("Notes".into()),
-                nodes: updates,
-                // The entire old node, including every edge, matched the
-                // trusted fingerprint. Hand-authored relations cannot reach here.
-                allow_replace_edges: true,
-                ..Default::default()
-            };
-            self.validate_tool_sources(&request)?;
-            Some(
-                self.upsert_checked(
-                    &request,
-                    "organizer",
-                    false,
-                    None,
-                    CaseWrite::Organizer(baseline.before.as_deref()),
-                )?
-                .mutation_id,
-            )
-        };
+        // The entire old node, including every edge, matched the trusted
+        // fingerprint. Hand-authored relations cannot reach here.
+        let mutation_id = baseline.cases.write(self, updates, true)?;
+        let topics = baseline.cases.titles(&destinations);
 
         let mut next = state.clone();
         next.path = path.to_owned();
         next.source_digest = digest(source.as_bytes());
-        let raw = read_optional(&self.mutation_path(CASE_PATH)?)?;
-        if mutation_id.is_none() && raw != baseline.before {
-            return Err(invalid("organization target changed during verification"));
-        }
-        let mut node_ids = Vec::new();
-        for node in organized_case(raw.as_deref())? {
-            if sources.contains_key(&node.id) {
-                let hash = fingerprint(&node, path)?.ok_or_else(|| invalid("unverified result"))?;
-                next.fingerprints.insert(node.id.clone(), hash);
-                node_ids.push(node.id);
-            }
-        }
-        if node_ids.len() != sources.len() {
-            return Err(invalid("missing resulting node"));
+        for (id, case) in destinations {
+            let (_, node) = baseline
+                .cases
+                .nodes
+                .get(&id)
+                .filter(|(actual, _)| actual == &case)
+                .ok_or_else(|| invalid("missing resulting node"))?;
+            let hash =
+                fingerprint(node, path, &case)?.ok_or_else(|| invalid("unverified result"))?;
+            next.fingerprints.insert(id, hash);
         }
         Ok(OrganizerResult {
             state: next,
             mutation_id,
+            topics,
             node_ids,
             candidates,
             aliases: aliases

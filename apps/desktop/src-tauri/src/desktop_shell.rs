@@ -35,7 +35,7 @@ use crate::byok_proxy::{
 use crate::mcp_http::{self, McpHttpServer};
 use crate::model_catalog::{self, CatalogResult};
 use crate::plugin_storage;
-use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
+use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel, TrayWindow};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "keystave-epistemic-court-tray";
@@ -90,6 +90,8 @@ struct ShellState {
     /// Set right before an in-app update install / restart so the lightweight-mode exit guard allows shutdown.
     allow_exit: Arc<AtomicBool>,
     release_gate: ReleaseGate,
+    /// Dropping the sender ends the hidden scheduler's native wakeups.
+    extraction_wakeups: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// Active UI zoom factor (`0.75..=1.75`), preserved across lightweight-mode window remounts
     /// and used to normalize native DragDrop coordinates into CSS viewport pixels.
     app_zoom: Mutex<f64>,
@@ -154,6 +156,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             updater_slot: Arc::default(),
             allow_exit,
             release_gate: ReleaseGate::default(),
+            extraction_wakeups: Mutex::default(),
             app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
         })
         .invoke_handler(tauri::generate_handler![
@@ -193,7 +196,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
                     // Decided off the main thread: reading the flag waits for the bridge lock.
                     spawn_shell_task(window.app_handle().clone(), |app| {
                         if app.state::<ShellState>().bridge.close_to_tray_enabled() {
-                            release_to_tray(app);
+                            close_to_tray(app);
                         } else {
                             quit_after_save(app, 0);
                         }
@@ -268,7 +271,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             let mcp_server =
                 mcp_server.with_rpc_hook(Arc::new(move || notify_mcp_activity(&activity_handle)));
             std::thread::spawn(move || mcp_server.serve(mcp_listener));
-            refresh_tray(&handle, !start_lightweight);
+            refresh_tray(&handle, if start_lightweight { TrayWindow::Lightweight } else { TrayWindow::Desktop });
             if !start_lightweight {
                 mount_main_window(&handle, WakeAction::SyncOnly)?;
             }
@@ -277,6 +280,9 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
         .build(context)?;
 
     app.run(move |app, event| {
+        if let RunEvent::Exit = event {
+            stop_extraction_wakeups(app);
+        }
         if let RunEvent::ExitRequested { api, code, .. } = event {
             if !allow_exit_for_run.load(Ordering::Acquire) {
                 if is_desktop_mounted(app) {
@@ -403,6 +409,7 @@ async fn dispatch_ipc<R: Runtime>(
                 "wake_workbench_from_tray" | "set_app_runtime_mode" => {
                     spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly))
                 }
+                "organizer" if payload["action"] == "apply" => request_tray_refresh(app),
                 "snapshot_state"
                 | "organizer"
                 | "semantic_recall_status"
@@ -1289,6 +1296,51 @@ fn is_desktop_mounted<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.get_webview_window(MAIN_WINDOW_LABEL).is_some()
 }
 
+fn tray_window<R: Runtime>(app: &AppHandle<R>) -> TrayWindow {
+    if !is_desktop_mounted(app) {
+        TrayWindow::Lightweight
+    } else if app
+        .state::<ShellState>()
+        .extraction_wakeups
+        .lock()
+        .unwrap()
+        .is_some()
+    {
+        TrayWindow::BackgroundExtraction
+    } else {
+        TrayWindow::Desktop
+    }
+}
+
+// A hidden WebView may throttle its JS timers. This event lets the *same*
+// scheduler run overdue polls/renewals without starting a second worker or
+// granting any model access. It carries no credentials, note data or job IDs.
+fn start_extraction_wakeups<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    interval: std::time::Duration,
+) {
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    *window
+        .state::<ShellState>()
+        .extraction_wakeups
+        .lock()
+        .unwrap() = Some(tx);
+    std::thread::spawn(move || {
+        while rx.recv_timeout(interval) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let _ = window.emit("ks://extraction-tick", ());
+        }
+    });
+}
+
+fn stop_extraction_wakeups<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<ShellState>()
+        .extraction_wakeups
+        .lock()
+        .unwrap()
+        .take();
+}
+
 fn mount_main_window<R: Runtime>(app: &AppHandle<R>, action: WakeAction) -> tauri::Result<()> {
     let page = match action {
         WakeAction::SyncOnly => "index.html",
@@ -1313,6 +1365,8 @@ fn mount_main_window<R: Runtime>(app: &AppHandle<R>, action: WakeAction) -> taur
     // its left track for the traffic lights (`workbench/core/windowChrome.ts`).
     #[cfg(target_os = "macos")]
     let builder = builder
+        // WKWebView can suspend even a live extraction while its window is hidden.
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
         .initialization_script(WINDOW_CHROME_INIT_JS)
@@ -1329,7 +1383,28 @@ fn mount_main_window<R: Runtime>(app: &AppHandle<R>, action: WakeAction) -> taur
     Ok(())
 }
 
-/// Lightweight mode: drop the window and its webview process; the tray and MCP keep serving.
+/// Closing to the tray keeps the sole scheduler alive for an enabled grant.
+/// Explicit lightweight mode always frees the window and its WebView.
+fn close_to_tray<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(permit) = ReleasePermit::request(app) else {
+        return;
+    };
+    if bridge(app).keep_extraction_in_tray() {
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+            if window.hide().is_ok() {
+                start_extraction_wakeups(window, std::time::Duration::from_secs(10));
+                // A retained editor must unlock and accept the next release request.
+                drop(permit);
+                #[cfg(target_os = "macos")]
+                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                request_tray_refresh(app.clone());
+            }
+        }
+        return;
+    }
+    enter_lightweight(app, permit);
+}
+
 fn release_to_tray<R: Runtime>(app: &AppHandle<R>) {
     if !is_desktop_mounted(app) {
         return;
@@ -1337,6 +1412,10 @@ fn release_to_tray<R: Runtime>(app: &AppHandle<R>) {
     let Ok(permit) = ReleasePermit::request(app) else {
         return;
     };
+    enter_lightweight(app, permit);
+}
+
+fn enter_lightweight<R: Runtime>(app: &AppHandle<R>, permit: ReleasePermit<R>) {
     if bridge(app)
         .dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}))
         .is_ok()
@@ -1391,13 +1470,15 @@ fn destroy_for_tray<R: Runtime>(app: &AppHandle<R>, permit: ReleasePermit<R>) {
             return;
         }
     }
+    stop_extraction_wakeups(app);
     permit.commit();
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-    refresh_tray(app, false);
+    refresh_tray(app, TrayWindow::Lightweight);
 }
 
 fn wake_or_mount<R: Runtime>(app: &AppHandle<R>, action: WakeAction) {
+    stop_extraction_wakeups(app);
     let _ = bridge(app).dispatch_ipc_command("wake_workbench_from_tray", json!({}));
     #[cfg(target_os = "macos")]
     {
@@ -1422,7 +1503,7 @@ fn wake_or_mount<R: Runtime>(app: &AppHandle<R>, action: WakeAction) {
             }
         }
     }
-    refresh_tray(app, true);
+    refresh_tray(app, TrayWindow::Desktop);
 }
 
 fn sync_webview_if_mounted<R: Runtime>(app: &AppHandle<R>) {
@@ -1445,14 +1526,14 @@ fn request_tray_refresh<R: Runtime>(app: AppHandle<R>) {
         app.state::<ShellState>()
             .tray_refresh_pending
             .store(false, Ordering::Release);
-        refresh_tray(app, is_desktop_mounted(app));
+        refresh_tray(app, tray_window(app));
     });
 }
 
 /// Rebuilds the tray menu, icon badge, title and tooltip from the current snapshot, skipping
 /// the native update when nothing visible changed.
-pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>, desktop_mounted: bool) {
-    let model = TrayMenuModel::from_bridge(&bridge(app), desktop_mounted);
+fn refresh_tray<R: Runtime>(app: &AppHandle<R>, window: TrayWindow) {
+    let model = TrayMenuModel::from_bridge(&bridge(app), window);
     {
         let state = app.state::<ShellState>();
         let mut last = state
@@ -1471,7 +1552,7 @@ pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>, desktop_mounted: bool) {
             return;
         }
     };
-    let icon = build_keystave_tray_icon(!desktop_mounted);
+    let icon = build_keystave_tray_icon(window != TrayWindow::Desktop);
 
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_icon(Some(icon));
@@ -1524,7 +1605,7 @@ pub fn notify_mcp_activity<R: Runtime>(app: &AppHandle<R>) {
 fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
     match menu_id {
         "tray_wake_or_release_toggle" => {
-            if is_desktop_mounted(app) {
+            if tray_window(app) == TrayWindow::Desktop {
                 spawn_shell_task(app.clone(), release_to_tray);
             } else {
                 spawn_shell_task(app.clone(), |app| wake_or_mount(app, WakeAction::SyncOnly));
@@ -1557,7 +1638,7 @@ fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
                 spawn_shell_task(app.clone(), move |app| {
                     let _ = bridge(app)
                         .dispatch_ipc_command("set_mcp_project_scope", json!({ "scope": scope }));
-                    refresh_tray(app, is_desktop_mounted(app));
+                    refresh_tray(app, tray_window(app));
                     sync_webview_if_mounted(app);
                 });
             }
@@ -1698,6 +1779,7 @@ mod tests {
                 updater_slot: Arc::default(),
                 allow_exit: Arc::new(AtomicBool::new(false)),
                 release_gate: ReleaseGate::default(),
+                extraction_wakeups: Mutex::default(),
                 app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
             })
             .invoke_handler(tauri::generate_handler![
@@ -2061,6 +2143,80 @@ mod tests {
     }
 
     #[test]
+    fn close_to_tray_preserves_the_active_extraction_and_unlocks_the_saved_editor() {
+        use std::{sync::mpsc, time::Duration};
+        use tauri::Listener;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let vault = tmp.path().join("vault");
+        let bridge =
+            Arc::new(TauriHostBridge::open_workspace(home, Some(&vault), 320, 240).unwrap());
+        let app = mock_shell_app_with_bridge(bridge.clone());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let handle = app.handle().clone();
+        let (cancelled, unlocks) = mpsc::channel();
+        app.listen("ks://prepare-window-release", move |event| {
+            let id = serde_json::from_str::<String>(event.payload()).unwrap();
+            assert!(handle
+                .state::<ShellState>()
+                .release_gate
+                .acknowledge(&id, true));
+        });
+        app.listen("ks://cancel-window-release", move |_| {
+            cancelled.send(()).unwrap()
+        });
+
+        let provider =
+            json!({"provider":"ollama","model":"local", "base_url":"http://127.0.0.1:11434/v1"});
+        bridge
+            .dispatch_ipc_command("configure_byok_provider", provider.clone())
+            .unwrap();
+        assert!(!bridge.keep_extraction_in_tray());
+        let send = |mut command: Value| {
+            command
+                .as_object_mut()
+                .unwrap()
+                .extend(provider.as_object().unwrap().clone());
+            bridge
+                .dispatch_ipc_command("organizer", scoped(&snapshot(app.handle()), command))
+                .unwrap()
+        };
+        send(json!({"action":"configure","enabled":true,"folder":"Inbox"}));
+        assert!(bridge.keep_extraction_in_tray());
+        close_to_tray(app.handle());
+        unlocks.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(tray_window(app.handle()), TrayWindow::BackgroundExtraction);
+        assert_eq!(
+            snapshot(app.handle())["system_tray"]["runtime_mode"],
+            "workbench"
+        );
+
+        let (tx, rx) = mpsc::channel();
+        app.listen("ks://extraction-tick", move |_| {
+            let _ = tx.send(());
+        });
+        start_extraction_wakeups(main, Duration::from_millis(20));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        // Follow-up external edits remain visible to the same queue.
+        std::fs::create_dir_all(vault.join("Inbox")).unwrap();
+        std::fs::write(vault.join("Inbox/late.md"), "late").unwrap();
+        assert_eq!(
+            send(json!({"action":"poll","scan":true}))["result"]["pending"],
+            1
+        );
+        stop_extraction_wakeups(app.handle());
+        assert_eq!(tray_window(app.handle()), TrayWindow::Desktop);
+        assert!(is_desktop_mounted(app.handle()));
+        send(json!({"action":"pause"}));
+        assert!(!bridge.keep_extraction_in_tray());
+        // A later quit must still be able to obtain a fresh permit.
+        ReleasePermit::request(app.handle()).unwrap().commit();
+    }
+
+    #[test]
     fn unsaved_editor_vetoes_tray_quit_and_every_lightweight_mode_alias() {
         use tauri::Listener;
 
@@ -2078,6 +2234,8 @@ mod tests {
                 .acknowledge(&request_id, false));
         });
         let initial = snapshot(app.handle());
+        close_to_tray(app.handle());
+        assert_eq!(tray_window(app.handle()), TrayWindow::Desktop);
         release_to_tray(app.handle());
         quit_after_save(app.handle(), 0);
         assert!(get_ipc_response(&main, invoke("app_restart", json!({}))).is_err());
@@ -2710,6 +2868,7 @@ mod tests {
                 updater_slot: Arc::default(),
                 allow_exit: Arc::new(AtomicBool::new(false)),
                 release_gate: ReleaseGate::default(),
+                extraction_wakeups: Mutex::default(),
                 app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
             })
             .invoke_handler(tauri::generate_handler![

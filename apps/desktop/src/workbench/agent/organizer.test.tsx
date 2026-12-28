@@ -3,7 +3,7 @@ import type { TauriChannel } from "../core/ipc.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import type { RelayEvent } from "./agentRelay.ts";
-import { organizerStore, syncOrganizer } from "./organizer.ts";
+import { organizerStore, syncOrganizer, tickBackgroundExtraction } from "./organizer.ts";
 import { ORGANIZE } from "./organizerPrompt.ts";
 
 const job = {
@@ -64,8 +64,10 @@ afterEach(() => {
 
 test("a slow organizer stream renews every 45 seconds until completion and applies once", async () => {
   const { actions, renewals, channel, invoke } = await startJob();
+  const started = Date.now();
   await vi.advanceTimersByTimeAsync(100_001);
   expect(organizerStore.getState().busy).toBe(job.path);
+  expect(organizerStore.getState().activity).toEqual({ started });
   expect(renewals).toEqual([45_000, 90_000]);
   await vi.advanceTimersByTimeAsync(35_000);
   expect(renewals).toEqual([45_000, 90_000, 135_000]);
@@ -80,9 +82,12 @@ test("a slow organizer stream renews every 45 seconds until completion and appli
   channel.onmessage({ kind: "data", data: JSON.stringify({
     choices: [{ delta: { tool_calls: [tool] }, finish_reason: "tool_calls" }],
   }) });
+  expect(organizerStore.getState().activity).toEqual({ started, lastData: Date.now() });
+  expect(JSON.stringify(organizerStore.getState())).not.toContain(job.content);
   channel.onmessage({ kind: "done", outcome: { status: 200, body: null } });
   await vi.advanceTimersByTimeAsync(90_000);
   expect(organizerStore.getState().busy).toBe("");
+  expect(organizerStore.getState().activity).toBeUndefined();
   expect(renewals).toHaveLength(3);
   expect(invoke.mock.calls.some(([cmd]) => cmd === "byok_proxy_cancel")).toBe(false);
   expect(actions.filter(a => a.action === "apply" || a.action === "fail")).toEqual([
@@ -104,6 +109,43 @@ test("a context error inside SSE survives relay cancellation without persisting 
   ]);
   expect(organizerStore.getState().busy).toBe("");
   expect(JSON.stringify([actions, organizerStore.getState()])).not.toMatch(/Private provider detail|五月预算/);
+});
+
+test("native tray ticks service overdue renewals and polls once even with suspended JS timers", async () => {
+  const { actions, renewals, channel, invoke } = await startJob();
+  // Advance wall time only, leaving the WebView timer queue frozen.
+  const tick = async (elapsed: number) => {
+    vi.setSystemTime(Date.now() + elapsed);
+    tickBackgroundExtraction();
+    tickBackgroundExtraction();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  await tick(40_000);
+  expect(renewals).toEqual([]);
+  await tick(10_000);
+  await tick(50_000);
+  expect(renewals).toEqual([50_000, 100_000]);
+  const proposal = {
+    nodes: [{ key: "n1", kind: "fact", content: job.content, line_start: 1, line_end: 1, edges: [] }],
+    review: "",
+  };
+  const tool = { function: { name: ORGANIZE, arguments: JSON.stringify(proposal) } };
+  channel.onmessage({ kind: "done", outcome: {
+    status: 200, body: { choices: [{ message: { tool_calls: [tool] }, finish_reason: "tool_calls" }] },
+  } });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(actions.filter(a => a.action === "apply")).toHaveLength(1);
+  await tick(20_000);
+  expect(actions.filter(a => a.action === "poll")).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(11_999);
+  expect(actions.filter(a => a.action === "poll")).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(actions.filter(a => a.action === "poll")).toHaveLength(3);
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream")).toHaveLength(1);
+  syncOrganizer({} as RuntimeSnapshot);
+  await tick(90_000);
+  expect(actions.filter(a => a.action === "poll")).toHaveLength(3);
+  expect(renewals).toHaveLength(2);
 });
 
 test.each(["immediate", "delayed"])("%s semantic matching checks a new pair once without spinning on a model download", async mode => {

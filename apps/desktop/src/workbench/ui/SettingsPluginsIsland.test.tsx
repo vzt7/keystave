@@ -541,7 +541,7 @@ test("switching to an external service pauses indexing until explicitly enabled"
   fireEvent.blur(address);
   expect(setPluginEnabled).toHaveBeenLastCalledWith("ext.semantic-recall", false);
   expect(enabledToggle.isConnected).toBe(false);
-  // Auto-organize can still import its local model without changing the selected service.
+  // Auto-extract can still import its local model without changing the selected service.
   fireEvent.click(action("import"));
   await waitFor(() => expect(paneEl.querySelector("[data-embedding-model-state=ready]")).not.toBeNull());
   expect(actions.filter(a => a !== "status")).toEqual(["import"]);
@@ -633,7 +633,7 @@ test("project source indexing requires host consent and remembers it outside pro
   fireEvent.click(sourceToggle);
   expect(setPluginSetting).not.toHaveBeenCalled();
   expect(portal.querySelector("#ks-action-confirm-modal")?.textContent).toMatch(
-    /自动整理目录以外|outside the Auto-organize folder/,
+    /自动提炼目录以外|outside the Auto-extract folder/,
   );
   expect(portal.querySelector("#ks-action-confirm-modal")).not.toBeNull();
 

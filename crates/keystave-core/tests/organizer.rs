@@ -48,6 +48,7 @@ fn large_note_keeps_all_points_edges_and_absolute_line_numbers() {
             relation: "supports".into(),
         });
         nodes.push(OrganizerNode {
+            topic: String::new(),
             key,
             kind: "fact".into(),
             content,
@@ -59,6 +60,7 @@ fn large_note_keeps_all_points_edges_and_absolute_line_numbers() {
     let conclusion = "研究报告的结论".repeat(150);
     source.push_str(&conclusion);
     nodes.push(OrganizerNode {
+        topic: String::new(),
         key: "summary".repeat(10),
         kind: "decision".into(),
         content: conclusion.clone(),
@@ -867,5 +869,297 @@ mod link_review {
             .apply_organizer(second, NOTE, &OrganizerState::default(), both)
             .unwrap();
         assert!(copied.aliases.is_empty());
+    }
+}
+
+mod topics {
+    use super::*;
+    use keystave_core::vault::{organizer_revision, OrganizerLink};
+    use std::collections::BTreeMap;
+
+    fn split() -> OrganizerProposal {
+        let mut p = proposal();
+        p.nodes[0].topic = "夜读会".into();
+        p.nodes[1].topic = "Work hours".into();
+        p
+    }
+
+    fn files(tmp: &TempDir) -> BTreeMap<String, String> {
+        fs::read_dir(tmp.path().join(".keystave/cases"))
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let raw = fs::read_to_string(&path).unwrap();
+                let doc = parse_case_markdown(&raw).unwrap();
+                assert_eq!(path.file_stem().unwrap(), doc.frontmatter.case_id.as_str());
+                (doc.frontmatter.title, raw)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_note_has_stable_topics_forward_references_and_atomic_undo() {
+        let (tmp, mut vault) = fixture();
+        let saved = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), split())
+            .unwrap();
+        assert_eq!(saved.topics, ["Work hours", "夜读会"]);
+        assert_eq!(vault.organizer_topics().unwrap(), saved.topics);
+        assert!(!tmp.path().join(CASE).exists());
+        let first = files(&tmp);
+        assert_eq!(first.len(), 2);
+        let club = parse_case_markdown(&first["夜读会"]).unwrap();
+        assert!(club.frontmatter.case_id.starts_with("topic-夜读会-"));
+        assert_eq!(club.nodes.len(), 1);
+        assert_eq!(club.nodes[0].sources, [format!("{PATH}#L3")]);
+        assert_eq!(
+            club.nodes[0].resolved_edges()[0].source_id,
+            saved.aliases["reason"]
+        );
+        assert!(first["Work hours"].contains(&saved.aliases["reason"]));
+        vault.rebuild().unwrap();
+        assert_eq!(
+            vault.recall(&RecallRequest::default()).unwrap().edges.len(),
+            1
+        );
+        assert_eq!(
+            vault
+                .organizer_context(PATH, &saved.state)
+                .unwrap()
+                .iter()
+                .filter(|n| n.owned)
+                .count(),
+            2
+        );
+        let lost = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), split())
+            .unwrap();
+        assert_eq!(lost.review.len(), 2);
+        assert!(lost.mutation_id.is_none());
+
+        // Model topic drift cannot move old nodes. Both edits share one undo.
+        let mut update = split();
+        for node in &mut update.nodes {
+            node.key = saved.aliases[&node.key].clone();
+            for edge in &mut node.edges {
+                edge.target = saved.aliases[&edge.target].clone();
+            }
+            node.topic = "Different suggestion".into();
+        }
+        let replay = vault
+            .apply_organizer(PATH, NOTE, &saved.state, update.clone())
+            .unwrap();
+        assert_eq!(replay.state, saved.state);
+        assert!(replay.mutation_id.is_none());
+        update.nodes[0].content = "夜读会时间定为七点半".into();
+        update.nodes[1].content = "三名成员七点下班".into();
+        let edited = vault
+            .apply_organizer(PATH, NOTE, &saved.state, update)
+            .unwrap();
+        assert_eq!(edited.topics, saved.topics);
+        assert_eq!(edited.node_ids, saved.node_ids);
+        let second = files(&tmp);
+        assert!(second["夜读会"].contains("夜读会时间定为七点半"));
+        assert!(second["Work hours"].contains("三名成员七点下班"));
+        vault.undo_mutation(edited.mutation_id.as_deref()).unwrap();
+        assert_eq!(files(&tmp), first);
+        vault.undo_mutation(saved.mutation_id.as_deref()).unwrap();
+        assert!(files(&tmp).is_empty());
+        assert!(vault.organizer_topics().unwrap().is_empty());
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("Inbox/club.md")).unwrap(),
+            NOTE
+        );
+    }
+
+    #[test]
+    fn a_manual_move_between_topic_files_retires_write_access() {
+        let (tmp, mut vault) = fixture();
+        let saved = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), split())
+            .unwrap();
+        let before = files(&tmp);
+        let path = |title: &str| {
+            let id = parse_case_markdown(&before[title])
+                .unwrap()
+                .frontmatter
+                .case_id;
+            tmp.path().join(format!(".keystave/cases/{id}.md"))
+        };
+        let (remaining, moved) = before["Work hours"].split_once("- [fact]").unwrap();
+        fs::write(path("Work hours"), remaining).unwrap();
+        fs::write(
+            path("夜读会"),
+            format!("{}\n- [fact]{moved}", before["夜读会"]),
+        )
+        .unwrap();
+        let manual = files(&tmp);
+        vault.rebuild().unwrap();
+        let result = vault
+            .apply_organizer(PATH, NOTE, &saved.state, split())
+            .unwrap();
+        assert_eq!(result.review, [saved.aliases["reason"].clone()]);
+        assert!(result.mutation_id.is_none());
+        assert_eq!(files(&tmp), manual);
+        let states = BTreeMap::from([(PATH.into(), saved.state)]);
+        let writable = vault.organizer_writable_nodes(&states).unwrap();
+        assert_eq!(writable.len(), 1);
+        assert!(writable.contains(&saved.aliases["meeting"]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_cannot_redirect_topic_writes_into_the_source_folder() {
+        let (tmp, mut vault) = fixture();
+        let cases = tmp.path().join(".keystave/cases");
+        let source_dir = tmp.path().join("Other notes");
+        fs::create_dir(&source_dir).unwrap();
+        fs::remove_dir(&cases).unwrap();
+        std::os::unix::fs::symlink(&source_dir, &cases).unwrap();
+        assert!(vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), split())
+            .is_err());
+        assert_eq!(fs::read_dir(source_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn matching_topics_reuse_one_case_and_link_review_spans_topics() {
+        let (tmp, mut vault) = fixture();
+        let saved = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), split())
+            .unwrap();
+        let path = "sources/second.md";
+        vault.create_source_document(path, NOTE).unwrap();
+        let mut another = split();
+        another.nodes[1].topic = "  WORK   hours ".into();
+        another.nodes[0].content = "周五讨论书单".into();
+        another.nodes[1].content = "团队五点结束会议".into();
+        let second = vault
+            .apply_organizer(path, NOTE, &OrganizerState::default(), another)
+            .unwrap();
+        assert_eq!(second.topics, saved.topics);
+        let before = files(&tmp);
+        assert_eq!(before.len(), 2);
+        for raw in before.values() {
+            assert_eq!(parse_case_markdown(raw).unwrap().nodes.len(), 2);
+        }
+        let states = BTreeMap::from([(PATH.into(), saved.state), (path.into(), second.state)]);
+        let expected = vault
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|n| (n.id.clone(), organizer_revision(n)))
+            .collect();
+        let links = [
+            OrganizerLink {
+                from: saved.aliases["meeting"].clone(),
+                target: second.aliases["reason"].clone(),
+                relation: "supports".into(),
+            },
+            OrganizerLink {
+                from: saved.aliases["reason"].clone(),
+                target: second.aliases["meeting"].clone(),
+                relation: "links".into(),
+            },
+        ];
+        let updated = vault
+            .apply_organizer_links(&states, &expected, &links)
+            .unwrap();
+        assert_eq!(vault.organizer_writable_nodes(&updated).unwrap().len(), 4);
+        assert_eq!(vault.organizer_writable_nodes(&states).unwrap().len(), 2);
+        let after = files(&tmp);
+        assert!(after["夜读会"].contains("<- supports:"));
+        assert!(after["Work hours"].contains("-> links:"));
+        let reverted = vault
+            .reconcile_organizer_links(&updated, &expected, &[], &links)
+            .unwrap();
+        assert_eq!(reverted, states);
+        assert_eq!(files(&tmp), before);
+        vault.undo().unwrap();
+        assert_eq!(files(&tmp), after);
+        vault.undo().unwrap();
+        assert_eq!(files(&tmp), before);
+        vault.undo_mutation(second.mutation_id.as_deref()).unwrap();
+        assert_eq!(files(&tmp).len(), 2);
+    }
+
+    #[test]
+    fn topic_labels_never_select_paths_and_collisions_block_the_whole_proposal() {
+        let (tmp, mut vault) = fixture();
+        let mut p = split();
+        p.nodes[0].topic = "../manual".into();
+        let file = tmp.path().join(".keystave/cases/manual.md");
+        let manual = "---\ncase_id: manual\ntitle: Manual\n---\nMy notes\n";
+        fs::write(&file, manual).unwrap();
+        let saved = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), p.clone())
+            .unwrap();
+        let first = files(&tmp);
+        assert_eq!(first["Manual"], manual);
+        let doc = parse_case_markdown(&first["../manual"]).unwrap();
+        assert!(doc.frontmatter.case_id.starts_with("topic-manual-"));
+        vault.undo_mutation(saved.mutation_id.as_deref()).unwrap();
+
+        let id = doc.frontmatter.case_id;
+        let conflict = tmp.path().join(format!(".keystave/cases/{id}.md"));
+        let content = format!("---\ncase_id: {id}\ntitle: Handwritten\n---\nPreserve me\n");
+        fs::write(&conflict, &content).unwrap();
+        assert!(vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), p)
+            .is_err());
+        assert_eq!(fs::read_to_string(conflict).unwrap(), content);
+        assert_eq!(files(&tmp).len(), 2);
+        assert!(vault.organizer_topics().unwrap().is_empty());
+        for bad in [" ", "Injected\ntags: []", &"X".repeat(81)] {
+            let mut bad_topic = split();
+            bad_topic.nodes[1].topic = bad.into();
+            assert!(vault
+                .apply_organizer(PATH, NOTE, &OrganizerState::default(), bad_topic)
+                .is_err());
+            assert_eq!(files(&tmp).len(), 2);
+        }
+    }
+
+    #[test]
+    fn legacy_checkpoint_survives_new_topic_and_second_file_failure_rolls_back_both() {
+        let (tmp, mut vault) = fixture();
+        let mut legacy = proposal();
+        legacy.nodes.remove(0);
+        let first = vault
+            .apply_organizer(PATH, NOTE, &OrganizerState::default(), legacy)
+            .unwrap();
+        let before = files(&tmp);
+        let mut update = split();
+        update.nodes[1].content = "三人均在七点下班".into();
+        update.nodes[1].key = first.node_ids[0].clone();
+        update.nodes[0].edges[0].target = first.node_ids[0].clone();
+        vault
+            .db()
+            .connection()
+            .execute_batch(
+                "CREATE TEMP TRIGGER stop_second BEFORE INSERT ON cases
+             WHEN NEW.case_id LIKE 'topic-%' BEGIN SELECT RAISE(ABORT,'second'); END;",
+            )
+            .unwrap();
+        assert!(vault
+            .apply_organizer(PATH, NOTE, &first.state, update.clone())
+            .is_err());
+        assert_eq!(files(&tmp), before);
+        assert_eq!(vault.organizer_graph().unwrap().len(), 1);
+        vault
+            .db()
+            .connection()
+            .execute_batch("DROP TRIGGER stop_second")
+            .unwrap();
+        let result = vault
+            .apply_organizer(PATH, NOTE, &first.state, update)
+            .unwrap();
+        assert_eq!(result.topics, ["Organized notes", "夜读会"]);
+        assert_eq!(vault.organizer_topics().unwrap(), ["夜读会"]);
+        assert_eq!(files(&tmp).len(), 2);
+        assert!(files(&tmp)["Organized notes"].contains("三人均在七点下班"));
+        assert!(files(&tmp)["夜读会"].contains(&first.node_ids[0]));
+        vault.undo_mutation(result.mutation_id.as_deref()).unwrap();
+        assert_eq!(files(&tmp), before);
     }
 }

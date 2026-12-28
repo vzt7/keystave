@@ -1,7 +1,7 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Icon } from "#components/icon";
 import { hudPortalContainer } from "#lib/portal";
-import type { organizerStore } from "../agent/organizer.ts";
+import { extractionTotal, type organizerStore } from "../agent/organizer.ts";
 import { t, tf } from "../core/i18n.ts";
 
 type OrganizerState = ReturnType<typeof organizerStore.getState>;
@@ -23,10 +23,11 @@ export function organizerBadge(state: OrganizerState | null): Badge {
   });
   const p = state.progress;
   if (state.enabled && state.ready && p) {
+    if (p.retry_at_ms && !state.busy) return { tone: "warning", label: t("organizer.retryWaiting") };
     if (p.phase === "scan" && state.retrieval === "local" && p.vectors && p.vectors.indexed < p.vectors.total)
       return working(t("organizer.localIndex"), p.vectors.indexed, p.vectors.total);
     if (p.phase === "scan") return working(t("organizer.scan"));
-    if (p.phase === "extract") return working(t("organizer.extract"), p.extracted, p.total);
+    if (p.phase === "extract") return working(t("organizer.extract"), p.extracted, extractionTotal(p));
     if (p.phase === "link") return working(t("organizer.link"), p.checked, p.checks);
     if (p.phase === "waiting" && !state.review.length) return { tone: "info", label: t("organizer.waiting") };
   }
@@ -52,8 +53,8 @@ export function OrganizerRibbonButton({ badge, reviews, locked, disabled, onClic
   const status = organizerStatus(badge);
   const title = t("organizer.title");
   const review = reviews ? tf("organizer.review", { n: reviews }) : "";
-  const description = locked ? `${title} · ${t("capture.locked")}` : [
-    status.startsWith(title) ? "" : title, status, review === status ? "" : review,
+  const description = locked ? `${t("organizer.extraction")} · ${t("capture.locked")}` : [
+    t("organizer.manual"), status.startsWith(title) ? "" : title, status, review === status ? "" : review,
   ].filter(Boolean).join(" · ");
   const meter = progress === "indeterminate" ? undefined : progress;
   const percent = meter && Math.min(100, 100 * meter.current / meter.total);
@@ -78,7 +79,7 @@ export function OrganizerRibbonButton({ badge, reviews, locked, disabled, onClic
           <Tooltip.Popup role="tooltip" className="ks-organizer-tip">
             {meter && percent !== undefined && !locked ? (
               <>
-                <div><strong>{title}</strong><span>{Math.floor(percent)}%</span></div>
+                <div><strong>{t("organizer.manual")} · {title}</strong><span>{Math.floor(percent)}%</span></div>
                 <progress aria-label={label} max={meter.total} value={meter.current} />
                 <div><span>{label}</span><span>{meter.current} / {meter.total}</span></div>
                 {review && <span className="ks-organizer-review">{review}</span>}

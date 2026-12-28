@@ -103,15 +103,15 @@ export async function importNotes(app, dir) {
   assert.equal(fs.existsSync(path.join(dir, ".keystave/cases/01-kickoff.md")), false);
   await page.locator("#stage-toggle-canvas").click();
   const guide = page.locator("#canvas-empty-guide");
-  await guide.getByRole("button", { name: "查看待整理笔记" }).click();
-  assert.equal(await guide.getByRole("heading").innerText(), "3 篇笔记待整理");
+  await guide.getByRole("button", { name: "查看待提炼笔记" }).click();
+  assert.equal(await guide.getByRole("heading").innerText(), "3 篇笔记待提炼");
   const review = page.locator("#canvas-note-review");
   await review.getByRole("button", { name: "复制 MCP 指令" }).waitFor();
   assert.equal(await review.locator("input:checked").count(), 3);
   const firstNote = review.getByRole("checkbox").first();
   await firstNote.press("Space");
   assert.equal(await review.locator("input:checked").count(), 2);
-  await guide.getByRole("button", { name: "查看待整理笔记" }).click();
+  await guide.getByRole("button", { name: "查看待提炼笔记" }).click();
   assert.equal(await review.locator("input:checked").count(), 2);
   assert.equal(await firstNote.isChecked(), false);
   assert.ok(await firstNote.evaluate(el => el === document.activeElement));

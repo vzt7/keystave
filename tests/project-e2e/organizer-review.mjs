@@ -177,7 +177,7 @@ export async function reviewLibrary(root, output) {
     await shot("21-progress");
     await dismiss();
     progressShot.resolve();
-    await page.locator("#top-organizer-status").filter({hasText:"整理就绪"}).waitFor({timeout:60000});
+    await page.locator("#top-organizer-status").filter({hasText:"提炼就绪"}).waitFor({timeout:60000});
     const readStatus = async () => (await app.host.ipc("organizer",{action:"status"})).result;
     const limited = await readStatus();
     assert.deepEqual(limited.rules, { "产品设计":true, [path1]:false, [path2]:true });

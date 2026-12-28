@@ -170,6 +170,26 @@ test("organizer isolates source lines, accepts a single finished call split acro
   assert.throws(() => feed({ name: ORGANIZE, arguments: "{}" }));
 });
 
+test("extraction groups individual points by topic and rejects missing or unusable titles", () => {
+  const job = {
+    path: "sources/plan.md", token: "private", content: "立项。周五聚餐。",
+    context: [], kinds: ["fact"], topics: ["项目进展"],
+  };
+  const request = organizerRequest(job, "model", "zh");
+  assert.deepEqual(JSON.parse(request.messages[1].content).topics, job.topics);
+  const schema = request.tools[0].function.parameters.properties;
+  assert.ok("nodes" in schema && schema.nodes.items.required.includes("topic"));
+  const decode = (topic: unknown) => {
+    const args = { nodes: [{ topic: "项目进展" }, { topic }], review: "" };
+    const call = { function: { name: ORGANIZE, arguments: JSON.stringify(args) } };
+    return organizerDecoder(job).result(200, { choices: [{ message: { tool_calls: [call] }, finish_reason: "tool_calls" }] });
+  };
+  assert.deepEqual(decode("社团活动").nodes, [{ topic: "项目进展" }, { topic: "社团活动" }]);
+  for (const invalid of [null, undefined, " ", "两\n行", "大".repeat(81)]) {
+    assert.throws(() => decode(invalid), { code: "invalid" });
+  }
+});
+
 test("organizer accepts coalesced argument fragments from one active tool call only", () => {
   const event = (tool_calls: object[], finish_reason?: string) =>
     JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason }] });

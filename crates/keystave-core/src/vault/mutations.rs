@@ -29,6 +29,14 @@ pub(super) enum CaseWrite<'a> {
     Organizer(Option<&'a str>),
 }
 
+struct WrittenUpsert {
+    snapshots: Vec<MutationFileSnapshot>,
+    primary_rel_path: String,
+    upserted_node_ids: Vec<String>,
+    upserted_principle_ids: Vec<String>,
+    unclassified_set: BTreeSet<String>,
+}
+
 impl Vault {
     /// Apply the fields the editor changed to a single node in the current file.
     pub fn edit_node(
@@ -95,6 +103,44 @@ impl Vault {
             return self.upsert_into_what_if(req, branch, start, source_channel, mode);
         }
 
+        let written = self.write_main(req, append_only, edit, write)?;
+        self.finish_upsert(written, req, source_channel, start)
+    }
+
+    /// All destinations of a note or a link batch share one journal,
+    /// index transaction, sandbox replay and history entry.
+    pub(super) fn write_organizer_cases<'a>(
+        &mut self,
+        requests: impl IntoIterator<Item = (UpsertCaseRequest, Option<&'a str>)>,
+    ) -> Result<Option<String>> {
+        let mut requests = requests.into_iter();
+        let Some((first, before)) = requests.next() else {
+            return Ok(None);
+        };
+        let start = Instant::now();
+        self.validate_tool_sources(&first)?;
+        let mut written = self.write_main(&first, false, None, CaseWrite::Organizer(before))?;
+        for (req, before) in requests {
+            self.validate_tool_sources(&req)?;
+            let other = self.write_main(&req, false, None, CaseWrite::Organizer(before))?;
+            written.snapshots.extend(other.snapshots);
+            written.upserted_node_ids.extend(other.upserted_node_ids);
+        }
+        self.sync_what_if_branches()?;
+        Ok(Some(
+            self.finish_upsert(written, &first, "organizer", start)?
+                .mutation_id,
+        ))
+    }
+
+    fn write_main(
+        &mut self,
+        req: &UpsertCaseRequest,
+        append_only: bool,
+        edit: Option<&NodeEdit>,
+        write: CaseWrite<'_>,
+    ) -> Result<WrittenUpsert> {
+        let organizer = matches!(write, CaseWrite::Organizer(_));
         if req.case_id.trim().is_empty()
             && (req.principles.is_empty()
                 || !req.nodes.is_empty()
@@ -295,7 +341,9 @@ impl Vault {
                 .to_string();
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
-            self.sync_what_if_branches()?;
+            if !organizer {
+                self.sync_what_if_branches()?;
+            }
 
             if !promoted_items.is_empty() {
                 let prin_ids = self.write_principle_items_with_snapshot(
@@ -341,6 +389,29 @@ impl Vault {
                 "Upsert requires a document change".into(),
             ));
         }
+        Ok(WrittenUpsert {
+            snapshots,
+            primary_rel_path,
+            upserted_node_ids,
+            upserted_principle_ids,
+            unclassified_set,
+        })
+    }
+
+    fn finish_upsert(
+        &self,
+        written: WrittenUpsert,
+        req: &UpsertCaseRequest,
+        source_channel: &str,
+        start: Instant,
+    ) -> Result<UpsertCaseResponse> {
+        let WrittenUpsert {
+            snapshots,
+            primary_rel_path,
+            upserted_node_ids,
+            upserted_principle_ids,
+            unclassified_set,
+        } = written;
         let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
         let after_hash = self.snapshot_hash_after(&snapshots)?;
         let first_prev = snapshots
@@ -356,6 +427,12 @@ impl Vault {
             )
         } else if !upserted_principle_ids.is_empty() {
             format!("Upserted {} principle(s)", upserted_principle_ids.len())
+        } else if snapshots.len() > 1 {
+            format!(
+                "Upserted {} node(s) into {} cases",
+                upserted_node_ids.len(),
+                snapshots.len()
+            )
         } else {
             format!(
                 "Upserted {} node(s) into {}",

@@ -1875,11 +1875,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     } else if (projectIndex.sourceFileCount > 0 && projectIndex.allCards.length === 0) {
       emptyTitleEl.textContent =
         lang === "zh"
-          ? `项目中有 ${projectIndex.sourceFileCount} 篇原始文档待整理`
+          ? `项目中有 ${projectIndex.sourceFileCount} 篇原始文档待提炼`
           : `${projectIndex.sourceFileCount} source note(s) ready to structure`;
       emptyDescEl.textContent =
         lang === "zh"
-          ? "可在左侧「文档」栏查看或提取节点，或切到对话工作台让助理协助梳理因果脉络。"
+          ? "可在左侧「文档」栏查看或提炼节点，也可以在对话中请助理按主题提炼要点。"
           : "Open Docs in the left sidebar to inspect and extract notes, or switch to Chat to structure them.";
       const docsBtn = createEl("button", "ks-board-empty-btn primary");
       (docsBtn as HTMLButtonElement).type = "button";
@@ -1888,7 +1888,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       const chatBtn = createEl("button", "ks-board-empty-btn");
       (chatBtn as HTMLButtonElement).type = "button";
       chatBtn.setAttribute("data-board-empty-action", "open-chat");
-      chatBtn.textContent = lang === "zh" ? "前往对话整理" : "Open Chat";
+      chatBtn.textContent = lang === "zh" ? "前往对话提炼" : "Open Chat";
       btns.push(docsBtn, chatBtn);
     } else {
       emptyTitleEl.textContent =

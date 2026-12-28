@@ -190,7 +190,7 @@ describe("AgentComposerChromeIsland", () => {
       onAgentComposerInput();
     });
     expect(hint.classList.contains("intent-weave")).toBe(true);
-    expect(hint.textContent).toContain("建议整理");
+    expect(hint.textContent).toContain("建议提炼");
     expect(hint.textContent).not.toContain("case-1.md");
   });
 

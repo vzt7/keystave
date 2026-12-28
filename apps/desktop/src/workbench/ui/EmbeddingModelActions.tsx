@@ -10,7 +10,7 @@ import {
 import { resolveI18nText } from "../core/i18n.ts";
 import { isNativeTauriWindow } from "../core/ipc.ts";
 
-/** Settings and Auto-organize install files only. The guide can also opt into Chat and MCP. */
+/** Settings and Auto-extract install files only. The guide can also opt into Chat and MCP. */
 export function EmbeddingModelActions({
   lang, manageDownloads = false, compact = false,
 }: {

@@ -7,12 +7,14 @@ While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never rec
 
 ---
 
-## Auto-organize on large projects
+## Auto-extract on large projects
 
 - Profile both cold indexing and reuse on each target, including low-memory machines. CPU runtime binaries, allocator behavior and retained file-backed pages vary by OS. Measure resident memory independently of the compressed model size.
 - [Organizer history](../arch/storage-and-bitemporal.md) shares unchanged blocks for new snapshots. Existing inline history keeps its original size. Older builds cannot undo the compact entries. Profile both the mutation log and its block store, separately from vectors. Previewing recent history still requires reconstructing previous versions in memory.
 
 ## Native window release
+
+- **Tray extraction.** A hidden workbench retains WebView memory. Check [background extraction](../arch/system-and-host.md#4-system-tray--lightweight-background-mode) on each target with a response longer than one 45-second renewal, a new note while hidden and a tray restore. Verify one request per unchanged note. System sleep or process suspension can delay both timers and native events.
 
 - Recheck macOS Dock Quit with a dirty editor and a conflicting draft when upgrading Tao or AppKit. The [termination hook](../arch/system-and-host.md#4-system-tray--lightweight-background-mode) relies on the delegate having no existing `applicationShouldTerminate:` implementation. On Windows check a stalled updater download and an install veto with a real update package. Mock tests cover ordering and cancellation.
 

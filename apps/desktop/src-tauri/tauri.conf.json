@@ -35,7 +35,7 @@
     "license": "LicenseRef-MITNC-1.0",
     "licenseFile": "../../../LICENSE",
     "shortDescription": "Local Markdown notes with agent-maintained links",
-    "longDescription": "Save your words offline or keep using your own Markdown editor. Enable Auto-organize to let the built-in agent maintain links and flag decisions worth revisiting. Explore the canvas on your own or ask the agent to trace a decision back to its sources.",
+    "longDescription": "Save your words offline or keep using your own Markdown editor. Enable Auto-extract to let the built-in agent maintain links and flag decisions worth revisiting. Explore the canvas on your own or ask the agent to trace a decision back to its sources.",
     "category": "Productivity",
     "icon": [
       "icons/32x32.png",

@@ -2302,7 +2302,7 @@
   .ks-plugin-card[data-plugin-id="ext.semantic-recall"] .ks-plugin-setting-text {
     width: 240px;
   }
-  /* The plugin pane and Auto-organize share model file controls. */
+  /* The plugin pane and Auto-extract share model file controls. */
   .ks-embedding-model {
     display: flex;
     flex-wrap: wrap;

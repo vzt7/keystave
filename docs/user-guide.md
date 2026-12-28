@@ -1,28 +1,37 @@
 # Keystave User Guide
 
-Detailed guide to capturing notes, configuring Auto-organize, matching options, exploring the canvas, and connecting external agents through MCP.
+Detailed guide to capturing notes, configuring Auto-extract, matching options, exploring the canvas, and connecting external agents through MCP.
 
-- [Capturing and organizing notes](#capturing-and-organizing-notes)
-- [Auto-organize setup and scope](#auto-organize-setup-and-scope)
+- [Capturing and extracting notes](#capturing-and-extracting-notes)
+- [Auto-extract setup and scope](#auto-extract-setup-and-scope)
 - [Semantic search and the E5 model](#semantic-search-and-the-e5-model)
 - [Reviewing changes and exploring the canvas](#reviewing-changes-and-exploring-the-canvas)
 - [Files, offline work, and long notes](#files-offline-work-and-long-notes)
 - [Data sent to AI models](#data-sent-to-ai-models)
 - [External agents and MCP](#external-agents-and-mcp)
 
-## Capturing and organizing notes
+## Capturing and extracting notes
 
 **Quick notes.** Choose **Note** or press **Cmd/Ctrl+Shift+J** in the app. Press Enter to save a new Markdown file, or Shift+Enter to add a line. You can start the next note as soon as the original is saved. In **Chat**, choose **Save as note** to keep any message as a separate Markdown file.
 
 **Where to save.** Click the folder below the Note input to pick a project folder, enter a new path or rename the current folder in place. Keystave creates `Inbox/` or your new path on first save. Switching folders leaves existing notes in place. Renaming an existing folder moves its contents and updates Keystave citations after confirmation.
 
-## Auto-organize setup and scope
+## Auto-extract setup and scope
 
-**Set up once per project.** Connect a model that supports OpenAI-compatible tool calls. Choose **Ask before high-risk operations** or **Fully autonomous** in Settings. Click the **Auto-organize** tray icon with a sparkle above Settings in the lower left. **Choose folders** starts with your quick note folder selected. Search by name or path, include folders and exclude any subfolders you want to leave out. **Entire project** also covers notes at the project root. Click **Next**, review the scope and model, then confirm. Changing where you save notes leaves this permission unchanged.
+**Choose how to extract.** Click the sparkle icon above Settings in the lower left to open **Extraction**. Both modes turn source notes into points with citations on the canvas. You only need one mode for a given note.
+
+- **Manual extraction** lets you search and select notes for a one-time pass. Confirm a read-only scan in Chat, review the proposed topics and approve the plan before writing. You can also copy instructions for an external MCP agent. The selection leaves your automatic permissions unchanged.
+- **Auto-extract** checks the folders you authorize for new and changed Markdown. The agent groups points by topic as it goes and checks connections across notes. You can inspect changes and undo them in **History**.
+
+**Set up Auto-extract once per project.** Connect a model that supports OpenAI-compatible tool calls. Choose **Ask before high-risk operations** or **Fully autonomous** in Settings. Open **Extraction → Auto-extract**. **Choose folders** starts with your quick note folder selected. Search by name or path, include folders and exclude any subfolders you want to leave out. **Entire project** also covers notes at the project root. Click **Next**, review the scope and model, then confirm. Changing where you save notes leaves this permission unchanged.
 
 **How it finds connections by default.** While the project is open on the main branch, the agent extracts points and cites the original lines. Keystave compares keywords, aliases and existing references, then uses E5 when installed and selected to find points with similar meanings in the selected notes. This matching runs on your device with all plugins off. The agent reviews possible connections in batches before linking them. It can connect “payment requests must be idempotent” with “I tapped Pay twice and saw only one charge.” Extraction and review still use your configured model.
 
-**Check progress.** The ring around the icon tracks the current step. Hover or focus the button to see the step and its counts. An amber dot can indicate items to review. Click for details and recent connections. Browse all connections by topic, open either source, select both points on the canvas or start a Chat draft with both points attached. Choose **Organization settings** to change the scope or pause. Open **History** to inspect and undo changes. Keystave remembers reviewed pairs, including rejected ones, across restarts. When a point changes, it can be checked again. The search is selective and the agent can miss a connection or make a mistake.
+**Keep extracting in the tray.** With Auto-extract active, closing the main window to the system tray keeps processing the current project, including new notes. Model calls can still incur charges. Use the tray menu to return to the same window. Pause in **Extraction settings** to stop. Quitting, switching to lightweight MCP mode or closing with close-to-tray disabled stops processing until you reopen the project.
+
+**Check progress.** The ring around the icon tracks the current step. Hover or focus the button to see the step and its counts. An amber dot can indicate items to review. Click to see the current note or link batch, elapsed time, model activity, saved points and the latest topic destinations. A long note can take several minutes. The count advances when the whole note has been processed. Empty and unreadable notes appear separately as skipped. Check **Review** for problems.
+
+**Explore connections.** Browse all connections by topic, open either source, select both points on the canvas or start a Chat draft with both points attached. Choose **Extraction settings** to change the scope or pause. Open **History** to inspect and undo changes. Keystave remembers reviewed pairs, including rejected ones, across restarts. When a point changes, it can be checked again. The search is selective and the agent can miss a connection or make a mistake.
 
 ## Semantic search and the E5 model
 
@@ -32,25 +41,25 @@ Choose **Not now** to skip the download. You can still take notes, chat and sear
 
 **Customize in Plugins** opens **Semantic Recall** right from step 3. You can import an offline package or select your own service. To use that service, enable the plugin. Close Settings to return to the same step. You can also open **Settings → Plugins → Semantic Recall** later.
 
-**Install E5.** All desktop installers are On-demand. Downloading the multilingual E5 Small package from GitHub uses about 53 MiB. For offline installation, expand **Assets** on the [release page](https://github.com/vzt7/keystave/releases/latest) and copy **keystave-e5-small-w4a8-win-v1.zip** to the offline computer. Select the unopened ZIP in **Settings → Plugins → Semantic Recall** or **Auto-organize**. The same package works on all supported platforms. Keystave verifies it and stores about 72 MiB once per user. Local matching needs no embedding API key.
+**Install E5.** All desktop installers are On-demand. Downloading the multilingual E5 Small package from GitHub uses about 53 MiB. For offline installation, expand **Assets** on the [release page](https://github.com/vzt7/keystave/releases/latest) and copy **keystave-e5-small-w4a8-win-v1.zip** to the offline computer. Select the unopened ZIP in **Settings → Plugins → Semantic Recall** or **Auto-extract**. The same package works on all supported platforms. Keystave verifies it and stores about 72 MiB once per user. Local matching needs no embedding API key.
 
 **Private releases.** Automatic updates and in-app E5 downloads require public access. For private releases, use a GitHub account with repository access to open [Releases](https://github.com/vzt7/keystave/releases), download the installer and E5 ZIP, then update manually and import the ZIP. The app cannot fetch private files through your browser session.
 
 **Using only the CLI.** Run `keystave model status` to check the shared local installation. Use `keystave model download` or `keystave model import <zip>` to install E5. Use `keystave model revoke` to stop automatic downloads. These commands leave the plugin switch unchanged.
 
-**Download permission.** Choosing download allows Keystave to fetch this version again if files go missing or need repair. The download sends no notes or provider keys. You can revoke this permission in plugin settings without deleting the model. Offline import grants no download permission. Installing from settings or Auto-organize leaves the plugin switch unchanged.
+**Download permission.** Choosing download allows Keystave to fetch this version again if files go missing or need repair. The download sends no notes or provider keys. You can revoke this permission in plugin settings without deleting the model. Offline import grants no download permission. Installing from settings or Auto-extract leaves the plugin switch unchanged.
 
-**Upgrading.** Saved service settings, project choices and compatible E5 files carry over. If an old version recorded only the enabled switch, Keystave defaults to local E5. To keep using the old Ollama default, select **Ollama** in plugin settings and enable the plugin again. Older installers that included a model now update to On-demand. If you rely on offline matching, save the ZIP before updating. When E5 is missing, install it from plugin settings or Auto-organize. Older MiniLM vectors cannot be used with E5. Keystave rebuilds the relevant indexes as needed.
+**Upgrading.** Saved service settings, project choices and compatible E5 files carry over. If an old version recorded only the enabled switch, Keystave defaults to local E5. To keep using the old Ollama default, select **Ollama** in plugin settings and enable the plugin again. Older installers that included a model now update to On-demand. If you rely on offline matching, save the ZIP before updating. When E5 is missing, install it from plugin settings or Auto-extract. Older MiniLM vectors cannot be used with E5. Keystave rebuilds the relevant indexes as needed.
 
-**While E5 is unavailable.** Search still uses keywords. Auto-organize can extract points and review keyword matches whenever your configured agent is reachable. With local matching selected, it checks new candidates as the model and index become ready, reusing decisions on unchanged points. You can use Auto-organize with Semantic Recall switched off. The two share E5 files and keep separate indexes.
+**While E5 is unavailable.** Search still uses keywords. Auto-extract can extract points and review keyword matches whenever your configured agent is reachable. With local matching selected, it checks new candidates as the model and index become ready, reusing decisions on unchanged points. You can use Auto-extract with Semantic Recall switched off. The two share E5 files and keep separate indexes.
 
-**Using your own embedding model.** Select Ollama or an OpenAI-compatible service in **Semantic Recall**. Leave the minimum score blank for the recommended threshold. Existing service configurations are preserved. To use that index for Auto-organize, select **Semantic Recall plugin** in **Organization settings**. New setups suggest this when the plugin is enabled with an external service. Existing projects keep their saved choice. **Keywords only** skips embeddings for Auto-organize.
+**Using your own embedding model.** Select Ollama or an OpenAI-compatible service in **Semantic Recall**. Leave the minimum score blank for the recommended threshold. Existing service configurations are preserved. To use that index for Auto-extract, select **Semantic Recall plugin** in **Extraction settings**. New setups suggest this when the plugin is enabled with an external service. Existing projects keep their saved choice. **Keywords only** skips embeddings for Auto-extract.
 
 **Optional source indexing.** By default the plugin searches structured points. To include original notes and line references, enable **Index sources notes locally** for this project. The separate **Index sources notes** permission applies when using an embedding service. Local approval never authorizes sending notes to a service. Leave **Auto Incremental Index** on to keep the plugin index current.
 
 ## Reviewing changes and exploring the canvas
 
-When a note changes in a way that conflicts with an earlier decision, Auto-organize can flag it for **Review** while keeping the original decision. Results depend on the model and the context it sees.
+When a note changes in a way that conflicts with an earlier decision, Auto-extract can flag it for **Review** while keeping the original decision. Results depend on the model and the context it sees.
 
 - **Review a change.** Open the source to check the wording. For a cited node on the canvas, choose **View canvas** or **Discuss in Chat**. Discussion prepares a draft for you to send. **Mark reviewed** dismisses that finding for this revision and leaves the graph unchanged.
 - **Explore on your own.** Select a decision on the canvas. Follow a connection to the reason and open its citation to check the original passage.
@@ -64,18 +73,18 @@ When a note changes in a way that conflicts with an earlier decision, Auto-organ
 
 Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios and a search index you can rebuild. You can still use your editor, Git and backups.
 
-Auto-organize writes to `.keystave/cases/organized-notes.md` and leaves the source files intact. Missing sources, manually edited nodes and uncertain matches may need review. Old claims can remain visible until you resolve them.
+Auto-extract saves each topic as a separate Markdown file under `.keystave/cases/`. One note can contribute to several topics and multiple notes can share a topic. Original notes and manually created cases stay intact. Existing points keep their IDs and files, including older points in `.keystave/cases/organized-notes.md`. An upgrade alone does not resend those notes. Missing sources, manually edited nodes and uncertain matches may need review. Old claims can remain visible until you resolve them.
 
-- **Offline or away.** You can pause organizing and keep writing. Temporary connection failures retry automatically. Keystave checks for changes when you reopen the project. A different provider, endpoint or model needs renewed approval. Projects previously authorized for extraction alone also need approval for the extra link checks.
-- **Long notes.** Auto-organize has no file-size cutoff. The model needs room for the note, instructions, related context and reply. If the provider rejects the request or reaches its output limit, open **Auto-organize** to see the reason. Your note and existing links stay intact. Adjust the model or service settings and choose **Retry failed items**, or edit the note to queue a new revision.
+- **Offline or away.** You can pause extraction and keep writing. Temporary connection failures retry automatically. If all pending requests are waiting, the dialog shows when the next retry is due. Keystave checks for changes when you reopen the project. A different provider, endpoint or model needs renewed approval. Projects previously authorized for extraction alone also need approval for the extra link checks.
+- **Long notes.** Auto-extract has no file-size cutoff. The model needs room for the note, instructions, related context and reply. If the provider rejects the request or reaches its output limit, open **Auto-extract** to see the reason. Your note and existing links stay intact. Adjust the model or service settings and choose **Retry failed items**, or edit the note to queue a new revision.
 
 ## Data sent to AI models
 
-**What you authorize for Auto-organize.** The agent receives one complete UTF-8 Markdown note at a time and related point summaries from across your project. This covers existing files in the selected folders, new notes and edits made in any editor. Even a one-line edit sends that note again to check claims and update line citations. Comparing newly discovered pairs of points takes additional model calls and may incur charges. For a one-time import with a plan you approve first, use the read-only scan in the import guide.
+**What you authorize for Auto-extract.** The agent receives one complete UTF-8 Markdown note at a time along with existing topic titles and related point summaries from across your project. This covers existing files in the selected folders, new notes and edits made in any editor. Even a one-line edit sends that note again to check claims and update line citations. Comparing newly discovered pairs of points takes additional model calls and may incur charges. For a one-time import with a plan you approve first, use the read-only scan in the import guide.
 
 **Chat.** In Chat, the selected model can receive your message, project context and tool results. When the agent reads a document, the result includes its full text. A single turn can include several documents. You can use a local model. External clients handle information according to their own settings.
 
-**Optional source indexing.** Built-in E5 computes embeddings on your device. A configured embedding service receives queries and structured point text. Enabling **Index sources notes** also lets the service receive chunks of eligible notes across the **whole project**, including folders outside Auto-organize. Switching back to a service restores its own saved permission.
+**Optional source indexing.** Built-in E5 computes embeddings on your device. A configured embedding service receives queries and structured point text. Enabling **Index sources notes** also lets the service receive chunks of eligible notes across the **whole project**, including folders outside Auto-extract. Switching back to a service restores its own saved permission.
 
 ## External agents and MCP
 

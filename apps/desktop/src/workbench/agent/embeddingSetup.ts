@@ -1,4 +1,4 @@
-// Shared by the first-run guide, settings and independent Auto-organize.
+// Shared by the first-run guide, settings and independent Auto-extract.
 // Download consent belongs to the native host. Only a successful guide
 // choice should change the active Chat/MCP provider.
 import { createStore } from "zustand/vanilla";

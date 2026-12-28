@@ -16,6 +16,10 @@ export interface OrganizerProgress {
   phase: "scan" | "extract" | "link" | "idle" | "waiting";
   total: number;
   extracted: number;
+  skipped?: number;
+  failed?: number;
+  retry_at_ms?: number;
+  nodes?: number;
   checks: number;
   checked: number;
   links: number;
@@ -25,7 +29,14 @@ export interface OrganizerProgress {
   model?: "downloading" | "offline" | "missing";
 }
 
+// Empty and unreadable files stay in the inventory and review list but cannot advance this meter.
+export function extractionTotal(progress: OrganizerProgress) {
+  return Math.max(progress.extracted, progress.total - (progress.skipped ?? 0));
+}
+
 export type Retrieval = "local" | "plugin" | "off";
+
+type Activity = { started: number; pairs?: number; lastData?: number; applying?: boolean };
 
 interface Status {
   retrieval: Retrieval;
@@ -38,12 +49,12 @@ interface Status {
   pending: number;
   review: { path: string; reason: string; id?: string | null }[];
   retryable: boolean;
-  last: { path: string; nodes: number; edges: number } | null;
+  last: { path: string; nodes: number; edges: number; topics?: string[] } | null;
   progress?: OrganizerProgress;
 }
 const empty: Status = { retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
-  ...empty, project: "", ready: false, busy: "", error: "",
+  ...empty, project: "", ready: false, busy: "", error: "", activity: undefined as Activity | undefined,
 }));
 
 type Action = WorkbenchIpcPayloadMap["organizer"];
@@ -57,16 +68,40 @@ type Session = {
   checked: number;
   scan: boolean;
   running: boolean;
-  timer?: ReturnType<typeof setTimeout>;
+  timer?: { at: number; handle: ReturnType<typeof setTimeout>; fire: () => void };
   abort: AbortController;
 };
 
 let session: Session | undefined;
+
+function clearDeadline(s: Session) {
+  clearTimeout(s.timer?.handle);
+  s.timer = undefined;
+}
+
+// A session has one pending deadline: the next poll, retry, or lease renewal.
+// A native tray tick can deliver it when background JS timers are throttled.
+// Clear it first so delivery in both places cannot run the same callback twice.
+function schedule(s: Session, ms: number, callback: () => void) {
+  clearDeadline(s);
+  const fire = () => {
+    if (s.timer?.fire !== fire) return;
+    clearDeadline(s);
+    if (active(s)) callback();
+  };
+  s.timer = { at: Date.now() + ms, handle: setTimeout(fire, ms), fire };
+}
+
+export function tickBackgroundExtraction() {
+  const timer = session?.timer;
+  if (timer && timer.at <= Date.now()) timer.fire();
+}
+
 function cancel() {
   const old = session;
   session = undefined;
   old?.abort.abort();
-  clearTimeout(old?.timer);
+  if (old) clearDeadline(old);
 }
 
 export async function saveCapture(raw: string): Promise<string> {
@@ -123,12 +158,16 @@ async function organize(s: Session, job: OrganizerJob) {
   // Keep the host's crash-recovery lease alive while the provider is answering.
   // Stop renewing before apply or fail so a late heartbeat cannot race either.
   let renewing: Promise<unknown> | undefined;
-  const heartbeat = setInterval(() => {
+  const heartbeat = () => {
     if (!mayWrite()) return abort();
     renewing ??= command(s, { action: "renew", token: job.token })
       .catch(abort).finally(() => { renewing = undefined; });
-  }, 45_000);
-  organizerStore.setState({ busy: job.path });
+    schedule(s, 45_000, heartbeat);
+  };
+  schedule(s, 45_000, heartbeat);
+  const activity = { started: Date.now(), pairs: job.pairs?.length };
+  let lastData: number | undefined;
+  organizerStore.setState({ busy: job.path, activity });
   try {
     let response;
     try {
@@ -136,20 +175,27 @@ async function organize(s: Session, job: OrganizerJob) {
         "openai_chat", organizerRequest(job, s.model.model, wb.currentLang),
         data => {
           try { decoder.data(data); } catch (err) { streamError = err; abort(); }
+          // Keep only a timestamp, never provider text. A lease renewal is not model activity.
+          const now = Date.now();
+          if ((lastData === undefined || now - lastData >= 1000) && !controller.signal.aborted && active(s)) {
+            lastData = now;
+            organizerStore.setState({ activity: { ...activity, lastData } });
+          }
         }, controller.signal, { ...s.scope, base_url: s.model.base_url, config_revision: s.revision, organizer_token: job.token },
       );
     } catch (err) {
       throw streamError ?? err;
     } finally {
-      clearInterval(heartbeat);
+      clearDeadline(s);
       await renewing;
     }
     if (!mayWrite() || controller.signal.aborted) throw new Error(t("organize.failed"));
     const proposal = decoder.result(response.status, response.body);
+    organizerStore.setState({ activity: { ...activity, applying: true } });
     await command(s, { action: "apply", token: job.token, proposal });
   } finally {
     s.abort.signal.removeEventListener("abort", abort);
-    if (active(s)) organizerStore.setState({ busy: "" });
+    if (active(s)) organizerStore.setState({ busy: "", activity: undefined });
   }
 }
 
@@ -157,8 +203,7 @@ function wake(s: Session, ms: number, scan: boolean) {
   if (!active(s)) return;
   s.scan ||= scan;
   if (s.running || !organizerStore.getState().enabled || !s.ready) return;
-  clearTimeout(s.timer);
-  s.timer = setTimeout(() => void run(s), ms);
+  schedule(s, ms, () => void run(s));
 }
 
 async function run(s: Session, action?: Action) {
@@ -186,7 +231,7 @@ async function run(s: Session, action?: Action) {
     s.running = false;
     if (active(s)) {
       if (failed) {
-        s.timer = setTimeout(() => void run(s, { action: "status" }), 10_000);
+        schedule(s, 10_000, () => void run(s, { action: "status" }));
       } else {
         const { pending, progress } = organizerStore.getState();
         // The first poll after the extraction batch plans candidate pairs. Do
@@ -219,7 +264,7 @@ export function syncOrganizer(snap: RuntimeSnapshot, force = false) {
   if (!scope.project_root || scope.branch_id !== "main" || snap.read_only_newer_format || !getTauriInvoke()) {
     if (session) {
       cancel();
-      organizerStore.setState({ ...empty, project: "", ready: false, busy: "", error: "" });
+      organizerStore.setState({ ...empty, project: "", ready: false, busy: "", error: "", activity: undefined });
     }
     return;
   }
@@ -240,11 +285,11 @@ export function syncOrganizer(snap: RuntimeSnapshot, force = false) {
   cancel();
   session = { scope, key, model, revision, ready, files, checked: 0, scan: true, running: false, abort: new AbortController() };
   if (!force) {
-    organizerStore.setState({ ...empty, project: "", ready, busy: "", error: "" });
+    organizerStore.setState({ ...empty, project: "", ready, busy: "", error: "", activity: undefined });
     const s = session;
-    s.timer = setTimeout(() => void run(s, { action: "status" }), 0);
+    schedule(s, 0, () => void run(s, { action: "status" }));
   } else {
-    organizerStore.setState({ busy: "" });
+    organizerStore.setState({ busy: "", activity: undefined });
   }
 }
 

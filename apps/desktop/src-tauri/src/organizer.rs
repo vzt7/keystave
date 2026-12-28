@@ -60,6 +60,41 @@ fn allow_background(wb: &WorkbenchController) -> bool {
     matches!(wb.agent_permission.as_str(), "confirm_risky" | "autonomous")
 }
 
+fn provider_identity(cfg: &keystave_renderer::ByokRouterView) -> Result<String> {
+    // Additional pair reviews can incur model charges. Old extraction-only
+    // grants cannot authorize them silently. Existing checkpoints stay valid.
+    let identity = blake3::hash(&serde_json::to_vec(&(
+        "whole-note-and-link-reviews-v3",
+        &cfg.provider,
+        &cfg.base_url,
+        &cfg.model,
+    ))?);
+    Ok(identity.to_hex().to_string())
+}
+
+impl TauriHostBridge {
+    /// Window retention hint only. The running scheduler still has to pass all
+    /// checks in poll, relay and apply, including sidecar integrity and leases.
+    pub fn keep_extraction_in_tray(&self) -> bool {
+        self.with_controller(|wb| {
+            let root = require_main(wb)?;
+            let effective = wb.resolve_byok_snapshot();
+            let cfg = effective.effective_config;
+            Ok(allow_background(wb)
+                && effective.byok_configured
+                && cfg.enabled
+                && !cfg.model.trim().is_empty()
+                && Queue::tray_enabled(
+                    &wb.home_dir,
+                    root,
+                    &wb.active_project_id,
+                    &provider_identity(&cfg)?,
+                )?)
+        })
+        .unwrap_or(false)
+    }
+}
+
 pub(super) fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>) -> Result<Queue> {
     let root = require_main(wb)?;
     let effective = wb.resolve_byok_snapshot();
@@ -70,28 +105,20 @@ pub(super) fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>)
                 && effective.byok_configured
                 && cfg.enabled
                 && !cfg.model.trim().is_empty(),
-            "Automatic organization needs a configured model and permission for reversible writes"
+            "Auto-extraction needs a configured model and permission for reversible writes"
         );
         ensure!(
             p.provider.as_ref() == Some(&cfg.provider)
                 && p.model.as_ref() == Some(&cfg.model)
                 && p.base_url.as_ref() == Some(&cfg.base_url),
-            "Model changed. Review automatic organization settings."
+            "Model changed. Review auto-extraction settings."
         );
     }
-    // Additional pair reviews can incur model charges. Old extraction-only
-    // grants cannot authorize them silently. Existing checkpoints stay valid.
-    let identity = blake3::hash(&serde_json::to_vec(&(
-        "whole-note-and-link-reviews-v3",
-        &cfg.provider,
-        &cfg.base_url,
-        &cfg.model,
-    ))?);
     Queue::open(
         &wb.home_dir,
         root,
         &wb.active_project_id,
-        &identity.to_hex(),
+        &provider_identity(&cfg)?,
     )
 }
 
@@ -136,11 +163,18 @@ pub(super) fn poll(
         ensure!(allow_background(wb), "Permission changed");
         let vault = wb.vault.as_mut().context("No project")?;
         let context = vault.organizer_context(&job.path, &job.state)?;
+        let topics = vault.organizer_topics()?;
         let mode = vault.active_mode_schema()?;
         let kinds = mode.kinds.keys().cloned().collect::<Vec<_>>();
-        Ok((context, kinds, vault.root().to_owned(), wb.home_dir.clone()))
+        Ok((
+            context,
+            topics,
+            kinds,
+            vault.root().to_owned(),
+            wb.home_dir.clone(),
+        ))
     });
-    let (mut context, kinds, root, home) = match prepared {
+    let (mut context, topics, kinds, root, home) = match prepared {
         Ok(value) => value,
         Err(e) => {
             queue.fail(&job.token, "failed")?;
@@ -191,7 +225,7 @@ pub(super) fn poll(
         result = current.status();
     }
     result["job"] = json!({"phase":"extract","token":job.token,"path":job.path,"content":job.content,
-        "context":context,"kinds":kinds});
+        "context":context,"topics":topics,"kinds":kinds});
     Ok(status(result))
 }
 
@@ -287,6 +321,7 @@ pub(super) fn dispatch(
                 notes,
                 committed.node_ids.len(),
                 committed.edges,
+                committed.topics,
             )?;
             return Ok(json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}));
         }
@@ -551,9 +586,38 @@ mod tests {
         assert_eq!(failed["result"]["review"][0]["reason"], "context");
         assert_eq!(failed["result"]["pending"], 0);
         assert_eq!(failed["result"]["retryable"], true);
+        assert_eq!(failed["result"]["progress"]["failed"], 1);
         assert!(desk.send(json!({"action":"renew","token":token})).is_err());
         assert!(desk.send(proposal(token)).is_err());
         assert!(!desk.root.join(GRAPH).exists());
+    }
+
+    #[test]
+    fn extraction_reports_topics_and_keeps_them_available_across_notes() {
+        let desk = Desktop::new();
+        desk.capture();
+        let job = desk.claim();
+        assert_eq!(job["topics"], json!([]));
+        let mut input = proposal(job["token"].as_str().unwrap());
+        let rows = &mut input["proposal"]["nodes"];
+        rows[0]["topic"] = json!("成员排班");
+        rows[1]["topic"] = json!("读书会");
+        let reply = desk.send(input).unwrap();
+        let result = &reply["result"];
+        let topics = result["last"]["topics"].as_array().unwrap();
+        assert_eq!(topics.len(), 2);
+        assert!(topics.contains(&json!("成员排班")) && topics.contains(&json!("读书会")));
+        assert_eq!(result["progress"]["nodes"], 2);
+        assert_eq!(result["progress"]["extracted"], 1);
+        assert_eq!(result["progress"]["skipped"], 0);
+        assert!(!desk.root.join(GRAPH).exists());
+        fs::write(desk.root.join("Inbox/next.md"), "读书会改期").unwrap();
+        desk.send(json!({"action":"poll","scan":true})).unwrap();
+        thread::sleep(Duration::from_millis(1050));
+        let next = desk.send(json!({"action":"poll"})).unwrap();
+        let catalog = next["result"]["job"]["topics"].as_array().unwrap();
+        assert!(topics.iter().all(|topic| catalog.contains(topic)));
+        assert_eq!(next["result"]["progress"]["nodes"], 2);
     }
 
     #[test]
@@ -582,7 +646,7 @@ mod tests {
         assert_eq!(reply["result"]["pending"], 0);
         assert_eq!(
             reply["result"]["last"],
-            json!({"path":path,"nodes":2,"edges":1})
+            json!({"path":path,"nodes":2,"edges":1,"topics":["Organized notes"]})
         );
         let file = desk.root.join(GRAPH);
         let written = fs::read_to_string(&file).unwrap();
@@ -627,6 +691,10 @@ mod tests {
         desk.capture();
         let job = desk.claim();
         let token = job["token"].as_str().unwrap();
+        // A scan can hold the queue lock during the native close request.
+        let held = desk.bridge.with_controller(|wb| open(wb, None)).unwrap();
+        assert!(desk.bridge.keep_extraction_in_tray());
+        drop(held);
         let before = desk
             .bridge
             .dispatch_current("snapshot_state", json!({}))
@@ -636,6 +704,7 @@ mod tests {
             desk.bridge
                 .dispatch_current("set_agent_permission", json!({"level":level}))
                 .unwrap();
+            assert!(!desk.bridge.keep_extraction_in_tray());
             assert!(desk.relay(token, MODEL).is_err());
             assert!(desk.send(json!({"action":"renew","token":token})).is_err());
             assert!(desk.send(proposal(token)).is_err());
@@ -649,6 +718,7 @@ mod tests {
         desk.bridge
             .dispatch_current("open_or_init_project_directory", json!({"path":other}))
             .unwrap();
+        assert!(!desk.bridge.keep_extraction_in_tray());
         assert!(desk.relay(token, MODEL).is_err());
         assert!(desk.send(proposal(token)).is_err());
         assert!(desk

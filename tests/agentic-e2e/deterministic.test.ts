@@ -618,11 +618,14 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
     assert.equal(job.phase, "extract");
     assert.equal(job.content, content);
     const concepts = content === pay || content === bill ? ["重复扣款"] : content.includes("抽") ? ["抽签活动"] : [];
-    await org("apply", { token: job.token, proposal: {
-      nodes: [{ key: "n", kind: "fact", content, line_start: 1, line_end: 1, edges: [], concepts }], review: "",
+    const topic = content === pay ? "支付接口" : content === bill ? "账单" : "社区活动";
+    const { last } = await org("apply", { token: job.token, proposal: {
+      nodes: [{ key: "n", kind: "fact", content, topic, line_start: 1, line_end: 1, edges: [], concepts }], review: "",
     } });
+    assert.deepEqual(last.topics, [topic]);
   }
   const { job, progress } = await poll();
+  assert.equal(progress.nodes, texts.length);
   assert.equal(progress.extracted, texts.length);
   assert.equal(progress.phase, "link");
   assert.equal(progress.vectors, undefined);
@@ -641,8 +644,12 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
   assert.equal(after.links, 1);
   assert.equal(after.checked, 2);
   await assert.rejects(submit(decisions));
-  const derived = path.join(project, ".keystave", "cases", "organized-notes.md");
-  const saved = fs.readFileSync(derived, "utf8");
+  const cases = path.join(project, ".keystave", "cases");
+  const files = fs.readdirSync(cases).filter(f => f.endsWith(".md")).sort();
+  assert.equal(files.length, 3);
+  assert.ok(!files.includes("organized-notes.md"));
+  const readCases = () => files.map(file => fs.readFileSync(path.join(cases, file), "utf8")).join("\n");
+  const saved = readCases();
   assert.equal(saved.match(/-> links:/g)?.length, 1);
   assert.ok(!saved.includes("抽签活动"), "retrieval hints are not claims");
   assert.ok(!fs.existsSync(path.join(project, ".keystave", "vectors.sqlite")));
@@ -651,7 +658,7 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
   await org("retry");
   assert.equal((await poll()).pending, 0);
   assert.equal((await poll()).job, undefined);
-  assert.equal(fs.readFileSync(derived, "utf8"), saved);
+  assert.equal(readCases(), saved);
   assert.deepEqual(names.map(f => fs.readFileSync(f, "utf8")), texts);
 
   // An external editor atomically replaces one previously unrelated endpoint.
@@ -666,7 +673,7 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
   assert.equal(revision.content, replacement);
   const old = revision.context.find((n: any) => n.owned);
   await org("apply", { token: revision.token, proposal: { review: "", nodes: [{
-    key: old.id, kind: "fact", content: replacement, line_start: 1, line_end: 1,
+    key: old.id, kind: "fact", topic: "社区活动", content: replacement, line_start: 1, line_end: 1,
     edges: [], concepts: ["抽签活动"],
   }] } });
   const next = (await poll()).job;
@@ -683,7 +690,7 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
   assert.equal(result.progress.links, 2);
   assert.equal(result.progress.checked, 2);
   assert.equal((await poll()).job, undefined);
-  assert.equal(fs.readFileSync(derived, "utf8").match(/-> links:/g)?.length, 2);
+  assert.equal(readCases().match(/-> links:/g)?.length, 2);
 
   // Even a pair that no longer matches retrieval must receive a fresh
   // judgment. The extractor cannot withdraw, confirm or replace it alone.
@@ -694,17 +701,17 @@ test("T1.7: cold import links distant paraphrases offline and remembers declined
   const correction = (await poll()).job;
   assert.equal(correction.content, unrelated);
   await org("apply", { token: correction.token, proposal: { review: "", nodes: [{
-    key: old.id, kind: "fact", content: unrelated, line_start: 1, line_end: 1,
+    key: old.id, kind: "fact", topic: "社区活动", content: unrelated, line_start: 1, line_end: 1,
     edges: [], concepts: [],
   }] } });
-  assert.equal(fs.readFileSync(derived, "utf8").match(/-> links:/g)?.length, 2);
+  assert.equal(readCases().match(/-> links:/g)?.length, 2);
   const check = (await poll()).job;
   assert.equal(check.phase, "link");
   assert.deepEqual(check.pairs, [[from, target]]);
   const withdraw = { token: check.token, proposal: { decisions: [{ from, target, relation: "none" }] } };
   const changed = await org("apply", withdraw);
   assert.equal(changed.progress.links, 1);
-  assert.equal(fs.readFileSync(derived, "utf8").match(/-> links:/g)?.length, 1);
+  assert.equal(readCases().match(/-> links:/g)?.length, 1);
   assert.equal(fs.readFileSync(edited, "utf8"), unrelated);
   assert.equal((await poll()).job, undefined);
 });
@@ -1056,7 +1063,7 @@ test("T1.11: a configured plugin or a keyword-only grant skips model downloads",
   assert.ok(!fs.existsSync(modelDirectory(root)));
 });
 
-test("T1.12: cold built-in plugin keeps keyword recall live and shares recovered E5 assets with Auto-organize", { timeout: 60_000 }, async t => {
+test("T1.12: cold built-in plugin keeps keyword recall live and shares recovered E5 assets with Auto-extract", { timeout: 60_000 }, async t => {
   const host = await organizerWithMirror(t);
   const { root, mirror, app, open, restart, org, extract, until } = host;
   const project = await open("plugin");

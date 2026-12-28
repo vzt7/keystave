@@ -297,7 +297,7 @@ test("runBatchSourceExtractionViaAgent echoes verbatim pending-batch prompt and 
     sentPrompt = prompt;
     return {
       userText: prompt,
-      assistantMarkdown: "已生成 17 篇待提炼文档的分主题梳理计划，请确认是否开始写入。",
+      assistantMarkdown: "已生成 17 篇待提炼文档的分主题提炼计划，请确认是否开始写入。",
       thinkingText: "",
       traces: [],
       toolDetails: [],
@@ -323,7 +323,7 @@ test("runBatchSourceExtractionViaAgent echoes verbatim pending-batch prompt and 
     expect(sentPrompt).toContain("keystave_overview");
     expect(sentPrompt).toContain("已有 `cases/*.md`");
     expect(sentPrompt).not.toContain("已勾选");
-    expect(userMsg?.htmlBody).not.toContain("仅梳理已选");
+    expect(userMsg?.htmlBody).not.toContain("仅提炼已选");
     expect(userMsg?.htmlBody).toContain("17 篇待提炼或已更新文档");
     expect(userMsg?.htmlBody).toContain("sources/note-01.md");
     expect(userMsg?.htmlBody).toContain("sources/note-17.md");

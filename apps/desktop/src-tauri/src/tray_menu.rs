@@ -7,11 +7,18 @@ use tauri::{AppHandle, Runtime};
 
 use crate::brand_icon_bitmaps;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayWindow {
+    Desktop,
+    BackgroundExtraction,
+    Lightweight,
+}
+
 /// Plain-data view of the tray menu derived from the live workbench, so the labels, scope
 /// checkmarks, title badge and tooltip can be unit-tested without a running Tauri app.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrayMenuModel {
-    pub desktop_mounted: bool,
+    pub window: TrayWindow,
     pub status_header: Option<(String, String)>,
     pub primary_toggle_label: &'static str,
     pub scope_submenu_label: String,
@@ -23,7 +30,7 @@ pub struct TrayMenuModel {
 }
 
 impl TrayMenuModel {
-    pub fn from_bridge(bridge: &TauriHostBridge, desktop_mounted: bool) -> Self {
+    pub fn from_bridge(bridge: &TauriHostBridge, window: TrayWindow) -> Self {
         // Use the regular revision poll for external edits, project changes and watcher
         // rearming. Read all menu inputs together from the resulting live controller.
         let inputs = bridge.snapshot_revisions().and_then(|_| {
@@ -54,9 +61,9 @@ impl TrayMenuModel {
         });
         match inputs {
             Ok((id, projects, tray, counts)) => {
-                Self::from_parts(&id, &projects, Some(&tray), counts, desktop_mounted)
+                Self::from_parts(&id, &projects, Some(&tray), counts, window)
             }
-            Err(_) => Self::from_parts("", &[], None, (0, 0), desktop_mounted),
+            Err(_) => Self::from_parts("", &[], None, (0, 0), window),
         }
     }
 
@@ -65,7 +72,7 @@ impl TrayMenuModel {
         projects: &[ProjectSummary],
         tray: Option<&SystemTrayStatusSnapshot>,
         (active_cnt, stale_cnt): (usize, usize),
-        desktop_mounted: bool,
+        window: TrayWindow,
     ) -> Self {
         let project_name = |pid: &str| {
             projects
@@ -89,10 +96,14 @@ impl TrayMenuModel {
         };
 
         let status_header = tray_menu_show_status.then(|| {
-            let mode_line = if desktop_mounted {
-                format!("Keystave 桌面模式（MCP 调用 {mcp_calls} 次）")
-            } else {
-                format!("Keystave 轻量模式（桌面已释放，MCP 调用 {mcp_calls} 次）")
+            let mode_line = match window {
+                TrayWindow::Desktop => format!("Keystave 桌面模式（MCP 调用 {mcp_calls} 次）"),
+                TrayWindow::BackgroundExtraction => {
+                    format!("Keystave 后台自动提炼（MCP 调用 {mcp_calls} 次）")
+                }
+                TrayWindow::Lightweight => {
+                    format!("Keystave 轻量模式（桌面已释放，MCP 调用 {mcp_calls} 次）")
+                }
             };
             let metrics_line =
                 format!("托管：{scope_display_label}，{active_cnt} 有效 / {stale_cnt} 待复核");
@@ -112,7 +123,14 @@ impl TrayMenuModel {
             .collect();
 
         let title = match tray_icon_status_mode {
-            "mode" => Some(if desktop_mounted { "桌面" } else { "MCP" }.to_string()),
+            "mode" => Some(
+                match window {
+                    TrayWindow::Desktop => "桌面",
+                    TrayWindow::BackgroundExtraction => "提炼",
+                    TrayWindow::Lightweight => "MCP",
+                }
+                .to_string(),
+            ),
             "mcp_calls" => Some(format!("MCP {mcp_calls}")),
             "stale_nodes" => Some(if stale_cnt > 0 {
                 format!("!{stale_cnt}")
@@ -129,22 +147,22 @@ impl TrayMenuModel {
 
         let tooltip = format!(
             "Keystave | {} | 托管: {} | {}",
-            if desktop_mounted {
-                "完整桌面模式"
-            } else {
-                "轻量模式 (桌面已释放)"
+            match window {
+                TrayWindow::Desktop => "完整桌面模式",
+                TrayWindow::BackgroundExtraction => "后台自动提炼",
+                TrayWindow::Lightweight => "轻量模式 (桌面已释放)",
             },
             scope_display_label,
             http_endpoint
         );
 
         Self {
-            desktop_mounted,
+            window,
             status_header,
-            primary_toggle_label: if desktop_mounted {
-                "切换为轻量模式 (释放桌面)"
-            } else {
-                "唤起桌面窗口"
+            primary_toggle_label: match window {
+                TrayWindow::Desktop => "切换为轻量模式 (释放桌面)",
+                TrayWindow::BackgroundExtraction => "返回桌面窗口（自动提炼已开）",
+                TrayWindow::Lightweight => "唤起桌面窗口",
             },
             scope_submenu_label: format!("托管项目: {scope_display_label}"),
             scope_all_checked: mcp_project_scope == "all",
@@ -318,7 +336,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let model = TrayMenuModel::from_bridge(&bridge, false);
+        let model = TrayMenuModel::from_bridge(&bridge, TrayWindow::Lightweight);
         assert_eq!(model.primary_toggle_label, "唤起桌面窗口");
         assert_eq!(model.scope_submenu_label, "托管项目: Beta (固定)");
         assert!(!model.scope_all_checked);
@@ -345,7 +363,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let badge = TrayMenuModel::from_bridge(&bridge, true);
+        let badge = TrayMenuModel::from_bridge(&bridge, TrayWindow::Desktop);
         assert!(badge.status_header.is_none());
         assert_eq!(badge.title.as_deref(), Some("!1"));
     }
@@ -367,7 +385,7 @@ mod tests {
                 format!("---\ncase_id: external\ntitle: External\n---\n\n- [fact] #{id} External edit\n")
             })
             .unwrap();
-        let model = TrayMenuModel::from_bridge(&bridge, true);
+        let model = TrayMenuModel::from_bridge(&bridge, TrayWindow::Desktop);
         assert!(model.status_header.unwrap().1.contains("1 有效 / 0 待复核"));
         bridge
             .with_controller(|wb| {
@@ -380,11 +398,16 @@ mod tests {
 
     #[test]
     fn tray_model_defaults_without_status_header() {
-        let model = TrayMenuModel::from_parts("", &[], None, (0, 0), true);
+        let model = TrayMenuModel::from_parts("", &[], None, (0, 0), TrayWindow::Desktop);
         assert_eq!(model.primary_toggle_label, "切换为轻量模式 (释放桌面)");
         assert!(model.scope_all_checked);
         assert!(model.status_header.is_none());
         assert!(model.title.is_none());
+        let hidden =
+            TrayMenuModel::from_parts("", &[], None, (0, 0), TrayWindow::BackgroundExtraction);
+        assert!(hidden.primary_toggle_label.contains("返回桌面窗口"));
+        assert!(hidden.tooltip.contains("后台自动提炼"));
+        assert!(!hidden.tooltip.contains("释放"));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 // the only window that can own a CodeMirror draft. No note content crosses
 // this handshake, and a timed-out request cannot approve another release.
 import { showToast } from "../core/dom.ts";
+import { tickBackgroundExtraction } from "../agent/organizer.ts";
 import { getTauriInvoke } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { prepareEditorRelease } from "./documentSession.ts";
@@ -19,6 +20,7 @@ export async function listenForWindowRelease() {
     pending = null;
   };
   await listen("ks://cancel-window-release", ({ payload }) => cancel(payload));
+  await listen("ks://extraction-tick", tickBackgroundExtraction);
   await listen("ks://prepare-window-release", async ({ payload: requestId }) => {
     if (pending || !requestId) return;
     const controller = new AbortController();

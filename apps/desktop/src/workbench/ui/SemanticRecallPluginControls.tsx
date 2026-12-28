@@ -365,8 +365,8 @@ export function SemanticRecallPluginControls({
         {builtin ? (
           <span data-semantic-model-state={model}>
             {zh
-              ? "本地 E5 在本机计算向量，无需密钥。Chat 和自动整理仍会使用各自配置的语言模型。"
-              : "Local E5 computes embeddings on this device without an API key. Chat and Auto-organize still use your configured language model."}
+              ? "本地 E5 在本机计算向量，无需密钥。Chat 和自动提炼仍会使用各自配置的语言模型。"
+              : "Local E5 computes embeddings on this device without an API key. Chat and Auto-extract still use your configured language model."}
           </span>
         ) : isOpenAi
           ? zh

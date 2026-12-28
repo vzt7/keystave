@@ -67,7 +67,7 @@ try {
       assert(!seen.has(job.path));seen.add(job.path);
       const content = job.content.split("\n")[2];
       const {topic,subjectId} = rows.get(content);
-      proposal = {nodes:[{key:"n",kind:"fact",content,line_start:3,line_end:3,concepts:[subjectId,topic],edges:[]}],review:""};
+      proposal = {nodes:[{key:"n",kind:"fact",topic,content,line_start:3,line_end:3,concepts:[subjectId,topic],edges:[]}],review:""};
     } else {
       const byId = new Map(job.context.map(p=>[p.id,rows.get(p.content)]));
       proposal = { decisions:job.pairs.map(([from,target])=>{

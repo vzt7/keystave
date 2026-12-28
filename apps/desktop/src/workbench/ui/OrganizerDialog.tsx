@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "#components/icon";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "#components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
+import { ExtractionProgress } from "./ExtractionProgress.tsx";
+import { ManualExtraction } from "./ManualExtraction.tsx";
 import { Button } from "#components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -12,7 +15,7 @@ import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts
 import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
 import { captureScope } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, organizerRequirements, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval, type OrganizerProgress } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, organizerRequirements, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -43,42 +46,6 @@ interface Props {
   label: string;
   close: () => void;
   openSource: (path: string) => void;
-}
-
-function ProgressRow({ label, current, total }: { label: string; current: number; total: number }) {
-  return (
-    <div className="ks-organizer-count">
-      <span>{label}</span>
-      {total > 0 ? <progress aria-label={label} max={total} value={current} /> : <span />}
-      <span>{total ? `${current} / ${total}` : "0"}</span>
-    </div>
-  );
-}
-
-function Progress({ progress: p, local }: { progress: OrganizerProgress; local: boolean }) {
-  // Extraction invalidates the previous plan. Wait for the new count before
-  // reporting zero links or showing a 0/0 candidate progress bar.
-  const planned = p.phase !== "scan" && (p.phase !== "extract" || p.checks > 0 || p.links > 0);
-  return (
-    <section id="organizer-progress" aria-label={t("organizer.progress")} data-phase={p.phase}>
-      {p.phase === "idle" ? (
-        <h3>{tf("organizer.finished", { n: fmt(p.extracted) })}</h3>
-      ) : (
-        <>
-          <ProgressRow label={t("organizer.extractedNotes")} current={p.extracted} total={p.total} />
-          {planned && p.checks > 0 && <ProgressRow label={t("organizer.checkedPairs")} current={p.checked} total={p.checks} />}
-          {planned && <p>{tf("organizer.links", { n: p.links })}</p>}
-        </>
-      )}
-      {local && p.model ? (
-        <p role="status">{t(p.model === "downloading" ? "organizer.modelDownloading" :
-          p.model === "missing" ? "organizer.modelMissing" : "organizer.modelOffline")}</p>
-      ) : p.vectors && (!local || p.vectors.indexed < p.vectors.total) && (
-        <ProgressRow label={t(local ? "organizer.localIndex" : "organizer.vectorIndex")} current={p.vectors.indexed} total={p.vectors.total} />
-      )}
-      {!local && p.phase === "idle" && p.vectors && p.vectors.indexed < p.vectors.total && <p>{t("organizer.partialIndex")}</p>}
-    </section>
-  );
 }
 
 type Finding = Props["state"]["review"][number];
@@ -190,17 +157,22 @@ export function OrganizerDialog(props: Props) {
   const invalid = !selection.entire && ![...selection.rules.values()].some(Boolean);
   const changed = retrieval !== state.retrieval || !state.enabled || !equalSelection(selection, previous);
   const running = state.enabled && state.ready && state.progress && ["scan", "link", "extract"].includes(state.progress.phase);
-  const overview = screen === "overview" && !browse;
+  const [manual, setManual] = useState(false);
+  const showModes = (screen === "overview" && !browse) || (screen === "settings" && !canReturn && view !== "include");
+  const manualView = showModes && manual;
+  const overview = screen === "overview" && !browse && !manualView;
+  const legacy = snapshot.vault_files.some(f => f.rel_path === "cases/organized-notes.md");
+  const trayHint = t(snapshot.system_tray?.close_to_tray_enabled === false ? "organizer.closeQuits" : "organizer.tray");
   const retryDownload = overview && state.retrieval === "local" && state.progress?.model === "offline" && !state.retryable;
   const canRetry = (state.retryable || retryDownload) && state.enabled && state.ready && !state.busy;
-  const settings = screen === "settings";
+  const settings = screen === "settings" && !manualView;
   const { needsModel, needsPermission } = organizerRequirements(snapshot);
   const requirement = needsPermission
     ? tf(needsModel ? "organizer.requirements" : "organizer.permissionRequired", {
         risky: t("onboarding.permConfirmRisky"), auto: t("onboarding.permAutonomous"),
       })
     : t("organizer.modelRequired");
-  const title = {
+  const title = showModes ? t("organizer.extraction") : {
     settings: t(state.enabled || state.configured ? "organizer.settings" : "organizer.start"),
     overview: browse?.topic || t(browse ? "organizer.linkList" : "organizer.title"),
     review: reviewLabel, confirm: t("organizer.confirm"), pause: t("organizer.pause"), destination: t("capture.location"),
@@ -223,9 +195,12 @@ export function OrganizerDialog(props: Props) {
     else if (settings && (!canReturn || view === "include")) close();
     else go("overview");
   }
+  function current() {
+    return !saving && scope === captureScope(wb.SNAP) && scope === organizerStore.getState().project &&
+      initialModel.current === modelIdentity(wb.SNAP);
+  }
   async function submit(operation: () => Promise<unknown>, dismiss = true) {
-    if (saving || scope !== captureScope(wb.SNAP) || scope !== organizerStore.getState().project ||
-        initialModel.current !== modelIdentity(wb.SNAP)) return false;
+    if (!current()) return false;
     setSaving(true);
     setError("");
     try {
@@ -247,7 +222,7 @@ export function OrganizerDialog(props: Props) {
     <Dialog open onOpenChange={open => { if (!open && !saving) close(); }}>
       <DialogContent id="organizer-dialog" className="ks-org-dialog max-h-[calc(100vh-2rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-[546px]">
         <DialogHeader className="ks-org-row pr-8">
-          {!overview && screen !== "destination" && (!settings || canReturn) &&
+          {!manualView && !overview && screen !== "destination" && (!settings || canReturn) &&
             <Button id="organizer-back" variant="ghost" size="icon-xs" aria-label={t("organizer.back")} disabled={saving}
               onClick={back}><Icon name="arrowLeft" /></Button>}
           <DialogTitle className="truncate" title={title}>{title}</DialogTitle>
@@ -258,11 +233,20 @@ export function OrganizerDialog(props: Props) {
           </Button>}
         </DialogHeader>
         <div key={screen} className="ks-organizer-body">
-          {(error || (state.error && screen !== "destination")) && <p role="alert">{error || state.error}</p>}
+          {showModes && <Tabs value={manualView ? "manual" : "auto"} onValueChange={value => setManual(value === "manual")}>
+            <TabsList className="self-start gap-0 p-0.5" aria-label={t("organizer.extraction")}>
+              <TabsTrigger id="extraction-auto" disabled={saving} value="auto">{t("organizer.title")}</TabsTrigger>
+              <TabsTrigger id="extraction-manual" disabled={saving} value="manual">{t("organizer.manual")}</TabsTrigger>
+            </TabsList>
+          </Tabs>}
+          {manualView && <ManualExtraction snapshot={snapshot} project={project} close={close} current={current}
+            automatic={state.enabled ? previous : undefined} />}
+          {!manualView && (error || (state.error && screen !== "destination")) && <p role="alert">{error || state.error}</p>}
           {screen === "destination" && <DestinationPicker {...shared} enabled={state.enabled}
             files={new Set(snapshot.vault_files.map(f => f.rel_path))}
             submit={submit} close={close} editing={editing} setEditing={setEditing} clearError={() => setError("")} />}
           {settings && <>
+            <p>{t("organizer.benefit")}</p>
             {state.reauthorize && <p role="status">{t("organizer.renewHint")}</p>}
             <ScopePicker {...shared} change={change} />
             <section className="ks-org-matching">
@@ -294,6 +278,8 @@ export function OrganizerDialog(props: Props) {
             <div className="ks-organizer-consent">
               {model && <span className="ks-capture-model"><Icon name="chip" />{model}</span>}
               <p>{t("organizer.disclosure")}</p>
+              <p>{trayHint}</p>
+              {legacy && <p>{t("organizer.legacy")}</p>}
               <p>{t("organizer.cost")}</p>
               <p>{matchingHint ?? t(`organizer.retrievalHint.${retrieval}`)}</p>
               {plugin && <p>{t(builtin ? "organizer.localVectorDisclosure" : "organizer.vectorDisclosure")}</p>}
@@ -301,19 +287,23 @@ export function OrganizerDialog(props: Props) {
           </>}
           {screen === "pause" && <p>{tf("organizer.pauseHint", { folder: capture })}</p>}
           {overview && <>
-            <div className="ks-org-row justify-between">
-              <div className="ks-org-status flex-1" data-tone={tone}>
-                {state.enabled && state.ready && state.progress ?
-                  <Progress progress={state.progress} local={state.retrieval === "local"} /> : <h3>{label}</h3>}
+            <section id="organizer-progress" aria-label={t("organizer.progress")} data-phase={state.progress?.phase}>
+              <div className="ks-org-row justify-between">
+                <div className="ks-org-status flex-1" data-tone={tone}>
+                  <h3>{state.enabled && state.ready && state.progress?.phase === "idle"
+                    ? tf("organizer.finished", { n: fmt(state.progress.extracted) }) : label}</h3>
+                </div>
+                {!!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
+                  {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
               </div>
-              {!!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
-                {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
-            </div>
-            {state.busy && state.progress?.phase !== "link" && <p className="truncate" title={state.busy}>{state.busy}</p>}
+              {state.enabled && state.ready && <ExtractionProgress state={state} />}
+            </section>
+            {state.enabled && <small>{trayHint}</small>}
+            {legacy && <small>{t("organizer.legacy")}</small>}
             {state.enabled && state.ready && !running && !state.progress?.links && !state.error &&
               <p>{t(state.progress?.total ? "organizer.noLinks" : "organizer.empty")}</p>}
           </>}
-          {screen === "overview" && (browse || (!running && !!state.progress?.links)) &&
+          {!manualView && screen === "overview" && (browse || (!running && !!state.progress?.links)) &&
             <OrganizerLinks {...props} total={state.progress?.links ?? 0} browse={browse} navigate={setBrowse} />}
           {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose}
             acknowledge={id => void submit(() => acknowledgeReview(id), state.review.length === 1)} />}

@@ -95,6 +95,8 @@ struct Last {
     path: String,
     nodes: usize,
     edges: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    topics: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -208,15 +210,35 @@ fn check_folder(folder: &str) -> Result<()> {
 }
 
 impl Queue {
+    // Window close can race a long-running poll holding the queue lock. The
+    // atomically replaced grant is enough to decide whether to keep the window,
+    // never to authorize sending or writing data.
+    fn read_grant(home: &Path, root: &Path, project_id: &str) -> Result<Option<Grant>> {
+        if is_untrusted_project_ks_home(home, Some(root)) {
+            return Ok(None);
+        }
+        let path = settings_path(home, &root.canonicalize()?, project_id)?;
+        Ok(read_regular(&path)?
+            .map(|bytes| serde_json::from_slice(&bytes))
+            .transpose()?)
+    }
+
+    pub(crate) fn tray_enabled(
+        home: &Path,
+        root: &Path,
+        project_id: &str,
+        provider: &str,
+    ) -> Result<bool> {
+        Ok(Self::read_grant(home, root, project_id)?
+            .is_some_and(|grant| grant.enabled && grant.provider == provider))
+    }
+
     /// Capture is independent of the background job, including when its queue
     /// needs recovery, the model is offline or another process holds a lease.
     pub(crate) fn capture_folder(home: &Path, root: &Path, project_id: &str) -> Result<String> {
-        let path = settings_path(home, &root.canonicalize()?, project_id)?;
-        if !path.try_exists()? || is_untrusted_project_ks_home(home, Some(root)) {
+        let Some(grant) = Self::read_grant(home, root, project_id)? else {
             return Ok("Inbox".into());
-        }
-        let bytes = read_regular(&path)?.context("Organizer settings changed")?;
-        let grant: Grant = serde_json::from_slice(&bytes)?;
+        };
         let dest = grant.destination();
         check_folder(dest)?;
         Ok(dest.to_owned())
@@ -673,6 +695,7 @@ impl Queue {
         review: Vec<String>,
         nodes: usize,
         edges: usize,
+        topics: Vec<String>,
     ) -> Result<()> {
         let path = self.claim_path(token)?.to_owned();
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
@@ -684,7 +707,12 @@ impl Queue {
         task.reviewed_at_ms = now_ms();
         task.review = review;
         self.progress.claim = None;
-        self.progress.last = Some(Last { path, nodes, edges });
+        self.progress.last = Some(Last {
+            path,
+            nodes,
+            edges,
+            topics,
+        });
         self.persist()
     }
 
@@ -962,7 +990,8 @@ mod tests {
         assert!(q.fail(&job.token, "failed").is_err());
         let new = start(&mut q);
         assert_eq!(new.content, "another edit");
-        q.complete(&new.token, new.state, vec![], 2, 1).unwrap();
+        q.complete(&new.token, new.state, vec![], 2, 1, vec![])
+            .unwrap();
         drop(q);
         let mut q = p.open();
         p.write("Inbox/a.md", "another edit");
@@ -986,7 +1015,10 @@ mod tests {
         let mut q = p.open();
         assert!(q.poll(true).unwrap().is_none());
         assert_eq!(q.status()["review"][0]["reason"], "failed");
+        let retry_at = q.status()["progress"]["retry_at_ms"].as_u64().unwrap();
+        assert_eq!(Some(retry_at), q.progress.files[&job.path].due);
         q.retry().unwrap();
+        assert!(q.status()["progress"].get("retry_at_ms").is_none());
         let retry = q.poll(false).unwrap().unwrap();
         assert_ne!(job.token, retry.token);
         q.progress.claim.as_mut().unwrap().until = 0;
@@ -1043,7 +1075,7 @@ mod tests {
         let mut reviews: Vec<_> = (0..35).map(|i| format!("#case-{i}")).collect();
         let explanation = "review ".repeat(80);
         reviews.insert(0, explanation.clone());
-        q.complete(&verified.token, verified.state, reviews, 35, 0)
+        q.complete(&verified.token, verified.state, reviews, 35, 0, vec![])
             .unwrap();
         assert_eq!(q.status()["review"].as_array().unwrap().len(), 36);
         assert_eq!(q.status()["review"][0]["reason"], explanation);
@@ -1062,6 +1094,9 @@ mod tests {
         q.poll(true).unwrap();
         assert_eq!(q.status()["pending"], 0);
         let status = q.status();
+        assert_eq!(status["progress"]["skipped"], 3);
+        assert_eq!(status["progress"]["failed"], 0);
+        assert_eq!(status["progress"]["nodes"], 0);
         assert_eq!(status["review"][0]["reason"], "empty");
         assert_eq!(status["review"][1]["reason"], "unreadable");
         assert_eq!(status["review"][2]["reason"], "unreadable");
@@ -1136,7 +1171,7 @@ mod tests {
         let mut q = p.enabled();
         q.poll(true).unwrap();
         let job = start(&mut q);
-        q.complete(&job.token, job.state, vec!["check".into()], 1, 0)
+        q.complete(&job.token, job.state, vec!["check".into()], 1, 0, vec![])
             .unwrap();
         let id = q.status()["review"][0]["id"].as_str().unwrap().to_owned();
         q.acknowledge(&id).unwrap();
@@ -1146,7 +1181,7 @@ mod tests {
         p.write("Inbox/a.md", "second revision");
         q.poll(true).unwrap();
         let job = start(&mut q);
-        q.complete(&job.token, job.state, vec!["check".into()], 1, 0)
+        q.complete(&job.token, job.state, vec!["check".into()], 1, 0, vec![])
             .unwrap();
         assert!(q.acknowledge(&id).is_err());
         assert_eq!(q.status()["review"][0]["reason"], "check");
@@ -1159,7 +1194,8 @@ mod tests {
         let mut q = p.enabled();
         q.poll(true).unwrap();
         let job = start(&mut q);
-        q.complete(&job.token, job.state, vec![], 1, 0).unwrap();
+        q.complete(&job.token, job.state, vec![], 1, 0, vec![])
+            .unwrap();
         fs::create_dir(p.root.join("Inbox/new")).unwrap();
         fs::rename(p.root.join("Inbox/n.md"), p.root.join("Inbox/new/n.md")).unwrap();
         q.poll(true).unwrap();
@@ -1167,7 +1203,8 @@ mod tests {
         let moved = start(&mut q);
         assert_eq!(moved.path, "sources/Inbox/new/n.md");
         assert_eq!(q.progress.files[&moved.path].completed, digest(b"sample"));
-        q.complete(&moved.token, moved.state, vec![], 1, 0).unwrap();
+        q.complete(&moved.token, moved.state, vec![], 1, 0, vec![])
+            .unwrap();
         fs::remove_file(p.root.join("Inbox/new/n.md")).unwrap();
         q.poll(true).unwrap();
         assert_eq!(q.status()["review"][0]["reason"], "missing");
@@ -1235,7 +1272,8 @@ mod tests {
         p.write("Inbox/n.md", "title");
         q.poll(true).unwrap();
         let job = start(&mut q);
-        q.complete(&job.token, job.state, vec![], 1, 0).unwrap();
+        q.complete(&job.token, job.state, vec![], 1, 0, vec![])
+            .unwrap();
         let files = [p.root.join(SIDECAR), q.grant_path.clone()];
         drop(q);
         for path in &files {
@@ -1281,6 +1319,7 @@ mod tests {
                 result.review,
                 result.node_ids.len(),
                 result.edges,
+                result.topics,
             )
             .unwrap();
             result.node_ids

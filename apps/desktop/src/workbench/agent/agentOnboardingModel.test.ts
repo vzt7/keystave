@@ -422,9 +422,9 @@ test("stepAgentQuickConfirmPopoverState handles confirm_agent_turn payloads", ()
       actionKey: "onboard:scan_plan",
       payload: {
         kind: "confirm_agent_turn",
-        title: "确认生成只读梳理计划？",
+        title: "确认生成只读提炼计划？",
         badge: "只读对话",
-        targetCode: "全部待梳理文档（3 篇）",
+        targetCode: "全部待提炼文档（3 篇）",
         description: "desc",
         submitLabel: "确认发送",
         tone: "default",

@@ -66,7 +66,7 @@ afterEach(() => {
 
 test("only an empty, writable mainline with pending notes offers review", () => {
   render(<CanvasEmptyIsland />);
-  expect(screen.getByRole("heading").textContent).toBe("2 篇笔记待整理");
+  expect(screen.getByRole("heading").textContent).toBe("2 篇笔记待提炼");
   const s = snapshot();
   for (const change of [
     { has_active_project: false }, { active_branch_id: "what-if/test" },
@@ -83,13 +83,13 @@ test("only an empty, writable mainline with pending notes offers review", () => 
 
 test("only the confirmed selection starts a read-only batch, and editing it expires confirmation", () => {
   render(<CanvasEmptyIsland />);
-  fireEvent.click(screen.getByRole("button", { name: "查看待整理笔记" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看待提炼笔记" }));
   expect(expandRightDrawer).toHaveBeenCalledWith(expect.objectContaining({ view: "agent" }));
   expect(document.querySelector('.canvas-review-tools [data-mgc="mgc_list_check_3_line"]')).not.toBeNull();
   expect(document.querySelector('.canvas-review-tools [data-mgc*="sparkles"]')).toBeNull();
   const [first, second] = screen.getAllByRole("checkbox") as HTMLInputElement[];
   expect(first.checked && second.checked).toBe(true);
-  const preview = screen.getByRole("button", { name: "预览整理计划" }) as HTMLButtonElement;
+  const preview = screen.getByRole("button", { name: "预览提炼计划" }) as HTMLButtonElement;
   fireEvent.click(preview);
   expect(agentStore.getState().agentQuickConfirm.payload?.kind).toBe("confirm_agent_turn");
   expect(hooks.extractBatchSourcesViaAgent).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ test("a changed root or newly populated graph invalidates the drawer and pending
     { projects: [{ ...snapshot().projects[0], node_count: 1 }] },
   ]) {
     fireEvent.click(screen.getByRole("menuitem"));
-    fireEvent.click(screen.getByRole("button", { name: "预览整理计划" }));
+    fireEvent.click(screen.getByRole("button", { name: "预览提炼计划" }));
     apply({ ...snapshot(), ...change });
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(agentStore.getState().agentQuickConfirm.isOpen).toBe(false);
@@ -135,7 +135,7 @@ test("external-only review falls back to the exact selected prompt if copying is
     fireEvent.click(screen.getByRole("menuitem"));
     const [first] = screen.getAllByRole("checkbox");
     fireEvent.click(first);
-    expect(screen.getByRole("heading", { name: "整理 1 篇笔记" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "提炼 1 篇笔记" })).toBeTruthy();
     expect(writeText).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "复制 MCP 指令" }));
     const fallback = await screen.findByRole("textbox") as HTMLTextAreaElement;
@@ -153,8 +153,8 @@ test("external-only review falls back to the exact selected prompt if copying is
 
 test("preview focuses cancel and restores its trigger without starting a turn", async () => {
   render(<><CanvasEmptyIsland /><AgentQuickConfirmPopoverPortal /></>);
-  fireEvent.click(screen.getByRole("button", { name: "查看待整理笔记" }));
-  const preview = screen.getByRole("button", { name: "预览整理计划" });
+  fireEvent.click(screen.getByRole("button", { name: "查看待提炼笔记" }));
+  const preview = screen.getByRole("button", { name: "预览提炼计划" });
   fireEvent.click(preview);
   const cancel = document.querySelector<HTMLButtonElement>('[data-quick-confirm-action="cancel"]')!;
   await waitFor(() => expect(document.activeElement).toBe(cancel));

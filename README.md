@@ -15,13 +15,13 @@
 
 **You take notes. Your agent keeps the connections up to date.**
 
-Keystave keeps your original words in local Markdown. Write in Keystave, use your favorite editor, or let an agent manage the files. With **Auto-organize** on, the built-in agent links new information to earlier notes and can flag decisions worth revisiting.
+Keystave keeps your original words in local Markdown. Write in Keystave, use your favorite editor, or let an agent manage the files. With **Auto-extract** on, the built-in agent groups points by topic, links new information to earlier notes and can flag decisions worth revisiting.
 
 Explore the canvas yourself or ask the agent to walk you through a decision. Follow a link back to the exact lines that explain it.
 
 ## What changed since we made that decision?
 
-Save these two notes separately with **Auto-organize** enabled:
+Save these two notes separately with **Auto-extract** enabled:
 
 > Three members work until 7 pm. We chose Friday at 7:30 pm for book club.
 
@@ -33,15 +33,15 @@ Now edit the second file in any editor to “We need to finish by 7:10 pm becaus
 
 1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows or Linux. Open a folder and start writing offline. The On-demand installer supports keyword search immediately. For local semantic search, download E5 during setup or import its ZIP offline.
 2. **Choose Note** or press **Cmd/Ctrl+Shift+J** to capture a Markdown file (`Inbox/` by default). Press Enter to save, Shift+Enter for a new line.
-3. **Connect a model** (Ollama, LM Studio, or an OpenAI-compatible API with tool calls) to use **Chat** or turn on **Auto-organize** for selected folders.
+3. **Connect a model** (Ollama, LM Studio, or an OpenAI-compatible API with tool calls) to choose **Manual extraction** for selected notes or **Auto-extract** for ongoing updates. Both group points into case files by topic.
 
 See the **[User Guide](docs/user-guide.md)** for full setup, matching options, canvas controls and privacy details.
 
 ## Highlights
 
 - **Your files stay yours.** Source notes remain plain Markdown in your project folder, ready for your editor, Git and backups. Structured links, alternative scenarios and a rebuildable search index live in `.keystave/` ([files & offline work](docs/user-guide.md#files-offline-work-and-long-notes)).
-- **Auto-organize with on-device matching.** Extracts points with line citations, matches related notes locally across languages, and reviews candidate links with your configured model — or lets you use your own embedding model or keywords only ([setup & matching](docs/user-guide.md#auto-organize-setup-and-scope), [E5 setup](docs/user-guide.md#semantic-search-and-the-e5-model)).
-- **Semantic search in Chat and MCP.** Enable Semantic Recall to find related points across languages with the same on-device E5 model. Original notes require a separate project permission. Auto-organize works independently of the plugin.
+- **Auto-extract with on-device matching.** Extracts points with line citations, matches related notes locally across languages, and reviews candidate links with your configured model — or lets you use your own embedding model or keywords only ([setup & matching](docs/user-guide.md#auto-extract-setup-and-scope), [E5 setup](docs/user-guide.md#semantic-search-and-the-e5-model)).
+- **Semantic search in Chat and MCP.** Enable Semantic Recall to find related points across languages with the same on-device E5 model. Original notes require a separate project permission. Auto-extract works independently of the plugin.
 - **Canvas, timeline and What-If.** Follow cited connections yourself, let the agent guide the view, inspect what stood on a given day on the timeline, or test alternatives on a **What-If** branch ([canvas & review](docs/user-guide.md#reviewing-changes-and-exploring-the-canvas)).
 - **Built-in agent and external MCP.** Connect Ollama, LM Studio, or an OpenAI-compatible API, or use Cursor, Codex CLI, OpenCode, DSH or Pi over MCP (writes require confirmation by default). Share canvas selections with **Copy for MCP** and watch external edits live with **Follow MCP** ([external agents & MCP](docs/user-guide.md#external-agents-and-mcp)).
 - **Explicit data boundaries.** You choose what the agent and embedding service can access. Every change can be inspected and undone in **History** ([data sent to AI models](docs/user-guide.md#data-sent-to-ai-models)).

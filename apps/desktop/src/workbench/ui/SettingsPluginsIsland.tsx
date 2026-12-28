@@ -204,11 +204,11 @@ export function SettingsPluginsIsland({
           title: zh ? "确认索引 sources/ 自由笔记" : "Confirm sources/ note indexing",
           description: builtin
             ? zh
-              ? "内置 E5 会在本机分段索引整个项目的 sources/ 笔记，包括自动整理目录以外的笔记。切换到外部向量接口时，这项授权不适用。"
-              : "Built-in E5 indexes notes across the entire project on this device, including notes outside the Auto-organize folder. This permission applies only to the built-in model."
+              ? "内置 E5 会在本机分段索引整个项目的 sources/ 笔记，包括自动提炼目录以外的笔记。切换到外部向量接口时，这项授权不适用。"
+              : "Built-in E5 indexes notes across the entire project on this device, including notes outside the Auto-extract folder. This permission applies only to the built-in model."
             : zh
-            ? "开启后，整个项目的 sources/ 笔记都会分段发送到当前 Embedding 接口，包括自动整理目录以外的笔记。自动整理也会将正在处理的原文发给该接口，查找措辞不同的相关节点。"
-            : "The Embedding endpoint receives chunks of all sources/ notes in this project, including notes outside the Auto-organize folder. Auto-organize also sends the note being processed to this endpoint to find related points phrased differently.",
+            ? "开启后，整个项目的 sources/ 笔记都会分段发送到当前 Embedding 接口，包括自动提炼目录以外的笔记。自动提炼也会将正在处理的原文发给该接口，查找措辞不同的相关节点。"
+            : "The Embedding endpoint receives chunks of all sources/ notes in this project, including notes outside the Auto-extract folder. Auto-extract also sends the note being processed to this endpoint to find related points phrased differently.",
           targetBadge: "sources/",
           confirmLabel: zh ? "确认并启用" : "Confirm and enable",
           cancelLabel: zh ? "暂不启用" : "Keep disabled",

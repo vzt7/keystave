@@ -29,7 +29,9 @@ function fixtureReply(body) {
     }) };
   }
   const row = (i, key, kind, content, edges = []) =>
-    ({ line_start: i, line_end: i, key, kind, content, edges, concepts: kind === "decision" ? ["读书会"] : [] });
+    ({ line_start: i, line_end: i, key, kind, content, edges,
+      topic: key === "staff" ? "人员排班" : source[0][1].includes("三位") ? "读书会安排" : "公共交通",
+      concepts: kind === "decision" ? ["读书会"] : [] });
   const cause = target => ({ relation: "causes", target });
   const [i, line] = source.at(-1);
   if (source[0][1].includes("三位")) {
@@ -83,6 +85,9 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
   let app, page, nextOutcome, calls = 0, verified = 0;
   const requests = [], results = [];
   const checked = new Set();
+  // Inspect the live state before the second note can complete, even on a
+  // fast mock provider. The first note should already show both destinations.
+  const secondReply = Promise.withResolvers();
   const extracts = () => requests.filter(r => !r.pairs);
   const top = () => page.locator("#top-organizer-status");
   async function start() {
@@ -96,6 +101,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       calls++;
       const { pairs } = JSON.parse(body.messages[1].content);
       const badge = await top().textContent();
+      if (respond === fixtureReply && calls === 2) await secondReply.promise;
       if (respond === fixtureReply && pairs && checked.size === 0) {
         await page.screenshot({ path: path.join(output, "03-checking.png"), animations: "disabled" });
       }
@@ -126,7 +132,9 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     throw new Error(description + " " + JSON.stringify(app.errors));
   }
   const snap = () => app.host.dispatch("snapshot_state", {});
-  const index = () => fs.readFileSync(path.join(vault, ".keystave/cases/organized-notes.md"), "utf8");
+  const cases = path.join(vault, ".keystave/cases");
+  const caseFiles = () => fs.readdirSync(cases).filter(file => file.endsWith(".md")).sort();
+  const index = () => caseFiles().map(file => fs.readFileSync(path.join(cases, file), "utf8")).join("\n");
   const queue = () => JSON.parse(fs.readFileSync(path.join(vault, ".keystave/organizer-queue.json"), "utf8"));
   async function settled(n, linkCalls) {
     await wait(() => {
@@ -142,7 +150,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.equal(calls, requests.length);
     if (respond === fixtureReply) assert.equal(calls, n + linkCalls);
     for (const request of requests.slice(verified)) {
-      assert.match(request.badge, request.pairs ? /检查关联|Checking links/ : /提取要点|Extracting/);
+      assert.match(request.badge, request.pairs ? /检查关联|Checking links/ : /提炼要点|Extracting/);
       if (request.pairs) {
         const input = JSON.parse(request.body.messages[1].content);
         assert.deepEqual(Object.keys(input).sort(), ["pairs", "points"]);
@@ -163,7 +171,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
   }
   async function checkpoint(name) {
     const s = await snap();
-    const nodes = s.scene.nodes.filter(n => n.case_id === "organized-notes");
+    const nodes = s.scene.nodes.filter(n => n.node_id.includes("-org-"));
     const edges = s.scene.edges.filter(e => JSON.stringify(e).includes("-org-"));
     const md = name === "01-offline" ? "" : index();
     results.push({ name, notes: readNotes(), nodes, edges, md, calls,
@@ -201,6 +209,16 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await page.locator('#agent-panel-view[data-byok-ready="true"]').waitFor();
     await page.locator("#capture-mode-note").click();
     await top().click();
+    const initialCases = new Map(caseFiles().map(f => [f, fs.readFileSync(path.join(cases, f), "utf8")]));
+    if (respond === fixtureReply) {
+      await page.locator("#extraction-manual").click();
+      await page.locator('#organizer-dialog input[value^="sources/Inbox/"]').first().check();
+      await page.locator("#organizer-dialog").screenshot({ path: path.join(output, "01-manual.png"), animations: "disabled" });
+      await page.locator("#extraction-preview").click();
+      await page.locator("#extraction-send").waitFor();
+      assert.equal(calls, 0);
+      await page.locator("#extraction-auto").click();
+    }
     await page.locator('#organizer-dialog [data-embedding-action="import"]').click();
     await page.locator('#organizer-dialog [data-embedding-model-state="ready"]').waitFor();
     assert.equal((await app.host.ipc("semantic_recall_status")).result.enabled, false);
@@ -227,7 +245,28 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await settled(1, 0);
     const initial = await checkpoint("02-organized");
     assert.ok(initial.nodes.length >= 2 && initial.edges.length >= 1);
+    if (respond === fixtureReply) {
+      assert.equal(new Set(initial.nodes.map(n => n.case_id)).size, 2);
+      assert.equal(caseFiles().length, initialCases.size + 2);
+      assert.deepEqual(queue().last.topics.toSorted(), ["人员排班", "读书会安排"].sort());
+    }
     const second = await record(bus);
+    if (respond === fixtureReply) {
+      try {
+        await top().click();
+        const active = page.locator('[data-slot="extraction-active"]').filter({ hasText: second });
+        await active.filter({ hasText: /已用时 (?!00:00)/ }).waitFor();
+        assert.match(await active.innerText(), /等待模型响应/);
+        const progress = page.locator("#organizer-progress");
+        assert.match(await progress.innerText(), /1 \/ 2/);
+        const recent = await progress.locator('[data-slot="extraction-last"]').innerText();
+        assert.ok(recent.includes("人员排班") && recent.includes("读书会安排"));
+        await page.locator("#organizer-dialog").screenshot({ path: path.join(output, "02-extracting.png"), animations: "disabled" });
+        await page.keyboard.press("Escape");
+      } finally {
+        secondReply.resolve();
+      }
+    }
     await settled(2, 1);
     const linked = await checkpoint("03-connected");
     assert.equal(fs.existsSync(sharedModels), true);
@@ -238,6 +277,10 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       "No cross-note association");
     if (respond === fixtureReply) {
       assert.equal(linked.edges.length, 3);
+      assert.equal(caseFiles().length, initialCases.size + 3);
+      for (const [f, before] of initialCases) assert.equal(fs.readFileSync(path.join(cases, f), "utf8"), before);
+      assert.ok(!caseFiles().includes("organized-notes.md"));
+      assert.deepEqual(JSON.parse(extracts()[1].body.messages[1].content).topics.sort(), ["人员排班", "读书会安排"].sort());
       await top().click();
       const progress = page.locator('#organizer-progress[data-phase="idle"]');
       await progress.waitFor();

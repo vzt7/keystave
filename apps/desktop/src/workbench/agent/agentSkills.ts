@@ -802,9 +802,10 @@ export async function runOnboardingScanPlan(
   return true;
 }
 
-/** Batch source extraction triggered from the left sidebar `sources/` header. */
+/** Read-only planning for a pending batch or an explicit manual selection. */
 export async function runBatchSourceExtractionViaAgent(opts?: {
   sourcePaths?: string[];
+  scopeKind?: "selected" | "pending_batch";
 }): Promise<void> {
   if (!wb.SNAP) return;
   expandRightDrawer({ view: "agent" });
@@ -829,7 +830,7 @@ export async function runBatchSourceExtractionViaAgent(opts?: {
   if (!startAgentConversation(title)) return;
 
   await runOnboardingScanPlan(picked, {
-    scopeKind: "pending_batch",
+    scopeKind: opts?.scopeKind ?? "pending_batch",
     echoUser: "prompt",
     pinContext: false,
   });

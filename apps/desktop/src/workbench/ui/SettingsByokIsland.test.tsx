@@ -144,6 +144,24 @@ afterEach(() => {
   resetByokSettingsStoreForTest();
 });
 
+test("the composer and active connection show the selected model without counting alternatives", () => {
+  document.body.insertAdjacentHTML("beforeend", `
+    <span id="agent-model-pill-label"></span>
+    <span id="agent-model-scope-tag" class="is-unconfigured"></span>
+  `);
+  const byok = wb.SNAP!.byok!;
+  byok.byok_configured = true;
+  byok.effective_config = {
+    ...byok.effective_config, enabled: true, provider: "openai",
+    model: "gpt-4.1", models: ["gpt-4.1", "gpt-4.1-mini"],
+  };
+  syncByokSettingsAndRuntimeUi();
+  render(<SettingsByokIsland />);
+  expect(document.getElementById("agent-model-pill-label")?.textContent).toBe("gpt-4.1");
+  expect(document.getElementById("agent-model-scope-tag")?.classList.contains("is-unconfigured")).toBe(false);
+  expect(document.getElementById("byok-effective-route-summary")?.textContent).toBe("OpenAI / gpt-4.1");
+});
+
 test("relocating the same project clears the previous directory's unsaved BYOK key", () => {
   wb.activeByokScopeTab = "project";
   syncByokSettingsAndRuntimeUi(true);

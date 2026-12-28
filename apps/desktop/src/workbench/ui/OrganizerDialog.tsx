@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
+import { useStore } from "zustand";
 import { Icon } from "#components/icon";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "#components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectTrigger } from "#components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
 import { ExtractionProgress } from "./ExtractionProgress.tsx";
 import type { organizerBadge } from "./OrganizerStatus.tsx";
@@ -13,6 +14,7 @@ import { destinationOf, equalSelection, folderIndex, selectionOf, selectTree } f
 import { DestinationPicker, fmt, ScopePicker } from "./OrganizerFolders.tsx";
 import { OrganizerLinks, type Browse } from "./OrganizerLinks.tsx";
 import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
+import { effortOptions, effortStore, getEffort, setEffort } from "../../reasoningEffort.ts";
 import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
 import { captureScope, modelIdentity } from "../agent/captureStore.ts";
@@ -32,6 +34,27 @@ function modelLabel(snapshot: RuntimeSnapshot) {
   let host = cfg.provider;
   try { host = new URL(cfg.base_url).host || host; } catch { /* Show the provider name only. */ }
   return cfg.model + " (" + host + ")";
+}
+
+function ExtractionEffort({ provider, model, disabled }: { provider: string; model: string; disabled: boolean }) {
+  const level = useStore(effortStore, () => getEffort(provider, model, "extract"));
+  const options = effortOptions(provider, model);
+  if (!options) return null;
+  return (
+    <Select value={level} disabled={disabled} onValueChange={next => setEffort(provider, model, "extract", next)}>
+      <SelectTrigger id="organizer-effort" className="ml-auto w-fit" aria-label={t("organizer.effort")}>
+        <span className="mr-2 text-muted-foreground">{t("organizer.effort")}</span>
+        {t(`effort.${level ?? "default"}`)}
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectGroup>
+          <SelectGroupLabel>{t("organizer.sharedEffort")}</SelectGroupLabel>
+          {[null, ...options.levels].map(value =>
+            <SelectItem key={value ?? "default"} value={value}>{t(`effort.${value ?? "default"}`)}</SelectItem>)}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
 }
 
 interface Props {
@@ -164,6 +187,7 @@ export function OrganizerDialog(props: Props) {
   const canRetry = !state.busy && (retryDownload ? runnable : state.retryable && (runnable || state.manualReady));
   const settings = screen === "settings" && !manualView;
   const { needsModel, needsPermission } = organizerRequirements(snapshot);
+  const config = snapshot.byok?.effective_config;
   const requirement = needsPermission
     ? tf(needsModel ? "organizer.requirements" : "organizer.permissionRequired", {
         risky: t("onboarding.permConfirmRisky"), auto: t("onboarding.permAutonomous"),
@@ -245,6 +269,7 @@ export function OrganizerDialog(props: Props) {
             </TabsList>
             {overview && !!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
               {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
+            {!needsModel && config?.provider && <ExtractionEffort provider={config.provider} model={config.model} disabled={saving} />}
           </Tabs>}
           {overview && !state.enabled && <div className="ks-org-row justify-between">
             <small>{t("organizer.off")}</small>

@@ -378,6 +378,10 @@ Consult the implementations for states and behavior beyond the YAML properties.
 
 ### Assistant panel
 
+Use a tinted background, a uniform border and heavier type to mark the selected model. Keep the picker and its trigger free of status dots. The composer and Settings show the active model name without a count of alternatives.
+
+In the model picker, [Chat and Extraction](apps/desktop/src/workbench/ui/EffortRails.tsx) share a scale with the current model’s supported levels. Each filled track is sky blue and turns amber only at its own maximum. The ivory thumb snaps to nearby levels as it moves. The onboarding dot wave stays clipped inside the fill. Reduced motion keeps the dots still and skips the bounce.
+
 [agent.css](apps/desktop/src/styles/agent.css) gives `#agent-panel-view` the cool dialog palette and a spacious reading scale. Keep the same centered reading column (`max-width: 680px`) in docked and full-stage views. The empty state has a welcome message and a single column of suggestions divided by hairlines.
 
 User messages use filled, borderless `.ap-bubble` elements. Assistant replies sit directly on the surface. Keep thinking and tool traces in borderless wells. Reserve bordered `.ap-card` elements for actions and results. Use circular status dots.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setEffort } from "../../reasoningEffort.ts";
 import { ORGANIZE, organizerDecoder, organizerRequest } from "./organizerPrompt.ts";
 import { createTauriRelayLlmStream, type RelayEvent } from "./agentRelay.ts";
 import type { TauriChannel } from "../core/ipc.ts";
@@ -235,7 +236,7 @@ test("organizer fails closed on unrelated, duplicate, truncated, empty or malfor
   assert.throws(() => organizerDecoder().result(503, payload([call])));
 });
 
-test("low reasoning effort is scoped to Flash 4.1 organizer jobs on both passes", () => {
+test("Flash 4.1 defaults to low effort and accepts a shared override on both extraction passes", (t) => {
   const extract = {
     path: "sources/a.md", content: "note", token: "private-lease",
     context: [{ id: "a", owned: true }, { id: "b", owned: false }], kinds: ["fact"],
@@ -250,6 +251,12 @@ test("low reasoning effort is scoped to Flash 4.1 organizer jobs on both passes"
     for (const model of ["model", "deepseek-v4.1-pro", "test-deepseek-v4.1-flash", "deepseek-v4.1-flash-x"]) {
       assert.equal("reasoning_effort" in organizerRequest(job, model, "en"), false);
     }
+  }
+  const model = "opencode-go/deepseek-v4.1-flash";
+  setEffort("openai-compatible", model, "extract", "max");
+  t.after(() => setEffort("openai-compatible", model, "extract", null));
+  for (const job of [extract, link]) {
+    assert.equal(organizerRequest(job, model, "en").reasoning_effort, "max");
   }
 });
 

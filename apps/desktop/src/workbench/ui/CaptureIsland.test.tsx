@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { getEffort, setEffort } from "../../reasoningEffort.ts";
 import { discussNodesWithAgent, onAgentFeedClick } from "../agent/agentFeedActions.ts";
 import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
@@ -615,6 +616,57 @@ test("grant renewal is visible in the ribbon and still requires explicit consent
   expect(element("organizer-apply").textContent).toBe("授权并开启");
   expect(element("organizer-dialog").textContent).toContain("额外调用模型");
   expect(configureOrganizer).not.toHaveBeenCalled();
+});
+
+test("manual and automatic extraction share one effort control without changing chat or starting work", async () => {
+  const provider = "openai", model = "gpt-5.2";
+  act(() => {
+    update({ byok: { byok_configured: true, effective_config: { enabled: true, provider, model } } } as RuntimeSnapshot);
+    setEffort(provider, model, "chat", "low");
+  });
+  async function chooseEffort(name: string) {
+    fireEvent.click(element("organizer-effort"));
+    const option = await screen.findByRole("option", { name });
+    expect(screen.getByText("手动与自动提炼共用")).toBeTruthy();
+    fireEvent.pointerDown(option);
+    fireEvent.mouseUp(option);
+    fireEvent.click(option);
+  }
+  try {
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-effort").textContent).toContain("默认");
+    await chooseEffort("高");
+    expect(getEffort(provider, model, "extract")).toBe("high");
+    fireEvent.click(element("extraction-manual"));
+    expect(element("organizer-effort").textContent).toContain("高");
+    act(() => setEffort(provider, model, "extract", "medium"));
+    expect(element("organizer-effort").textContent).toContain("中");
+    await chooseEffort("默认");
+    fireEvent.click(element("extraction-auto"));
+    expect(getEffort(provider, model, "extract")).toBeNull();
+    expect(getEffort(provider, model, "chat")).toBe("low");
+    expect(enqueueManual).not.toHaveBeenCalled();
+    expect(configureOrganizer).not.toHaveBeenCalled();
+  } finally {
+    act(() => {
+      setEffort(provider, model, "chat", null);
+      setEffort(provider, model, "extract", null);
+    });
+  }
+});
+
+test("extraction hides effort for unavailable or unrecognized models", () => {
+  for (const [model, enabled] of [["gpt-5.2", false], ["local-assistant", true]] as const) {
+    act(() => update({ byok: {
+      byok_configured: enabled, effective_config: { enabled, provider: "openai", model },
+    } } as RuntimeSnapshot));
+    fireEvent.click(element("top-organizer-status"));
+    expect(element("organizer-dialog")).not.toBeNull();
+    expect(element("organizer-effort")).toBeNull();
+    fireEvent.click(element("extraction-manual"));
+    expect(element("organizer-effort")).toBeNull();
+    fireEvent.click(document.querySelector("#organizer-dialog [data-slot=dialog-close]")!);
+  }
 });
 
 test("manual extraction joins the visible queue only after confirmation and keeps the current job", async () => {

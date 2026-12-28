@@ -193,10 +193,8 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
   const projCfg = state.projectConfig;
 
   const friendlyEffProvider = formatFriendlyProviderName(eff.provider, lang);
-  const extraCount =
-    Array.isArray(eff.models) && eff.models.length > 1 ? ` (+${eff.models.length - 1})` : "";
   const effRouteSummary = isByokConfigured
-    ? `${friendlyEffProvider} / ${eff.model}${extraCount}`
+    ? `${friendlyEffProvider} / ${eff.model}`
     : zh
       ? "内置模型未开启"
       : "Built-in Model Off";

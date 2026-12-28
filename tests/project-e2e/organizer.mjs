@@ -75,6 +75,32 @@ export async function bindModel(page, respond) {
   });
 }
 
+async function chooseEffort(page, output) {
+  await page.locator("#agent-model-pill").click();
+  const menu = page.locator("#agent-model-switcher-popover");
+  const selected = menu.locator('[role="menuitemradio"][aria-checked="true"]');
+  assert.equal(await selected.evaluate(el => getComputedStyle(el, "::after").content), "none");
+  assert.equal(await page.locator("#agent-model-scope-tag").evaluate(el => getComputedStyle(el, "::before").content), "none");
+  const chat = menu.locator('[data-scope="chat"]');
+  const extract = menu.locator('[data-scope="extract"]');
+  await chat.locator("input").press("End");
+  const axis = extract.locator(".ap-effort-axis");
+  const { x, y, width, height } = await axis.boundingBox();
+  await page.mouse.move(x, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 0.46, y + height / 2, { steps: 8 });
+  assert.equal(await extract.getAttribute("data-locked"), "true");
+  await page.mouse.up();
+  assert.equal(await extract.locator("input").inputValue(), "2");
+  assert.equal(await chat.getAttribute("data-max"), "true");
+  assert.equal(await extract.getAttribute("data-max"), "false");
+  await page.mouse.move(8, 8);
+  await menu.screenshot({ path: path.join(output, "01-effort.png"), animations: "disabled" });
+  assert.ok(await menu.evaluate(el => el.scrollWidth === el.clientWidth), "The thumb widened the menu");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+}
+
 export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT, "target", "organizer-e2e")) {
   fs.mkdirSync(output, { recursive: true });
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ks-notes-")));
@@ -95,6 +121,7 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     page = app.page;
     await bindModel(page, async (body, scope) => {
       assert.ok(scope.organizer_token);
+      if (respond === fixtureReply && calls === 0) assert.equal(body.reasoning_effort, "medium");
       assert.equal(body.tools.length, 1);
       const name = body.tools[0].function.name;
       assert.equal(name, "keystave_organize_source");
@@ -204,14 +231,17 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     await checkpoint("01-offline");
     assert.equal(calls, 0);
     await page.locator("#capture-mode-chat").click();
-    await page.locator("#agent-quick-model-input").fill("test-organizer");
+    await page.locator("#agent-quick-model-input").fill(respond === fixtureReply ? "gpt-5.2" : "test-organizer");
     await page.locator("#agent-quick-enable-btn").click();
     await page.locator('#agent-panel-view[data-byok-ready="true"]').waitFor();
+    if (respond === fixtureReply) await chooseEffort(page, output);
     await page.locator("#capture-mode-note").click();
     await top().click();
     const initialCases = new Map(caseFiles().map(f => [f, fs.readFileSync(path.join(cases, f), "utf8")]));
     if (respond === fixtureReply) {
+      assert.match(await page.locator("#organizer-effort").innerText(), /中|Med/);
       await page.locator("#extraction-manual").click();
+      assert.match(await page.locator("#organizer-effort").innerText(), /中|Med/);
       await page.locator('#organizer-dialog input[value^="sources/Inbox/"]').first().check();
       await page.locator("#organizer-dialog").screenshot({ path: path.join(output, "01-manual.png"), animations: "disabled" });
       await page.locator("#extraction-preview").click();

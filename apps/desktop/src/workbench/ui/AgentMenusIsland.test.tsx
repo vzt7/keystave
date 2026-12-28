@@ -1261,3 +1261,90 @@ test("drafts, selection, intent and pinned context follow a thread across conver
   }
   wb.agentIntentOverride = null;
 });
+
+function openEffortSwitcher(initialModel: string) {
+  const switchTo = (model: string) => act(() => {
+    const snapshot = makeSnap();
+    snapshot.byok!.effective_config.model = model;
+    snapshot.byok!.effective_config.models = [model];
+    wb.SNAP = snapshot;
+    hudStore.getState().setSnapshot(snapshot);
+    setAgentModelSwitcherOpen(true);
+  });
+  switchTo(initialModel);
+  render(<AgentMenusIsland />);
+  const popup = document.getElementById("agent-model-switcher-popover")!;
+  const row = (scope: "chat" | "extract") => popup.querySelector<HTMLElement>(`.ap-effort-row[data-scope="${scope}"]`)!;
+  const slider = (scope: "chat" | "extract") => row(scope).querySelector<HTMLInputElement>('input[type="range"]')!;
+  const reset = (scope: "chat" | "extract") => fireEvent.click(row(scope).querySelector("button")!);
+  const maxFlags = () => [row("chat").dataset.max, row("extract").dataset.max];
+  return { switchTo, slider, reset, maxFlags, popup };
+}
+
+test("the model switcher marks only the sliders at maximum and resets each scope independently", () => {
+  const badge = document.createElement("span");
+  badge.id = "agent-model-effort";
+  document.getElementById("agent-model-pill")!.append(badge);
+  const { slider, reset, maxFlags } = openEffortSwitcher("gpt-5.2");
+  expect(slider("chat").max).toBe("4");
+  expect(slider("chat").getAttribute("aria-label")).toBe("聊天推理强度");
+  expect(slider("extract").getAttribute("aria-label")).toBe("提炼推理强度");
+  expect(maxFlags()).toEqual(["false", "false"]);
+  fireEvent.change(slider("chat"), { target: { value: "4" } });
+  expect(maxFlags()).toEqual(["true", "false"]);
+  expect(badge.textContent).toBe("超高");
+  fireEvent.change(slider("extract"), { target: { value: "4" } });
+  expect(maxFlags()).toEqual(["true", "true"]);
+  fireEvent.change(slider("chat"), { target: { value: "3" } });
+  expect(maxFlags()).toEqual(["false", "true"]);
+  expect(badge.textContent).toBe("高");
+  reset("chat");
+  expect(slider("chat").value).toBe("0");
+  expect(slider("chat").getAttribute("aria-valuetext")).toContain("默认");
+  expect(badge.textContent).toBe("关闭");
+  expect(slider("extract").value).toBe("4");
+  reset("extract");
+  expect(maxFlags()).toEqual(["false", "false"]);
+  expect(slider("extract").value).toBe("0");
+  expect(calls).toEqual([]);
+});
+
+test("the picker follows the active routed model's effort levels and default", () => {
+  const { slider, switchTo, popup } = openEffortSwitcher("codex/gpt-6-luna");
+  const labels = () => Array.from(popup.querySelectorAll(".ap-effort-heading span"), el => el.textContent);
+  expect(labels()).toEqual(["低", "中", "高", "超高", "最高"]);
+  expect([slider("chat").value, slider("extract").value]).toEqual(["1", "1"]);
+  switchTo("opencode-go/deepseek-v4.1-flash");
+  expect(labels()).toEqual(["低", "高", "最高"]);
+  expect([slider("chat").value, slider("extract").value]).toEqual(["1", "0"]);
+  switchTo("codex/gpt-6-luna-custom");
+  expect(popup.querySelector(".ap-effort-row")).toBeNull();
+});
+
+test("the effort picker restores only valid per-model choices and hides for unsupported models", () => {
+  const key = "keystave.effort.v1:openai:gpt-5.1:";
+  window.localStorage.setItem(key + "chat", "xhigh");
+  window.localStorage.setItem(key + "extract", "medium");
+  const { slider, reset, maxFlags, switchTo, popup } = openEffortSwitcher("gpt-5.1");
+  expect([slider("chat").value, slider("extract").value]).toEqual(["0", "2"]);
+  fireEvent.change(slider("chat"), { target: { value: "3" } });
+  expect(window.localStorage.getItem(key + "chat")).toBe("high");
+  expect(window.localStorage.getItem(key + "extract")).toBe("medium");
+  switchTo("o3-mini");
+  expect(slider("chat").max).toBe("2");
+  expect(slider("chat").value).toBe("1");
+  fireEvent.change(slider("extract"), { target: { value: "2" } });
+  expect(maxFlags()).toEqual(["false", "true"]);
+  switchTo("gpt-4.1");
+  expect(popup.querySelector(".ap-effort-row")).toBeNull();
+  switchTo("gpt-5.1");
+  expect([slider("chat").value, slider("extract").value]).toEqual(["3", "2"]);
+  expect(maxFlags()).toEqual(["true", "false"]);
+  reset("chat");
+  reset("extract");
+  expect(window.localStorage.getItem(key + "chat")).toBeNull();
+  expect(window.localStorage.getItem(key + "extract")).toBeNull();
+  switchTo("o3-mini");
+  expect(slider("extract").value).toBe("2");
+  reset("extract");
+});

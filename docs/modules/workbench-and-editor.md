@@ -67,6 +67,8 @@ An action confirmation expires on a project, canonical root or branch switch. Th
 
 ### 3.1 Quick notes and extraction
 
+For supported models the Extraction dialog shows the same [extraction effort](assistant.md#4-turn-execution-compaction-conversations--byok-settings) control on both tabs. The model picker in the composer also exposes that setting alongside a separate Chat slider.
+
 [Note and Chat](../../apps/desktop/src/workbench/ui/CaptureIsland.tsx) share the assistant area in both the full stage and the canvas drawer. Chat is the default. Canvas discussion actions switch to Chat. The in-app shortcut `Cmd/Ctrl+Shift+J` opens Note on writable main. Note works before model setup. `Enter` saves the original text in a new local Markdown file and keeps the input ready for the next note. `Shift+Enter` adds a line. An IME confirmation never saves. A failed save retains the draft.
 
 Chat has a separate input. Automatic intent detection can suggest extraction. Only an explicit selection routes the next message to the structured capture shortcut. **Save as note** copies a message’s text without its attached context or tool traces. The [draft store](../../apps/desktop/src/workbench/agent/captureStore.ts) keeps the note draft and ten recent save previews in window memory per project ID, root and branch. Each preview opens the current document at the saved path. [Interaction tests](../../apps/desktop/src/workbench/ui/CaptureIsland.test.tsx) cover switches during a save.

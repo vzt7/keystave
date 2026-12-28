@@ -218,7 +218,7 @@ async function organize(s: Session, job: OrganizerJob) {
     let confirmed: boolean | undefined;
     try {
       const response = await createTauriRelayLlmStream(invoke, channel)(
-        "openai_chat", organizerRequest(job, s.model.model, wb.currentLang),
+        "openai_chat", organizerRequest(job, s.model.model, wb.currentLang, s.model.provider),
         data => {
           try { decoder.data(data); } catch (err) { streamError = err; abort(); }
           // Keep only a timestamp, never provider text. A lease renewal is not model activity.

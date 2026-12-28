@@ -1,10 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { setEffort } from "../../reasoningEffort.ts";
 import type { TauriChannel } from "../core/ipc.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import type { RelayEvent } from "./agentRelay.ts";
 import { enqueueManual, extractionApproval, organizerStore, pauseOrganizer, syncOrganizer, tickBackgroundExtraction } from "./organizer.ts";
-import { ORGANIZE } from "./organizerPrompt.ts";
+import { ORGANIZE, type OrganizerJob } from "./organizerPrompt.ts";
 
 const job = {
   path: "sources/Inbox/budget.md", token: "lease-1", content: "五月预算要重新核对。",
@@ -12,7 +13,7 @@ const job = {
 };
 
 // Exercise the actual scheduler, IPC envelopes, relay abort handler and SSE decoder.
-async function startJob() {
+async function startJob(model = "test") {
   vi.useFakeTimers();
   const snap = {
     active_project_id: "A", active_project_root: "/A", active_branch_id: "main",
@@ -20,13 +21,13 @@ async function startJob() {
     agent_permission: "confirm_risky",
     byok: {
       byok_configured: true,
-      effective_config: { enabled: true, model: "test", provider: "openai", base_url: "https://example.test" },
+      effective_config: { enabled: true, model, provider: "openai", base_url: "https://example.test" },
     },
   } as unknown as RuntimeSnapshot;
   const actions: Record<string, unknown>[] = [];
   const renewals: number[] = [];
   let started = 0;
-  let issued = false;
+  const jobs: OrganizerJob[] = [job];
   let channel!: TauriChannel<RelayEvent>;
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown>) => {
     if (cmd === "byok_proxy_stream") {
@@ -39,13 +40,14 @@ async function startJob() {
     const payload = args.payload as Record<string, unknown>;
     actions.push(payload);
     if (payload.action === "renew") renewals.push(Date.now() - started);
-    const next = !issued && payload.action === "poll" ? job : undefined;
-    if (next) issued = true;
+    if (payload.action === "enqueue") jobs.push({ ...job, path: "sources/next.md", token: "lease-2", manual: true });
+    const next = payload.action === "poll" ? jobs.shift() : undefined;
     return {
       snapshot_omitted: true,
       result: {
-        enabled: true, folder: "Inbox", pending: issued ? 0 : 1, review: [], job: next,
-        ...(payload.action === "enqueue" && { manual: 1, pending: 2, enqueue: { queued: 1, reused: 1, skipped: 0 } }),
+        enabled: true, folder: "Inbox", pending: jobs.length + Number(payload.action === "enqueue"), review: [], job: next,
+        manual: Number(next?.manual || jobs.some(j => j.manual)),
+        ...(payload.action === "enqueue" && { enqueue: { queued: 1, reused: 1, skipped: 0 } }),
       },
     };
   });
@@ -64,6 +66,31 @@ afterEach(() => {
   installHeadlessSnapshot(null);
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+test("manual and automatic jobs read extraction effort when each request starts", async () => {
+  const model = "gpt-5.2";
+  setEffort("openai", model, "chat", "xhigh");
+  setEffort("openai", model, "extract", "medium");
+  try {
+    const { channel, invoke } = await startJob(model);
+    await enqueueManual(["sources/next.md"]);
+    setEffort("openai", model, "extract", "low");
+    const tool = { function: { name: ORGANIZE, arguments: '{"nodes":[],"review":"check"}' } };
+    channel.onmessage({ kind: "done", outcome: {
+      status: 200, body: { choices: [{ message: { tool_calls: [tool] }, finish_reason: "tool_calls" }] },
+    } });
+    await vi.advanceTimersByTimeAsync(1_100);
+    const streams = invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream").map(([, args]) => args);
+    expect(streams).toMatchObject([
+      { scope: { organizer_token: "lease-1" }, body: { model, reasoning_effort: "medium" } },
+      { scope: { organizer_token: "lease-2" }, body: { model, reasoning_effort: "low" } },
+    ]);
+    expect(invoke.mock.calls.some(([cmd]) => cmd === "byok_proxy_cancel")).toBe(false);
+  } finally {
+    setEffort("openai", model, "chat", null);
+    setEffort("openai", model, "extract", null);
+  }
 });
 
 test("a slow organizer stream renews every 45 seconds until completion and applies once", async () => {

@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { useMenuHoverPill } from "#hooks/useMenuHoverPill";
 import { hudPortalContainer } from "#lib/portal";
+import { effortOptions, effortStore, getEffort } from "../../reasoningEffort.ts";
 import {
   filterConversationMenuItems,
   relativeTime,
@@ -28,6 +29,7 @@ import {
 import { resolveModelProviderBrand } from "../settings/modelProviderBrand.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { ModelProviderLogo } from "./AgentBrandLogo.tsx";
+import { EffortRails } from "./EffortRails.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 function formatConversationTimeLabel(rel: RelativeTime): string {
@@ -59,6 +61,7 @@ export function AgentMenusIsland({
   const convMenu = useStore(agentStore, (s) => s.conversationMenu);
   const modelSwitcherOpen = useStore(agentStore, (s) => s.modelSwitcherOpen);
   useStore(agentStore, (s) => s.modelSwitcherRev);
+  useStore(effortStore);
 
   const [convSearchQuery, setConvSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -80,6 +83,7 @@ export function AgentMenusIsland({
     (typeof document !== "undefined"
       ? document.getElementById("agent-model-pill-icon")
       : null);
+  const effortBadge = typeof document !== "undefined" ? document.getElementById("agent-model-effort") : null;
   const portalTarget =
     typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
 
@@ -100,16 +104,17 @@ export function AgentMenusIsland({
     if (!targetModelSwitcher) return;
     targetModelSwitcher.classList.toggle("open", modelSwitcherOpen);
     targetModelSwitcher.setAttribute("data-has-hover-pill", "true");
-    if (!targetModelSwitcher.getAttribute("role")) {
-      targetModelSwitcher.setAttribute("role", "menu");
-    }
-  }, [targetModelSwitcher, modelSwitcherOpen]);
+    targetModelSwitcher.setAttribute("role", "dialog");
+    targetModelSwitcher.setAttribute("aria-label", t("agent.modelPillTip"));
+    document.getElementById("agent-model-pill")?.setAttribute("aria-expanded", String(modelSwitcherOpen));
+  }, [targetModelSwitcher, modelSwitcherOpen, lang]);
 
   const filteredConvs = filterConversationMenuItems(convMenu.items, convSearchQuery);
   const nowMs = Date.now();
 
   const effByok = snap?.byok?.effective_config;
   const isByokActive = snap?.byok ? isByokReady(snap.byok) : false;
+  const effort = isByokActive && effByok ? effortOptions(effByok.provider, effByok.model) : null;
   const activePillBrand =
     isByokActive && effByok
       ? resolveModelProviderBrand({
@@ -142,7 +147,7 @@ export function AgentMenusIsland({
     {
       enabled: Boolean(targetModelSwitcher && effByok && modelSwitcherOpen),
       itemSelector: ".ap-model-switcher-item, .ap-model-switcher-footer-btn",
-      hideOnSelector: ".ap-model-switcher-head",
+      hideOnSelector: ".ap-model-switcher-head, .ap-effort",
       syncHorizontal: true,
       trackFocus: true,
       observeChildList: true,
@@ -320,6 +325,9 @@ export function AgentMenusIsland({
           )
         : null}
 
+      {effortBadge && effort && effByok
+        ? createPortal(t(`effort.${getEffort(effByok.provider, effByok.model, "chat") ?? effort.defaultLevel}`), effortBadge)
+        : null}
       {targetModelSwitcher && effByok
         ? createPortal(
             <div
@@ -327,49 +335,65 @@ export function AgentMenusIsland({
               className="ap-model-switcher-list"
               data-has-hover-pill="true"
               onClick={(ev) => ev.stopPropagation()}
+              onKeyDown={(ev) => {
+                if (ev.key !== "Escape" || ev.defaultPrevented || isImeKey(ev.nativeEvent)) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                closeComposerModelSwitcherPopover();
+                document.getElementById("agent-model-pill")?.focus({ preventScroll: true });
+              }}
             >
               <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
               <div className="ap-model-switcher-head">
-                {zh ? "切换当前对话模型" : "SWITCH ACTIVE MODEL"}
+                {t("agent.modelHeading")}
+                {effort && <span>{t(snap?.byok?.project_override_enabled ? "settings.byokScopeProject" : "settings.byokScopeGlobal")}</span>}
               </div>
-              {switcherModels.map((m) => {
-                const itemBrand = resolveModelProviderBrand({
-                  model: m,
-                  baseUrl: effByok.base_url,
-                  provider: effByok.provider,
-                });
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={m === effByok.model ? "true" : "false"}
-                    className={`ap-model-switcher-item${m === effByok.model ? " active" : ""}`}
-                    data-switch-model={m}
-                    data-model-brand={itemBrand?.id ?? "generic"}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      void switchComposerActiveModel(m);
-                    }}
-                  >
-                    <span className="ap-ms-icon" aria-hidden="true">
-                      {itemBrand ? (
-                        <ModelProviderLogo brandId={itemBrand.id} className="ap-ms-brand" />
-                      ) : (
-                        <Icon name="chip" className="ap-ms-fallback-icon" />
-                      )}
-                    </span>
-                    <span className="ap-ms-model">{m}</span>
-                    <span className="ap-ms-provider">
-                      {itemBrand?.label ?? formatFriendlyProviderName(effByok.provider, lang)}
-                    </span>
-                  </button>
-                );
-              })}
+              <div className="ap-model-options" role="menu" data-has-hover-pill="true" aria-label={t("agent.modelPillTip")}>
+                {switcherModels.map((m) => {
+                  const itemBrand = resolveModelProviderBrand({
+                    model: m,
+                    baseUrl: effByok.base_url,
+                    provider: effByok.provider,
+                  });
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={m === effByok.model ? "true" : "false"}
+                      className={`ap-model-switcher-item${m === effByok.model ? " active" : ""}`}
+                      data-switch-model={m}
+                      data-model-brand={itemBrand?.id ?? "generic"}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        void switchComposerActiveModel(m);
+                      }}
+                    >
+                      <span className="ap-ms-icon" aria-hidden="true">
+                        {itemBrand ? (
+                          <ModelProviderLogo brandId={itemBrand.id} className="ap-ms-brand" />
+                        ) : (
+                          <Icon name="chip" className="ap-ms-fallback-icon" />
+                        )}
+                      </span>
+                      <span className="ap-ms-model">{m}</span>
+                      <span className="ap-ms-provider">
+                        {itemBrand?.label ?? formatFriendlyProviderName(effByok.provider, lang)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {effort && modelSwitcherOpen && (
+                <>
+                  <div className="ap-model-switcher-divider" role="separator" />
+                  <EffortRails key={JSON.stringify([effByok.provider, effByok.model])}
+                    provider={effByok.provider} model={effByok.model} options={effort} />
+                </>
+              )}
               <div className="ap-model-switcher-divider" role="separator" />
               <button
                 type="button"
-                role="menuitem"
                 className="ap-model-switcher-footer-btn"
                 data-open-byok-settings="true"
                 onClick={(ev) => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AssistantMessageEventStream } from "../node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js";
+import { setEffort } from "./reasoningEffort.ts";
 import {
   KeystavePiAgentRuntime,
   type KeystavePiHostAdapter,
@@ -224,6 +225,43 @@ test("runPrompt streams partial Markdown through tool calls into the final reply
   assert.equal(result.errorMessage, undefined);
   assert.ok(partials.includes("**结论**"), `streamed partials: ${JSON.stringify(partials)}`);
   assert.equal(partials.at(-1), "**结论**：无风险");
+});
+
+test("a turn pins its effort across retries and tools, while explicit extractions use their own effort", async (t) => {
+  const model = "gpt-5.2";
+  t.after(() => {
+    setEffort("openai", model, "chat", null);
+    setEffort("openai", model, "extract", null);
+  });
+  setEffort("openai", model, "chat", "xhigh");
+  setEffort("openai", model, "extract", "medium");
+  const sent: unknown[] = [];
+  const runtime = runtimeWith(async (_, body, onData) => {
+    sent.push((body as Record<string, unknown>).reasoning_effort);
+    if (sent.length === 1) {
+      setEffort("openai", model, "chat", "low");
+      return { status: 503, body: "busy" };
+    }
+    if (sent.length === 2) {
+      onData(JSON.stringify(delta({ tool_calls: [
+        { index: 0, id: "read", function: { name: "keystave_recall", arguments: '{"query":"x"}' } },
+      ] }, "tool_calls")));
+    } else {
+      onData(JSON.stringify(delta({ content: "ok" }, "stop")));
+    }
+    return { status: 200, body: null };
+  });
+  runtime.setEndpointConfig({ modelId: model });
+  await runtime.runPrompt("提炼是什么意思？", { intentOverride: "ask" });
+  assert.deepEqual(sent, ["xhigh", "xhigh", "xhigh"]);
+  await runtime.runPrompt("a new note", { intentOverride: "weave" });
+  await runtime.runPrompt("a passage", {
+    selectedSource: { source_path: "sources/a.md", excerpt: "x", line_range: "L1-L1" },
+  });
+  await runtime.runPrompt("normal chat");
+  setEffort("openai", model, "chat", null);
+  await runtime.runPrompt("model default");
+  assert.deepEqual(sent.slice(3), ["medium", "medium", "low", undefined]);
 });
 
 test("a failing configured provider reports its error instead of a canned answer", async () => {

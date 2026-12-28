@@ -58,6 +58,7 @@ import {
   type ToolRisk,
 } from "./piAgentPermissions.ts";
 import { buildUserActionTools, type NavigateAction, type NavigationOutcome } from "./piUserActions.ts";
+import { effortRequestFields } from "./reasoningEffort.ts";
 import type { ModeSchemaManifest } from "./types.ts";
 import type { AsOfTimeNode } from "./workbench/canvas/asOfTime.ts";
 import type { ProjectScope } from "./workbench/core/projectScope.ts";
@@ -302,6 +303,7 @@ interface RunningTurnState {
   readonly userMessage: string;
   captureStarted?: boolean;
   modelId: string;
+  readonly effort: ReturnType<typeof effortRequestFields>;
   api: PiLlmApi | null;
   relayScope: PiRelayScope;
   readonly origin: PiWriteScope;
@@ -1535,6 +1537,12 @@ export class KeystavePiAgentRuntime {
       userMessage: userText,
       initialUserText: userText.replace(/\s+/g, " ").trim(),
       modelId: turnModelId,
+      // Pin this explicit action across compaction, retries and tool calls. A prior
+      // turn's intent or a keyword in a normal chat message cannot opt into extraction.
+      effort: effortRequestFields(
+        this.endpointConfig.provider, turnModelId,
+        opts?.selectedSource || opts?.intentOverride === "weave" ? "extract" : "chat",
+      ),
       api: this.resolveProviderApi(),
       origin: vaultScope(ctx),
       branchGenerations: ctx.what_if_generations && { ...ctx.what_if_generations },
@@ -2128,7 +2136,7 @@ export class KeystavePiAgentRuntime {
     // Only a failure before anything streamed is retried: a repeat would duplicate shown output.
     builder.retryEarlyFailure = (message) =>
       attempt <= this.retryDelaysMs.length && isTransientProviderError(message);
-    const body = this.buildOpenAiChatRequest(context, modelId);
+    const body = { ...this.buildOpenAiChatRequest(context, modelId), ...turn?.effort };
     for (; ; attempt++) {
       await this.sendProviderRequest(api, body, builder, signal, turn?.relayScope);
       if (builder.takeHeldFailure() === null) return;

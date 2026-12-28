@@ -1,5 +1,6 @@
 // Settings: BYOK provider/model editor store actions, composer switcher, and runtime sync.
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
+import { effortOptions } from "../../reasoningEffort.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { agentStore, setAgentModelSwitcherOpen } from "../agent/agentStore.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
@@ -118,10 +119,12 @@ export function closeComposerModelSwitcherPopover(): void {
 
 export async function switchComposerActiveModel(chosenModelRaw: string): Promise<void> {
   const chosenModel = chosenModelRaw.trim();
-  closeComposerModelSwitcherPopover();
   if (!chosenModel || !wb.SNAP?.byok) return;
   const isProj = wb.SNAP.byok.project_override_enabled;
   const eff = wb.SNAP.byok.effective_config;
+  // Leave supported models open so both effort settings are within reach.
+  if (!effortOptions(eff.provider, chosenModel)) closeComposerModelSwitcherPopover();
+  if (chosenModel === eff.model) return;
   const { error } = await callIpcResult("configure_byok_provider", {
     scope: isProj ? "project" : "global",
     enabled: true,
@@ -195,9 +198,8 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const pillLabel = document.getElementById("agent-model-pill-label");
   if (pillLabel) {
-    const modelCount = Array.isArray(eff.models) ? eff.models.length : 1;
     pillLabel.textContent = isByokConfigured
-      ? `${eff.model}${modelCount > 1 ? ` (+${modelCount - 1})` : ""}`
+      ? eff.model
       : wb.currentLang === "zh"
         ? "未开启内置模型"
         : "Built-in Model Off";
@@ -214,6 +216,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
           ? "全局"
           : "GLOBAL";
     pillScope.classList.toggle("is-project", isByokConfigured && isProj);
+    pillScope.classList.toggle("is-unconfigured", !isByokConfigured);
   }
 
   syncModalScopeViewAttr(wb.activeByokScopeTab);

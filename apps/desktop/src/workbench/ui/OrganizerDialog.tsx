@@ -3,6 +3,7 @@ import { Icon } from "#components/icon";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "#components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
 import { ExtractionProgress } from "./ExtractionProgress.tsx";
+import type { organizerBadge } from "./OrganizerStatus.tsx";
 import { ManualExtraction } from "./ManualExtraction.tsx";
 import { Button } from "#components/ui/button";
 import {
@@ -42,8 +43,7 @@ interface Props {
   view?: "destination" | "include" | "review";
   state: ReturnType<typeof organizerStore.getState>;
   snapshot: RuntimeSnapshot;
-  tone: string;
-  label: string;
+  badge: ReturnType<typeof organizerBadge>;
   close: () => void;
   openSource: (path: string) => void;
 }
@@ -121,7 +121,7 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, sele
 type Screen = "overview" | "review" | "settings" | "confirm" | "pause" | "destination";
 
 export function OrganizerDialog(props: Props) {
-  const { state, snapshot, close, tone, label, view } = props;
+  const { state, snapshot, close, badge, view } = props;
   const capture = destinationOf(state);
   const canReturn = state.enabled || state.review.length > 0;
   const [screen, setScreen] = useState<Screen>(view === "destination" || view === "review" ? view :
@@ -161,7 +161,6 @@ export function OrganizerDialog(props: Props) {
   const showModes = (screen === "overview" && !browse) || (screen === "settings" && !canReturn && view !== "include");
   const manualView = showModes && manual;
   const overview = screen === "overview" && !browse && !manualView;
-  const legacy = snapshot.vault_files.some(f => f.rel_path === "cases/organized-notes.md");
   const trayHint = t(snapshot.system_tray?.close_to_tray_enabled === false ? "organizer.closeQuits" : "organizer.tray");
   const retryDownload = overview && state.retrieval === "local" && state.progress?.model === "offline" && !state.retryable;
   const canRetry = (state.retryable || retryDownload) && state.enabled && state.ready && !state.busy;
@@ -233,11 +232,14 @@ export function OrganizerDialog(props: Props) {
           </Button>}
         </DialogHeader>
         <div key={screen} className="ks-organizer-body">
-          {showModes && <Tabs value={manualView ? "manual" : "auto"} onValueChange={value => setManual(value === "manual")}>
-            <TabsList className="self-start gap-0 p-0.5" aria-label={t("organizer.extraction")}>
+          {showModes && <Tabs className="flex-row flex-wrap items-center justify-between" value={manualView ? "manual" : "auto"}
+            onValueChange={value => setManual(value === "manual")}>
+            <TabsList className="gap-0 p-0.5" aria-label={t("organizer.extraction")}>
               <TabsTrigger id="extraction-auto" disabled={saving} value="auto">{t("organizer.title")}</TabsTrigger>
               <TabsTrigger id="extraction-manual" disabled={saving} value="manual">{t("organizer.manual")}</TabsTrigger>
             </TabsList>
+            {overview && !!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
+              {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
           </Tabs>}
           {manualView && <ManualExtraction snapshot={snapshot} project={project} close={close} current={current}
             automatic={state.enabled ? previous : undefined} />}
@@ -279,30 +281,13 @@ export function OrganizerDialog(props: Props) {
               {model && <span className="ks-capture-model"><Icon name="chip" />{model}</span>}
               <p>{t("organizer.disclosure")}</p>
               <p>{trayHint}</p>
-              {legacy && <p>{t("organizer.legacy")}</p>}
               <p>{t("organizer.cost")}</p>
               <p>{matchingHint ?? t(`organizer.retrievalHint.${retrieval}`)}</p>
               {plugin && <p>{t(builtin ? "organizer.localVectorDisclosure" : "organizer.vectorDisclosure")}</p>}
             </div>
           </>}
           {screen === "pause" && <p>{tf("organizer.pauseHint", { folder: capture })}</p>}
-          {overview && <>
-            <section id="organizer-progress" aria-label={t("organizer.progress")} data-phase={state.progress?.phase}>
-              <div className="ks-org-row justify-between">
-                <div className="ks-org-status flex-1" data-tone={tone}>
-                  <h3>{state.enabled && state.ready && state.progress?.phase === "idle"
-                    ? tf("organizer.finished", { n: fmt(state.progress.extracted) }) : label}</h3>
-                </div>
-                {!!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
-                  {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
-              </div>
-              {state.enabled && state.ready && <ExtractionProgress state={state} />}
-            </section>
-            {state.enabled && <small>{trayHint}</small>}
-            {legacy && <small>{t("organizer.legacy")}</small>}
-            {state.enabled && state.ready && !running && !state.progress?.links && !state.error &&
-              <p>{t(state.progress?.total ? "organizer.noLinks" : "organizer.empty")}</p>}
-          </>}
+          {overview && <ExtractionProgress state={state} badge={badge} />}
           {!manualView && screen === "overview" && (browse || (!running && !!state.progress?.links)) &&
             <OrganizerLinks {...props} total={state.progress?.links ?? 0} browse={browse} navigate={setBrowse} />}
           {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose}
@@ -334,7 +319,7 @@ export function OrganizerDialog(props: Props) {
         </DialogFooter>}
         {(overview || screen === "review") && (canRetry || (overview && running)) && <DialogFooter className="flex-row flex-wrap">
           {running && <Button variant="ghost" className="mr-auto" onClick={() => go("pause")}>{t("organizer.pause")}</Button>}
-          {retry || <Button onClick={close}>{t("organizer.backgroundContinue")}</Button>}
+          {retry || <Button title={trayHint} onClick={close}>{t("organizer.backgroundContinue")}</Button>}
         </DialogFooter>}
       </DialogContent>
     </Dialog>

@@ -553,7 +553,7 @@ test("ribbon progress stays available outside the drawer and opens details witho
   const dialog = element("organizer-dialog");
   expect(dialog.textContent).toContain("跨笔记关联 16 条");
   expect(dialog.textContent).not.toContain("向量");
-  expect(dialog.querySelectorAll("progress")).toHaveLength(2);
+  expect(dialog.querySelectorAll("progress")).toHaveLength(1);
   expect(dialog.querySelector("progress")?.max).toBe(815);
   expect(dialog.querySelector("progress")?.value).toBe(261);
   act(() => organizerStore.setState({
@@ -561,7 +561,7 @@ test("ribbon progress stays available outside the drawer and opens details witho
   }));
   expect(top.textContent).toBe("正在查找关联");
   expect(dialog.textContent).not.toContain("跨笔记关联 0 条");
-  expect(dialog.querySelectorAll("progress")).toHaveLength(1);
+  expect(dialog.querySelector("progress")).toBeNull();
   act(() => organizerStore.setState({
     retrieval: "plugin", busy: "sources/Inbox/batch-anchor.md",
     progress: { ...progress, phase: "link", extracted: 815, vectors: { indexed: 1187, total: 1649 } },
@@ -569,7 +569,10 @@ test("ribbon progress stays available outside the drawer and opens details witho
   expect(top.textContent).toBe("检查关联 28/47");
   expect(dialog.textContent).not.toContain("batch-anchor.md");
   expect(dialog.textContent).toContain("插件已索引要点");
-  expect(dialog.querySelectorAll("progress")).toHaveLength(3);
+  expect(dialog.querySelectorAll("progress")).toHaveLength(1);
+  expect(dialog.querySelector("progress")?.max).toBe(47);
+  expect(dialog.querySelector("progress")?.value).toBe(28);
+  expect(dialog.textContent).toContain("1,187 / 1,649");
   fireEvent.click(element("organizer-edit"));
   fireEvent.click(element("organizer-all"));
   expect(element("organizer-next").disabled).toBe(true);
@@ -691,13 +694,18 @@ test("details count processable notes, identify topics, and keep a live clock fo
     fireEvent.click(top);
     const dialog = element("organizer-dialog");
     const summary = element("organizer-progress");
-    expect(dialog.textContent).toContain("托盘中继续");
-    expect(dialog.textContent).toContain("organized-notes.md");
-    expect(summary.textContent).toContain("共 55 篇，已跳过 2 篇");
+    expect(dialog.textContent).not.toContain("托盘中继续");
+    expect(dialog.textContent).not.toContain("organized-notes.md");
+    expect(dialog.querySelector('[data-slot="dialog-footer"] button:last-child')?.getAttribute("title")).toContain("托盘中继续");
+    expect(summary.textContent).toContain("7 / 53");
+    expect(summary.textContent).toContain("跳过 2 篇");
     expect(summary.textContent).toContain("1 篇失败");
-    expect(summary.textContent).toContain("已提炼 309 个节点");
-    expect(summary.textContent).toContain("sources/log.md");
-    expect(summary.textContent).toContain("sources/budget.md");
+    expect(summary.textContent).toContain("309 个节点");
+    expect(summary.textContent).toContain("log.md");
+    expect(summary.textContent).not.toContain("sources/");
+    expect(summary.textContent).not.toContain("budget.md");
+    expect(summary.querySelector('[data-slot="extraction-active"] span')?.getAttribute("title")).toBe("sources/log.md");
+    expect(summary.querySelector('[data-slot="extraction-last"]')?.getAttribute("title")).toContain("sources/budget.md · 4 个节点，2 条关联");
     expect(summary.textContent).toContain("budget · roadmap");
     expect(summary.textContent).toContain("等待模型响应");
     act(() => vi.advanceTimersByTime(181_000));
@@ -711,15 +719,16 @@ test("details count processable notes, identify topics, and keep a live clock fo
     act(() => organizerStore.setState({
       progress: { ...progress, phase: "link", checks: 25 }, activity: { started: Date.now(), pairs: 16 },
     }));
-    expect(summary.textContent).not.toContain("sources/log.md");
+    expect(summary.textContent).not.toContain("log.md");
     expect(summary.textContent).toContain("本批检查 16 对要点");
     expect(summary.textContent).toContain("已用时 00:00");
     act(() => update({ system_tray: { close_to_tray_enabled: false } } as RuntimeSnapshot));
-    expect(dialog.textContent).toContain("关闭主窗口会退出应用");
+    expect(dialog.querySelector('[data-slot="dialog-footer"] button:last-child')?.getAttribute("title")).toContain("关闭主窗口会退出应用");
     act(() => organizerStore.setState({
       busy: "", activity: undefined, progress: { ...progress, retry_at_ms: Date.now() + 30_000 },
     }));
     expect(top.textContent).toBe("等待自动重试");
+    expect(summary.textContent).not.toContain("等待自动重试");
     act(() => vi.advanceTimersByTime(5_000));
     expect(summary.textContent).toContain("将在 00:25 后自动重试");
     act(() => vi.advanceTimersByTime(25_000));
@@ -727,6 +736,35 @@ test("details count processable notes, identify topics, and keep a live clock fo
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("the overview omits empty stats and leaves tray and cost disclosures on the approval screen", () => {
+  wb.currentLang = "en";
+  const empty = { phase: "idle" as const, total: 0, extracted: 0, nodes: 0, checks: 0, checked: 0, links: 0 };
+  act(() => organizerStore.setState({ ready: true, enabled: true, progress: empty }));
+  fireEvent.click(element("top-organizer-status"));
+  const dialog = element("organizer-dialog");
+  const progress = element("organizer-progress");
+  expect(progress.textContent).toBe("Waiting for new notes");
+  act(() => organizerStore.setState({
+    progress: { ...empty, phase: "extract", total: 7, model: "missing" },
+  }));
+  expect(progress.textContent).toContain("0 / 7");
+  expect(progress.textContent).not.toContain("E5");
+  expect(progress.querySelector("progress")?.getAttribute("aria-label")).toBe("Extracting");
+  act(() => organizerStore.setState({
+    progress: { ...empty, total: 7, extracted: 7, model: "missing", nodes: 15 },
+  }));
+  expect(progress.querySelector("progress")).toBeNull();
+  expect(progress.textContent).toContain("Extracted 7 notes");
+  expect(progress.textContent).toContain("E5");
+  expect(dialog.textContent).not.toContain("tray");
+  fireEvent.click(element("organizer-edit"));
+  fireEvent.click(element("organizer-all"));
+  fireEvent.click(element("organizer-next"));
+  expect(dialog.textContent).toContain("continues in the tray");
+  expect(dialog.textContent).toContain("Charges may apply");
+  expect(configureOrganizer).not.toHaveBeenCalled();
 });
 
 test("manual extraction can copy only the chosen sources to an external agent without a built-in model", async () => {

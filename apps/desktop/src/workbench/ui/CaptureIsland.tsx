@@ -59,7 +59,6 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   const previous = useRef(false);
   const locked = snapshot.active_branch_id !== "main" || snapshot.read_only_newer_format;
   const badge = organizerBadge(state);
-  const { tone, label } = badge;
   const status = organizerStatus(badge);
   const statusHost = document.getElementById("organizer-status-host");
   const folder = state ? destinationOf(state) : "…";
@@ -141,7 +140,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
             <TabsTrigger id="capture-mode-chat" value="chat"><Icon name="chat" />{t("capture.chat")}</TabsTrigger>
           </TabsList>
         </Tabs>
-        <button type="button" className="ks-status-chip" data-tone={tone} id="organizer-settings"
+        <button type="button" className="ks-status-chip" data-tone={badge.tone} id="organizer-settings"
           aria-haspopup="dialog" disabled={locked || !state} title={locked ? t("capture.locked") : t("organizer.title")}
           onClick={edit}>
           <span aria-live="polite">{status}</span><Icon name="sliders" />
@@ -182,7 +181,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
         </>
       )}
       {dialog?.scope === scope && dialog.model === modelIdentity(snapshot) && !locked && state && (
-        <OrganizerDialog view={dialog.view} state={state} snapshot={snapshot} tone={tone} label={label}
+        <OrganizerDialog view={dialog.view} state={state} snapshot={snapshot} badge={badge}
           close={() => { if (dialogStore.getState().organizer === dialog) dialogStore.setState({ organizer: null }); }}
           openSource={path => void openSource(scope, path)} />
       )}

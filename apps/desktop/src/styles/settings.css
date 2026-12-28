@@ -753,7 +753,7 @@
     overscroll-behavior: contain;
   }
   .ks-byok-body > :is(.ks-byok-line, .ks-byok-list, .ks-byok-connection, .ks-byok-options, .ks-byok-inherit, .ks-byok-fields) { flex-shrink: 0; }
-  .ks-byok-line, .ks-byok-filter-panel .ks-byok-enable-toggle-btn {
+  .ks-byok-line, .ks-byok-filter-panel .ks-byok-switch {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -811,12 +811,7 @@
     color: var(--text-primary);
     font-size: 12.5px;
   }
-  .ks-byok-filter-panel .ks-byok-enable-toggle-btn {
-    width: 100%;
-    padding: 0;
-    color: inherit;
-    font-size: inherit;
-  }
+  .ks-byok-filter-panel .ks-byok-switch { min-height: 28px; }
   .ks-byok-filter-panel .ks-byok-line:last-child {
     padding-top: 8px;
     box-shadow: inset 0 1px var(--border-subtle);
@@ -1009,61 +1004,21 @@
     .ks-byok-id > span { display: block; font-size: 11px; }
     .ks-byok-top, .ks-byok-pages { flex-wrap: wrap; }
   }
-  .ks-byok-enable-toggle-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    height: 28px;
-    padding: 0 4px 0 8px;
-    font-family: var(--font-sans);
-    font-size: 12px;
-    font-weight: 500;
-    border-radius: 6px;
-    background: transparent;
-    border: none;
-    color: #8b8b99;
-    cursor: pointer;
-    -webkit-user-select: none;
-    user-select: none;
-    transition: color 0.14s ease, background-color 0.14s ease;
+  #byok-enabled-toggle-btn {
+    height: 32px;
+    padding-inline: 6px;
+    margin-inline-end: -6px;
+    font-size: var(--fs-xs);
+    font-weight: var(--weight-medium);
+    color: var(--text-secondary);
   }
-  .ks-byok-enable-toggle-btn:hover {
-    color: #d4d4df;
-    background: rgba(255, 255, 255, 0.035);
+  #byok-enabled-toggle-btn:is(:hover, :focus-visible, [aria-checked="true"]) { color: var(--text-primary); }
+  .ks-byok-switch {
+    border-radius: var(--radius-item);
+    transition: color var(--dur-interactive) ease, background-color var(--dur-interactive) ease;
   }
-  .ks-byok-enable-toggle-btn.is-enabled {
-    color: #e4e4ec;
-    font-weight: 500;
-  }
-  .ks-byok-switch-track {
-    position: relative;
-    display: inline-block;
-    width: 28px;
-    height: 16px;
-    border-radius: 5px;
-    background: #1a1a23;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    flex-shrink: 0;
-    transition: background-color 0.16s ease, border-color 0.16s ease;
-  }
-  .ks-byok-enable-toggle-btn.is-enabled .ks-byok-switch-track {
-    background: rgba(16, 185, 129, 0.22);
-    border-color: rgba(16, 185, 129, 0.45);
-  }
-  .ks-byok-switch-thumb {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 10px;
-    height: 10px;
-    border-radius: 3px;
-    background: #747482;
-    transform: translate3d(0, 0, 0);
-    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease;
-  }
-  .ks-byok-enable-toggle-btn.is-enabled .ks-byok-switch-thumb {
-    transform: translate3d(12px, 0, 0);
-    background: #34d399;
+  .ks-byok-switch:hover:not(:disabled) {
+    background: var(--bg-hover);
   }
 
   .ks-byok-scope-switcher {
@@ -1781,7 +1736,7 @@
     #ks-settings-modal .ks-settings-nav-indicator,
     #ks-settings-modal .ks-mode-lib-collapse,
     #ks-settings-modal .ks-byok-scope-slider,
-    #ks-settings-modal .ks-byok-switch-thumb,
+    .ks-byok-switch,
     #ks-settings-modal .ks-byok-save-btn,
     #ks-settings-modal .ks-byok-save-label,
     #ks-settings-modal .ks-byok-save-icon {

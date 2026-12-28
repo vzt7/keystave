@@ -8,6 +8,7 @@
 @import "shadcn/tailwind.css";
 @import "./react-islands.css";
 @import "./tokens.css";
+@import "./switch.css";
 @import "./copy-feedback.css";
 @import "./topbar.css";
 @import "./sidebar.css";

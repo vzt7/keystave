@@ -1,0 +1,61 @@
+/* Base UI and the plugin HTML helper share the same switch. Timeline menu
+   checkboxes have their own track in bottom-dock.css. */
+.ks-ui-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.ks-ui-switch:focus-visible {
+  outline: 1px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+.ks-ui-switch:is(:disabled, [data-disabled]) {
+  opacity: .55;
+  cursor: default;
+}
+.ks-toggle-track {
+  display: flex;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--border-control-hover);
+  border-radius: 10px;
+  background: var(--surface-control-hover);
+  pointer-events: none;
+}
+.ks-toggle-thumb {
+  width: 14px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transform-origin: left;
+  transform: translate3d(0, 0, 0) scaleX(var(--thumb-stretch, 1));
+}
+.ks-ui-switch:is([aria-checked="true"], [aria-pressed="true"]) .ks-toggle-track {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.ks-ui-switch:is([aria-checked="true"], [aria-pressed="true"]) .ks-toggle-thumb {
+  background: var(--primary-foreground);
+  transform-origin: right;
+  transform: translate3d(16px, 0, 0) scaleX(var(--thumb-stretch, 1));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ks-ui-switch:active:not(:disabled, [data-disabled]) { --thumb-stretch: 1.14; }
+  .ks-toggle-track {
+    transition: background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease;
+  }
+  .ks-toggle-thumb {
+    transition: transform var(--dur-tab-slider) var(--ease-spatial), background-color var(--dur-interactive) ease;
+  }
+}

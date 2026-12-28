@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { HUD_PORTAL_ID } from "#lib/portal"
+import { renderShadcnSwitchHtml } from "../../shadcnPrimitives.ts"
 import { Badge } from "./badge.tsx"
 import {
   DropdownMenu,
@@ -38,6 +39,27 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   portal.remove()
+})
+
+test("standalone, labeled and plugin switches share one track and thumb", () => {
+  render(<>
+    <Switch aria-label="Standalone" />
+    <Switch nativeButton render={<button type="button" />} defaultChecked>Show sources</Switch>
+  </>)
+  portal.innerHTML = renderShadcnSwitchHtml({ checked: true, labelHtml: "Plugin" })
+  const standalone = screen.getByRole("switch", { name: "Standalone" })
+  const labeled = screen.getByRole("switch", { name: "Show sources" })
+  const plugin = screen.getByRole("button", { name: "Plugin" })
+  for (const control of [standalone, labeled, plugin]) {
+    expect(control.matches('.ks-ui-switch[data-slot="switch"]')).toBe(true)
+    expect(control.querySelector('.ks-toggle-track > .ks-toggle-thumb[data-slot="switch-thumb"]')).not.toBeNull()
+  }
+  expect(plugin.getAttribute("aria-pressed")).toBe("true")
+  expect(labeled.getAttribute("aria-checked")).toBe("true")
+  fireEvent.click(labeled)
+  expect(labeled.getAttribute("aria-checked")).toBe("false")
+  fireEvent.click(standalone)
+  expect(standalone.getAttribute("aria-checked")).toBe("true")
 })
 
 test("inline form and display primitives render with expected slots", () => {

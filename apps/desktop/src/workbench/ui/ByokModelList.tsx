@@ -4,6 +4,7 @@ import { Icon } from "#components/icon";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#components/ui/dropdown-menu";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "#components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#components/ui/select";
+import { Switch } from "#components/ui/switch";
 import { effortStore } from "../../reasoningEffort.ts";
 import { t, tf } from "../core/i18n.ts";
 import { isImeKey } from "../core/keyboard.ts";
@@ -43,11 +44,10 @@ export function ByokSwitch({ label, checked, onClick, id, disabled }: {
   label: string; checked: boolean; onClick: () => void; id?: string; disabled?: boolean;
 }) {
   return (
-    <button type="button" id={id} role="switch" aria-checked={checked} disabled={disabled}
-      className={"ks-byok-enable-toggle-btn" + (checked ? " is-enabled" : "")} onClick={onClick}>
+    <Switch nativeButton render={<button type="button" />} id={id} className="ks-byok-switch"
+      checked={checked} disabled={disabled} onCheckedChange={onClick}>
       {label}
-      <span className="ks-byok-switch-track" aria-hidden="true"><span className="ks-byok-switch-thumb" /></span>
-    </button>
+    </Switch>
   );
 }
 

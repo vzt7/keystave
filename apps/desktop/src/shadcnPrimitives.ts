@@ -196,5 +196,5 @@ export function renderShadcnSwitchHtml(opts: {
   const checked = Boolean(opts.checked);
   const label = opts.labelHtml ? `<span class="ks-toggle-label">${opts.labelHtml}</span>` : "";
   const extraAttrs = opts.attrs ? ` ${opts.attrs.trim()}` : "";
-  return `<button type="button" class="${cn("ks-byok-enable-toggle-btn", "ks-ui-switch", checked && "active is-enabled", opts.className)}" data-slot="switch" aria-pressed="${checked ? "true" : "false"}"${extraAttrs}><span class="ks-toggle-track"><span class="ks-toggle-thumb"></span></span>${label}</button>`;
+  return `<button type="button" class="${cn("ks-ui-switch", checked && "active is-enabled", opts.className)}" data-slot="switch" aria-pressed="${checked ? "true" : "false"}"${extraAttrs}><span class="ks-toggle-track" aria-hidden="true"><span class="ks-toggle-thumb" data-slot="switch-thumb"></span></span>${label}</button>`;
 }

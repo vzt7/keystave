@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { Icons } from "./icons.ts";
 import { defineKeystavePlugin, KeystavePluginHost, type PluginHostEnvironment } from "./pluginSystem.ts";
 import { resetCanvasViewHostForTest } from "./workbench/canvasView/viewHost.ts";
 import { hooks } from "./workbench/core/hooks.ts";
@@ -326,7 +327,10 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-temporal-transition="smooth-node-morph"'));
   assert.ok(html.includes('id="bottom-dock-summary"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="timeline"'));
-  assert.ok(html.includes('id="timeline-active-summary"'));
+  assert.match(html, /<span id="time-scrubber-label" hidden>\s*<time id="time-scrubber-text"><\/time>\s*<button[^>]*id="timeline-return-live"/);
+  const returnLiveButton = html.match(/<button[^>]*id="timeline-return-live"[^>]*>([\s\S]*?)<\/button>/)?.[1];
+  assert.ok(returnLiveButton?.includes(Icons.chevronsRight));
+  assert.doesNotMatch(html, /id="timeline-(?:active-summary|metrics-strip)"/);
   assert.ok(html.includes('id="bottom-dock-content-drawer"'));
   assert.ok(html.includes('id="bottom-dock-panel-timeline"'));
   assert.ok(html.includes('data-bottom-dock-panel="timeline"'));
@@ -3753,7 +3757,6 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.ok(html.includes('id="bottom-dock-tab-whatif"'));
   assert.ok(html.includes('data-bottom-dock-tab="what-if"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="what-if"'));
-  assert.ok(html.includes("展示当前全部进展与结论"));
   // The mainline mode pill and summary copy are rendered at runtime from I18N (`whatif.modeMain` / `whatif.mainSummary`).
   const { I18N } = await import("./browserEntry.ts");
   assert.equal(I18N.zh["whatif.modeMain"], "主线内容（实时保存）");
@@ -14729,16 +14732,17 @@ test("Bottom dock uses neutral tab accents, compact metric chips, and equal time
   const slider = bottomDockCss.match(/\.aeon-dock-tab-slider\s*\{([^}]+)\}/)?.[1] ?? "";
   assert.match(slider, /background:\s*var\(--surface-hover-pill\);/);
   assert.match(slider, /border:\s*1px solid var\(--border-hover-pill\);/);
-  assert.doesNotMatch(
-    bottomDockCss,
-    /(?:\.aeon-dock-tab-btn\.active \.ks-svg-icon|#bottom-dock-tab-whatif\.active \.ks-svg-icon)\s*\{[^}]*#(?:10B981|38BDF8)/i,
-    "bottom dock tab icons must not use saturated green or blue accents",
-  );
-  assert.match(
-    pluginCss,
-    /\.aeon-dock-tab-btn\.ks-plugin-dock-tab\.active \.ks-svg-icon,[\s\S]*?\.aeon-dock-tab-btn\.ks-plugin-dock-tab\.active \.ks-icon\s*\{[^}]*color:\s*var\(--text-primary\);/,
-    "plugin dock tab icons must use the same neutral active color",
-  );
+  assert.match(slider, /transform var\(--dur-tab-slider\) var\(--ease-spatial\)/);
+  assert.match(slider, /width var\(--dur-tab-slider\) var\(--ease-spatial\)/);
+  assert.match(bottomDockCss, /\.aeon-dock-tab-btn\.active\s*\{[^}]*color:\s*var\(--text-primary\);/);
+  assert.doesNotMatch(pluginCss, /\.aeon-dock-tab-(?:badge|btn)/, "plugin tabs inherit the core dock styles");
+  assert.match(INDEX_HTML, /class="aeon-dock-tab-badge" id="whatif-tab-count-pill" hidden/);
+  const badge = bottomDockCss.match(/\.aeon-dock-tab-badge\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(badge, /font:.*var\(--fs-2xs\).*var\(--font-mono\)/);
+  assert.match(badge, /border: 1px solid var\(--border-control\)/);
+  assert.match(badge, /border-radius: var\(--radius-badge\)/);
+  assert.match(badge, /background: transparent/);
+  assert.match(badge, /color: var\(--text-muted\)/);
 
   const metricPill = bottomDockCss.match(/\.tl-metric-pill\s*\{([^}]+)\}/)?.[1] ?? "";
   assert.match(metricPill, /display:\s*inline-flex;/);

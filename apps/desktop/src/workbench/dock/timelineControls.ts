@@ -29,7 +29,7 @@ let moreMenuOutsideListenerBound = false;
 
 export function wireTimelineControls(): void {
   const scrubber = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-  const scrubberLabel = document.getElementById("time-scrubber-label");
+  const returnLiveBtn = document.getElementById("timeline-return-live");
   const trackWrap = document.getElementById("kinetic-track-wrap");
   const trackGhost = document.getElementById("kinetic-track-ghost");
   const prevBtn = document.getElementById("timeline-prev-btn");
@@ -46,8 +46,8 @@ export function wireTimelineControls(): void {
       applyScrubberIndex(idx, false, { keepInView: true });
     });
   }
-  if (scrubberLabel) {
-    scrubberLabel.addEventListener("click", () => {
+  if (returnLiveBtn) {
+    returnLiveBtn.addEventListener("click", () => {
       stopTimelinePlayback();
       applyScrubberIndex(wb.timelinePoints.length - 1, true, { keepInView: true });
     });

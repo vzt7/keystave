@@ -99,18 +99,15 @@ export function WhatIfDockIsland({
     sandboxBarContainer ??
     (typeof document !== "undefined" ? document.getElementById("doc-whatif-sandbox-bar") : null);
 
-  // Sync the tab count pill and sandbox drawer bar host attributes.
   useLayoutEffect(() => {
-    if (typeof document !== "undefined") {
-      const countPill = document.getElementById("whatif-tab-count-pill");
-      if (countPill) {
-        const nextCountText = String(details.length);
-        if (countPill.textContent !== nextCountText) {
-          countPill.textContent = nextCountText;
-          syncBottomDockTabSlider(false);
-        }
-      }
-    }
+    const badge = document.getElementById("whatif-tab-count-pill");
+    if (!badge) return;
+    badge.hidden = details.length === 0;
+    badge.textContent = badge.hidden ? "" : String(details.length);
+    syncBottomDockTabSlider(false);
+  }, [details.length]);
+
+  useLayoutEffect(() => {
     if (targetSandboxBar) {
       if (!snap || !isOnWhatIf || !activeToken) {
         targetSandboxBar.hidden = true;
@@ -121,7 +118,7 @@ export function WhatIfDockIsland({
         targetSandboxBar.style.setProperty("--wi-sandbox-border", activeToken.badgeBorder);
       }
     }
-  }, [snap, details.length, isOnWhatIf, activeToken, targetSandboxBar]);
+  }, [snap, isOnWhatIf, activeToken, targetSandboxBar]);
 
   const branchPillStyle: CSSProperties | undefined = activeToken
     ? ({

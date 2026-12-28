@@ -1540,35 +1540,6 @@
     border-radius: 6px;
     background: rgba(13, 13, 17, 0.55);
   }
-  .aeon-dock-tab-btn .ks-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-  .aeon-dock-tab-btn .ks-icon svg {
-    width: 13px;
-    height: 13px;
-  }
-  .aeon-dock-tab-btn.ks-plugin-dock-tab.active .ks-svg-icon,
-  .aeon-dock-tab-btn.ks-plugin-dock-tab.active .ks-icon {
-    color: var(--text-primary);
-  }
-  .aeon-dock-tab-badge {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 600;
-    padding: 0 5px;
-    height: 15px;
-    line-height: 15px;
-    border-radius: 4px;
-    background: #1B1215;
-    border: 1px solid rgba(244, 63, 94, 0.34);
-    color: #FDA4AF;
-  }
-  .aeon-dock-tab-badge[hidden] {
-    display: none !important;
-  }
   .ks-plugin-dock-bar {
     display: flex;
     align-items: center;

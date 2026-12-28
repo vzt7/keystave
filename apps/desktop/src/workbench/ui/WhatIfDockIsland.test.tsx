@@ -122,7 +122,7 @@ beforeEach(() => {
       <div class="aeon-dock-sheet">
         <div id="bottom-dock-header">
           <div id="bottom-dock-tabs">
-            <button id="bottom-dock-tab-whatif"><span id="whatif-tab-count-pill">0</span></button>
+            <button id="bottom-dock-tab-whatif"><span class="aeon-dock-tab-badge" id="whatif-tab-count-pill" hidden></span></button>
           </div>
           <div id="bottom-dock-summary">
             <div class="aeon-dock-summary-slot" id="bottom-dock-summary-whatif" data-bottom-dock-summary-for="what-if" data-react-island="whatif-summary"></div>
@@ -249,6 +249,25 @@ test("WhatIfDockIsland enforces baseline_changed guard and renders #doc-whatif-s
     applySnap(makeSnapshot({ activeBranchId: "main" }));
   });
   expect(sandboxBar.hidden).toBe(true);
+});
+
+test("the What-If tab drops its badge when the last branch disappears", () => {
+  applySnap(makeSnapshot());
+  render(<WhatIfDockIsland />);
+  const badge = document.getElementById("whatif-tab-count-pill")!;
+  expect(badge.hidden).toBe(false);
+  expect(badge.textContent).toBe("1");
+
+  const empty = makeSnapshot();
+  empty.overview.branches = ["main"];
+  empty.overview.what_if_details = [];
+  act(() => applySnap(empty));
+  expect(badge.hidden).toBe(true);
+  expect(badge.textContent).toBe("");
+
+  act(() => applySnap(makeSnapshot()));
+  expect(badge.hidden).toBe(false);
+  expect(badge.textContent).toBe("1");
 });
 
 test("WhatIfDockIsland empty state provides manual create and prefill-only AI button without firing LLM turn", () => {

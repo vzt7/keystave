@@ -276,17 +276,19 @@
                 <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" data-i18n-title="whatif.tabTitle" title="平行推演" role="tab" aria-selected="false" data-bottom-dock-tab="what-if">
                   <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>
                   <span data-i18n="whatif.tabTitle">平行推演</span>
-                  <span class="whatif-tab-count" id="whatif-tab-count-pill">0</span>
+                  <span class="aeon-dock-tab-badge" id="whatif-tab-count-pill" hidden></span>
                 </button>
               </div>
 
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
-                  <span id="time-scrubber-label" class="ks-status-chip" data-i18n-title="timeline.tipLive" title="当前处于最新状态">
-                    <span id="time-scrubber-text">最新状态</span>
+                  <span id="time-scrubber-label" hidden>
+                    <time id="time-scrubber-text"></time>
+                    <button type="button" id="timeline-return-live" data-i18n-title="timeline.returnLive" title="回到最新">
+                      <span data-i18n="timeline.returnLive">回到最新</span>
+                      <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_arrows_right_line" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 6 6 6-6 6m8-12 6 6-6 6"/></svg>
+                    </button>
                   </span>
-                  <span class="tl-active-summary-badge" id="timeline-active-summary">展示当前全部进展与结论</span>
-                  <div class="timeline-metrics-strip" id="timeline-metrics-strip" data-react-island="timeline-metrics"></div>
                 </div>
                 <div class="aeon-dock-summary-slot" id="bottom-dock-summary-whatif" data-bottom-dock-summary-for="what-if" data-react-island="whatif-summary" hidden></div>
               </div>

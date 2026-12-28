@@ -2,7 +2,7 @@
 // cross-feature `wb.canvasScope` ("project" vs "file") linkages across toolbar, Kanban,
 // spatial canvas hit-tests, camera focus, timeline, Risk Radar spotlight, jump return, and citations.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, cleanup, fireEvent } from "@testing-library/react";
+import { cleanup, fireEvent } from "@testing-library/react";
 import {
   filterScopeSwitcherDocs,
   listCanvasDocVaultFiles,
@@ -37,7 +37,6 @@ import {
   syncUnifiedToolbarDropdownUi,
 } from "./toolbarUi.ts";
 import { applyCanvasDocScope, focusCanvasScopeDocument, wireCanvasDocScopeToggle } from "./toolbarControls.ts";
-import { TimelineOverlaysIsland } from "../ui/TimelineOverlaysIsland.tsx";
 import { nodeDetailStore, resetNodeDetailStore } from "../canvas/detailCard/nodeDetailStore.ts";
 import { setOptimisticHighlightedEntity, sidebarStore } from "../sidebar/sidebarStore.ts";
 import { applySnapshotToWorkspace } from "../workspaceSync.ts";
@@ -186,7 +185,7 @@ function mountScopeToolbarDom() {
         </div>
       </div>
       <div id="aeon-scrubber-dock"><div class="aeon-dock-sheet"></div></div>
-      <div id="timeline-metrics-strip"></div>
+      <span id="time-scrubber-label" hidden><time id="time-scrubber-text"></time><button type="button" id="timeline-return-live">回到最新</button></span>
       <div id="aeon-timeline-ticks"></div>
       <input id="time-scrubber-input" type="range" min="0" max="1" value="1" />
     </div>
@@ -765,7 +764,7 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(pruneOutOfScopeCanvasSelection()).toBe(false);
   });
 
-  it("scopes timeline ruler points and metrics strip to the active doc in file scope and never widens scope during scrub", () => {
+  it("scopes timeline ruler points to the active doc in file scope and never widens scope during scrub", () => {
     wb.canvasScope = "project";
     renderAeonTimelineRuler(null);
     expect(wb.timelinePoints.map((p) => p.date)).toEqual([
@@ -802,13 +801,10 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     );
     expect(wb.canvasScope).toBe("file");
 
-    // TimelineOverlaysIsland metrics strip counts only active doc nodes in file scope (2 visible, 1 falsified)
-    act(() => {
-      render(<TimelineOverlaysIsland />);
-    });
-    const metricsText = document.getElementById("timeline-metrics-strip")?.textContent ?? "";
-    expect(metricsText).toContain("2");
-    expect(metricsText).toContain("1");
+    // The project date still applies even when this document has no tick for it.
+    renderAeonTimelineRuler("2026-06-12");
+    expect(document.getElementById("time-scrubber-label")?.hidden).toBe(false);
+    expect(document.getElementById("time-scrubber-text")?.textContent).toBe("2026-06-12");
   });
 
   it("blocks dimmed cross-doc edge bundle badges, widens territory reveals when needed, and restores scope on jump return", async () => {

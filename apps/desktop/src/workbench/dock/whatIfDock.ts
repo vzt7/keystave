@@ -14,7 +14,6 @@ import { openActionConfirmModal } from "../core/modals.ts";
 import { branchScope, matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import { bumpWhatIfDockRev, setWhatIfConfirmAnchorLeftPx } from "./dockStore.ts";
-import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
 import { openWhatIfConfirmModal, openWhatIfStepModal } from "./whatIfModals.ts";
 import { formatWhatIfFriendlyName, getResolvedWhatIfDetails } from "./whatIfModel.ts";
 
@@ -378,20 +377,8 @@ export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string
 
 export function renderWhatIfBottomDock(_forceRebuild = false): void {
   if (!wb.SNAP) return;
-  const details = getResolvedWhatIfDetails();
-  if (typeof document !== "undefined") {
-    const countPill = document.getElementById("whatif-tab-count-pill");
-    if (countPill) {
-      if (countPill.hidden !== (details.length === 0)) countPill.hidden = details.length === 0;
-      const nextCountText = String(details.length);
-      if (countPill.textContent !== nextCountText) {
-        countPill.textContent = nextCountText;
-        syncBottomDockTabSlider(false);
-      }
-    }
-    if (wb.activeBottomDockTab === "what-if") {
-      document.getElementById("bottom-dock-summary")?.setAttribute("data-has-summary", "true");
-    }
+  if (typeof document !== "undefined" && wb.activeBottomDockTab === "what-if") {
+    document.getElementById("bottom-dock-summary")?.setAttribute("data-has-summary", "true");
   }
   bumpWhatIfDockRev();
 }

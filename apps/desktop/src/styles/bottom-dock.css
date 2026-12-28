@@ -70,13 +70,13 @@
     left: 0;
     bottom: 0;
     width: var(--dock-slider-w, calc(50% - 2px));
-    border-radius: 5px;
+    border-radius: var(--radius-tab);
     background: var(--surface-hover-pill);
     border: 1px solid var(--border-hover-pill);
     transform: translate3d(var(--dock-slider-x, 0px), 0, 0);
     transition:
-      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      transform var(--dur-tab-slider) var(--ease-spatial),
+      width var(--dur-tab-slider) var(--ease-spatial);
     pointer-events: none;
     z-index: 0;
     box-sizing: border-box;
@@ -90,32 +90,61 @@
     flex: 0 0 auto;
     height: 24px;
     padding: 0 9px;
-    border-radius: 5px;
+    border-radius: var(--radius-tab);
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-secondary);
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
-    font-weight: 500;
+    font-weight: var(--weight-medium);
     display: inline-flex;
     align-items: center;
     gap: 5px;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    transition:
+      background-color var(--dur-interactive) var(--ease-interactive),
+      color var(--dur-interactive) var(--ease-interactive);
   }
   .aeon-dock-tab-btn:hover {
-    background: rgba(18, 18, 24, 0.65);
+    background: var(--bg-hover);
     color: var(--text-primary);
   }
   .aeon-dock-tab-btn.active {
     background: transparent;
     border-color: transparent;
     color: var(--text-primary);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
-  .aeon-dock-tab-btn.active .ks-svg-icon {
-    color: var(--text-primary);
+  .aeon-dock-tab-btn .ks-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .aeon-dock-tab-btn .ks-icon svg {
+    width: 13px;
+    height: 13px;
+  }
+  .aeon-dock-tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-badge);
+    background: transparent;
+    color: var(--text-muted);
+    font: var(--weight-medium) var(--fs-2xs)/1 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .aeon-dock-tab-btn:is(.active, :hover, :focus-visible) .aeon-dock-tab-badge {
+    color: var(--text-secondary);
+  }
+  .aeon-dock-tab-badge[hidden] {
+    display: none;
   }
   @keyframes ksDockHorizontalSwitchIn {
     from {
@@ -126,18 +155,6 @@
       opacity: 1;
       transform: translate3d(0, 0, 0);
     }
-  }
-  .ks-graph-pane:has(#canvas-empty-guide:not(:empty)) #timeline-active-summary {
-    display: none;
-  }
-  .ks-graph-pane:has(#canvas-empty-guide:not(:empty)) :is(#time-scrubber-label, .tl-metric-pill) {
-    background: transparent;
-    border-color: transparent;
-    padding-inline: 3px;
-    min-width: 0;
-    font-family: var(--font-sans);
-    font-weight: 400;
-    color: var(--text-secondary);
   }
   .tl-active-summary-badge {
     display: inline-flex;
@@ -427,16 +444,48 @@
     border-color: rgba(56, 189, 248, 0.5);
   }
 
-  #time-scrubber-label {
-    --status-chip-accent: var(--status-active);
-    min-width: 92px;
-    justify-content: center;
+  .aeon-dock-summary-slot[data-bottom-dock-summary-for="timeline"] {
+    container: timeline-header / inline-size;
+    width: 100%;
+  }
+  #time-scrubber-label:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-label-gap);
+    white-space: nowrap;
+  }
+  #time-scrubber-text {
+    font: var(--fs-2xs) var(--font-mono);
+    color: var(--text-secondary);
+  }
+  #timeline-return-live {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-action-gap);
+    height: 24px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-tab);
+    background: transparent;
+    color: var(--text-primary);
+    font: var(--weight-medium) var(--fs-2xs) var(--font-sans);
     cursor: pointer;
   }
-  #time-scrubber-label.historical {
-    --status-chip-accent: var(--status-stale);
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
+  #timeline-return-live:is(:hover, :focus-visible) {
+    background: var(--surface-control-hover);
+  }
+  #timeline-return-live:focus-visible {
+    outline: 1px solid var(--text-secondary);
+    outline-offset: -1px;
+  }
+  @container timeline-header (max-width: 185px) {
+    #timeline-return-live span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 
   .timeline-metrics-strip {
@@ -472,10 +521,19 @@
     color: var(--text-secondary);
   }
 
+  .ks-graph-pane:has(#canvas-empty-guide:not(:empty)) .tl-metric-pill {
+    background: transparent;
+    border-color: transparent;
+    padding-inline: 3px;
+    min-width: 0;
+    font-family: var(--font-sans);
+    font-weight: 400;
+    color: var(--text-secondary);
+  }
+
   /* Recessed Chronograph Vernier Ruler Well (Zero Gradients, Fixed 52px Height, Multi-LOD & Zoomable) */
   /* Adapt to the canvas between the two drawers, independently of window width. */
   @container dock-header (max-width: 820px) {
-    #timeline-active-summary { display: none; }
     .aeon-dock-tab-btn { padding-inline: 6px; }
   }
   @container dock-header (max-width: 680px) {
@@ -490,10 +548,8 @@
       overflow: hidden;
       clip-path: inset(50%);
     }
-    #time-scrubber-label { min-width: 0; padding-inline: 4px; }
   }
   @container dock-header (max-width: 355px) {
-    #timeline-metrics-strip { display: none; }
     .aeon-dock-tabs { max-width: calc(100% - 124px); }
     .aeon-dock-tab-btn { padding-inline: 4px; }
   }
@@ -1115,21 +1171,6 @@
   }
 
   /* ── Counterfactual What-If Bottom Dock Panel (#bottom-dock-panel-whatif) — Zero Gradients, Zero Left-Border ── */
-  #bottom-dock-tab-whatif.active .ks-svg-icon {
-    color: var(--text-primary);
-  }
-  .whatif-tab-count {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 600;
-    padding: 0 5px;
-    height: 15px;
-    line-height: 15px;
-    border-radius: 4px;
-    background: var(--surface-control);
-    border: 1px solid var(--border-control);
-    color: var(--text-secondary);
-  }
   .whatif-active-branch-pill {
     --status-chip-accent: var(--status-active);
     cursor: pointer;

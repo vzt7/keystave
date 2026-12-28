@@ -166,7 +166,7 @@ beforeEach(() => {
           </div>
           <div id="bottom-dock-summary">
             <div data-bottom-dock-summary-for="timeline">
-              <div class="timeline-metrics-strip" id="timeline-metrics-strip" data-react-island="timeline-metrics"></div>
+              <span id="time-scrubber-label" hidden><time id="time-scrubber-text"></time><button type="button" id="timeline-return-live">回到最新</button></span>
             </div>
           </div>
           <button type="button" class="aeon-dock-collapse-btn" id="bottom-dock-toggle-btn" aria-expanded="true" aria-label="收起底部面板" title="收起底部面板">
@@ -619,7 +619,27 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against hov
   wb.pluginHost = null;
 });
 
-test("TimelineOverlaysIsland renders #timeline-metrics-strip and #timeline-hover-popover reactively", () => {
+test("timeline only shows the return button in history and hides it immediately on return", () => {
+  const history = document.getElementById("time-scrubber-label")!;
+  const button = document.getElementById("timeline-return-live")!;
+  const date = document.getElementById("time-scrubber-text")!;
+  act(() => setActiveBottomDockTab("timeline"));
+  expect(history.hidden).toBe(true);
+  act(() => applyScrubberIndex(0));
+  expect(history.hidden).toBe(false);
+  expect(date.textContent).toBe("2026-06-10");
+  expect(document.getElementById("bottom-dock-summary")?.dataset.hasSummary).toBe("true");
+  act(() => applyScrubberIndex(1));
+  expect(date.textContent).toBe("2026-06-14");
+  dispatchRealMouseClick(date);
+  expect(wb.SNAP?.scrubber_timestamp).toBe("2026-06-14");
+  dispatchRealMouseClick(button);
+  expect(wb.SNAP?.scrubber_timestamp).toBeNull();
+  expect(history.hidden).toBe(true);
+  expect(date.textContent).toBe("");
+});
+
+test("TimelineOverlaysIsland renders #timeline-hover-popover reactively", () => {
   const trackWrap = document.getElementById("kinetic-track-wrap")!;
   const dockEl = document.getElementById("aeon-scrubber-dock")!;
   trackWrap.getBoundingClientRect = () =>
@@ -630,8 +650,6 @@ test("TimelineOverlaysIsland renders #timeline-metrics-strip and #timeline-hover
   act(() => {
     renderAeonTimelineRuler(null);
   });
-  const metricsEl = document.getElementById("timeline-metrics-strip")!;
-  expect(metricsEl.textContent).toContain("2");
 
   const hoverPop = document.getElementById("timeline-hover-popover")!;
   expect(hoverPop.hidden).toBe(true);
@@ -669,7 +687,7 @@ test("switching to boot-mounted Risk Spotlight (risk-radar) plugin tab keeps bot
           </div>
           <div id="bottom-dock-summary" data-has-summary="true">
             <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
-              <div class="timeline-metrics-strip" id="timeline-metrics-strip">2</div>
+              <span id="time-scrubber-label" hidden><time id="time-scrubber-text"></time><button type="button" id="timeline-return-live">回到最新</button></span>
             </div>
             <div class="aeon-dock-summary-slot" id="bottom-dock-summary-whatif" data-bottom-dock-summary-for="what-if" hidden></div>
           </div>

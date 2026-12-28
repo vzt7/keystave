@@ -817,7 +817,6 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   const rulerEl = document.getElementById("aeon-timeline-ticks");
   const labelEl = document.getElementById("time-scrubber-label");
   const textEl = document.getElementById("time-scrubber-text");
-  const summaryEl = document.getElementById("timeline-active-summary");
   const zoomResetBtn = document.getElementById("timeline-zoom-reset-btn") as HTMLButtonElement | null;
   const moreBtn = document.getElementById("timeline-more-btn") as HTMLButtonElement | null;
 
@@ -894,8 +893,8 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
     wb.timelinePanRatio,
   );
 
-  const pt = wb.timelinePoints[activeIdx];
-  const isHistorical = Boolean(pt && pt.date !== null);
+  // A project date can fall between the active document's ticks.
+  const isHistorical = lastAppliedScrubberDate != null;
 
   if (fillEl) {
     if (isZoomed) {
@@ -917,19 +916,8 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
     thumbEl.classList.toggle("offscreen", cellCenterPct < -0.5 || cellCenterPct > 100.5);
   }
   if (wrapEl) wrapEl.classList.toggle("historical", isHistorical);
-  if (labelEl) {
-    labelEl.classList.toggle("historical", isHistorical);
-    labelEl.title = isHistorical ? t("timeline.tipHistorical") : t("timeline.tipLive");
-  }
-  if (textEl) {
-    textEl.textContent = pt?.date ? `${t("timeline.slicePrefix")}${pt.date}` : t("timeline.liveHead");
-  }
-  if (summaryEl && pt) {
-    if (summaryEl.textContent !== pt.summary) {
-      summaryEl.textContent = pt.summary;
-    }
-    summaryEl.title = pt.summary;
-  }
+  if (labelEl) labelEl.hidden = !isHistorical;
+  if (textEl) textEl.textContent = lastAppliedScrubberDate ?? "";
 }
 
 function ensureTimelinePointsUpToDate(): void {
@@ -997,7 +985,7 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
   }
 
   lastAppliedScrubberIdx = activeIdx;
-  lastAppliedScrubberDate = wb.timelinePoints[activeIdx]?.date ?? null;
+  lastAppliedScrubberDate = effectiveScrubberDate;
   lastAppliedPointsRef = wb.timelinePoints;
 
   const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
@@ -1006,7 +994,6 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     slider.value = String(activeIdx);
   }
 
-  // `#timeline-metrics-strip` renders reactively inside `<TimelineOverlaysIsland />`.
   bumpTimelineDockRev();
 
   const trackWidthPx = getTrackWidthPx(wrapEl);

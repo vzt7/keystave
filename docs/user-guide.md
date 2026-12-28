@@ -73,7 +73,7 @@ When a note changes in a way that conflicts with an earlier decision, Auto-extra
 
 **Multi-select and Chat drafts.** To ask about two notes together, select one node and Shift-click the other. For a larger group, click **Box select** beside the zoom level and drag around the nodes. Hold Shift to add more. Choose **Discuss in Chat** to add the selection to your draft. Check the references above your message before sending. **Clear** removes the canvas selection and keeps the references you pinned.
 
-**Timeline and What-If branches.** The timeline shows which nodes were visible on a given day and their status. Text and links reflect the current files. To try an alternative (such as moving a meeting to Saturday) without changing the original plan, create a **What-If** branch.
+**Timeline and What-If branches.** The timeline shows which nodes were visible on a given day and their status. Text and links reflect the current files. Hover over a date for details. When viewing history, choose **Back to latest** beside the date in the bottom bar. To try an alternative (such as moving a meeting to Saturday) without changing the original plan, create a **What-If** branch.
 
 ## Files, offline work, and long notes
 

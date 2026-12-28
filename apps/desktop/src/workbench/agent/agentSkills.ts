@@ -1,4 +1,5 @@
 // Agent skills and actions: quick skills, Q&A, what-if, principles.
+import { enqueueManual } from "./organizer.ts";
 import { deriveAsciiWhatIfSlug } from "../../diffAndWhatIf.ts";
 import type { PiSourceSelection } from "../../piAgentRuntime.ts";
 import { sanitizeVisibleModelLabel, sanitizeVisibleProviderLabel } from "../../piWebUiComponents.ts";
@@ -16,6 +17,7 @@ import {
   formatNodeHumanSummary,
   showToast,
 } from "../core/dom.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult, probeAgentEnvironment } from "../core/ipc.ts";
 import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
@@ -41,11 +43,11 @@ import { beginAgentGuideTurn, takeOverAgentGuide } from "./agentGuideStore.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
 import { extractionSourceLabel } from "./agentConversationModel.ts";
 import { startAgentConversation } from "./agentConversations.ts";
+import { captureScope, modelIdentity } from "./captureStore.ts";
 import {
   type AgentQuickConfirmPayload,
   type AgentQuickConfirmPopoverState,
   type ScanPlanScopeKind,
-  buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
   buildExternalMcpOnboardPrompt,
   buildModeDesignSkillPrompt,
@@ -488,8 +490,6 @@ export async function runSourceExtractionViaAgent(opts?: {
   lineRange?: string;
 }): Promise<void> {
   if (!wb.SNAP) return;
-  expandRightDrawer({ view: "agent" });
-  syncAgentProjectScope();
 
   const requestedPath = opts?.sourcePath?.trim();
   const sourceFile = requestedPath
@@ -502,6 +502,12 @@ export async function runSourceExtractionViaAgent(opts?: {
     : wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "source") ??
       wb.SNAP.vault_files.find((f) => f.kind === "source");
 
+  // A passage keeps its citation-bound chat tool. Never expand it to the full file.
+  if (sourceFile && !opts?.rawExcerpt && !opts?.lineRange) {
+    return runBatchSourceExtractionViaAgent({ sourcePaths: [sourceFile.rel_path] });
+  }
+  expandRightDrawer({ view: "agent" });
+  syncAgentProjectScope();
   if (!sourceFile) {
     pushAgentMessage({
       role: "agent",
@@ -791,53 +797,30 @@ export async function runOnboardingScanPlan(
   const turn = await runReadOnlyTurn(prompt);
   if (!turn) return true;
 
-  finishStreamingAgentTurn(turn, [
+  finishStreamingAgentTurn(turn, turn.piResult.errorMessage ? [] : [
     {
       kind: "confirm_onboard_execute",
       label: t("agent.onboardConfirmExecBtn"),
       value: "confirm",
+      sources: scopeKind === "all" ? [] : picked,
       accent: "emerald",
     },
   ]);
   return true;
 }
 
-/** Read-only planning for a pending batch or an explicit manual selection. */
-export async function runBatchSourceExtractionViaAgent(opts?: {
-  sourcePaths?: string[];
-  scopeKind?: "selected" | "pending_batch";
-}): Promise<void> {
-  if (!wb.SNAP) return;
-  expandRightDrawer({ view: "agent" });
-  syncAgentProjectScope();
-
-  const picked = (opts?.sourcePaths ?? []).map((p) => p.trim()).filter(Boolean);
-  if (picked.length === 0) return;
-
-  const byokReady = Boolean(
-    wb.SNAP.byok && isByokReady(wb.SNAP.byok) && piAgentRuntime.hasLlmProvider(),
-  );
-  if (!byokReady) {
-    pushAgentMessage({
-      role: "agent",
-      htmlBody: `<p>${escapeHtml(t("doc.extractRequiresAi"))}</p>`,
-    });
-    showToast(t("doc.extractRequiresAi"), "AI EXTRACT");
-    return;
+/** Whole-note actions arrive here only after their selection is confirmed. */
+export async function runBatchSourceExtractionViaAgent(opts?: { sourcePaths?: string[] }): Promise<void> {
+  if (!opts?.sourcePaths?.length) return;
+  try {
+    await enqueueManual(opts.sourcePaths);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), t("organizer.extraction"));
   }
-
-  const title = tf("agent.batchExtractConversationTitle", { n: picked.length });
-  if (!startAgentConversation(title)) return;
-
-  await runOnboardingScanPlan(picked, {
-    scopeKind: opts?.scopeKind ?? "pending_batch",
-    echoUser: "prompt",
-    pinContext: false,
-  });
 }
 
-/** Phase 2 of post-import onboarding: executes the user-confirmed extraction plan. */
-export async function runOnboardingExecuteConfirmed(): Promise<boolean> {
+/** Review exact notes in the same picker as other manual jobs before granting a one-time extraction. */
+export async function runOnboardingExecuteConfirmed(sources: string[] = []): Promise<boolean> {
   if (!wb.SNAP) return false;
   syncAgentProjectScope();
   if (isAgentByokExplicitlyDisabled()) {
@@ -848,22 +831,14 @@ export async function runOnboardingExecuteConfirmed(): Promise<boolean> {
     showToast(t("agent.busy"), "AGENT");
     return false;
   }
-  const prompt = buildColdStartExecutePrompt(wb.currentLang);
-  pushAgentMessage({
-    role: "user",
-    htmlBody: `<p>${escapeHtml(t("agent.onboardConfirmExecBtn"))}</p>`,
-  });
-  const turn = await runStreamingAgentTurn(prompt, {
-    lang: wb.currentLang,
-    intentOverride: "weave",
-  });
-  if (!turn) return true;
-
-  const writeSummary = extractWriteSummary(turn.piResult.toolDetails);
-  if (matchesScope(turn.origin, wb.SNAP) && turn.sessionKey === getActiveAgentSessionKey()) {
-    wb.selectedOnboardingSources.clear();
+  const snap = wb.SNAP;
+  if (!snap.active_project_id || snap.has_active_project === false || snap.active_branch_id !== "main" || snap.read_only_newer_format) {
+    showToast(t("organizer.readOnly"), t("organizer.extraction"));
+    return false;
   }
-  finishStreamingAgentTurn(turn, buildWriteFollowUps(turn, writeSummary));
+  const available = new Set(snap.vault_files.map(f => f.rel_path));
+  const selected = sources.filter(path => available.has(path) && path.startsWith("sources/"));
+  dialogStore.setState({ organizer: { scope: captureScope(snap), model: modelIdentity(snap), selected } });
   return true;
 }
 

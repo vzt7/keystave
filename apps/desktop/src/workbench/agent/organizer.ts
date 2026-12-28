@@ -4,6 +4,7 @@ import { createStore } from "zustand/vanilla";
 import { captureStore, patchCapture } from "./captureStore.ts";
 import type { Selection } from "./organizerFolders.ts";
 import { classifyToolCall, gateFor, normalizePermission } from "../../piAgentPermissions.ts";
+import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, getTauriChannelCtor, getTauriInvoke, type WorkbenchIpcPayloadMap } from "../core/ipc.ts";
 import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
@@ -36,11 +37,12 @@ export function extractionTotal(progress: OrganizerProgress) {
 
 export type Retrieval = "local" | "plugin" | "off";
 
-type Activity = { started: number; pairs?: number; lastData?: number; applying?: boolean };
+type Activity = { started: number; pairs?: number; lastData?: number; applying?: boolean; awaitingApproval?: boolean };
 
 interface Status {
   retrieval: Retrieval;
   enabled: boolean;
+  manual: number;
   reauthorize: boolean;
   folder: string;
   capture?: string;
@@ -52,10 +54,33 @@ interface Status {
   last: { path: string; nodes: number; edges: number; topics?: string[] } | null;
   progress?: OrganizerProgress;
 }
-const empty: Status = { retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
+const empty: Status = { manual: 0, retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
-  ...empty, project: "", ready: false, busy: "", error: "", activity: undefined as Activity | undefined,
+  ...empty, project: "", ready: false, manualReady: false, busy: "", error: "", activity: undefined as Activity | undefined,
 }));
+
+export function canRunExtraction(state: ReturnType<typeof organizerStore.getState>) {
+  return (state.enabled && state.ready) || (state.manual > 0 && (state.ready || state.manualReady));
+}
+
+// Keep the approval in memory for exactly one live lease. Never persist proposals.
+type Approval = { path: string; proposal: Record<string, unknown>; decide: (allow: boolean) => void };
+export const extractionApproval = createStore(() => ({ current: null as Approval | null }));
+
+function confirmProposal(path: string, proposal: Record<string, unknown>, signal: AbortSignal) {
+  return new Promise<boolean>(resolve => {
+    const abort = () => decide(false);
+    function decide(allow: boolean) {
+      if (extractionApproval.getState().current?.decide !== decide) return;
+      signal.removeEventListener("abort", abort);
+      extractionApproval.setState({ current: null });
+      resolve(allow);
+    }
+    extractionApproval.setState({ current: { path, proposal, decide } });
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+}
 
 type Action = WorkbenchIpcPayloadMap["organizer"];
 type Session = {
@@ -63,7 +88,8 @@ type Session = {
   key: string;
   model: { model: string; provider: string; base_url: string };
   revision: number;
-  ready: boolean;
+  commands?: Promise<void>;
+  manualJob?: boolean;
   files: number;
   checked: number;
   scan: boolean;
@@ -117,49 +143,68 @@ export async function saveCapture(raw: string): Promise<string> {
 }
 
 function reasonText(code: string) {
-  if (["missing", "ambiguous", "unreadable", "empty", "localIndex", ...failureCodes].includes(code)) return t(`organize.${code}`);
+  if (["changed", "missing", "ambiguous", "unreadable", "empty", "localIndex", ...failureCodes].includes(code)) return t(`organize.${code}`);
   return /^#[\w-]+$/.test(code) ? tf("organize.node", { id: code }) : code;
 }
 
 function active(s: Session) {
   return session === s && !s.abort.signal.aborted && matchesScope(s.scope, wb.SNAP);
 }
-async function command(s: Session, action: Action) {
+// Enqueue can arrive during a stream. Serialize only the short IPC operations
+// so an older status reply cannot overwrite a later enqueue or apply receipt.
+function command(s: Session, action: Action) {
+  const send = () => dispatch(s, action);
+  const next = s.commands ? s.commands.then(send) : send();
+  s.commands = next.then(() => {}, () => {});
+  return next;
+}
+
+async function dispatch(s: Session, action: Action) {
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   const { result, error } = await callIpcResult("organizer", { ...s.model, ...action }, s.scope);
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
   if (action.action === "renew") return;
-  const { enabled, reauthorize, folder, capture, rules, configured, retrieval, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
+  const { enabled, manual = 0, reauthorize, folder, capture, rules, configured, retrieval, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
   const old = organizerStore.getState();
   if (old.capture && capture && old.capture !== capture && old.project === JSON.stringify(s.scope) &&
       wb.SNAP?.overview.recent_mutations.some(m => m.undone && m.source_move?.to === "sources/" + old.capture &&
         m.source_move.from === "sources/" + capture)) {
     remapReceipts(old.project, "sources/" + old.capture, "sources/" + capture);
   }
-  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, reauthorize, folder, capture, rules, configured, retrieval: retrieval ?? "local", pending, retryable, last, error: "",
+  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, manual, reauthorize, folder, capture, rules, configured, retrieval: retrieval ?? "local", pending, retryable, last, error: "",
     // An active link batch can run while a failed extraction awaits retry.
-    progress: job?.phase && progress ? { ...progress, phase: job.phase } : progress,
+    progress: job?.phase && progress ? { ...progress, phase: job.phase } :
+      action.action === "enqueue" && old.busy && progress && old.progress
+        ? { ...progress, phase: old.progress.phase } : progress,
     review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });
+  if (action.action === "enqueue") {
+    const counts = result.enqueue as Record<string, number>;
+    const summary = ["queued", "reused", "skipped"].filter(k => counts?.[k] > 0)
+      .map(k => tf(`organizer.${k}`, { n: counts[k] }));
+    if (summary.length) showToast(summary.join(wb.currentLang === "zh" ? "，" : ", "), t("organizer.extraction"));
+  }
   return job;
 }
 
 async function organize(s: Session, job: OrganizerJob) {
   const invoke = getTauriInvoke();
   const channel = getTauriChannelCtor();
-  const mayWrite = () => active(s) && organizerStore.getState().enabled &&
-    gateFor(normalizePermission(wb.SNAP?.agent_permission), classifyToolCall(ORGANIZE, {})) === "allow";
-  if (!invoke || !channel || !mayWrite()) throw new Error(t("organize.failed"));
+  const gate = () => gateFor(normalizePermission(wb.SNAP?.agent_permission), classifyToolCall(ORGANIZE, {}));
+  const authorized = () => active(s) && (job.manual
+    ? organizerStore.getState().manual > 0 && gate() !== "block"
+    : organizerStore.getState().enabled && gate() === "allow");
+  if (!invoke || !channel || !authorized()) throw new Error(t("organize.failed"));
   const controller = new AbortController();
   const abort = () => controller.abort();
   s.abort.signal.addEventListener("abort", abort, { once: true });
   const decoder = organizerDecoder(job);
   let streamError: unknown;
   // Keep the host's crash-recovery lease alive while the provider is answering.
-  // Stop renewing before apply or fail so a late heartbeat cannot race either.
+  // Renew through a write confirmation, then stop before applying or declining.
   let renewing: Promise<unknown> | undefined;
   const heartbeat = () => {
-    if (!mayWrite()) return abort();
+    if (!authorized()) return abort();
     renewing ??= command(s, { action: "renew", token: job.token })
       .catch(abort).finally(() => { renewing = undefined; });
     schedule(s, 45_000, heartbeat);
@@ -169,9 +214,10 @@ async function organize(s: Session, job: OrganizerJob) {
   let lastData: number | undefined;
   organizerStore.setState({ busy: job.path, activity });
   try {
-    let response;
+    let proposal: Record<string, unknown>;
+    let confirmed: boolean | undefined;
     try {
-      response = await createTauriRelayLlmStream(invoke, channel)(
+      const response = await createTauriRelayLlmStream(invoke, channel)(
         "openai_chat", organizerRequest(job, s.model.model, wb.currentLang),
         data => {
           try { decoder.data(data); } catch (err) { streamError = err; abort(); }
@@ -183,16 +229,26 @@ async function organize(s: Session, job: OrganizerJob) {
           }
         }, controller.signal, { ...s.scope, base_url: s.model.base_url, config_revision: s.revision, organizer_token: job.token },
       );
+      if (!authorized() || controller.signal.aborted) throw new Error(t("organize.failed"));
+      proposal = decoder.result(response.status, response.body);
+      if (gate() === "confirm") {
+        organizerStore.setState({ activity: { ...activity, awaitingApproval: true } });
+        confirmed = await confirmProposal(job.path, proposal, controller.signal);
+      }
     } catch (err) {
       throw streamError ?? err;
     } finally {
       clearDeadline(s);
       await renewing;
     }
-    if (!mayWrite() || controller.signal.aborted) throw new Error(t("organize.failed"));
-    const proposal = decoder.result(response.status, response.body);
+    if (!authorized() || controller.signal.aborted) throw new Error(t("organize.failed"));
+    if (confirmed === false) {
+      await command(s, { action: "decline", token: job.token });
+      return;
+    }
+    if (gate() !== "allow" && !confirmed) throw new Error(t("organize.failed"));
     organizerStore.setState({ activity: { ...activity, applying: true } });
-    await command(s, { action: "apply", token: job.token, proposal });
+    await command(s, { action: "apply", token: job.token, proposal, confirmed });
   } finally {
     s.abort.signal.removeEventListener("abort", abort);
     if (active(s)) organizerStore.setState({ busy: "", activity: undefined });
@@ -202,7 +258,7 @@ async function organize(s: Session, job: OrganizerJob) {
 function wake(s: Session, ms: number, scan: boolean) {
   if (!active(s)) return;
   s.scan ||= scan;
-  if (s.running || !organizerStore.getState().enabled || !s.ready) return;
+  if (s.running || !canRunExtraction(organizerStore.getState())) return;
   schedule(s, ms, () => void run(s));
 }
 
@@ -216,6 +272,7 @@ async function run(s: Session, action?: Action) {
   try {
     const job = await command(s, action ?? { action: "poll", scan });
     if (job) {
+      s.manualJob = !!job.manual;
       try {
         await organize(s, job);
       } catch (err) {
@@ -229,6 +286,7 @@ async function run(s: Session, action?: Action) {
     if (action && action.action !== "status") throw err;
   } finally {
     s.running = false;
+    s.manualJob = undefined;
     if (active(s)) {
       if (failed) {
         schedule(s, 10_000, () => void run(s, { action: "status" }));
@@ -259,12 +317,13 @@ export function syncOrganizer(snap: RuntimeSnapshot, force = false) {
   const revision = snap.revisions?.config ?? 0;
   const { needsModel, needsPermission } = organizerRequirements(snap);
   const ready = !needsModel && !needsPermission;
-  const key = JSON.stringify([project, revision, model, ready]);
+  const manualReady = !needsModel && normalizePermission(snap.agent_permission) !== "read_only";
+  const key = JSON.stringify([project, revision, model, ready, manualReady]);
   const files = snap.revisions?.files ?? 0;
   if (!scope.project_root || scope.branch_id !== "main" || snap.read_only_newer_format || !getTauriInvoke()) {
     if (session) {
       cancel();
-      organizerStore.setState({ ...empty, project: "", ready: false, busy: "", error: "", activity: undefined });
+      organizerStore.setState({ ...empty, project: "", ready: false, manualReady: false, busy: "", error: "", activity: undefined });
     }
     return;
   }
@@ -283,9 +342,9 @@ export function syncOrganizer(snap: RuntimeSnapshot, force = false) {
     return;
   }
   cancel();
-  session = { scope, key, model, revision, ready, files, checked: 0, scan: true, running: false, abort: new AbortController() };
+  session = { scope, key, model, revision, files, checked: 0, scan: true, running: false, abort: new AbortController() };
   if (!force) {
-    organizerStore.setState({ ...empty, project: "", ready, busy: "", error: "", activity: undefined });
+    organizerStore.setState({ ...empty, project: "", ready, manualReady, busy: "", error: "", activity: undefined });
     const s = session;
     schedule(s, 0, () => void run(s, { action: "status" }));
   } else {
@@ -293,9 +352,32 @@ export function syncOrganizer(snap: RuntimeSnapshot, force = false) {
   }
 }
 
+export async function enqueueManual(paths: string[]) {
+  const snap = wb.SNAP;
+  const s = session;
+  if (!snap || !s || !active(s)) throw new Error(t("doc.saveScopeChanged"));
+  if (organizerRequirements(snap).needsModel) throw new Error(t("doc.extractRequiresAi"));
+  if (normalizePermission(snap.agent_permission) === "read_only") throw new Error(t("organizer.readOnly"));
+  const sources = [...new Set(paths)];
+  const available = new Set(snap.vault_files.map(f => f.rel_path));
+  if (!sources.length || sources.some(path => !path.startsWith("sources/") || !available.has(path))) {
+    throw new Error(t("organizer.selectionChanged"));
+  }
+  // Never replace the active session, its stream or its lease heartbeat.
+  await command(s, { action: "enqueue", sources });
+  wake(s, 0, false);
+}
+
 async function change(action: Action) {
   if (!session || !active(session) || !wb.SNAP) throw new Error(t("doc.saveScopeChanged"));
-  // Pause and reconfiguration retire the previous stream before awaiting IPC.
+  // Automatic settings cannot revoke an independent one-time claim.
+  if (session.running && (session.manualJob || (session.manualJob == null && organizerStore.getState().manual))) {
+    const s = session;
+    await command(s, action);
+    wake(s, 0, true);
+    return;
+  }
+  // Pause and reconfiguration retire the previous automatic stream before awaiting IPC.
   syncOrganizer(wb.SNAP, true);
   await run(session, action);
 }

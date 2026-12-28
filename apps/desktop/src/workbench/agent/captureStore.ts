@@ -19,6 +19,11 @@ export function captureScope(snapshot: RuntimeSnapshot | null): string {
   return JSON.stringify(projectScope(snapshot));
 }
 
+export function modelIdentity(snapshot: RuntimeSnapshot | null) {
+  const cfg = snapshot?.byok?.effective_config;
+  return JSON.stringify([cfg?.provider, cfg?.base_url, cfg?.model, cfg?.enabled, snapshot?.agent_permission]);
+}
+
 export function showChat() {
   captureStore.setState({ scope: null });
 }

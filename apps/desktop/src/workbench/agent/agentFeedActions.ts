@@ -247,7 +247,7 @@ export async function onAgentFeedClick(ev: MouseEvent) {
       chip.dataset.chipKind as AgentActionChip["kind"],
       chip.dataset.chipVal ?? "",
       chip.dataset.chipExtra ?? "",
-      { triggerEl: chip, msgId: chip.dataset.msgId },
+      chip.dataset.msgId,
     );
     return;
   }
@@ -499,67 +499,14 @@ async function executeAgentActionChip(
   kind: AgentActionChip["kind"],
   val: string,
   _extra: string,
-  opts?: { triggerEl?: HTMLElement; msgId?: string },
+  msgId?: string,
 ) {
   if (kind !== "confirm_onboard_execute") {
     await visitAgentTarget(false, current => showAgentDestination(kind, val, current));
     return;
   }
-  if (!wb.SNAP) return;
-  if (isAgentByokExplicitlyDisabled()) {
-    showToast(t("agent.requiresByokToast"), "AGENT");
-    return;
-  }
-  if (isActiveAgentSessionBusy()) {
-    showToast(t("agent.busy"), "AGENT");
-    return;
-  }
-  const msg = findAgentMessage(opts?.msgId);
-  const targetChip = msg?.followUps?.find((c) => c.kind === "confirm_onboard_execute");
-  if (targetChip?.done) return;
-
-  const triggerEl = opts?.triggerEl;
-  if (!triggerEl) {
-    await runOnboardingExecuteConfirmed();
-    return;
-  }
-  const onboard = resolveProjectOnboardingState(wb.SNAP);
-  const msgKey = opts?.msgId || "active";
-  requestAgentTurnWithPopover(
-    triggerEl,
-    `onboard:execute:${msgKey}`,
-    {
-      kind: "confirm_agent_turn",
-      title: t("agent.onboardConfirmExecTitle"),
-      badge: t("agent.confirmBadgeWrite"),
-      targetCode: tf("agent.onboardConfirmExecTarget", { name: onboard.projectName }),
-      description: t("agent.onboardConfirmExecDesc"),
-      submitLabel: t("agent.onboardConfirmExecSubmit"),
-      tone: "write",
-    },
-    async () => {
-      if (isAgentByokExplicitlyDisabled()) {
-        showToast(t("agent.requiresByokToast"), "AGENT");
-        return;
-      }
-      if (isActiveAgentSessionBusy()) {
-        showToast(t("agent.busy"), "AGENT");
-        return;
-      }
-      if (targetChip?.done) return;
-      if (targetChip) {
-        targetChip.done = true;
-        bumpAgentFeed();
-        renderAgentChatFeed(true);
-      }
-      const started = await runOnboardingExecuteConfirmed();
-      if (!started && targetChip) {
-        targetChip.done = false;
-        bumpAgentFeed();
-        renderAgentChatFeed(true);
-      }
-    },
-  );
+  const chip = findAgentMessage(msgId)?.followUps?.find(c => c.kind === "confirm_onboard_execute");
+  if (chip && !chip.done) await runOnboardingExecuteConfirmed(chip.sources);
 }
 
 export async function discussMutationWithAgent(mutationId: string): Promise<void> {

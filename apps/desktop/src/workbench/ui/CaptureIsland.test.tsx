@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { discussNodesWithAgent, onAgentFeedClick } from "../agent/agentFeedActions.ts";
 import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
-import { captureScope, captureStore } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, setCaptureFolder, pauseOrganizer, organizerStore, retryOrganizer, saveCapture } from "../agent/organizer.ts";
+import { captureScope, captureStore, modelIdentity } from "../agent/captureStore.ts";
+import { acknowledgeReview, configureOrganizer, enqueueManual, setCaptureFolder, pauseOrganizer, organizerStore, retryOrganizer, saveCapture } from "../agent/organizer.ts";
 import { embeddingSetupStore } from "../agent/embeddingSetup.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
@@ -19,6 +19,7 @@ vi.mock("../agent/organizer.ts", async importOriginal => ({
   acknowledgeReview: vi.fn(),
   saveCapture: vi.fn(),
   configureOrganizer: vi.fn(),
+  enqueueManual: vi.fn(),
   readOrganizerLinks: vi.fn(async () => []),
   setCaptureFolder: vi.fn(),
   pauseOrganizer: vi.fn(),
@@ -268,7 +269,7 @@ test("granting the whole project takes confirmation and both retries and pausing
   fireEvent.click(element("organizer-one"));
   expect(folder("Inbox").checked).toBe(true);
   fireEvent.click(element("organizer-pause"));
-  expect(element("organizer-apply").textContent).toBe("暂停提炼");
+  expect(element("organizer-apply").textContent).toBe("暂停自动提炼");
   await act(async () => element("organizer-apply").click());
   expect(pauseOrganizer).toHaveBeenCalledOnce();
   expect(configureOrganizer).toHaveBeenCalledTimes(1);
@@ -516,7 +517,7 @@ test("the ribbon reports live phase progress and review together without estimat
   act(() => button.focus());
   const tip = await screen.findByRole("tooltip");
   expect(tip.closest("#ks-react-portal")).not.toBeNull();
-  expect(tip.textContent).toContain("自动提炼");
+  expect(tip.textContent).toContain("提炼进度");
   expect(tip.textContent).not.toContain("·");
   expect(tip.textContent).toContain("25%");
   expect(tip.querySelector("progress")?.max).toBe(4);
@@ -525,7 +526,7 @@ test("the ribbon reports live phase progress and review together without estimat
     progress: { ...progress, phase: "link", checked: 2, checks: 3 },
   }));
   expect(button.dataset.tone).toBe("warning");
-  expect(button.getAttribute("aria-label")).toBe("手动提炼，自动提炼，检查关联 2/3，待复核 1 项");
+  expect(button.getAttribute("aria-label")).toBe("提炼进度，检查关联 2/3，待复核 1 项");
   expect(tip.textContent).toContain("66%");
   expect(tip.textContent).toContain("待复核 1 项");
   expect(tip.querySelector("progress")?.value).toBe(2);
@@ -616,43 +617,104 @@ test("grant renewal is visible in the ribbon and still requires explicit consent
   expect(configureOrganizer).not.toHaveBeenCalled();
 });
 
-test("manual and automatic extraction share the dialog and require independent confirmation", () => {
-  const action = vi.spyOn(hooks, "extractBatchSourcesViaAgent").mockResolvedValue(undefined);
+test("manual extraction joins the visible queue only after confirmation and keeps the current job", async () => {
   const path = "sources/Inbox/plan.md";
-  try {
-    act(() => {
-      update({
-        vault_files: [{ rel_path: path, title: "Report" }, { rel_path: "sources/research.md" }, { rel_path: "cases/private.md" }],
-        byok: { byok_configured: true, effective_config: { enabled: true, model: "assistant" } },
-      } as RuntimeSnapshot);
-      organizerStore.setState({ enabled: true, ready: true });
+  act(() => {
+    update({
+      vault_files: [{ rel_path: path, title: "Report" }, { rel_path: "sources/research.md" }, { rel_path: "cases/private.md" }],
+      byok: { byok_configured: true, effective_config: { enabled: true, model: "assistant" } },
+    } as RuntimeSnapshot);
+    organizerStore.setState({
+      enabled: true, ready: true, busy: path,
+      progress: { phase: "extract", extracted: 2, total: 3, checked: 0, checks: 0, links: 0 },
     });
-    fireEvent.click(element("capture-mode-note"));
-    fireEvent.click(element("top-organizer-status"));
-    const dialog = element("organizer-dialog");
-    expect(dialog.querySelector('[data-slot="tab-slider"]')).not.toBeNull();
-    expect(element("extraction-auto").getAttribute("aria-selected")).toBe("true");
-    fireEvent.click(element("extraction-manual"));
-    expect(dialog.querySelectorAll("input[type=checkbox]")).toHaveLength(2);
-    expect(element("extraction-preview").disabled).toBe(true);
-    fireEvent.change(dialog.querySelector("input[type=search]")!, { target: { value: "report" } });
-    expect(dialog.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
-    fireEvent.click(folder(path));
-    expect(dialog.textContent).toContain("自动提炼范围内");
-    fireEvent.click(element("extraction-preview"));
-    expect(dialog.textContent).toContain("只读扫描");
-    expect(dialog.textContent).toContain(path);
-    expect(dialog.textContent).not.toContain("research.md");
-    expect(action).not.toHaveBeenCalled();
-    fireEvent.click(element("extraction-send"));
-    expect(action).toHaveBeenCalledExactlyOnceWith({ sourcePaths: [path], scopeKind: "selected" });
-    expect(configureOrganizer).not.toHaveBeenCalled();
-    expect(pauseOrganizer).not.toHaveBeenCalled();
-    expect(element("organizer-dialog")).toBeNull();
-    expect(input()).toBeNull();
-  } finally {
-    action.mockRestore();
-  }
+  });
+  fireEvent.click(element("capture-mode-note"));
+  fireEvent.click(element("top-organizer-status"));
+  const dialog = element("organizer-dialog");
+  expect(dialog.querySelector('[data-slot="tab-slider"]')).not.toBeNull();
+  expect(element("extraction-auto").getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(element("extraction-manual"));
+  expect(element("organizer-progress").textContent).toContain("2 / 3");
+  expect(dialog.querySelectorAll("input[type=checkbox]")).toHaveLength(2);
+  expect(element("extraction-preview").disabled).toBe(true);
+  fireEvent.change(dialog.querySelector("input[type=search]")!, { target: { value: "report" } });
+  expect(dialog.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
+  fireEvent.click(folder(path));
+  expect(dialog.textContent).toContain("自动跳过");
+  fireEvent.click(element("extraction-preview"));
+  expect(dialog.textContent).toContain("笔记全文");
+  expect(dialog.textContent).toContain("按主题写入");
+  expect(dialog.textContent).toContain(path);
+  expect(dialog.textContent).not.toContain("research.md");
+  expect(enqueueManual).not.toHaveBeenCalled();
+  vi.mocked(enqueueManual).mockRejectedValueOnce(new Error("Unavailable"));
+  await act(async () => element("extraction-send").click());
+  expect(dialog.querySelector("[role=alert]")?.textContent).toBe("Unavailable");
+  await act(async () => element("extraction-send").click());
+  expect(enqueueManual).toHaveBeenLastCalledWith([path]);
+  expect(configureOrganizer).not.toHaveBeenCalled();
+  expect(pauseOrganizer).not.toHaveBeenCalled();
+  expect(dialog.querySelectorAll("progress")).toHaveLength(1);
+  expect(element("organizer-progress").textContent).toContain("plan.md");
+  expect(input()).not.toBeNull();
+});
+
+test("manual requests keep their meter, retry and result visible with automatic extraction off", async () => {
+  const path = "sources/selected.txt";
+  const progress = { phase: "extract" as const, extracted: 0, total: 1, checked: 0, checks: 0, links: 0 };
+  act(() => {
+    update({
+      vault_files: [{ rel_path: path }, { rel_path: "sources/not-selected.md" }], agent_permission: "confirm_writes",
+      byok: { byok_configured: true, effective_config: { enabled: true, model: "assistant" } },
+    } as RuntimeSnapshot);
+    organizerStore.setState({ manualReady: true });
+    dialogStore.setState({ organizer: { scope: captureScope(wb.SNAP), model: modelIdentity(wb.SNAP), selected: [path] } });
+  });
+  expect(folder(path).checked).toBe(true);
+  expect(folder("sources/not-selected.md").checked).toBe(false);
+  expect(enqueueManual).not.toHaveBeenCalled();
+  fireEvent.click(element("extraction-preview"));
+  expect(element("organizer-dialog").textContent).toContain("逐篇确认");
+  vi.mocked(enqueueManual).mockImplementationOnce(async () => {
+    organizerStore.setState({ manual: 1, busy: path, progress, activity: { started: Date.now(), awaitingApproval: true } });
+  });
+  await act(async () => element("extraction-send").click());
+  expect(enqueueManual).toHaveBeenCalledExactlyOnceWith([path]);
+  const top = element("top-organizer-status");
+  expect(top.textContent).toBe("提炼要点 0/1");
+  expect(top.dataset.progress).toBe("known");
+  expect(element("organizer-progress").textContent).toContain("手动优先 1 篇");
+  expect(element("organizer-progress").textContent).toContain("等待写入确认");
+  expect(element("organizer-dialog").textContent).toContain("自动提炼已关");
+  expect(element("organizer-dialog").textContent).not.toContain("自动提炼已开");
+  act(() => organizerStore.setState({
+    manual: 0, busy: "", activity: undefined, retryable: true, review: [{ path, reason: "Failed" }],
+    progress: { ...progress, phase: "idle", failed: 1 },
+  }));
+  expect(element("organizer-retry")).not.toBeNull();
+  act(() => organizerStore.setState({
+    retryable: false, review: [], progress: { ...progress, phase: "idle", extracted: 1 },
+  }));
+  expect(top.textContent).toBe("自动提炼已关");
+  fireEvent.click(document.querySelector("#organizer-dialog [data-slot=dialog-close]")!);
+  fireEvent.click(top);
+  expect(element("organizer-progress").textContent).toContain("已提炼 1 篇笔记");
+  expect(configureOrganizer).not.toHaveBeenCalled();
+});
+
+test("read-only mode cannot add a manual job", () => {
+  const path = "sources/draft.md";
+  act(() => update({
+    vault_files: [{ rel_path: path }], agent_permission: "read_only",
+    byok: { byok_configured: true, effective_config: { enabled: true, model: "assistant" } },
+  } as RuntimeSnapshot));
+  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("extraction-manual"));
+  fireEvent.click(folder(path));
+  expect(element("organizer-dialog").textContent).toContain("只读模式无法提炼");
+  expect(element("extraction-preview").disabled).toBe(true);
+  expect(enqueueManual).not.toHaveBeenCalled();
 });
 
 test("manual confirmation cannot follow a removed source or project switch", () => {
@@ -672,6 +734,7 @@ test("manual confirmation cannot follow a removed source or project switch", () 
     act(() => update({ active_project_root: "/other/root" }));
     expect(element("organizer-dialog")).toBeNull();
     expect(action).not.toHaveBeenCalled();
+    expect(enqueueManual).not.toHaveBeenCalled();
     expect(configureOrganizer).not.toHaveBeenCalled();
   } finally {
     action.mockRestore();
@@ -789,6 +852,7 @@ test("manual extraction can copy only the chosen sources to an external agent wi
     fireEvent.click(folder("sources/one.md"));
     expect(document.querySelector("#organizer-dialog textarea")).toBeNull();
     expect(action).not.toHaveBeenCalled();
+    expect(enqueueManual).not.toHaveBeenCalled();
     expect(configureOrganizer).not.toHaveBeenCalled();
   } finally {
     action.mockRestore();

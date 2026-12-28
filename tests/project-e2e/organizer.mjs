@@ -262,6 +262,21 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
         const recent = await progress.locator('[data-slot="extraction-last"]').innerText();
         assert.ok(recent.includes("人员排班") && recent.includes("读书会安排"));
         await page.locator("#organizer-dialog").screenshot({ path: path.join(output, "02-extracting.png"), animations: "disabled" });
+        // Selecting both the finished and the live note must not interrupt the
+        // relay, create a second stream or count either note twice.
+        const token = queue().claim.token;
+        await page.locator("#extraction-manual").click();
+        const choices = page.locator('#organizer-dialog input[value^="sources/Inbox/"]');
+        assert.equal(await choices.count(), 2);
+        for (const choice of await choices.all()) await choice.check();
+        assert.match(await progress.innerText(), /1 \/ 2/);
+        await page.locator("#extraction-preview").click();
+        await page.locator("#extraction-send").click();
+        await page.locator('#extraction-auto[aria-selected="true"]').waitFor();
+        await active.waitFor();
+        assert.match(await progress.innerText(), /1 \/ 2/);
+        assert.equal(queue().claim.token, token);
+        assert.equal(calls, 2);
         await page.keyboard.press("Escape");
       } finally {
         secondReply.resolve();
@@ -290,6 +305,16 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
       assert.match(await page.locator("#organizer-links").innerText(), /1/);
       assert.equal(await page.locator(".ks-org-source").count(), 2);
       await app.capture("03-progress");
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 480, height: 360 });
+      const body = page.locator(".ks-organizer-body");
+      await page.locator("#organizer-links").scrollIntoViewIfNeeded();
+      assert.ok(await body.evaluate(el => el.scrollWidth === el.clientWidth), "Recent links widened the extraction dialog body");
+      assert.ok(await body.evaluate(el => el.scrollTop > 0), "Extraction actions should remain reachable in a short window");
+      await page.locator("#organizer-links").click();
+      await page.locator(".ks-org-topic").first().waitFor();
+      assert.ok(await body.evaluate(el => el.scrollWidth === el.clientWidth), "Topic list widened the extraction dialog body");
+      await page.setViewportSize(viewport);
       await page.keyboard.press("Escape");
       assert.equal(calls, 3);
     }
@@ -486,6 +511,37 @@ export async function walk(respond = fixtureReply, output = path.join(REPO_ROOT,
     assert.deepEqual(app.errors,[]);
     assert.equal(fs.existsSync(sharedModels), true);
     console.log("11-renamed, excluded capture preserved, no additional requests");
+
+    // A one-time selection works with Auto-extract off, even when every write
+    // needs review. Use a text file outside the folder grant.
+    await app.host.ipc("organizer", { action: "pause" });
+    await app.host.ipc("set_agent_permission", { level: "confirm_writes" });
+    const once = "sources/weekend.txt";
+    fs.writeFileSync(path.join(vault, "weekend.txt"), "周日活动在 16:00 前结束，因为展馆在 16:30 闭馆。");
+    await app.load();
+    await top().click();
+    await page.locator("#extraction-manual").click();
+    await page.locator('#organizer-dialog input[value="sources/weekend.txt"]').check();
+    await page.locator("#extraction-preview").click();
+    const original = index();
+    await page.locator("#extraction-send").click();
+    const approval = page.locator("#manual-extraction-approval");
+    await approval.waitFor();
+    assert.equal(index(), original);
+    const previewText = await approval.innerText();
+    assert.ok(previewText.includes(once));
+    assert.equal(previewText.match(/公共交通/g)?.length, 1);
+    assert.ok(previewText.includes("原因 #1"));
+    await approval.screenshot({ path: path.join(output, "12-approval.png"), animations: "disabled" });
+    await approval.getByRole("button", { name: "允许", exact: true }).click();
+    await page.locator('#organizer-progress[data-phase="idle"]').waitFor();
+    assert.ok(index().includes(once + "#L1"));
+    const status = (await app.host.ipc("organizer", { action: "status" })).result;
+    assert.equal(status.manual, 0);
+    assert.equal(status.enabled, false);
+    assert.equal(calls, beforeExcludedCapture + 1);
+    assert.deepEqual(app.errors, []);
+    console.log("12-manual, one confirmed write with Auto-extract off");
   } catch (e) {
     console.error("Failure", app?.errors, app?.calls.slice(-15), calls);
     if (page && !page.isClosed()) await page.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});

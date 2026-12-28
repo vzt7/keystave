@@ -824,10 +824,15 @@ impl TauriHostBridge {
         {
             return fast_result;
         }
-        if command == "organizer" && payload["action"] == "poll" {
-            let p = ipc_payloads::parse_payload(command, payload)?;
-            let mut response =
-                organizer::poll(self, origin.context("Missing organizer origin")?, p)?;
+        if command == "organizer" && matches!(payload["action"].as_str(), Some("poll" | "enqueue"))
+        {
+            let p: ipc_payloads::OrganizerPayload = ipc_payloads::parse_payload(command, payload)?;
+            let origin = origin.context("Missing organizer origin")?;
+            let mut response = if p.action == "enqueue" {
+                organizer::enqueue(self, origin, p)?
+            } else {
+                organizer::poll(self, origin, p)?
+            };
             self.organizer_index
                 .download
                 .report(&mut response["result"]);

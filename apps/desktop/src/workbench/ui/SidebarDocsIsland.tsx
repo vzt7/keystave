@@ -28,6 +28,7 @@ import {
   toggleSourceExtractConfirmPopover,
 } from "../editor/sourceCitations.ts";
 import { isByokReady } from "../settings/byokModel.ts";
+import { manualConsent } from "./manualConsent.ts";
 import {
   buildMoveSourceEntryPayload,
   buildSidebarChronicleGroups,
@@ -410,7 +411,7 @@ function SourceExtractConfirmPopoverPortal() {
         <div className="source-extract-confirm-head">
           <span className="source-extract-confirm-dot" aria-hidden="true" />
           <span className="source-extract-confirm-title">
-            {isBatch ? t("doc.extractBatchConfirmTitle") : t("doc.extractConfirmTitle")}
+            {t(hasPopSelection ? "doc.extractConfirmTitle" : "doc.extractBatchConfirmTitle")}
           </span>
         </div>
         <span
@@ -444,7 +445,7 @@ function SourceExtractConfirmPopoverPortal() {
         <div className="source-extract-confirm-excerpt">“{popExcerptPreview}”</div>
       ) : null}
       <div className="source-extract-confirm-desc">
-        {isBatch ? t("doc.extractBatchConfirmDesc") : t("doc.extractConfirmDesc")}
+        {hasPopSelection ? t("doc.extractConfirmDesc") : manualConsent(snap?.agent_permission)}
       </div>
       {byokOff ? <div className="source-extract-confirm-byok-hint">{t("doc.extractByokHint")}</div> : null}
       {manual && <CopyFallback text={manual.text} />}
@@ -475,12 +476,13 @@ function SourceExtractConfirmPopoverPortal() {
           type="button"
           className={`source-extract-confirm-btn${byokOff ? "" : " is-primary"}`}
           data-extract-popover-action="confirm"
+          disabled={!hasPopSelection && snap?.agent_permission === "read_only"}
           onClick={(ev) => {
             ev.stopPropagation();
             confirmSourceExtractPopover();
           }}
         >
-          {isBatch ? t("doc.extractBatchConfirmSubmit") : t("doc.extractConfirmSubmit")}
+          {t(hasPopSelection ? "doc.extractConfirmSubmit" : "doc.extractBatchConfirmSubmit")}
         </button>
       </div>
     </div>,

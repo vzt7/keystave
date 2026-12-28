@@ -3,6 +3,7 @@ import { describeHttpError, isContextOverflow, isTransientProviderError } from "
 // A single constrained tool. A background job has no chat history, view state,
 // browser tools, source-edit permission or ability to choose the write target.
 export interface OrganizerJob {
+  manual?: boolean;
   phase?: "extract" | "link";
   pairs?: [string, string][];
   path: string;

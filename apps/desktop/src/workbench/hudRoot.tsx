@@ -18,6 +18,7 @@ import { CaptureIsland } from "./ui/CaptureIsland.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
+import { ManualApprovalDialog } from "./ui/ManualApprovalDialog.tsx";
 import { McpSelectionDialog } from "./ui/McpSelectionDialog.tsx";
 import { DraftRecoveryDialog } from "./ui/DraftRecoveryDialog.tsx";
 import { EntityAvatarPickerDialog } from "./ui/EntityAvatarPickerDialog.tsx";
@@ -77,6 +78,7 @@ export function HudRoot() {
       <NodeInspectorDialog />
       <EntityAvatarPickerDialog />
       <ActionConfirmDialog />
+      <ManualApprovalDialog />
       <McpSelectionDialog />
       <DraftRecoveryDialog />
     </>

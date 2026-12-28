@@ -17,6 +17,7 @@ import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { collectPendingExtractSourcePaths } from "../sidebar/sidebarExplorer.ts";
 import { useHudStore } from "./useHudStore.ts";
 import { CopyFallback, CopyFeedback, useCopyFeedback } from "./CopyFeedback.tsx";
+import { manualConsent } from "./manualConsent.ts";
 
 // Animate the columns in CSS. No canvas frame requests or per-snapshot geometry updates.
 const GuideWave = memo(function GuideWave() {
@@ -55,6 +56,7 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
   const [checked, setChecked] = useState(() => new Set(paths));
   const selected = paths.filter(path => checked.has(path));
   const ready = !!snap.byok && isByokReady(snap.byok);
+  const readOnly = ready && snap.agent_permission === "read_only";
   const selectionKey = JSON.stringify(selected);
   const { copy, copiedKind, manual } = useCopyFeedback(JSON.stringify([scope, ready, selectionKey, wb.currentLang]));
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -62,10 +64,10 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
   useLayoutEffect(() => { closeRef.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => () => {
     if (agentStore.getState().agentQuickConfirm.actionKey === reviewAction) closeAgentQuickConfirmPopover();
-  }, [scope, selectionKey, ready]);
+  }, [scope, selectionKey, ready, snap.agent_permission, snap.revisions?.config]);
 
   function preview(trigger: HTMLButtonElement) {
-    if (!selected.length || !matchesScope(scope, wb.SNAP)) return;
+    if (!selected.length || readOnly || !matchesScope(scope, wb.SNAP)) return;
     if (!ready) {
       void copy("onboard", buildExternalMcpOnboardPrompt({
         projectId: scope.project_id,
@@ -79,11 +81,12 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
     }
     requestAgentTurnWithPopover(trigger, reviewAction, {
       kind: "confirm_agent_turn",
-      title: t("agent.onboardConfirmScanTitle"),
-      badge: t("agent.confirmBadgeReadOnly"),
+      title: t("doc.extractBatchConfirmTitle"),
+      badge: t("agent.confirmBadgeWrite"),
+      tone: "write",
       targetCode: tf("agent.onboardConfirmScanSelectedTarget", { n: selected.length }),
-      description: t("agent.onboardConfirmScanDesc"),
-      submitLabel: t("agent.onboardConfirmSendBtn"),
+      description: manualConsent(snap.agent_permission),
+      submitLabel: t("doc.extractBatchConfirmSubmit"),
     }, () => {
       if (drawerStore.getState().canvasReview !== scope) return;
       const pending = new Set(pendingNotes(wb.SNAP));
@@ -103,7 +106,7 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
       <h2>{selected.length
         ? tf(selected.length === 1 ? "canvas.reviewOne" : "canvas.reviewTitle", { n: selected.length })
         : t("canvas.chooseNotes")}</h2>
-      <p>{t(ready ? "canvas.reviewHint" : "canvas.reviewExternal")}</p>
+      <p>{t(!ready ? "canvas.reviewExternal" : readOnly ? "organizer.readOnly" : "organizer.manualHint")}</p>
       <div className="canvas-review-files">
         {paths.map(path => {
           const name = path.replace(/^sources\//, "");
@@ -123,7 +126,7 @@ function NoteReview({ paths, snap, scope }: { paths: string[]; snap: RuntimeSnap
         })}
       </div>
       <button className="ks-modal-submit-btn" type="button" data-canvas-preview=""
-        disabled={!selected.length} onClick={ev => preview(ev.currentTarget)}>
+        disabled={readOnly || !selected.length} onClick={ev => preview(ev.currentTarget)}>
         {ready ? t("canvas.previewPlan") :
           <CopyFeedback copied={copiedKind === "onboard"} label={t("doc.extractCopyMcpPrompt")} />}
       </button>

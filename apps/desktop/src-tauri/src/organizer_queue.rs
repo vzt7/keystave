@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 mod folders;
 mod linking;
+mod manual;
 use linking::{LinkClaim, LinkProgress};
 
 const SETTLE_MS: u64 = 1_000;
@@ -64,6 +65,8 @@ enum Retrieval {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Grant {
+    #[serde(default)]
+    manual: manual::Selection,
     enabled: bool,
     #[serde(default)]
     retrieval: Retrieval,
@@ -101,6 +104,8 @@ struct Last {
 
 #[derive(Serialize, Deserialize)]
 struct Claim {
+    #[serde(default)]
+    manual: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     linking: Option<LinkClaim>,
     token: String,
@@ -173,6 +178,7 @@ struct Stamp {
 }
 
 pub(crate) struct Job {
+    pub manual: bool,
     pub token: String,
     pub path: String,
     pub content: String,
@@ -180,6 +186,7 @@ pub(crate) struct Job {
 }
 
 pub(crate) struct Queue {
+    pub(crate) allow_auto: bool,
     root: PathBuf,
     home: PathBuf,
     grant_path: PathBuf,
@@ -209,6 +216,18 @@ fn check_folder(folder: &str) -> Result<()> {
     Ok(())
 }
 
+impl Grant {
+    fn eligible(&self, path: &str) -> bool {
+        let Some(rel) = path.strip_prefix("sources/") else {
+            return false;
+        };
+        self.includes(rel)
+            && Path::new(rel)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    }
+}
+
 impl Queue {
     // Window close can race a long-running poll holding the queue lock. The
     // atomically replaced grant is enough to decide whether to keep the window,
@@ -229,8 +248,12 @@ impl Queue {
         project_id: &str,
         provider: &str,
     ) -> Result<bool> {
-        Ok(Self::read_grant(home, root, project_id)?
-            .is_some_and(|grant| grant.enabled && grant.provider == provider))
+        Ok(
+            Self::read_grant(home, root, project_id)?.is_some_and(|grant| {
+                (grant.enabled && grant.provider == provider)
+                    || (grant.manual.pending && grant.manual.provider == provider)
+            }),
+        )
     }
 
     /// Capture is independent of the background job, including when its queue
@@ -248,6 +271,7 @@ impl Queue {
         let root = root.canonicalize()?;
         let grant_path = settings_path(home, &root, project_id)?;
         let mut queue = Self {
+            allow_auto: true,
             root,
             home: home.to_owned(),
             grant_path,
@@ -318,6 +342,9 @@ impl Queue {
     }
 
     fn persist(&mut self) -> Result<()> {
+        if self.provider == self.grant.manual.provider {
+            self.grant.manual.pending = self.manual_pending() != 0;
+        }
         let data = serde_json::to_vec(&self.progress)?;
         ensure!(
             data.len() < 64 * 1024 * 1024,
@@ -359,10 +386,11 @@ impl Queue {
                 self.grant.digest = None;
                 self.grant.preparing = None;
                 self.untrusted_progress = false;
+                self.grant.manual = manual::Selection::default();
             }
         }
         self.grant.enabled = enabled;
-        self.progress.claim = None;
+        self.progress.claim = self.progress.claim.take().filter(|claim| claim.manual);
         if !self.untrusted_progress && (enabled || self.grant.digest.is_some()) {
             self.persist()?;
         }
@@ -370,7 +398,7 @@ impl Queue {
     }
 
     pub(crate) fn prepare_model(&self, bridge: &crate::TauriHostBridge) {
-        if self.enabled() && self.grant.retrieval == Retrieval::Local {
+        if self.automatic() && self.grant.retrieval == Retrieval::Local {
             bridge.organizer_index.download.advance(&self.home, false);
         }
     }
@@ -383,14 +411,8 @@ impl Queue {
         self.grant.enabled && self.provider == self.grant.provider && !self.untrusted_progress
     }
 
-    fn eligible(&self, path: &str) -> bool {
-        let Some(rel) = path.strip_prefix("sources/") else {
-            return false;
-        };
-        self.grant.includes(rel)
-            && Path::new(rel)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    fn automatic(&self) -> bool {
+        self.allow_auto && self.enabled()
     }
 
     pub(crate) fn status(&self) -> Value {
@@ -398,11 +420,12 @@ impl Queue {
         let mut pending = 0;
         let mut retryable = false;
         for (path, task) in &self.progress.files {
-            if !self.eligible(path) {
+            if !self.visible(path) {
                 continue;
             }
-            pending += usize::from(task.due.is_some());
-            retryable |= task.failures > 0;
+            let permitted = self.manual(path) || (self.automatic() && self.grant.eligible(path));
+            pending += usize::from(permitted && task.due.is_some());
+            retryable |= permitted && task.failures > 0;
             if let Some(reason) = &task.blocked {
                 // Older queues may still have a size warning until the next
                 // authorized scan. It no longer describes a blocked source.
@@ -424,6 +447,7 @@ impl Queue {
         let review: Vec<_> = review.into_iter().map(|(_, entry)| entry).collect();
         json!({
             "enabled": self.enabled(),
+            "manual": self.manual_pending(),
             "retrieval": self.grant.retrieval,
             "folder": self.grant.folder,
             "capture": self.grant.destination(),
@@ -431,7 +455,7 @@ impl Queue {
             "configured": !self.grant.provider.is_empty(),
             "reauthorize": self.grant.enabled && !self.enabled(),
             "pending": pending, "progress":progress, "review": review, "retryable": retryable,
-            "last": self.progress.last.as_ref().filter(|last| self.eligible(&last.path))
+            "last": self.progress.last.as_ref().filter(|last| self.visible(&last.path))
         })
     }
 
@@ -443,7 +467,7 @@ impl Queue {
             .files
             .iter()
             .filter(|(path, task)| {
-                self.eligible(path) && task.blocked.is_none() && task.failures == 0
+                self.visible(path) && task.blocked.is_none() && task.failures == 0
             })
             .find_map(|(path, task)| {
                 task.review
@@ -462,14 +486,22 @@ impl Queue {
     }
 
     pub(crate) fn retry(&mut self) -> Result<()> {
-        ensure!(self.enabled(), "Organizer is paused");
-        self.progress.linking.retry();
-        for task in self
+        let automatic = self.automatic();
+        let paths: Vec<_> = self
             .progress
             .files
-            .values_mut()
-            .filter(|task| task.failures > 0)
-        {
+            .iter()
+            .filter(|(path, task)| {
+                task.failures > 0 && (self.manual(path) || (automatic && self.grant.eligible(path)))
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        ensure!(automatic || !paths.is_empty(), "Organizer is paused");
+        if automatic {
+            self.progress.linking.retry();
+        }
+        for path in paths {
+            let task = self.progress.files.get_mut(&path).unwrap();
             task.failures = 0;
             task.due = Some(now_ms());
             task.review.clear();
@@ -478,10 +510,11 @@ impl Queue {
     }
 
     pub(crate) fn poll(&mut self, scan: bool) -> Result<Option<Job>> {
-        if !self.enabled() {
+        if !self.automatic() && self.manual_pending() == 0 {
             return Ok(None);
         }
         let now = now_ms();
+        let scan = scan && self.automatic();
         if scan {
             self.scan(now)?;
         }
@@ -489,7 +522,7 @@ impl Queue {
             .progress
             .claim
             .as_ref()
-            .is_some_and(|c| c.until <= now || c.until > now + LEASE_MS);
+            .is_some_and(|c| c.until > now + LEASE_MS || self.claim_path(&c.token).is_err());
         if expired {
             self.progress.claim = None;
         }
@@ -500,13 +533,19 @@ impl Queue {
                 .progress
                 .files
                 .iter()
-                .filter(|(path, t)| self.eligible(path) && t.due.is_some_and(|due| due <= now))
-                .min_by_key(|(_, t)| t.due)
-                .map(|(path, _)| path.to_owned());
-            if let Some(path) = ready {
+                .filter_map(|(path, t)| {
+                    let due = t.due.filter(|due| *due <= now)?;
+                    let manual = self.manual(path);
+                    (manual || (self.automatic() && self.grant.eligible(path)))
+                        .then_some((!manual, due, path))
+                })
+                .min()
+                .map(|(automatic, _, path)| (!automatic, path.to_owned()));
+            if let Some((manual, path)) = ready {
                 dirty = true;
                 let token = Uuid::new_v4().to_string();
                 self.progress.claim = Some(Claim {
+                    manual,
                     path: path.clone(),
                     linking: None,
                     token: token.clone(),
@@ -518,10 +557,18 @@ impl Queue {
                     Err(_) => {
                         // A delayed claim can race a save, rename or new ignore rule.
                         self.progress.claim = None;
-                        if let Some(task) = self.progress.files.get_mut(&path) {
-                            task.stamp = None;
+                        if manual {
+                            self.finish_manual(&path);
+                            if let Some(task) = self.progress.files.get_mut(&path) {
+                                task.block("changed");
+                            }
                         }
-                        self.scan(now)?;
+                        if self.automatic() && self.grant.eligible(&path) {
+                            if let Some(task) = self.progress.files.get_mut(&path) {
+                                task.stamp = None;
+                            }
+                            self.scan(now)?;
+                        }
                     }
                 }
             }
@@ -539,12 +586,19 @@ impl Queue {
         let files = scan_source_tree(&self.root)?
             .files
             .into_iter()
-            .filter(|path| self.eligible(path))
+            .filter(|path| self.grant.eligible(path))
             .collect::<BTreeSet<_>>();
         let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (path, task) in &mut self.progress.files {
             if !files.contains(path) {
+                // An automatic sweep cannot mark a manual-only source missing.
+                if !self.grant.eligible(path) {
+                    continue;
+                }
+                if let Some(selected) = self.grant.manual.files.get_mut(path) {
+                    *selected = None;
+                }
                 if !task.completed.is_empty()
                     && !self
                         .root
@@ -559,12 +613,19 @@ impl Queue {
                 task.block("missing");
             }
         }
-        self.progress.files.retain(|_, task| {
-            task.blocked.as_deref() != Some("missing") || !task.completed.is_empty()
+        self.progress.files.retain(|path, task| {
+            !self.grant.eligible(path)
+                || task.blocked.as_deref() != Some("missing")
+                || !task.completed.is_empty()
         });
         for path in &files {
             let task = self.progress.files.entry(path.clone()).or_default();
             let observed = observe_source(&self.root, path, task, now, full);
+            if let Some(selected) = self.grant.manual.files.get_mut(path) {
+                if observed.is_err() || selected.as_ref() != Some(&task.digest) {
+                    *selected = None;
+                }
+            }
             if let Err(reason) = observed {
                 task.block(reason);
                 continue;
@@ -626,7 +687,7 @@ impl Queue {
     ) -> Result<(&str, &OrganizerState)> {
         let path = self.claim_path(token)?;
         ensure!(
-            self.eligible(path)
+            (self.manual(path) || (self.automatic() && self.grant.eligible(path)))
                 && scan_source_tree(&self.root)?
                     .files
                     .iter()
@@ -663,6 +724,7 @@ impl Queue {
         let mut content = String::new();
         let (path, state) = self.verify_source(token, Some(&mut content))?;
         Ok(Job {
+            manual: self.progress.claim.as_ref().unwrap().manual,
             token: token.to_owned(),
             path: path.to_owned(),
             content,
@@ -671,11 +733,17 @@ impl Queue {
     }
 
     fn claim_path(&self, token: &str) -> Result<&str> {
-        ensure!(self.enabled(), "Organizer is paused");
         self.progress
             .claim
             .as_ref()
             .filter(|c| c.token == token && c.until > now_ms())
+            .filter(|c| {
+                if c.manual {
+                    self.manual(&c.path)
+                } else {
+                    self.automatic()
+                }
+            })
             .map(|c| c.path.as_str())
             .context("Organizer job expired or was replaced")
     }
@@ -706,6 +774,7 @@ impl Queue {
         task.failures = 0;
         task.reviewed_at_ms = now_ms();
         task.review = review;
+        self.finish_manual(&path);
         self.progress.claim = None;
         self.progress.last = Some(Last {
             path,
@@ -916,6 +985,121 @@ mod tests {
             }
         }
         q.poll(false).unwrap().unwrap()
+    }
+
+    #[test]
+    fn manual_selection_promotes_queued_work_and_keeps_one_live_lease() {
+        let p = Project::new();
+        for name in ["Inbox/a.md", "Inbox/b.md", "Inbox/c.md", "manual.txt"] {
+            p.write(name, name);
+        }
+        let mut q = p.enabled();
+        q.poll(true).unwrap();
+        let first = start(&mut q);
+        let c = "sources/Inbox/c.md".to_string();
+        let outside = "sources/manual.txt".to_string();
+        let selection = [first.path.clone(), c.clone(), c.clone(), outside.clone()];
+        let receipt = q.enqueue(&selection).unwrap();
+        assert_eq!(
+            receipt["enqueue"],
+            json!({"queued":2,"reused":1,"skipped":0})
+        );
+        assert_eq!(receipt["manual"], 2);
+        assert_eq!(receipt["pending"], 4);
+        assert_eq!(receipt["progress"]["total"], 4);
+        assert!(!q.validate(&first.token).unwrap().manual);
+        assert!(q.poll(true).unwrap().is_none());
+        assert_eq!(q.enqueue(&selection).unwrap()["enqueue"]["reused"], 3);
+        q.complete(&first.token, first.state, vec![], 0, 0, vec![])
+            .unwrap();
+        drop(q);
+
+        let mut q = p.open();
+        for path in [c, outside] {
+            let job = q.poll(true).unwrap().unwrap();
+            assert!(job.manual);
+            assert_eq!(job.path, path);
+            q.complete(&job.token, job.state, vec![], 0, 0, vec![])
+                .unwrap();
+        }
+        let last = q.poll(false).unwrap().unwrap();
+        assert!(!last.manual);
+        assert_eq!(last.path, "sources/Inbox/b.md");
+        q.complete(&last.token, last.state, vec![], 0, 0, vec![])
+            .unwrap();
+        assert_eq!(q.status()["progress"]["extracted"], 4);
+        assert_eq!(q.enqueue(&selection).unwrap()["enqueue"]["skipped"], 3);
+        assert!(q.poll(true).unwrap().is_none());
+    }
+
+    #[test]
+    fn manual_consent_is_bound_to_exact_source_provider_and_project_checkpoint() {
+        let p = Project::new();
+        p.write("note.markdown", "manual");
+        p.write("outside.md", "untouched");
+        let mut q = p.open();
+        let source = ["sources/note.markdown".to_owned()];
+        for bad in [
+            "sources/../note.markdown",
+            "cases/note.md",
+            "sources/absent.md",
+        ] {
+            assert!(q.enqueue(&[source[0].clone(), bad.into()]).is_err());
+        }
+        assert!(!p.root.join(SIDECAR).exists());
+        q.enqueue(&source).unwrap();
+        p.write("note.markdown", "edited");
+        assert!(q.poll(true).unwrap().is_none());
+        assert_eq!(q.status()["manual"], 0);
+        assert_eq!(q.status()["review"][0]["reason"], "changed");
+        q.enqueue(&source).unwrap();
+        let old = q.poll(false).unwrap().unwrap();
+        drop(q);
+
+        let mut q = Queue::open(&p.home, &p.root, "project", "new-provider").unwrap();
+        assert_eq!(q.status()["manual"], 0);
+        assert!(q.poll(true).unwrap().is_none());
+        q.enqueue(&source).unwrap();
+        assert!(q.validate(&old.token).is_err());
+        let job = q.poll(false).unwrap().unwrap();
+        assert_eq!(job.content, "edited");
+        q.complete(&job.token, job.state, vec![], 0, 0, vec![])
+            .unwrap();
+        assert_eq!(q.status()["progress"]["extracted"], 1);
+        assert_eq!(q.status()["enabled"], false);
+        p.write("note.markdown", "not authorized");
+        assert!(q.poll(true).unwrap().is_none());
+        drop(q);
+        p.write(SIDECAR, "{}");
+        assert!(p.open().enqueue(&source).is_err());
+    }
+
+    #[test]
+    fn manual_failures_survive_other_selections_and_retry_only_approved_versions() {
+        let p = Project::new();
+        p.write("bad.md", "failed");
+        p.write("Inbox/a.md", "other");
+        let mut q = p.open();
+        q.enqueue(&["sources/bad.md".into()]).unwrap();
+        let job = q.poll(true).unwrap().unwrap();
+        q.fail(&job.token, "context").unwrap();
+        assert_eq!(q.status()["manual"], 0);
+        assert_eq!(q.status()["retryable"], true);
+        q.enqueue(&["sources/Inbox/a.md".into()]).unwrap();
+        let other = q.poll(true).unwrap().unwrap();
+        q.decline(&other.token).unwrap();
+        assert_eq!(q.status()["progress"]["failed"], 1);
+        q.retry().unwrap();
+        assert_eq!(q.status()["manual"], 1);
+        let retry = q.poll(true).unwrap().unwrap();
+        assert_eq!(retry.path, job.path);
+        q.fail(&retry.token, "failed").unwrap();
+        assert_eq!(q.status()["manual"], 1);
+        assert!(q.status()["progress"]["retry_at_ms"].is_number());
+        p.write("bad.md", "new version");
+        q.retry().unwrap();
+        assert!(q.poll(false).unwrap().is_none());
+        assert_eq!(q.status()["manual"], 0);
     }
 
     #[test]

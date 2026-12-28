@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { onAgentComposerKeydown, submitAgentPrompt } from "../agent/agentComposer.ts";
 import {
   closeAgentConversationMenu,
@@ -21,12 +21,14 @@ import {
   syncAgentComposerSendButton,
   syncAgentProjectScope,
 } from "../agent/agentRender.ts";
+import * as organizer from "../agent/organizer.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import {
   abortActiveAgentTurn,
   answerAgentQuestion,
   closeAgentQuickConfirmPopover,
   runBatchSourceExtractionViaAgent,
+  runSourceExtractionViaAgent,
   runModeKickoffInterview,
   runOnboardingExecuteConfirmed,
   runOnboardingScanPlan,
@@ -37,6 +39,7 @@ import {
   setAgentConversationMenuState,
   setAgentModelSwitcherOpen,
 } from "../agent/agentStore.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { closeActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
@@ -281,7 +284,21 @@ test("background streaming deltas, confirmations, and final replies stay isolate
   expect(wb.agentChatHistory.some((m) => m.id === "m-a")).toBe(false);
 });
 
-test("runBatchSourceExtractionViaAgent echoes verbatim pending-batch prompt and avoids flooding pinned context", async () => {
+test("confirmed whole notes join the same queue without opening a conversation", async () => {
+  wb.SNAP = makeSnap();
+  wb.agentChatHistory = [];
+  const enqueue = vi.spyOn(organizer, "enqueueManual").mockResolvedValue();
+  try {
+    await runSourceExtractionViaAgent({ sourcePath: "sources/a.md" });
+    await runBatchSourceExtractionViaAgent({ sourcePaths: ["sources/b.md", "sources/c.txt"] });
+    expect(enqueue.mock.calls).toEqual([[["sources/a.md"]], [["sources/b.md", "sources/c.txt"]]]);
+    expect(wb.agentChatHistory).toHaveLength(0);
+  } finally {
+    enqueue.mockRestore();
+  }
+});
+
+test("read-only pending-batch planning echoes the prompt without flooding pinned context", async () => {
   wb.SNAP = makeSnap();
   wb.agentChatHistory = [];
   wb.agentPinnedContext = [];
@@ -314,7 +331,7 @@ test("runBatchSourceExtractionViaAgent echoes verbatim pending-batch prompt and 
       { length: 17 },
       (_, i) => `sources/note-${String(i + 1).padStart(2, "0")}.md`,
     );
-    await runBatchSourceExtractionViaAgent({ sourcePaths: pendingPaths });
+    await runOnboardingScanPlan(pendingPaths, { scopeKind: "pending_batch", echoUser: "prompt", pinContext: false });
 
     expect(wb.agentPinnedContext.length).toBe(0);
     const userMsg = wb.agentChatHistory.find((m) => m.role === "user");
@@ -438,7 +455,8 @@ test("streaming and trace rendering omit internal embedded-pi fallback labels an
   };
 
   try {
-    await runBatchSourceExtractionViaAgent({ sourcePaths: ["sources/note-01.md"] });
+    expect(startAgentConversation("Planning")).toBe(true);
+    await runOnboardingScanPlan(["sources/note-01.md"], { pinContext: false });
     expect(placeholderDuringStream).toEqual({
       providerUsed: "openai",
       modelUsed: "gpt-4o-mini",
@@ -816,7 +834,7 @@ test("empty-state suggest chips prefill composer without firing turns, and block
   }
 });
 
-test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm-popover, enforce one-shot done, and /extract opens #source-extract-confirm-popover without orphan bubbles", async () => {
+test("onboarding opens the shared manual picker with only the scan's explicit selection and /extract still needs confirmation", async () => {
   const importedSnap = {
     ...makeSnap(),
     active_file_path: "sources/alpha.md",
@@ -909,27 +927,24 @@ test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm
     expect(prompts[0]).toContain("阶段 1");
     expect(readOnlyTurns).toEqual([true]);
 
-    // 3. Clicking confirm_onboard_execute opens popover, confirms Phase 2, and marks chip done
+    // 3. A project-wide scan grants no paths, even if the sidebar selection changed.
     const execChip = feedEl.querySelector<HTMLButtonElement>('[data-chip-kind="confirm_onboard_execute"]')!;
     expect(execChip).not.toBeNull();
+    wb.selectedOnboardingSources.add("sources/beta.md");
     await onAgentFeedClick({ target: execChip } as unknown as MouseEvent);
-    const execPop = document.querySelector("#ks-react-portal #agent-quick-confirm-popover");
-    expect(execPop).not.toBeNull();
-    expect(execPop?.getAttribute("data-confirm-tone")).toBe("write");
-    expect(prompts.length).toBe(1);
+    expect(dialogStore.getState().organizer?.selected).toEqual([]);
+    expect(readOnlyTurns).toEqual([true]);
+    dialogStore.setState({ organizer: null });
 
-    fireEvent.click(execPop!.querySelector('[data-quick-confirm-action="confirm"]')!);
-    await waitFor(() => expect(prompts.length).toBe(2));
-    expect(readOnlyTurns).toEqual([true, false]);
-    const doneChip = feedEl.querySelector<HTMLButtonElement>('[data-chip-kind="confirm_onboard_execute"]')!;
-    expect(doneChip.disabled).toBe(true);
-    expect(doneChip.getAttribute("data-chip-done")).toBe("true");
-    expect(doneChip.classList.contains("is-done")).toBe(true);
-
-    // Re-clicking the done chip neither opens a popover nor sends a third prompt
-    await onAgentFeedClick({ target: doneChip } as unknown as MouseEvent);
-    expect(document.getElementById("agent-quick-confirm-popover")).toBeNull();
-    expect(prompts.length).toBe(2);
+    // Explicit choices stay with the originating plan, and opening the picker never writes.
+    await runOnboardingScanPlan(["sources/alpha.md"]);
+    const plans = feedEl.querySelectorAll<HTMLButtonElement>('[data-chip-kind="confirm_onboard_execute"]');
+    expect(plans.length).toBe(2);
+    await onAgentFeedClick({ target: plans[1] } as unknown as MouseEvent);
+    expect(dialogStore.getState().organizer?.selected).toEqual(["sources/alpha.md"]);
+    expect(readOnlyTurns).toEqual([true, true]);
+    expect(calls.some(c => c.command === "organizer" && c.payload.action === "enqueue")).toBe(false);
+    dialogStore.setState({ organizer: null });
 
     // 4. Submitting /extract opens #source-extract-confirm-popover without pushing an orphan user bubble
     const historyLenBeforeExtract = wb.agentChatHistory.length;
@@ -964,6 +979,7 @@ test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm
     expect(await runModeKickoffInterview()).toBe(false);
     expect(wb.agentChatHistory.length).toBe(lenWhileOff);
   } finally {
+    dialogStore.setState({ organizer: null });
     piAgentRuntime.hasLlmProvider = origHasProvider;
     piAgentRuntime.runPrompt = origRunPrompt;
   }

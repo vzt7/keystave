@@ -341,7 +341,7 @@ impl Queue {
         self.progress
             .files
             .iter()
-            .filter(|(path, t)| self.eligible(path) && extracted(t))
+            .filter(|(path, t)| self.grant.eligible(path) && extracted(t))
             .map(|(path, t)| (path.clone(), t.completed.clone()))
             .collect()
     }
@@ -392,6 +392,7 @@ impl Queue {
     ) -> Value {
         let mut total = 0;
         let mut done = 0;
+        let mut has_link_inputs = false;
         let mut nodes = 0;
         let mut skipped = 0;
         let mut failures = 0;
@@ -399,13 +400,14 @@ impl Queue {
         let mut retry_at = u64::MAX;
         let mut runnable = false;
         for (path, t) in &self.progress.files {
-            if self.eligible(path) && t.blocked.as_deref() != Some("missing") {
+            if self.visible(path) && t.blocked.as_deref() != Some("missing") {
                 total += 1;
                 if let Some(due) = t.due {
                     runnable |= t.failures == 0 || due <= now;
                     retry_at = retry_at.min(due);
                 }
                 if extracted(t) {
+                    has_link_inputs |= self.grant.eligible(path);
                     done += 1;
                     // Each managed ID has one source owner. New checkpoints
                     // explicitly exclude omitted and protected points.
@@ -419,10 +421,10 @@ impl Queue {
                         },
                         BTreeSet::len,
                     );
-                } else if t.blocked.is_some() {
-                    skipped += 1;
                 } else if t.failures > 0 {
                     failures += 1;
+                } else if t.due.is_none() {
+                    skipped += 1;
                 }
             }
         }
@@ -431,7 +433,7 @@ impl Queue {
         let mut waiting = false;
         let mut failed = BTreeSet::new();
         let mut left = 0;
-        for pair in l.pending() {
+        for pair in l.pending().filter(|_| self.automatic()) {
             left += 1;
             if let Some(f) = l.failures.get(&pair.key()) {
                 *retryable = true;
@@ -449,13 +451,13 @@ impl Queue {
             }
             *pending += 1;
         }
-        let plan = l.plan.as_ref();
+        let plan = l.plan.as_ref().filter(|_| self.automatic());
         let checked = plan.map_or(0, |p| p.checked);
-        let phase = if !self.enabled() {
-            "idle"
-        } else if extracting {
+        let phase = if extracting {
             "extract"
-        } else if done > 0
+        } else if !self.automatic() {
+            "idle"
+        } else if has_link_inputs
             && (plan.is_none()
                 || (left < BATCH
                     && self.progress.claim.is_none()
@@ -508,7 +510,7 @@ impl Queue {
         batch
             .paths
             .iter()
-            .all(|p| self.eligible(p) && self.progress.files.get(p).is_some_and(extracted))
+            .all(|p| self.grant.eligible(p) && self.progress.files.get(p).is_some_and(extracted))
     }
 
     pub(super) fn validate_link_sources(&self, batch: &LinkClaim) -> Result<()> {
@@ -532,7 +534,7 @@ impl Queue {
         let mut hints = Concepts::new();
         let mut owners = BTreeMap::new();
         for (path, t) in &self.progress.files {
-            if !self.eligible(path) || !extracted(t) || t.state.path() != path {
+            if !self.grant.eligible(path) || !extracted(t) || t.state.path() != path {
                 continue;
             }
             for id in t.state.node_ids() {
@@ -595,18 +597,18 @@ impl Queue {
         bridge: &TauriHostBridge,
         origin: &WriteOrigin,
     ) -> Result<Option<Value>> {
-        if !self.enabled()
+        if !self.automatic()
             || self.progress.claim.is_some()
             || self
                 .progress
                 .files
                 .iter()
-                .any(|(p, t)| self.eligible(p) && t.due.is_some() && t.failures == 0)
+                .any(|(p, t)| self.grant.eligible(p) && t.due.is_some() && t.failures == 0)
             || !self
                 .progress
                 .files
                 .iter()
-                .any(|(p, t)| self.eligible(p) && extracted(t))
+                .any(|(p, t)| self.grant.eligible(p) && extracted(t))
         {
             return Ok(None);
         }
@@ -798,6 +800,7 @@ impl Queue {
         self.validate_link_sources(&batch)?;
         bridge.with_controller(|wb| origin.check(wb))?;
         self.progress.claim = Some(Claim {
+            manual: false,
             token,
             path,
             until: now_ms() + LEASE_MS,

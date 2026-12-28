@@ -235,17 +235,23 @@
 :is(#organizer-progress, .ks-organizer-tip) progress::-webkit-progress-bar { background: var(--surface-well); }
 :is(#organizer-progress, .ks-organizer-tip) progress::-webkit-progress-value { background: var(--progress-color, var(--text-secondary)); }
 :is(#organizer-progress, .ks-organizer-tip) progress::-moz-progress-bar { background: var(--progress-color, var(--text-secondary)); }
+.ks-organizer-body, .ks-org-list, .ks-folder-tree, .ks-org-rules {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-x: none;
+}
 .ks-organizer-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
   align-content: start;
   min-width: 0;
-  overflow-y: auto;
+  overscroll-behavior-y: none;
   overflow-wrap: anywhere;
   gap: var(--space-settings-gap);
-  margin: -4px;
-  padding: 4px;
+  /* Leave room for the 6px overhang on source rows and lists. */
+  margin: -4px -6px;
+  padding: 4px 6px;
   font-size: var(--fs-sm);
   line-height: var(--leading-assistant-reply);
   color: var(--text-secondary);
@@ -376,7 +382,7 @@
 .ks-org-source strong { font-size: var(--fs-base); line-height: 1.55; }
 .ks-org-source small { line-height: 1.5; }
 .ks-org-relation { display: flex; align-items: center; gap: 10px; }
-.ks-org-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 410px; overflow-y: auto; margin-inline: -6px; padding-inline: 6px; }
+.ks-org-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 410px; margin-inline: -6px; padding-inline: 6px; }
 .ks-org-list button > span:first-child { display: grid; min-width: 0; flex: 1; gap: 3px; }
 .ks-org-list button span > :is(strong,small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ks-org-list button + button { border-top: 1px solid var(--border-hairline); }
@@ -432,10 +438,9 @@
 .ks-folder-search > :first-child { position: absolute; left: 9px; pointer-events: none; }
 .ks-folder-search button { position: absolute; right: 5px; }
 .ks-folder-tree {
-  overflow-y: auto;
   max-height: min(34vh, 304px);
   min-height: min(18vh, 140px);
-  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
   margin-inline: -4px;
   padding: 4px;
 }
@@ -454,7 +459,7 @@
 }
 .ks-org-empty { padding-block: 32px; text-align: center; }
 .ks-org-summary { gap: 3px; font-size: var(--fs-xs); }
-.ks-org-rules { overflow-y: auto; max-height: 20vh; }
+.ks-org-rules { max-height: 20vh; }
 .ks-org-inline { flex: 1 1 232px; }
 .ks-org-inline input { min-width: 64px; height: 30px; }
 .ks-org-edit-actions { flex: none; justify-content: flex-end; }

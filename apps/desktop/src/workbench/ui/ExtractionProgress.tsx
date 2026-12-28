@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { organizerStore } from "../agent/organizer.ts";
+import { canRunExtraction, type organizerStore } from "../agent/organizer.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { organizerBadge } from "./OrganizerStatus.tsx";
@@ -33,7 +33,8 @@ function RetryCountdown({ at }: { at: number }) {
 function RequestActivity({ activity }: { activity: NonNullable<State["activity"]> }) {
   const now = useClock();
   const elapsed = duration(now - activity.started);
-  const stage = activity.applying ? t("organizer.saving") :
+  const stage = activity.awaitingApproval ? t("organizer.awaitingApproval") :
+    activity.applying ? t("organizer.saving") :
     activity.lastData === undefined ? t("organizer.waitForModel") :
     now - activity.lastData < 10_000 ? t("organizer.receiving") :
     tf("organizer.lastData", { elapsed: duration(now - activity.lastData) });
@@ -43,18 +44,20 @@ function RequestActivity({ activity }: { activity: NonNullable<State["activity"]
 // The ribbon calls attention to reviews. The dialog already has a review
 // action, so its heading can show the queue's own status.
 function progressHeading({ state, badge }: Props) {
-  if (state.error || state.reauthorize) return badge.label;
-  if (!state.enabled) return t("organizer.off");
-  if (!state.ready) return t("organizer.wait");
+  if (state.error || (state.reauthorize && !state.manual)) return badge.label;
   const p = state.progress;
+  if (!canRunExtraction(state) && (state.enabled || state.manual)) return t("organizer.wait");
   if (!state.busy && p?.retry_at_ms) return <RetryCountdown at={p.retry_at_ms} />;
-  if (p?.phase === "idle") return p.total ? tf("organizer.finished", { n: fmt(p.extracted) }) : t("organizer.empty");
+  if (p?.phase === "idle") {
+    if (p.total) return tf("organizer.finished", { n: fmt(p.extracted) });
+    return t(state.enabled ? "organizer.empty" : "organizer.progress");
+  }
   return p?.phase === "waiting" ? t("organizer.waiting") : badge.label;
 }
 
 export function ExtractionProgress({ state, badge }: Props) {
   const { activity, last, busy } = state;
-  const p = state.enabled && state.ready ? state.progress : undefined;
+  const p = canRunExtraction(state) || state.progress?.phase === "idle" ? state.progress : undefined;
   const meter = badge.progress === "indeterminate" ? undefined : badge.progress;
   const idle = p?.phase === "idle";
   const local = state.retrieval === "local";
@@ -64,6 +67,7 @@ export function ExtractionProgress({ state, badge }: Props) {
     <section id="organizer-progress" aria-label={t("organizer.progress")} data-phase={p?.phase}>
       <div className="ks-org-status" data-tone={badge.tone}>
         <h3>{progressHeading({ state, badge })}</h3>
+        {state.manual > 0 && <span>{tf("organizer.priority", { n: fmt(state.manual) })}</span>}
         {!!p?.nodes && <span>{tf("organizer.nodes", { n: fmt(p.nodes) })}</span>}
         {!!p?.links && !idle && p.phase !== "scan" && <span>{tf("organizer.links", { n: fmt(p.links) })}</span>}
         {!!p?.skipped && <span>{tf("organizer.skipped", { n: fmt(p.skipped) })}</span>}

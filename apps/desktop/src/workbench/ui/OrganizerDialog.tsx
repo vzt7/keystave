@@ -15,8 +15,8 @@ import { OrganizerLinks, type Browse } from "./OrganizerLinks.tsx";
 import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
-import { captureScope } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, organizerRequirements, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval } from "../agent/organizer.ts";
+import { captureScope, modelIdentity } from "../agent/captureStore.ts";
+import { acknowledgeReview, canRunExtraction, configureOrganizer, enqueueManual, organizerRequirements, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -25,11 +25,6 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
-
-export function modelIdentity(snapshot: RuntimeSnapshot | null) {
-  const cfg = snapshot?.byok?.effective_config;
-  return JSON.stringify([cfg?.provider, cfg?.base_url, cfg?.model, cfg?.enabled, snapshot?.agent_permission]);
-}
 
 function modelLabel(snapshot: RuntimeSnapshot) {
   const cfg = snapshot.byok?.effective_config;
@@ -41,6 +36,7 @@ function modelLabel(snapshot: RuntimeSnapshot) {
 
 interface Props {
   view?: "destination" | "include" | "review";
+  initialPaths?: string[];
   state: ReturnType<typeof organizerStore.getState>;
   snapshot: RuntimeSnapshot;
   badge: ReturnType<typeof organizerBadge>;
@@ -123,7 +119,7 @@ type Screen = "overview" | "review" | "settings" | "confirm" | "pause" | "destin
 export function OrganizerDialog(props: Props) {
   const { state, snapshot, close, badge, view } = props;
   const capture = destinationOf(state);
-  const canReturn = state.enabled || state.review.length > 0;
+  const canReturn = state.enabled || state.manual > 0 || state.review.length > 0 || !!state.progress?.extracted || state.retryable;
   const [screen, setScreen] = useState<Screen>(view === "destination" || view === "review" ? view :
     view === "include" || !canReturn ? "settings" : "overview");
   const [finding, choose] = useState<string>();
@@ -156,14 +152,16 @@ export function OrganizerDialog(props: Props) {
   const shared = { index, capture, project, selection, saving };
   const invalid = !selection.entire && ![...selection.rules.values()].some(Boolean);
   const changed = retrieval !== state.retrieval || !state.enabled || !equalSelection(selection, previous);
-  const running = state.enabled && state.ready && state.progress && ["scan", "link", "extract"].includes(state.progress.phase);
-  const [manual, setManual] = useState(false);
+  const runnable = canRunExtraction(state);
+  const running = runnable && state.progress && ["scan", "link", "extract"].includes(state.progress.phase);
+  const [manual, setManual] = useState(props.initialPaths);
   const showModes = (screen === "overview" && !browse) || (screen === "settings" && !canReturn && view !== "include");
-  const manualView = showModes && manual;
+  const manualView = showModes && !!manual;
   const overview = screen === "overview" && !browse && !manualView;
-  const trayHint = t(snapshot.system_tray?.close_to_tray_enabled === false ? "organizer.closeQuits" : "organizer.tray");
+  const trayHint = t(snapshot.system_tray?.close_to_tray_enabled === false ? "organizer.closeQuits" :
+    snapshot.agent_permission === "confirm_writes" ? "organizer.keepOpen" : "organizer.tray");
   const retryDownload = overview && state.retrieval === "local" && state.progress?.model === "offline" && !state.retryable;
-  const canRetry = (state.retryable || retryDownload) && state.enabled && state.ready && !state.busy;
+  const canRetry = !state.busy && (retryDownload ? runnable : state.retryable && (runnable || state.manualReady));
   const settings = screen === "settings" && !manualView;
   const { needsModel, needsPermission } = organizerRequirements(snapshot);
   const requirement = needsPermission
@@ -213,6 +211,12 @@ export function OrganizerDialog(props: Props) {
       setSaving(false);
     }
   }
+  async function enqueue(paths: string[]) {
+    if (await submit(() => enqueueManual(paths), false)) {
+      setManual(undefined);
+      go("overview");
+    }
+  }
   const retry = canRetry && <Button id="organizer-retry" disabled={saving}
     onClick={() => void submit(retryOrganizer)}>{t(retryDownload ? "organizer.retryDownload" : "organizer.retry")}</Button>;
   const apply = state.enabled && equalSelection(selection, previous) ? "organizer.saveMatching" : selection.entire ? "organizer.confirmAll" : state.enabled ? "organizer.authorizeChange" : "organizer.authorize";
@@ -226,14 +230,15 @@ export function OrganizerDialog(props: Props) {
               onClick={back}><Icon name="arrowLeft" /></Button>}
           <DialogTitle className="truncate" title={title}>{title}</DialogTitle>
           <DialogDescription className="truncate" title={project}>{project}</DialogDescription>
-          {overview && <Button id="organizer-edit" variant="ghost" size="icon-sm" className="ml-auto"
+          {overview && state.enabled && <Button id="organizer-edit" variant="ghost" size="icon-sm" className="ml-auto"
             title={t("organizer.settings")} aria-label={t("organizer.settings")} onClick={() => go("settings")}>
             <Icon name="sliders" />
           </Button>}
         </DialogHeader>
         <div key={screen} className="ks-organizer-body">
+          {(overview || (manualView && runnable)) && <ExtractionProgress state={state} badge={badge} />}
           {showModes && <Tabs className="flex-row flex-wrap items-center justify-between" value={manualView ? "manual" : "auto"}
-            onValueChange={value => setManual(value === "manual")}>
+            onValueChange={value => { setError(""); setManual(value === "manual" ? [] : undefined); }}>
             <TabsList className="gap-0 p-0.5" aria-label={t("organizer.extraction")}>
               <TabsTrigger id="extraction-auto" disabled={saving} value="auto">{t("organizer.title")}</TabsTrigger>
               <TabsTrigger id="extraction-manual" disabled={saving} value="manual">{t("organizer.manual")}</TabsTrigger>
@@ -241,9 +246,16 @@ export function OrganizerDialog(props: Props) {
             {overview && !!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
               {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
           </Tabs>}
-          {manualView && <ManualExtraction snapshot={snapshot} project={project} close={close} current={current}
+          {overview && !state.enabled && <div className="ks-org-row justify-between">
+            <small>{t("organizer.off")}</small>
+            <Button id="organizer-edit" variant="outline" size="sm" onClick={() => go("settings")}>
+              {t("organizer.start")}
+            </Button>
+          </div>}
+          {manualView && <ManualExtraction snapshot={snapshot} project={project} model={model} initialPaths={manual}
+            saving={saving} enqueue={enqueue} current={current}
             automatic={state.enabled ? previous : undefined} />}
-          {!manualView && (error || (state.error && screen !== "destination")) && <p role="alert">{error || state.error}</p>}
+          {(error || (state.error && screen !== "destination")) && <p role="alert">{error || state.error}</p>}
           {screen === "destination" && <DestinationPicker {...shared} enabled={state.enabled}
             files={new Set(snapshot.vault_files.map(f => f.rel_path))}
             submit={submit} close={close} editing={editing} setEditing={setEditing} clearError={() => setError("")} />}
@@ -287,7 +299,6 @@ export function OrganizerDialog(props: Props) {
             </div>
           </>}
           {screen === "pause" && <p>{tf("organizer.pauseHint", { folder: capture })}</p>}
-          {overview && <ExtractionProgress state={state} badge={badge} />}
           {!manualView && screen === "overview" && (browse || (!running && !!state.progress?.links)) &&
             <OrganizerLinks {...props} total={state.progress?.links ?? 0} browse={browse} navigate={setBrowse} />}
           {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose}
@@ -318,8 +329,9 @@ export function OrganizerDialog(props: Props) {
           </Button>
         </DialogFooter>}
         {(overview || screen === "review") && (canRetry || (overview && running)) && <DialogFooter className="flex-row flex-wrap">
-          {running && <Button variant="ghost" className="mr-auto" onClick={() => go("pause")}>{t("organizer.pause")}</Button>}
-          {retry || <Button title={trayHint} onClick={close}>{t("organizer.backgroundContinue")}</Button>}
+          {running && state.enabled && <Button variant="ghost" className="mr-auto" onClick={() => go("pause")}>{t("organizer.pause")}</Button>}
+          {retry || <Button title={trayHint} onClick={close}>{t(snapshot.agent_permission === "confirm_writes"
+            ? "organizer.close" : "organizer.backgroundContinue")}</Button>}
         </DialogFooter>}
       </DialogContent>
     </Dialog>

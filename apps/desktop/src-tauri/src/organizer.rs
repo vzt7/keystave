@@ -60,6 +60,10 @@ fn allow_background(wb: &WorkbenchController) -> bool {
     matches!(wb.agent_permission.as_str(), "confirm_risky" | "autonomous")
 }
 
+fn allow_manual(wb: &WorkbenchController) -> bool {
+    allow_background(wb) || wb.agent_permission == "confirm_writes"
+}
+
 fn provider_identity(cfg: &keystave_renderer::ByokRouterView) -> Result<String> {
     // Additional pair reviews can incur model charges. Old extraction-only
     // grants cannot authorize them silently. Existing checkpoints stay valid.
@@ -101,29 +105,31 @@ pub(super) fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>)
     let cfg = effective.effective_config;
     if let Some(p) = request {
         ensure!(
-            allow_background(wb)
+            (allow_background(wb) || (p.action != "configure" && allow_manual(wb)))
                 && effective.byok_configured
                 && cfg.enabled
                 && !cfg.model.trim().is_empty(),
-            "Auto-extraction needs a configured model and permission for reversible writes"
+            "Extraction needs a configured model and permission for reversible writes"
         );
         ensure!(
             p.provider.as_ref() == Some(&cfg.provider)
                 && p.model.as_ref() == Some(&cfg.model)
                 && p.base_url.as_ref() == Some(&cfg.base_url),
-            "Model changed. Review auto-extraction settings."
+            "Model changed. Review extraction settings."
         );
     }
-    Queue::open(
+    let mut queue = Queue::open(
         &wb.home_dir,
         root,
         &wb.active_project_id,
         &provider_identity(&cfg)?,
-    )
+    )?;
+    queue.allow_auto = allow_background(wb);
+    Ok(queue)
 }
 
 pub fn check_relay(wb: &WorkbenchController, token: &str, body: &Value) -> Result<()> {
-    ensure!(allow_background(wb), "Automatic writes paused");
+    ensure!(allow_manual(wb), "Extraction paused");
     let effective = wb.resolve_byok_snapshot();
     ensure!(
         effective.byok_configured && body["model"] == effective.effective_config.model,
@@ -134,6 +140,19 @@ pub fn check_relay(wb: &WorkbenchController, token: &str, body: &Value) -> Resul
 
 fn status(value: Value) -> Value {
     json!({"snapshot_omitted":true,"result":value})
+}
+
+pub(super) fn enqueue(
+    bridge: &TauriHostBridge,
+    origin: &WriteOrigin,
+    p: OrganizerPayload,
+) -> Result<Value> {
+    let mut queue = bridge.with_controller(|wb| {
+        origin.check(wb)?;
+        open(wb, Some(&p))
+    })?;
+    let sources = p.sources.as_deref().context("Missing selection")?;
+    Ok(status(queue.enqueue(sources)?))
 }
 
 // Scan source trees and hash files without holding the workbench controller.
@@ -160,7 +179,10 @@ pub(super) fn poll(
     let mut result = queue.status();
     let prepared = bridge.with_controller(|wb| {
         origin.check(wb)?;
-        ensure!(allow_background(wb), "Permission changed");
+        ensure!(
+            allow_background(wb) || (job.manual && allow_manual(wb)),
+            "Permission changed"
+        );
         let vault = wb.vault.as_mut().context("No project")?;
         let context = vault.organizer_context(&job.path, &job.state)?;
         let topics = vault.organizer_topics()?;
@@ -182,7 +204,7 @@ pub(super) fn poll(
         }
     };
     let cfg = load_semantic_config(&home, Some(&root));
-    if queue.plugin_retrieval() && cfg.enabled && cfg.index_sources {
+    if !job.manual && queue.plugin_retrieval() && cfg.enabled && cfg.index_sources {
         // A chat grant alone never allows a second endpoint to see a note.
         // Release both locks across the optional, time-bounded embedding call.
         queue.validate_for_relay(&job.token)?;
@@ -224,7 +246,7 @@ pub(super) fn poll(
         }
         result = current.status();
     }
-    result["job"] = json!({"phase":"extract","token":job.token,"path":job.path,"content":job.content,
+    result["job"] = json!({"phase":"extract","manual":job.manual,"token":job.token,"path":job.path,"content":job.content,
         "context":context,"topics":topics,"kinds":kinds});
     Ok(status(result))
 }
@@ -236,6 +258,7 @@ pub(super) fn dispatch(
 ) -> Result<Value> {
     let gated = p.action == "apply"
         || p.action == "renew"
+        || p.action == "decline"
         || p.action == "retry"
         || (p.action == "configure" && p.enabled == Some(true));
     let mut queue = open(wb, gated.then_some(&p))?;
@@ -252,6 +275,7 @@ pub(super) fn dispatch(
         "retry" => queue.retry()?,
         "acknowledge" => queue.acknowledge(p.token.as_deref().context("Missing review ID")?)?,
         "renew" => queue.renew(p.token.as_deref().context("Missing job")?)?,
+        "decline" => queue.decline(p.token.as_deref().context("Missing job")?)?,
         "fail" => {
             let reason = p.reason.as_deref().unwrap_or("failed");
             ensure!(
@@ -281,6 +305,10 @@ pub(super) fn dispatch(
                 );
             }
             let job = queue.validate(token)?;
+            ensure!(
+                allow_background(wb) || (job.manual && p.confirmed == Some(true)),
+                "Confirm this proposal before writing"
+            );
             let concepts = Queue::take_concepts(&mut input)?;
             let review = input
                 .as_object_mut()
@@ -422,6 +450,55 @@ mod tests {
             self.bridge
                 .with_controller(|wb| check_relay(wb, token, &json!({"model":model})))
         }
+    }
+
+    #[test]
+    fn manual_writes_require_the_current_permission_and_decline_suppresses_auto_replay() {
+        let desk = Desktop::new();
+        let path = desk.capture();
+        desk.bridge
+            .dispatch_current("configure_byok_provider", provider())
+            .unwrap();
+        let setup = json!({"action":"configure","folder":"Inbox","enabled":true});
+        let enqueue = json!({"action":"enqueue","sources":[path]});
+        let permission = |level: &str| {
+            desk.bridge
+                .dispatch_current("set_agent_permission", json!({"level":level}))
+                .unwrap();
+        };
+        let poll = || desk.send(json!({"action":"poll","scan":true})).unwrap()["result"].clone();
+        permission("read_only");
+        assert!(desk.send(enqueue.clone()).is_err());
+        permission("confirm_writes");
+        assert!(desk.send(setup.clone()).is_err());
+        let queued = desk.send(enqueue.clone()).unwrap();
+        assert_eq!(queued["result"]["enabled"], false);
+        assert_eq!(queued["result"]["manual"], 1);
+        assert!(!desk.bridge.keep_extraction_in_tray());
+        let result = poll();
+        let token = result["job"]["token"].as_str().unwrap();
+        desk.relay(token, MODEL).unwrap();
+        assert!(desk.send(proposal(token)).is_err());
+        assert!(!desk.root.join(GRAPH).exists());
+        desk.send(json!({"action":"decline","token":token}))
+            .unwrap();
+        permission("confirm_risky");
+        desk.send(setup).unwrap();
+        assert_eq!(poll()["pending"], 0);
+        desk.send(enqueue).unwrap();
+        let result = poll();
+        let token = result["job"]["token"].as_str().unwrap();
+        desk.send(json!({"action":"pause"})).unwrap();
+        assert!(desk.bridge.keep_extraction_in_tray());
+        permission("confirm_writes");
+        let mut request = proposal(token);
+        request["confirmed"] = json!(true);
+        let applied = desk.send(request).unwrap();
+        assert_eq!(applied["result"]["manual"], 0);
+        assert_eq!(applied["result"]["last"]["path"], path);
+        assert!(desk.root.join(GRAPH).exists());
+        permission("confirm_risky");
+        assert!(!desk.bridge.keep_extraction_in_tray());
     }
 
     #[test]

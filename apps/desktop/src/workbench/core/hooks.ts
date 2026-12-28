@@ -41,7 +41,7 @@ export interface WorkbenchHooks {
     lineRange?: string;
   }): Promise<void>;
   /** Explicit selections can include notes that already have citations. */
-  extractBatchSourcesViaAgent(opts?: { sourcePaths?: string[]; scopeKind?: "selected" | "pending_batch" }): Promise<void>;
+  extractBatchSourcesViaAgent(opts?: { sourcePaths?: string[] }): Promise<void>;
   /** Opens `#node-inspector-modal` for structured node creation, editing, edge editing, or principle promotion. */
   openNodeInspector(opts: OpenNodeInspectorOptions): void;
   /** Pins selected nodes into the Agent composer and prefills a prompt without running a turn. */

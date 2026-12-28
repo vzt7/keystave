@@ -3,7 +3,7 @@ import type { TauriChannel } from "../core/ipc.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import type { RelayEvent } from "./agentRelay.ts";
-import { organizerStore, syncOrganizer, tickBackgroundExtraction } from "./organizer.ts";
+import { enqueueManual, extractionApproval, organizerStore, pauseOrganizer, syncOrganizer, tickBackgroundExtraction } from "./organizer.ts";
 import { ORGANIZE } from "./organizerPrompt.ts";
 
 const job = {
@@ -16,6 +16,7 @@ async function startJob() {
   vi.useFakeTimers();
   const snap = {
     active_project_id: "A", active_project_root: "/A", active_branch_id: "main",
+    vault_files: [{ rel_path: job.path }, { rel_path: "sources/next.md" }],
     agent_permission: "confirm_risky",
     byok: {
       byok_configured: true,
@@ -42,7 +43,10 @@ async function startJob() {
     if (next) issued = true;
     return {
       snapshot_omitted: true,
-      result: { enabled: true, folder: "Inbox", pending: issued ? 0 : 1, review: [], job: next },
+      result: {
+        enabled: true, folder: "Inbox", pending: issued ? 0 : 1, review: [], job: next,
+        ...(payload.action === "enqueue" && { manual: 1, pending: 2, enqueue: { queued: 1, reused: 1, skipped: 0 } }),
+      },
     };
   });
   vi.stubGlobal("__TAURI__", { core: { invoke, Channel: class {} } });
@@ -212,4 +216,87 @@ test.each(["immediate", "delayed"])("%s semantic matching checks a new pair once
   expect(invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream")).toHaveLength(1);
   syncOrganizer({} as RuntimeSnapshot);
   expect(organizerStore.getState().progress).toBeUndefined();
+});
+
+test("enqueue joins a live automatic stream without another poll or interrupting renewal", async () => {
+  const { actions, renewals, invoke } = await startJob();
+  const activity = organizerStore.getState().activity;
+  await enqueueManual([job.path, "sources/next.md", job.path]);
+  expect(actions.at(-1)).toMatchObject({
+    action: "enqueue", sources: [job.path, "sources/next.md"], provider: "openai", model: "test",
+    _origin: { project_id: "A", project_root: "/A", branch_id: "main" },
+  });
+  expect(organizerStore.getState()).toMatchObject({ manual: 1, busy: job.path, activity, pending: 2 });
+  await vi.advanceTimersByTimeAsync(46_000);
+  expect(renewals).toEqual([45_000]);
+  expect(actions.filter(a => a.action === "poll")).toHaveLength(1);
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream")).toHaveLength(1);
+  expect(invoke.mock.calls.some(([cmd]) => cmd === "byok_proxy_cancel")).toBe(false);
+});
+
+test.each(["allow", "skip", "switch", "read_only"])("one-shot approval without unattended access (%s)", async choice => {
+  vi.useFakeTimers();
+  const snap = {
+    active_project_id: "A", active_project_root: "/A", active_branch_id: "main",
+    agent_permission: choice === "read_only" ? "read_only" : "confirm_writes",
+    vault_files: [{ rel_path: job.path }],
+    byok: {
+      byok_configured: true,
+      effective_config: { enabled: true, model: "test", provider: "openai", base_url: "https://example.test" },
+    },
+  } as unknown as RuntimeSnapshot;
+  const actions: Record<string, unknown>[] = [];
+  const proposal = { nodes: [{ topic: "Budget", key: "n", kind: "fact", content: job.content }], review: "" };
+  let pending = false;
+  const invoke = vi.fn(async (cmd: string, args: Record<string, unknown>) => {
+    if (cmd === "byok_proxy_stream") {
+      const tool = { function: { name: ORGANIZE, arguments: JSON.stringify(proposal) } };
+      (args.onEvent as TauriChannel<RelayEvent>).onmessage({ kind: "done", outcome: {
+        status: 200, body: { choices: [{ message: { tool_calls: [tool] }, finish_reason: "tool_calls" }] },
+      } });
+      return;
+    }
+    if (cmd !== "dispatch_ipc") throw new Error(cmd);
+    const payload = args.payload as Record<string, unknown>;
+    actions.push(payload);
+    const action = payload.action;
+    if (action === "enqueue") pending = true;
+    if (action === "decline" || action === "apply") pending = false;
+    return { snapshot_omitted: true, result: {
+      enabled: false, manual: Number(pending), pending: Number(pending), review: [],
+      job: action === "poll" && pending ? { ...job, manual: true } : undefined,
+    } };
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke, Channel: class {} } });
+  installHeadlessSnapshot(snap);
+  syncOrganizer(snap);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(actions.map(a => a.action)).toEqual(["status"]);
+  if (choice === "read_only") {
+    await expect(enqueueManual([job.path])).rejects.toThrow();
+    expect(actions).toHaveLength(1);
+    return;
+  }
+  await expect(enqueueManual(["sources/disappeared.md"])).rejects.toThrow();
+  await enqueueManual([job.path]);
+  await vi.advanceTimersByTimeAsync(0);
+  const approval = extractionApproval.getState().current!;
+  expect(approval).toMatchObject({ path: job.path, proposal });
+  expect(organizerStore.getState().activity?.awaitingApproval).toBe(true);
+  await pauseOrganizer();
+  await vi.advanceTimersByTimeAsync(46_000);
+  expect(actions.map(a => a.action)).toEqual(["status", "enqueue", "poll", "pause", "renew"]);
+  if (choice === "switch") syncOrganizer({} as RuntimeSnapshot);
+  approval.decide(choice !== "skip");
+  approval.decide(true);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(extractionApproval.getState().current).toBeNull();
+  const tail = actions.slice(5);
+  if (choice === "switch") expect(tail).toEqual([]);
+  else {
+    expect(tail).toHaveLength(1);
+    expect(tail[0]).toMatchObject(choice === "allow"
+      ? { action: "apply", token: job.token, proposal, confirmed: true }
+      : { action: "decline", token: job.token });
+  }
 });

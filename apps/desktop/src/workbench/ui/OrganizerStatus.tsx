@@ -1,7 +1,7 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Icon } from "#components/icon";
 import { hudPortalContainer } from "#lib/portal";
-import { extractionTotal, type organizerStore } from "../agent/organizer.ts";
+import { canRunExtraction, extractionTotal, type organizerStore } from "../agent/organizer.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 
@@ -16,14 +16,14 @@ type Badge = {
 // number of link checks, and a model download doesn't report a byte count.
 export function organizerBadge(state: OrganizerState | null): Badge {
   if (!state) return { tone: "", label: t("organizer.title") };
-  if (state.reauthorize) return { tone: "warning", label: t("organizer.reauthorize") };
+  if (state.reauthorize && !state.manual) return { tone: "warning", label: t("organizer.reauthorize") };
   if (state.error) return { tone: "danger", label: t("organizer.error") };
   const working = (label: string, current = 0, total = 0): Badge => ({
     tone: state.review.length ? "warning" : "info", label,
     progress: total > 0 ? { current, total } : "indeterminate",
   });
   const p = state.progress;
-  if (state.enabled && state.ready && p) {
+  if (canRunExtraction(state) && p) {
     if (p.retry_at_ms && !state.busy) return { tone: "warning", label: t("organizer.retryWaiting") };
     if (p.phase === "scan" && state.retrieval === "local" && p.vectors && p.vectors.indexed < p.vectors.total)
       return working(t("organizer.localIndex"), p.vectors.indexed, p.vectors.total);
@@ -33,8 +33,8 @@ export function organizerBadge(state: OrganizerState | null): Badge {
     if (p.phase === "waiting" && !state.review.length) return { tone: "info", label: t("organizer.waiting") };
   }
   if (state.review.length) return { tone: "warning", label: tf("organizer.review", { n: state.review.length }) };
-  if (!state.enabled) return { tone: "", label: t("organizer.off") };
-  if (!state.ready) return { tone: "warning", label: t("organizer.wait") };
+  if (!state.enabled && !state.manual) return { tone: "", label: t("organizer.off") };
+  if (!canRunExtraction(state)) return { tone: "warning", label: t("organizer.wait") };
   if (state.busy) return working(t("organizer.busy"));
   if (state.pending) return { tone: "info", label: tf("organizer.pending", { n: state.pending }) };
   if (state.retrieval === "local" && p?.model === "downloading") return working(t("organizer.downloading"));
@@ -52,10 +52,10 @@ export function OrganizerRibbonButton({ badge, reviews, locked, disabled, onClic
 }) {
   const { tone, label, progress } = badge;
   const status = organizerStatus(badge);
-  const title = t("organizer.title");
+  const title = t("organizer.progress");
   const review = reviews ? tf("organizer.review", { n: reviews }) : "";
   const description = (locked ? [t("organizer.extraction"), t("capture.locked")] : [
-    t("organizer.manual"), status.startsWith(title) ? "" : title, status, review === status ? "" : review,
+    status.startsWith(t("organizer.title")) ? t("organizer.manual") : title, status, review === status ? "" : review,
   ]).filter(Boolean).join(wb.currentLang === "zh" ? "，" : ", ");
   const meter = progress === "indeterminate" ? undefined : progress;
   const percent = meter && Math.min(100, 100 * meter.current / meter.total);

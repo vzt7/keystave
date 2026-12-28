@@ -204,6 +204,10 @@ impl Queue {
                 old,
                 new,
             )?;
+            self.grant.manual.files = std::mem::take(&mut self.grant.manual.files)
+                .into_iter()
+                .map(|(path, hash)| (source(&path), hash))
+                .collect();
             self.progress.files = std::mem::take(&mut self.progress.files)
                 .into_iter()
                 .map(|(path, mut task)| {

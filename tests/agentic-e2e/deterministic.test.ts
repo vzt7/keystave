@@ -17,12 +17,13 @@ import {
   type PiToolConfirmation,
 } from "../../apps/desktop/src/piAgentRuntime.ts";
 import { projectScope } from "../../apps/desktop/src/workbench/core/projectScope.ts";
-import { organizerRequest } from "../../apps/desktop/src/workbench/agent/organizerPrompt.ts";
+import { ORGANIZE, organizerDecoder, organizerRequest, type OrganizerJob } from "../../apps/desktop/src/workbench/agent/organizerPrompt.ts";
 import {
   buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
 } from "../../apps/desktop/src/workbench/agent/agentOnboardingModel.ts";
 import {
+  createHostRelay,
   createSeededTempVault,
   DATASETS_DIR,
   HeadlessWorkbenchHost,
@@ -903,7 +904,7 @@ test("T1.9: default offline embeddings discover a cross-language pair, fail open
   assert.equal(idle.job, undefined);
 });
 
-async function organizerWithMirror(t: TestContext) {
+async function organizerWithMirror(t: TestContext, baseUrl = "http://127.0.0.1:11434/v1") {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "ks-model-")));
   const mirror = await startModelMirror("hold");
   const start = (archive?: string) =>
@@ -915,7 +916,7 @@ async function organizerWithMirror(t: TestContext) {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
   app = await start();
-  const model = { provider: "ollama", base_url: "http://127.0.0.1:11434/v1", model: "test-chat" };
+  const model = { provider: "ollama", base_url: baseUrl, model: "test-chat" };
   const org = async (action: string, data = {}) => (await app.ipc("organizer", { action, ...model, ...data })).result;
   const poll = () => org("poll", { scan: true });
   async function open(name: string) {
@@ -1189,4 +1190,60 @@ test("T1.14: a legacy organizer grant never authorizes a new download and recove
   assert.equal(job.pairs.length, 1);
   assert.deepEqual(mirror.requests, []);
   assert.equal(fs.readFileSync(path.join(old, "minilm.ort"), "utf8"), "old");
+});
+
+test("T1.15: one-shot extraction shares the active lease, promotes a pending note and skips unchanged sources", async t => {
+  const server = await startMockSseServer(({ body }) => {
+    const { source } = JSON.parse(body.messages[1].content);
+    const node = { key: "n", kind: "fact", topic: "记录", content: source[0][1], line_start: 1, line_end: 1, edges: [], concepts: [] };
+    return openAiSseChunks({ toolCalls: [{ id: "extract", name: ORGANIZE, args: { nodes: [node], review: "" } }] });
+  });
+  t.after(() => server.close());
+  const relay = createHostRelay(() => ({ baseUrl: server.baseUrl, apiKey: "" }));
+  const { open, org, poll, until } = await organizerWithMirror(t, server.baseUrl);
+  const project = await open("queue");
+  const enqueue = (...sources: string[]) => org("enqueue", { sources });
+  const next = async () => (await until(s => !!s.job)).job as OrganizerJob;
+  async function apply(job: OrganizerJob) {
+    assert.equal(job.phase, "extract");
+    const decoder = organizerDecoder(job);
+    const reply = await relay("openai_chat", organizerRequest(job, "test-chat", "zh"), decoder.data);
+    return org("apply", { token: job.token, proposal: decoder.result(reply.status, reply.body), confirmed: job.manual });
+  }
+
+  const once = "sources/once.md";
+  fs.writeFileSync(path.join(project, "once.md"), "春季适合播种。");
+  const initial = await enqueue(once);
+  assert.equal(initial.enabled, false);
+  assert.equal(initial.manual, 1);
+  const single = await next();
+  assert.equal(single.manual, true);
+  assert.equal((await apply(single)).manual, 0);
+  assert.equal((await enqueue(once)).enqueue.skipped, 1);
+  fs.writeFileSync(path.join(project, "once.md"), "此后修改不在授权内。");
+
+  fs.mkdirSync(path.join(project, "Inbox"));
+  const [a, b, c] = ["轻轨延长运营。", "展览暂停开放。", "预算已经批复。"].map((text, index) => {
+    fs.writeFileSync(path.join(project, "Inbox", index + ".md"), text);
+    return `sources/Inbox/${index}.md`;
+  });
+  await org("configure", { enabled: true, folder: "Inbox", retrieval: "off" });
+  const active = await next();
+  assert.equal(active.path, a);
+  const promoted = await enqueue(a, c);
+  assert.deepEqual(promoted.enqueue, { queued: 1, reused: 1, skipped: 0 });
+  assert.equal(promoted.progress.total - promoted.progress.extracted, 3);
+  assert.equal((await poll()).job, undefined, "the current request keeps its lease");
+  await apply(active);
+  const priority = await next();
+  assert.equal(priority.path, c);
+  assert.equal(priority.manual, true);
+  await apply(priority);
+  const resumed = await next();
+  assert.equal(resumed.path, b);
+  assert.ok(!resumed.manual);
+  assert.equal((await apply(resumed)).progress.extracted, promoted.progress.extracted + 3);
+  assert.equal((await enqueue(a, b, c)).enqueue.skipped, 3);
+  assert.equal((await poll()).job, undefined);
+  assert.deepEqual(server.requests.map(req => JSON.parse(req.body.messages[1].content).path), [once, a, c, b]);
 });

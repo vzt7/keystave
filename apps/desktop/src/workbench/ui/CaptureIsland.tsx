@@ -4,7 +4,7 @@ import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { Button } from "#components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
-import { captureScope, captureStore, emptyCapture, patchCapture, showChat } from "../agent/captureStore.ts";
+import { captureScope, captureStore, emptyCapture, modelIdentity, patchCapture, showChat } from "../agent/captureStore.ts";
 import { organizerStore } from "../agent/organizer.ts";
 import { destinationOf, includes, selectionOf } from "../agent/organizerFolders.ts";
 import { saveNote } from "../agent/saveNote.ts";
@@ -17,7 +17,7 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { expandRightDrawer, setStageMode } from "../drawer/rightDrawer.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
-import { modelIdentity, OrganizerDialog } from "./OrganizerDialog.tsx";
+import { OrganizerDialog } from "./OrganizerDialog.tsx";
 import { organizerBadge, OrganizerRibbonButton, organizerStatus } from "./OrganizerStatus.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
@@ -141,7 +141,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
           </TabsList>
         </Tabs>
         <button type="button" className="ks-status-chip" data-tone={badge.tone} id="organizer-settings"
-          aria-haspopup="dialog" disabled={locked || !state} title={locked ? t("capture.locked") : t("organizer.title")}
+          aria-haspopup="dialog" disabled={locked || !state} title={locked ? t("capture.locked") : t("organizer.extraction")}
           onClick={edit}>
           <span aria-live="polite">{status}</span><Icon name="sliders" />
         </button>
@@ -181,7 +181,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
         </>
       )}
       {dialog?.scope === scope && dialog.model === modelIdentity(snapshot) && !locked && state && (
-        <OrganizerDialog view={dialog.view} state={state} snapshot={snapshot} badge={badge}
+        <OrganizerDialog view={dialog.view} initialPaths={dialog.selected} state={state} snapshot={snapshot} badge={badge}
           close={() => { if (dialogStore.getState().organizer === dialog) dialogStore.setState({ organizer: null }); }}
           openSource={path => void openSource(scope, path)} />
       )}

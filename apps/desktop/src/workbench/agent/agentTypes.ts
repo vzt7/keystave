@@ -27,6 +27,8 @@ export interface AgentActionChip {
     | "confirm_onboard_execute";
   label: string;
   value: string;
+  /** Explicit scan selection for the extraction picker. A project-wide scan preselects nothing. */
+  sources?: string[];
   extra?: string;
   accent?: "gold" | "emerald" | "indigo" | "rose";
   done?: boolean;

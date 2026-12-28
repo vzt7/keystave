@@ -45,6 +45,8 @@ ipc_contract! {
         entire: Option<bool>,
         previous: Option<String>,
         new_folder: Option<bool>,
+        sources: Option<Vec<String>>,
+        confirmed: Option<bool>,
         scan: Option<bool>,
         retrieval: Option<String>,
         proposal: Option<Value>,

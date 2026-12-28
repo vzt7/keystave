@@ -387,8 +387,7 @@ export function AgentMenusIsland({
               {effort && modelSwitcherOpen && (
                 <>
                   <div className="ap-model-switcher-divider" role="separator" />
-                  <EffortRails key={JSON.stringify([effByok.provider, effByok.model, effort.levels])}
-                    provider={effByok.provider} model={effByok.model} baseUrl={effByok.base_url} options={effort} />
+                  <EffortRails provider={effByok.provider} model={effByok.model} baseUrl={effByok.base_url} options={effort} />
                 </>
               )}
               <div className="ap-model-switcher-divider" role="separator" />

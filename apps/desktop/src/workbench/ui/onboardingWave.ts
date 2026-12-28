@@ -1,12 +1,11 @@
-// A fixed dot grid with a moving band of light. Positions are in CSS pixels.
+// Dot positions and radii are in CSS pixels.
 const HERO = { width: 117, height: 48, columns: 20, rows: 4, start: 6.5, span: 102, pitch: 4.18 };
-const RAIL = { width: 210, height: 26, columns: 45, rows: 3, start: 4, span: 202, pitch: 3.55 };
+const RAIL = { width: 210, height: 26, columns: 44 };
 const SCALE = 4; // Supersample the subpixel dots even on low-density displays.
 const TAU = 2 * Math.PI;
 const ENTRY_SECONDS = 1.34;
 const MINT = { main: "#9de3d6", shadow: "#aac9db", crest: "#d9fdf1", flash: "#fcfffe" };
 const GRAY = { main: "#b8b6b1", shadow: "#aba9b1", crest: "#d1cec7", flash: "#dbdad3" };
-const PEARL = { main: "#fffefa", shadow: "#eeeaff", crest: "#fff", flash: "#fff" };
 
 function smoothStep(value: number, start: number, end: number) {
   const t = Math.max(0, Math.min(1, (value - start) / (end - start)));
@@ -17,8 +16,9 @@ function bell(distance: number, width: number) {
   return Math.exp(-(distance * distance) / (width * width));
 }
 
-function drawWave(ctx: CanvasRenderingContext2D, linked: boolean, seconds: number, grid: typeof HERO) {
-  const palette = grid === RAIL ? PEARL : linked ? MINT : GRAY;
+function drawOnboardingWave(ctx: CanvasRenderingContext2D, linked: boolean, seconds: number) {
+  const grid = HERO;
+  const palette = linked ? MINT : GRAY;
   const entry = seconds / ENTRY_SECONDS;
   ctx.clearRect(0, 0, grid.width, grid.height);
 
@@ -64,16 +64,70 @@ function drawWave(ctx: CanvasRenderingContext2D, linked: boolean, seconds: numbe
   }
 }
 
+// A fine, receding ripple crosses a wider ribbon. Fixed column weights vary
+// the size of the dots without adding random noise between frames.
+const railColumns = Array.from({ length: RAIL.columns + 1 }, (_, i) => ({
+  x: 4 + (RAIL.width - 8) * i / RAIL.columns,
+  phase: TAU * 1.8 * i / RAIL.columns,
+  weight: 0.5 + 0.5 * Math.sin(i * 13.7 + 2 * Math.cos(i * 5.1)),
+}));
+
+function pearl(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number) {
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+}
+
+function drawEffortWave(ctx: CanvasRenderingContext2D, seconds: number, foreground: string, background: string) {
+  ctx.clearRect(0, 0, RAIL.width, RAIL.height);
+  const mid = RAIL.height / 2;
+  for (const { x, phase, weight } of railColumns) {
+    const back = phase * 0.83 + 0.72 * seconds;
+    const echo = mid + 5.9 * Math.sin(back);
+    ctx.fillStyle = background;
+    pearl(ctx, x + 2, echo, 0.68 + 0.3 * weight, 0.42 + 0.18 * Math.cos(back));
+    pearl(ctx, x + 1, echo + 3.4, 0.55, 0.28);
+
+    const angle = phase - 1.07 * seconds;
+    const crest = mid + 4.5 * Math.sin(angle) + 1.2 * Math.sin(1.7 * angle + 0.5 * seconds);
+    const tilt = Math.cos(angle);
+    const pitch = 3.5 + 0.7 * tilt;
+    const shine = (0.5 + 0.5 * Math.cos(1.9 * phase - 2.6 * seconds)) ** 5;
+    ctx.fillStyle = foreground;
+    for (let row = -2; row <= 2; row++) {
+      const depth = Math.abs(row);
+      const y = crest + pitch * row;
+      const intensity = (1 - 0.36 * depth) * (0.52 + 0.48 * weight);
+      const radius = 0.39 + intensity * (0.92 + 0.56 * shine);
+      const alpha = Math.min(1, intensity * (0.94 + 0.5 * shine)) * smoothStep(Math.min(y, RAIL.height - y), 0, 3);
+      const px = x + row * tilt + (weight - 0.5) * depth;
+      if (row === 0 && shine > 0.03) pearl(ctx, px, y, 2.3 * radius, 0.16 * alpha * shine);
+      pearl(ctx, px, y, radius, alpha);
+    }
+  }
+}
+
 export function startOnboardingWave(canvas: HTMLCanvasElement, linked: boolean) {
-  return startWave(canvas, linked, HERO, 0);
+  return startWave(canvas, HERO, 0, (ctx, seconds) => drawOnboardingWave(ctx, linked, seconds))?.stop;
 }
 
 export function startEffortWave(canvas: HTMLCanvasElement, offset: number) {
-  // The slider opens on a settled ripple, without replaying the welcome sweep.
-  return startWave(canvas, true, RAIL, ENTRY_SECONDS + offset);
+  const fill = canvas.closest(".ap-effort-fill");
+  if (!fill) return;
+  // These computed styles stay live through CSS color transitions, including
+  // reversals. Sample each layer once per frame without restarting the wave.
+  const foreground = getComputedStyle(canvas);
+  const background = getComputedStyle(fill);
+  return startWave(canvas, RAIL, ENTRY_SECONDS + offset, (ctx, seconds) => {
+    drawEffortWave(ctx, seconds, foreground.color, background.color);
+  });
 }
 
-function startWave(canvas: HTMLCanvasElement, linked: boolean, grid: typeof HERO, initial: number) {
+function startWave(
+  canvas: HTMLCanvasElement, grid: { width: number; height: number }, initial: number,
+  draw: (ctx: CanvasRenderingContext2D, seconds: number) => void,
+) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   canvas.width = grid.width * SCALE;
@@ -88,7 +142,7 @@ function startWave(canvas: HTMLCanvasElement, linked: boolean, grid: typeof HERO
     if (now - previous >= 30) {
       seconds += (now - previous) / 1000;
       previous = now;
-      drawWave(ctx, linked, seconds, grid);
+      draw(ctx, seconds);
     }
     frame = requestAnimationFrame(tick);
   };
@@ -97,7 +151,7 @@ function startWave(canvas: HTMLCanvasElement, linked: boolean, grid: typeof HERO
     cancelAnimationFrame(frame);
     if (document.hidden) return;
     if (reduced.matches) seconds = Math.max(seconds, ENTRY_SECONDS);
-    drawWave(ctx, linked, seconds, grid);
+    draw(ctx, seconds);
     previous = performance.now();
     if (!reduced.matches) frame = requestAnimationFrame(tick);
   };
@@ -105,9 +159,14 @@ function startWave(canvas: HTMLCanvasElement, linked: boolean, grid: typeof HERO
   syncPlayback();
   reduced.addEventListener("change", syncPlayback);
   document.addEventListener("visibilitychange", syncPlayback);
-  return () => {
-    cancelAnimationFrame(frame);
-    reduced.removeEventListener("change", syncPlayback);
-    document.removeEventListener("visibilitychange", syncPlayback);
+  return {
+    redrawStill() {
+      if (reduced.matches && !document.hidden) draw(ctx, seconds);
+    },
+    stop() {
+      cancelAnimationFrame(frame);
+      reduced.removeEventListener("change", syncPlayback);
+      document.removeEventListener("visibilitychange", syncPlayback);
+    },
   };
 }

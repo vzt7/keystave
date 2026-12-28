@@ -1310,16 +1310,41 @@ test("the model switcher marks only the sliders at maximum and resets each scope
   expect(calls).toEqual([]);
 });
 
-test("the picker follows the active routed model's effort levels and default", () => {
+test("the picker updates levels and defaults in place so both rails can animate across models", () => {
   const { slider, switchTo, popup } = openEffortSwitcher("codex/gpt-6-luna");
+  const rails = () => Array.from(popup.querySelectorAll(".ap-effort-fill, .ap-effort-travel"));
+  const original = rails();
+  expect(original).toHaveLength(4);
   const labels = () => Array.from(popup.querySelectorAll(".ap-effort-heading span"), el => el.textContent);
   expect(labels()).toEqual(["低", "中", "高", "超高", "最高"]);
   expect([slider("chat").value, slider("extract").value]).toEqual(["1", "1"]);
   switchTo("opencode-go/deepseek-v4.1-flash");
+  original.forEach((element, index) => expect(rails()[index]).toBe(element));
   expect(labels()).toEqual(["低", "高", "最高"]);
   expect([slider("chat").value, slider("extract").value]).toEqual(["1", "0"]);
   switchTo("codex/gpt-6-luna-custom");
   expect(popup.querySelector(".ap-effort-row")).toBeNull();
+});
+
+test("effort taps glide, real drags follow the pointer and a model change cancels the drag", () => {
+  const { slider, switchTo } = openEffortSwitcher("codex/gpt-6-luna");
+  const input = slider("chat");
+  const row = input.closest<HTMLElement>(".ap-effort-row")!;
+  const axis = row.querySelector<HTMLElement>(".ap-effort-axis")!;
+  axis.getBoundingClientRect = () => new DOMRect(0, 0, 200, 26);
+  input.setPointerCapture = vi.fn();
+  const pointer = { button: 0, pointerId: 1, isPrimary: true };
+  fireEvent.pointerDown(input, { ...pointer, clientX: 200 });
+  expect(row.dataset.max).toBe("true");
+  expect(row.dataset.dragging).toBe("false");
+  fireEvent.pointerMove(input, { ...pointer, clientX: 150 });
+  expect(row.dataset.dragging).toBe("true");
+  expect(input.value).toBe("3");
+  switchTo("opencode-go/deepseek-v4.1-flash");
+  expect(row.dataset.dragging).toBe("false");
+  fireEvent.pointerUp(input, { ...pointer, clientX: 200 });
+  expect(input.value).toBe("1");
+  expect(document.body.classList.contains("ks-effort-dragging")).toBe(false);
 });
 
 test("the effort picker restores only valid per-model choices and hides for unsupported models", () => {

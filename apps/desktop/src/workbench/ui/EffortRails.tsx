@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Icon } from "#components/icon";
 import { getEffort, setEffort, type EffortOptions, type EffortScope } from "../../reasoningEffort.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -47,20 +47,28 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
   const saved = getEffort(provider, model, scope, baseUrl);
   const current = saved ?? (chat ? defaultLevel : extractDefault ?? defaultLevel);
   const last = levels.length - 1;
-  const [preview, setPreview] = useState<ReturnType<typeof magneticPosition> | null>(null);
+  const [preview, setPreview] = useState<(ReturnType<typeof magneticPosition> & { moved: boolean }) | null>(null);
   const index = preview?.index ?? levels.indexOf(current);
   const position = preview?.position ?? index / last;
+  const atMax = position === 1;
   const level = t(`effort.${levels[index]}`);
   const label = t(chat ? "effort.chatLabel" : "effort.extractLabel");
   const reset = t(chat ? "effort.resetChat" : "effort.resetExtract");
   const wave = useRef<HTMLCanvasElement>(null);
+  const playback = useRef<ReturnType<typeof startEffortWave>>(undefined);
   const rail = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLSpanElement>(null);
-  const drag = useRef<{ id: number; offset: number; anchor: number | null; moved: boolean; start: number } | null>(null);
-  const filled = position > 0;
+  const drag = useRef<{ id: number; offset: number; moved: boolean; start: number } | null>(null);
+  // Keep the ripple's clock and backing store for the lifetime of the open
+  // picker. Crossing the first stop must not clear the canvas mid-gesture.
   useEffect(() => {
-    if (filled && wave.current) return startEffortWave(wave.current, chat ? 0 : 2.1);
-  }, [chat, filled]);
+    if (!wave.current) return;
+    playback.current = startEffortWave(wave.current, chat ? 0 : 2.1);
+    return playback.current?.stop;
+  }, [chat]);
+  useLayoutEffect(() => {
+    playback.current?.redrawStill();
+  }, [atMax]);
 
   function cancel() {
     if (!drag.current) return;
@@ -69,6 +77,12 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
     highlight(null);
     setPreview(null);
   }
+
+  // Keep both rails mounted to interpolate between models, but never carry a
+  // pointer gesture over to a different model or a revised set of levels.
+  useLayoutEffect(() => {
+    cancel();
+  }, [provider, model, baseUrl, levels]);
 
   useEffect(() => {
     window.addEventListener("blur", cancel);
@@ -98,20 +112,14 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
       next.position = next.index / last;
       next.locked = true;
     }
-    if (next.locked && active.anchor !== next.index) {
-      settle();
-      active.anchor = next.index;
-    } else if (!next.locked && Math.abs(raw * last - next.index) > 0.33) {
-      active.anchor = null;
-    }
     highlight(next.index);
-    setPreview(next);
+    setPreview({ ...next, moved: active.moved });
     return next;
   }
 
   return (
-    <div className="ap-effort-row" data-scope={scope} data-max={position === 1}
-      data-dragging={!!preview} data-locked={preview?.locked ?? true}
+    <div className="ap-effort-row" data-scope={scope} data-max={atMax}
+      data-dragging={preview?.moved ?? false} data-locked={preview?.locked ?? true}
       style={{ "--effort-position": position } as CSSProperties}>
       <div className="ap-effort-label" title={chat ? label : t("organizer.sharedEffort")}>
         <Icon name={chat ? "chat" : "extractNodes"} />
@@ -121,19 +129,25 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
       </div>
       <div className="ap-effort-slider">
         <div className="ap-effort-track" aria-hidden="true">
-          <canvas ref={wave} />
-          <div className="ap-effort-travel" />
+          <div className="ap-effort-ticks">
+            {levels.map((key, i) => <i key={key} style={{ left: `${100 * i / last}%` }} />)}
+          </div>
         </div>
         <div className="ap-effort-axis" ref={rail} aria-hidden="true">
-          {levels.map((key, i) => <i key={key} hidden={i / last <= position} style={{ left: `${100 * i / last}%` }} />)}
-          <div className="ap-effort-travel"><span ref={knob} /></div>
+          <div className="ap-effort-travel" onTransitionEnd={e => {
+            if (e.target === e.currentTarget && e.propertyName === "transform" && (!preview || preview.locked)) settle();
+          }}>
+            <div className="ap-effort-fill">
+              <div className="ap-effort-surface"><canvas ref={wave} /></div>
+            </div>
+            <span ref={knob} />
+          </div>
         </div>
         <input type="range" min={0} max={last} step={1} value={index} aria-label={label}
           aria-valuetext={saved === null && !preview ? tf("effort.implicit", { level }) : level}
           onChange={e => {
             if (drag.current) return;
             setEffort(provider, model, scope, levels[e.currentTarget.valueAsNumber], baseUrl);
-            settle();
           }}
           onPointerDown={e => {
             if (e.button !== 0 || drag.current || e.isPrimary === false) return;
@@ -144,7 +158,7 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
             const rect = knob.current!.getBoundingClientRect();
             const dx = e.clientX - rect.left - rect.width / 2;
             const offset = Math.abs(dx) <= rect.width / 2 ? dx : 0;
-            drag.current = { id: e.pointerId, offset, start: e.clientX, moved: false, anchor: index };
+            drag.current = { id: e.pointerId, offset, start: e.clientX, moved: false };
             document.body.classList.add("ks-effort-dragging");
             move(e);
           }}
@@ -154,7 +168,6 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
             const next = move(e);
             if (next && (drag.current.moved || next.index !== levels.indexOf(current))) {
               setEffort(provider, model, scope, levels[next.index], baseUrl);
-              if (!next.locked) settle();
             }
             cancel();
           }}

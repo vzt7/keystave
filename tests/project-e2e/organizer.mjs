@@ -86,14 +86,53 @@ async function chooseEffort(page, output) {
   await chat.locator("input").press("End");
   const axis = extract.locator(".ap-effort-axis");
   const { x, y, width, height } = await axis.boundingBox();
+  const wave = await extract.locator("canvas").evaluateHandle(canvas => {
+    let resets = 0;
+    const observer = new MutationObserver(records => { resets += records.length; });
+    observer.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
+    return () => {
+      observer.disconnect();
+      return canvas.isConnected && resets === 0;
+    };
+  });
   await page.mouse.move(x, y + height / 2);
   await page.mouse.down();
-  await page.mouse.move(x + width * 0.46, y + height / 2, { steps: 8 });
+  for (const position of [1, 0, 1, 0, 0.46]) {
+    await page.mouse.move(x + width * position, y + height / 2, { steps: 4 });
+    assert.ok(await extract.evaluate(row => {
+      const rect = selector => row.querySelector(selector).getBoundingClientRect();
+      const thumb = rect(".ap-effort-travel span");
+      const edge = rect(".ap-effort-fill").right;
+      return Math.abs(edge - thumb.left - thumb.width / 2) < 0.5 &&
+        Math.abs(rect("canvas").left - rect(".ap-effort-track").left) < 0.5 &&
+        getComputedStyle(row.querySelector(".ap-effort-travel")).transitionDuration === "0s";
+    }), "The fill must stay under the thumb and the wave must stay anchored during fast reversals");
+  }
+  assert.ok(await wave.evaluate(unchanged => unchanged()), "Reaching the first stop reset the wave bitmap");
+  await wave.dispose();
   assert.equal(await extract.getAttribute("data-locked"), "true");
   await page.mouse.up();
   assert.equal(await extract.locator("input").inputValue(), "2");
   assert.equal(await chat.getAttribute("data-max"), "true");
   assert.equal(await extract.getAttribute("data-max"), "false");
+  // A stationary wave still has to change color when the selected level changes.
+  const particles = () => chat.locator("canvas").evaluate(canvas => {
+    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    let warmth = 0, opacity = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      warmth += (data[i] - data[i + 2]) * data[i + 3];
+      opacity += data[i + 3];
+    }
+    return { warmth, opacity };
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await chat.locator("input").press("ArrowLeft");
+  const blue = await particles();
+  await chat.locator("input").press("End");
+  const gold = await particles();
+  assert.ok(blue.warmth < 0 && gold.warmth > 0, "Particles should follow the fill from blue to gold");
+  assert.equal(blue.opacity, gold.opacity, "Reduced motion should keep the same dot pattern");
+  await page.emulateMedia({ reducedMotion: null });
   await page.mouse.move(8, 8);
   await menu.screenshot({ path: path.join(output, "01-effort.png"), animations: "disabled" });
   assert.ok(await menu.evaluate(el => el.scrollWidth === el.clientWidth), "The thumb widened the menu");

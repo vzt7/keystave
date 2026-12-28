@@ -1437,6 +1437,8 @@
   .ap-effort-row:is(:hover, :focus-within) button { opacity: 1; }
   .ap-effort-label button:hover svg { color: var(--text-primary); }
   .ap-effort-slider {
+    --effort-slide: transform 320ms cubic-bezier(.25, .55, .25, 1);
+    --effort-tint: 480ms cubic-bezier(.33, 0, .25, 1);
     height: 44px;
     display: grid;
     align-items: center;
@@ -1446,6 +1448,8 @@
     overflow: clip;
     overflow-clip-margin: 3px;
   }
+  /* The pointer already supplies every frame. Resume easing on release. */
+  .ap-effort-row[data-dragging="true"] .ap-effort-slider { --effort-slide: none; }
   .ap-effort-slider > .ap-effort-axis, .ap-effort-track { grid-area: 1 / 1; }
   .ap-effort-track {
     margin: 0 3px;
@@ -1453,41 +1457,79 @@
     height: 26px;
     border-radius: 13px;
     overflow: hidden;
-    background: #2a96fa;
-    background: linear-gradient(105deg, light-dark(#235ed2, #2d64ea), light-dark(#1887e4, #2a96fa) 56%, light-dark(#37b4f1, #55c9ff));
+    background: #2d2d35;
+    background: light-dark(#e9e9ee, #2d2d35);
   }
-  .ap-effort-track::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: #ff9c33;
-    background: linear-gradient(105deg, light-dark(#cf622e, #dc692c), light-dark(#ec8a28, #ff9c33) 52%, light-dark(#ffb641, #ffca63));
-    opacity: 0;
-    transition: opacity var(--dur-interactive) var(--ease-interactive);
-  }
-  .ap-effort-row[data-max="true"] .ap-effort-track::before { opacity: 1; }
-  .ap-effort-track canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* The ivory thumb and the right edge of the reveal share one transform.
+     Counter-translate the artwork so its dots stay anchored to the track. */
   .ap-effort-travel {
     position: absolute;
     inset: 0;
     transform: translate3d(calc(var(--effort-position, 0) * 100%), 0, 0);
-    transition: transform var(--dur-hover-pill) var(--ease-spatial);
+    transition: var(--effort-slide);
   }
-  .ap-effort-track .ap-effort-travel { inset-inline: 15px; }
-  .ap-effort-track .ap-effort-travel::after {
+  .ap-effort-fill {
+    position: absolute;
+    inset: 0 100% 0 auto;
+    width: calc(100% + 15px);
+    overflow: hidden;
+    color: #8ad8ff;
+    color: light-dark(#9edfff, #8ad8ff);
+    transition: color var(--effort-tint);
+  }
+  .ap-effort-surface {
+    position: absolute;
+    inset: 0 -15px 0 0;
+    overflow: hidden;
+    border-radius: 13px;
+    transform: translate3d(calc((1 - var(--effort-position, 0)) * (100% - 30px)), 0, 0);
+    transition: var(--effort-slide);
+  }
+  .ap-effort-surface::before {
     content: "";
     position: absolute;
-    inset: 0 -16px 0 0;
-    background: #2d2d35;
-    background: light-dark(#e9e9ee, #2d2d35);
+    inset: 0 -200% 0 0;
+    /* The first and last thirds are the two resting gradients. */
+    background: linear-gradient(105deg, #2d64ea, #55c9ff 34%, #dc692c 66%, #ffca63);
+    background-image: linear-gradient(105deg,
+      light-dark(#235ed2, #2d64ea), light-dark(#1887e4, #2a96fa) 18%, light-dark(#37b4f1, #55c9ff) 34%,
+      light-dark(#ffb641, #ffda91) 55%, light-dark(#cf622e, #dc692c) 66%,
+      light-dark(#ec8a28, #ff9c33) 84%, light-dark(#ffb641, #ffca63)
+    );
+    transform: translate3d(0, 0, 0);
+    transition: transform var(--effort-tint);
   }
-  .ap-effort-row[data-dragging="true"] .ap-effort-travel { transition-duration: 42ms; }
-  .ap-effort-row[data-dragging="true"][data-locked="true"] .ap-effort-travel { transition-duration: 78ms; }
-  .ap-effort-axis i {
+  .ap-effort-row[data-max="true"] .ap-effort-surface::before { transform: translate3d(calc(-200% / 3), 0, 0); }
+  .ap-effort-surface canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(#ffffff1a, transparent 45%, #17163724);
+    color: #ade4ff;
+    color: light-dark(#bdeaff, #ade4ff);
+    transition: color var(--effort-tint);
+  }
+  .ap-effort-row[data-max="true"] .ap-effort-fill {
+    color: #ffd280;
+    color: light-dark(#ffdd92, #ffd280);
+  }
+  .ap-effort-row[data-max="true"] .ap-effort-surface canvas {
+    color: #ffe6ab;
+    color: light-dark(#ffebbb, #ffe6ab);
+  }
+  /* Ignore a brief pass across the last stop while scrubbing back and forth. */
+  .ap-effort-row[data-dragging="true"] :is(.ap-effort-fill, .ap-effort-surface canvas),
+  .ap-effort-row[data-dragging="true"] .ap-effort-surface::before { transition-delay: 40ms; }
+  .ap-effort-ticks {
+    position: absolute;
+    inset: 50% 15px auto;
+  }
+  .ap-effort-ticks i {
     position: absolute;
     width: 4px;
     height: 4px;
-    margin-left: -2px;
+    margin: -2px;
     border-radius: 50%;
     background: var(--text-secondary);
   }
@@ -1532,7 +1574,8 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .ap-effort-travel, .ap-effort-travel span, .ap-effort-heading .ap-effort-axis span,
-    .ap-effort-label button, .ap-effort-track::before { transition: none !important; }
+    .ap-effort-label button, .ap-effort-fill, .ap-effort-surface, .ap-effort-surface::before,
+    .ap-effort-surface canvas { transition: none !important; }
   }
   @media (pointer: coarse) {
     .ap-effort-label button { opacity: 1; }

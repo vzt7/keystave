@@ -33,7 +33,7 @@ use crate::byok_proxy::{
     self, AgentEnvironmentProbe, ConnectionTest, LlmApi, RelayStreams, StreamOutcome,
 };
 use crate::mcp_http::{self, McpHttpServer};
-use crate::model_catalog::{self, CatalogResult};
+use crate::model_catalog::{Catalog, CatalogAction, CatalogResult, EffortCatalog};
 use crate::plugin_storage;
 use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel, TrayWindow};
 
@@ -87,6 +87,7 @@ struct ShellState {
     relay_streams: Arc<RelayStreams>,
     /// Cached signed release metadata and in-flight install lock for `tauri-plugin-updater`.
     updater_slot: Arc<UpdaterSlot>,
+    model_catalog: Arc<Catalog>,
     /// Set right before an in-app update install / restart so the lightweight-mode exit guard allows shutdown.
     allow_exit: Arc<AtomicBool>,
     release_gate: ReleaseGate,
@@ -154,6 +155,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             last_tray_model: Mutex::new(None),
             relay_streams: Arc::default(),
             updater_slot: Arc::default(),
+            model_catalog: Arc::default(),
             allow_exit,
             release_gate: ReleaseGate::default(),
             extraction_wakeups: Mutex::default(),
@@ -180,6 +182,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             byok_list_models,
             byok_test_connection,
             byok_catalog_models,
+            byok_effort_catalog,
             probe_agent_environment,
             app_update_check,
             app_update_install,
@@ -1189,13 +1192,37 @@ async fn byok_test_connection(
 
 /// The models.dev entries for the settings form's provider (matched by id or Base URL host).
 #[tauri::command]
-async fn byok_catalog_models(provider: String, base_url: String) -> Result<CatalogResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        model_catalog::catalog_models(&provider, &base_url)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("{e:#}"))
+async fn byok_catalog_models(
+    state: State<'_, ShellState>,
+    provider: String,
+    base_url: String,
+) -> Result<CatalogResult, String> {
+    let catalog = Arc::clone(&state.model_catalog);
+    let home = state
+        .bridge
+        .with_controller(|wb| Ok(wb.home_dir.clone()))
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || catalog.models(&home, &provider, &base_url))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Initial reads are local. A separate background call checks host-controlled freshness.
+#[tauri::command]
+async fn byok_effort_catalog(
+    state: State<'_, ShellState>,
+    known: u64,
+    action: CatalogAction,
+) -> Result<EffortCatalog, String> {
+    let catalog = Arc::clone(&state.model_catalog);
+    let home = state
+        .bridge
+        .with_controller(|wb| Ok(wb.home_dir.clone()))
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || catalog.efforts(&home, known, action))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// Probes local model servers (Ollama / LM Studio), env API key presence (booleans only),
@@ -1777,6 +1804,7 @@ mod tests {
                 last_tray_model: Mutex::new(None),
                 relay_streams: Arc::default(),
                 updater_slot: Arc::default(),
+                model_catalog: Arc::default(),
                 allow_exit: Arc::new(AtomicBool::new(false)),
                 release_gate: ReleaseGate::default(),
                 extraction_wakeups: Mutex::default(),
@@ -1803,6 +1831,7 @@ mod tests {
                 byok_list_models,
                 byok_test_connection,
                 byok_catalog_models,
+                byok_effort_catalog,
                 probe_agent_environment,
                 app_update_check,
                 app_update_install,
@@ -1854,6 +1883,45 @@ mod tests {
             "config_revision": snapshot["revisions"]["config"],
             "base_url": snapshot["byok"]["effective_config"]["base_url"],
         })
+    }
+
+    #[test]
+    fn model_catalog_startup_reads_the_seed_and_only_sends_levels_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_shell_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let local = |known: u64| {
+            get_ipc_response(
+                &main,
+                invoke(
+                    "byok_effort_catalog",
+                    json!({"action":"local","known":known}),
+                ),
+            )
+            .unwrap()
+            .deserialize::<Value>()
+            .unwrap()
+        };
+        let initial = local(0);
+        let updated = initial["updated_at"].as_u64().unwrap();
+        assert!(updated > 0);
+        assert!(initial["effort"]["openai-codex"]["models"].is_object());
+        assert!(initial["effort"]["openai"]["models"].is_object());
+        assert!(local(updated)["effort"].is_null());
+        let models = get_ipc_response(
+            &main,
+            invoke(
+                "byok_catalog_models",
+                json!({"provider":"openai","baseUrl":"https://example.test"}),
+            ),
+        )
+        .unwrap()
+        .deserialize::<Value>()
+        .unwrap();
+        assert_eq!(models["provider_id"], "openai");
+        assert!(!models["models"].as_array().unwrap().is_empty());
     }
 
     /// A command that answers next to its snapshot (`agent_tool_call`, `dispatch_builtin_mcp_rpc`)
@@ -2866,6 +2934,7 @@ mod tests {
                 last_tray_model: Mutex::new(None),
                 relay_streams: Arc::default(),
                 updater_slot: Arc::default(),
+                model_catalog: Arc::default(),
                 allow_exit: Arc::new(AtomicBool::new(false)),
                 release_gate: ReleaseGate::default(),
                 extraction_wakeups: Mutex::default(),

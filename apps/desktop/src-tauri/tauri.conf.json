@@ -48,6 +48,7 @@
     ],
     "resources": {
       "icons/Assets.car": "Assets.car",
+      "../model-catalog/LICENSE-MIT": "licenses/models.dev/LICENSE-MIT",
       "../../../assets/organizer/NOTICE": "licenses/organizer/NOTICE",
       "../../../assets/organizer/LICENSE-MIT": "licenses/organizer/LICENSE-MIT",
       "../../../assets/organizer/LICENSE-ORT": "licenses/organizer/LICENSE-ORT",

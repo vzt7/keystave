@@ -22,6 +22,12 @@ DiceBear (@dicebear/core, @dicebear/styles)
            and tooling; CC0 1.0 Universal (Public Domain) for all bundled
            avatar styles imported in apps/desktop/src/entityAvatar.ts.
 
+Models.dev model catalog
+  Source:  https://github.com/anomalyco/models.dev
+  License: MIT License (Copyright (c) 2025 models.dev)
+  Usage:   Filtered model metadata and reasoning options for the desktop app.
+           See apps/desktop/model-catalog/LICENSE-MIT.
+
 Other Third-Party Dependencies
   Keystave builds on open-source Rust crates (Cargo.toml / Cargo.lock) and
   JavaScript/TypeScript packages (apps/desktop/package.json / pnpm-lock.yaml),

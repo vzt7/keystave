@@ -1,3 +1,4 @@
+import "../../testEffortCatalog.ts";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { onAgentComposerKeydown, submitAgentPrompt } from "../agent/agentComposer.ts";

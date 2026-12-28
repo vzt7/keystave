@@ -4,7 +4,7 @@ import { getEffort, setEffort, type EffortOptions, type EffortScope } from "../.
 import { t, tf } from "../core/i18n.ts";
 import { startEffortWave } from "./onboardingWave.ts";
 
-type Props = { provider: string; model: string; options: EffortOptions };
+type Props = { provider: string; model: string; baseUrl: string; options: EffortOptions };
 
 // The inner quarter of each step locks to its center. The curve stays continuous
 // through the midpoint and the pointer can reverse without first releasing.
@@ -38,13 +38,13 @@ export function EffortRails(props: Props) {
   );
 }
 
-function EffortRail({ provider, model, options, scope, highlight }: Props & {
+function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Props & {
   scope: EffortScope;
   highlight: (index: number | null) => void;
 }) {
   const chat = scope === "chat";
   const { levels, defaultLevel, extractDefault } = options;
-  const saved = getEffort(provider, model, scope);
+  const saved = getEffort(provider, model, scope, baseUrl);
   const current = saved ?? (chat ? defaultLevel : extractDefault ?? defaultLevel);
   const last = levels.length - 1;
   const [preview, setPreview] = useState<ReturnType<typeof magneticPosition> | null>(null);
@@ -117,7 +117,7 @@ function EffortRail({ provider, model, options, scope, highlight }: Props & {
         <Icon name={chat ? "chat" : "extractNodes"} />
         {t(`effort.${scope}`)}
         <button type="button" aria-label={reset} title={reset} disabled={saved === null}
-          onClick={() => setEffort(provider, model, scope, null)}><Icon name="undo" /></button>
+          onClick={() => setEffort(provider, model, scope, null, baseUrl)}><Icon name="undo" /></button>
       </div>
       <div className="ap-effort-slider">
         <div className="ap-effort-track" aria-hidden="true">
@@ -132,7 +132,7 @@ function EffortRail({ provider, model, options, scope, highlight }: Props & {
           aria-valuetext={saved === null && !preview ? tf("effort.implicit", { level }) : level}
           onChange={e => {
             if (drag.current) return;
-            setEffort(provider, model, scope, levels[e.currentTarget.valueAsNumber]);
+            setEffort(provider, model, scope, levels[e.currentTarget.valueAsNumber], baseUrl);
             settle();
           }}
           onPointerDown={e => {
@@ -153,7 +153,7 @@ function EffortRail({ provider, model, options, scope, highlight }: Props & {
             if (drag.current?.id !== e.pointerId) return;
             const next = move(e);
             if (next && (drag.current.moved || next.index !== levels.indexOf(current))) {
-              setEffort(provider, model, scope, levels[next.index]);
+              setEffort(provider, model, scope, levels[next.index], baseUrl);
               if (!next.locked) settle();
             }
             cancel();

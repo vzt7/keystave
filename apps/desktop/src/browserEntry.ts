@@ -75,6 +75,7 @@ import { openCreateProjectModal, wireCreateProjectModal } from "./workbench/proj
 import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireSettingsModal } from "./workbench/settings/settingsControls.ts";
 import { openSettingsModalAtTab } from "./workbench/settings/settingsModal.ts";
+import { syncModelCatalog } from "./workbench/settings/byokProbe.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
 import { restorePersistedAppZoom } from "./workbench/settings/appZoom.ts";
 import {
@@ -836,7 +837,9 @@ let hostRevisionFallbackPollTimer: ReturnType<typeof setInterval> | null = null;
 function startWorkbench(): void {
   applyLanguage("zh");
   startDioramaAndBoardLoop();
-  void callIpc("snapshot_state", {});
+  void syncModelCatalog("local").then(() => callIpc("snapshot_state", {}));
+  // Long-lived tray windows may remain open past the next monthly refresh.
+  setInterval(() => void syncModelCatalog("auto"), 24 * 60 * 60 * 1000);
   const scheduleFallbackPoll = (intervalMs: number) => {
     if (hostRevisionFallbackPollTimer !== null) {
       clearInterval(hostRevisionFallbackPollTimer);

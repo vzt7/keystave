@@ -36,12 +36,13 @@ function modelLabel(snapshot: RuntimeSnapshot) {
   return cfg.model + " (" + host + ")";
 }
 
-function ExtractionEffort({ provider, model, disabled }: { provider: string; model: string; disabled: boolean }) {
-  const level = useStore(effortStore, () => getEffort(provider, model, "extract"));
-  const options = effortOptions(provider, model);
+function ExtractionEffort({ provider, model, baseUrl, disabled }: { provider: string; model: string; baseUrl: string; disabled: boolean }) {
+  useStore(effortStore);
+  const level = getEffort(provider, model, "extract", baseUrl);
+  const options = effortOptions(provider, model, baseUrl);
   if (!options) return null;
   return (
-    <Select value={level} disabled={disabled} onValueChange={next => setEffort(provider, model, "extract", next)}>
+    <Select value={level} disabled={disabled} onValueChange={next => setEffort(provider, model, "extract", next, baseUrl)}>
       <SelectTrigger id="organizer-effort" className="ml-auto w-fit" aria-label={t("organizer.effort")}>
         <span className="mr-2 text-muted-foreground">{t("organizer.effort")}</span>
         {t(`effort.${level ?? "default"}`)}
@@ -269,7 +270,7 @@ export function OrganizerDialog(props: Props) {
             </TabsList>
             {overview && !!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
               {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
-            {!needsModel && config?.provider && <ExtractionEffort provider={config.provider} model={config.model} disabled={saving} />}
+            {!needsModel && config?.provider && <ExtractionEffort provider={config.provider} model={config.model} baseUrl={config.base_url} disabled={saving} />}
           </Tabs>}
           {overview && !state.enabled && <div className="ks-org-row justify-between">
             <small>{t("organizer.off")}</small>

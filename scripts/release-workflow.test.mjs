@@ -150,3 +150,17 @@ test("app releases omit E5 and model reruns preserve existing releases and Lates
     if (builds) assert.ok(result.stdout.includes(`release create ${tag} ${name} --target commit-a --latest=false`));
   }
 });
+
+test("only a pending release packs a catalog and all desktop targets consume that same file", () => {
+  const prepare = jobs["prepare-release"].steps;
+  const build = jobs["build-artifacts"].steps;
+  const pack = prepare.find(step => step.run?.includes("--example package_catalog"));
+  const upload = prepare.find(step => step.with?.name === "model-catalog");
+  assert.equal(pack.if, "steps.meta.outputs.should_build == 'true'");
+  assert.equal(upload.if, pack.if);
+  assert.ok(prepare.indexOf(pack) < prepare.indexOf(upload));
+  const download = build.find(step => step.with?.name === upload.with.name);
+  assert.equal(upload.with.path, download.with.path + "/models.json.gz");
+  assert.ok(build.indexOf(download) < build.findIndex(step => step.uses?.startsWith("tauri-apps/")));
+  assert.equal((source.match(/--example package_catalog/g) ?? []).length, 1);
+});

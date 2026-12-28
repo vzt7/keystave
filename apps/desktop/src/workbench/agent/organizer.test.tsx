@@ -1,3 +1,4 @@
+import "../../testEffortCatalog.ts";
 import { afterEach, expect, test, vi } from "vitest";
 import { setEffort } from "../../reasoningEffort.ts";
 import type { TauriChannel } from "../core/ipc.ts";

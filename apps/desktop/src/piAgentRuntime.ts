@@ -1542,6 +1542,7 @@ export class KeystavePiAgentRuntime {
       effort: effortRequestFields(
         this.endpointConfig.provider, turnModelId,
         opts?.selectedSource || opts?.intentOverride === "weave" ? "extract" : "chat",
+        this.endpointConfig.baseUrl,
       ),
       api: this.resolveProviderApi(),
       origin: vaultScope(ctx),

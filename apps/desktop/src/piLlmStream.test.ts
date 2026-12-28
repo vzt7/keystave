@@ -1,3 +1,4 @@
+import "./testEffortCatalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AssistantMessageEventStream } from "../node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js";

@@ -1,3 +1,4 @@
+import "../../testEffortCatalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setEffort } from "../../reasoningEffort.ts";

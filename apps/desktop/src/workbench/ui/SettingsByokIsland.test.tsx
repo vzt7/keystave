@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { Toaster, toast } from "#components/ui/toast";
 import { HUD_PORTAL_ID } from "#lib/portal";
+import { effortOptions, effortRequestFields, effortStore, installEffortCatalog, setEffort } from "../../reasoningEffort.ts";
+import { syncModelCatalog } from "../settings/byokProbe.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -142,6 +144,7 @@ afterEach(() => {
   wb.SNAP = null;
   resetByokSyncStateForTest();
   resetByokSettingsStoreForTest();
+  effortStore.setState(effortStore.getInitialState(), true);
 });
 
 test("the composer and active connection show the selected model without counting alternatives", () => {
@@ -629,4 +632,74 @@ test("a rejected IPC request releases Save and keeps a retryable form without th
   const save = calls.find(c => c.command === "configure_byok_provider")!;
   expect(save.payload).toMatchObject({ model: "draft-model", base_url: "http://127.0.0.1:9901/v1" });
   expect(save.payload.api_key).toBeUndefined();
+});
+
+function catalog(updated_at: number, values: string[], stale = false) {
+  return { updated_at, stale, effort: {
+    "provider-a": { api: "https://gateway.test/a", models: { "new-id": values, "switch-only": [] } },
+    "provider-b": { api: "https://gateway.test/b", models: { "new-id": ["none", "high"], "switch-only": ["low", "high"] } },
+  } };
+}
+
+test("catalog update refreshes both scopes without probing the endpoint or overwriting a draft", async () => {
+  const base = "https://gateway.test/a";
+  installEffortCatalog(catalog(20, ["low", "high"]));
+  setEffort("openai-compatible", "new-id", "chat", "high", base);
+  setEffort("openai-compatible", "new-id", "extract", "low", base);
+  byokSettingsStore.setState({ baseUrl: base, modelInput: "unsaved", apiKey: "draft-key" });
+  const tauri = (window as unknown as { __TAURI__: { core: {
+    invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+  } } }).__TAURI__;
+  const original = tauri.core.invoke;
+  let finish!: (value: unknown) => void;
+  const pending = new Promise<unknown>(resolve => { finish = resolve; });
+  tauri.core.invoke = async (cmd, args) => {
+    if (cmd !== "byok_effort_catalog") return original(cmd, args);
+    calls.push({ command: cmd, payload: args });
+    return pending;
+  };
+  render(<><SettingsByokIsland /><Toaster /></>);
+  const button = document.getElementById("byok-update-catalog-btn") as HTMLButtonElement;
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(button.disabled).toBe(true);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(calls).toEqual([{ command: "byok_effort_catalog", payload: { known: 20, action: "manual" } }]);
+  await act(async () => finish(catalog(30, ["low", "medium"])));
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(calls.map(c => c.command)).toEqual(["byok_effort_catalog", "byok_catalog_models"]);
+  expect(byokSettingsStore.getState()).toMatchObject({ modelInput: "unsaved", apiKey: "draft-key" });
+  expect(document.querySelector("#settings-model-catalog time")?.getAttribute("datetime")).toBe(new Date(30_000).toISOString());
+  expect(installEffortCatalog(catalog(15, ["low", "high"]))).toBe(false);
+  expect(effortOptions("openai-compatible", "new-id", base)?.levels).toEqual(["low", "medium"]);
+  expect(effortOptions("openai-compatible", "new-id", "https://gateway.test/b/")?.levels).toEqual(["none", "high"]);
+  expect(effortOptions("openai-compatible", "switch-only", base)).toBeNull();
+  expect(effortRequestFields("openai-compatible", "new-id", "chat", base)).toEqual({});
+  expect(effortRequestFields("openai-compatible", "new-id", "extract", base)).toEqual({ reasoning_effort: "low" });
+  tauri.core.invoke = async () => { throw new Error("offline"); };
+  fireEvent.click(button);
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(effortStore.getState().updatedAt).toBe(30);
+  expect(document.body.textContent).toContain("更新失败，已保留当前目录");
+  setEffort("openai-compatible", "new-id", "chat", null, base);
+  setEffort("openai-compatible", "new-id", "extract", null, base);
+});
+
+test("a stale local catalog is immediately usable while an automatic update is pending", async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise<unknown>(resolve => { finish = resolve; });
+  const actions: unknown[] = [];
+  (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: {
+    invoke: async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "byok_effort_catalog") throw new Error(cmd);
+      actions.push(args.action);
+      return args.action === "local" ? catalog(10, ["low", "high"], true) : pending;
+    },
+  } };
+  await syncModelCatalog("local");
+  expect(actions).toEqual(["local", "auto"]);
+  expect(effortStore.getState().updatedAt).toBe(10);
+  expect(effortOptions("openai-compatible", "provider-a/new-id")?.levels).toEqual(["low", "high"]);
+  finish(catalog(20, ["low", "medium", "high"]));
+  await waitFor(() => expect(effortStore.getState().updatedAt).toBe(20));
 });

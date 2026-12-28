@@ -20,6 +20,8 @@ Detailed guide to capturing notes, configuring Auto-extract, matching options, e
 
 **Choose how to extract.** Click the sparkle icon above Settings in the lower left to open **Extraction**. Both modes turn source notes into points with citations on the canvas. They share one queue and one progress display.
 
+**Model catalog.** In **Settings → Models**, **Update model catalog** refreshes public model names and reasoning options from models.dev. **Fetch** asks your configured provider which models you can use. The date beside models.dev shows when the active catalog was downloaded. Keystave uses the newer of its built-in and downloaded copies, even after an upgrade. It refreshes automatically when neither copy is usable or the newer copy is over a month old. You can keep working offline.
+
 **Reasoning effort.** Click the model name in Chat to adjust **Chat** and **Extraction** separately. The sliders appear when Keystave recognizes the selected model ID and knows its effort levels. A custom alias may hide them. Drag either slider or use the arrow keys. The highest level turns amber. Manual and automatic extraction use the same setting, which you can also change in **Extraction**. A change takes effect on the next request. Keystave remembers each model’s choices on this device. Use the reset button beside either slider to restore its default.
 
 - **Manual extraction** lets you search and select notes for a one-time pass. Confirm the selection to send the saved notes to your model and write the results by topic. With **Confirm Writes**, review each note’s proposal before allowing or skipping it. You can also copy instructions for an external MCP agent. The selection leaves your automatic permissions unchanged.

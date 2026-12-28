@@ -17,6 +17,8 @@ Each project has one explicit user directory. The application home (`~/.keystave
 ├── plugins.json.lock                # Cross-process lock for global plugin state merges
 ├── config.toml                      # Non-secret global preferences: router routing & api_key_env, permissions, default_theme (0600)
 ├── secrets.enc                      # AES-256-GCM host secrets (BYOK keys, embedding_api_key & MCP HTTP bearer token; master key in macOS Keychain / Windows DPAPI / Linux Secret Service; 0600 secrets.toml fallback when no OS keyring is available; legacy config.toml keys auto-migrate & scrub)
+├── model-catalog-v1.json.gz         # Public models.dev snapshot shared by all projects
+├── model-catalog.lock               # Cross-process catalog refresh lock
 ├── models/<model-id>/               # Verified E5 files shared across projects, with an adjacent install lock
 ├── model-download-consent            # Exact model revision authorized for download by this user
 ├── modes/*.yml                      # Global user mode library (schemas-and-modes.md §2)

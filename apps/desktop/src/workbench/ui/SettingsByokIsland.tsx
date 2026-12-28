@@ -24,7 +24,8 @@ import {
   openByokModelCombobox,
   resolveByokComboboxData,
 } from "../settings/byokModelCombobox.ts";
-import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts";
+import { effortStore } from "../../reasoningEffort.ts";
+import { refreshByokModels, syncModelCatalog, testByokConnection } from "../settings/byokProbe.ts";
 import {
   addByokModel,
   commitByokApiKey,
@@ -70,6 +71,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
   const zh = lang === "zh";
 
   const comboboxAnchorRef = useRef<HTMLDivElement | null>(null);
+  const catalogDate = useStore(effortStore, state => state.updatedAt);
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const portalRef = useRef<HTMLDivElement | null>(null);
   const policySwitchRef = useRef<HTMLDivElement | null>(null);
@@ -916,6 +918,23 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="ks-settings-row mb-3" id="settings-model-catalog">
+        <div className="ks-settings-title-line flex-wrap">
+          <span className="ks-settings-title">models.dev</span>
+          {catalogDate > 0 && (
+            <time className="text-xs text-muted-foreground" dateTime={new Date(catalogDate * 1000).toISOString()}>
+              {new Date(catalogDate * 1000).toLocaleDateString(zh ? "zh-CN" : "en-US", { dateStyle: "medium" })}
+            </time>
+          )}
+        </div>
+        <button type="button" className="ks-btn ks-settings-ghost-btn ks-byok-probe-btn"
+          id="byok-update-catalog-btn" disabled={state.updatingCatalog} aria-busy={state.updatingCatalog}
+          onClick={() => void syncModelCatalog("manual")}>
+          <Icon name="sync" className="size-3" />
+          {t(state.updatingCatalog ? "settings.catalogUpdating" : "settings.catalogUpdate")}
+        </button>
       </div>
 
       {/* 3. Agent Permissions */}

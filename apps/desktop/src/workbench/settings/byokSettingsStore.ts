@@ -61,6 +61,7 @@ export interface ByokSettingsUiState {
   saving: boolean;
   probeStatus: ByokProbeStatus;
   catalogRev: number;
+  updatingCatalog: boolean;
   comboboxOpen: boolean;
   comboboxQuery: string;
   agentPermission: string;
@@ -95,6 +96,7 @@ function initialByokSettingsState(): ByokSettingsUiState {
     saving: false,
     probeStatus: { state: "idle", text: "" },
     catalogRev: 0,
+    updatingCatalog: false,
     comboboxOpen: false,
     comboboxQuery: "",
     agentPermission: "confirm_risky",

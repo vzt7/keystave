@@ -123,7 +123,7 @@ export async function switchComposerActiveModel(chosenModelRaw: string): Promise
   const isProj = wb.SNAP.byok.project_override_enabled;
   const eff = wb.SNAP.byok.effective_config;
   // Leave supported models open so both effort settings are within reach.
-  if (!effortOptions(eff.provider, chosenModel)) closeComposerModelSwitcherPopover();
+  if (!effortOptions(eff.provider, chosenModel, eff.base_url)) closeComposerModelSwitcherPopover();
   if (chosenModel === eff.model) return;
   const { error } = await callIpcResult("configure_byok_provider", {
     scope: isProj ? "project" : "global",

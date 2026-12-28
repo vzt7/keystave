@@ -4,6 +4,7 @@ members = [
     "crates/keystave-core",
     "crates/keystave-renderer",
     "crates/ks",
+    "apps/desktop/model-catalog",
     "apps/desktop/src-tauri",
 ]
 

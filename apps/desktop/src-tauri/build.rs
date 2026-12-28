@@ -1,4 +1,15 @@
 fn main() {
+    // A missing seed still permits a first-run download. No build-time network.
+    let seed = "../model-catalog/models.json.gz";
+    println!("cargo:rerun-if-changed={seed}");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let bytes = match std::fs::read(seed) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => panic!("reading model catalog: {e}"),
+    };
+    std::fs::write(out.join("models.json.gz"), bytes).expect("stage model catalog");
+
     // Declaring the app commands turns on ACL checks for them: a window may only invoke the
     // `allow-*` permissions its capability in `capabilities/` grants.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
@@ -23,6 +34,7 @@ fn main() {
             "byok_list_models",
             "byok_test_connection",
             "byok_catalog_models",
+            "byok_effort_catalog",
             "probe_agent_environment",
             "app_update_check",
             "app_update_install",

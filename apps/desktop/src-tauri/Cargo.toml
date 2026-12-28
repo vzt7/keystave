@@ -18,12 +18,14 @@ blake3.workspace = true
 chrono.workspace = true
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 keystave-core = { path = "../../../crates/keystave-core" }
+keystave-model-catalog = { path = "../model-catalog" }
 keystave-renderer = { path = "../../../crates/keystave-renderer" }
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 tauri-plugin-updater = "2"
+tempfile.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 
@@ -45,4 +47,3 @@ custom-protocol = ["tauri/custom-protocol"]
 [dev-dependencies]
 keystave-core = { path = "../../../crates/keystave-core", features = ["test-fixtures"] }
 tauri = { version = "2.12", features = ["test"] }
-tempfile.workspace = true

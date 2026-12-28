@@ -9,31 +9,103 @@ export interface EffortOptions {
   extractDefault?: EffortLevel;
 }
 
-// Only expose distinct Chat Completions levels. A catalog's "reasoning" flag
-// alone doesn't tell us whether the endpoint accepts reasoning_effort.
-const standard = ["low", "medium", "high"] as const;
-const extended = [...standard, "xhigh"] as const;
-const deepseek = ["low", "high", "max"] as const;
-const profiles: readonly [RegExp, EffortOptions][] = [
-  [/^gpt-6-luna$/, { levels: [...extended, "max"], defaultLevel: "medium" }],
-  [/^gpt-6(?:-astra|\.1-sol|\.2-(?:astra|sol)|\.3-astra)$/, { levels: extended, defaultLevel: "medium" }],
-  [/^gpt-5\.5$/, { levels: ["none", ...extended], defaultLevel: "medium" }],
-  [/^gpt-5\.(?:2|4(?:-mini|-nano)?)$/, { levels: ["none", ...extended], defaultLevel: "none" }],
-  [/^gpt-5\.1$/, { levels: ["none", ...standard], defaultLevel: "none" }],
-  [/^gpt-5(?:-mini|-nano)?$/, { levels: ["minimal", ...standard], defaultLevel: "medium" }],
-  [/^(?:o1|o3|o3-mini|o4-mini|gpt-oss[-:](?:20b|120b))$/, { levels: standard, defaultLevel: "medium" }],
-  [/^deepseek-v4\.1-flash(?:-\d{4})?$/, { levels: deepseek, defaultLevel: "high", extractDefault: "low" }],
-  [/^deepseek-(?:flash|v4-(?:flash|pro))$/, { levels: deepseek, defaultLevel: "high" }],
-  [/^gemini-3-flash-preview$/, { levels: ["minimal", ...standard], defaultLevel: "high" }],
-  [/^gemini-3\.1-flash-lite$/, { levels: ["minimal", ...standard], defaultLevel: "minimal" }],
-  [/^gemini-3\.1-pro-preview$/, { levels: standard, defaultLevel: "high" }],
-  [/^gemini-3-pro-preview$/, { levels: ["low", "high"], defaultLevel: "high" }],
-];
+export interface CatalogUpdate {
+  updated_at: number;
+  stale: boolean;
+  effort: Record<string, { api: string | null; models: Record<string, string[]> }> | null;
+}
 
-export function effortOptions(provider: string, model: string): EffortOptions | null {
+type Levels = readonly EffortLevel[];
+const supported = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+function emptyIndex() {
+  return {
+    updatedAt: 0,
+    providers: new Map<string, Map<string, Levels>>(),
+    endpoints: new Map<string, string>(),
+    hosts: new Map<string, string>(),
+    fallback: new Map<string, Levels>(),
+  };
+}
+
+export const effortStore = createStore(() => ({
+  ...emptyIndex(),
+  saved: {} as Record<string, EffortLevel | null>,
+}));
+
+function host(url: string): string {
+  try { return new URL(url).hostname; } catch { return ""; }
+}
+
+// Index once per snapshot. Empty lists are significant, e.g. an endpoint with
+// a thinking toggle but no reasoning_effort parameter.
+export function installEffortCatalog(update: CatalogUpdate): boolean {
+  if (!update?.effort || !(update.updated_at > effortStore.getState().updatedAt)) return false;
+  const index = emptyIndex();
+  for (const [id, { api, models }] of Object.entries(update.effort)) {
+    const entries = new Map<string, Levels>();
+    index.providers.set(id, entries);
+    if (api) {
+      const domain = host(api);
+      index.endpoints.set(api.replace(/\/+$/, ""), id);
+      const existing = index.hosts.get(domain);
+      if (domain && (!existing || id.length < existing.length)) index.hosts.set(domain, id);
+    }
+    for (const [key, values] of Object.entries(models)) {
+      const model = key.toLowerCase();
+      const levels = supported.filter(level => values.includes(level));
+      entries.set(model, levels);
+      const previous = index.fallback.get(model);
+      // Bare IDs on unknown gateways can use the same levels when all entries agree.
+      index.fallback.set(model, previous && previous.join() !== levels.join() ? [] : levels);
+    }
+  }
+  if (!index.providers.size) return false;
+  effortStore.setState({ ...index, updatedAt: update.updated_at });
+  return true;
+}
+
+function lookup(provider: string, model: string, baseUrl: string): Levels | undefined {
+  const { providers, endpoints, hosts, fallback } = effortStore.getState();
+  const base = baseUrl.trim().replace(/\/+$/, "");
+  const endpoint = provider === "openai" ? provider
+    : endpoints.get(base) ?? hosts.get(host(base)) ?? provider;
+  const route = model.split("/", 1)[0];
+  const slash = model.indexOf("/");
+  const leaf = model.slice(slash + 1);
+  const full = providers.get(endpoint)?.get(model);
+  if (full) return full;
+  if (slash >= 0) {
+    const routed = providers.get(route === "codex" ? "openai-codex" : route);
+    if (routed) return routed.get(leaf);
+  }
+  // A local OpenAI-compatible gateway often exposes bare upstream IDs.
+  return fallback.get(model)?.length ? fallback.get(model)
+    : providers.get("openai")?.get(model) ?? providers.get("google")?.get(model)
+      ?? providers.get("deepseek")?.get(model);
+}
+
+export function effortOptions(provider: string, model: string, baseUrl = ""): EffortOptions | null {
   if (!model || provider === "embedded-pi") return null;
-  const id = model.trim().toLowerCase().split("/").pop()!.replace(/-\d{4}-\d{2}-\d{2}$/, "");
-  return profiles.find(([pattern]) => pattern.test(id))?.[1] ?? null;
+  const id = model.trim().toLowerCase();
+  const plain = id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  const flash = /(?:^|\/)deepseek-v4\.1-flash(?:-\d{4})?$/.test(plain);
+  const levels = lookup(provider, id, baseUrl)
+    ?? (plain !== id ? lookup(provider, plain, baseUrl) : undefined)
+    ?? (flash ? lookup("opencode-go", "deepseek-v4.1-flash", "") : undefined);
+  if (!levels || levels.length < 2) return null;
+  // The catalog lists choices, not defaults. These positions only affect the
+  // implicit display. Reset leaves the provider in control of the actual request.
+  const name = plain.split("/").pop();
+  const preferred = name === "gpt-5.5" ? "medium"
+    : name === "gemini-3.1-flash-lite" ? "minimal"
+    : name?.startsWith("gemini-") || flash ? "high"
+    : levels.includes("none") ? "none" : "medium";
+  return {
+    levels,
+    defaultLevel: levels.includes(preferred) ? preferred : levels.includes("high") ? "high" : levels[0],
+    extractDefault: flash && levels.includes("low") ? "low" : undefined,
+  };
 }
 
 // Only the level is persisted. Never include endpoint URLs, credentials or
@@ -43,14 +115,12 @@ function keyFor(provider: string, model: string, scope: EffortScope): string {
   return `keystave.effort.v1:${kind}:${model.trim()}:${scope}`;
 }
 
-export const effortStore = createStore<Record<string, EffortLevel | null>>(() => ({}));
-
-export function getEffort(provider: string, model: string, scope: EffortScope): EffortLevel | null {
-  const options = effortOptions(provider, model);
+export function getEffort(provider: string, model: string, scope: EffortScope, baseUrl = ""): EffortLevel | null {
+  const options = effortOptions(provider, model, baseUrl);
   if (!options) return null;
   const key = keyFor(provider, model, scope);
-  const values = effortStore.getState();
-  if (key in values) return values[key];
+  const { saved } = effortStore.getState();
+  if (key in saved) return options.levels.find(level => level === saved[key]) ?? null;
   try {
     const saved = typeof window === "undefined" ? null : window.localStorage.getItem(key);
     return options.levels.find(level => level === saved) ?? null;
@@ -59,8 +129,8 @@ export function getEffort(provider: string, model: string, scope: EffortScope): 
   }
 }
 
-export function setEffort(provider: string, model: string, scope: EffortScope, level: EffortLevel | null): void {
-  const options = effortOptions(provider, model);
+export function setEffort(provider: string, model: string, scope: EffortScope, level: EffortLevel | null, baseUrl = ""): void {
+  const options = effortOptions(provider, model, baseUrl);
   if (!options || (level !== null && !options.levels.includes(level))) return;
   const key = keyFor(provider, model, scope);
   if (typeof window !== "undefined") {
@@ -69,11 +139,11 @@ export function setEffort(provider: string, model: string, scope: EffortScope, l
       else window.localStorage.setItem(key, level);
     } catch { /* Keep the in-memory preference when storage is unavailable. */ }
   }
-  effortStore.setState({ [key]: level });
+  effortStore.setState(state => ({ saved: { ...state.saved, [key]: level } }));
 }
 
-export function effortRequestFields(provider: string, model: string, scope: EffortScope): { reasoning_effort?: EffortLevel } {
-  const level = getEffort(provider, model, scope)
-    ?? (scope === "extract" ? effortOptions(provider, model)?.extractDefault : undefined);
+export function effortRequestFields(provider: string, model: string, scope: EffortScope, baseUrl = ""): { reasoning_effort?: EffortLevel } {
+  const level = getEffort(provider, model, scope, baseUrl)
+    ?? (scope === "extract" ? effortOptions(provider, model, baseUrl)?.extractDefault : undefined);
   return level ? { reasoning_effort: level } : {};
 }

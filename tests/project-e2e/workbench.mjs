@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { DESKTOP_DIR, HeadlessWorkbenchHost } from "../agentic-e2e/harness.ts";
 
 const origin = "https://keystave.test";
@@ -60,6 +61,11 @@ async function bindWorkbench(browser, host, output, dist, root) {
         case "list_open_targets":
         case "agent_session_list":
         case "agent_session_load": return [];
+        case "byok_effort_catalog": {
+          const { updated_at, effort } = JSON.parse(gunzipSync(fs.readFileSync(
+            path.join(DESKTOP_DIR, "model-catalog", "models.json.gz"))).toString());
+          return { updated_at, stale: false, effort: updated_at > args.known ? effort : null };
+        }
         case "probe_agent_environment":
         case "app_update_check": return null;
         case "embedding_model":

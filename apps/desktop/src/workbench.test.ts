@@ -559,6 +559,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",
+    "allow-byok-effort-catalog",
     "allow-probe-agent-environment",
     "allow-app-update-check",
     "allow-app-update-install",

@@ -29,6 +29,7 @@ MEMBER_CARGO_TOMLS = (
     "crates/keystave-core/Cargo.toml",
     "crates/keystave-renderer/Cargo.toml",
     "crates/ks/Cargo.toml",
+    "apps/desktop/model-catalog/Cargo.toml",
     "apps/desktop/src-tauri/Cargo.toml",
 )
 

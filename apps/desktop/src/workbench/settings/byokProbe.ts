@@ -1,5 +1,6 @@
 // Settings: list the BYOK provider's models, load its models.dev catalog, and test the
 // connection, all from the unsaved form stored in `byokSettingsStore`.
+import { effortStore, installEffortCatalog, type CatalogUpdate } from "../../reasoningEffort.ts";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -118,7 +119,7 @@ export interface RefreshByokModelsOptions {
 }
 
 /** Loads the models.dev entries for the form's provider; failures fall back to the bundled catalog. */
-async function refreshByokCatalog(draft: ByokDraft, auto: boolean): Promise<void> {
+async function refreshByokCatalog(draft: Pick<ByokDraft, "provider" | "base_url">, auto: boolean): Promise<void> {
   const key = byokCatalogKey(draft.provider, draft.base_url);
   if (auto && wb.byokCatalog?.key === key) return;
   const invoke = getTauriInvoke();
@@ -136,6 +137,32 @@ async function refreshByokCatalog(draft: ByokDraft, auto: boolean): Promise<void
     if (seq === catalogSeq) wb.byokCatalog = null;
   }
   bumpCatalogRev();
+}
+
+// Read the better local copy before the first turn. Only the later refresh
+// may touch models.dev, and it never probes the configured model endpoint.
+export async function syncModelCatalog(action: "local" | "auto" | "manual"): Promise<void> {
+  if (byokSettingsStore.getState().updatingCatalog) return;
+  const manual = action === "manual";
+  const invoke = getTauriInvoke();
+  let stale = false;
+  byokSettingsStore.setState({ updatingCatalog: true });
+  try {
+    if (!invoke) throw new Error("Desktop host unavailable");
+    const known = effortStore.getState().updatedAt;
+    const result = await invoke("byok_effort_catalog", { known, action }) as CatalogUpdate;
+    stale = result.stale;
+    if (installEffortCatalog(result) && (wb.byokCatalog || manual)) {
+      const { provider, baseUrl } = byokSettingsStore.getState();
+      await refreshByokCatalog({ provider, base_url: baseUrl }, false);
+    }
+    if (manual) showToast(t("settings.catalogUpdated"), "models.dev", { type: "success" });
+  } catch {
+    if (manual) showToast(t("settings.catalogFailed"), "models.dev", { type: "error" });
+  } finally {
+    byokSettingsStore.setState({ updatingCatalog: false });
+  }
+  if (action === "local" && stale) void syncModelCatalog("auto");
 }
 
 /** Fetches the endpoint's model list (and the models.dev catalog) for the model picker. */

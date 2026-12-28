@@ -114,7 +114,7 @@ export function AgentMenusIsland({
 
   const effByok = snap?.byok?.effective_config;
   const isByokActive = snap?.byok ? isByokReady(snap.byok) : false;
-  const effort = isByokActive && effByok ? effortOptions(effByok.provider, effByok.model) : null;
+  const effort = isByokActive && effByok ? effortOptions(effByok.provider, effByok.model, effByok.base_url) : null;
   const activePillBrand =
     isByokActive && effByok
       ? resolveModelProviderBrand({
@@ -326,7 +326,7 @@ export function AgentMenusIsland({
         : null}
 
       {effortBadge && effort && effByok
-        ? createPortal(t(`effort.${getEffort(effByok.provider, effByok.model, "chat") ?? effort.defaultLevel}`), effortBadge)
+        ? createPortal(t(`effort.${getEffort(effByok.provider, effByok.model, "chat", effByok.base_url) ?? effort.defaultLevel}`), effortBadge)
         : null}
       {targetModelSwitcher && effByok
         ? createPortal(
@@ -387,8 +387,8 @@ export function AgentMenusIsland({
               {effort && modelSwitcherOpen && (
                 <>
                   <div className="ap-model-switcher-divider" role="separator" />
-                  <EffortRails key={JSON.stringify([effByok.provider, effByok.model])}
-                    provider={effByok.provider} model={effByok.model} options={effort} />
+                  <EffortRails key={JSON.stringify([effByok.provider, effByok.model, effort.levels])}
+                    provider={effByok.provider} model={effByok.model} baseUrl={effByok.base_url} options={effort} />
                 </>
               )}
               <div className="ap-model-switcher-divider" role="separator" />

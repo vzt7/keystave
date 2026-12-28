@@ -2461,6 +2461,7 @@ dependencies = [
  "blake3",
  "chrono",
  "keystave-core",
+ "keystave-model-catalog",
  "keystave-renderer",
  "objc2",
  "objc2-app-kit",
@@ -2475,6 +2476,17 @@ dependencies = [
  "ureq",
  "uuid",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "keystave-model-catalog"
+version = "0.1.6"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

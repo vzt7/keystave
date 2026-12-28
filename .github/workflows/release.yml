@@ -125,6 +125,19 @@ jobs:
             echo "version=${VERSION}"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Refresh the embedded model catalog once for all desktop targets
+        if: steps.meta.outputs.should_build == 'true'
+        run: cargo run --locked -p keystave-model-catalog --example package_catalog
+
+      - name: Share the release catalog
+        if: steps.meta.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: model-catalog
+          path: apps/desktop/model-catalog/models.json.gz
+          if-no-files-found: error
+          overwrite: true
+
   build-artifacts:
     name: Build (${{ matrix.label }})
     needs: prepare-release
@@ -173,6 +186,12 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release.outputs.target_sha }}
+
+      - name: Embed the catalog from release preparation
+        uses: actions/download-artifact@v7
+        with:
+          name: model-catalog
+          path: apps/desktop/model-catalog
 
       - name: Install Linux system dependencies
         if: startsWith(matrix.os, 'ubuntu-')

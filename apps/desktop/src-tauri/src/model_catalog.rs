@@ -1,116 +1,207 @@
-//! models.dev catalog for the BYOK settings model picker.
-//!
-//! The host fetches the public `https://models.dev/api.json` (a fixed URL, no key, nothing sent
-//! but the request itself), keeps it in memory for a few hours, and hands the webview only the
-//! trimmed model entries of the provider the settings form points at.
+//! One offline catalog for the settings picker, chat and both extraction paths.
+//! Automatic refresh requires an expired or missing snapshot. Manual refresh bypasses age only.
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-use anyhow::{bail, Result};
+use anyhow::{ensure, Result};
+use chrono::{DateTime, Months};
+use keystave_model_catalog::{download, now, CatalogModel, EffortProvider, Snapshot};
 use serde::Serialize;
-use serde_json::Value;
 
-const CATALOG_URL: &str = "https://models.dev/api.json";
-const FETCH_TIMEOUT: Duration = Duration::from_secs(45);
-const CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
-const MAX_CATALOG_BYTES: u64 = 48 * 1024 * 1024;
+const BUNDLED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/models.json.gz"));
+const CACHE: &str = "model-catalog-v1.json.gz";
 
-static CACHE: Mutex<Option<(Instant, Arc<Value>)>> = Mutex::new(None);
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct CatalogModel {
-    pub id: String,
-    pub name: String,
-    pub reasoning: bool,
-    pub tool_call: bool,
-    /// Context window in tokens, `0` when models.dev does not say.
-    pub context: u64,
-    pub release_date: String,
+#[derive(Default)]
+pub struct Catalog {
+    current: Mutex<Option<Arc<Snapshot>>>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Default, Serialize)]
 pub struct CatalogResult {
-    /// The models.dev provider id the form matched (`deepseek`, `openrouter`, ...), if any.
-    pub provider_id: Option<String>,
-    pub provider_name: String,
-    pub models: Vec<CatalogModel>,
+    provider_id: Option<String>,
+    provider_name: String,
+    models: Vec<CatalogModel>,
 }
 
-/// The models.dev entries for the provider the settings form describes (empty when none matches,
-/// e.g. a local Ollama or LM Studio endpoint, whose models only the endpoint itself can list).
-pub fn catalog_models(provider: &str, base_url: &str) -> Result<CatalogResult> {
-    let catalog = load_catalog()?;
-    Ok(resolve(&catalog, provider, base_url))
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogAction {
+    Local,
+    Auto,
+    Manual,
 }
 
-fn load_catalog() -> Result<Arc<Value>> {
-    if let Some((fetched_at, catalog)) = CACHE.lock().map_err(|_| poisoned())?.as_ref() {
-        if fetched_at.elapsed() < CACHE_TTL {
-            return Ok(Arc::clone(catalog));
+#[derive(Serialize)]
+pub struct EffortCatalog {
+    updated_at: u64,
+    stale: bool,
+    effort: Option<BTreeMap<String, EffortProvider>>,
+}
+
+fn expired(updated_at: u64, time: u64) -> bool {
+    DateTime::from_timestamp(updated_at as i64, 0)
+        .and_then(|date| date.checked_add_months(Months::new(1)))
+        .is_none_or(|until| time > until.timestamp() as u64)
+}
+
+fn read_cache(home: &Path) -> Option<Snapshot> {
+    if keystave_core::is_untrusted_project_ks_home(home, None) {
+        return None;
+    }
+    let path = home.join(CACHE);
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+        return None;
+    }
+    Snapshot::decode(&fs::read(path).ok()?).ok()
+}
+
+fn newest(bundled: &[u8], home: &Path) -> Option<Snapshot> {
+    Snapshot::decode(bundled)
+        .ok()
+        .into_iter()
+        .chain(read_cache(home))
+        .max_by_key(|s| s.updated_at)
+}
+
+impl Catalog {
+    fn local(&self, home: &Path) -> Option<Arc<Snapshot>> {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        if current.is_none() {
+            *current = newest(BUNDLED, home).map(Arc::new);
+        }
+        current.clone()
+    }
+
+    pub fn models(&self, home: &Path, provider: &str, base_url: &str) -> CatalogResult {
+        let Some(snapshot) = self.local(home) else {
+            return CatalogResult::default();
+        };
+        let Some(id) = match_provider(&snapshot.effort, provider, base_url) else {
+            return CatalogResult::default();
+        };
+        let entry = &snapshot.providers[id];
+        CatalogResult {
+            provider_id: Some(id.into()),
+            provider_name: entry.name.clone(),
+            models: entry.models.clone(),
         }
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(FETCH_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut response = agent.get(CATALOG_URL).call()?;
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        bail!("models.dev answered HTTP {status}");
+
+    pub fn efforts(&self, home: &Path, known: u64, action: CatalogAction) -> Result<EffortCatalog> {
+        let time = now();
+        let mut selected = self.local(home);
+        if action != CatalogAction::Local {
+            match refresh_if_due(
+                home,
+                selected.as_deref(),
+                time,
+                action == CatalogAction::Manual,
+                download,
+            ) {
+                Ok(Some(next)) => {
+                    let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+                    if current
+                        .as_ref()
+                        .is_none_or(|prev| next.updated_at > prev.updated_at)
+                    {
+                        *current = Some(Arc::new(next));
+                    }
+                    selected = current.clone();
+                }
+                Ok(None) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        let updated_at = selected.as_ref().map_or(0, |s| s.updated_at);
+        Ok(EffortCatalog {
+            updated_at,
+            stale: selected.is_none() || expired(updated_at, time),
+            effort: selected
+                .filter(|s| s.updated_at > known)
+                .map(|s| s.effort.clone()),
+        })
     }
-    let text = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_CATALOG_BYTES)
-        .read_to_string()?;
-    let catalog = Arc::new(serde_json::from_str::<Value>(&text)?);
-    *CACHE.lock().map_err(|_| poisoned())? = Some((Instant::now(), Arc::clone(&catalog)));
-    Ok(catalog)
 }
 
-fn poisoned() -> anyhow::Error {
-    anyhow::anyhow!("models.dev cache lock poisoned")
-}
-
-fn resolve(catalog: &Value, provider: &str, base_url: &str) -> CatalogResult {
-    let Some(provider_id) = match_provider(catalog, provider, base_url) else {
-        return CatalogResult::default();
-    };
-    let entry = &catalog[&provider_id];
-    CatalogResult {
-        provider_name: entry["name"].as_str().unwrap_or(&provider_id).to_string(),
-        models: provider_models(entry),
-        provider_id: Some(provider_id),
+// The process lock covers the disk recheck and replacement, never the in-memory
+// reads. A slow download cannot block settings, chat, or an extraction request.
+fn refresh_if_due(
+    home: &Path,
+    local: Option<&Snapshot>,
+    time: u64,
+    force: bool,
+    fetch: impl FnOnce() -> Result<Snapshot>,
+) -> Result<Option<Snapshot>> {
+    if !force && local.is_some_and(|s| !expired(s.updated_at, time)) {
+        return Ok(None);
     }
+    ensure!(
+        !keystave_core::is_untrusted_project_ks_home(home, None),
+        "Invalid catalog home"
+    );
+    let mut dir = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+    dir.recursive(true).create(home)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.join("model-catalog.lock"))?;
+    lock.lock()?;
+    let disk = read_cache(home);
+    if !force && disk.as_ref().is_some_and(|s| !expired(s.updated_at, time)) {
+        return Ok(disk);
+    }
+    let next = fetch()?;
+    let previous = local
+        .into_iter()
+        .chain(disk.as_ref())
+        .map(|s| s.updated_at)
+        .max()
+        .unwrap_or(0);
+    if next.updated_at == previous {
+        return Ok(disk);
+    }
+    ensure!(
+        next.updated_at > previous,
+        "Refusing an older model catalog"
+    );
+    let bytes = next.encode()?;
+    Snapshot::decode(&bytes)?;
+    let mut staged = tempfile::NamedTempFile::new_in(home)?;
+    staged.write_all(&bytes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(home.join(CACHE))?;
+    Ok(Some(next))
 }
 
-/// The models.dev provider behind the form: the official OpenAI entry, or for an
-/// OpenAI-compatible endpoint the provider whose `api` URL has the same host as `base_url`.
-fn match_provider(catalog: &Value, provider: &str, base_url: &str) -> Option<String> {
-    let official = match provider.trim().to_ascii_lowercase().as_str() {
-        "openai" => Some("openai"),
-        _ => None,
-    };
-    if let Some(id) = official {
-        return catalog.get(id).map(|_| id.to_string());
+fn match_provider<'a>(
+    catalog: &'a BTreeMap<String, EffortProvider>,
+    provider: &str,
+    base_url: &str,
+) -> Option<&'a str> {
+    if provider.trim().eq_ignore_ascii_case("openai") {
+        return catalog.contains_key("openai").then_some("openai");
     }
     let host = url_host(base_url)?;
     if host == "localhost" || host.starts_with("127.") || host == "[::1]" || host == "0.0.0.0" {
         return None;
     }
     let base = base_url.trim().trim_end_matches('/');
-    let mut same_host: Vec<(&String, &str)> = catalog
-        .as_object()?
+    catalog
         .iter()
-        .filter_map(|(id, entry)| Some((id, entry.get("api")?.as_str()?)))
+        .filter_map(|(id, entry)| Some((id.as_str(), entry.api.as_deref()?)))
         .filter(|(_, api)| url_host(api).as_deref() == Some(host.as_str()))
-        .collect();
-    // An exact URL match wins (e.g. `siliconflow` vs `siliconflow-cn` share no host, but plans
-    // such as `alibaba` / `alibaba-coding-plan` can); otherwise the shortest provider id.
-    same_host.sort_by_key(|(id, api)| (api.trim_end_matches('/') != base, id.len()));
-    same_host.first().map(|(id, _)| (*id).clone())
+        .min_by_key(|(id, api)| (api.trim_end_matches('/') != base, id.len()))
+        .map(|(id, _)| id)
 }
 
 fn url_host(url: &str) -> Option<String> {
@@ -125,48 +216,17 @@ fn url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-/// Text-output models, newest release first.
-fn provider_models(entry: &Value) -> Vec<CatalogModel> {
-    let Some(models) = entry.get("models").and_then(Value::as_object) else {
-        return Vec::new();
-    };
-    let mut out: Vec<CatalogModel> = models
-        .iter()
-        .filter(|(_, m)| {
-            m.pointer("/modalities/output")
-                .and_then(Value::as_array)
-                .is_none_or(|out| out.iter().any(|o| o == "text"))
-        })
-        .map(|(key, m)| {
-            let id = m["id"].as_str().unwrap_or(key).to_string();
-            CatalogModel {
-                name: m["name"].as_str().unwrap_or(&id).to_string(),
-                reasoning: m["reasoning"].as_bool().unwrap_or(false),
-                tool_call: m["tool_call"].as_bool().unwrap_or(false),
-                context: m
-                    .pointer("/limit/context")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                release_date: m["release_date"].as_str().unwrap_or("").to_string(),
-                id,
-            }
-        })
-        .collect();
-    out.sort_by(|a, b| b.release_date.cmp(&a.release_date).then(a.id.cmp(&b.id)));
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    fn catalog() -> Value {
-        json!({
+    fn fixture(at: u64) -> Snapshot {
+        let index = json!({
             "openai": { "name": "OpenAI", "models": {
                 "gpt-old": { "id": "gpt-old", "name": "GPT Old", "release_date": "2024-01-01" },
                 "gpt-new": { "id": "gpt-new", "name": "GPT New", "reasoning": true, "tool_call": true,
-                    "release_date": "2026-05-01", "limit": { "context": 400000 } },
+                    "reasoning_options":[{"type":"effort","values":["none","low","high"]}],"release_date": "2026-05-01", "limit": { "context": 400000 } },
                 "embed": { "id": "embed", "modalities": { "input": ["text"], "output": ["embedding"] } }
             }},
             "deepseek": { "name": "DeepSeek", "api": "https://api.deepseek.com", "models": {
@@ -174,12 +234,19 @@ mod tests {
             }},
             "alibaba": { "name": "Alibaba", "api": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "models": {} },
             "alibaba-coding-plan": { "name": "Plan", "api": "https://dashscope-intl.aliyuncs.com/apps/v1", "models": {} }
-        })
+        });
+        let codex = json!({"id": "openai-codex","models":{
+            "gpt-new":{"capabilities":{"reasoning":{"supported":true,"effort":["low","high"]}}}
+        }});
+        Snapshot::project(&index, &codex, at).unwrap()
     }
 
     #[test]
     fn official_providers_map_by_id() {
-        let result = resolve(&catalog(), "openai", "https://proxy.example/v1");
+        let catalog = Catalog {
+            current: Mutex::new(Some(Arc::new(fixture(1)))),
+        };
+        let result = catalog.models(Path::new(""), "openai", "https://proxy.example/v1");
         assert_eq!(result.provider_id.as_deref(), Some("openai"));
         let ids: Vec<_> = result.models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(
@@ -193,9 +260,9 @@ mod tests {
 
     #[test]
     fn compatible_endpoints_match_by_host() {
-        let c = catalog();
+        let c = fixture(1).effort;
         assert_eq!(
-            match_provider(&c, "openai-compatible", "https://api.deepseek.com/v1").as_deref(),
+            match_provider(&c, "openai-compatible", "https://api.deepseek.com/v1"),
             Some("deepseek")
         );
         assert_eq!(
@@ -203,8 +270,7 @@ mod tests {
                 &c,
                 "openai-compatible",
                 "https://dashscope-intl.aliyuncs.com/apps/v1/"
-            )
-            .as_deref(),
+            ),
             Some("alibaba-coding-plan")
         );
         assert_eq!(
@@ -212,8 +278,7 @@ mod tests {
                 &c,
                 "openai-compatible",
                 "https://dashscope-intl.aliyuncs.com/x"
-            )
-            .as_deref(),
+            ),
             Some("alibaba")
         );
         for local in [
@@ -227,11 +292,7 @@ mod tests {
                 "{local}"
             );
         }
-        assert!(
-            resolve(&c, "openai-compatible", "https://unknown.example/v1")
-                .models
-                .is_empty()
-        );
+        assert!(match_provider(&c, "openai-compatible", "https://unknown.example/v1").is_none());
     }
 
     #[test]
@@ -242,5 +303,74 @@ mod tests {
         );
         assert_eq!(url_host("http://[::1]:11434/v1").as_deref(), Some("[::1]"));
         assert_eq!(url_host("api.example.com"), None);
+    }
+
+    #[test]
+    fn a_newer_download_survives_an_app_upgrade_and_the_bundle_can_overtake_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        assert!(newest(&[], home).is_none());
+        refresh_if_due(home, None, 100, false, || Ok(fixture(100))).unwrap();
+        let cached = fs::read(home.join(CACHE)).unwrap();
+        for (bundled, winner) in [(90, 100), (100, 100), (110, 110)] {
+            let current = newest(&fixture(bundled).encode().unwrap(), home).unwrap();
+            assert_eq!(current.updated_at, winner);
+            assert!(
+                refresh_if_due(home, Some(&current), 120, false, || panic!("fresh catalog"))
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(fs::read(home.join(CACHE)).unwrap(), cached);
+        }
+        assert_eq!(newest(b"bad seed", home).unwrap().updated_at, 100);
+        fs::write(home.join(CACHE), b"broken").unwrap();
+        assert_eq!(newest(&cached, home).unwrap().updated_at, 100);
+    }
+
+    #[test]
+    fn a_calendar_month_includes_the_last_day_then_auto_refreshes_and_rechecks_disk() {
+        let jan = DateTime::parse_from_rfc3339("2028-01-31T01:00:00Z")
+            .unwrap()
+            .timestamp() as u64;
+        let feb = DateTime::parse_from_rfc3339("2028-02-29T01:00:00Z")
+            .unwrap()
+            .timestamp() as u64;
+        let dir = tempfile::tempdir().unwrap();
+        let stale = fixture(jan);
+        let home = dir.path();
+        assert!(!expired(jan, feb));
+        let current = refresh_if_due(home, Some(&stale), feb + 1, false, || Ok(fixture(feb + 1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.updated_at, feb + 1);
+        let second = refresh_if_due(home, Some(&stale), feb + 2, false, || {
+            panic!("duplicate download")
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(second.updated_at, feb + 1);
+    }
+
+    #[test]
+    fn manual_refresh_bypasses_age_but_never_downgrades_or_publishes_failed_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let first = fixture(10);
+        let current = refresh_if_due(home, Some(&first), 20, true, || Ok(fixture(20)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.updated_at, 20);
+        let before = fs::read(home.join(CACHE)).unwrap();
+        for candidate in [
+            Err(anyhow::anyhow!("offline")),
+            Ok(fixture(19)),
+            Ok(Snapshot {
+                effort: BTreeMap::new(),
+                ..fixture(21)
+            }),
+        ] {
+            assert!(refresh_if_due(home, Some(&first), 21, true, || candidate).is_err());
+            assert_eq!(fs::read(home.join(CACHE)).unwrap(), before);
+        }
     }
 }

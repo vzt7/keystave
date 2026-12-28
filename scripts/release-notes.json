@@ -13,5 +13,12 @@
       "**Auto-organize** shows progress above Settings and tells you which model or permission you still need.",
       "**Follow** lets you control the built-in agent and MCP separately from one menu."
     ]
+  },
+  "v0.1.6": {
+    "highlights": [
+      "**Extraction** brings manual and automatic extraction together. Select notes for a one-time pass or choose folders for ongoing updates.",
+      "**Auto-extract** saves new points in separate case files by topic and keeps working when you close the window to the system tray.",
+      "**Progress** shows the current note, elapsed time, recent topics and when a failed request will retry."
+    ]
   }
 }

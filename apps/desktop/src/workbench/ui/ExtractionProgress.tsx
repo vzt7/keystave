@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { organizerStore } from "../agent/organizer.ts";
 import { t, tf } from "../core/i18n.ts";
+import { wb } from "../core/state.ts";
 import type { organizerBadge } from "./OrganizerStatus.tsx";
 import { fmt } from "./OrganizerFolders.tsx";
 
@@ -36,7 +37,7 @@ function RequestActivity({ activity }: { activity: NonNullable<State["activity"]
     activity.lastData === undefined ? t("organizer.waitForModel") :
     now - activity.lastData < 10_000 ? t("organizer.receiving") :
     tf("organizer.lastData", { elapsed: duration(now - activity.lastData) });
-  return <small>{stage} · {tf("organizer.elapsed", { elapsed })}</small>;
+  return <small>{stage} <span className="ml-1 whitespace-nowrap">{tf("organizer.elapsed", { elapsed })}</span></small>;
 }
 
 // The ribbon calls attention to reviews. The dialog already has a review
@@ -57,7 +58,7 @@ export function ExtractionProgress({ state, badge }: Props) {
   const meter = badge.progress === "indeterminate" ? undefined : badge.progress;
   const idle = p?.phase === "idle";
   const local = state.retrieval === "local";
-  const topics = last?.topics?.join(" · ");
+  const topics = last?.topics?.join(wb.currentLang === "zh" ? "、" : ", ");
 
   return (
     <section id="organizer-progress" aria-label={t("organizer.progress")} data-phase={p?.phase}>
@@ -77,7 +78,7 @@ export function ExtractionProgress({ state, badge }: Props) {
         {activity && <RequestActivity key={activity.started} activity={activity} />}
       </div>}
       {p && last && topics && <div className="truncate" data-slot="extraction-last"
-        title={`${last.path} · ${tf("organizer.summary", { nodes: last.nodes, edges: last.edges })}\n${topics}`}>
+        title={`${last.path}\n${tf("organizer.summary", { nodes: last.nodes, edges: last.edges })}\n${topics}`}>
         {tf("organizer.destinations", { topics })}
       </div>}
       {local && p?.model && (p.model !== "missing" || idle) && (
@@ -86,7 +87,7 @@ export function ExtractionProgress({ state, badge }: Props) {
       )}
       {!local && p?.vectors && p.vectors.indexed < p.vectors.total && (
         <span>{t("organizer.vectorIndex")} {fmt(p.vectors.indexed)} / {fmt(p.vectors.total)}
-          {idle && ` · ${t("organizer.partialIndex")}`}</span>
+          {idle && <span className="ml-2">{t("organizer.partialIndex")}</span>}</span>
       )}
     </section>
   );

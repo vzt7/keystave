@@ -3,6 +3,7 @@ import { Icon } from "#components/icon";
 import { hudPortalContainer } from "#lib/portal";
 import { extractionTotal, type organizerStore } from "../agent/organizer.ts";
 import { t, tf } from "../core/i18n.ts";
+import { wb } from "../core/state.ts";
 
 type OrganizerState = ReturnType<typeof organizerStore.getState>;
 type Badge = {
@@ -53,9 +54,9 @@ export function OrganizerRibbonButton({ badge, reviews, locked, disabled, onClic
   const status = organizerStatus(badge);
   const title = t("organizer.title");
   const review = reviews ? tf("organizer.review", { n: reviews }) : "";
-  const description = locked ? `${t("organizer.extraction")} · ${t("capture.locked")}` : [
+  const description = (locked ? [t("organizer.extraction"), t("capture.locked")] : [
     t("organizer.manual"), status.startsWith(title) ? "" : title, status, review === status ? "" : review,
-  ].filter(Boolean).join(" · ");
+  ]).filter(Boolean).join(wb.currentLang === "zh" ? "，" : ", ");
   const meter = progress === "indeterminate" ? undefined : progress;
   const percent = meter && Math.min(100, 100 * meter.current / meter.total);
   return (
@@ -79,7 +80,7 @@ export function OrganizerRibbonButton({ badge, reviews, locked, disabled, onClic
           <Tooltip.Popup role="tooltip" className="ks-organizer-tip">
             {meter && percent !== undefined && !locked ? (
               <>
-                <div><strong>{t("organizer.manual")} · {title}</strong><span>{Math.floor(percent)}%</span></div>
+                <div><strong>{title}</strong><span>{Math.floor(percent)}%</span></div>
                 <progress aria-label={label} max={meter.total} value={meter.current} />
                 <div><span>{label}</span><span>{meter.current} / {meter.total}</span></div>
                 {review && <span className="ks-organizer-review">{review}</span>}

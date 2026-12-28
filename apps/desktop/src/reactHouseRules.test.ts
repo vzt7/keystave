@@ -19,6 +19,18 @@ function listFiles(dir: string, ext: string): string[] {
 
 const relToApp = (abs: string) => path.relative(APP_DIR, abs).split(path.sep).join("/");
 
+test("dynamic UI copy uses no middle-dot separators (AGENTS.md §1.26)", () => {
+  const offenders: string[] = [];
+  for (const file of [...listFiles(SRC_DIR, ".ts"), ...listFiles(SRC_DIR, ".tsx")]) {
+    if (/\.test\.tsx?$/.test(file)) continue;
+    // Match separators in labels, template strings, JSX text and join() calls.
+    // Older titles and toast codes still need to be recognized by parsers.
+    const source = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*/g, "");
+    if (/\s·\s|\.join\(\s*["'`]·|>·<|&middot;|&#183;/.test(source)) offenders.push(relToApp(file));
+  }
+  assert.deepEqual(offenders, []);
+});
+
 test("generated shadcn/ui components follow the house rules (§4.8)", () => {
   const rules: Array<[string, RegExp]> = [
     ["left-edge border", /(?:^|[\s"'`])(?:[\w-]+:)*border-(?:l|s)(?:-[^\s"'`]*)?(?=[\s"'`])/m],

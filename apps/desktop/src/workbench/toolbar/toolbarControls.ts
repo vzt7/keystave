@@ -215,9 +215,7 @@ export function applyCanvasDocScope(nextScope: CanvasDocScopeMode): void {
   const activeEntry = resolveCurrentActiveCanvasDoc(wb.SNAP).activeEntry;
   const toastLabel =
     wb.canvasScope === "file"
-      ? activeEntry?.title?.trim()
-        ? `${t("canvas.currentDoc")} · ${activeEntry.title.trim()}`
-        : t("canvas.currentDoc")
+      ? activeEntry?.title?.trim() || t("canvas.currentDoc")
       : t("canvas.allDocs");
   showToast(toastLabel, "SCOPE");
 }
@@ -250,7 +248,7 @@ export async function focusCanvasScopeDocument(relPath: string, caseId?: string)
       { motionEnergy: 0.42 },
     );
     const title = matchedDoc?.title?.trim() || targetCaseId || t("canvas.currentDoc");
-    showToast(`${t("canvas.currentDoc")} · ${title}`, "SCOPE");
+    showToast(title, "SCOPE");
   });
 }
 

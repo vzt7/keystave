@@ -272,7 +272,7 @@ export function OrganizerDialog(props: Props) {
           {screen === "confirm" && <>
             <div className="grid gap-2">
               <h3>{index.root.selected ? tf("organizer.approved", { n: fmt(index.root.selected) }) : t("organizer.onFirst")}</h3>
-              {selection.entire ? <p>{t("organizer.all")} · {t("organizer.allHint")}</p> :
+              {selection.entire ? <p>{t("organizer.allHint")}</p> :
                 <div className="ks-org-rules">{[...selection.rules].sort(([a],[b]) => a.localeCompare(b)).map(([path, yes]) =>
                   <div key={path} className="ks-org-row"><small>{t(yes ? "organizer.includes" : "organizer.excludes")}</small>{path}</div>)}</div>}
               {state.configured && <p>{tf("organizer.unchanged", { n: fmt(index.added) })}</p>}

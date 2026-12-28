@@ -58,7 +58,7 @@ export function AgentGuideIsland() {
   const settings = [
     t("agent.guideSettings"), t(following ? "agent.guideFollow" : "agent.guideReferences"),
     t(mcp ? "mcp.follow" : "mcp.paused"),
-  ].join(" · ");
+  ].join(wb.currentLang === "zh" ? "，" : ", ");
 
   return createPortal(
     <>

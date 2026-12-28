@@ -499,10 +499,10 @@ test("the organizer sits directly above Settings and names its state even when o
   expect(button.parentElement?.nextElementSibling).toBe(element("ribbon-settings-btn"));
   expect(button.classList.contains("ribbon-icon")).toBe(true);
   expect(button.querySelector('[data-mgc="mgc_inbox_sparkles_line"]')).not.toBeNull();
-  expect(button.getAttribute("aria-label")).toBe("手动提炼 · 自动提炼已关");
+  expect(button.getAttribute("aria-label")).toBe("手动提炼，自动提炼已关");
   expect(button.querySelector(".ks-organizer-ring")).toBeNull();
   act(() => organizerStore.setState({ enabled: true, ready: true }));
-  expect(button.getAttribute("aria-label")).toBe("手动提炼 · 自动提炼已开");
+  expect(button.getAttribute("aria-label")).toBe("手动提炼，自动提炼已开");
   expect(button.dataset.tone).toBe("active");
   expect(button.querySelector(".ks-organizer-ring")).toBeNull();
 });
@@ -516,7 +516,8 @@ test("the ribbon reports live phase progress and review together without estimat
   act(() => button.focus());
   const tip = await screen.findByRole("tooltip");
   expect(tip.closest("#ks-react-portal")).not.toBeNull();
-  expect(tip.textContent).toContain("手动提炼 · 自动提炼");
+  expect(tip.textContent).toContain("自动提炼");
+  expect(tip.textContent).not.toContain("·");
   expect(tip.textContent).toContain("25%");
   expect(tip.querySelector("progress")?.max).toBe(4);
   act(() => organizerStore.setState({
@@ -524,7 +525,7 @@ test("the ribbon reports live phase progress and review together without estimat
     progress: { ...progress, phase: "link", checked: 2, checks: 3 },
   }));
   expect(button.dataset.tone).toBe("warning");
-  expect(button.getAttribute("aria-label")).toBe("手动提炼 · 自动提炼 · 检查关联 2/3 · 待复核 1 项");
+  expect(button.getAttribute("aria-label")).toBe("手动提炼，自动提炼，检查关联 2/3，待复核 1 项");
   expect(tip.textContent).toContain("66%");
   expect(tip.textContent).toContain("待复核 1 项");
   expect(tip.querySelector("progress")?.value).toBe(2);
@@ -705,8 +706,9 @@ test("details count processable notes, identify topics, and keep a live clock fo
     expect(summary.textContent).not.toContain("sources/");
     expect(summary.textContent).not.toContain("budget.md");
     expect(summary.querySelector('[data-slot="extraction-active"] span')?.getAttribute("title")).toBe("sources/log.md");
-    expect(summary.querySelector('[data-slot="extraction-last"]')?.getAttribute("title")).toContain("sources/budget.md · 4 个节点，2 条关联");
-    expect(summary.textContent).toContain("budget · roadmap");
+    expect(summary.querySelector('[data-slot="extraction-last"]')?.getAttribute("title")).toContain("sources/budget.md\n4 个节点，2 条关联");
+    expect(summary.textContent).toContain("budget、roadmap");
+    expect(summary.textContent).not.toContain("·");
     expect(summary.textContent).toContain("等待模型响应");
     act(() => vi.advanceTimersByTime(181_000));
     expect(summary.textContent).toContain("已用时 03:01");

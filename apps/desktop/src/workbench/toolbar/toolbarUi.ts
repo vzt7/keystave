@@ -525,8 +525,7 @@ export function syncUnifiedToolbarDropdownUi(scopeOnly = false) {
       countSpan.textContent = wb.canvasScope === "file" ? fileScopeCountText : `${canvasDocCount}`;
     }
     if (wb.canvasScope === "file" && canvasDocCount > 0) {
-      const sep = wb.currentLang === "en" ? ": " : "：";
-      scopeToggleBtn.title = `${t("canvas.currentDoc")}${sep}${activeDocTitle} (${resolvedActiveDoc.activeRelPath}) · ${t("canvas.scopeToggleTip")}`;
+      scopeToggleBtn.title = `${activeDocTitle} (${resolvedActiveDoc.activeRelPath})\n${t("canvas.scopeToggleTip")}`;
     } else {
       scopeToggleBtn.title = t("canvas.scopeToggleTip");
     }

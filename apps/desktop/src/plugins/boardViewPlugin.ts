@@ -1436,10 +1436,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         card.entities.length > 0
           ? `${card.entities.join("\0")}\u0001${cleanHighlightedEntity}\u0001${avatarVersion}`
           : "";
-      const degText =
-        card.inDegree > 0 || card.outDegree > 0
-          ? `${card.inDegree > 0 ? `←${card.inDegree}` : ""}${card.inDegree > 0 && card.outDegree > 0 ? " · " : ""}${card.outDegree > 0 ? `→${card.outDegree}` : ""}`
-          : "";
+      const incoming = card.inDegree > 0 ? `←${card.inDegree}` : "";
+      const outgoing = card.outDegree > 0 ? `→${card.outDegree}` : "";
+      const degText = incoming && outgoing ? `${incoming} ${outgoing}` : incoming || outgoing;
       const srcText = card.sourceCount > 0 ? `@SRC ${card.sourceCount}` : "";
       const srcKey = `${srcText}|${card.firstSource ?? ""}`;
       const showFoot = chipsKey !== "" || degText !== "" || srcText !== "";
@@ -2233,12 +2232,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         dragGuideTextEl.textContent =
           lang === "zh"
             ? "原则列不可直接拖入，请在节点详情中使用「提升为原则」"
-            : "Cannot drop into Principles · Use Promote to Principle in Node Inspector";
+            : "To move a card to Principles, use Promote to Principle in Node Inspector.";
       } else if (hoveredCol.id === "maturity:falsified") {
         dragGuideTextEl.textContent =
           lang === "zh"
             ? "已证伪列不可直接拖入，请在节点详情中使用「证伪」"
-            : "Cannot drop into Falsified · Use Invalidate in Node Inspector";
+            : "To move a card to Falsified, use Invalidate in Node Inspector.";
       } else {
         dragGuideTextEl.textContent =
           lang === "zh" ? "此列不支持直接拖放更改" : "This column cannot accept dropped cards";
@@ -2252,10 +2251,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       groupBy === "maturity"
         ? lang === "zh"
           ? `正在拖拽 #${activeDragCard.cleanId}（${activeDragCard.sourceLabel}），拖入高亮列以调整成熟度`
-          : `Dragging #${activeDragCard.cleanId} (${activeDragCard.sourceLabel}) · Drop into a highlighted column to update maturity`
+          : `Drop #${activeDragCard.cleanId} (${activeDragCard.sourceLabel}) into a highlighted column to update maturity`
         : lang === "zh"
           ? `正在拖拽 #${activeDragCard.cleanId}（${activeDragCard.sourceLabel}），拖入高亮列以修改节点类型`
-          : `Dragging #${activeDragCard.cleanId} (${activeDragCard.sourceLabel}) · Drop into a highlighted column to change node type`;
+          : `Drop #${activeDragCard.cleanId} (${activeDragCard.sourceLabel}) into a highlighted column to change node type`;
   };
 
   const scrollLocationIntoView = (colIdx: number, rowIdx?: number) => {

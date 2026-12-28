@@ -38,6 +38,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 23. Never trigger an assistant LLM turn directly from a single button, chip, or menu click: quick triggers must either prefill the composer or require secondary confirmation first ([assistant.md](docs/modules/assistant.md)).
 24. Every `role="tablist"` renders a sliding indicator (`[data-slot="tab-slider"]` via `TabsList` or `slidingIndicator.ts`) and every floating `role="menu"` / `role="listbox"` (except `data-hover-pill="exempt"` card grids) wires the unified hover pill (`data-has-hover-pill="true"` via `menuHoverPill.ts`), using canonical motion tokens in `tokens.css` ([DESIGN.md](DESIGN.md)).
 25. Prefer existing variables in [tokens.css](apps/desktop/src/styles/tokens.css) when their meaning matches. Share a new variable only when its uses should change together. Components may keep their own styles and local overrides ([DESIGN.md](DESIGN.md#engineering-references)).
+26. Never use a middle dot (`·`) to separate UI copy, including dynamic labels, tooltips and accessible names. Use spacing, line breaks or natural punctuation for the language. Preserve user-authored text, names and paths verbatim.
 
 ---
 

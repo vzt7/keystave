@@ -78,7 +78,7 @@ export function computeAgentContextItems(): AgentContextItem[] {
     const summary = formatNodeHumanSummary(nodeId, 14, branchId);
     items.push({
       key, kind: "node", value: nodeId, branchId,
-      label: branchId === "main" ? summary : `${branchId.replace(/^what-if\//, "")} · ${summary}`,
+      label: branchId === "main" ? summary : `[${branchId.replace(/^what-if\//, "")}] ${summary}`,
       status: statusAsOf(effective, day),
       focused: focus === id,
       removable: true,

@@ -352,11 +352,11 @@ export function SemanticRecallPluginControls({
         ? `向量索引同步中… (${status.indexed_nodes} / ${status.total_nodes})`
         : `Indexing vectors... (${status.indexed_nodes} / ${status.total_nodes})`
       : zh
-        ? `已索引 ${status.indexed_nodes} / ${status.total_nodes} 节点 · ${status.model}${status.dims > 0 ? ` (${status.dims}维)` : ""}`
-        : `Indexed ${status.indexed_nodes} / ${status.total_nodes} nodes · ${status.model}${status.dims > 0 ? ` (${status.dims}d)` : ""}`
+        ? `已用 ${status.model}${status.dims > 0 ? `（${status.dims} 维）` : ""} 索引 ${status.indexed_nodes} / ${status.total_nodes} 个节点`
+        : `Indexed ${status.indexed_nodes} / ${status.total_nodes} nodes with ${status.model}${status.dims > 0 ? ` (${status.dims}d)` : ""}`
     : zh
-      ? `模型 ${settings.model} · 等待检测状态`
-      : `Model ${settings.model} · checking status`;
+      ? `正在检测 ${settings.model} 的状态…`
+      : `Checking the status of ${settings.model}…`;
 
   return (
     <div className="ks-semantic-controls" data-semantic-recall-controls="true">
@@ -445,8 +445,8 @@ export function SemanticRecallPluginControls({
             {statusText}
             {recommendedScore !== undefined
               ? zh
-                ? ` · 推荐阈值 ${recommendedScore.toFixed(2)}`
-                : ` · Recommended score ${recommendedScore.toFixed(2)}`
+                ? `，推荐阈值 ${recommendedScore.toFixed(2)}`
+                : `. Recommended score ${recommendedScore.toFixed(2)}`
               : null}
           </span>
         </div>
@@ -492,8 +492,8 @@ export function SemanticRecallPluginControls({
           <div>
             {testResult.ok
               ? zh
-                ? `测试成功 · ${testResult.model}（${testResult.dims} 维，${testResult.latency_ms}ms）`
-                : `Test passed · ${testResult.model} (${testResult.dims}d, ${testResult.latency_ms}ms)`
+                ? `${testResult.model} 测试成功（${testResult.dims} 维，${testResult.latency_ms} ms）`
+                : `Test passed for ${testResult.model} (${testResult.dims}d, ${testResult.latency_ms} ms)`
               : testResult.message}
           </div>
           {testResult.hint ? <div className="ks-semantic-feedback-hint">{testResult.hint}</div> : null}

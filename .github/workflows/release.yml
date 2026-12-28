@@ -94,9 +94,12 @@ jobs:
             fi
             echo "Reusing draft $RELEASE_ID for $TAG"
           else
-            gh api --method POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-              -f tag_name="${TAG}" \
-              -f target_commitish="${TARGET_SHA}" \
+            # Ignore model tags when choosing the app changelog baseline.
+            note_fields=(-f "tag_name=$TAG" -f "target_commitish=$TARGET_SHA")
+            if prior=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TARGET_SHA^" 2>/dev/null); then
+              note_fields+=(-f "previous_tag_name=$prior")
+            fi
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${note_fields[@]}" \
               --jq .body > auto-notes.md 2>/dev/null || : > auto-notes.md
 
             RELEASE_ID="$(
@@ -410,15 +413,13 @@ jobs:
     if: needs.prepare-release.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout release scripts and shared E5 assets
+      - name: Checkout release scripts
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release.outputs.target_sha }}
-          sparse-checkout: |
-            scripts
-            assets/organizer
+          sparse-checkout: scripts
 
-      - name: Add E5, update feeds, checksums and release notes to the draft
+      - name: Add update feeds, checksums and release notes to the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
@@ -446,16 +447,14 @@ jobs:
           }
           read_draft
           mkdir -p release-assets
-          model=$(python3 scripts/build-model-package.py --output-dir release-assets)
-          model_name=${model##*/}
           # Rebuild generated files from this commit on every attempt. Old drafts
           # may also have installers and signatures from the retired second build.
           jq -r '.assets[] | [.id, .name] | @tsv' draft.json \
           | while IFS=$'\t' read -r asset_id asset_name; do
               [[ "$asset_name" != */* && "$asset_name" != .* ]]
               case "$asset_name" in
-                latest.json|latest-bundled.json|SHA256SUMS.txt|"$model_name") continue ;;
-                bundled-Keystave_*)
+                latest.json|latest-bundled.json|SHA256SUMS.txt) continue ;;
+                bundled-Keystave_*|keystave-e5-*.zip)
                   gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
                   continue ;;
               esac
@@ -476,7 +475,7 @@ jobs:
           mv SHA256SUMS.txt release-assets/
 
           gh api "$release" | jq -e "$CHECK_DRAFT" >/dev/null
-          for name in "$model_name" latest.json latest-bundled.json SHA256SUMS.txt; do
+          for name in latest.json latest-bundled.json SHA256SUMS.txt; do
             prior=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' draft.json)
             if [[ -n "$prior" ]]; then
               gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$prior"
@@ -484,7 +483,6 @@ jobs:
             [[ -f "release-assets/$name" ]] || continue
             mime=application/json
             if [[ "$name" == "SHA256SUMS.txt" ]]; then mime=text/plain; fi
-            if [[ "$name" == "$model_name" ]]; then mime=application/zip; fi
             curl -fsSL --retry 3 \
               -X POST \
               -H "Authorization: Bearer $GH_TOKEN" \

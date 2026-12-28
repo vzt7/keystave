@@ -8,7 +8,10 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 const source = path.resolve(import.meta.dirname, "../../assets/organizer");
-export const packageName = "keystave-e5-small-w4a8-win-v1.zip";
+export const modelId = fs.readFileSync(
+  path.resolve(import.meta.dirname, "../../crates/keystave-core/src/embedding/MODEL"), "utf8",
+).trim();
+export const packageName = `keystave-${modelId}.zip`;
 export function modelPackage(): string {
   const root = path.resolve(import.meta.dirname, "../..");
   const archive = path.join(root, "target/model-package", packageName);
@@ -20,7 +23,7 @@ export function modelPackage(): string {
 }
 export const modelFiles = ["e5-small.ort", "normalizer.bin", "unigram.bin"];
 export const modelDirectory = (root: string) =>
-  path.join(root, "ks-home", "models", "e5-small-w4a8-win-v1");
+  path.join(root, "ks-home", "models", modelId);
 
 export function seedOrganizerModel(root: string) {
   const cache = modelDirectory(root);

@@ -6,13 +6,17 @@ from __future__ import annotations
 import argparse
 import filecmp
 import hashlib
+import re
 from pathlib import Path
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets" / "organizer"
-PACKAGE = "keystave-e5-small-w4a8-win-v1.zip"
+MODEL = (ROOT / "crates/keystave-core/src/embedding/MODEL").read_text().strip()
+if not re.fullmatch(r"e5-[a-z0-9-]+-v[0-9]+", MODEL):
+    raise ValueError(f"Invalid E5 release tag: {MODEL}")
+PACKAGE = f"keystave-{MODEL}.zip"
 # Keep the bytes accepted by existing clients stable under this package name.
 SHA256 = {
     "e5-small.ort": "80e6ce79d89896889cedda47ad706c9625a3b4840ee79c6ef02c10cd94aa0ff7",
@@ -49,6 +53,15 @@ def build(output_dir: Path) -> Path:
     return output
 
 
+def verify_inputs() -> None:
+    for name in FILES:
+        source = ASSETS / name
+        if not source.stat().st_size:
+            raise ValueError(f"Empty model package input: {name}")
+        if name in SHA256 and hashlib.sha256(source.read_bytes()).hexdigest() != SHA256[name]:
+            raise ValueError(f"Unexpected content for {name} in {PACKAGE}")
+
+
 def self_test() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         first = build(Path(tmp) / "first")
@@ -66,9 +79,13 @@ def self_test() -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "target" / "model-package")
-    parser.add_argument("--self-test", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--self-test", action="store_true")
+    mode.add_argument("--verify-inputs", action="store_true")
     args = parser.parse_args()
-    if args.self_test:
+    if args.verify_inputs:
+        verify_inputs()
+    elif args.self_test:
         self_test()
     else:
         print(build(args.output_dir))

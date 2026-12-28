@@ -30,7 +30,7 @@ import {
   resolvePhysicalVaultPath,
   startMockSseServer,
 } from "./harness.ts";
-import { modelDirectory, modelFiles, modelPackage, packageName, seedOrganizerModel, startModelMirror } from "./organizerModel.ts";
+import { modelDirectory, modelFiles, modelId, modelPackage, packageName, seedOrganizerModel, startModelMirror } from "./organizerModel.ts";
 
 async function openFixture(t: TestContext, datasetId: string) {
   const { tempRoot, vaultDir, mode, cleanup } = createSeededTempVault({ datasetId });
@@ -959,7 +959,7 @@ test("T1.10: download failure leaves keyword review live and recovery backfills 
   const { root, mirror, open, restart, org, poll, extract, until } = await organizerWithMirror(t);
   const project = await open("first");
   // A prior explicit grant allows the independent organizer to retry, even with the plugin off.
-  fs.writeFileSync(path.join(root, "ks-home", "model-download-consent"), "e5-small-w4a8-win-v1");
+  fs.writeFileSync(path.join(root, "ks-home", "model-download-consent"), modelId);
   const configure = () => org("configure", { enabled: true, entire: true });
   assert.equal((await configure()).retrieval, "local");
   const inbox = path.join(project, "Inbox");
@@ -1096,7 +1096,7 @@ test("T1.12: cold built-in plugin keeps keyword recall live and shares recovered
   assert.equal((await app.ipc("semantic_recall_test")).result.ok, false);
   assert.equal((await status()).model_state, "missing");
   assert.deepEqual(mirror.requests, []);
-  fs.writeFileSync(path.join(root, "ks-home", "model-download-consent"), "e5-small-w4a8-win-v1");
+  fs.writeFileSync(path.join(root, "ks-home", "model-download-consent"), modelId);
   // Leave the first response suspended through both the seed lookup and the actual Chat tool.
   assert.deepEqual(await seeds(), []);
   await waitForModel("downloading");

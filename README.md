@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/github/v/release/vzt7/keystave?label=release&amp;labelColor=30363D&amp;color=111111" alt="Release" /></a>
+  <a href="https://github.com/vzt7/keystave/releases/latest"><img src="https://img.shields.io/github/v/release/vzt7/keystave?label=release&amp;labelColor=30363D&amp;color=111111" alt="Release" /></a>
   <a href="https://github.com/vzt7/keystave/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vzt7/keystave/ci.yml?branch=main&amp;label=CI&amp;labelColor=30363D&amp;logo=github&amp;logoColor=white" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111111?labelColor=30363D" alt="License: MITNC-1.0" /></a>
-  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/badge/macOS-000000?logo=apple&amp;logoColor=white" alt="macOS" /></a>
-  <a href="https://github.com/vzt7/keystave/releases"><img src="assets/badges/windows.svg" alt="Windows" /></a>
-  <a href="https://github.com/vzt7/keystave/releases"><img src="assets/badges/linux.svg" alt="Linux" /></a>
+  <a href="https://github.com/vzt7/keystave/releases/latest"><img src="https://img.shields.io/badge/macOS-000000?logo=apple&amp;logoColor=white" alt="macOS" /></a>
+  <a href="https://github.com/vzt7/keystave/releases/latest"><img src="assets/badges/windows.svg" alt="Windows" /></a>
+  <a href="https://github.com/vzt7/keystave/releases/latest"><img src="assets/badges/linux.svg" alt="Linux" /></a>
 </p>
 
 # Keystave
@@ -31,7 +31,7 @@ Now edit the second file in any editor to “We need to finish by 7:10 pm becaus
 
 ## Start with one note
 
-1. **[Download Keystave](https://github.com/vzt7/keystave/releases)** for macOS, Windows or Linux. Open a folder and start writing offline. The On-demand installer supports keyword search immediately. For local semantic search, download E5 during setup or import its ZIP offline.
+1. **[Download Keystave](https://github.com/vzt7/keystave/releases/latest)** for macOS, Windows or Linux. Open a folder and start writing offline. The On-demand installer supports keyword search immediately. For local semantic search, download E5 during setup or import the [E5 ZIP](https://github.com/vzt7/keystave/releases/download/e5-small-w4a8-win-v1/keystave-e5-small-w4a8-win-v1.zip) offline.
 2. **Choose Note** or press **Cmd/Ctrl+Shift+J** to capture a Markdown file (`Inbox/` by default). Press Enter to save, Shift+Enter for a new line.
 3. **Connect a model** (Ollama, LM Studio, or an OpenAI-compatible API with tool calls) to choose **Manual extraction** for selected notes or **Auto-extract** for ongoing updates. Both group points into case files by topic.
 
@@ -49,7 +49,7 @@ See the **[User Guide](docs/user-guide.md)** for full setup, matching options, c
 <details>
 <summary>CLI and headless MCP</summary>
 
-Download the `keystave-cli` archive from [Releases](https://github.com/vzt7/keystave/releases):
+Download the `keystave-cli` archive from [Releases](https://github.com/vzt7/keystave/releases/latest):
 
 ```bash
 keystave init ./my-vault

@@ -17,7 +17,7 @@ use zip::{
     CompressionMethod, ZipArchive,
 };
 
-const RELEASE: &str = "https://github.com/vzt7/keystave/releases/latest/download/";
+const RELEASE: &str = "https://github.com/vzt7/keystave/releases/download/";
 const MAX_ZIP_BYTES: u64 = 64 * 1024 * 1024;
 const NOTICES: [&str; 4] = [
     "NOTICE",
@@ -28,7 +28,7 @@ const NOTICES: [&str; 4] = [
 
 fn request() -> Result<impl Read> {
     let name = format!("keystave-{MODEL}.zip");
-    let url = format!("{RELEASE}{name}");
+    let url = format!("{RELEASE}{MODEL}/{name}");
     let config = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(5)

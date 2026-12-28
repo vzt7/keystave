@@ -37,7 +37,7 @@ jobs:
           python3 scripts/check-docs.py
           python3 scripts/check-version.py
           python3 scripts/build-updater-manifest.py --self-test
-          python3 scripts/build-model-package.py --self-test
+          python3 scripts/build-model-package.py --verify-inputs
           python3 scripts/release-downloads.py --self-test
           python3 scripts/seed-mock-data.py --verify-manifest
 
@@ -161,8 +161,18 @@ jobs:
       - name: Run Clippy lints
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Build E5 package for offline import and loopback download tests
-        run: python3 scripts/build-model-package.py
+      - name: Reuse the released E5 ZIP for offline import and loopback download tests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=$(tr -d '\r\n' < crates/keystave-core/src/embedding/MODEL)
+          # A PR introducing an unpublished model uses the test harness's local fixture.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && ! gh release view "$tag" >/dev/null; then
+            exit 0
+          fi
+          gh release download "$tag" --pattern "keystave-$tag.zip" --dir target/model-package
 
       - name: Run Rust workspace tests
         run: cargo test --workspace

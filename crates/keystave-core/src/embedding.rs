@@ -30,7 +30,7 @@ pub(crate) use retrieval::{prepare, retrieve};
 
 pub(crate) const RETRIEVAL_MODEL_KEY: &str =
     "builtin::multilingual-e5-small::w4a8-query-passage-cal-v1";
-pub const MODEL: &str = "e5-small-w4a8-win-v1";
+pub const MODEL: &str = include_str!("embedding/MODEL").trim_ascii();
 const WIDTH: usize = 384;
 // `multilingual-e5-small` supports up to 512 position embeddings including
 // `<s>`, the symmetric `"query:"` prefix tokens, and `</s>`. Long points emit

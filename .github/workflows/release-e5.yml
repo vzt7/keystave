@@ -1,0 +1,47 @@
+name: Release E5
+
+on:
+  push:
+    branches: [main]
+    paths: [crates/keystave-core/src/embedding/MODEL]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-e5
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Publish a new model revision once
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=$(cat crates/keystave-core/src/embedding/MODEL)
+          [[ "$tag" =~ ^e5-[a-z0-9-]+-v[0-9]+$ ]]
+          name="keystave-$tag.zip"
+          # Include drafts. An interrupted upload needs review, never a silent overwrite.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -sc --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
+          if [[ "$releases" != '[]' ]]; then
+            jq -e --arg name "$name" 'any(.[]; .draft == false and
+              any(.assets[]; .name == $name and .state == "uploaded" and .size > 0))' \
+              <<< "$releases" >/dev/null || { echo "::error::Review incomplete release $tag"; exit 1; }
+            echo "$tag is already published. Skipping."
+            exit 0
+          fi
+          archive=$(python3 scripts/build-model-package.py)
+          [[ "${archive##*/}" == "$name" ]]
+          digest=$(sha256sum "$archive" | cut -d' ' -f1)
+          gh release create "$tag" "$archive" --target "$GITHUB_SHA" --latest=false \
+            --title "Keystave E5 Small ${tag##*-}" \
+            --notes "Offline E5 package for all platforms. Import the unopened ZIP in Semantic Recall settings.
+
+          SHA-256 $digest"

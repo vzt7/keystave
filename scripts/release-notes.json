@@ -5,6 +5,7 @@
       "**First-run setup** lets you choose E5, an embedding service, or keyword search.",
       "**Auto-organize** finds related passages in long notes, even with Semantic Recall turned off."
     ],
+    "model_tag": "e5-small-w4a8-win-v1",
     "model_note": "**E5 is now a separate download.** Install it in Keystave, or save the {model} before upgrading offline. Import the ZIP under **Settings → Plugins → Semantic Recall**."
   },
   "v0.1.5": {
@@ -19,6 +20,8 @@
       "**Extraction** brings manual and automatic extraction together. Select notes for a one-time pass or choose folders for ongoing updates.",
       "**Auto-extract** saves new points in separate case files by topic and keeps working when you close the window to the system tray.",
       "**Progress** shows the current note, elapsed time, recent topics and when a failed request will retry."
-    ]
+    ],
+    "model_tag": "e5-small-w4a8-win-v1",
+    "model_note": "**E5** now has a dedicated release. Keep your installed model, or download the {model} for offline setup."
   }
 }

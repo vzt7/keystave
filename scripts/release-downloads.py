@@ -10,8 +10,6 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-# All desktop installers and CLI archives share the same optional E5 package.
-MODEL = "keystave-e5-small-w4a8-win-v1.zip"
 ROWS = (
     ("macOS Apple Silicon", "aarch64-apple-darwin", ("DMG",)),
     ("macOS Intel", "x86_64-apple-darwin", ("DMG",)),
@@ -30,7 +28,7 @@ END = "<!-- keystave-downloads:end -->"
 # the optional migration paragraph without consuming other hand-written text.
 PREVIEW = re.compile(
     rf"^### Downloads\n\n{re.escape(HEADER)}\n(?:\| .*\|\n){{{len(ROWS) + 1}}}\n"
-    r"(?:.*\[E5 ZIP \(.*? MiB\)\].*\n\n)?"
+    r"(?:.*\[E5 ZIP(?: \(.*? MiB\))?\].*\n\n)?"
     r"(?:Verify downloads with the )?\[SHA-256 checksums\]\(https://[^\n)]+/SHA256SUMS\.txt\)\.?$",
     re.MULTILINE,
 )
@@ -51,8 +49,6 @@ def render(release: dict, repo: str, tag: str) -> str:
         a["name"]: a["size"] for a in release["assets"]
         if a.get("state", "uploaded") == "uploaded" and a["size"] > 0
     }
-    if MODEL not in assets:
-        raise ValueError(f"Missing model package at the exact download path {MODEL}")
     if any(name.startswith("bundled-Keystave_") for name in assets):
         raise ValueError("Draft still contains obsolete desktop bundles")
 
@@ -89,12 +85,15 @@ def render(release: dict, repo: str, tag: str) -> str:
     highlights = notes.get("highlights", [])
     if not isinstance(highlights, list) or not all(isinstance(s, str) and s.strip() for s in highlights):
         raise ValueError(f"Expected a list of non-empty highlights for {tag}")
-    # The app still needs the E5 asset. Only link it in explicit migration instructions.
+    # Historical migration notes pin the model supported by that app version.
     if "model_note" in notes:
         model_note = notes["model_note"]
         if not isinstance(model_note, str) or model_note.count("{model}") != 1:
             raise ValueError("Expected exactly one {model} link in model_note")
-        model = link(re.escape(MODEL), f"E5 ZIP ({assets[MODEL] / 2**20:.1f} MiB)")
+        model_tag = notes["model_tag"]
+        if not re.fullmatch(r"e5-[a-z0-9-]+-v[0-9]+", model_tag):
+            raise ValueError(f"Invalid E5 release tag: {model_tag}")
+        model = f"[E5 ZIP](https://github.com/{repo}/releases/download/{model_tag}/keystave-{model_tag}.zip)"
         lines.extend(["", model_note.replace("{model}", model)])
     checksums = link(r"SHA256SUMS\.txt", "SHA-256 checksums")
     lines.extend(["", f"Verify downloads with the {checksums}."])
@@ -151,7 +150,7 @@ def compose(body: str, downloads: str, highlights: list[str], repo: str, tag: st
 def self_test() -> None:
     tag = "v0.2.0-rc.1+build"
     version = tag[1:]
-    names = ["SHA256SUMS.txt", MODEL]
+    names = ["SHA256SUMS.txt"]
     stem = f"Keystave_{version}"
     names += [stem + suffix for suffix in (
         "_aarch64.dmg", "_x64.dmg", "_x64-setup.exe", "_arm64-setup.exe",
@@ -172,7 +171,7 @@ def self_test() -> None:
     assert output.startswith(manual) and "·" not in output
     assert "| Platform | Desktop | CLI & MCP |" in output and "sign-in" not in output
     assert "before upgrading" not in output and "is now a separate download" not in output
-    assert MODEL not in output and "E5 ZIP" not in output and "/bundled-" not in output
+    assert "keystave-e5-" not in output and "E5 ZIP" not in output and "/bundled-" not in output
     assert output.count("MiB") == 15
     checksums = f"[SHA-256 checksums](https://github.com/owner/repo/releases/download/{quote(tag)}/SHA256SUMS.txt)"
     assert f"\n\nVerify downloads with the {checksums}.\n{END}" in output
@@ -194,7 +193,7 @@ def self_test() -> None:
     )
     urls = re.findall(r"\]\((https://[^)]+/releases/download/[^)]+)\)", output)
     assert len(urls) == 16 and set(urls) == {
-        f"https://github.com/owner/repo/releases/download/{quote(tag)}/{quote(n)}" for n in names if n != MODEL
+        f"https://github.com/owner/repo/releases/download/{quote(tag)}/{quote(n)}" for n in names
     }
     compare = f"https://github.com/owner/repo/compare/v0.1.4...{tag}"
     footer = f"**Full Changelog**: {compare}\r\n"
@@ -214,7 +213,7 @@ def self_test() -> None:
     previous = generated.replace(f"**Full Changelog**: {compare}", f"[Full changelog]({compare})")
     previous = previous.replace(
         f"Verify downloads with the {checksums}.",
-        f"[E5 ZIP (53.2 MiB)](https://example.com/{MODEL})\n\n{checksums}",
+        f"[E5 ZIP (53.2 MiB)](https://example.com/keystave-e5-small-w4a8-win-v1.zip)\n\n{checksums}",
     )
     assert notes(names, previous.replace(compare, commits)) == generated.replace(compare, commits)
     for draft in (previous, unmarked(previous), unmarked(generated)):
@@ -232,7 +231,7 @@ def self_test() -> None:
     }
     assets = [{"name": n, "size": examples[n][0] if n in examples else 1048576} for n in files]
     sized = render({"tag_name": "v0.1.5", "assets": assets}, "owner/repo", "v0.1.5")
-    assert "E5 ZIP" not in sized and MODEL not in sized and "·" not in sized
+    assert "E5 ZIP" not in sized and "keystave-e5-" not in sized and "·" not in sized
     for name, (_, label) in examples.items():
         assert f"[{label}](https://github.com/owner/repo/releases/download/v0.1.5/{name})" in sized.replace("&nbsp;", " ")
     assert notes(files, unmarked(sized).replace("\n", "\r\n"), "v0.1.5") == notes(files, "", "v0.1.5")
@@ -243,6 +242,7 @@ def self_test() -> None:
     approved = notes(current, old, "v0.1.4")
     assert approved.startswith("### What’s new\n\n- **Chat and MCP**") and approved.count("\n- **") == 3
     assert "before upgrading offline" in approved and "·" not in approved
+    assert "releases/download/e5-small-w4a8-win-v1/keystave-e5-small-w4a8-win-v1.zip" in approved
     assert approved.index(HEADER) < approved.index("[E5 ZIP") < approved.index("[SHA-256")
     assert approved.index("[SHA-256") < approved.index("**Full Changelog**")
     preview = unmarked(approved)

@@ -111,3 +111,42 @@ test("a tag pointing elsewhere stops finalization before any asset changes", t =
   assert.equal(result.status, 1, result.stderr.toString());
   assert.match(result.stdout.toString(), /v1\.2\.3 no longer points to the built commit commit-a/);
 });
+
+test("app releases omit E5 and model reruns preserve existing releases and Latest", () => {
+  assert.doesNotMatch(source, /build-model-package|model_name|application\/zip/);
+  const model = parse(readFileSync(new URL("../.github/workflows/release-e5.yml", import.meta.url), "utf8"));
+  assert.deepEqual(model.on.push, { branches: ["main"], paths: ["crates/keystave-core/src/embedding/MODEL"] });
+  const tag = readFileSync(new URL("../crates/keystave-core/src/embedding/MODEL", import.meta.url), "utf8").trim();
+  const name = `keystave-${tag}.zip`;
+  const existing = { tag_name: tag, draft: false, assets: [{ name, state: "uploaded", size: 1 }] };
+  const stubs = `
+    gh() {
+      case "$*" in
+        "api --paginate "*) echo "$EXISTING" ;;
+        "release create "*) echo "CREATE $*" ;;
+        *) return 99 ;;
+      esac
+    }
+    python3() { echo BUILD >&2; echo "$NAME"; }
+    sha256sum() { echo "abc  $NAME"; }
+  `;
+  for (const [releases, status, builds] of [
+    [[existing], 0, false],
+    [[{ ...existing, draft: true }], 1, false],
+    [[{ ...existing, assets: [] }], 1, false],
+    [[{ tag_name: "v1.0.0" }], 0, true],
+  ]) {
+    const result = spawnSync("bash", ["-c", stubs + model.jobs.publish.steps.at(-1).run], {
+      cwd: new URL("../", import.meta.url),
+      env: {
+        PATH: process.env.PATH, GITHUB_REPOSITORY: "example/app", GITHUB_SHA: "commit-a",
+        EXISTING: JSON.stringify(releases), NAME: name,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stderr.includes("BUILD"), builds);
+    assert.equal(result.stdout.includes("CREATE"), builds);
+    if (builds) assert.ok(result.stdout.includes(`release create ${tag} ${name} --target commit-a --latest=false`));
+  }
+});

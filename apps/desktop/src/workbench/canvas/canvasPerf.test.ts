@@ -5516,6 +5516,80 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     }
   });
 
+  it("reuses settled 2D cross-document bundle controls on zoom and rechecks a moved obstacle", (t) => {
+    const { zoom, activeViewMode, activeViewPreset, activeEdgeIntensity } = wb;
+    const snap = buildP3TestSnapshot(5, 2, 2);
+    snap.active_project_id = "bundle-zoom";
+    snap.scene.edges[0].target_id = "#p3-n2";
+    Object.assign(snap.scene.edges[1], { source_id: "#p3-n3", target_id: "#p3-n4" });
+    const corridor = t.mock.method(UniformSpatialGrid.prototype, "queryCorridor");
+    // Only trunk clearance uses a 32-unit corridor. Base splines have their own solve budget.
+    const checks = () => corridor.mock.calls.filter((call) => call.arguments[8] === 32).length;
+    try {
+      setHeadlessTestSnapshot(snap as never, { viewMode: "2d", canvasScopeMode: "project" });
+      wb.activeEdgeIntensity = "focus_reactive";
+      wb.zoom = 0.92;
+      const scene = prepareWorkflowScene2D(snap as never);
+      placeWorkflowNodes2D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
+      const positions = [[0, 0], [900, 0], [0, 160], [900, 160], [450, 400]];
+      const nodes = scene.placedNodesByMappedIdx;
+      positions.forEach(([wx, wy], i) => Object.assign(nodes[i]!, { wx, wy, temporalPresence: 1 }));
+      const controls = () => routeWorkflowEdges2D(snap as never, scene).preparedEdges2d
+        .map(({ c1x, c1y, c2x, c2y }) => [c1x, c1y, c2x, c2y]);
+      for (let i = 0; i < 5; i++) controls();
+      const resting = controls();
+      const initial = checks();
+      assert.equal(resting.length, 2);
+      assert.ok(initial > 0);
+      for (const scale of [0.1, 0.01, 0.001, 0.92]) {
+        wb.zoom = scale;
+        assert.deepEqual(controls(), resting);
+      }
+      assert.equal(checks(), initial);
+      nodes[4]!.wy = 80;
+      assert.notDeepEqual(controls(), resting);
+      assert.ok(checks() > initial);
+    } finally {
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+      Object.assign(wb, { zoom, activeViewMode, activeViewPreset, activeEdgeIntensity });
+    }
+  });
+
+  it("dense 2D zoom keeps a background bundle on its checked path and resumes easing at rest", () => {
+    const { zoom, targetZoom, activeViewMode, activeViewPreset, activeEdgeIntensity } = wb;
+    const snap = buildP3TestSnapshot(80, 2000, 2);
+    snap.active_project_id = "bundle-zoom-dense";
+    try {
+      setHeadlessTestSnapshot(snap as never, { viewMode: "2d", canvasScopeMode: "project" });
+      wb.activeEdgeIntensity = "focus_reactive";
+      wb.zoom = wb.targetZoom = 0.01;
+      const scene = prepareWorkflowScene2D(snap as never);
+      placeWorkflowNodes2D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
+      scene.placedNodesByMappedIdx.forEach((node, i) => {
+        if (node) Object.assign(node, { wx: (i % 2) * 30000, wy: (i >> 1) * 120, temporalPresence: 1 });
+      });
+      const route = () => routeWorkflowEdges2D(snap as never, scene).preparedEdges2d;
+      const wire = route().find(item => item.bundleMix > 0.5 && !item.isEdgeHighlighted)!;
+      const anim = wire.edgeMeta.anim2d;
+      // A background spline is still easing from a different layout.
+      anim.memo!.settled = false;
+      const moving = { ...anim.offsets!, dC1x: anim.offsets!.dC1x + 500 };
+      anim.offsets = moving;
+      wb.targetZoom = 0.005;
+      const held = route().find(item => item.orderIdx === wire.orderIdx)!;
+      assert.equal(anim.offsets, moving);
+      assert.equal(held.c1x, wire.c1x);
+      wb.zoom = wb.targetZoom;
+      route();
+      assert.notEqual(anim.offsets, moving);
+    } finally {
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+      Object.assign(wb, { zoom, targetZoom, activeViewMode, activeViewPreset, activeEdgeIntensity });
+    }
+  });
+
   it("T3.3: a step sharing a mainline endpoint ID still obstructs its wire in both renderers and Worker", () => {
     const preset = wb.activeViewPreset, mode = wb.activeViewMode, algo = wb.activeLayoutAlgo;
     const snap = buildP3TestSnapshot(2, 1, 1);

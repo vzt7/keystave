@@ -1,27 +1,25 @@
 // Settled viewport metrics and deterministic scene world bounds for camera framing.
 import { nodeTerritoryKey } from "../layout/territoryIdentity.ts";
-import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { clampCanvasZoom, KeystaveCameraRig3D, ZOOM_EPSILON, ZOOM_MIN } from "../../cameraRig3d.ts";
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
-import { evaluateCurrentCanvasDocScope, resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
+import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
+import { evaluateResolvedCanvasDocScopeItem } from "../core/hudModels.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
-import type { NodeSpatialLayout } from "../core/types.ts";
+import { isBuiltinLayoutAlgo, type NodeSpatialLayout } from "../core/types.ts";
 import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
-import { getTerritoryPaddingConfig } from "../layout/layoutGeometry.ts";
+import {
+  CARD_HEIGHT_2D, CARD_WIDTH_2D, CARD_HUB_OVERHANG_X_2D, CARD_HUB_OVERHANG_Y_2D,
+  getTerritoryPaddingConfig,
+} from "../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import { computeProjectSpatialLayout, computeTargetNodeOffsetInTerritory } from "../layout/projectLayout.ts";
 import { isNodeKnownAsOf } from "./asOfTime.ts";
+import type { WorldBoundsBox } from "./canvasTypes.ts";
 import { getCustomNodePosKey } from "./customPositions.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { collectCustom3DNodePositions, measureLayoutSceneReach3D } from "./sandboxProjection.ts";
 
-export interface WorldBoundsBox {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-  centerX: number;
-  centerY: number;
-}
+export type { WorldBoundsBox } from "./canvasTypes.ts";
 
 export interface SettledCanvasViewportMetrics {
   width: number;
@@ -404,7 +402,7 @@ export function resolveSettledCanvasViewportMetrics(
 /**
  * Pure fit-to-viewport solver computing `(targetPanX, targetPanY, targetZoom)` so `bounds`
  * fits inside `(viewportWidth - leftSidebarInset, viewportHeight - bottomDockInset)` with
- * breathing margins and clamped zoom `[minZoom, maxZoom]` (default `[0.10, 0.92]`).
+ * breathing margins and clamped zoom `[minZoom, maxZoom]` (default ceiling 92%).
  */
 export function computeFitCameraTargetForBounds(
   bounds: WorldBoundsBox,
@@ -419,7 +417,7 @@ export function computeFitCameraTargetForBounds(
     leftSidebarInset?: number;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
-  const minZoom = options?.minZoom ?? 0.1;
+  const minZoom = options?.minZoom ?? ZOOM_EPSILON;
   const maxZoom = options?.maxZoom ?? 0.92;
   const dockInset = options?.bottomDockInset ?? 0;
   const leftInset = Math.max(
@@ -435,7 +433,8 @@ export function computeFitCameraTargetForBounds(
   const spanX = Math.max(180, bounds.maxX - bounds.minX);
   const spanY = Math.max(140, bounds.maxY - bounds.minY);
   const rawFitZoom = Math.min(availW / spanX, availH / spanY);
-  const fitZoom = Math.round(Math.max(minZoom, Math.min(maxZoom, rawFitZoom)) * 10000) / 10000;
+  // Even four decimal places can crop a wide scene at sub-percent scale.
+  const fitZoom = clampCanvasZoom(Math.max(minZoom, Math.min(maxZoom, rawFitZoom)));
   const visCenterX = getVisibleCanvasCenterX(viewportWidth, leftInset);
   const visCenterY = unobstructedH * 0.5;
   return {
@@ -468,6 +467,8 @@ export function collectDeterministicSceneWorldGeometry(options?: {
   activeBranchId?: string;
   showAllBranches?: boolean;
   scrubberTimestamp?: string | null;
+  /** A scene fit only projects territory corners, skipping per-node hit geometry. */
+  territoriesOnly?: boolean;
 }): {
   nodes: DeterministicNodeWorldEntry[];
   territories: Map<string, DeterministicTerritoryWorldEntry>;
@@ -508,26 +509,30 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     }
   >();
 
+  // The solved layout already encloses every visible node on the live branch.
+  // A historical slice or a manually placed node needs its own exact bounds.
+  const volActive = mode === "3d" && isVolumetric3DSceneActive();
+  const useLayoutBounds = options?.territoriesOnly && !scrubDate && !wb.pendingWorkerLayoutKey &&
+    !wb.customNodePosMap.size && isBuiltinLayoutAlgo(wb.activeLayoutAlgo) && !volActive;
   for (const [tid, tinfo] of territories.entries()) {
+    const local = useLayoutBounds ? spatialLayout.territoryBounds.get(tid) : undefined;
     territoryGroundBounds.set(tid, {
-      minX: Number.POSITIVE_INFINITY,
-      minY: Number.POSITIVE_INFINITY,
-      maxX: Number.NEGATIVE_INFINITY,
-      maxY: Number.NEGATIVE_INFINITY,
+      minX: local ? tinfo.originX + local.localMinX : Number.POSITIVE_INFINITY,
+      minY: local ? tinfo.originY + local.localMinY : Number.POSITIVE_INFINITY,
+      maxX: local ? tinfo.originX + local.localMaxX : Number.NEGATIVE_INFINITY,
+      maxY: local ? tinfo.originY + local.localMaxY : Number.NEGATIVE_INFINITY,
       minZ: Number.POSITIVE_INFINITY,
       maxZ: Number.NEGATIVE_INFINITY,
       info: tinfo,
     });
   }
 
-  const filteredGeom = filterAndOverlayCounterfactualScene(
-    wb.SNAP.scene.nodes,
-    wb.SNAP.scene.edges,
-    branchId,
-    showAll,
-  );
+  // Mainline needs only branch visibility, with no status overlay or edge pass.
+  const candidates = useLayoutBounds ? [] : branchId === "main" && !showAll
+    ? wb.SNAP.scene.nodes
+    : filterAndOverlayCounterfactualScene(wb.SNAP.scene.nodes, [], branchId, showAll).renderableNodes;
   const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
-  for (const n of filteredGeom.renderableNodes) {
+  for (const n of candidates) {
     if (!shouldShowNodeInBranchView(n.branch_id, branchId, showAll)) {
       continue;
     }
@@ -540,7 +545,6 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
   }
 
-  const volActive = isVolumetric3DSceneActive();
   const targetRig =
     mode === "3d"
       ? new KeystaveCameraRig3D({
@@ -548,7 +552,7 @@ export function collectDeterministicSceneWorldGeometry(options?: {
           pitch: targetPitch,
           lookAtX: wb.activeSandboxLookAtX,
           lookAtY: wb.activeSandboxLookAtY,
-          lookAtZ: wb.activeSandboxLookAtZ,
+          lookAtZ: wb.targetSandboxLookAtZ,
           orthoBlend: volActive ? 0.18 : 0.42,
           sceneReach:
             measureLayoutSceneReach3D(
@@ -562,8 +566,8 @@ export function collectDeterministicSceneWorldGeometry(options?: {
         })
       : null;
 
-  const CARD_W = 228;
-  const CARD_H = 82;
+  const CARD_W = CARD_WIDTH_2D;
+  const CARD_H = CARD_HEIGHT_2D;
   const nodeEntries: DeterministicNodeWorldEntry[] = [];
 
   visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
@@ -572,8 +576,9 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     territoryCounter.set(territoryKey, localIdx + 1);
     const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
     const cleanId = n.node_id.replace(/^#/, "");
-    const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
-    const customPos = wb.customNodePosMap.get(customKey);
+    const customPos = wb.customNodePosMap.size
+      ? wb.customNodePosMap.get(getCustomNodePosKey(cleanId, n.branch_id, mode))
+      : undefined;
     const offset = computeTargetNodeOffsetInTerritory(
       n,
       localIdx,
@@ -585,30 +590,33 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     const wx = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const wy = customPos ? customPos.wy : tinfo.originY + offset.dy;
     const wz =
-      mode === "3d" && volActive
+      volActive
         ? customPos?.wz !== undefined
           ? customPos.wz
           : (tinfo.originZ ?? 0) + (offset.dz ?? 0)
         : 0;
     const bnd = territoryGroundBounds.get(territoryKey);
     if (bnd) {
+      const chronoBottom = wb.activeLayoutAlgo === "chronological" && tinfo.kind !== "principle" ? 18 : 0;
+      const laneTop = n.branch_id && n.branch_id !== "main" ? (mode === "2d" ? 24 : 28) : 0;
       if (mode === "2d") {
-        bnd.minX = Math.min(bnd.minX, wx - padCfg.padX);
-        bnd.minY = Math.min(bnd.minY, wy - padCfg.padTop);
-        bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX);
-        bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom);
+        bnd.minX = Math.min(bnd.minX, wx - padCfg.padX - CARD_HUB_OVERHANG_X_2D);
+        bnd.minY = Math.min(bnd.minY, wy - padCfg.padTop - CARD_HUB_OVERHANG_Y_2D - laneTop);
+        bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX + CARD_HUB_OVERHANG_X_2D);
+        bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom + CARD_HUB_OVERHANG_Y_2D + chronoBottom);
         bnd.minZ = 0;
         bnd.maxZ = 0;
       } else {
         bnd.minX = Math.min(bnd.minX, wx - 68 - padCfg.padX);
-        bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
+        bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop - laneTop);
         bnd.maxX = Math.max(bnd.maxX, wx + 68 + padCfg.padX);
-        bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
+        bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom + chronoBottom);
         bnd.minZ = Math.min(bnd.minZ, wz);
         bnd.maxZ = Math.max(bnd.maxZ, wz);
       }
     }
 
+    if (options?.territoriesOnly) return;
     let projectedBounds: WorldBoundsBox;
     if (mode === "2d" || !targetRig) {
       projectedBounds = {
@@ -683,18 +691,18 @@ export function collectDeterministicSceneWorldGeometry(options?: {
         centerY: (resolvedGround.minY + resolvedGround.maxY) * 0.5,
       };
     } else {
+      // Any of the eight corners can define the silhouette after an orbit.
       const zLow = volActive && Number.isFinite(bnd.minZ) ? bnd.minZ - 12 : -12;
-      const zBase = volActive && Number.isFinite(bnd.minZ) ? bnd.minZ : 0;
       const zHigh = volActive && Number.isFinite(bnd.maxZ) ? bnd.maxZ + 36 : 36;
       const corners = [
-        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, zBase),
-        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, zBase),
-        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, zBase),
-        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, zBase),
-        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, zHigh),
-        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, zHigh),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, zLow),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, zLow),
         targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, zLow),
         targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, zLow),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, zHigh),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, zHigh),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, zHigh),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, zHigh),
       ];
       let tMinX = Number.POSITIVE_INFINITY;
       let tMinY = Number.POSITIVE_INFINITY;
@@ -783,6 +791,36 @@ export function anchorEmptyOverview(
   return nearest ? { ...bounds, centerX: nearest.centerX, centerY: nearest.centerY } : bounds;
 }
 
+function zoomBoundsKey(mode: "2d" | "3d", yaw: number, pitch: number): string {
+  return JSON.stringify([
+    wb.SNAP?.active_project_id, wb.SNAP?.revisions?.scene, wb.SNAP?.revisions?.files,
+    wb.SNAP?.active_branch_id, wb.SNAP?.scrubber_timestamp, wb.showAllWhatIfBranches,
+    wb.activeLayoutAlgo, wb.activeTerritoryPadding, wb.layoutSolveGeneration, wb.pendingWorkerLayoutKey,
+    wb.customNodePosMap.size, wb.customTerritoryOffsetMap.size, mode,
+    ...(mode === "3d" ? [isVolumetric3DSceneActive(), yaw, pitch,
+      wb.activeSandboxLookAtX, wb.activeSandboxLookAtY, wb.targetSandboxLookAtZ] : []),
+  ]);
+}
+
+/** Fit populates the cache. A restored view may first need it when approaching 1%. */
+export function resolveCanvasWheelMinZoom(width: number, height: number): number {
+  const scene = wb.SNAP?.scene;
+  if (!scene || width <= 0 || height <= 0) return ZOOM_MIN;
+  const key = zoomBoundsKey(wb.activeViewMode, wb.targetCameraYaw, wb.targetCameraPitch);
+  let cached = wb.zoomBoundsByScene.get(scene);
+  if (cached?.key !== key) {
+    computeSceneTargetWorldBounds();
+    cached = wb.zoomBoundsByScene.get(scene);
+  }
+  if (!cached) return ZOOM_MIN;
+  const vp = resolveSettledCanvasViewportMetrics(width, height, undefined, undefined, wb.sidebarPinnedOpen);
+  const fit = computeFitCameraTargetForBounds(cached.bounds, width, height, {
+    bottomDockInset: vp.bottomDockInset,
+    leftSidebarInset: vp.centerX * 2 - width,
+  });
+  return Math.max(ZOOM_EPSILON, Math.min(ZOOM_MIN, fit.targetZoom * 0.9));
+}
+
 /**
  * Computes the deterministic world-space bounding box and geometric center of the scene
  * at the specified `mode` (`"2d"` or `"3d"`) and target 3D camera angles (`targetYaw, targetPitch`).
@@ -795,39 +833,33 @@ export function computeSceneTargetWorldBounds(
   aspectRatio = 16 / 9,
   fit?: { viewport: SettledCanvasViewportMetrics; minZoom: number },
 ): WorldBoundsBox {
-  const geom = collectDeterministicSceneWorldGeometry({
-    mode,
-    targetYaw,
-    targetPitch,
-    aspectRatio,
-  });
-  if (!geom || !wb.SNAP) {
-    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
-  }
-
-  const allEntries = Array.from(geom.territories.values());
-  const activeScoped =
-    wb.canvasScope === "file"
-      ? allEntries.filter(
-          (entry) =>
-            evaluateCurrentCanvasDocScope(
-              entry.info.case_id,
-              entry.info.rel_path,
-              wb.SNAP!,
-              wb.canvasScope,
-            ).isSelectable,
-        )
-      : allEntries;
-  const targets = activeScoped.length > 0 ? activeScoped : allEntries;
-  const bounds = unionWorldBounds(targets.map((entry) => entry.projectedBounds)) ?? {
+  const projection = { mode, targetYaw, targetPitch, aspectRatio };
+  const geom = collectDeterministicSceneWorldGeometry({ ...projection, territoriesOnly: true });
+  const entries = geom ? Array.from(geom.territories.values()) : [];
+  const bounds = unionWorldBounds(entries.map((entry) => entry.projectedBounds)) ?? {
     minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320,
   };
-  if (fit && wb.canvasScope === "project" && mode === "3d" && isVolumetric3DSceneActive()) {
+  if (!wb.SNAP?.scene) return bounds;
+  wb.zoomBoundsByScene.set(wb.SNAP.scene, {
+    key: zoomBoundsKey(mode, targetYaw, targetPitch), bounds,
+  });
+  if (wb.canvasScope === "file") {
+    const active = resolveCurrentActiveCanvasDoc();
+    const scoped = entries.filter(({ info }) =>
+      evaluateResolvedCanvasDocScopeItem("file", info.case_id, info.rel_path, active).isSelectable);
+    return unionWorldBounds(scoped.map((entry) => entry.projectedBounds)) ?? bounds;
+  }
+  if (fit && mode === "3d" && isVolumetric3DSceneActive()) {
     const { viewport, minZoom } = fit;
-    const { activeRelPath } = resolveCurrentActiveCanvasDoc();
-    const preferred = targets.find((entry) => entry.info.rel_path === activeRelPath);
-    return anchorEmptyOverview(bounds, geom.nodes, 2 * (viewport.width - viewport.centerX),
-      viewport.unobstructedHeight, minZoom, preferred);
+    const width = 2 * (viewport.width - viewport.centerX);
+    const height = viewport.unobstructedHeight;
+    if (width > 0 && height > 0 &&
+        ((bounds.maxX - bounds.minX) * minZoom > width || (bounds.maxY - bounds.minY) * minZoom > height)) {
+      const { activeRelPath } = resolveCurrentActiveCanvasDoc();
+      const preferred = entries.find((entry) => entry.info.rel_path === activeRelPath);
+      const nodes = collectDeterministicSceneWorldGeometry(projection)?.nodes ?? [];
+      return anchorEmptyOverview(bounds, nodes, width, height, minZoom, preferred);
+    }
   }
   return bounds;
 }

@@ -1,11 +1,12 @@
 // Theme, view preset and spatial layout actions.
-import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { clampCanvasZoom, KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateBuiltinCanvasView } from "../canvasView/viewHost.ts";
 import { resetCustomDraggedPositions } from "../canvas/customPositions.ts";
 import { buildDimensionMorphPlan, resolveDimensionMorphCamera } from "../canvas/dimensionMorph.ts";
 import {
   refreshSandboxSceneReach3D,
+  setSandboxPresetTarget,
   targetSandboxSceneReach3D,
 } from "../canvas/sandboxProjection.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
@@ -13,7 +14,10 @@ import { cancelPendingLayoutFit, guardLayoutFit } from "../canvas/layoutFit.ts";
 import { invalidatePendingWorkerLayout, scheduleWorkerLayoutAndRoutingSolve } from "../canvas/worker/canvasComputeWorker.ts";
 import {
   collectDeterministicSceneWorldGeometry,
+  computeFitCameraTargetForBounds,
   computeSceneTargetWorldBounds,
+  type SettledCanvasViewportMetrics,
+  type WorldBoundsBox,
   resolveSettledCanvasViewportMetrics,
 } from "../canvas/sceneBounds.ts";
 import { nextCanvasThemeId } from "../canvas/theme/themeRegistry.ts";
@@ -71,20 +75,28 @@ export function cycleVisualTheme() {
 }
 
 
-/** Re-anchors the pan so the relative scene focus at the viewport center is kept across 2D <-> 3D. */
+/** Keep an overview in frame. When zoomed in, retain the relative focus of the local view. */
 function reanchorPanAcrossDimensions(
-  prevMode: "2d" | "3d",
+  prevBounds: WorldBoundsBox,
+  vp: SettledCanvasViewportMetrics,
   center: { x: number; y: number },
-  aspect: number,
 ) {
   if (!wb.SNAP?.scene) return;
-  const prevBounds = computeSceneTargetWorldBounds(prevMode, wb.cameraYaw, wb.cameraPitch, aspect);
-  const nextBounds = computeSceneTargetWorldBounds(
-    wb.activeViewMode,
-    wb.targetCameraYaw,
-    wb.targetCameraPitch,
-    aspect,
-  );
+  const nextBounds = computeSceneTargetWorldBounds();
+  const leftInset = 2 * vp.centerX - vp.width;
+  if (vp.width > 0 && vp.height > 0 &&
+      prevBounds.minX * wb.zoom + wb.panX >= leftInset - 1 &&
+      prevBounds.maxX * wb.zoom + wb.panX <= vp.width + 1 &&
+      prevBounds.minY * wb.zoom + wb.panY >= -1 &&
+      prevBounds.maxY * wb.zoom + wb.panY <= vp.unobstructedHeight + 1) {
+    const insets = { leftSidebarInset: leftInset, bottomDockInset: vp.bottomDockInset };
+    const prevFit = computeFitCameraTargetForBounds(prevBounds, vp.width, vp.height, insets);
+    const nextFit = computeFitCameraTargetForBounds(nextBounds, vp.width, vp.height, insets);
+    wb.targetZoom = clampCanvasZoom(nextFit.targetZoom * Math.min(1, wb.zoom / prevFit.targetZoom));
+    wb.targetPanX = center.x - nextBounds.centerX * wb.targetZoom;
+    wb.targetPanY = center.y - nextBounds.centerY * wb.targetZoom;
+    return;
+  }
   const prevSpanX = Math.max(240, prevBounds.maxX - prevBounds.minX);
   const prevSpanY = Math.max(200, prevBounds.maxY - prevBounds.minY);
   const nextSpanX = Math.max(240, nextBounds.maxX - nextBounds.minX);
@@ -101,11 +113,14 @@ function reanchorPanAcrossDimensions(
  * position under its 2D card. A mid-flight reversal keeps the running plan, so both layers
  * continue from the frame on screen.
  */
-function beginViewDimensionMorph(prevMode: "2d" | "3d") {
+function beginViewDimensionMorph(prevBounds: WorldBoundsBox, prevVolumetric: boolean) {
   const nextMode = wb.activeViewMode;
   const running = wb.viewDimTransitionState;
   const runningPlan = wb.dimensionMorphPlan;
-  if (running.isTransitioning && running.fromMode === nextMode && runningPlan) {
+  wb.zoomPivotAroundCursor = false;
+  wb.logZoomVelocity = 0;
+  if (running.isTransitioning && running.fromMode === nextMode && runningPlan &&
+      (nextMode === "2d" || runningPlan.volumetric === isVolumetric3DSceneActive())) {
     if (nextMode === "2d") {
       wb.zoom = runningPlan.zoom;
       wb.targetZoom = runningPlan.zoom;
@@ -115,11 +130,10 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
       wb.targetPanY = wb.panY;
     }
   } else {
-    // Both layers share one settled zoom and pan for the whole morph
-    wb.zoom = wb.targetZoom;
-    wb.logZoomVelocity = 0;
-    wb.panX = wb.targetPanX;
-    wb.panY = wb.targetPanY;
+    // Start at the visible frame even when a previous zoom is still settling.
+    wb.targetZoom = wb.zoom;
+    wb.targetPanX = wb.panX;
+    wb.targetPanY = wb.panY;
     const prevPan = { x: wb.panX, y: wb.panY };
     const vp = resolveSettledCanvasViewportMetrics();
     const vw = vp.width > 80 ? vp.width : 1280;
@@ -128,9 +142,12 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
       x: vp.width > 80 ? vp.centerX : vw * 0.5,
       y: vp.unobstructedHeight > 80 ? vp.centerY : vh * 0.5,
     };
-    reanchorPanAcrossDimensions(prevMode, center, vw / Math.max(1, vh));
+    reanchorPanAcrossDimensions(prevBounds, vp, center);
 
     const into3D = nextMode === "3d";
+    const volumetric = into3D ? isVolumetric3DSceneActive() : prevVolumetric;
+    const zoom3D = into3D ? wb.targetZoom : wb.zoom;
+    const endLookAtZ = into3D ? wb.targetSandboxLookAtZ : wb.activeSandboxLookAtZ;
     const pan3D = into3D ? { x: wb.targetPanX, y: wb.targetPanY } : prevPan;
     const endYaw = into3D ? wb.targetCameraYaw : wb.cameraYaw;
     const endPitch = into3D ? wb.targetCameraPitch : wb.cameraPitch;
@@ -140,18 +157,23 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
       pitch: endPitch,
       lookAtX: wb.activeSandboxLookAtX,
       lookAtY: wb.activeSandboxLookAtY,
-      orthoBlend: 0.42,
+      lookAtZ: endLookAtZ,
+      orthoBlend: volumetric ? 0.18 : 0.42,
+      allowVolumetricPitch: volumetric,
       sceneReach: targetSandboxSceneReach3D(),
     });
     const anchorGround = endRig.unprojectPointToGround(
-      (center.x - pan3D.x) / wb.zoom,
-      (center.y - pan3D.y) / wb.zoom,
+      (center.x - pan3D.x) / zoom3D,
+      (center.y - pan3D.y) / zoom3D,
     );
     const cards2D = collectDeterministicSceneWorldGeometry({ mode: "2d" })?.nodes ?? [];
     wb.dimensionMorphPlan = buildDimensionMorphPlan({
-      zoom: wb.zoom,
+      zoom: into3D ? wb.zoom : wb.targetZoom,
+      zoom3D,
+      volumetric,
+      endLookAtZ,
       pan2D: into3D ? prevPan : { x: wb.targetPanX, y: wb.targetPanY },
-      anchor: { wx: anchorGround.wx, wy: anchorGround.wy, screenX: center.x, screenY: center.y },
+      anchor: { ...anchorGround, screenX: center.x, screenY: center.y },
       lookAtX: wb.activeSandboxLookAtX,
       lookAtY: wb.activeSandboxLookAtY,
       sceneReach: targetSandboxSceneReach3D(),
@@ -164,6 +186,7 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
       })),
     });
     if (!into3D) {
+      wb.zoom = wb.targetZoom;
       wb.panX = wb.targetPanX;
       wb.panY = wb.targetPanY;
     }
@@ -181,8 +204,11 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
     wb.activeSandboxCameraRig = start.rig;
     wb.panX = start.panX;
     wb.panY = start.panY;
-    wb.targetPanX = start.panX;
-    wb.targetPanY = start.panY;
+    wb.zoom = start.zoom;
+    const end = resolveDimensionMorphCamera(wb.dimensionMorphPlan, 1);
+    wb.targetZoom = end.zoom;
+    wb.targetPanX = end.panX;
+    wb.targetPanY = end.panY;
   }
 }
 
@@ -199,6 +225,10 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
   }
   const prevMode = wb.activeViewMode;
   const prevVolumetric = isVolumetric3DSceneActive();
+  // Capture the outgoing projection before the preset changes the effective layout solver.
+  const prevBounds = (preset === "2d_workflow") !== (prevMode === "2d")
+    ? computeSceneTargetWorldBounds(prevMode, wb.cameraYaw, wb.cameraPitch)
+    : null;
   wb.activeViewPreset = preset;
   if (isTabletop25DViewPreset(preset)) {
     wb.lastTabletopViewPreset = preset;
@@ -212,35 +242,7 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
     }
   } else {
     wb.activeViewMode = "3d";
-    if (preset === "3d_iso") {
-      wb.targetCameraYaw = -0.14;
-      wb.targetCameraPitch = 0.72;
-      wb.targetSandboxLookAtZ = 0;
-    } else if (preset === "3d_low") {
-      wb.targetCameraYaw = 0.22;
-      wb.targetCameraPitch = 0.56;
-      wb.targetSandboxLookAtZ = 0;
-    } else if (preset === "3d_west") {
-      wb.targetCameraYaw = -0.32;
-      wb.targetCameraPitch = 0.66;
-      wb.targetSandboxLookAtZ = 0;
-    } else if (preset === "3d_top") {
-      wb.targetCameraYaw = 0.0;
-      wb.targetCameraPitch = 0.88;
-      wb.targetSandboxLookAtZ = 0;
-    } else if (preset === "3d_space_iso") {
-      wb.targetCameraYaw = -0.28;
-      wb.targetCameraPitch = 0.48;
-      wb.targetSandboxLookAtZ = 90;
-    } else if (preset === "3d_space_horizon") {
-      wb.targetCameraYaw = 0.18;
-      wb.targetCameraPitch = 0.24;
-      wb.targetSandboxLookAtZ = 110;
-    } else if (preset === "3d_space_zenith") {
-      wb.targetCameraYaw = 0.0;
-      wb.targetCameraPitch = 0.92;
-      wb.targetSandboxLookAtZ = 60;
-    }
+    setSandboxPresetTarget(preset);
     if (typeof document !== "undefined") {
       void callIpc("set_viewport_dimension", { dimension: "3d" });
     }
@@ -249,16 +251,17 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
   const nextVolumetric = isVolumetric3DSceneActive();
   const volumetricChanged = prevVolumetric !== nextVolumetric;
 
-  if (prevMode !== wb.activeViewMode) {
+  if (prevBounds) {
     invalidatePendingWorkerLayout();
     wb.pluginHost?.emitCameraDimensionChange(wb.activeViewMode);
-    beginViewDimensionMorph(prevMode);
-    if (volumetricChanged && wb.SNAP && wb.SNAP.scene) {
+    // Schedule the cold solve before the morph looks up its destination geometry.
+    if (wb.SNAP?.scene) {
       scheduleWorkerLayoutAndRoutingSolve({
         mode: wb.activeViewMode,
         onSettled: requestLayoutFit(0.78),
       });
     }
+    beginViewDimensionMorph(prevBounds, prevVolumetric);
   } else if (volumetricChanged && wb.SNAP && wb.SNAP.scene) {
     // Switching between 2.5D tabletop and 3D volumetric space automatically elevates/flattens
     // the active semantic layout and smoothly frames the newly arranged scene.

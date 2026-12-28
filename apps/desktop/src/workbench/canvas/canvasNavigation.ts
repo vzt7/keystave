@@ -133,6 +133,7 @@ export async function popJumpReturnPoint() {
   return (await navigateToReturnTarget(entry, entry.fileRelPath, "canvas", (node) => {
     if (activeViewId !== activeJumpViewId()) return null;
     if (wb.activeCanvasViewId === "builtin") {
+      wb.zoomPivotAroundCursor = false;
       wb.targetPanX = entry.panX;
       wb.targetPanY = entry.panY;
       wb.targetZoom = entry.zoom;

@@ -233,7 +233,8 @@ describe("reveal dispatcher", () => {
         () => focusTimelineSliceOnCanvas(LIVE_POINT, { prevDate: "2026-06-01", paceFactor: 1, persist: false }),
       ],
       ["time slice without a point", { kind: "timeSlice", point: undefined }, () => focusTimelineSliceOnCanvas(undefined)],
-      ["fit", { kind: "fit" }, () => resetCameraViewAndFit(true)],
+      ["fit", { kind: "fit" }, () => resetCameraViewAndFit()],
+      ["fit resetting the orbit", { kind: "fit", resetOrbit: true }, () => resetCameraViewAndFit(true)],
       ["fit keeping the orbit", { kind: "fit", resetOrbit: false }, () => resetCameraViewAndFit(false)],
     ];
     for (const [label, target, direct] of cases) {

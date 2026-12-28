@@ -1,5 +1,6 @@
 // Pure math and state models for the zoomable multi-LOD timeline ruler, sparse labels,
 // precision damped scrubbing, milestone navigation, and adaptive playback timing.
+import { ZOOM_EPSILON } from "../../cameraRig3d.ts";
 import type { TimelineKeyframePoint } from "../core/types.ts";
 
 export type TimelineLodTier = "full" | "compact" | "spectrum";
@@ -384,8 +385,8 @@ export function computeTimelineCameraLeadDelaySec(input: TimelineCameraLeadInput
     (Number.isFinite(input.targetPanY) ? input.targetPanY : 0) -
     (Number.isFinite(input.panY) ? input.panY : 0);
   const panDist = Math.hypot(dx, dy);
-  const z0 = Math.max(0.05, Number.isFinite(input.zoom) ? input.zoom : 1);
-  const z1 = Math.max(0.05, Number.isFinite(input.targetZoom) ? input.targetZoom : z0);
+  const z0 = Math.max(ZOOM_EPSILON, Number.isFinite(input.zoom) ? input.zoom : 1);
+  const z1 = Math.max(ZOOM_EPSILON, Number.isFinite(input.targetZoom) ? input.targetZoom : z0);
   const zoomDistPx = Math.abs(Math.log(z1 / z0)) * 380;
   const travelMetric = panDist + zoomDistPx;
   if (travelMetric < 10) {

@@ -409,7 +409,7 @@ export type CanvasRevealTarget =
     }
   | {
       readonly kind: "fit";
-      /** Built-in view: also reset the 3D orbit (default `true`). */
+      /** Built-in view: reset the orbit inside the current space (default `false`). */
       readonly resetOrbit?: boolean;
     };
 

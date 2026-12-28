@@ -22,6 +22,7 @@ import type {
 } from "../agent/agentTypes.ts";
 import type {
   CanvasViewportPersistedState,
+  WorldBoundsBox,
   EdgeArchState3D,
   EdgeSplineOffsets2D,
   EdgeSplineSolveMemo2D,
@@ -258,6 +259,8 @@ export class WorkbenchState {
   targetPanY = 38;
   panVelX = 0;
   panVelY = 0;
+  /** One projected project extent per live scene. A resize needs only the cached span. */
+  zoomBoundsByScene = new WeakMap<RuntimeSnapshot["scene"], { key: string; bounds: WorldBoundsBox }>();
   zoom = 0.92;
   targetZoom = 0.92;
   logZoomVelocity = 0;

@@ -43,7 +43,7 @@ function frameOnBuiltinCanvas(target: CanvasRevealTarget): CanvasCameraTarget | 
         : focusTimelineSliceOnCanvas(point);
     }
     case "fit":
-      return resetCameraViewAndFit(target.resetOrbit ?? true);
+      return resetCameraViewAndFit(target.resetOrbit);
   }
 }
 

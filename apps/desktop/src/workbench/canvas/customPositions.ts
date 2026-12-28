@@ -8,6 +8,7 @@ const CUSTOM_POS_STORAGE_KEY = "keystave_custom_node_positions_v1";
 const CUSTOM_TERRITORY_OFFSET_STORAGE_KEY = "keystave_custom_territory_offsets_v1";
 
 export function loadCustomNodePositionsFromStorage() {
+  if (wb.SNAP?.scene) wb.zoomBoundsByScene.delete(wb.SNAP.scene);
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     const raw = window.localStorage.getItem(CUSTOM_POS_STORAGE_KEY);
@@ -42,6 +43,7 @@ export function loadCustomNodePositionsFromStorage() {
 }
 
 export function saveCustomNodePositionsToStorage() {
+  if (wb.SNAP?.scene) wb.zoomBoundsByScene.delete(wb.SNAP.scene);
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     const obj: Record<string, { wx: number; wy: number; wz?: number }> = {};

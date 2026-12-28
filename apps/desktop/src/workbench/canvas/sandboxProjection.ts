@@ -1,8 +1,27 @@
 // 3D sandbox ground basis and screen <-> ground projection.
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
-import { wb } from "../core/state.ts";
+import { resolveActiveEffectiveLayoutAlgo, wb } from "../core/state.ts";
+import type { ViewPresetId } from "../core/types.ts";
 import type { ProjectSpatialLayoutResult } from "../layout/layoutTypes.ts";
 import { computeProjectSpatialLayout } from "../layout/projectLayout.ts";
+
+/** The camera's look-at height belongs to the preset, including when restoring a project. */
+export const SANDBOX_PRESETS = {
+  "3d_iso": { yaw: -0.14, pitch: 0.72, lookAtZ: 0 },
+  "3d_low": { yaw: 0.22, pitch: 0.56, lookAtZ: 0 },
+  "3d_west": { yaw: -0.32, pitch: 0.66, lookAtZ: 0 },
+  "3d_top": { yaw: 0, pitch: 0.88, lookAtZ: 0 },
+  "3d_space_iso": { yaw: -0.28, pitch: 0.48, lookAtZ: 90 },
+  "3d_space_horizon": { yaw: 0.18, pitch: 0.24, lookAtZ: 110 },
+  "3d_space_zenith": { yaw: 0, pitch: 0.92, lookAtZ: 60 },
+} satisfies Record<Exclude<ViewPresetId, "2d_workflow">, { yaw: number; pitch: number; lookAtZ: number }>;
+
+export function setSandboxPresetTarget(preset: Exclude<ViewPresetId, "2d_workflow">): void {
+  const pose = SANDBOX_PRESETS[preset];
+  wb.targetCameraYaw = pose.yaw;
+  wb.targetCameraPitch = pose.pitch;
+  wb.targetSandboxLookAtZ = pose.lookAtZ;
+}
 
 export function getSandboxGroundBasis(yaw = wb.cameraYaw, pitch = wb.cameraPitch) {
   const rig = new KeystaveCameraRig3D({
@@ -129,7 +148,7 @@ export function measureLayoutSceneReach3D(
  * project and layout (keys from `getCustomNodePosKey`).
  */
 export function collectCustom3DNodePositions(): Array<{ wx: number; wy: number; wz?: number }> {
-  const prefix = `${wb.SNAP?.active_project_id ?? "default"}::${wb.activeLayoutAlgo}::3d::`;
+  const prefix = `${wb.SNAP?.active_project_id ?? "default"}::${resolveActiveEffectiveLayoutAlgo("3d")}::3d::`;
   const out: Array<{ wx: number; wy: number; wz?: number }> = [];
   for (const [key, pos] of wb.customNodePosMap) {
     if (key.startsWith(prefix)) out.push(pos);

@@ -1,8 +1,9 @@
 // Camera framing: fit, reset, and focus on a territory, node, what-if scenario, timeline slice or entity.
+import { clampCanvasZoom, ZOOM_EPSILON, ZOOM_MAX } from "../../cameraRig3d.ts";
 import { extractEntityNameFromToken } from "../../entityAvatar.ts";
 import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { dialogStore } from "../core/dialogStore.ts";
-import { wb } from "../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type { WhatIfFocusTarget } from "../../types.ts";
 import type { TimelineKeyframePoint } from "../core/types.ts";
 import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
@@ -11,6 +12,9 @@ import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "./asOfTime.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
+import { guardLayoutFit } from "./layoutFit.ts";
+import { setSandboxPresetTarget } from "./sandboxProjection.ts";
+import { waitForPendingWorkerLayoutSolve } from "./worker/canvasComputeWorker.ts";
 import { findNodeHitBox, nodeSelectionKey } from "./nodeIdentity.ts";
 import { resolveEntitySpotlightNodeIds } from "./nodeRenderModel.ts";
 import {
@@ -54,17 +58,19 @@ export function restoreOrFitProjectCanvasViewport(
   });
   wb.modeMorph = 1.0;
   wb.volumetric3DMix = 0.0;
-  wb.cameraYaw = -0.14;
-  wb.targetCameraYaw = -0.14;
-  wb.cameraPitch = 0.72;
-  wb.targetCameraPitch = 0.72;
+  wb.dimensionMorphPlan = null;
+  wb.activeSandboxLookAtZ = 0;
+  setSandboxPresetTarget(wb.activeViewPreset);
+  wb.cameraYaw = wb.targetCameraYaw;
+  wb.cameraPitch = wb.targetCameraPitch;
   wb.viewDimTransitionState = evaluateViewDimensionTransitionMetrics("3d", "3d", 1.0);
   // Save the centered view once, under the explicit destination project.
-  fitScene(true, { overrideViewportW, overrideViewportH, persist: false });
+  fitScene(false, { overrideViewportW, overrideViewportH, persist: false });
   // Snap immediately on first project visit so saved state reflects the centered fit
   wb.panX = wb.targetPanX;
   wb.panY = wb.targetPanY;
   wb.zoom = wb.targetZoom;
+  wb.logZoomVelocity = wb.panVelX = wb.panVelY = 0;
   wakeCanvasFrameLoop();
   return saveCanvasViewportStateToStorage(projectId);
 }
@@ -107,7 +113,7 @@ function applyCameraBoundsFocus(
     const unobstructedW = Math.max(80, vp.width - leftInset);
     if (options?.fitZoom !== false) {
       const fitted = computeFitCameraTargetForBounds(bounds, vp.width, vp.height, {
-        minZoom: options?.minZoom ?? 0.1,
+        minZoom: options?.minZoom ?? ZOOM_EPSILON,
         maxZoom: options?.maxZoom ?? 0.92,
         padX: options?.padX ?? 36,
         padY: options?.padY ?? 36,
@@ -121,7 +127,7 @@ function applyCameraBoundsFocus(
       let desiredZoom =
         typeof options?.fixedZoom === "number"
           ? options.fixedZoom
-          : Math.max(options?.minZoom ?? 0.1, Math.min(options?.maxZoom ?? 2.1, wb.targetZoom));
+          : Math.max(options?.minZoom ?? ZOOM_EPSILON, Math.min(options?.maxZoom ?? ZOOM_MAX, wb.targetZoom));
       if (typeof options?.fixedZoom !== "number") {
         const padX = Math.min(options?.padX ?? 24, unobstructedW * 0.12);
         const padY = Math.min(options?.padY ?? 24, vp.unobstructedHeight * 0.12);
@@ -132,7 +138,7 @@ function applyCameraBoundsFocus(
         const maxContainZoom = Math.min(availW / boxW, availH / boxH);
         desiredZoom = Math.min(desiredZoom, maxContainZoom);
       }
-      wb.targetZoom = Math.round(Math.max(0.1, Math.min(2.1, desiredZoom)) * 10000) / 10000;
+      wb.targetZoom = clampCanvasZoom(desiredZoom);
       wb.targetPanX = Math.round(vp.centerX - bounds.centerX * wb.targetZoom);
       wb.targetPanY = Math.round(vp.centerY - bounds.centerY * wb.targetZoom);
     }
@@ -140,7 +146,7 @@ function applyCameraBoundsFocus(
     // Preserve in-flight spring momentum when continuing in the same direction; zero only on reversal or rest
     const dx = wb.targetPanX - wb.panX;
     const dy = wb.targetPanY - wb.panY;
-    const dLogZ = Math.log(Math.max(0.05, wb.targetZoom) / Math.max(0.05, wb.zoom));
+    const dLogZ = Math.log(wb.targetZoom / clampCanvasZoom(wb.zoom));
     wb.panVelX = dx * wb.panVelX > 0 ? Math.max(-4200, Math.min(4200, wb.panVelX)) : 0;
     wb.panVelY = dy * wb.panVelY > 0 ? Math.max(-4200, Math.min(4200, wb.panVelY)) : 0;
     wb.logZoomVelocity =
@@ -166,17 +172,13 @@ function applyCameraBoundsFocus(
     wb.panVelX = 0;
     wb.panVelY = 0;
     wb.logZoomVelocity = 0;
-    wb.targetZoom = options?.fixedZoom ?? 0.92;
+    wb.targetZoom = clampCanvasZoom(options?.fixedZoom ?? 0.92);
     wb.targetPanX = 54;
     wb.targetPanY = 38;
   }
 
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
   wakeCanvasFrameLoop();
-  if (typeof document !== "undefined") {
-    const zoomLabel = document.getElementById("canvas-zoom-label");
-    if (zoomLabel) zoomLabel.textContent = `${Math.round(wb.targetZoom * 100)}%`;
-  }
   if (options?.persist !== false) {
     saveCanvasViewportStateToStorage();
   }
@@ -184,29 +186,39 @@ function applyCameraBoundsFocus(
 }
 
 /**
- * Resets 3D camera orbit (`yaw = -0.14, pitch = 0.72` when `resetOrbit === true`), adaptively
- * computes fit-to-viewport zoom (`[10%, 92%]`), and centers the scene's deterministic bounding box
+ * Fits the current space without changing the orbit unless explicitly requested.
+ * Centers the projected bounds (up to 92% zoom)
  * inside the settled unobstructed `<canvas>` viewport without cursor-anchor or drawer-transition drift.
  */
 export function resetCameraViewAndFit(
-  resetOrbit = true,
+  resetOrbit = false,
   overrideViewportW?: number,
   overrideViewportH?: number,
   bottomDockOpenOverride?: boolean,
   overrideStageWidth?: number,
   leftSidebarOpenOverride?: boolean,
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
-  return fitScene(resetOrbit, {
+  const options = {
     overrideViewportW, overrideViewportH, bottomDockOpen: bottomDockOpenOverride,
     overrideStageWidth, leftSidebarOpen: leftSidebarOpenOverride,
-  });
+  };
+  const current = fitScene(resetOrbit, options);
+  // A manual fit supersedes the toolbar's pending fit, but the displayed layout
+  // can still be the previous one. Follow the same solve unless input intervenes.
+  const pending = wb.pendingWorkerLayoutKey;
+  if (pending) {
+    const refit = guardLayoutFit(() => fitScene(false, options));
+    void waitForPendingWorkerLayoutSolve().then(result => {
+      if (result?.cacheKey === pending && result.mode === wb.activeViewMode) refit();
+    });
+  }
+  return current;
 }
 
 function fitScene(resetOrbit: boolean, options: CameraFocusOptions) {
   if (resetOrbit && wb.activeViewMode === "3d") {
-    wb.activeViewPreset = "3d_iso";
-    wb.targetCameraYaw = -0.14;
-    wb.targetCameraPitch = 0.72;
+    wb.activeViewPreset = isVolumetric3DSceneActive() ? "3d_space_iso" : "3d_iso";
+    setSandboxPresetTarget(wb.activeViewPreset);
     if (typeof document !== "undefined") {
       syncUnifiedToolbarDropdownUi();
     }
@@ -223,12 +235,11 @@ function fitScene(resetOrbit: boolean, options: CameraFocusOptions) {
     wb.targetCameraYaw,
     wb.targetCameraPitch,
     aspect,
-    { viewport: vp, minZoom: 0.1 },
+    { viewport: vp, minZoom: ZOOM_EPSILON },
   );
 
   return applyCameraBoundsFocus(bounds, {
     fitZoom: true,
-    minZoom: 0.1,
     maxZoom: 0.92,
     padX: 36,
     padY: 36,
@@ -261,6 +272,7 @@ export function centerCameraOnTerritory(
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
   const geom = collectDeterministicSceneWorldGeometry({
+    territoriesOnly: true,
     mode: wb.activeViewMode,
     targetYaw: wb.targetCameraYaw,
     targetPitch: wb.targetCameraPitch,
@@ -319,7 +331,6 @@ export function centerCameraOnTerritory(
 
   return applyCameraBoundsFocus(targetBounds, {
     fitZoom: options?.fitZoom !== false,
-    minZoom: 0.1,
     maxZoom: 0.92,
     padX: 40,
     padY: 40,
@@ -409,8 +420,8 @@ export function centerCameraOnNode(
 
   return applyCameraBoundsFocus(targetBounds, {
     fitZoom: false,
-    minZoom: options?.adjustZoom !== false ? 0.62 : 0.1,
-    maxZoom: options?.adjustZoom !== false ? 1.28 : 2.1,
+    minZoom: options?.adjustZoom !== false ? 0.62 : ZOOM_EPSILON,
+    maxZoom: options?.adjustZoom !== false ? 1.28 : ZOOM_MAX,
     overrideViewportW: options?.overrideViewportW,
     overrideViewportH: options?.overrideViewportH,
     bottomDockOpen: options?.bottomDockOpen,
@@ -539,7 +550,6 @@ export function focusWhatIfScenarioOnCanvas(
     };
     return applyCameraBoundsFocus(paddedUnion, {
       fitZoom: true,
-      minZoom: 0.1,
       maxZoom: 0.92,
       padX: 44,
       padY: 40,
@@ -612,7 +622,6 @@ export function focusWhatIfScenarioOnCanvas(
     };
     return applyCameraBoundsFocus(paddedUnion, {
       fitZoom: true,
-      minZoom: 0.1,
       maxZoom: 0.92,
       padX: 44,
       padY: 40,
@@ -721,7 +730,6 @@ export function focusEntityThreadOnCanvas(
   };
   return applyCameraBoundsFocus(padded, {
     fitZoom: true,
-    minZoom: 0.1,
     maxZoom: 0.92,
     padX: 48,
     padY: 44,
@@ -803,7 +811,6 @@ export function focusNodeSetOnCanvas(
   };
   return applyCameraBoundsFocus(padded, {
     fitZoom: true,
-    minZoom: 0.1,
     maxZoom: 0.92,
     padX: 48,
     padY: 44,
@@ -865,7 +872,6 @@ export function focusTimelineSliceOnCanvas(
     );
     return applyCameraBoundsFocus(sceneBounds, {
       fitZoom: true,
-      minZoom: 0.1,
       maxZoom: 0.92,
       padX: 36,
       padY: 36,
@@ -953,7 +959,7 @@ export function focusTimelineSliceOnCanvas(
   // currently known scene if nothing known is inside the settled viewport yet.
   if (matched.length === 0) {
     if (knownAtTarget.length === 0) return null;
-    const z = Math.max(0.05, wb.zoom);
+    const z = clampCanvasZoom(wb.zoom);
     const leftInset = Math.max(0, Math.round(vp.centerX * 2 - vp.width));
     const viewMinX = (leftInset - wb.panX) / z;
     const viewMaxX = (vp.width - wb.panX) / z;
@@ -997,7 +1003,6 @@ export function focusTimelineSliceOnCanvas(
   };
   return applyCameraBoundsFocus(padded, {
     fitZoom: true,
-    minZoom: 0.12,
     maxZoom: 0.92,
     padX: 48,
     padY: 44,

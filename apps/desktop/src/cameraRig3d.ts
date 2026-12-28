@@ -1128,9 +1128,20 @@ export function draw3DWireframeBox(
 // CRITICALLY-DAMPED LOG-SPACE ZOOM SPRING & FOCAL-ANCHOR KINEMATICS
 // ============================================================================
 
-/** Zoom-out floor: `0.10` → a whole-vault overview (10%) for the multi-project 2D/3D map. */
-export const ZOOM_MIN = 0.1;
+/** Ordinary wheel floor. A larger scene can extend this range to include its fitted view. */
+export const ZOOM_MIN = 0.01;
 export const ZOOM_MAX = 2.1;
+/** Positive numerical guard for division and log-space interpolation, including sub-1% fits. */
+export const ZOOM_EPSILON = 1e-6;
+
+export function clampCanvasZoom(zoom: number): number {
+  return Number.isFinite(zoom) ? Math.max(ZOOM_EPSILON, Math.min(ZOOM_MAX, zoom)) : 0.92;
+}
+
+export function formatCanvasZoom(zoom: number): string {
+  const percent = clampCanvasZoom(zoom) * 100;
+  return `${percent < 10 ? Number(percent.toPrecision(2)) : Math.round(percent)}%`;
+}
 
 export interface ZoomDampingSpringState {
   zoom: number;
@@ -1156,7 +1167,7 @@ export interface ZoomDampingSpringState {
 
 /**
  * Applies a continuous, magnitude-proportional wheel or trackpad pinch impulse in logarithmic
- * zoom space (`ln(zoom)`) with soft boundary resistance near `[ZOOM_MIN, ZOOM_MAX]`.
+ * zoom space (`ln(zoom)`) with soft boundary resistance near the active limits.
  */
 export function applyWheelZoomImpulse(
   state: ZoomDampingSpringState,
@@ -1186,22 +1197,26 @@ export function applyWheelZoomImpulse(
   let dLogZoom = -softDelta * sensitivity;
 
   // 4. Soft boundary cushion as `targetZoom` approaches `minZoom` or `maxZoom`
-  const logMin = Math.log(minZoom);
+  // A resize or a restored view can place the camera below the current floor.
+  // Allow zooming back in from there without snapping to the new limit.
+  const floor = Math.min(minZoom, clampCanvasZoom(state.targetZoom));
+  const logMin = Math.log(floor);
   const logMax = Math.log(maxZoom);
-  const curLogTarget = Math.log(Math.max(minZoom, Math.min(maxZoom, state.targetZoom)));
-  const logSpan = Math.max(0.1, logMax - logMin);
+  const curLogTarget = Math.log(Math.min(maxZoom, clampCanvasZoom(state.targetZoom)));
+  // Keep the cushion within the last ~2x, independent of the size of the scene.
+  const cushionWidth = Math.min(Math.log(2), Math.max(0.1, logMax - logMin) * 0.22);
   if (dLogZoom > 0) {
-    const remainingUp = Math.max(0, (logMax - curLogTarget) / (logSpan * 0.22));
+    const remainingUp = Math.max(0, (logMax - curLogTarget) / cushionWidth);
     const cushion = Math.min(1.0, 0.28 + 0.72 * remainingUp);
     dLogZoom *= cushion;
   } else if (dLogZoom < 0) {
-    const remainingDown = Math.max(0, (curLogTarget - logMin) / (logSpan * 0.22));
+    const remainingDown = Math.max(0, (curLogTarget - logMin) / cushionWidth);
     const cushion = Math.min(1.0, 0.28 + 0.72 * remainingDown);
     dLogZoom *= cushion;
   }
 
   const nextLogTarget = Math.max(logMin, Math.min(logMax, curLogTarget + dLogZoom));
-  state.targetZoom = Math.exp(nextLogTarget);
+  state.targetZoom = nextLogTarget === logMin ? floor : nextLogTarget === logMax ? maxZoom : Math.exp(nextLogTarget);
   state.anchorScreenX = anchorScreenX;
   state.anchorScreenY = anchorScreenY;
   state.pivotAroundAnchor = true;
@@ -1224,10 +1239,13 @@ export function stepCriticallyDampedZoomSpring(
   const prevZoom = state.zoom;
 
   // 1. Exact closed-form critically-damped spring ($\zeta = 1$) in logarithmic zoom space `u = ln(zoom)`
-  const uCur = Math.log(Math.max(1e-4, state.zoom));
-  const uTarget = Math.log(Math.max(1e-4, state.targetZoom));
+  const uCur = Math.log(Math.max(ZOOM_EPSILON, state.zoom));
+  const uTarget = Math.log(Math.max(ZOOM_EPSILON, state.targetZoom));
   const x0 = uCur - uTarget;
-  const v0 = state.logZoomVelocity;
+  // A reversal or a closer destination must not carry us past the new limit.
+  const v0 = x0 * state.logZoomVelocity < 0
+    ? Math.sign(state.logZoomVelocity) * Math.min(Math.abs(state.logZoomVelocity), zoomOmega * Math.abs(x0))
+    : 0;
 
   if (Math.abs(x0) > 1e-5 || Math.abs(v0) > 1e-4) {
     const expTerm = Math.exp(-zoomOmega * dt);
@@ -1248,13 +1266,22 @@ export function stepCriticallyDampedZoomSpring(
   //    by the exact `zoomRatio` of this frame when wheel/pinch zooming -> 0.000px cursor anchor drift!
   //    Skip when `pivotAroundAnchor === false` (camera reset/fit or programmatic centering) so
   //    `targetPanX / targetPanY` are never shifted away from the destination center.
-  if (state.pivotAroundAnchor !== false && Math.abs(zoomRatio - 1.0) > 1e-9) {
+  if (state.pivotAroundAnchor !== false && zoomRatio !== 1) {
     const ax = state.anchorScreenX;
     const ay = state.anchorScreenY;
     state.panX = ax - (ax - state.panX) * zoomRatio;
     state.panY = ay - (ay - state.panY) * zoomRatio;
     state.targetPanX = ax - (ax - state.targetPanX) * zoomRatio;
     state.targetPanY = ay - (ay - state.targetPanY) * zoomRatio;
+  } else if (state.pivotAroundAnchor === false && (Math.abs(x0) > 1e-5 || v0 !== 0)) {
+    // During a fit, keep a world point's screen position between its two endpoints.
+    // Independent pan and log-zoom springs can sweep a distant graph offscreen en route.
+    const t = (state.zoom - prevZoom) / (state.targetZoom - prevZoom);
+    state.panX += (state.targetPanX - state.panX) * t;
+    state.panY += (state.targetPanY - state.panY) * t;
+    state.panVelX = 0;
+    state.panVelY = 0;
+    return { zoomRatio, isZooming };
   }
 
   // 3. Critically-damped spring for any remaining translational pan offset (`targetPanX - panX`)

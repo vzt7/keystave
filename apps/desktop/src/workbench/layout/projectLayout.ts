@@ -27,6 +27,12 @@ import type {
   TerritoryIntrinsicBounds,
   TerritoryLayoutInfo,
 } from "./layoutTypes.ts";
+import {
+  applyAdaptiveDepth,
+  measureTerritoryDepth,
+  SMALL_PROJECT_NODES,
+  type TerritoryDepth,
+} from "./adaptiveDepth.ts";
 import { computeTerritoryNodeOffsets } from "./territoryNodeOffsets.ts";
 
 // Smoothly interpolated world-space positions for nodes and territories when switching layout algorithms
@@ -400,6 +406,11 @@ export function solveCanonicalSpatialLayoutCore(params: {
     }
   }
 
+  const volume = mode === "3d" && isVolumetric3DLayoutAlgo(algo) ? algo : null;
+  const depths = volume && sceneNodes.length > SMALL_PROJECT_NODES
+    ? new Map<string, TerritoryDepth>()
+    : null;
+
   // 1. Solve intra-territory node positions and intrinsic bounding box for each populated territory
   for (const vf of populatedFiles) {
     const terrNodes = nodesByTerritory.get(vf.id) ?? [];
@@ -423,8 +434,10 @@ export function solveCanonicalSpatialLayoutCore(params: {
         : 0;
     const hasWhatIfNodes = terrNodes.some((n) => Boolean(n.branch_id && n.branch_id !== "main"));
     const extraSwimlaneTop = hasWhatIfNodes ? (mode === "2d" ? 24 : 28) : 0;
+    const offsets = Array.from(terrNodeMap.values());
+    depths?.set(vf.id, measureTerritoryDepth(offsets));
     const intrinsic = computeTerritoryIntrinsicBounds(
-      Array.from(terrNodeMap.values()),
+      offsets,
       mode,
       paddingPreset,
       extraChronoBottom,
@@ -1027,6 +1040,10 @@ export function solveCanonicalSpatialLayoutCore(params: {
 
   // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
   enforceTerritoryAABBNonOverlap(placedTerritories, interGapX, interGapY);
+  // Scale solved heights once, before caching, route preparation and manual offsets.
+  if (volume && depths) {
+    applyAdaptiveDepth(volume, placedTerritories, depths, nodeOffsets.size, spacing.xyScale3d);
+  }
   for (const item of placedTerritories) item.vf = fileById.get(item.id)!;
 
   return {

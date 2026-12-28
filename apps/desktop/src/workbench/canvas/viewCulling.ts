@@ -1,5 +1,5 @@
 // Viewport frustum culling for 2D workflow and 3D isometric sandbox scenes (T1.2).
-import type { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { type KeystaveCameraRig3D, ZOOM_EPSILON } from "../../cameraRig3d.ts";
 import { DETAIL_CARD_WIDTH } from "./detailCard/detailCardLayout.ts";
 
 export interface VisibleWorldRect {
@@ -50,7 +50,7 @@ export function computeVisibleWorldRect2D(
   zoom: number,
   padWorld = DEFAULT_2D_CULL_PAD_WORLD,
 ): VisibleWorldRect {
-  const z = Math.max(0.05, Number.isFinite(zoom) && zoom > 0 ? zoom : 1);
+  const z = Math.max(ZOOM_EPSILON, Number.isFinite(zoom) && zoom > 0 ? zoom : 1);
   const w = Math.max(1, Number.isFinite(viewportW) ? viewportW : 1280);
   const h = Math.max(1, Number.isFinite(viewportH) ? viewportH : 800);
   const px = Number.isFinite(panX) ? panX : 0;

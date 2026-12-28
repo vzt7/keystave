@@ -979,13 +979,13 @@ test("Critically-damped log-zoom spring provides smooth S-curve damping and zero
   assert.ok(Math.abs(state.zoom - targetAfterWheel) < 1e-3);
 });
 
-test("Zoom-out floor reaches 10% and never undershoots it (whole-vault overview)", async () => {
+test("Ordinary wheel zoom reaches the 1% floor without undershooting it", async () => {
   const { applyWheelZoomImpulse, stepCriticallyDampedZoomSpring, ZOOM_MIN, ZOOM_MAX } = await import(
     "./index.ts"
   );
 
-  assert.equal(ZOOM_MIN, 0.1, "zoom-out floor must expose a 10% overview");
-  assert.ok(ZOOM_MAX > 1, "zoom-in ceiling stays above 100%");
+  assert.equal(ZOOM_MIN, 0.01);
+  assert.equal(ZOOM_MAX, 2.1);
 
   const state = {
     zoom: 0.92,
@@ -1008,7 +1008,7 @@ test("Zoom-out floor reaches 10% and never undershoots it (whole-vault overview)
     framesToFloor++;
     assert.ok(
       state.targetZoom >= ZOOM_MIN - 1e-12,
-      `targetZoom ${state.targetZoom} dropped below the 10% floor`,
+      `targetZoom ${state.targetZoom} dropped below the 1% floor`,
     );
     if (Math.abs(state.targetZoom - ZOOM_MIN) < 1e-9) break;
   }
@@ -1021,7 +1021,7 @@ test("Zoom-out floor reaches 10% and never undershoots it (whole-vault overview)
     stepCriticallyDampedZoomSpring(state, 1 / 120);
     assert.ok(
       state.zoom >= ZOOM_MIN - 1e-9,
-      `spring undershot the 10% floor: ${state.zoom}`,
+      `spring undershot the 1% floor: ${state.zoom}`,
     );
     assert.ok(
       state.zoom <= prevZoom + 1e-9,
@@ -1029,7 +1029,7 @@ test("Zoom-out floor reaches 10% and never undershoots it (whole-vault overview)
     );
     prevZoom = state.zoom;
   }
-  assert.ok(Math.abs(state.zoom - ZOOM_MIN) < 1e-3, `expected 10% overview, got ${state.zoom}`);
+  assert.ok(Math.abs(state.zoom - ZOOM_MIN) < 1e-12, `expected 1% overview, got ${state.zoom}`);
 
   // 3. From the floor the wheel can climb back up again
   applyWheelZoomImpulse(state, -240, 0, 420, 260, false);
@@ -1038,6 +1038,237 @@ test("Zoom-out floor reaches 10% and never undershoots it (whole-vault overview)
     stepCriticallyDampedZoomSpring(state, 1 / 120);
   }
   assert.ok(Math.abs(state.zoom - state.targetZoom) < 1e-3);
+});
+
+test("Sub-percent wheel zoom keeps the cursor fixed and restores the settled camera from storage", async () => {
+  const {
+    applyPersistedCanvasViewportState, applyWheelZoomImpulse, formatCanvasZoom,
+    getCurrentSettledCanvasViewportState, loadCanvasViewportStateFromStorage,
+    saveCanvasViewportStateToStorage, stepCriticallyDampedZoomSpring,
+  } = await import("./index.ts");
+  assert.equal(formatCanvasZoom(0.925), "93%");
+  assert.equal(formatCanvasZoom(0.0157), "1.6%");
+  assert.equal(formatCanvasZoom(0.000037654), "0.0038%");
+  assert.equal(formatCanvasZoom(1e-6), "0.0001%");
+
+  const before = getCurrentSettledCanvasViewportState();
+  const oldPivot = wb.zoomPivotAroundCursor;
+  const oldProject = wb.lastRestoredViewportProjectId;
+  const host = globalThis as Record<string, unknown>;
+  const previousWindow = host.window;
+  const project = "camera-deep-zoom";
+  const storage = new Map<string, string>();
+  host.window = { localStorage: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } };
+  try {
+    const state = {
+      zoom: 0.000037654, targetZoom: 0.000037654, logZoomVelocity: 0,
+      panX: -217, targetPanX: -217, panY: 62, targetPanY: 62,
+      panVelX: 0, panVelY: 0, anchorScreenX: 521, anchorScreenY: 377,
+    };
+    const wx = (state.anchorScreenX - state.panX) / state.zoom;
+    const wy = (state.anchorScreenY - state.panY) / state.zoom;
+    // After a resize, the restored view may already be below the new wheel floor.
+    applyWheelZoomImpulse(state, -2, 0, state.anchorScreenX, state.anchorScreenY, true);
+    assert.ok(state.targetZoom > state.zoom && state.targetZoom - state.zoom < 1e-6);
+    applyPersistedCanvasViewportState({ zoom: state.zoom, panX: state.panX, panY: state.panY });
+    wb.targetZoom = state.targetZoom;
+    wb.zoomAnchorScreenX = state.anchorScreenX;
+    wb.zoomAnchorScreenY = state.anchorScreenY;
+    wb.zoomPivotAroundCursor = true;
+    // Saving before the spring settles must include the remaining pivot correction.
+    saveCanvasViewportStateToStorage(project);
+    wb.persistedProjectViewportMap.delete(project);
+    applyPersistedCanvasViewportState({ zoom: 1, panX: 0, panY: 0 });
+    const restored = loadCanvasViewportStateFromStorage(project);
+    assert.ok(restored);
+    assert.equal(restored.zoom, state.targetZoom);
+    assert.equal(wb.zoom, state.targetZoom);
+    assert.ok(Math.abs(wx * wb.zoom + wb.panX - state.anchorScreenX) < 0.01);
+    assert.ok(Math.abs(wy * wb.zoom + wb.panY - state.anchorScreenY) < 0.01);
+    for (let frame = 0; frame < 240; frame++) {
+      const previous = state.zoom;
+      stepCriticallyDampedZoomSpring(state, 1 / 120);
+      if (frame === 0) assert.ok(state.zoom > previous && state.zoom < state.targetZoom);
+      assert.ok(state.zoom >= previous && state.zoom <= state.targetZoom);
+      assert.ok(Math.abs(wx * state.zoom + state.panX - state.anchorScreenX) < 1e-8);
+      assert.ok(Math.abs(wy * state.zoom + state.panY - state.anchorScreenY) < 1e-8);
+    }
+    assert.equal(state.zoom, state.targetZoom);
+  } finally {
+    if (previousWindow === undefined) delete host.window;
+    else host.window = previousWindow;
+    wb.persistedProjectViewportMap.delete(project);
+    wb.lastRestoredViewportProjectId = oldProject;
+    applyPersistedCanvasViewportState(before);
+    wb.zoomPivotAroundCursor = oldPivot;
+  }
+});
+
+test("A long fit keeps a distant world point between its two screen positions throughout the flight", async () => {
+  const { stepCriticallyDampedZoomSpring } = await import("./index.ts");
+  const nearlyEqual = {
+    zoom: 0.01, targetZoom: 0.01 + 1e-12, logZoomVelocity: 0,
+    panX: 0, panY: 0, targetPanX: 1200, targetPanY: 0,
+    panVelX: 0, panVelY: 0, anchorScreenX: 0, anchorScreenY: 0, pivotAroundAnchor: false,
+  };
+  stepCriticallyDampedZoomSpring(nearlyEqual, 1 / 60);
+  assert.ok(nearlyEqual.panX > 0 && nearlyEqual.panX < nearlyEqual.targetPanX);
+  const wx = 1_200_000;
+  const wy = -410_000;
+  for (const [from, to] of [[0.00045, 0.92], [0.92, 0.00045]]) {
+    const state = {
+      zoom: from, targetZoom: to, logZoomVelocity: 0,
+      panX: 100 - wx * from, panY: 400 - wy * from,
+      targetPanX: 600 - wx * to, targetPanY: 200 - wy * to,
+      panVelX: 0, panVelY: 0, anchorScreenX: 0, anchorScreenY: 0, pivotAroundAnchor: false,
+    };
+    for (let frame = 0; frame < 240; frame++) {
+      stepCriticallyDampedZoomSpring(state, 1 / 60);
+      const x = wx * state.zoom + state.panX;
+      const y = wy * state.zoom + state.panY;
+      assert.ok(x >= 99.999 && x <= 600.001 && y >= 199.999 && y <= 400.001);
+    }
+    assert.equal(state.zoom, to);
+    assert.ok(Math.abs(state.panX - state.targetPanX) < 1e-6);
+  }
+});
+
+test("Fit and the zoom percentage preserve the chosen orbit in all spaces and layouts", async () => {
+  const {
+    applyPersistedCanvasViewportState, computeFitCameraTargetForBounds, computeSceneTargetWorldBounds,
+    getCurrentSettledCanvasViewportState, resetCameraViewAndFit, setHeadlessTestSnapshot,
+  } = await import("./index.ts");
+  const { SEMANTIC_LAYOUT_ALGORITHMS } = await import("./workbench/core/types.ts");
+  const { getCustomNodePosKey } = await import("./workbench/canvas/customPositions.ts");
+  const { resolveCanvasWheelMinZoom } = await import("./workbench/canvas/sceneBounds.ts");
+  const { computeVisibleWorldRect2D, computeVisibleCanvasRect3D } = await import("./workbench/canvas/viewCulling.ts");
+  const { wireCanvasWheel } = await import("./workbench/canvas/interaction/canvasWheel.ts");
+  const { releaseHoverPeekGestureSuppression } = await import("./workbench/canvas/detailCard/nodeDetailStore.ts");
+  const { wireCanvasControls } = await import("./workbench/toolbar/toolbarControls.ts");
+  const before = getCurrentSettledCanvasViewportState();
+  const previousSnapshot = wb.SNAP;
+  const project = "camera-fit-regression";
+  const files = Array.from({ length: 128 }, (_, i) => ({
+    id: `doc${i}`, rel_path: `cases/doc${i}.md`, kind: "case", title: `Document ${i}`,
+  }));
+  const nodes = Array.from({ length: 1024 }, (_, i) => ({
+    node_id: `#n${i}`, case_id: files[i % files.length].id, tier: "case", branch_id: "main",
+    kind: "fact", status: "active", rank: i % 4, content: "node", line_number: i,
+    event_time: "2026-07-01", recorded_at: "2026-07-01",
+  }));
+  let nodeReads = 0;
+  Object.defineProperty(nodes[0], "node_id", { get() { nodeReads++; return "#n0"; } });
+  const host = globalThis as Record<string, unknown>;
+  const previousDocument = host.document;
+  const readout = { onclick: null as ((ev: MouseEvent) => void) | null, textContent: "" };
+  let wheel!: (ev: WheelEvent) => void;
+  const canvas = {
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ left: 20, top: 40, right: 900, bottom: 760, width: 880, height: 720 }),
+    addEventListener: (event: string, fn: typeof wheel) => { if (event === "wheel") wheel = fn; },
+  } as unknown as HTMLCanvasElement;
+  host.document = {
+    getElementById: (id: string) => id === "canvas-zoom-label" ? readout : id === "bitemporal-graph-canvas" ? canvas : null,
+    querySelectorAll: () => [],
+  };
+  try {
+    wireCanvasControls();
+    wireCanvasWheel(canvas);
+    assert.ok(readout.onclick);
+    setHeadlessTestSnapshot({
+      active_project_id: project, active_branch_id: "main", vault_files: files,
+      scene: { nodes, edges: [] }, scrubber_timestamp: null, active_file_path: files[0].rel_path,
+    } as unknown as Parameters<typeof setHeadlessTestSnapshot>[0], {
+      sidebarExpanded: true, sidebarWidth: 248, drawerExpanded: false, bottomDockOpen: true,
+    });
+    for (const viewPreset of ["2d_workflow", "3d_low", "3d_space_horizon"] as const) {
+      const viewMode = viewPreset === "2d_workflow" ? "2d" : "3d";
+      for (const layoutAlgo of SEMANTIC_LAYOUT_ALGORITHMS) {
+        const scenario = `${viewPreset} / ${layoutAlgo}`;
+        applyPersistedCanvasViewportState({
+          viewMode, viewPreset, layoutAlgo, canvasScope: "project",
+          cameraYaw: 0.29, cameraPitch: 0.52, zoom: 0.75, panX: 30, panY: 40,
+        });
+        // The orbit is still settling. Fit must project at the target pose.
+        wb.targetCameraYaw = 0.67;
+        wb.targetCameraPitch = 0.63;
+        const key = getCustomNodePosKey("n0", "main", viewMode);
+        // Force both horizontal (sidebar) and vertical (dock) constraints across the cases.
+        wb.customNodePosMap.set(key, layoutAlgo === "chronological"
+          ? { wx: 80_000, wy: -1_100_000, wz: 230_000 }
+          : { wx: 1_200_000, wy: -410_000, wz: 230_000 });
+        const coldFloor = resolveCanvasWheelMinZoom(880, 720);
+        const bounds = computeSceneTargetWorldBounds();
+        const expected = computeFitCameraTargetForBounds(bounds, 880, 720, {
+          leftSidebarInset: 248, bottomDockInset: 68,
+        });
+        assert.ok(expected.targetZoom > 0 && expected.targetZoom < 0.01, scenario);
+        assert.ok(bounds.minX * expected.targetZoom + expected.targetPanX >= 248 + 35, scenario);
+        assert.ok(bounds.maxX * expected.targetZoom + expected.targetPanX <= 880 - 35, scenario);
+        assert.ok(bounds.minY * expected.targetZoom + expected.targetPanY >= 35, scenario);
+        assert.ok(bounds.maxY * expected.targetZoom + expected.targetPanY <= 720 - 68 - 35, scenario);
+        const cullRect = viewMode === "2d" ? computeVisibleWorldRect2D : computeVisibleCanvasRect3D;
+        const visible = cullRect(880, 720, expected.targetPanX, expected.targetPanY, expected.targetZoom, 0);
+        assert.ok(visible.minX < bounds.minX && visible.maxX > bounds.maxX, scenario);
+        assert.ok(visible.minY < bounds.minY && visible.maxY > bounds.maxY, scenario);
+        const checkFit = () => {
+          assert.equal(wb.activeViewPreset, viewPreset, scenario);
+          assert.equal(wb.targetCameraYaw, 0.67, scenario);
+          assert.equal(wb.targetCameraPitch, 0.63, scenario);
+          assert.equal(wb.targetZoom, expected.targetZoom, scenario);
+          assert.equal(wb.targetPanX, expected.targetPanX, scenario);
+          assert.equal(wb.targetPanY, expected.targetPanY, scenario);
+        };
+        resetCameraViewAndFit();
+        checkFit();
+        resetCameraViewAndFit(false);
+        checkFit();
+        wb.targetZoom = 1;
+        wb.targetPanX = 0;
+        readout.onclick({ stopPropagation() {} } as MouseEvent);
+        checkFit();
+        const floor = expected.targetZoom * 0.9;
+        assert.ok(Math.abs(coldFloor - floor) < 1e-12, scenario);
+        const beforeWheel = nodeReads;
+        assert.ok(Math.abs(resolveCanvasWheelMinZoom(880, 720) - floor) < 1e-12, scenario);
+        assert.ok(resolveCanvasWheelMinZoom(670, 450) < floor, scenario);
+        // Exercise the real wheel binding after the camera reaches the fitted pose.
+        wb.panX = wb.targetPanX;
+        wb.panY = wb.targetPanY;
+        wb.zoom = wb.targetZoom;
+        wb.cameraYaw = wb.targetCameraYaw;
+        wb.cameraPitch = wb.targetCameraPitch;
+        for (let tick = 0; tick < 12; tick++) {
+          wheel({ clientX: 541, clientY: 417, deltaY: 240, deltaMode: 0, ctrlKey: tick % 2 === 1,
+            preventDefault() {} } as WheelEvent);
+        }
+        assert.ok(Math.abs(wb.targetZoom - floor) < 1e-12, scenario);
+        assert.equal(wb.zoomAnchorScreenX, 521);
+        assert.equal(wb.zoomAnchorScreenY, 377);
+        assert.equal(nodeReads, beforeWheel, "resizing and scrolling reuse the projected scene bounds");
+        resetCameraViewAndFit(true);
+        assert.equal(wb.activeViewMode, viewMode, scenario);
+        assert.equal(isVolumetric3DSceneActive(), viewPreset === "3d_space_horizon", scenario);
+        if (viewMode === "3d") {
+          assert.notEqual(wb.targetCameraYaw, 0.67, scenario);
+          assert.notEqual(wb.targetCameraPitch, 0.63, scenario);
+        }
+        wb.customNodePosMap.delete(key);
+      }
+    }
+  } finally {
+    releaseHoverPeekGestureSuppression();
+    if (previousDocument === undefined) delete host.document;
+    else host.document = previousDocument;
+    for (const key of wb.customNodePosMap.keys()) {
+      if (key.startsWith(project + "::")) wb.customNodePosMap.delete(key);
+    }
+    setHeadlessTestSnapshot(previousSnapshot, { clearPersistedProjectId: project });
+    applyPersistedCanvasViewportState(before);
+  }
 });
 
 test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs, creates source notes, and extracts nodes into cases", async () => {
@@ -6393,6 +6624,7 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
 });
 
 test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if) auto-focus frame unobstructed bounds in 2D and 3D", async () => {
+  const { resolveCanvasWheelMinZoom } = await import("./workbench/canvas/sceneBounds.ts");
   const {
     KeystaveCameraRig3D,
     applyPersistedCanvasViewportState,
@@ -6419,7 +6651,7 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
   assert.equal(smallFit.targetPanX, Math.round(640 - 300 * 0.92));
   assert.equal(smallFit.targetPanY, Math.round(400 - 140 * 0.92));
 
-  // 2. Large multi-territory bounds adaptively scale down (< 0.92, >= 0.10) and respect Bottom Dock Layer 2 inset (68px)
+  // 2. Large multi-territory bounds adaptively scale down (< 0.92) and respect Bottom Dock Layer 2 inset (68px)
   const hugeBounds = {
     minX: -240,
     minY: -160,
@@ -6431,8 +6663,9 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
   const hugeFit = computeFitCameraTargetForBounds(hugeBounds, 1280, 800, {
     bottomDockInset: 68,
   });
-  assert.ok(hugeFit.targetZoom < 0.92 && hugeFit.targetZoom >= 0.1);
+  assert.ok(hugeFit.targetZoom < 0.92 && hugeFit.targetZoom > 0);
   const unobstructedH = 800 - 68;
+  assert.ok(Math.abs((hugeBounds.maxY - hugeBounds.minY) * hugeFit.targetZoom - (unobstructedH - 72)) < 1);
   assert.ok(hugeBounds.minX * hugeFit.targetZoom + hugeFit.targetPanX >= 35);
   assert.ok(hugeBounds.maxX * hugeFit.targetZoom + hugeFit.targetPanX <= 1280 - 35);
   assert.ok(hugeBounds.minY * hugeFit.targetZoom + hugeFit.targetPanY >= 35);
@@ -6771,8 +7004,9 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
       });
       const sceneBounds = computeSceneTargetWorldBounds(mode, -0.14, 0.72, 1280 / 800);
       const fitAll = resetCameraViewAndFit(true, 1280, 800, false);
+      assert.equal(resolveCanvasWheelMinZoom(1280, 800), 0.01);
       assert.ok(
-        fitAll.targetZoom < 0.92 && fitAll.targetZoom >= 0.1,
+        fitAll.targetZoom < 0.92 && fitAll.targetZoom > 0,
         `Expected adaptive fit zoom < 0.92 in ${mode}, got ${fitAll.targetZoom}`,
       );
       assert.ok(sceneBounds.minX * fitAll.targetZoom + fitAll.targetPanX >= 34);
@@ -8472,6 +8706,29 @@ test("2D <-> 3D morph plan pins its anchor and starts every node under its 2D ca
   assert.ok(Math.abs(orbited.yaw - 2 * Math.PI) < 1e-12);
 });
 
+test("Sub-percent dimension morph keeps an elevated anchor fixed while zooming into volumetric 3D", async () => {
+  const { resolveDimensionMorphCamera } = await import("./index.ts");
+  const anchor = { wx: 120_000, wy: -54_000, wz: 880, screenX: 564, screenY: 366 };
+  const plan = {
+    zoom: 0.0004, zoom3D: 0.0064, pan2D: { x: 30, y: 40 }, anchor,
+    lookAtX: 620, lookAtY: 320, sceneReach: 180_000, volumetric: true,
+    endYaw: 0.18, endPitch: 0.24, endLookAtZ: 110,
+  };
+  // A 16× change doubles at each quarter of the logarithmic transition.
+  for (const [i, expected] of [0.0004, 0.0008, 0.0016, 0.0032, 0.0064].entries()) {
+    const cam = resolveDimensionMorphCamera(plan, i / 4);
+    const p = cam.rig.projectPoint(anchor.wx, anchor.wy, anchor.wz);
+    assert.ok(Math.abs(cam.zoom - expected) < 1e-12);
+    assert.ok(Math.abs(p.x * cam.zoom + cam.panX - anchor.screenX) < 1e-6);
+    assert.ok(Math.abs(p.y * cam.zoom + cam.panY - anchor.screenY) < 1e-6);
+  }
+  const end = resolveDimensionMorphCamera(plan, 1);
+  assert.equal(end.zoom, plan.zoom3D);
+  assert.equal(end.rig.lookAtZ, plan.endLookAtZ);
+  assert.ok(Math.abs(end.rig.yaw - plan.endYaw) < 1e-12);
+  assert.ok(Math.abs(end.rig.pitch - plan.endPitch) < 1e-12);
+});
+
 test("Right drawer assistant tab tool typography, tabs layout, and lateral spacing", () => {
   // 1. Tool tabs share single-source `MCP_CLIENT_SPECS` (PIT-02)
   const launchpadMarkup = readFileSync(
@@ -9081,10 +9338,25 @@ test("the canvas and Core agree on daily visibility, cascading stale and revalid
   // Edges must read the same historical status as the nodes at their endpoints.
   for (const file of ["workflow2d/edges2d.ts", "sandbox3d/edges3d.ts"]) {
     const code = readFileSync(new URL(`./workbench/canvas/${file}`, import.meta.url), "utf8");
-    assert.match(code, /sourceStatus: s\.effectiveStatus/, file);
-    assert.match(code, /targetStatus: tNode\.effectiveStatus/, file);
+    assert.match(code, /resolveBatchEdgeColors\(item,/, file);
     assert.doesNotMatch(code, /(source|target)Status: \w+\.node\.status/, file);
   }
+  const { resolveBatchEdgeColors } = await import("./workbench/canvas/edgeBatchColors.ts");
+  const item = {
+    edgeMeta: { edge: { branch_id: "main", relation: "supports" } } as import("./workbench/canvas/sceneStatic.ts").EdgeStaticMeta,
+    s: { smoothAccent: "#FF0000", effectiveStatus: "active" },
+    tNode: { smoothAccent: "#0000FF", effectiveStatus: "active" },
+  };
+  const colors = () => resolveBatchEdgeColors(item, false, "#999999", "#EEEEEE", 1);
+  const active = colors();
+  assert.equal(colors(), active);
+  item.s.effectiveStatus = "stale";
+  assert.equal(colors().midHex, item.tNode.smoothAccent);
+  item.s.effectiveStatus = "active";
+  item.tNode.effectiveStatus = "falsified";
+  assert.equal(colors().midHex, item.s.smoothAccent);
+  item.tNode.effectiveStatus = "active";
+  assert.deepEqual(colors(), active);
 });
 
 test("timeline points come from the scene alone: no sample dates, real live counts", async () => {

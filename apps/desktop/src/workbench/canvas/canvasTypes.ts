@@ -26,6 +26,15 @@ export interface NodeTemporalTransitionState {
   statusFlashKind?: "falsified" | "stale" | "restored";
 }
 
+export interface WorldBoundsBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  centerX: number;
+  centerY: number;
+}
+
 export interface CanvasViewportPersistedState {
   panX: number;
   panY: number;

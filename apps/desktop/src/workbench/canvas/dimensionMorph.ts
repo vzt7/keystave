@@ -11,11 +11,15 @@ const CARD_HALF_W = 114;
 const CARD_HALF_H = 41;
 
 export interface DimensionMorphPlan {
+  /** Scale at the 2D end and (when different) at the 3D end. */
   zoom: number;
+  zoom3D?: number;
+  volumetric?: boolean;
+  endLookAtZ?: number;
   /** 2D layer pan for the whole transition */
   pan2D: { x: number; y: number };
   /** Ground point kept at `(screenX, screenY)` while the camera tilts */
-  anchor: { wx: number; wy: number; screenX: number; screenY: number };
+  anchor: { wx: number; wy: number; wz?: number; screenX: number; screenY: number };
   lookAtX: number;
   lookAtY: number;
   /** Scene reach the morph rig keeps in front of its eye (`resolveSandboxFocalDistance`); 0 when omitted */
@@ -28,6 +32,7 @@ export interface DimensionMorphPlan {
 }
 
 export interface DimensionMorphCamera {
+  zoom: number;
   yaw: number;
   pitch: number;
   panX: number;
@@ -51,21 +56,26 @@ export function resolveDimensionMorphCamera(
   const planYaw = resolvePlanYaw(plan.endYaw);
   const yaw = planYaw + (plan.endYaw - planYaw) * m;
   const pitch = PLAN_VIEW_PITCH + (plan.endPitch - PLAN_VIEW_PITCH) * m;
+  const zoom3D = plan.zoom3D ?? plan.zoom;
+  const zoom = m === 1 ? zoom3D : plan.zoom * Math.pow(zoom3D / plan.zoom, m);
   const rig = new KeystaveCameraRig3D({
     yaw,
     pitch,
     lookAtX: plan.lookAtX,
     lookAtY: plan.lookAtY,
-    orthoBlend: SANDBOX_ORTHO_BLEND,
+    lookAtZ: (plan.endLookAtZ ?? 0) * m,
+    orthoBlend: plan.volumetric ? SANDBOX_ORTHO_BLEND - 0.24 * m : SANDBOX_ORTHO_BLEND,
+    allowVolumetricPitch: plan.volumetric,
     sceneReach: plan.sceneReach ?? 0,
     aspectRatio,
   });
-  const anchorProj = rig.projectPoint(plan.anchor.wx, plan.anchor.wy, 0);
+  const anchorProj = rig.projectPoint(plan.anchor.wx, plan.anchor.wy, plan.anchor.wz ?? 0);
   return {
     yaw,
     pitch,
-    panX: plan.anchor.screenX - anchorProj.x * plan.zoom,
-    panY: plan.anchor.screenY - anchorProj.y * plan.zoom,
+    zoom,
+    panX: plan.anchor.screenX - anchorProj.x * zoom,
+    panY: plan.anchor.screenY - anchorProj.y * zoom,
     rig,
   };
 }
@@ -74,15 +84,7 @@ export function resolveDimensionMorphCamera(
  * Builds the morph plan. `cards` are 2D rest-card top-left corners in 2D world space; each node's
  * overhead start position is the ground point that projects onto its card center on screen.
  */
-export function buildDimensionMorphPlan(input: {
-  zoom: number;
-  pan2D: { x: number; y: number };
-  anchor: DimensionMorphPlan["anchor"];
-  lookAtX: number;
-  lookAtY: number;
-  sceneReach?: number;
-  endYaw: number;
-  endPitch: number;
+export function buildDimensionMorphPlan(input: Omit<DimensionMorphPlan, "planNodePositions"> & {
   cards: Iterable<{ key: string; wx: number; wy: number }>;
 }): DimensionMorphPlan {
   const { cards, ...geometry } = input;

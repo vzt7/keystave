@@ -1,5 +1,6 @@
 // The canvas requestAnimationFrame loop: camera springs, view transitions and scene rendering.
 import {
+  formatCanvasZoom,
   KeystaveCameraRig3D,
   stepCriticallyDampedZoomSpring,
   type ZoomDampingSpringState,
@@ -96,6 +97,7 @@ export function startCanvasFrameLoop(
   ctx: CanvasRenderingContext2D,
   pointer: CanvasPointerState,
 ) {
+  let lastReadoutZoom = 0;
   let animTick = 0;
   let lastFrameTimeMs = 0;
   let rafId: number | null = null;
@@ -200,7 +202,7 @@ export function startCanvasFrameLoop(
         Math.abs(wb.panVelX) > 0.05 ||
         Math.abs(wb.panVelY) > 0.05;
       const zoomPending =
-        Math.abs(wb.targetZoom - wb.zoom) > 1e-4 || Math.abs(wb.logZoomVelocity) > 1e-4;
+        wb.targetZoom !== wb.zoom || wb.logZoomVelocity !== 0;
       const orbitPending =
         Math.abs(wb.targetCameraYaw - wb.cameraYaw) > 1e-4 ||
         Math.abs(wb.targetCameraPitch - wb.cameraPitch) > 1e-4;
@@ -286,7 +288,7 @@ export function startCanvasFrameLoop(
 
     // Measure camera velocity before updating spring positions to drive 3D edge & particle reveal/fade
     const panVel = Math.hypot(wb.targetPanX - wb.panX, wb.targetPanY - wb.panY);
-    const zoomVel = Math.abs(wb.targetZoom - wb.zoom) * 320;
+    const zoomVel = Math.abs(wb.targetZoom - wb.zoom) / Math.max(wb.targetZoom, wb.zoom) * 320;
     const orbitVel =
       (Math.abs(wb.targetCameraYaw - wb.cameraYaw) + Math.abs(wb.targetCameraPitch - wb.cameraPitch)) * 480;
     const instantVel = Math.min(1.0, (panVel + zoomVel + orbitVel) * 0.025);
@@ -321,8 +323,9 @@ export function startCanvasFrameLoop(
     const glideOmega = 7.8 * timelineOmegaScale;
     const zoomOmega = wb.cameraTimelineLeadSec > 0 ? glideOmega : 14.5;
     const panOmega = wb.cameraTimelineLeadSec > 0 ? glideOmega : 16.0;
-    const prevZoomBeforeStep = wb.zoom;
-    const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, zoomOmega, panOmega);
+    // The morph owns the visible camera. Keep any newly requested destination
+    // (e.g. the worker's final layout fit) for the spring after the tilt.
+    if (!wb.dimensionMorphPlan) stepCriticallyDampedZoomSpring(springState, dt, zoomOmega, panOmega);
     wb.zoom = springState.zoom;
     wb.logZoomVelocity = springState.logZoomVelocity;
     wb.panX = springState.panX;
@@ -331,13 +334,6 @@ export function startCanvasFrameLoop(
     wb.targetPanY = springState.targetPanY;
     wb.panVelX = springState.panVelX;
     wb.panVelY = springState.panVelY;
-
-    if (isZooming || Math.round(prevZoomBeforeStep * 100) !== Math.round(wb.zoom * 100)) {
-      const zoomLabel = document.getElementById("canvas-zoom-label");
-      if (zoomLabel) {
-        zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
-      }
-    }
 
     // While a 2D <-> 3D morph runs, its plan owns the 3D camera (overhead -> 3D pose, anchor pinned)
     wb.viewDimTransitionState = stepViewDimensionTransition(
@@ -356,15 +352,19 @@ export function startCanvasFrameLoop(
       : null;
     const isMorphDrivingCamera = morphCamera !== null && wb.activeViewMode === "3d";
     if (isMorphDrivingCamera) {
-      wb.zoom = morphPlan!.zoom;
-      wb.targetZoom = morphPlan!.zoom;
+      wb.zoom = morphCamera.zoom;
       wb.logZoomVelocity = 0;
       wb.panX = morphCamera.panX;
       wb.panY = morphCamera.panY;
-      wb.targetPanX = morphCamera.panX;
-      wb.targetPanY = morphCamera.panY;
       wb.panVelX = 0;
       wb.panVelY = 0;
+    }
+
+    if (lastReadoutZoom !== wb.zoom) {
+      const label = formatCanvasZoom(wb.zoom);
+      const readout = document.getElementById("canvas-zoom-label");
+      if (readout && readout.textContent !== label) readout.textContent = label;
+      lastReadoutZoom = wb.zoom;
     }
 
     // Step camera orbit yaw/pitch and keep the locked 3D pivot (selected node or viewport center) anchored at 0.00px drift
@@ -582,7 +582,7 @@ export function startCanvasFrameLoop(
           mode,
           morphCamera.panX,
           morphCamera.panY,
-          morphPlan.zoom,
+          morphCamera.zoom,
           morphCamera.rig,
           layerTheme,
           overlay,

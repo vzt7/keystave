@@ -101,6 +101,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "targetPanY",
     "panVelX",
     "panVelY",
+    "zoomBoundsByScene",
     "zoom",
     "targetZoom",
     "logZoomVelocity",

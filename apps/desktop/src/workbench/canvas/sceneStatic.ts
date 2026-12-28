@@ -154,6 +154,15 @@ export interface EdgeAnimCache3D {
   savedLight?: { highlight?: number; particle?: number };
   restingProfile?: CanvasEdgeHighlightProfileResult;
   restingIntensity?: EdgeIntensityMode;
+  initialized: boolean;
+  highlight: number | undefined;
+  particle: number | undefined;
+  arch: EdgeArchState3D | undefined;
+  memo: EdgeSplineSolveMemo3D | undefined;
+  bundleMix: number | undefined;
+}
+
+export interface EdgeStaticMeta {
   wireColors?: {
     source: string;
     target: string;
@@ -164,15 +173,6 @@ export interface EdgeAnimCache3D {
     blend: number;
     pair: EdgeEndpointColorPair;
   };
-  initialized: boolean;
-  highlight: number | undefined;
-  particle: number | undefined;
-  arch: EdgeArchState3D | undefined;
-  memo: EdgeSplineSolveMemo3D | undefined;
-  bundleMix: number | undefined;
-}
-
-export interface EdgeStaticMeta {
   edge: EdgeCurveLayout;
   orderIdx: number;
   sClean: string;

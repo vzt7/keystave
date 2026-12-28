@@ -139,7 +139,7 @@ void main() {
       gl_FragCoord.x / max(u_dpr, 1.0),
       u_logicalSize.y - (gl_FragCoord.y / max(u_dpr, 1.0))
     );
-    float safeZoom = max(0.05, u_zoom);
+    float safeZoom = max(1e-6, u_zoom);
     float safeSpacing = max(4.0, u_spacing);
     vec2 worldPos = (logicalPos - u_pan) / safeZoom;
 

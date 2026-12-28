@@ -1,10 +1,10 @@
 // Canvas wheel: cursor-anchored zoom and trackpad pan.
 import { cancelPendingLayoutFit } from "../layoutFit.ts";
-import { applyWheelZoomImpulse, type ZoomDampingSpringState } from "../../../cameraRig3d.ts";
+import { applyWheelZoomImpulse, ZOOM_MIN, type ZoomDampingSpringState } from "../../../cameraRig3d.ts";
 import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
 import { suppressHoverPeekForGesture } from "../detailCard/nodeDetailStore.ts";
-import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
+import { getCachedCanvasBoundingRect, resolveCanvasWheelMinZoom } from "../sceneBounds.ts";
 import { saveCanvasViewportStateToStorage } from "../viewport.ts";
 
 /** Wheel zooms around the cursor; trackpad two-finger scroll pans. */
@@ -22,6 +22,14 @@ export function wireCanvasWheel(canvas: HTMLCanvasElement) {
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
 
+      // A gesture takes over the visible frame, even halfway through a long fit.
+      if (!wb.zoomPivotAroundCursor || wb.dimensionMorphPlan) {
+        wb.dimensionMorphPlan = null;
+        wb.targetZoom = wb.zoom;
+        wb.targetPanX = wb.panX;
+        wb.targetPanY = wb.panY;
+        wb.logZoomVelocity = wb.panVelX = wb.panVelY = 0;
+      }
       wb.zoomAnchorScreenX = mx;
       wb.zoomAnchorScreenY = my;
       wb.zoomPivotAroundCursor = true;
@@ -47,17 +55,16 @@ export function wireCanvasWheel(canvas: HTMLCanvasElement) {
         mx,
         my,
         e.ctrlKey || e.metaKey,
+        // Outside the lower cushion the impulse is independent of the floor.
+        wb.targetZoom <= 2 * ZOOM_MIN && e.deltaY > 0
+          ? resolveCanvasWheelMinZoom(rect.width, rect.height)
+          : ZOOM_MIN,
       );
       wb.cameraMotionEnergy = Math.min(
         1.0,
         wb.cameraMotionEnergy + Math.min(0.28, Math.abs(e.deltaY) * 0.006),
       );
       saveCanvasViewportStateToStorage();
-
-      const zoomLabel = document.getElementById("canvas-zoom-label");
-      if (zoomLabel) {
-        zoomLabel.textContent = `${Math.round(wb.targetZoom * 100)}%`;
-      }
     },
     { passive: false },
   );

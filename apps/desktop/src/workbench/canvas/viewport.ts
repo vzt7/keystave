@@ -1,5 +1,5 @@
 // Per-project canvas viewport persistence (localStorage) and restore.
-import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { clampCanvasZoom, formatCanvasZoom, KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { previewSnapshot } from "../core/ipcSnapshots.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
@@ -14,7 +14,7 @@ import {
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
-import { liveSandboxSceneReach3D } from "./sandboxProjection.ts";
+import { liveSandboxSceneReach3D, SANDBOX_PRESETS } from "./sandboxProjection.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "./viewDimension.ts";
 
@@ -32,14 +32,14 @@ const CANVAS_VIEWPORT_STORAGE_KEY = "keystave_canvas_viewport_state_v1";
  * persists the exact final destination at `targetZoom` with 0.00px drift.
  */
 export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedState {
-  const safeZoom = Math.max(0.1, Math.min(2.1, Number.isFinite(wb.targetZoom) ? wb.targetZoom : 0.92));
+  const safeZoom = clampCanvasZoom(wb.targetZoom);
   let settledPanX = Number.isFinite(wb.targetPanX) ? wb.targetPanX : 54;
   let settledPanY = Number.isFinite(wb.targetPanY) ? wb.targetPanY : 38;
   if (
     wb.zoomPivotAroundCursor &&
     Number.isFinite(wb.zoom) &&
-    wb.zoom > 1e-4 &&
-    Math.abs(safeZoom - wb.zoom) > 1e-6
+    wb.zoom > 0 &&
+    safeZoom !== wb.zoom
   ) {
     const ratio = safeZoom / wb.zoom;
     settledPanX = wb.zoomAnchorScreenX - (wb.zoomAnchorScreenX - settledPanX) * ratio;
@@ -54,7 +54,7 @@ export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedS
   return {
     panX: Math.round(settledPanX * 100) / 100,
     panY: Math.round(settledPanY * 100) / 100,
-    zoom: Math.round(safeZoom * 10000) / 10000,
+    zoom: safeZoom,
     cameraYaw: Math.round(safeYaw * 10000) / 10000,
     cameraPitch: Math.round(safePitch * 10000) / 10000,
     viewMode: wb.activeViewMode,
@@ -80,7 +80,7 @@ export function applyPersistedCanvasViewportState(
     wb.panVelY = 0;
   }
   if (typeof state.zoom === "number" && Number.isFinite(state.zoom)) {
-    const clampedZoom = Math.max(0.1, Math.min(2.1, state.zoom));
+    const clampedZoom = clampCanvasZoom(state.zoom);
     wb.zoom = clampedZoom;
     wb.targetZoom = clampedZoom;
     wb.logZoomVelocity = 0;
@@ -157,6 +157,9 @@ export function applyPersistedCanvasViewportState(
     wb.cameraPitch = clampedPitch;
     wb.targetCameraPitch = clampedPitch;
   }
+  const lookAtZ = allowVolPitch && wb.activeViewPreset !== "2d_workflow"
+    ? SANDBOX_PRESETS[wb.activeViewPreset].lookAtZ : 0;
+  wb.targetSandboxLookAtZ = wb.activeSandboxLookAtZ = lookAtZ;
   wb.volumetric3DMix = allowVolPitch && wb.activeViewMode === "3d" ? 1.0 : 0.0;
   wb.orbitPivotLock = null;
   wb.isCameraResettingOrbit = false;
@@ -179,7 +182,7 @@ export function applyPersistedCanvasViewportState(
   if (typeof document !== "undefined") {
     const zoomLabel = document.getElementById("canvas-zoom-label");
     if (zoomLabel) {
-      zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
+      zoomLabel.textContent = formatCanvasZoom(wb.zoom);
     }
     syncUnifiedToolbarDropdownUi();
   }

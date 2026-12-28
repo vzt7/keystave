@@ -663,7 +663,7 @@ void main() {
   // Reconstruct exact logical screen & canvasWorld coordinates matching SLAB/NODE shaders 1:1
   vec2 physFrag = vec2(gl_FragCoord.x, u_viewport.y - gl_FragCoord.y);
   vec2 logicalScreen = physFrag / max(u_dpr, 1.0);
-  vec2 canvasWorld = (logicalScreen - u_pan) / max(u_zoom, 0.05);
+  vec2 canvasWorld = (logicalScreen - u_pan) / max(u_zoom, 1e-6);
 
   vec2 uvCam = canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis;
@@ -1230,7 +1230,7 @@ void main() {
   // The same threshold drives the tight vertex bounds and the fragment path.
   v_glyphRadius = a_colorFocus.w <= 0.08 ? u_glyphRadius : 4.0;
   if (screenRadius < v_glyphRadius) {
-    float impostorPadCW = (max(screenRadius, 1.5) + 1.5) / max(u_zoom, 0.01);
+    float impostorPadCW = (max(screenRadius, 1.5) + 1.5) / max(u_zoom, 1e-6);
     minP = centerCW - vec2(impostorPadCW);
     maxP = centerCW + vec2(impostorPadCW);
   } else {
@@ -2990,10 +2990,11 @@ export class KeystaveSdfStudioRenderer {
     gl.uniform1f(programs.backdrop.u_volumetricMix, volumetricMix);
     gl.uniform1f(programs.backdrop.u_sceneReach, Math.max(0, scene.sceneReach ?? 0));
     gl.uniform4f(programs.backdrop.u_volStage, stage[0], stage[1], stage[2], stage[3]);
+    // Even a transition frame without slabs must not sample the previous frame's color attachment.
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.territoryFieldTex);
+    gl.uniform1i(programs.backdrop.u_territoryFieldTex, 0);
     if (this.territoryFieldTex && effectiveSlabCount > 0) {
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.territoryFieldTex);
-      gl.uniform1i(programs.backdrop.u_territoryFieldTex, 0);
       gl.uniform2f(
         programs.backdrop.u_territoryFieldTexelSize,
         1.0 / Math.max(1, this.territoryFieldWidth),

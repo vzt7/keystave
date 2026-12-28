@@ -1,4 +1,5 @@
 // Expanded node detail card placement: zoom-compensated card scale and viewport clamping.
+import { clampCanvasZoom } from "../../cameraRig3d.ts";
 import { wb } from "../core/state.ts";
 import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
 
@@ -7,11 +8,11 @@ import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/dra
  * - At rest (`smoothExpand = 0`): returns `1.0` (standard world-space scale).
  * - When expanded (`smoothExpand -> 1.0`): compensates `1 / zoom` so the card's effective
  *   on-screen scale (`zoom * localScale`) always lands in the high-legibility range `[1.08 .. 1.24]`,
- *   whether the canvas is zoomed out to 10% overview or zoomed in to 200%.
+ *   across the entire canvas zoom range.
  */
 export function computeAdaptiveDetailCardScale(currentZoom: number, smoothExpand: number): number {
   if (smoothExpand <= 0.001) return 1.0;
-  const safeZoom = Math.max(0.1, currentZoom);
+  const safeZoom = clampCanvasZoom(currentZoom);
   const targetScreenScale = Math.max(1.08, Math.min(1.24, 1.14 * Math.pow(safeZoom, 0.08)));
   const fullDetailWorldScale = targetScreenScale / safeZoom;
   return 1.0 + (fullDetailWorldScale - 1.0) * smoothExpand;
@@ -38,7 +39,7 @@ export function clampExpandedCardBoxInWorld(
   if (smoothExpand <= 0.01) {
     return { centerX: anchorCenterX, topY: anchorTopY };
   }
-  const safeZoom = Math.max(0.1, overrideZoom);
+  const safeZoom = clampCanvasZoom(overrideZoom);
   // `<canvas>` sits inside `.ks-graph-pane`, which already excludes `.ks-editor-pane` width once settled;
   // while the drawer open transition holds `<canvas>` at full stage width, subtract the target drawer width
   // immediately so `effectiveViewportW` is identical before and after `transitionend`.

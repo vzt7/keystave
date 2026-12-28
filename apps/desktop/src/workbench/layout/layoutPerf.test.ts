@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { anchorEmptyOverview } from "../canvas/sceneBounds.ts";
+import { executeWorkerLayoutAndRouteJob } from "../canvas/worker/canvasComputeCore.ts";
 import { SpatialLayoutCache } from "./layoutCache.ts";
 import type { EdgeCurveLayout, NodeSpatialLayout } from "../core/types.ts";
 import {
@@ -387,21 +388,91 @@ test("adaptive DAG packing keeps medium projects balanced and complete", () => {
   assertNoOverlapping2dNodes(compact, nodes);
 });
 
-test("dense volumetric territory placement retains every territory across 3D layouts", () => {
+const volumetricLayouts = ["3d_stratified", "3d_force_galaxy", "3d_chronos_helix", "3d_lattice"] as const;
+
+function localDepthScale(
+  base: ReturnType<typeof computeTerritoryNodeOffsets>,
+  nodeOffsets: ReturnType<typeof computeTerritoryNodeOffsets>,
+  algo: string,
+) {
+  const layers = new Map<number, number>();
+  for (const [id, raw] of base) {
+    const point = nodeOffsets.get(id)!;
+    assert.equal(point.dx, raw.dx);
+    assert.equal(point.dy, raw.dy);
+    const z = raw.dz ?? 0;
+    if (layers.has(z)) assert.equal(point.dz, layers.get(z), `${algo} split a layer`);
+    layers.set(z, point.dz ?? 0);
+  }
+  const sorted = [...layers].sort(([a], [b]) => a - b);
+  const [lo, newLo] = sorted[0];
+  const [hi, newHi] = sorted.at(-1)!;
+  const scale = (newHi - newLo) / (hi - lo);
+  assert.ok(scale >= 1, `${algo} compressed a territory`);
+  for (const [z, newZ] of sorted) {
+    // Scaling about any origin must preserve relative spacing, allowing unit rounding.
+    assert.ok(Math.abs(newZ - newLo - (z - lo) * scale) <= 1, `${algo} distorted layer ${z}`);
+  }
+  return scale;
+}
+
+test("dense volumetric layouts spread territories vertically and retain every territory", () => {
   const { files, nodes, edges } = denseProject();
-  for (const algo of ["3d_stratified", "3d_force_galaxy", "3d_chronos_helix", "3d_lattice"] as const) {
-    const solved = solveCanonicalSpatialLayoutCore({
-      mode: "3d",
-      algo,
-      files,
-      rawSceneNodes: nodes,
-      rawSceneEdges: edges,
-      paddingPreset: "standard",
-      activeBranchId: "main",
-      includeAllWhatIfBranches: false,
-    });
+  // Keep the same territory order and tier pattern below the small-project cutoff (40 × 3).
+  const small = nodes.filter(n => n.line_number <= 3);
+  assert.equal(small.length, 120);
+  const group = nodes.filter(n => n.case_id === files[0].id);
+  const ids = new Set(group.map(n => n.node_id));
+  const incident = edges.filter(e => ids.has(e.source_id) || ids.has(e.target_id));
+  const span = (layout: ReturnType<typeof solveCanonicalSpatialLayoutCore>) => {
+    const heights = layout.placedTerritories.map(t => t.originZ ?? 0);
+    return Math.max(...heights) - Math.min(...heights);
+  };
+  for (const algo of volumetricLayouts) {
+    const options = {
+      mode: "3d", algo, files, paddingPreset: "standard", activeBranchId: "main", includeAllWhatIfBranches: false,
+    } as const;
+    const reference = solveCanonicalSpatialLayoutCore({ ...options, rawSceneNodes: small, rawSceneEdges: [] });
+    const solved = solveCanonicalSpatialLayoutCore({ ...options, rawSceneNodes: nodes, rawSceneEdges: edges });
     assert.equal(solved.placedTerritories.length, 40, `${algo} dropped a territory`);
     assert.equal(new Set(solved.placedTerritories.map((item) => item.id)).size, 40, `${algo} duplicated a territory`);
+    assert.ok(span(solved) > span(reference), `${algo} stayed flat`);
+    const base = computeTerritoryNodeOffsets(group, incident, algo, "3d");
+    localDepthScale(base, solved.nodeOffsets, algo);
+    if (algo === "3d_chronos_helix") {
+      const worker = executeWorkerLayoutAndRouteJob({
+        cacheKey: "depth", projectId: "dense", mode: "3d", algo,
+        vaultFiles: files, sceneNodes: nodes, sceneEdges: edges, paddingPreset: "standard",
+        activeBranchId: "main", includeAllWhatIfBranches: false, orderedBranchIds: [],
+        territoryOffsets: [], customNodePositions: [], maxRouteSolveMs: 0,
+      });
+      assert.deepEqual(worker.placedTerritories, solved.placedTerritories);
+      assert.deepEqual(new Map(worker.nodeOffsets), solved.nodeOffsets);
+    }
+  }
+});
+
+test("adaptive depth only stretches Z inside a large, flat volumetric territory", () => {
+  const files = [{ id: "dense-case", rel_path: "cases/dense.md", title: "Dense", kind: "case" }];
+  for (const size of [15, 2048]) {
+    const { nodes, edges } = denseTerritory(size, 0);
+    const compare = (mode: "2d" | "3d", algo: string, stretch: boolean) => {
+      const base = computeTerritoryNodeOffsets(nodes, edges, algo, mode);
+      const { nodeOffsets } = solveCanonicalSpatialLayoutCore({
+        mode, algo, files, rawSceneNodes: nodes, rawSceneEdges: edges,
+        paddingPreset: "standard", activeBranchId: "main", includeAllWhatIfBranches: false,
+      });
+      if (!stretch) {
+        assert.deepEqual(nodeOffsets, base, `${mode} ${algo} changed at ${size} nodes`);
+        return;
+      }
+      assert.ok(localDepthScale(base, nodeOffsets, algo) > 1, `${algo} did not expand local depth`);
+    };
+    compare("2d", "compact_matrix", false);
+    compare("3d", "compact_matrix", false);
+    for (const algo of size === 15 ? volumetricLayouts : ["3d_stratified", "3d_lattice"]) {
+      compare("3d", algo, size > 15);
+    }
   }
 });
 

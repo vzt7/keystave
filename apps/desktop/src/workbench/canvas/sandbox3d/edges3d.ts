@@ -2,6 +2,7 @@
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
+import { resolveBatchEdgeColors } from "../edgeBatchColors.ts";
 import { hasActiveCausalWave, sampleCausalWaveEdgeEnergy } from "../causalWave.ts";
 import { evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
 import {
@@ -19,7 +20,6 @@ import {
 import { EDGE_BUNDLE_BADGE_MIX } from "../edgeBundling.ts";
 import { projectArchControls3D } from "../edgeSplines.ts";
 import {
-  applyRestingEdgeColorRestraint,
   createEdgeGradientOrColor,
   drawEdgeRelationMarkCpu,
   EDGE_CHEVRON_T,
@@ -31,7 +31,6 @@ import {
   packetEdgeColors,
   packetStreamAlpha,
   RESTING_NEUTRAL_EDGE_HEX,
-  resolveEdgeEndpointColors,
   resolveEdgeRelationStyle,
   resolveEdgeWireDash,
   sampleEdgeFadeAlphaAtT,
@@ -140,59 +139,6 @@ export function drawWhatIfPlinthRings3D(
     });
   }
 }
-
-// Relation and branch are immutable on the edge. A single cached pair per edge
-// survives camera changes while still tracking theme, status and animation.
-function resolveArchColors(
-  item: SandboxEdgeRoutes3D["preparedEdges3d"][number],
-  mainlineAccentHex: string,
-  neutralWireHex: string,
-  smoothHighlight: number,
-  gpuTint = false,
-) {
-  const { edgeMeta, e, s, tNode, isEdgeOutsideActiveFile, isNeg, isWhatIf } = item;
-  const source = s.smoothAccent || mainlineAccentHex;
-  const target = tNode.smoothAccent || mainlineAccentHex;
-  const cached = edgeMeta.anim3d.wireColors;
-  const blend = gpuTint ? -1 : Math.min(0.72, Math.max(0.24, smoothHighlight));
-  if (cached && cached.source === source && cached.target === target &&
-      cached.sourceStatus === s.effectiveStatus && cached.targetStatus === tNode.effectiveStatus &&
-      cached.neutral === neutralWireHex && cached.dimmed === isEdgeOutsideActiveFile &&
-      cached.blend === blend) return cached.pair;
-
-  const rawEdgeColors = resolveEdgeEndpointColors({
-    mainlineAccentHex,
-    isDimmed: isEdgeOutsideActiveFile,
-    isNeg,
-    isWhatIf,
-    branchId: e.branch_id,
-    sourceAccentHex: s.smoothAccent,
-    targetAccentHex: tNode.smoothAccent,
-    sourceStatus: s.effectiveStatus,
-    targetStatus: tNode.effectiveStatus,
-    relation: e.relation,
-  });
-  const edgeColors = gpuTint ? rawEdgeColors : applyRestingEdgeColorRestraint(rawEdgeColors, {
-    smoothHighlight,
-    neutralWireHex,
-    isDimmed: isEdgeOutsideActiveFile,
-    isNeg,
-    isWhatIf,
-    sourceStatus: s.effectiveStatus,
-    targetStatus: tNode.effectiveStatus,
-  });
-  const pair = {
-    ...edgeColors,
-    startRgb: batchColorRgb01(edgeColors.startHex),
-    endRgb: batchColorRgb01(edgeColors.endHex),
-  };
-  edgeMeta.anim3d.wireColors = {
-    source, target, sourceStatus: s.effectiveStatus, targetStatus: tNode.effectiveStatus,
-    neutral: neutralWireHex, dimmed: isEdgeOutsideActiveFile, blend, pair,
-  };
-  return pair;
-}
-
 
 /** Draws the prepared edges as elevated 3D arches. */
 export function drawSandboxEdges3D(
@@ -373,7 +319,7 @@ export function drawSandboxEdges3D(
       const tintCode = world && !isEdgeOutsideActiveFile && !isNeg && !isWhatIf
         ? 1 + Number(isStatusTinted(s.effectiveStatus)) + 2 * Number(isStatusTinted(tNode.effectiveStatus))
         : 0;
-      const edgeColors = resolveArchColors(item, mainlineAccentHex, neutralWireHex, smoothHighlight, tintCode > 0);
+      const edgeColors = resolveBatchEdgeColors(item, item.isEdgeOutsideActiveFile, mainlineAccentHex, neutralWireHex, smoothHighlight, tintCode > 0);
       let depthAlphaScale = 1;
       if (!world && !isEdgeHighlighted && smoothHighlight <= 0.42) {
         const midDepth = 0.5 * (s.depth + tNode.depth);
@@ -597,7 +543,7 @@ export function drawSandboxEdges3D(
       RESTING_NEUTRAL_EDGE_HEX,
       0.78,
     );
-    const edgeColors = resolveArchColors(item, frame.blend("accent.primary"), neutralWireHex, smoothHighlight);
+    const edgeColors = resolveBatchEdgeColors(item, item.isEdgeOutsideActiveFile, frame.blend("accent.primary"), neutralWireHex, smoothHighlight);
     const pipeColor = edgeColors.midHex;
 
     // Pure Elevated 3D World-Space Arch Spline between Sculpture Crowns (roofX, roofY) — Zero Ground Projection & Zero Intermediate Sculpture Pierce!

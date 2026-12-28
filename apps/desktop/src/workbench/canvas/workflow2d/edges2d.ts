@@ -5,6 +5,7 @@ import type { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { AdaptiveEdgePortPair2D } from "../../layout/layoutTypes.ts";
 import type { CardObstacleBox2D } from "../canvasTypes.ts";
+import { resolveBatchEdgeColors } from "../edgeBatchColors.ts";
 import { hasActiveCausalWave, sampleCausalWaveEdgeEnergy } from "../causalWave.ts";
 import { evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
 import {
@@ -49,7 +50,6 @@ import {
   stepEdgeSplineOffsets2D,
 } from "../edgeSplines.ts";
 import {
-  applyRestingEdgeColorRestraint,
   type CanvasEdgeHighlightProfileResult,
   createEdgeGradientOrColor,
   drawEdgeRelationMarkCpu,
@@ -63,7 +63,6 @@ import {
   packetEdgeColors,
   packetStreamAlpha,
   RESTING_NEUTRAL_EDGE_HEX,
-  resolveEdgeEndpointColors,
   resolveEdgeRelationStyle,
   resolveEdgeWireDash,
   sampleEdgeFadeAlphaAtT,
@@ -105,6 +104,13 @@ let lastGeometryDigest2d = 0;
 const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
 const reusableRelLabelCandidates2d: EdgeRelationLabelInput[] = [];
 const reusableBundleTrunks2D: EdgeBundleTrunk[] = [];
+// One obstacle-tested curve per edge, valid for the current ports, trunks and obstacle grid.
+interface BundleRoute2D {
+  sx: number; sy: number; tx: number; ty: number; mix: number;
+  base1x: number; base1y: number; base2x: number; base2y: number;
+  c1x: number; c1y: number; c2x: number; c2y: number;
+}
+const bundleRoutes2D: Array<BundleRoute2D | undefined> = [];
 const reusableBundleFrame2D = createEdgeBundleFrame();
 const reusableBundleControls2D = createEdgeBundleControls();
 const reusableBundleBadges2D: EdgeBundleBadge[] = [];
@@ -162,6 +168,7 @@ export function routeWorkflowEdges2D(
   if (geometryChanged2d) {
     lastSceneStatic2d = sceneStatic;
     lastGeometryDigest2d = geometryDigest2d;
+    bundleRoutes2D.length = 0;
 
     sceneCardObstacles2D.length = 0;
     cardObstacleByMappedIdx.length = mappedNodes.length;
@@ -350,8 +357,11 @@ export function routeWorkflowEdges2D(
     bundleIdx: number;
     /** How far the edge sits on its bundle's trunk this frame (`edgeBundling.ts`). */
     bundleMix: number;
+    bundleRoute: BundleRoute2D | undefined;
   };
+  const denseZoom = edgeCount >= 2000 && wb.zoom !== wb.targetZoom;
   const candidates2d: PreparedEdge2D[] = [];
+  const settled2d: PreparedEdge2D[] = [];
 
   for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
     const sIdx = edgeSourceNodeIdx[orderIdx];
@@ -514,10 +524,16 @@ export function routeWorkflowEdges2D(
       (Boolean(spotlightSet) && edgeProfile.anyInSpotlight) ||
       edgeProfile.smoothHighlight > 0.56;
 
-    const distToCenter = Math.hypot((sx + tx) * 0.5 - viewCenterWx, (sy + ty) * 0.5 - viewCenterWy);
+    // Only edges competing for solve time need a camera-dependent priority.
     const existingMemo = anim2d.memo;
+    const last = bundleMix > 1e-3 ? bundleRoutes2D[orderIdx] : undefined;
+    const bundleRoute = last && last.mix === bundleMix &&
+      last.sx === sx && last.sy === sy && last.tx === tx && last.ty === ty ? last : undefined;
+    const settled = (existingMemo?.settled && existingMemo.geometryDigest === geometryDigest2d) ||
+      (denseZoom && !isEdgeHighlighted && bundleRoute);
+    const distToCenter = settled ? 0 : Math.hypot((sx + tx) * 0.5 - viewCenterWx, (sy + ty) * 0.5 - viewCenterWy);
     const hasSolvedRoute = Boolean(existingMemo && existingMemo.signature !== "");
-    candidates2d.push({
+    (settled ? settled2d : candidates2d).push({
       orderIdx,
       sIdx,
       tIdx,
@@ -549,6 +565,7 @@ export function routeWorkflowEdges2D(
       edgeProfile,
       bundleIdx,
       bundleMix,
+      bundleRoute,
     });
   }
 
@@ -561,7 +578,13 @@ export function routeWorkflowEdges2D(
       a.orderIdx - b.orderIdx,
   );
 
-  const routeBudgetMs = getEffectiveRouteBudgetMs();
+  for (const edge of settled2d) candidates2d.push(edge);
+
+  // During dense zoom gestures leave time for projection and drawing. Highlighted
+  // routes bypass the budget and pending background solves resume at full speed on rest.
+  const routeBudgetMs = denseZoom
+    ? Math.min(0.75, getEffectiveRouteBudgetMs())
+    : getEffectiveRouteBudgetMs();
   const routeStartMs = performance.now();
   let solvedUnsettledCount = 0;
   let isBudgetExceeded = false;
@@ -591,7 +614,16 @@ export function routeWorkflowEdges2D(
       prevMemo.workerOffsets = undefined;
     }
 
-    if (prevMemo?.settled && prevMemo.geometryDigest === geometryDigest2d) {
+    // A dense graph may still be easing thousands of background splines from
+    // the previous layout. Keep each checked route for the duration of a zoom
+    // while the grid, ports and bundle match. Resume from these offsets on rest.
+    const cached = item.bundleRoute;
+    if (denseZoom && !isEdgeHighlighted && cached) {
+      item.c1x = cached.base1x;
+      item.c1y = cached.base1y;
+      item.c2x = cached.base2x;
+      item.c2y = cached.base2y;
+    } else if (prevMemo?.settled && prevMemo.geometryDigest === geometryDigest2d) {
       item.c1x = prevMemo.ctrl.c1x;
       item.c1y = prevMemo.ctrl.c1y;
       item.c2x = prevMemo.ctrl.c2x;
@@ -779,7 +811,14 @@ export function routeWorkflowEdges2D(
     // intermediate 2D cards (e.g. a backward principle->case bridge), gently arch the trunk clear of the
     // blocking cards or fall back smoothly to the obstacle-cleared route so bundled wires never cut cards.
     const bundleTrunk = item.bundleMix > 1e-3 ? reusableBundleTrunks2D[item.bundleIdx] : undefined;
-    if (bundleTrunk) {
+    if (cached && cached.base1x === item.c1x && cached.base1y === item.c1y &&
+        cached.base2x === item.c2x && cached.base2y === item.c2y) {
+      item.c1x = cached.c1x;
+      item.c1y = cached.c1y;
+      item.c2x = cached.c2x;
+      item.c2y = cached.c2y;
+    } else if (bundleTrunk) {
+      const { c1x: base1x, c1y: base1y, c2x: base2x, c2y: base2y } = item;
       const bundled = applyEdgeBundlePortReach2D(
         computeEdgeBundleControls(bundleTrunk, edgeMeta.bundleSourceOnA, sx, sy, tx, ty, reusableBundleControls2D),
         sx,
@@ -854,6 +893,10 @@ export function routeWorkflowEdges2D(
         }
         // Otherwise keep the already-solved obstacle-free route in `item.c1x..c2y`
       }
+      bundleRoutes2D[orderIdx] = {
+        sx, sy, tx, ty, mix, base1x, base1y, base2x, base2y,
+        c1x: item.c1x, c1y: item.c1y, c2x: item.c2x, c2y: item.c2y,
+      };
     }
 
     if (
@@ -1130,27 +1173,7 @@ export function drawWorkflowEdges2D(
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
       const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12, sceneEdgeCount);
-      const rawEdgeColors = resolveEdgeEndpointColors({
-        mainlineAccentHex,
-        isDimmed: touchesOtherDoc,
-        isNeg,
-        isWhatIf,
-        branchId: e.branch_id,
-        sourceAccentHex: s.smoothAccent,
-        targetAccentHex: tNode.smoothAccent,
-        sourceStatus: s.effectiveStatus,
-        targetStatus: tNode.effectiveStatus,
-        relation: e.relation,
-      });
-      const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
-        smoothHighlight,
-        neutralWireHex,
-        isDimmed: touchesOtherDoc,
-        isNeg,
-        isWhatIf,
-        sourceStatus: s.effectiveStatus,
-        targetStatus: tNode.effectiveStatus,
-      });
+      const edgeColors = resolveBatchEdgeColors(item, touchesOtherDoc, mainlineAccentHex, neutralWireHex, smoothHighlight);
 
       const hasRibbon =
         edgeLodTier === "full" &&
@@ -1316,27 +1339,7 @@ export function drawWorkflowEdges2D(
       RESTING_NEUTRAL_EDGE_HEX,
       0.78,
     );
-    const rawEdgeColors = resolveEdgeEndpointColors({
-      mainlineAccentHex: frame.blend("accent.primary"),
-      isDimmed: touchesOtherDoc,
-      isNeg,
-      isWhatIf,
-      branchId: e.branch_id,
-      sourceAccentHex: s.smoothAccent,
-      targetAccentHex: tNode.smoothAccent,
-      sourceStatus: s.effectiveStatus,
-      targetStatus: tNode.effectiveStatus,
-      relation: e.relation,
-    });
-    const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
-      smoothHighlight,
-      neutralWireHex,
-      isDimmed: touchesOtherDoc,
-      isNeg,
-      isWhatIf,
-      sourceStatus: s.effectiveStatus,
-      targetStatus: tNode.effectiveStatus,
-    });
+    const edgeColors = resolveBatchEdgeColors(item, touchesOtherDoc, frame.blend("accent.primary"), neutralWireHex, smoothHighlight);
     const wireColor = edgeColors.midHex;
 
 

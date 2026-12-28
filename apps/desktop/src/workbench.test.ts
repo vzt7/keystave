@@ -79,7 +79,6 @@ import {
   formatSecretStorageLabel,
   isByokReady,
   isValidByokEnvVarName,
-  reconcileByokModelsWithRemote,
   resolveByokApiKeyPlaceholder,
 } from "./workbench/settings/byokModel.ts";
 import {
@@ -383,8 +382,12 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(!html.includes('id="byok-model-combobox"'));
   assert.ok(!html.includes('id="byok-catalog-model-select"'));
   assert.ok(!html.includes('id="settings-byok-apikey-input"'));
-  assert.ok(byokIslandMarkup.includes('id="byok-models-chip-list"'));
-  assert.ok(byokIslandMarkup.includes('id="byok-model-combobox"'));
+  const byokListSource = readFileSync(new URL("./workbench/ui/ByokModelList.tsx", import.meta.url), "utf8");
+  assert.ok(byokIslandMarkup.includes("<ByokModelList"));
+  for (const id of ["byok-model-list", "byok-model-search", "byok-browse-all"]) {
+    assert.ok(!html.includes('id="' + id + '"'));
+    assert.ok(byokListSource.includes('id="' + id + '"'));
+  }
   assert.ok(!byokIslandMarkup.includes('id="byok-catalog-model-select"'));
   assert.ok(byokIslandMarkup.includes('id="settings-byok-apikey-input"'));
   assert.ok(settingsDialogMarkup.includes('id="ks-settings-modal"'));
@@ -393,8 +396,6 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(settingsDialogMarkup.includes('data-settings-size="large"'));
   assert.ok(settingsDialogMarkup.includes('data-byok-config="global-default-plus-project-override"'));
   assert.ok(settingsDialogMarkup.includes('data-byok-storage="direct-config-toml-multi-model"'));
-  assert.ok(byokIslandMarkup.includes('data-provider-preset="openai-compatible"'));
-  assert.ok(byokIslandMarkup.includes('data-provider-preset="openai"'));
   assert.ok(settingsDialogMarkup.includes('settings.tabWorkspace'));
   assert.ok(settingsDialogMarkup.includes('settings.tabMcp'));
   assert.ok(settingsDialogMarkup.includes('settings.tabByok'));
@@ -429,17 +430,9 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(byokIslandMarkup.includes('id="byok-endpoint-editor-card"'));
   assert.ok(byokIslandMarkup.includes('id="settings-byok-provider-select"'));
   assert.ok(byokIslandMarkup.includes('className="ks-byok-scope-slider"'));
-  assert.ok(byokIslandMarkup.includes('className="ks-byok-provider-slider"'));
-  assert.ok(byokIslandMarkup.includes("data-active-provider-preset={state.provider}"));
-  assert.match(
-    WORKBENCH_CSS,
-    /\.ks-byok-provider-slider\s*\{[^}]*transition:\s*transform 0\.24s cubic-bezier\(0\.22, 1, 0\.36, 1\)/,
-  );
-  assert.match(
-    WORKBENCH_CSS,
-    /\.ks-byok-provider-cards\[data-active-provider-preset="openai"\]\s+\.ks-byok-provider-slider\s*\{[^}]*translate3d\(calc\(100% \+ 4px\), 0, 0\)/,
-  );
-  assert.match(WORKBENCH_CSS, /\.ks-byok-provider-cards\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+  assert.ok(byokIslandMarkup.includes('<ByokSelect id="settings-byok-provider-select"'));
+  assert.ok(byokIslandMarkup.includes('id="byok-edit-connection"'));
+  assert.ok(byokIslandMarkup.includes('id="byok-confirm-selection"'));
   assert.equal(html.includes("ks-settings-diag"), false);
   // No left-edge highlight bars: markup never sets `border-left` inline, and the only thick
   // `border-left` rule in the stylesheet is the CodeMirror caret.
@@ -1179,8 +1172,6 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
   assert.ok(!INDEX_HTML.includes('id="byok-probe-status"'));
   assert.ok(byokIslandSource.includes('id="byok-fetch-models-btn"'));
   assert.ok(byokIslandSource.includes('id="byok-test-connection-btn"'));
-  assert.ok(byokIslandSource.includes('id="byok-model-combobox"'));
-  assert.ok(byokIslandSource.includes('id="byok-model-combobox-toggle"'));
   assert.ok(byokIslandSource.includes('id="byok-probe-status"'));
   assert.ok(byokIslandSource.includes('role="status"'));
   assert.equal(
@@ -1204,18 +1195,6 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
     describeByokConnectionTest({ ok: false, status: 401, latency_ms: 80, message: "bad key" }, "m", "zh"),
     { state: "error", text: "连接失败（HTTP 401）: bad key" },
   );
-  // Switching presets drops guessed models the provider does not serve while retaining explicit selections.
-  assert.deepEqual(
-    reconcileByokModelsWithRemote(["gpt-4.1", "o4-mini", "gone"], "gone", ["o4-mini", "gpt-4.1"]),
-    { models: ["gpt-4.1", "o4-mini"], activeModel: "gpt-4.1" },
-  );
-  assert.deepEqual(reconcileByokModelsWithRemote(["qwen2.5:14b"], "qwen2.5:14b", ["llama3"]), {
-    models: ["llama3"],
-    activeModel: "llama3",
-  });
-  assert.deepEqual(reconcileByokModelsWithRemote(["x"], "x", []), { models: ["x"], activeModel: "x" });
-  assert.deepEqual(reconcileByokModelsWithRemote([], "", []), { models: [], activeModel: "" });
-
   // Model picker: the endpoint's list wins and borrows models.dev traits; then models.dev; then bundled.
   const catalog = [
     { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", reasoning: true, context: 1048576 },
@@ -13821,7 +13800,7 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
     "utf8",
   );
   assert.ok(settingsByokTsx.includes("ks-byok-form-row"));
-  assert.ok(settingsByokTsx.includes('className="ks-byok-switch-track"'));
+  assert.ok(settingsByokTsx.includes('<ByokSwitch label={t("settings.byokAssistant")}'));
   assert.ok(settingsByokTsx.includes('className="ks-byok-foot-actions"'));
   assert.ok(!settingsByokTsx.includes("ks-provider-preset-sub"));
   assert.ok(!settingsByokTsx.includes("ks-chip-primary-tag"));
@@ -13896,7 +13875,7 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
       !menuTsx.includes("data-highlighted:bg-accent"),
     "Base UI DropdownMenu uses the unified cool sliding hover pill (no legacy warm bg-accent)",
   );
-  const byokIslandSrc = readFileSync(new URL("./workbench/ui/SettingsByokIsland.tsx", import.meta.url), "utf8");
+  const byokListSrc = readFileSync(new URL("./workbench/ui/ByokModelList.tsx", import.meta.url), "utf8");
   const sidebarDocsSrc = readFileSync(new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url), "utf8");
   const agentMenusSrc = readFileSync(new URL("./workbench/ui/AgentMenusIsland.tsx", import.meta.url), "utf8");
   const timelineOverlaysSrc = readFileSync(
@@ -13904,8 +13883,8 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
     "utf8",
   );
   assert.ok(
-    byokIslandSrc.includes('data-has-hover-pill="true"') && byokIslandSrc.includes("glideMenuHoverPillToItem"),
-    "BYOK model combobox uses the unified sliding hover pill",
+    byokListSrc.includes("<DropdownMenuContent") && byokListSrc.includes("<SelectContent>"),
+    "BYOK row actions and model filters use the shared sliding menu primitives",
   );
   assert.ok(
     sidebarDocsSrc.includes('data-has-hover-pill="true"') && sidebarDocsSrc.includes("useMenuHoverPill"),

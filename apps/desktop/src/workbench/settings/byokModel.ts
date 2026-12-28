@@ -169,6 +169,7 @@ export type ByokProbeState = "idle" | "pending" | "ok" | "warn" | "error";
 
 export interface ByokProbeStatus {
   state: ByokProbeState;
+  discovery?: boolean;
   text: string;
 }
 
@@ -216,25 +217,6 @@ export function describeByokConnectionTest(
         ? `连接失败（HTTP ${result.status}）${detail}`
         : `Connection failed (HTTP ${result.status})${detail}`,
   };
-}
-
-/**
- * After switching provider presets, drops the preset's guessed models that the provider does not
- * list. Models the user picked are never pruned. An empty endpoint response keeps an initially
- * empty selection empty instead of manufacturing a model ID.
- */
-export function reconcileByokModelsWithRemote(
-  models: readonly string[],
-  activeModel: string,
-  remote: readonly string[],
-): { models: string[]; activeModel: string } {
-  const live = remote.map((m) => m.trim()).filter(Boolean);
-  const listed = models.filter((m) => live.includes(m));
-  if (listed.length === 0) {
-    const fallback = live.includes(activeModel) ? activeModel : (live[0] ?? activeModel);
-    return fallback ? { models: [fallback], activeModel: fallback } : { models: [], activeModel: "" };
-  }
-  return { models: listed, activeModel: listed.includes(activeModel) ? activeModel : listed[0] };
 }
 
 /** Identifies the endpoint a fetched model list belongs to; a list is stale once this changes. */
@@ -286,7 +268,7 @@ export function buildByokModelOptions(input: ByokModelOptionsInput): ByokModelOp
   });
   if (input.live) {
     const known = new Map([...input.bundled, ...(input.catalog ?? [])].map((m) => [m.id, m]));
-    return input.live.map((id) =>
+    return [...new Set(input.live.map(id => id.trim()).filter(Boolean))].map((id) =>
       toOption(known.get(id) ?? { id, name: id, reasoning: false, context: 0 }, "provider"),
     );
   }
@@ -296,21 +278,26 @@ export function buildByokModelOptions(input: ByokModelOptionsInput): ByokModelOp
   return input.bundled.map((m) => toOption(m, "bundled"));
 }
 
-/** Case-insensitive match on id or display name; ids that start with the query come first. */
-export function filterByokModelOptions(
-  options: readonly ByokModelOption[],
+/** Match every term across the display name, model ID and route. Rank exact
+ * and prefix matches first, preserving the provider's order within each rank. */
+export function filterByokModelOptions<T extends Pick<ByokModelOption, "id" | "name">>(
+  options: readonly T[],
   query: string,
-): ByokModelOption[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...options];
-  const matches = options.filter(
-    (o) => o.id.toLowerCase().includes(q) || o.name.toLowerCase().includes(q),
-  );
-  const startsWith = (o: ByokModelOption) => (o.id.toLowerCase().startsWith(q) ? 0 : 1);
-  return matches
-    .map((o, index) => ({ o, index }))
-    .sort((a, b) => startsWith(a.o) - startsWith(b.o) || a.index - b.index)
-    .map(({ o }) => o);
+): T[] {
+  const normalize = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s./_-]+/g, "");
+  const terms = query.trim().split(/\s+/).map(normalize).filter(Boolean);
+  if (!terms.length) return [...options];
+  const full = terms.join("");
+  const groups: T[][] = [[], [], [], []];
+  for (const option of options) {
+    const id = normalize(option.id);
+    const name = normalize(option.name);
+    if (!terms.every(term => id.includes(term) || name.includes(term))) continue;
+    const leaf = normalize(option.id.slice(option.id.lastIndexOf("/") + 1));
+    const rank = id === full ? 0 : leaf === full ? 1 : id.startsWith(full) || leaf.startsWith(full) ? 2 : 3;
+    groups[rank].push(option);
+  }
+  return groups.flat();
 }
 
 /** `1048576` -> `1M`, `128000` -> `128K`, `0` -> `""`. */

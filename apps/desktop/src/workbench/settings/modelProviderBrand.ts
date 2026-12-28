@@ -5,6 +5,7 @@ import type { BrandLogoId } from "../ui/brandLogos.generated.ts";
 export type ModelProviderBrandId = Extract<
   BrandLogoId,
   | "openai"
+  | "claude"
   | "deepseek"
   | "openrouter"
   | "ollama"
@@ -68,6 +69,7 @@ export interface ResolveModelBrandInput {
 
 const BRAND_LABELS: Record<ModelProviderBrandId, string> = {
   openai: "OpenAI",
+  claude: "Claude",
   deepseek: "DeepSeek",
   openrouter: "OpenRouter",
   ollama: "Ollama",
@@ -126,6 +128,7 @@ const LEAF_MODEL_RULES: ReadonlyArray<readonly [RegExp, ModelProviderBrandId]> =
   [/(?:^|[-_.:/])nemotron(?:$|[-_.:/])/, "nvidia"],
   [/^(?:(?:gpt|chatgpt|codex|davinci|text-davinci)(?:[0-9]|$|[-_.:/])|o[1-9](?:$|[-_.:/]))/, "openai"],
   [/^gemini(?:[0-9]|$|[-_.:/])/, "gemini"],
+  [/^claude(?:[0-9]|$|[-_.:/])/, "claude"],
   [/^gemma(?:[0-9]|$|[-_.:/])/, "gemma"],
   [/^(?:qwen|qwq|qvq|wanx|marco-o1)(?:[0-9]|$|[-_.:/])/, "qwen"],
   [/^(?:kimi|moonshot)(?:$|[-_.:/])/, "kimi"],
@@ -154,6 +157,7 @@ const LEAF_MODEL_RULES: ReadonlyArray<readonly [RegExp, ModelProviderBrandId]> =
 /** Vendor/namespace prefixes appearing in gateway model IDs (`us.meta.llama*`, etc.). */
 const NAMESPACE_BRAND_MAP: Readonly<Record<string, ModelProviderBrandId>> = {
   openai: "openai",
+  anthropic: "claude",
   deepseek: "deepseek",
   "deepseek-ai": "deepseek",
   google: "gemini",

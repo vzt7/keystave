@@ -5,7 +5,7 @@ import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { agentStore, setAgentModelSwitcherOpen } from "../agent/agentStore.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { callIpcResult, type WorkbenchIpcPayloadMap } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, RouterSectionSnapshot } from "../core/types.ts";
@@ -20,7 +20,6 @@ import {
   resolveByokApiKeyPlaceholder,
   type ByokApiKeyMode,
 } from "./byokModel.ts";
-import { closeByokModelCombobox } from "./byokModelCombobox.ts";
 import { invalidateByokProbe, refreshByokModels } from "./byokProbe.ts";
 import { byokSettingsStore, normalizePiProvider } from "./byokSettingsStore.ts";
 
@@ -47,19 +46,6 @@ function defaultApiKeyPlaceholder(lang = wb.currentLang): string {
     : "sk-... (optional for local)";
 }
 
-/** Keeps the provider segmented preset slider synced in store and standalone test fixtures. */
-export function syncProviderPresetCardsHighlight(prov: PiProviderKind) {
-  byokSettingsStore.setState({ provider: prov });
-  const container = document.getElementById("byok-provider-preset-cards");
-  if (!container) return;
-  container.setAttribute("data-active-provider-preset", prov);
-  container.querySelectorAll<HTMLElement>("[data-provider-preset]").forEach((btn) => {
-    const isActive = btn.dataset.providerPreset === prov;
-    btn.classList.toggle("active", isActive);
-    btn.setAttribute("aria-selected", isActive ? "true" : "false");
-  });
-}
-
 function syncModalScopeViewAttr(scope: ByokScopeViewId) {
   document.getElementById("ks-settings-modal")?.setAttribute("data-byok-scope-view", scope);
 }
@@ -72,7 +58,7 @@ export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
   const rawModels = enabled && Array.isArray(cfg.models) && cfg.models.length > 0 ? [...cfg.models] : [];
   const primaryModel = enabled ? cfg.model.trim() : "";
   if (primaryModel && !rawModels.includes(primaryModel)) {
-    rawModels.unshift(primaryModel);
+    rawModels.push(primaryModel);
   }
   wb.editingByokModels = rawModels;
   wb.editingActiveModel = primaryModel;
@@ -90,7 +76,7 @@ export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
     apiKeyPlaceholder: resolveByokApiKeyPlaceholder(cfg, wb.currentLang, defaultApiKeyPlaceholder(wb.currentLang)),
     models: rawModels,
     activeModel: primaryModel,
-    modelInput: primaryModel,
+    formRevision: byokSettingsStore.getState().formRevision + 1,
   });
 }
 
@@ -100,7 +86,6 @@ export function syncByokEnableToggleUi() {
 
 export function clearByokEphemeralApiKey(): void {
   invalidateByokProbe();
-  closeByokModelCombobox();
   if (byokSettingsStore.getState().apiKey) {
     byokSettingsStore.setState({ apiKey: "" });
   }
@@ -226,11 +211,8 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
     activeProjectLabel: activeProjectDisplayLabel(wb.SNAP),
     scopeTab: wb.activeByokScopeTab,
     projectPolicy: wb.activeProjectByokPolicy,
-    byokReady: isByokConfigured,
     projectOverrideEnabled: isProj,
-    apiKeyEnvPresent: Boolean(byok.api_key_env_present),
     secretStorage: byok.secret_storage ?? null,
-    effectiveConfig: eff,
     globalConfig: globalCfg,
     projectConfig: projCfg,
     agentPermission: piAgentRuntime.getPermissionLevel(),
@@ -283,7 +265,7 @@ async function persistByokForm(
       .catch(() => ({ error: t("settings.byokSaveFailed") }));
     const current = byokSettingsStore.getState();
     // Each newly loaded form gets its own models array, even at the same URL.
-    const sameForm = current.models === submitted.models && current.modelInput === submitted.modelInput &&
+    const sameForm = current.models === submitted.models && current.activeModel === submitted.activeModel &&
       current.apiKeyMode === submitted.apiKeyMode && current.apiKeyEnv === submitted.apiKeyEnv && !current.apiKey;
     if (!error) syncByokSettingsAndRuntimeUi(sameForm);
     else if (sameForm) byokSettingsStore.setState({ probeStatus: { state: "error", text: error } });
@@ -345,12 +327,13 @@ export async function toggleByokEnabled(): Promise<void> {
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
   // Enabling a cloud draft writes the same configuration as Save. Validate its model there too.
   if (nextEnabled && !isLocalChatEndpoint(provider, base_url)) return saveByokSettings();
-  const model = s.modelInput.trim() || s.activeModel;
+  const model = s.activeModel;
   if (nextEnabled && !model) {
     showToast(t("settings.byokChooseModel"), "BYOK");
     return;
   }
-  const nextModels = nextEnabled ? (s.models.includes(model) ? [...s.models] : [model, ...s.models]) : [];
+  const nextModels = nextEnabled ? [...s.models] : [];
+  if (nextEnabled && !nextModels.includes(model)) nextModels.push(model);
   const isEnvMode = s.apiKeyMode === "env";
   const api_key = !isEnvMode ? s.apiKey.trim() || undefined : undefined;
   const api_key_env = isEnvMode ? s.apiKeyEnv.trim() : "";
@@ -398,12 +381,11 @@ function switchByokForm(scope: ByokScopeViewId, policy: ByokProjectPolicyId) {
   const s = byokSettingsStore.getState();
   if (!wb.SNAP?.byok || (s.scopeTab === scope && s.projectPolicy === policy)) return;
   closeActiveCustomSelect();
-  closeByokModelCombobox();
   const drafts = { ...s.drafts };
   if (s.scopeTab === "global" || s.projectPolicy === "custom") {
-    const { provider, baseUrl, apiKeyMode, apiKeyEnv, models, activeModel, modelInput } = s;
+    const { provider, baseUrl, apiKeyMode, apiKeyEnv, models, activeModel } = s;
     drafts[s.scopeTab] = {
-      provider, baseUrl, apiKeyMode, models, activeModel, modelInput,
+      provider, baseUrl, apiKeyMode, models, activeModel,
       apiKeyEnv: isValidByokEnvVarName(apiKeyEnv.trim()) ? apiKeyEnv : "",
     };
   }
@@ -488,7 +470,6 @@ export function selectByokProviderPreset(provRaw: string): void {
     apiKeyEnv: cur.apiKeyMode === "env" && prov === "openai" ? defaultEnvVarForProvider(prov) : "",
     models: [],
     activeModel: "",
-    modelInput: "",
   });
   void refreshByokModels();
 }
@@ -504,7 +485,7 @@ export function setByokBaseUrl(baseUrl: string): void {
   wb.editingActiveModel = "";
   byokSettingsStore.setState({
     baseUrl, apiKey: "", apiKeyEnv: "", apiKeyPlaceholder: defaultApiKeyPlaceholder(),
-    models: [], activeModel: "", modelInput: "",
+    models: [], activeModel: "",
   });
 }
 
@@ -545,55 +526,33 @@ export function commitByokApiKeyEnv(): void {
   }
 }
 
-export function setByokModelInput(modelInput: string): void {
-  if (byokSettingsStore.getState().modelInput !== modelInput) invalidateByokProbe(false);
-  byokSettingsStore.setState({ modelInput });
+// Only committed selections reach the connection test and save paths. The search
+// query and pending batch live exclusively in the browser for this form.
+export function setByokSelection(models: string[], activeModel: string): void {
+  invalidateByokProbe(false);
+  wb.editingByokModels = models;
+  wb.editingActiveModel = activeModel;
+  byokSettingsStore.setState({ models, activeModel });
 }
 
-export function addByokModel(rawModelId: string): void {
-  const cleaned = rawModelId.trim();
-  if (!cleaned) return;
-  invalidateByokProbe(false);
-  const curr = byokSettingsStore.getState();
-  const nextModels = curr.models.includes(cleaned) ? [...curr.models] : [...curr.models, cleaned];
-  wb.editingByokModels = nextModels;
-  wb.editingActiveModel = cleaned;
-  byokSettingsStore.setState({
-    models: nextModels,
-    activeModel: cleaned,
-    modelInput: cleaned,
-    comboboxOpen: false,
-  });
+export function addByokModels(ids: readonly string[]): void {
+  const { models, activeModel } = byokSettingsStore.getState();
+  const unique = new Set(ids.map(id => id.trim()).filter(Boolean));
+  for (const id of models) unique.delete(id);
+  if (!unique.size) return;
+  const next = [...unique, ...models];
+  setByokSelection(next, activeModel || next[0]);
 }
 
-export function selectByokActiveModel(modelId: string): void {
-  const cleaned = modelId.trim();
-  if (!cleaned) return;
-  invalidateByokProbe(false);
-  wb.editingActiveModel = cleaned;
-  byokSettingsStore.setState({
-    activeModel: cleaned,
-    modelInput: cleaned,
-  });
+export function selectByokActiveModel(id: string): void {
+  const { models } = byokSettingsStore.getState();
+  if (models.includes(id)) setByokSelection(models, id);
 }
 
-export function removeByokModel(modelId: string): void {
-  invalidateByokProbe(false);
-  const curr = byokSettingsStore.getState();
-  const nextModels = curr.models.filter((m) => m !== modelId);
-  let nextActive = curr.activeModel;
-  let nextInput = curr.modelInput;
-  if (nextActive === modelId || !nextModels.includes(nextActive)) {
-    nextActive = nextModels[0] ?? "";
-    nextInput = nextActive;
-  }
-  wb.editingByokModels = nextModels;
-  wb.editingActiveModel = nextActive;
-  byokSettingsStore.setState({
-    models: nextModels,
-    activeModel: nextActive,
-    modelInput: nextInput,
-  });
+export function removeByokModel(id: string): void {
+  const { models, activeModel } = byokSettingsStore.getState();
+  const next = models.filter(model => model !== id);
+  setByokSelection(next, id === activeModel ? next[0] ?? "" : activeModel);
 }
 
 export async function saveByokSettings(): Promise<void> {
@@ -602,17 +561,17 @@ export async function saveByokSettings(): Promise<void> {
 
   const provider = normalizePiProvider(s.provider);
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const typedModel = s.modelInput.trim() || s.activeModel;
+  const activeModel = s.activeModel;
   // Switching a project back to inheritance doesn't require a local model.
   const isEditingForm = s.scopeTab === "global" || s.projectPolicy === "custom";
 
-  if (isEditingForm && !typedModel) {
+  if (isEditingForm && !activeModel) {
     const msg = t("settings.byokChooseModel");
     byokSettingsStore.setState({ probeStatus: { state: "error", text: msg } });
     showToast(msg, "BYOK", { id: "byok-save", type: "error" });
     return;
   }
-  let nextModels = !typedModel || s.models.includes(typedModel) ? [...s.models] : [typedModel, ...s.models];
+  const nextModels = [...s.models];
   // Cloud models are accepted only when the current endpoint advertises them. The catalog is a
   // search aid, while the endpoint list is the source of truth for what gets saved.
   if (isEditingForm && !isLocalChatEndpoint(provider, base_url)) {
@@ -622,7 +581,8 @@ export async function saveByokSettings(): Promise<void> {
       base_url,
     );
     let listed = wb.byokRemoteModels?.key === endpointKey ? wb.byokRemoteModels.models : undefined;
-    if (!listed?.includes(typedModel)) {
+    let available = new Set(listed);
+    if (!available.has(activeModel) || nextModels.some(id => !available.has(id))) {
       // Keep the exact user selection. A changed form, closed dialog or superseding probe
       // invalidates the pending validation, so it can never save a different draft.
       byokSettingsStore.setState({ saving: true });
@@ -632,15 +592,15 @@ export async function saveByokSettings(): Promise<void> {
         byokSettingsStore.setState({ saving: false });
       }
       if (!listed || wb.byokRemoteModels?.models !== listed) return;
+      available = new Set(listed);
     }
-    if (!listed.includes(typedModel)) {
-      const msg = t("settings.byokUnlistedModel");
+    const missing = nextModels.find(id => !available.has(id));
+    if (missing || !available.has(activeModel)) {
+      const msg = tf("settings.byokMissing", { id: missing ?? activeModel });
       byokSettingsStore.setState({ probeStatus: { state: "error", text: msg } });
       showToast(msg, "BYOK", { id: "byok-save", type: "error" });
       return;
     }
-    const available = new Set(listed);
-    nextModels = nextModels.filter(model => available.has(model));
   }
   const isEnvMode = isEditingForm && s.apiKeyMode === "env";
   // Empty keeps the stored key (the host drops it if provider / base URL changed).
@@ -667,7 +627,7 @@ export async function saveByokSettings(): Promise<void> {
     enabled: isEditingForm || Boolean(wb.SNAP?.byok?.global_config.enabled),
     override_global: enableCustom,
     provider,
-    model: typedModel,
+    model: activeModel,
     models: nextModels,
     base_url,
     api_key,

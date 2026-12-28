@@ -14,7 +14,9 @@ import {
   selectByokScopeTab,
   setByokApiKey,
   setByokBaseUrl,
-  setByokModelInput,
+  addByokModels,
+  removeByokModel,
+  selectByokActiveModel,
   syncByokSettingsAndRuntimeUi,
 } from "../settings/byokSettings.ts";
 import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
@@ -147,6 +149,27 @@ afterEach(() => {
   effortStore.setState(effortStore.getInitialState(), true);
 });
 
+const byId = (id: string) => document.getElementById(id)!;
+const click = (id: string) => fireEvent.click(byId(id));
+const fill = (id: string, value: string) => fireEvent.change(byId(id), { target: { value } });
+async function choose(id: string, name: string) {
+  click(id);
+  const item = await waitFor(() => {
+    const found = Array.from(document.querySelectorAll('[role="option"]')).find(el => el.textContent === name);
+    if (!found) throw new Error("Missing option " + name);
+    return found;
+  });
+  fireEvent.pointerDown(item);
+  fireEvent.mouseUp(item);
+  fireEvent.click(item);
+}
+function manual(id: string) {
+  click("byok-add-model-btn");
+  click("byok-manual");
+  fill("settings-byok-model-input", id);
+  click("byok-confirm-manual");
+}
+
 test("the composer and active connection show the selected model without counting alternatives", () => {
   document.body.insertAdjacentHTML("beforeend", `
     <span id="agent-model-pill-label"></span>
@@ -158,11 +181,14 @@ test("the composer and active connection show the selected model without countin
     ...byok.effective_config, enabled: true, provider: "openai",
     model: "gpt-4.1", models: ["gpt-4.1", "gpt-4.1-mini"],
   };
+  byok.global_config = byok.effective_config;
   syncByokSettingsAndRuntimeUi();
   render(<SettingsByokIsland />);
   expect(document.getElementById("agent-model-pill-label")?.textContent).toBe("gpt-4.1");
   expect(document.getElementById("agent-model-scope-tag")?.classList.contains("is-unconfigured")).toBe(false);
-  expect(document.getElementById("byok-effective-route-summary")?.textContent).toBe("OpenAI / gpt-4.1");
+  expect(byId("byok-edit-connection").textContent).toContain("OpenAI");
+  expect(document.querySelector('.ks-byok-choice[aria-pressed="true"]')?.getAttribute("data-model-id")).toBe("gpt-4.1");
+  expect(document.getElementById("byok-model-search")).toBeNull();
 });
 
 test("relocating the same project clears the previous directory's unsaved BYOK key", () => {
@@ -176,59 +202,33 @@ test("relocating the same project clears the previous directory's unsaved BYOK k
 
 test("local settings never fill in or save an assumed model when switching presets", async () => {
   render(<><SettingsByokIsland /><Toaster /></>);
-  fireEvent.click(document.querySelector('[data-provider-preset="openai"]')!);
-  fireEvent.click(document.querySelector('[data-provider-preset="openai-compatible"]')!);
+  click("byok-edit-connection");
+  await choose("settings-byok-provider-select", "OpenAI");
+  await choose("settings-byok-provider-select", "OpenAI 兼容服务");
+  click("byok-done");
   await waitFor(() => expect(byokSettingsStore.getState().fetchingModels).toBe(false));
-  expect(byokSettingsStore.getState()).toMatchObject({ modelInput: "", activeModel: "", models: [] });
+  expect(byokSettingsStore.getState()).toMatchObject({ activeModel: "", models: [] });
   fireEvent.click(document.getElementById("settings-byok-save-btn")!);
   fireEvent.click(document.getElementById("byok-enabled-toggle-btn")!);
   expect(byokSettingsStore.getState().probeStatus.state).toBe("error");
   expect(calls.some(c => c.command === "configure_byok_provider")).toBe(false);
 });
 
-test("SettingsByokIsland switches provider presets, manages model chips, saves global config, and clears ephemeral apiKey", async () => {
-  render(
-    <>
-      <SettingsByokIsland />
-      <Toaster />
-    </>,
-  );
-
-  // Initial global scope and model chips rendered from snapshot
+test("SettingsByokIsland preserves an unlisted manual ID until corrected, saves and clears the ephemeral key", async () => {
+  render(<><SettingsByokIsland /><Toaster /></>);
   expect(document.getElementById("byok-effective-dot")).toBeNull();
-  expect(
-    document.querySelector(".ks-byok-field-head")?.contains(document.getElementById("byok-probe-status")),
-  ).toBe(true);
-  expect(document.getElementById("byok-provider-preset-cards")?.getAttribute("data-active-provider-preset")).toBe(
-    "openai-compatible",
-  );
-  expect(document.querySelectorAll("#byok-models-chip-list [data-byok-model-chip]").length).toBe(0);
-
-  // Switch provider preset to OpenAI -> slider attr, baseUrl, and models update
-  fireEvent.click(document.querySelector('[data-provider-preset="openai"]')!);
-  expect(document.getElementById("byok-provider-preset-cards")?.getAttribute("data-active-provider-preset")).toBe(
-    "openai",
-  );
-  expect((document.getElementById("settings-byok-baseurl-input") as HTMLInputElement).value).toBe(
-    "https://api.openai.com/v1",
-  );
-
-  // Add a custom model via input + Add button
-  fireEvent.change(document.getElementById("settings-byok-model-input")!, {
-    target: { value: "retired-cloud-model" },
-  });
-  fireEvent.click(document.getElementById("byok-add-model-btn")!);
-  expect(document.querySelector('[data-byok-model-chip="retired-cloud-model"]')?.classList.contains("active")).toBe(
-    true,
-  );
-  // A late preset response and Save must both preserve the manually chosen ID.
-  const model = document.getElementById("settings-byok-model-input") as HTMLInputElement;
-  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
-  await waitFor(() => expect(document.getElementById("byok-probe-status")?.dataset.state).toBe("error"));
-  expect(model.value).toBe("retired-cloud-model");
-  expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
-  fireEvent.change(model, { target: { value: "gpt-4.1" } });
-  fireEvent.click(document.getElementById("byok-add-model-btn")!);
+  expect(document.querySelectorAll("#byok-model-list [data-model-id]")).toHaveLength(0);
+  click("byok-edit-connection");
+  await choose("settings-byok-provider-select", "OpenAI");
+  expect((byId("settings-byok-baseurl-input") as HTMLInputElement).value).toBe("https://api.openai.com/v1");
+  click("byok-done");
+  manual("retired-cloud-model");
+  click("settings-byok-save-btn");
+  await waitFor(() => expect(byId("byok-probe-status").dataset.state).toBe("error"));
+  expect(byokSettingsStore.getState().activeModel).toBe("retired-cloud-model");
+  expect(calls.some(c => c.command === "configure_byok_provider")).toBe(false);
+  act(() => removeByokModel("retired-cloud-model"));
+  manual("gpt-4.1");
 
   // Enter an ephemeral API key, click Save, verify loading state while IPC is pending and toast on resolve
   let resolveSave!: (val: unknown) => void;
@@ -249,10 +249,12 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
     return baseInvoke(cmd, args);
   };
 
+  click("byok-edit-connection");
   fireEvent.change(document.getElementById("settings-byok-apikey-input")!, {
     target: { value: "sk-ephemeral-test-secret" },
   });
-  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
+  click("byok-done");
+  click("settings-byok-save-btn");
 
   const saveBtn = document.getElementById("settings-byok-save-btn") as HTMLButtonElement;
   expect(saveBtn.disabled).toBe(true);
@@ -287,6 +289,7 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
     api_key: "sk-ephemeral-test-secret",
   });
   expect(byokSettingsStore.getState().apiKey).toBe("");
+  click("byok-edit-connection");
   expect((document.getElementById("settings-byok-apikey-input") as HTMLInputElement).value).toBe("");
 
   const portal = document.getElementById(HUD_PORTAL_ID)!;
@@ -300,14 +303,13 @@ test("SettingsByokIsland toggles project scope inherit vs custom and updates age
   // Switch to project tab -> inherits global by default and updates modal slider attribute
   fireEvent.click(document.querySelector('[data-byok-scope-tab="project"]')!);
   expect(document.getElementById("ks-settings-modal")?.getAttribute("data-byok-scope-view")).toBe("project");
-  expect(document.getElementById("byok-project-inherited-card")?.style.display).toBe("flex");
-  expect(document.getElementById("byok-endpoint-editor-card")?.style.display).toBe("none");
-
-  // Switch project policy to custom -> shows endpoint editor + copy-from-global button
+  expect(byId("byok-project-inherited-card")).not.toBeNull();
+  expect(byId("byok-edit-connection")).toBeNull();
   fireEvent.click(document.querySelector('[data-byok-proj-policy="custom"]')!);
-  expect(document.getElementById("byok-project-inherited-card")?.style.display).toBe("none");
-  expect(document.getElementById("byok-endpoint-editor-card")?.style.display).toBe("flex");
-  expect(document.getElementById("byok-copy-from-global-btn")?.style.display).toBe("inline-flex");
+  expect(byId("byok-project-inherited-card")).toBeNull();
+  click("byok-edit-connection");
+  expect(byId("byok-copy-from-global-btn")).not.toBeNull();
+  click("byok-done");
 
   // Open Base UI Select for agent permission and choose "read_only"
   const permTrigger = document.getElementById("settings-agent-permission-select")!;
@@ -346,7 +348,8 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
 
   render(<SettingsByokIsland />);
 
-  // Encrypted OS keychain status is surfaced in the settings footer.
+  manual("gpt-4.1");
+  click("byok-edit-connection");
   const statusEl = document.getElementById("byok-secret-storage-status")!;
   expect(statusEl.getAttribute("data-encrypted")).toBe("true");
   expect(statusEl.getAttribute("data-storage-backend")).toBe("macos_keychain");
@@ -358,7 +361,7 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(keyWell?.contains(document.getElementById("byok-key-mode-switch"))).toBe(true);
 
   // Switch to Environment Variable mode -> footer switches to env-only no-secret-on-disk indicator.
-  fireEvent.click(document.querySelector('[data-byok-key-mode="env"]')!);
+  await choose("byok-key-mode-switch", "环境变量");
   const envInput = document.getElementById("settings-byok-keyenv-input") as HTMLInputElement;
   expect(keyWell?.contains(envInput)).toBe(true);
   expect(envInput.type).toBe("text");
@@ -366,17 +369,20 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(document.getElementById("byok-secret-storage-status")?.getAttribute("data-storage-backend")).toBe("env");
 
   // Switching provider preset in env mode keeps the standard environment variable name.
-  fireEvent.click(document.querySelector('[data-provider-preset="openai-compatible"]')!);
+  await choose("settings-byok-provider-select", "OpenAI 兼容服务");
   expect(envInput.value).toBe("OPENAI_API_KEY");
 
   // Empty env var blocks save & enable toggle without mutating `enabled`.
-  fireEvent.change(envInput, { target: { value: "   " } });
+  fill("settings-byok-keyenv-input", "   ");
+  click("byok-done");
   fireEvent.click(document.getElementById("byok-enabled-toggle-btn")!);
   expect(byokSettingsStore.getState().enabled).toBe(false);
   expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
 
   // Pasting a raw `sk-...` key into the env var field is blocked client-side before IPC and surfaces inline error.
-  fireEvent.change(envInput, { target: { value: "sk-raw-secret-mistake" } });
+  click("byok-edit-connection");
+  fill("settings-byok-keyenv-input", "sk-raw-secret-mistake");
+  click("byok-done");
   fireEvent.click(document.getElementById("settings-byok-save-btn")!);
   expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
   const probeStatus = document.getElementById("byok-probe-status");
@@ -387,23 +393,19 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(saveBtn.getAttribute("aria-busy")).toBe("false");
 
   // Entering a valid env var name clears the inline error and dispatches `api_key_env` with no `api_key`.
-  fireEvent.change(envInput, { target: { value: "MY_CUSTOM_OPENAI_KEY" } });
-  fireEvent.click(document.getElementById("byok-fetch-models-btn")!);
-  await waitFor(() => {
-    expect(document.querySelector('[data-byok-model-chip="gpt-4.1"]')).not.toBeNull();
-  });
-  fireEvent.click(saveBtn);
-  await waitFor(() => {
-    expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
-  });
+  click("byok-edit-connection");
+  fill("settings-byok-keyenv-input", "MY_CUSTOM_OPENAI_KEY");
+  click("byok-done");
+  click("settings-byok-save-btn");
+  await waitFor(() => expect(calls.some(c => c.command === "configure_byok_provider")).toBe(true));
   const saveCall = calls.find((c) => c.command === "configure_byok_provider");
   expect(saveCall?.payload.api_key).toBeUndefined();
   expect(saveCall?.payload.api_key_env).toBe("MY_CUSTOM_OPENAI_KEY");
   expect(probeStatus?.getAttribute("data-state")).not.toBe("error");
   await waitFor(() => {
-    expect(saveBtn.disabled).toBe(false);
+    expect(byokSettingsStore.getState().saving).toBe(false);
   });
-  expect(saveBtn.getAttribute("aria-busy")).toBe("false");
+  expect(byId("settings-byok-save-btn").getAttribute("aria-busy")).toBe("false");
 });
 
 test.each(["global", "project"] as const)("%s keeps non-secret edits when enabling or saving fails", async scope => {
@@ -428,7 +430,7 @@ test.each(["global", "project"] as const)("%s keeps non-secret edits when enabli
   if (scope === "project") selectByokProjectPolicy("custom");
   const baseUrl = "http://127.0.0.1:9901/v1";
   setByokBaseUrl(baseUrl);
-  setByokModelInput("draft-model");
+  addByokModels(["draft-model"]);
   setByokApiKey("temporary-key");
   render(<SettingsByokIsland />);
   expect(byokSettingsStore.getState().enabled).toBe(false);
@@ -439,7 +441,7 @@ test.each(["global", "project"] as const)("%s keeps non-secret edits when enabli
   });
   await waitFor(() => {
     expect(byokSettingsStore.getState()).toMatchObject({
-      enabled: false, baseUrl, modelInput: "draft-model", apiKey: "", saving: false,
+      enabled: false, baseUrl, activeModel: "draft-model", apiKey: "", saving: false,
     });
   });
 
@@ -454,15 +456,14 @@ test.each(["global", "project"] as const)("%s keeps non-secret edits when enabli
     expect(document.getElementById("byok-probe-status")?.getAttribute("data-state")).toBe("error");
   });
   expect(document.getElementById("byok-probe-status")?.textContent).toContain("Keychain is locked");
-  expect(byokSettingsStore.getState()).toMatchObject({ scopeTab: scope, baseUrl, modelInput: "draft-model", apiKey: "" });
+  expect(byokSettingsStore.getState()).toMatchObject({ scopeTab: scope, baseUrl, activeModel: "draft-model", apiKey: "" });
   expect(calls.find(c => c.command === "configure_byok_provider")?.payload).toMatchObject({
     scope, base_url: baseUrl, model: "draft-model", api_key: "new-key",
   });
-  const saveBtn = document.getElementById("settings-byok-save-btn") as HTMLButtonElement;
   await waitFor(() => {
-    expect(saveBtn.disabled).toBe(false);
+    expect(byokSettingsStore.getState().saving).toBe(false);
   });
-  expect(saveBtn.getAttribute("aria-busy")).toBe("false");
+  expect(byId("settings-byok-save-btn").getAttribute("aria-busy")).toBe("false");
 });
 
 test("SettingsByokIsland master toggle on Project Inherit preserves Global api_key_env instead of clobbering with project draft", async () => {
@@ -499,8 +500,7 @@ test("SettingsByokIsland master toggle on Project Inherit preserves Global api_k
   render(<SettingsByokIsland />);
   // Switch to Project tab (defaults to Inherit) and click the master toggle.
   fireEvent.click(document.querySelector('[data-byok-scope-tab="project"]')!);
-  expect(document.getElementById("byok-secret-storage-status")?.getAttribute("data-storage-backend")).toBe("env");
-
+  expect(byId("byok-project-inherited-card")).not.toBeNull();
   fireEvent.click(document.getElementById("byok-enabled-toggle-btn")!);
   await waitFor(() => {
     expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
@@ -519,10 +519,11 @@ test("SettingsByokIsland master toggle on Project Inherit preserves Global api_k
 
 test("switching providers or editing a URL clears the typed key, model list and old test status", async () => {
   render(<SettingsByokIsland />);
+  click("byok-edit-connection");
   const key = document.getElementById("settings-byok-apikey-input") as HTMLInputElement;
   const url = document.getElementById("settings-byok-baseurl-input")!;
   fireEvent.change(key, { target: { value: "test-key" } });
-  fireEvent.click(document.querySelector('[data-provider-preset="openai"]')!);
+  await choose("settings-byok-provider-select", "OpenAI");
   expect(key.value).toBe("");
   await waitFor(() => expect(byokSettingsStore.getState().fetchingModels).toBe(false));
   fireEvent.change(key, { target: { value: "different-key" } });
@@ -541,8 +542,9 @@ test("switching providers or editing a URL clears the typed key, model list and 
 test("overlapping fetch and connection test release their own buttons and edits expire results", async () => {
   render(<SettingsByokIsland />);
   const state = byokSettingsStore.getState;
+  click("byok-edit-connection");
   const key = document.getElementById("settings-byok-apikey-input")!;
-  const model = document.getElementById("settings-byok-model-input")!;
+  act(() => addByokModels(["example-model", "edited-model"]));
   const testBtn = document.getElementById("byok-test-connection-btn")!;
   let finish!: (models: string[]) => void;
   const tauri = (window as unknown as { __TAURI__: { core: {
@@ -551,7 +553,6 @@ test("overlapping fetch and connection test release their own buttons and edits 
   const original = tauri.core.invoke;
   tauri.core.invoke = (cmd, args) => cmd === "byok_list_models"
     ? new Promise(resolve => { finish = resolve; }) : original(cmd, args);
-  fireEvent.change(model, { target: { value: "example-model" } });
   fireEvent.change(key, { target: { value: "test-key" } });
   fireEvent.blur(key);
   fireEvent.click(testBtn);
@@ -561,7 +562,7 @@ test("overlapping fetch and connection test release their own buttons and edits 
   await act(async () => finish(["another-model"]));
   expect(state().fetchingModels || state().testingConnection).toBe(false);
   expect(state().probeStatus).toEqual(status);
-  fireEvent.change(model, { target: { value: "edited-model" } });
+  act(() => selectByokActiveModel("edited-model"));
   expect(state().probeStatus.state).toBe("idle");
   fireEvent.click(testBtn);
   fireEvent.change(key, { target: { value: "edited-key" } });
@@ -574,17 +575,17 @@ test("model drafts stay separate across settings tabs and policies and expire on
   const state = byokSettingsStore.getState;
   openSettingsModalAtTab("byok");
   setByokBaseUrl("http://127.0.0.1:9918/v1");
-  setByokModelInput("global-draft");
+  addByokModels(["global-draft"]);
   setByokApiKey("temporary-key");
   setActiveSettingsTab("byok");
   expect(state().apiKey).toBe("temporary-key");
   setActiveSettingsTab("mcp");
   setActiveSettingsTab("byok");
-  expect(state()).toMatchObject({ modelInput: "global-draft", apiKey: "" });
+  expect(state()).toMatchObject({ activeModel: "global-draft", apiKey: "" });
   selectByokScopeTab("project");
   selectByokProjectPolicy("custom");
   setByokBaseUrl("http://127.0.0.1:9919/v1");
-  setByokModelInput("project-draft");
+  addByokModels(["project-draft"]);
   setByokApiKey("temporary-key");
   selectByokProjectPolicy("inherit");
   expect(state().drafts.project).not.toHaveProperty("apiKey");
@@ -594,24 +595,24 @@ test("model drafts stay separate across settings tabs and policies and expire on
   expect(save.payload).toMatchObject({ model: "", models: [] });
   expect(save.payload.api_key).toBeUndefined();
   selectByokScopeTab("global");
-  expect(state()).toMatchObject({ baseUrl: "http://127.0.0.1:9918/v1", modelInput: "global-draft" });
+  expect(state()).toMatchObject({ baseUrl: "http://127.0.0.1:9918/v1", activeModel: "global-draft" });
   selectByokScopeTab("project");
   selectByokProjectPolicy("custom");
   syncByokSettingsAndRuntimeUi();
-  expect(state()).toMatchObject({ baseUrl: "http://127.0.0.1:9919/v1", modelInput: "project-draft", apiKey: "" });
+  expect(state()).toMatchObject({ baseUrl: "http://127.0.0.1:9919/v1", activeModel: "project-draft", apiKey: "" });
   closeSettingsModal();
-  expect(state()).toMatchObject({ drafts: {}, projectPolicy: "inherit", modelInput: "", apiKey: "" });
+  expect(state()).toMatchObject({ drafts: {}, projectPolicy: "inherit", activeModel: "", apiKey: "" });
 });
 
 test("a parked model draft cannot follow a project to a different directory", () => {
   selectByokProjectPolicy("custom");
-  setByokModelInput("draft");
+  addByokModels(["draft"]);
   selectByokScopeTab("global");
-  expect(byokSettingsStore.getState().drafts.project?.modelInput).toBe("draft");
+  expect(byokSettingsStore.getState().drafts.project?.activeModel).toBe("draft");
   wb.SNAP = makeSnapshot({ active_project_root: "/other" });
   syncByokSettingsAndRuntimeUi();
   selectByokProjectPolicy("custom");
-  expect(byokSettingsStore.getState().modelInput).toBe("");
+  expect(byokSettingsStore.getState().activeModel).toBe("");
 });
 
 test("a rejected IPC request releases Save and keeps a retryable form without the key", async () => {
@@ -621,11 +622,11 @@ test("a rejected IPC request releases Save and keeps a retryable form without th
   const invoke = tauri.core.invoke;
   tauri.core.invoke = async () => { throw new Error("bridge disconnected"); };
   setByokBaseUrl("http://127.0.0.1:9901/v1");
-  setByokModelInput("draft-model");
+  addByokModels(["draft-model"]);
   setByokApiKey("temporary-key");
   await saveByokSettings();
   expect(byokSettingsStore.getState()).toMatchObject({
-    saving: false, modelInput: "draft-model", apiKey: "", probeStatus: { state: "error" },
+    saving: false, activeModel: "draft-model", apiKey: "", probeStatus: { state: "error" },
   });
   tauri.core.invoke = invoke;
   await saveByokSettings();
@@ -646,7 +647,7 @@ test("catalog update refreshes both scopes without probing the endpoint or overw
   installEffortCatalog(catalog(20, ["low", "high"]));
   setEffort("openai-compatible", "new-id", "chat", "high", base);
   setEffort("openai-compatible", "new-id", "extract", "low", base);
-  byokSettingsStore.setState({ baseUrl: base, modelInput: "unsaved", apiKey: "draft-key" });
+  byokSettingsStore.setState({ baseUrl: base, activeModel: "unsaved", apiKey: "draft-key" });
   const tauri = (window as unknown as { __TAURI__: { core: {
     invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
   } } }).__TAURI__;
@@ -668,7 +669,7 @@ test("catalog update refreshes both scopes without probing the endpoint or overw
   await act(async () => finish(catalog(30, ["low", "medium"])));
   await waitFor(() => expect(button.disabled).toBe(false));
   expect(calls.map(c => c.command)).toEqual(["byok_effort_catalog", "byok_catalog_models"]);
-  expect(byokSettingsStore.getState()).toMatchObject({ modelInput: "unsaved", apiKey: "draft-key" });
+  expect(byokSettingsStore.getState()).toMatchObject({ activeModel: "unsaved", apiKey: "draft-key" });
   expect(document.querySelector("#settings-model-catalog time")?.getAttribute("datetime")).toBe(new Date(30_000).toISOString());
   expect(installEffortCatalog(catalog(15, ["low", "high"]))).toBe(false);
   expect(effortOptions("openai-compatible", "new-id", base)?.levels).toEqual(["low", "medium"]);
@@ -702,4 +703,120 @@ test("a stale local catalog is immediately usable while an automatic update is p
   expect(effortOptions("openai-compatible", "provider-a/new-id")?.levels).toEqual(["low", "high"]);
   finish(catalog(20, ["low", "medium", "high"]));
   await waitFor(() => expect(effortStore.getState().updatedAt).toBe(20));
+});
+
+test("three rows stay compact, a fourth enables keyboard search and only an explicit choice changes the default", () => {
+  addByokModels(["gpt-main", "gpt-mini", "llama"]);
+  render(<SettingsByokIsland />);
+  const rows = () => Array.from(document.querySelectorAll("[data-model-id]"), el => el.getAttribute("data-model-id"));
+  expect(rows()).toHaveLength(3);
+  expect(byId("byok-model-search")).toBeNull();
+  act(() => addByokModels(["api/deepseek-v4.1-flash", "api/deepseek-v4-pro"]));
+  const initial = ["api/deepseek-v4.1-flash", "api/deepseek-v4-pro", "gpt-main"];
+  expect(rows()).toEqual(initial);
+  const field = byId("byok-model-search");
+  fill("byok-model-search", "DEEPseek v4");
+  expect(rows()).toHaveLength(2);
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(field, { key: "Escape", keyCode: 229 });
+  expect(rows()).toHaveLength(2);
+  expect(byokSettingsStore.getState().activeModel).toBe("gpt-main");
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(document.querySelector('.ks-byok-item[data-highlighted="true"]')).toBeNull();
+  fill("byok-model-search", "deepseek v4");
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(byokSettingsStore.getState().activeModel).toBe("api/deepseek-v4-pro");
+  expect(rows()).toEqual(initial.slice(0, 2));
+  expect(byId("byok-model-search")).toHaveProperty("value", "deepseek v4");
+  fill("byok-model-search", "no such");
+  expect(rows()).toHaveLength(0);
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(rows()).toEqual(initial);
+  expect(calls).toEqual([]);
+});
+
+test("changing the default in the full list keeps the page, order and selected row", () => {
+  const ids = Array.from({ length: 18 }, (_, i) => "model-" + i);
+  addByokModels(ids);
+  render(<SettingsByokIsland />);
+  click("byok-browse-all");
+  fireEvent.click(document.querySelector('[aria-label="下一页"]')!);
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-model-id]"));
+  const selected = rows()[2];
+  fireEvent.click(selected);
+  expect(rows().map(row => row.dataset.modelId)).toEqual(ids.slice(7, 14));
+  expect(rows()[2]).toBe(selected);
+  expect(selected.getAttribute("aria-pressed")).toBe("true");
+  expect(byokSettingsStore.getState()).toMatchObject({ activeModel: ids[9], models: ids });
+});
+
+test("adding models keeps cross-page checks, excludes duplicates and does not replace the default", async () => {
+  const ids = Array.from({ length: 320 }, (_, i) => "provider/model-" + i);
+  addByokModels([ids[0]]);
+  const { baseUrl, provider, scopeTab } = byokSettingsStore.getState();
+  wb.byokRemoteModels = { key: [scopeTab, provider, baseUrl].join("|"), models: ids };
+  render(<SettingsByokIsland />);
+  click("byok-add-model-btn");
+  const choices = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".ks-byok-choice"));
+  expect(choices()).toHaveLength(7);
+  expect(choices()[0].dataset.modelId).toBe(ids[1]);
+  fireEvent.click(choices()[0]);
+  fireEvent.click(document.querySelector('[aria-label="下一页"]')!);
+  expect(choices()[0].dataset.modelId).toBe(ids[8]);
+  fireEvent.click(choices()[0]);
+  fill("byok-model-search", "model 319");
+  expect(choices()).toHaveLength(1);
+  fireEvent.click(choices()[0]);
+  expect(byokSettingsStore.getState().models).toEqual([ids[0]]);
+  expect(byId("byok-confirm-selection").textContent).toContain("3");
+  click("byok-confirm-selection");
+  expect(byokSettingsStore.getState().activeModel).toBe(ids[0]);
+  expect(new Set(byokSettingsStore.getState().models)).toEqual(new Set([ids[0],ids[1],ids[8],ids[319]]));
+  fill("byok-model-search", "not a model id");
+  click("settings-byok-save-btn");
+  await waitFor(() => expect(byokSettingsStore.getState().saving).toBe(false));
+  const save = calls.find(call => call.command === "configure_byok_provider")!;
+  expect(save.payload.model).toBe(ids[0]);
+  expect(save.payload.models).toHaveLength(4);
+  expect(save.payload.models).not.toContain("not a model id");
+});
+
+test("a missing cloud model keeps the entire batch editable and identifies the missing ID", async () => {
+  setByokBaseUrl("https://example.invalid/v1");
+  addByokModels(["gpt-4.1", "retired-cloud-model"]);
+  await saveByokSettings();
+  expect(calls.some(c => c.command === "configure_byok_provider")).toBe(false);
+  expect(byokSettingsStore.getState()).toMatchObject({
+    models: ["gpt-4.1", "retired-cloud-model"], activeModel: "gpt-4.1", saving: false,
+    probeStatus: { state: "error", text: expect.stringContaining("retired-cloud-model") },
+  });
+});
+
+test("catalog filters follow endpoint effort levels, and discovery never silently adds a default", async () => {
+  const { updatedAt } = effortStore.getState();
+  installEffortCatalog(catalog(updatedAt + 1, ["low", "high"]));
+  setByokBaseUrl("https://gateway.test/a");
+  addByokModels(["new-id", "switch-only", "third", "fourth"]);
+  render(<SettingsByokIsland />);
+  fireEvent.click(document.querySelector(".ks-byok-filter")!);
+  const effort = await waitFor(() => {
+    const toggle = document.querySelector(".ks-byok-filter-panel [role=switch]");
+    if (!toggle) throw new Error("Filter not open");
+    return toggle;
+  });
+  fireEvent.click(effort);
+  expect(document.querySelectorAll("[data-model-id]")).toHaveLength(1);
+  expect(document.querySelector("[data-model-id]")?.getAttribute("data-model-id")).toBe("new-id");
+  act(() => installEffortCatalog(catalog(updatedAt + 2, [])));
+  expect(document.querySelectorAll("[data-model-id]")).toHaveLength(0);
+  fireEvent.click(document.querySelector('[data-slot="popover-close"]')!);
+  act(() => setByokBaseUrl("http://localhost:8181/v1"));
+  click("byok-add-model-btn");
+  click("byok-fetch-models-btn");
+  await waitFor(() => expect(byokSettingsStore.getState().fetchingModels).toBe(false));
+  expect(byokSettingsStore.getState()).toMatchObject({ models: [], activeModel: "" });
+  expect(document.querySelectorAll("[data-model-id]")).toHaveLength(2);
+  expect(byId("settings-byok-section").textContent).not.toContain("models.dev");
 });

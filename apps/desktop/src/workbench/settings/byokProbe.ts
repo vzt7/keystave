@@ -14,7 +14,6 @@ import {
   describeByokHostError,
   describeByokModelList,
   isValidByokEnvVarName,
-  reconcileByokModelsWithRemote,
   type ByokConnectionTestResult,
   type ByokProbeStatus,
 } from "./byokModel.ts";
@@ -156,9 +155,9 @@ export async function syncModelCatalog(action: "local" | "auto" | "manual"): Pro
       const { provider, baseUrl } = byokSettingsStore.getState();
       await refreshByokCatalog({ provider, base_url: baseUrl }, false);
     }
-    if (manual) showToast(t("settings.catalogUpdated"), "models.dev", { type: "success" });
+    if (manual) showToast(t("settings.catalogUpdated"), t("settings.catalog"), { type: "success" });
   } catch {
-    if (manual) showToast(t("settings.catalogFailed"), "models.dev", { type: "error" });
+    if (manual) showToast(t("settings.catalogFailed"), t("settings.catalog"), { type: "error" });
   } finally {
     byokSettingsStore.setState({ updatingCatalog: false });
   }
@@ -199,20 +198,9 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
     if (request !== listSeq) return;
     wb.byokRemoteModels = { key, models };
     if (seq !== probeSeq) return;
-    const curr = byokSettingsStore.getState();
-    let activeModel = curr.activeModel;
-    if (manual && !curr.modelInput.trim() && !activeModel) {
-      const next = reconcileByokModelsWithRemote(curr.models, curr.activeModel, models);
-      wb.editingByokModels = next.models;
-      wb.editingActiveModel = next.activeModel;
-      activeModel = next.activeModel;
-      byokSettingsStore.setState({
-        models: next.models,
-        activeModel: next.activeModel,
-        modelInput: next.activeModel,
-      });
-    }
-    setProbeStatus(describeByokModelList(models, activeModel, wb.currentLang));
+    // Discovery never edits the selection, even when the form starts empty.
+    const status = describeByokModelList(models, byokSettingsStore.getState().activeModel, wb.currentLang);
+    setProbeStatus({ ...status, discovery: true });
     return models;
   } catch (err) {
     if (manual) await wait(MIN_BUSY_MS - (performance.now() - started));
@@ -239,7 +227,7 @@ export async function testByokConnection(): Promise<void> {
     return;
   }
   const s = byokSettingsStore.getState();
-  const model = s.modelInput.trim() || s.activeModel;
+  const model = s.activeModel;
   const invoke = getTauriInvoke();
   if (!invoke) {
     setProbeStatus(desktopOnlyStatus());

@@ -14,6 +14,23 @@ fn disabled_router_has_no_chat_model_default() {
 }
 
 #[test]
+fn normalizing_models_preserves_order_and_includes_legacy_selections() {
+    let mut router = RouterSection {
+        model: " middle ".into(),
+        models: [" first ", "middle", "", "first", "last"]
+            .map(String::from)
+            .to_vec(),
+        ..Default::default()
+    };
+    assert_eq!(router.normalized_models(), ["first", "middle", "last"]);
+    router.model = "legacy".into();
+    assert_eq!(
+        router.normalized_models(),
+        ["first", "middle", "last", "legacy"]
+    );
+}
+
+#[test]
 fn capture_rejects_sandbox_before_contacting_a_provider() {
     let tmp = tempfile::tempdir().unwrap();
     let mut vault = Vault::init_bare(tmp.path()).unwrap();

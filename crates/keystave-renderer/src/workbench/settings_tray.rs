@@ -215,16 +215,20 @@ impl WorkbenchController {
         } else {
             base_url.trim().to_string()
         };
-        let mut clean_models = Vec::new();
+        let mut router = RouterSection {
+            enabled,
+            provider: clean_provider,
+            base_url: clean_url,
+            ..RouterSection::default()
+        };
         if enabled {
-            for id in std::iter::once(model).chain(models.iter().map(String::as_str)) {
-                let id = id.trim();
-                if !id.is_empty() && !clean_models.iter().any(|existing| existing == id) {
-                    clean_models.push(id.to_string());
-                }
+            router.model = model.trim().to_owned();
+            router.models = models;
+            router.models = router.normalized_models();
+            if router.model.is_empty() {
+                router.model = router.models.first().cloned().unwrap_or_default();
             }
         }
-        let clean_model = clean_models.first().cloned().unwrap_or_default();
         let typed_key = api_key.map(str::trim).filter(|k| !k.is_empty());
         let validated_env = api_key_env.map(validate_api_key_env_name).transpose()?;
 
@@ -239,12 +243,12 @@ impl WorkbenchController {
                 self.try_hydrated_project_router(vault)?
             };
             let same_endpoint = provider_protocol(&existing_proj.provider)
-                == provider_protocol(&clean_provider)
-                && existing_proj.base_url.trim() == clean_url.as_str();
+                == provider_protocol(&router.provider)
+                && existing_proj.base_url.trim() == router.base_url;
             let (clean_key, clean_env) = resolve_key_and_env(
                 &existing_proj,
-                &clean_provider,
-                &clean_url,
+                &router.provider,
+                &router.base_url,
                 typed_key,
                 validated_env.as_deref(),
                 same_endpoint,
@@ -255,41 +259,33 @@ impl WorkbenchController {
                 &clean_key,
             )?;
             let proj_router = RouterSection {
-                enabled,
-                provider: clean_provider,
-                model: clean_model,
-                models: clean_models,
-                base_url: clean_url,
                 // Secrets live exclusively in `home_dir`'s dedicated secret store (`secrets.enc`
                 // or `0600` `secrets.toml`), never in `<project_dir>/.keystave/config.toml`.
                 api_key: String::new(),
                 api_key_env: clean_env,
                 override_global,
+                ..router
             };
             let vault = self.require_vault_mut()?;
             vault.set_project_router_override(proj_router)?;
         } else {
             let existing_global = Vault::try_read_router_config_from_ks_dir(&self.home_dir)?;
             let same_endpoint = provider_protocol(&existing_global.provider)
-                == provider_protocol(&clean_provider)
-                && existing_global.base_url.trim() == clean_url.as_str();
+                == provider_protocol(&router.provider)
+                && existing_global.base_url.trim() == router.base_url;
             let (clean_key, clean_env) = resolve_key_and_env(
                 &existing_global,
-                &clean_provider,
-                &clean_url,
+                &router.provider,
+                &router.base_url,
                 typed_key,
                 validated_env.as_deref(),
                 same_endpoint,
             );
             let global_router = RouterSection {
-                enabled,
-                provider: clean_provider,
-                model: clean_model,
-                models: clean_models,
-                base_url: clean_url,
                 api_key: clean_key,
                 api_key_env: clean_env,
                 override_global: false,
+                ..router
             };
             let vault_section = self
                 .vault

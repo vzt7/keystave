@@ -3,7 +3,6 @@ import { dialogStore } from "../core/dialogStore.ts";
 import { wb } from "../core/state.ts";
 import type { SettingsModalTabId } from "../core/types.ts";
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
-import { closeByokModelCombobox } from "./byokModelCombobox.ts";
 import {
   clearByokEphemeralApiKey,
   endByokSettingsSession,
@@ -21,7 +20,6 @@ export function setActiveSettingsTab(tab: SettingsModalTabId) {
   }
   wb.activeSettingsTab = tab;
   closeActiveCustomSelect();
-  closeByokModelCombobox();
   dialogStore.getState().setSettingsTab(tab);
   if (tab === "workspace") {
     void refreshModeLibrarySettingsUi(true);

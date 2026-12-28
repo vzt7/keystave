@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -149,19 +150,17 @@ impl Default for RouterSection {
 }
 
 impl RouterSection {
+    /// Keep the first occurrence of each ID in configured order. Older files
+    /// may specify the active model separately without listing it in models.
     pub fn normalized_models(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let primary = self.model.trim();
-        if !primary.is_empty() {
-            out.push(primary.to_string());
-        }
-        for m in &self.models {
-            let trimmed = m.trim();
-            if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
-                out.push(trimmed.to_string());
-            }
-        }
-        out
+        let mut seen = HashSet::new();
+        self.models
+            .iter()
+            .chain(std::iter::once(&self.model))
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty() && seen.insert(*id))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Both chat and structured capture must pass this gate before connecting.

@@ -280,7 +280,7 @@ export function SettingsDialog() {
     <Dialog
       open={settings.open}
       onOpenChange={(open) => {
-        if (!open && !actionConfirmOpen && !byokSettingsStore.getState().comboboxOpen) {
+        if (!open && !actionConfirmOpen) {
           closeSettingsModal();
         }
       }}
@@ -561,7 +561,7 @@ export function SettingsDialog() {
             data-byok-storage="direct-config-toml-multi-model"
             hidden={activeTab !== "byok"}
           >
-            <SettingsByokIsland inline />
+            {activeTab === "byok" && <SettingsByokIsland inline />}
           </div>
 
           {/* Pane 4: Bundled plugin registry */}

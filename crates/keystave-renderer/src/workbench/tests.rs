@@ -82,6 +82,45 @@ fn local_setup_never_invents_a_chat_model() {
 }
 
 #[test]
+fn switching_chat_models_keeps_configured_order_in_both_scopes() {
+    let root = tempfile::tempdir().unwrap();
+    let mut wb =
+        WorkbenchController::new_with_home(root.path().join("home"), None, 640, 360).unwrap();
+    let project = root.path().join("notes");
+    fs::create_dir_all(&project).unwrap();
+    wb.open_or_init_project_directory(&project, Some("Notes"), None, None)
+        .unwrap();
+    for scope in ["global", "project"] {
+        for (choice, expected) in [("", "first"), (" last ", "last"), ("second", "second")] {
+            wb.configure_byok_provider(
+                scope,
+                scope == "project",
+                true,
+                "ollama",
+                choice,
+                vec![
+                    "first".into(),
+                    " second ".into(),
+                    "last".into(),
+                    "first".into(),
+                ],
+                "http://127.0.0.1:11434/v1",
+                None,
+                None,
+            )
+            .unwrap();
+            let config = wb.resolve_byok_snapshot().effective_config;
+            assert_eq!(config.model, expected);
+            assert_eq!(config.models, ["first", "second", "last"]);
+            assert_eq!(
+                wb.try_effective_router_config().unwrap().models,
+                config.models
+            );
+        }
+    }
+}
+
+#[test]
 fn stored_key_only_survives_an_unchanged_endpoint() {
     let existing = router("openai", "https://api.openai.com/v1", "sk-keep");
     assert_eq!(

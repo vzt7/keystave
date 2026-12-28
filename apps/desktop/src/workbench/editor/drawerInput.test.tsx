@@ -18,8 +18,7 @@ import { wb } from "../core/state.ts";
 import { wireTimelineControls } from "../dock/timelineControls.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
 import { applyLanguage } from "../language.ts";
-import { closeByokModelCombobox } from "../settings/byokModelCombobox.ts";
-import { resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
+import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
 import {
   resetEntityAvatarStoreForTest,
   setEntityAvatarSelection,
@@ -76,6 +75,7 @@ beforeAll(() => {
   const syncCanvasCursor = () => syncCanvasDragStyles(canvasEl, pointer);
   // Same order as `mountPanels()` then `wireHudControls()`: editor, drawer, canvas/timeline, global shortcuts last.
   resetByokSettingsStoreForTest();
+  byokSettingsStore.setState({ models: ["first", "second", "third", "fourth"], activeModel: "first" });
   byokIslandRender = render(<SettingsByokIsland />);
   initCodeMirrorEditor(host, "");
   initPureDocumentDrawerInteractions();
@@ -257,19 +257,10 @@ test.each(["#agent-conversation-menu .ap-conv-item", "#source-extract-confirm-po
 );
 
 test("a mousedown in the BYOK model list keeps a temporary drawer open", () => {
-  // The settings modal's React model combobox opens its list inside `#ks-react-portal`.
-  const input = document.getElementById("settings-byok-model-input");
-  if (!input) throw new Error("BYOK model input missing");
-  fireEvent.focus(input);
-  const portal = document.querySelector(".ks-byok-model-portal.open");
-  if (!portal) throw new Error("BYOK model list did not open");
-
-  mousedownOn(portal.querySelector("[data-model-id]") ?? portal);
-
+  const item = document.querySelector("#byok-model-list [data-model-id]");
+  if (!item) throw new Error("BYOK model list missing");
+  mousedownOn(item);
   expect(wb.canvasDrawerState).toBe("expanded");
-  act(() => {
-    closeByokModelCombobox();
-  });
 });
 
 test("a mousedown on the canvas still closes a temporary drawer and spares a pinned one", () => {
@@ -287,7 +278,7 @@ test("a mousedown on the canvas still closes a temporary drawer and spares a pin
 
 test("Mod-a on the canvas suppresses browser page selection while inputs keep native Select All", () => {
   const canvas = document.getElementById("test-canvas-surface");
-  const input = document.getElementById("settings-byok-model-input");
+  const input = document.getElementById("byok-model-search");
   if (!canvas || !input) throw new Error("test elements missing");
 
   const canvasEv = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true, ...MOD_KEY });

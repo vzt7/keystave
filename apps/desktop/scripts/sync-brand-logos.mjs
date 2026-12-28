@@ -24,6 +24,7 @@ const outputPath = path.join(appDir, "src/workbench/ui/brandLogos.generated.ts")
 const LOBE_MANIFEST = {
   // ── LLM Model Makers & Providers ───────────────────────────────────────────
   openai: { lobe: "openai", color: "#ECECF1" },
+  claude: { lobe: "claude-color" },
   deepseek: { lobe: "deepseek-color" },
   openrouter: { lobe: "openrouter-color" },
   ollama: { lobe: "ollama", color: "#ECECF1" },

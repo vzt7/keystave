@@ -1,28 +1,31 @@
-// BYOK provider preset tab slider synchronization test.
 import { expect, test } from "vitest";
-import { syncProviderPresetCardsHighlight } from "./byokSettings.ts";
+import { buildByokModelOptions } from "./byokModel.ts";
+import { emptyFilter, filterModels, modelFamily } from "./byokModelBrowser.ts";
+import { addByokModels, selectByokActiveModel } from "./byokSettings.ts";
+import { byokSettingsStore, resetByokSettingsStoreForTest } from "./byokSettingsStore.ts";
 
-test("syncProviderPresetCardsHighlight updates slider attribute, active class, and aria-selected", () => {
-  document.body.innerHTML = `
-    <div class="ks-byok-provider-cards" id="byok-provider-preset-cards" role="tablist" data-active-provider-preset="openai-compatible">
-      <span class="ks-byok-provider-slider" aria-hidden="true"></span>
-      <button type="button" class="ks-provider-preset-btn active" role="tab" aria-selected="true" data-provider-preset="openai-compatible"></button>
-      <button type="button" class="ks-provider-preset-btn" role="tab" aria-selected="false" data-provider-preset="openai"></button>
-    </div>
-  `;
+test("batch additions deduplicate both lists, preserve the default and never submit a query", () => {
+  resetByokSettingsStoreForTest();
+  addByokModels(["alpha", "alpha", " beta "]);
+  expect(byokSettingsStore.getState()).toMatchObject({ models: ["alpha", "beta"], activeModel: "alpha" });
+  selectByokActiveModel("beta");
+  addByokModels(["alpha", "new", "new", " "]);
+  expect(byokSettingsStore.getState()).toMatchObject({ models: ["new", "alpha", "beta"], activeModel: "beta" });
+  resetByokSettingsStoreForTest();
+});
 
-  const container = document.getElementById("byok-provider-preset-cards")!;
-  const compatBtn = container.querySelector<HTMLElement>('[data-provider-preset="openai-compatible"]')!;
-  const openaiBtn = container.querySelector<HTMLElement>('[data-provider-preset="openai"]')!;
-
-  syncProviderPresetCardsHighlight("openai");
-  expect(container.getAttribute("data-active-provider-preset")).toBe("openai");
-  expect(compatBtn.classList.contains("active")).toBe(false);
-  expect(compatBtn.getAttribute("aria-selected")).toBe("false");
-  expect(openaiBtn.classList.contains("active")).toBe(true);
-  expect(openaiBtn.getAttribute("aria-selected")).toBe("true");
-  syncProviderPresetCardsHighlight("openai-compatible");
-  expect(container.getAttribute("data-active-provider-preset")).toBe("openai-compatible");
-  expect(compatBtn.classList.contains("active")).toBe(true);
-  expect(compatBtn.getAttribute("aria-selected")).toBe("true");
+test("multi-word search spans names and IDs, including routed models beyond the old cutoff", () => {
+  const last = "gateway/openai/gpt-5.4-mini";
+  const options = buildByokModelOptions({
+    live: [...Array.from({ length: 1000 }, (_, i) => "model-" + i), last, last],
+    catalog: [{ id: last, name: "Custom deployment", context: 0, reasoning: true }],
+    added: [last], bundled: [],
+  });
+  const filter = { ...emptyFilter, query: "Mini  CUSTOM GPT54", family: "GPT" };
+  const find = (patch = {}) => filterModels(options, { ...filter, ...patch }, "openai-compatible", "");
+  expect(find().map(m => m.id)).toEqual([last]);
+  expect(find({ hideAdded: true })).toEqual([]);
+  expect(find({ family: "Qwen" })).toEqual([]);
+  expect(modelFamily("proxy/anthropic/claude-sonnet-4")).toBe("Claude");
+  expect(modelFamily("vendor/deepseek-r1-distill-qwen-32b")).toBe("DeepSeek");
 });

@@ -1852,7 +1852,7 @@ test("advanced settings keep Step 2 open and refresh only the provider draft on 
     const models = ["local-chat", "a", "b", "c", "d", "e", "f"];
     byokSettingsStore.setState({
       scopeTab: "global", provider: "openai-compatible", baseUrl: "http://localhost:8989/v1",
-      modelInput: "local-chat", models, apiKeyMode: "key", apiKey: "saved-key",
+      activeModel: "local-chat", models, apiKeyMode: "key", apiKey: "saved-key",
     });
     await act(async () => { await saveByokSettings(); });
     expect(firstRunOnboardingStore.getState()).toMatchObject({

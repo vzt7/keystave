@@ -1,4 +1,4 @@
-// Leaf vanilla store for Settings › BYOK (pane state, ephemeral draft, probe status, combobox state).
+// Leaf vanilla store for Settings › BYOK (pane state, ephemeral draft, probe status).
 // Ephemeral `apiKey` lives only in memory while editing and is cleared on save, scope switch, or modal close.
 import { createStore } from "zustand/vanilla";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
@@ -30,7 +30,7 @@ export const DEFAULT_BYOK_ROUTER_SNAPSHOT: RouterSectionSnapshot = {
 
 // Only these fields can follow a user between panes in the same settings session.
 type ByokFormDraft = Pick<ByokSettingsUiState,
-  "provider" | "baseUrl" | "apiKeyMode" | "apiKeyEnv" | "models" | "activeModel" | "modelInput"
+  "provider" | "baseUrl" | "apiKeyMode" | "apiKeyEnv" | "models" | "activeModel"
 >;
 
 export interface ByokSettingsUiState {
@@ -39,10 +39,7 @@ export interface ByokSettingsUiState {
   activeProjectLabel: string;
   scopeTab: ByokScopeViewId;
   projectPolicy: ByokProjectPolicyId;
-  byokReady: boolean;
   projectOverrideEnabled: boolean;
-  apiKeyEnvPresent: boolean;
-  effectiveConfig: RouterSectionSnapshot;
   globalConfig: RouterSectionSnapshot;
   projectConfig: RouterSectionSnapshot;
   enabled: boolean;
@@ -55,15 +52,13 @@ export interface ByokSettingsUiState {
   secretStorage: SecretStorageStatus | null;
   models: string[];
   activeModel: string;
-  modelInput: string;
+  formRevision: number;
   fetchingModels: boolean;
   testingConnection: boolean;
   saving: boolean;
   probeStatus: ByokProbeStatus;
   catalogRev: number;
   updatingCatalog: boolean;
-  comboboxOpen: boolean;
-  comboboxQuery: string;
   agentPermission: string;
 }
 
@@ -74,10 +69,7 @@ function initialByokSettingsState(): ByokSettingsUiState {
     activeProjectLabel: "current-project",
     scopeTab: "global",
     projectPolicy: "inherit",
-    byokReady: false,
     projectOverrideEnabled: false,
-    apiKeyEnvPresent: false,
-    effectiveConfig: { ...DEFAULT_BYOK_ROUTER_SNAPSHOT, models: [...(DEFAULT_BYOK_ROUTER_SNAPSHOT.models ?? [])] },
     globalConfig: { ...DEFAULT_BYOK_ROUTER_SNAPSHOT, models: [...(DEFAULT_BYOK_ROUTER_SNAPSHOT.models ?? [])] },
     projectConfig: { ...DEFAULT_BYOK_ROUTER_SNAPSHOT, models: [...(DEFAULT_BYOK_ROUTER_SNAPSHOT.models ?? [])] },
     enabled: false,
@@ -90,15 +82,13 @@ function initialByokSettingsState(): ByokSettingsUiState {
     secretStorage: null,
     models: [],
     activeModel: "",
-    modelInput: "",
+    formRevision: 0,
     fetchingModels: false,
     testingConnection: false,
     saving: false,
     probeStatus: { state: "idle", text: "" },
     catalogRev: 0,
     updatingCatalog: false,
-    comboboxOpen: false,
-    comboboxQuery: "",
     agentPermission: "confirm_risky",
   };
 }

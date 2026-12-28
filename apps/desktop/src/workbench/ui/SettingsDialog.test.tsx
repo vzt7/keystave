@@ -155,6 +155,7 @@ test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates w
   expect(document.getElementById("settings-byok-section")?.hidden).toBe(false);
 
   // Type an ephemeral API key, then verify closing SettingsDialog wipes it immediately (Invariant 8)
+  fireEvent.click(document.getElementById("byok-edit-connection")!);
   fireEvent.change(document.getElementById("settings-byok-apikey-input")!, {
     target: { value: "sk-ephemeral-close-check" },
   });

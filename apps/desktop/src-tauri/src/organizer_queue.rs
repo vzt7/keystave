@@ -125,6 +125,12 @@ struct Task {
     concepts: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     candidates: BTreeSet<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    junctions: BTreeSet<(String, String)>,
+    // A pending continuation can share an ID with an independent finding.
+    // Resolving that pair must never dismiss the other finding.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    independent_reviews: BTreeSet<String>,
     state: OrganizerState,
     digest: String,
     completed: String,
@@ -658,6 +664,7 @@ impl Queue {
             target.concepts = previous.concepts;
             target.supported = previous.supported;
             target.candidates = previous.candidates;
+            target.junctions = previous.junctions;
             target.completed = previous.completed;
             target.due = Some(now + SETTLE_MS);
         }
@@ -1486,6 +1493,71 @@ mod tests {
     }
 
     #[test]
+    fn partial_holds_preserve_verified_hints_and_nominations_alongside_new_points() {
+        let p = Project::new();
+        let mut vault = Vault::init_bare(&p.root).unwrap();
+        let mut q = p.enabled();
+        let path = "sources/Inbox/pump.md";
+        let apply = |vault: &mut Vault, q: &mut Queue, text: &str, mut input: Value| {
+            p.write("Inbox/pump.md", text);
+            q.poll(true).unwrap();
+            let job = start(q);
+            let hints = Queue::take_concepts(&mut input).unwrap();
+            let mut result = vault
+                .apply_organizer(
+                    path,
+                    text,
+                    &job.state,
+                    serde_json::from_value(input).unwrap(),
+                )
+                .unwrap();
+            q.record_evidence(vault, &job.token, &mut result, hints)
+                .unwrap();
+            q.complete(
+                &job.token,
+                result.state,
+                result.review,
+                result.node_ids.len(),
+                result.edges,
+                result.topics,
+            )
+            .unwrap();
+            result.aliases
+        };
+        let mut proposal = json!({"nodes":[
+            {"key":"pressure", "kind":"fact", "content":"Low pressure", "line_start":1, "line_end":1},
+            {"key":"stop", "kind":"fact", "content":"Shutdown", "line_start":1, "line_end":1,
+             "edges":[{"relation":"causes","target":"pressure"}], "concepts":["pump"]}
+        ]});
+        let note = "Low pressure triggered a shutdown.";
+        let ids = apply(&mut vault, &mut q, note, proposal.clone());
+        let previous = (ids["stop"].clone(), "external".into());
+        q.progress
+            .files
+            .get_mut(path)
+            .unwrap()
+            .candidates
+            .insert(previous.clone());
+        proposal["nodes"][1]["edges"][0]["relation"] = json!("links");
+        proposal["nodes"][1]["concepts"] = json!(["discarded"]);
+        proposal["nodes"].as_array_mut().unwrap().push(json!(
+            {"key":"event", "kind":"fact", "content":"Meeting today", "line_start":2, "line_end":2,
+             "concepts":["meeting"]}
+        ));
+        let updated = apply(
+            &mut vault,
+            &mut q,
+            &format!("{note}\nMeeting today."),
+            proposal,
+        );
+        let task = &q.progress.files[path];
+        assert_eq!(task.supported.as_ref().unwrap().len(), 3);
+        assert!(task.candidates.contains(&previous));
+        assert_eq!(task.concepts[&ids["stop"]], ["pump"]);
+        assert_eq!(task.concepts[&updated["event"]], ["meeting"]);
+    }
+
+    #[test]
     fn real_organizer_state_survives_moves_and_protects_manually_edited_graph() {
         let p = Project::new();
         let mut vault = Vault::init_bare(&p.root).unwrap();
@@ -1495,8 +1567,11 @@ mod tests {
                 "line_start": 1, "line_end": 1,
             }]}))
             .unwrap();
-            let result = vault
+            let mut result = vault
                 .apply_organizer(&job.path, &job.content, &job.state, proposal)
+                .unwrap();
+            let hints = BTreeMap::from([("a".into(), vec!["last bus".into()])]);
+            q.record_evidence(vault, &job.token, &mut result, hints)
                 .unwrap();
             q.complete(
                 &job.token,
@@ -1539,5 +1614,9 @@ mod tests {
         assert!(apply(&mut vault, &mut q, job).is_empty());
         assert_eq!(fs::read_to_string(graph).unwrap(), edited);
         assert_eq!(q.status()["review"][0]["reason"], ids[0]);
+        let task = &q.progress.files["sources/Inbox/renamed/n.md"];
+        assert!(task.supported.as_ref().unwrap().contains(&ids[0]));
+        assert_eq!(task.concepts[&ids[0]], ["last bus"]);
+        assert!(q.link_inputs().is_empty());
     }
 }

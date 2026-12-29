@@ -7,7 +7,7 @@ use crate::{
 };
 use keystave_core::{
     semantic::{organizer_pairs, organizer_pairs_local_with_spans, organizer_vector_stamp},
-    vault::{organizer_revision, OrganizerContextNode, OrganizerLink},
+    vault::{organizer_revision, OrganizerContextNode, OrganizerLink, OrganizerResult},
 };
 use std::ops::Range;
 
@@ -31,6 +31,10 @@ pub(super) struct LinkProgress {
     // Canonical pair -> revision of both endpoints. Keep rejections even
     // when the pair drops out of the rankings and comes back later.
     decided: BTreeMap<String, String>,
+    // Only changed summaries with verified, unchanged citations. Keep the
+    // original revision through consecutive edits until the next link scan.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reworded: BTreeMap<String, String>,
     failures: BTreeMap<String, Failure>,
 }
 
@@ -112,6 +116,9 @@ impl Pair {
 #[derive(Serialize, Deserialize)]
 pub(super) struct LinkClaim {
     pairs: Vec<Pair>,
+    // Trailing pairs opportunistically added to an ordinary request.
+    #[serde(default)]
+    extra: usize,
     expected: BTreeMap<String, String>,
     paths: BTreeSet<String>,
 }
@@ -195,6 +202,29 @@ impl LinkProgress {
         owners: &BTreeMap<String, String>,
         versions: &BTreeMap<String, String>,
     ) {
+        // A paraphrase cannot withdraw a reviewed cause. Match the ledger
+        // against both old endpoints before advancing the decision. A real
+        // change to either endpoint still reopens the pair for review.
+        if !self.reworded.is_empty() {
+            for &(from, target, relation) in existing {
+                if relation != "causes" || !owners.contains_key(from) {
+                    continue;
+                }
+                let (a, b) = if from < target {
+                    (from, target)
+                } else {
+                    (target, from)
+                };
+                let Some(hash) = self.decided.get_mut(&key(a, b)) else {
+                    continue;
+                };
+                let prior = |id: &str| self.reworded.get(id).unwrap_or(&versions[id]);
+                if *hash == revision(prior(a), prior(b)) {
+                    *hash = revision(&versions[a], &versions[b]);
+                }
+            }
+            self.reworded.clear();
+        }
         // Existing edges are excluded from the shortlist. Count the reviewed
         // pairs that still have the same evidence, including accepted ones.
         // Keep out-of-scope decisions for when their folder is re-enabled.
@@ -263,6 +293,63 @@ fn extracted(task: &Task) -> bool {
 }
 
 impl Task {
+    // A manual edit can block this extraction. Keep the last verified
+    // metadata, but never use stale evidence to authorize a review.
+    fn can_link(&self) -> bool {
+        extracted(self) && self.state.source_digest() == self.completed
+    }
+
+    fn keep_junctions(&mut self, result: &mut OrganizerResult) {
+        if !result.preserve_evidence {
+            self.junctions
+                .retain(|(id, _)| result.verified_endpoints.contains(id));
+        }
+        // A replay can now resolve both boundaries to local IDs. Until a
+        // decision exists, surface the two original review IDs as before.
+        let mut hints = BTreeSet::new();
+        for (a, b) in &self.junctions {
+            hints.insert(a.clone());
+            hints.insert(b.clone());
+        }
+        self.independent_reviews = result
+            .review
+            .iter()
+            .filter(|id| hints.contains(*id))
+            .cloned()
+            .collect();
+        if !hints.is_empty() {
+            result.review.extend(hints);
+            result.review.sort_unstable();
+            result.review.dedup();
+        }
+        self.junctions.append(&mut result.junctions);
+    }
+
+    fn finish_junctions(&mut self, reviewed: &BTreeMap<String, String>) {
+        let mut resolved = BTreeSet::new();
+        self.junctions.retain(|(a, b)| {
+            if reviewed.contains_key(&key(a, b)) {
+                resolved.insert(a.clone());
+                resolved.insert(b.clone());
+                return false;
+            }
+            true
+        });
+        if resolved.is_empty() {
+            return;
+        }
+        for (a, b) in &self.junctions {
+            resolved.remove(a);
+            resolved.remove(b);
+        }
+        self.review.retain(|reason| {
+            reason
+                .strip_prefix('#')
+                .is_none_or(|id| !resolved.contains(id) || self.independent_reviews.contains(id))
+        });
+        self.independent_reviews.retain(|id| !resolved.contains(id));
+    }
+
     // Older checkpoints identify unsupported points by their review reason.
     fn supports(&self, id: &str) -> bool {
         self.supported.as_ref().map_or_else(
@@ -314,10 +401,8 @@ impl Queue {
         &mut self,
         vault: &Vault,
         token: &str,
-        aliases: &BTreeMap<String, String>,
+        result: &mut OrganizerResult,
         hints: Concepts,
-        candidates: BTreeSet<(String, String)>,
-        preserve_evidence: bool,
     ) -> Result<()> {
         let path = self.claim_path(token)?.to_owned();
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
@@ -329,15 +414,43 @@ impl Queue {
                 .linking
                 .follow_prefix(vault, &format!("{old}#"), &format!("{path}#"))?;
         }
-        if preserve_evidence {
+        task.keep_junctions(result);
+        if result.preserve_evidence {
             return Ok(());
         }
-        task.supported = Some(aliases.values().cloned().collect());
-        task.candidates = candidates;
-        task.concepts = hints
-            .into_iter()
-            .filter_map(|(k, v)| Some((aliases.get(&k)?.clone(), v)))
-            .collect();
+        let retained = &result.retained;
+        let linking = &mut self.progress.linking;
+        if !linking.reworded.is_empty() {
+            for id in task.state.node_ids() {
+                if !result.verified_endpoints.contains(&id) {
+                    linking.reworded.remove(&id);
+                }
+            }
+        }
+        if !linking.decided.is_empty() {
+            for (id, hash) in std::mem::take(&mut result.unchanged_evidence) {
+                linking.reworded.entry(id).or_insert(hash);
+            }
+        }
+        // Only accept new metadata for points actually committed. For
+        // held endpoints keep the previous support, terms and nominations.
+        let mut supported = result
+            .aliases
+            .values()
+            .filter(|id| !retained.contains(*id))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        supported.extend(retained.iter().filter(|id| task.supports(id)).cloned());
+        task.supported = Some(supported);
+        task.candidates.retain(|(id, _)| retained.contains(id));
+        task.candidates.append(&mut result.candidates);
+        task.concepts.retain(|id, _| retained.contains(id));
+        task.concepts.extend(
+            hints
+                .into_iter()
+                .filter_map(|(k, v)| Some((result.aliases.get(&k)?.clone(), v)))
+                .filter(|(id, _)| !retained.contains(id)),
+        );
         Ok(())
     }
 
@@ -345,7 +458,7 @@ impl Queue {
         self.progress
             .files
             .iter()
-            .filter(|(path, t)| self.grant.eligible(path) && extracted(t))
+            .filter(|(path, t)| self.grant.eligible(path) && t.can_link())
             .map(|(path, t)| (path.clone(), t.completed.clone()))
             .collect()
     }
@@ -388,6 +501,51 @@ impl Queue {
         }
     }
 
+    // A same-text boundary can be a continuation or a separate incident.
+    // Let an already scheduled reviewer check it only if the request has
+    // room. These optional pairs never enter the pending queue on their own.
+    fn fill_junctions(
+        &self,
+        nodes: &[OrganizerContextNode],
+        owners: &BTreeMap<String, String>,
+        versions: &BTreeMap<String, String>,
+        batch: &mut Vec<Pair>,
+    ) {
+        if batch.is_empty()
+            || batch.len() >= BATCH
+            || self.progress.files.values().all(|t| t.junctions.is_empty())
+        {
+            return;
+        }
+        let by_id: BTreeMap<_, _> = nodes.iter().map(|n| (&n.id, n)).collect();
+        let linking = &self.progress.linking;
+        let mut seen: BTreeSet<_> = linking.pending().map(Pair::key).collect();
+        for (path, task) in &self.progress.files {
+            for (a, b) in &task.junctions {
+                let (Some(left), Some(right)) = (by_id.get(a), by_id.get(b)) else {
+                    continue;
+                };
+                if !left.owned
+                    || !right.owned
+                    || owners.get(a) != Some(path)
+                    || right.cites_source(path)
+                    || left.edges.iter().any(|e| e.target == *b)
+                    || right.edges.iter().any(|e| e.target == *a)
+                    || !seen.insert(key(a, b))
+                {
+                    continue;
+                }
+                let pair = Pair::new(a.clone(), b.clone(), versions);
+                if linking.decided.get(&pair.key()) != Some(&pair.revision) {
+                    batch.push(pair);
+                    if batch.len() == BATCH {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn link_status(
         &self,
         pending: &mut usize,
@@ -411,7 +569,7 @@ impl Queue {
                     retry_at = retry_at.min(due);
                 }
                 if extracted(t) {
-                    has_link_inputs |= self.grant.eligible(path);
+                    has_link_inputs |= self.grant.eligible(path) && t.can_link();
                     done += 1;
                     // Each managed ID has one source owner. New checkpoints
                     // explicitly exclude omitted and protected points.
@@ -511,10 +669,9 @@ impl Queue {
     }
 
     pub(super) fn link_claim_current(&self, batch: &LinkClaim) -> bool {
-        batch
-            .paths
-            .iter()
-            .all(|p| self.grant.eligible(p) && self.progress.files.get(p).is_some_and(extracted))
+        batch.paths.iter().all(|p| {
+            self.grant.eligible(p) && self.progress.files.get(p).is_some_and(Task::can_link)
+        })
     }
 
     pub(super) fn validate_link_sources(&self, batch: &LinkClaim) -> Result<()> {
@@ -538,7 +695,7 @@ impl Queue {
         let mut hints = Concepts::new();
         let mut owners = BTreeMap::new();
         for (path, t) in &self.progress.files {
-            if !self.grant.eligible(path) || !extracted(t) || t.state.path() != path {
+            if !self.grant.eligible(path) || !t.can_link() || t.state.path() != path {
                 continue;
             }
             for id in t.state.node_ids() {
@@ -612,7 +769,7 @@ impl Queue {
                 .progress
                 .files
                 .iter()
-                .any(|(p, t)| self.grant.eligible(p) && extracted(t))
+                .any(|(p, t)| self.grant.eligible(p) && t.can_link())
         {
             return Ok(None);
         }
@@ -749,7 +906,7 @@ impl Queue {
                 .linking
                 .replan(graph, stamp, found, &links, &owners, &versions);
         }
-        let pairs: Vec<_> = self
+        let mut pairs: Vec<_> = self
             .progress
             .linking
             .pending()
@@ -772,6 +929,8 @@ impl Queue {
             }
             return Ok(None);
         }
+        let scheduled = pairs.len();
+        self.fill_junctions(&nodes, &owners, &versions, &mut pairs);
         let ids: BTreeSet<_> = pairs.iter().flat_map(|p| [&p.a, &p.b]).collect();
         let paths: BTreeSet<_> = ids
             .iter()
@@ -797,6 +956,7 @@ impl Queue {
         let job = json!({"phase":"link","path":path,"token":token,"context":context,
             "pairs":inputs,"content":"","kinds":[]});
         let batch = LinkClaim {
+            extra: pairs.len() - scheduled,
             pairs,
             expected,
             paths,
@@ -872,11 +1032,13 @@ impl Queue {
             .map(|p| (p.key(), p.revision.clone()))
             .collect();
         for (p, state) in next {
-            self.progress
+            let task = self
+                .progress
                 .files
                 .get_mut(&p)
-                .context("Source task missing")?
-                .state = state;
+                .context("Source task missing")?;
+            task.finish_junctions(&reviewed);
+            task.state = state;
         }
         let l = &mut self.progress.linking;
         l.failures.retain(|key, _| !reviewed.contains_key(key));
@@ -912,7 +1074,10 @@ impl Queue {
     pub(super) fn fail_links(&mut self, reason: &str) -> Result<()> {
         let claim = self.progress.claim.take().context("Missing link job")?;
         let batch = claim.linking.context("Expected a link job")?;
-        for pair in batch.pairs {
+        // Only ordinary pairs own retries or failures. A junction may
+        // travel along again, but can never wake the queue by itself.
+        let scheduled = batch.pairs.len().saturating_sub(batch.extra);
+        for pair in batch.pairs.into_iter().take(scheduled) {
             let failures = &mut self.progress.linking.failures;
             let attempts = failures.get(&pair.key()).map_or(0, |f| f.attempts);
             let due = matches!(reason, "failed" | "timeout")
@@ -968,4 +1133,106 @@ fn ranking_upgrade_discards_only_the_old_plan() {
     checkpoint.refresh_ranking();
     assert!(checkpoint.plan.is_none());
     assert_eq!(checkpoint.decided[&key("a", "b")], "same-evidence");
+}
+
+#[test]
+fn only_confirmed_causes_with_both_evidence_revisions_intact_survive_rewording() {
+    let owners = BTreeMap::from([("a".into(), "first".into()), ("b".into(), "second".into())]);
+    let versions = BTreeMap::from([("a".into(), "pressure".into()), ("b".into(), "stop".into())]);
+    for (relationship, prior_a, prior_b, protected) in [
+        ("causes", "pressure", "shutdown", true),
+        ("causes", "drop", "shutdown", true),
+        ("causes", "correction", "shutdown", false),
+        ("causes", "pressure", "unverified", false),
+        ("supports", "pressure", "shutdown", false),
+    ] {
+        let mut progress = LinkProgress::default();
+        progress
+            .decided
+            .insert(key("a", "b"), revision(prior_a, prior_b));
+        progress.reworded.insert("b".into(), "shutdown".into());
+        if prior_a == "drop" {
+            progress.reworded.insert("a".into(), "drop".into());
+        }
+        progress.replan(
+            1,
+            None,
+            Default::default(),
+            &[("b", "a", relationship)],
+            &owners,
+            &versions,
+        );
+        assert!(progress.reworded.is_empty());
+        assert_eq!(progress.pending().next().is_none(), protected);
+        assert_eq!(
+            progress.decided[&key("a", "b")] == revision("pressure", "stop"),
+            protected
+        );
+    }
+}
+
+#[test]
+fn ambiguous_junctions_use_only_spare_batch_slots_without_revisiting_decisions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    let mut queue = Queue::open(&tmp.path().join("home"), &root, "p", "provider").unwrap();
+    let mut owners = BTreeMap::new();
+    let mut versions = BTreeMap::new();
+    let mut nodes = Vec::new();
+    for id in ["a", "b", "c", "d"] {
+        let path = format!("sources/{id}.md");
+        owners.insert(id.into(), path.clone());
+        versions.insert(id.into(), id.into());
+        nodes.push(OrganizerContextNode {
+            id: id.into(),
+            kind: "fact".into(),
+            content: id.into(),
+            owned: true,
+            sources: vec![format!("{path}#L1")],
+            edges: Vec::new(),
+        });
+    }
+    let task = queue
+        .progress
+        .files
+        .entry("sources/a.md".into())
+        .or_default();
+    task.junctions.insert(("a".into(), "b".into()));
+    task.junctions.insert(("a".into(), "c".into()));
+    queue
+        .progress
+        .linking
+        .decided
+        .insert(key("b", "a"), revision("a", "b"));
+    let normal = Pair::new("d".into(), "c".into(), &versions);
+    for (count, expected) in [(0, 0), (1, 2), (BATCH - 1, BATCH), (BATCH, BATCH)] {
+        let mut batch = vec![normal.clone(); count];
+        queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+        assert_eq!(batch.len(), expected);
+        if count < expected {
+            assert_eq!(batch.last().unwrap().key(), key("a", "c"));
+        }
+        assert!(queue.progress.linking.pending().next().is_none());
+    }
+    nodes[2].owned = false;
+    let mut batch = vec![normal];
+    queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+    assert_eq!(batch.len(), 1);
+}
+
+#[test]
+fn completing_one_junction_keeps_other_hints_and_independent_findings() {
+    let mut task = Task {
+        junctions: BTreeSet::from([("a".into(), "b".into()), ("a".into(), "c".into())]),
+        review: vec!["#a".into(), "#b".into(), "#c".into(), "note".into()],
+        independent_reviews: BTreeSet::from(["c".into()]),
+        ..Task::default()
+    };
+    task.finish_junctions(&BTreeMap::from([(key("b", "a"), "first".into())]));
+    assert_eq!(task.review, ["#a", "#c", "note"]);
+    task.finish_junctions(&BTreeMap::from([(key("a", "c"), "second".into())]));
+    assert_eq!(task.review, ["#c", "note"]);
+    assert!(task.junctions.is_empty());
+    assert!(task.independent_reviews.is_empty());
 }

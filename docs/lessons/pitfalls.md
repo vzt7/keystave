@@ -308,7 +308,7 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - Inline display overrides `.ap-msg` flex layout. Style `<pi-*>` elements in `agent.css`. Guarded by `workbench.test.ts`.
 
 ### [PIT-78] Valid organizer calls fail on coalesced SSE deltas
-- Join only index-zero argument fragments of the same named call. Reject parallel calls and truncated streams. Guarded by `agentRelay.test.ts`.
+- Join index-zero fragments of one named call. Reject parallel or truncated calls. See `agentRelay.test.ts`.
 
 ### [PIT-77] Late jumps steal focus
 - Cancel on takeover, even before the first tool. See `AgentGuideIsland.test.tsx`.
@@ -347,9 +347,7 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - Guards include `external_edits.rs`, `workbench_sync.rs`, `what_if_sync.rs` and `ipc.test.tsx`.
 
 ### [PIT-54] Silent overwrite or lost undo
-- **Cause**: Reused IDs, partial writes, unchecked undo and destructive rebuilds.
-- **Rule**: Enforce [ID ownership](../standards/schemas-and-modes.md) and [recoverable writes](../arch/storage-and-bitemporal.md).
-- **Guard**: `node_identity.rs`, `write_atomicity.rs`, `undo_conflicts.rs`, `rebuild_history.rs`, `document_history.rs`.
+- Check [IDs](../standards/schemas-and-modes.md), [writes, undo and rebuilds](../arch/storage-and-bitemporal.md). See `node_identity.rs`, `write_atomicity.rs`, `undo_conflicts.rs`, `rebuild_history.rs`, `document_history.rs`.
 
 ### [PIT-56] Delayed actions follow a project switch
 - Pin the [origin](../standards/ipc-and-mcp-contracts.md) before yielding. Guards include `ipc_contract_tests.rs` and `piLlmStream.test.ts`.
@@ -416,3 +414,6 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 
 ### [PIT-79] Local discovery looks like a saved model
 - Keep suggestions separate from the selection. Guards in `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.
+
+### [PIT-80] Replays lose causal steps
+- Check passages and hops. See `organizer_evidence.rs` and `organizer_occurrences.rs`.

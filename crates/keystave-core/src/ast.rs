@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -1662,7 +1662,7 @@ pub(crate) fn weave_case_nodes(
             }
         }
 
-        let (_, _, body) = split_frontmatter(raw)?;
+        let (_, body_start, body) = split_frontmatter(raw)?;
         let newline = if raw.trim_start_matches('\u{feff}').starts_with("---\r\n") {
             "\r\n"
         } else {
@@ -1678,15 +1678,31 @@ pub(crate) fn weave_case_nodes(
             out.push_str(newline);
         }
 
-        let mut body_lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
+        // Parsed positions already exclude examples inside fences and comments.
+        // Resolve against the original document so adding metadata to one node
+        // cannot shift the positions of later nodes in a large batch.
+        let mut positions = HashMap::with_capacity(parsed.nodes.len());
+        for node in &parsed.nodes {
+            positions
+                .entry(node.id.as_str())
+                .or_insert(node.line_number - body_start);
+        }
+        let mut body_lines: Vec<String> = body.lines().map(str::to_owned).collect();
+        let mut replacements = BTreeMap::<usize, (usize, Vec<String>)>::new();
         let mut remaining_new_nodes: Vec<&AstNode> = Vec::new();
 
         for node in nodes_to_upsert {
             let target_id = normalize_node_id(&node.id);
-            if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &target_id) {
+            if let Some(&start) = positions.get(target_id.as_str()) {
+                let end = node_block_end(&body_lines, start);
                 let replacement = if inherit_defaults {
                     let mut merged = node.clone();
-                    if let Some(old) = parse_node_block(&body_lines[start_idx..end_idx]) {
+                    // Preserve sequential defaults for callers of the public AST
+                    // helper that supply several edits to the same node.
+                    let prior = replacements
+                        .get(&start)
+                        .map_or(&body_lines[start..end], |(_, lines)| lines.as_slice());
+                    if let Some(old) = parse_node_block(prior) {
                         if merged.sources.is_empty() {
                             merged.sources = old.sources;
                         }
@@ -1699,10 +1715,24 @@ pub(crate) fn weave_case_nodes(
                 } else {
                     node.to_markdown_lines()
                 };
-                body_lines.splice(start_idx..end_idx, replacement);
+                replacements.insert(start, (end, replacement));
             } else {
                 remaining_new_nodes.push(node);
             }
+        }
+
+        if !replacements.is_empty() {
+            let mut updated = Vec::with_capacity(body_lines.len());
+            let mut original = body_lines.into_iter();
+            let mut cursor = 0;
+            for (start, (end, replacement)) in replacements {
+                updated.extend(original.by_ref().take(start - cursor));
+                original.nth(end - start - 1);
+                updated.extend(replacement);
+                cursor = end;
+            }
+            updated.extend(original);
+            body_lines = updated;
         }
 
         if !remaining_new_nodes.is_empty() {
@@ -1981,28 +2011,32 @@ fn find_node_line_span(lines: &[String], target_id: &str) -> Option<(usize, usiz
         if trimmed.starts_with("- [") {
             if let Some(node) = parse_node_declaration_line(trimmed, None, idx + 1) {
                 if node.id == target_id {
-                    let mut end_idx = idx + 1;
-                    // Match the parser: blank lines may separate metadata, but
-                    // an ordinary indented list item is prose outside this block.
-                    for (i, next) in lines.iter().enumerate().skip(idx + 1) {
-                        let next = next.trim_end();
-                        if next.is_empty() {
-                            continue;
-                        }
-                        if !(next.starts_with("  - ") || next.starts_with("\t- "))
-                            || (parse_inline_edge_line(next.trim_start()).is_none()
-                                && parse_inline_source_line(next.trim_start()).is_none())
-                        {
-                            break;
-                        }
-                        end_idx = i + 1;
-                    }
-                    return Some((idx, end_idx));
+                    return Some((idx, node_block_end(lines, idx)));
                 }
             }
         }
     }
     None
+}
+
+fn node_block_end(lines: &[String], start: usize) -> usize {
+    let mut end = start + 1;
+    // Match the parser: blank lines may separate metadata, but
+    // an ordinary indented list item is prose outside this block.
+    for (i, next) in lines.iter().enumerate().skip(start + 1) {
+        let next = next.trim_end();
+        if next.is_empty() {
+            continue;
+        }
+        if !(next.starts_with("  - ") || next.starts_with("\t- "))
+            || (parse_inline_edge_line(next.trim_start()).is_none()
+                && parse_inline_source_line(next.trim_start()).is_none())
+        {
+            break;
+        }
+        end = i + 1;
+    }
+    end
 }
 
 fn find_section_insert_index(lines: &[String], section_title: &str) -> Option<usize> {
@@ -2035,6 +2069,75 @@ fn find_section_insert_index(lines: &[String], section_title: &str) -> Option<us
         Some(last_non_empty_in_section)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod batch_case_tests {
+    use super::*;
+
+    #[test]
+    fn out_of_order_replacements_leave_examples_prose_and_blank_lines_intact() {
+        let original = concat!(
+            "\u{feff}---\n# keep this comment\ntitle: Example\ncase_id: c1\n---\n",
+            "## Notes\n~~~md\n- [fact] #a Example\n~~~\n",
+            "<!--\n- [fact] #b Example\n-->\n",
+            "- [fact] #a Original\n\n  - @source: sources/a.md#L1\n",
+            "\n  - prose\n- [ ] task\n",
+            "- [fact] #b Old result\n  - <- causes: #a\n",
+            "\n## Other\nKeep this section.\n",
+        )
+        .replace('\n', "\r\n");
+        let parsed = parse_case_markdown(&original).unwrap();
+        let mut a = parsed.nodes[0].clone();
+        a.content = "First".into();
+        a.sources.push("sources/a.md#L3".into());
+        let mut b = parsed.nodes[1].clone();
+        b.content = "Second".into();
+        b.edge_groups.clear();
+        let mut c = b.clone();
+        c.id = "c".into();
+        c.content = "New".into();
+        let actual = weave_case_nodes(
+            Some(&original),
+            "c1",
+            None,
+            Some("Notes"),
+            &[b, c, a],
+            false,
+        )
+        .unwrap();
+        let expected = original
+            .replace(
+                "Original\r\n\r\n  - @source: sources/a.md#L1",
+                "First\r\n  - @source: sources/a.md#L1\r\n  - @source: sources/a.md#L3",
+            )
+            .replace(
+                "Old result\r\n  - <- causes: #a",
+                "Second\r\n- [fact] #c New",
+            );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn repeated_ast_edits_inherit_defaults_from_the_most_recent_edit() {
+        let original =
+            "---\ncase_id: c1\ntitle: Example\n---\n- [fact] #a (settled, stale) Original\n";
+        let mut first = parse_case_markdown(original).unwrap().nodes.remove(0);
+        first.sources.push("sources/a.md#L2".into());
+        let mut last = first.clone();
+        last.id = "#a".into();
+        last.sources.clear();
+        last.content = "Last".into();
+        last.status = NodeStatus::Active;
+        last.maturity = None;
+        let actual =
+            weave_upsert_into_case_markdown(Some(original), "c1", None, None, &[first, last])
+                .unwrap();
+        assert_eq!(
+            actual,
+            original.replace("Original", "Last\n  - @source: sources/a.md#L2")
+        );
     }
 }
 

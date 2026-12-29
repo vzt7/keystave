@@ -1,10 +1,10 @@
 //! Evidence equivalence is only for causal replay. Leases, external moves
 //! and link review continue to require the exact source bytes.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::{fingerprint, invalid, Cases, OrganizerResult, Result, Vault};
+use super::{fingerprint, invalid, Cases, OrganizerResult, OrganizerState, Result, Vault};
 use crate::vault::source_line_bounds;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -14,45 +14,177 @@ pub(super) struct Evidence {
     // from physical line numbers. Never serialize a map of the whole file.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     counts: BTreeMap<usize, usize>,
+    // Share a single stamp across all points that cite the same passage.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    passages: BTreeMap<String, Passage>,
 }
 
-pub(super) struct SourceLines {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct Passage {
+    first: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rest: Option<String>,
+}
+
+impl Passage {
+    fn stamp(lines: &[&str]) -> Self {
+        let first = blake3::hash(lines[0].as_bytes()).to_hex().to_string();
+        let rest = (lines.len() > 1).then(|| normalized_digest(&lines[1..]));
+        Self { first, rest }
+    }
+}
+
+fn normalized_digest(lines: &[&str]) -> String {
+    let mut hash = blake3::Hasher::new();
+    for line in lines {
+        hash.update(line.as_bytes());
+        hash.update(b"\n");
+    }
+    hash.finalize().to_hex().to_string()
+}
+
+pub(super) struct Verified {
+    pub same_note: bool,
+    pub citations: BTreeMap<String, String>,
+}
+
+pub(super) struct SourceLines<'a> {
+    text: Vec<&'a str>,
     digest: String,
     nonblank: Vec<usize>,
 }
 
-impl SourceLines {
-    pub(super) fn new(lines: &[&str]) -> Self {
-        let mut hasher = blake3::Hasher::new();
+impl<'a> SourceLines<'a> {
+    pub(super) fn new(lines: &[&'a str]) -> Self {
+        let mut text = Vec::new();
         let mut nonblank = Vec::new();
         for (i, line) in lines.iter().enumerate() {
-            let text = line.trim();
-            if !text.is_empty() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
                 nonblank.push(i + 1);
-                hasher.update(text.as_bytes());
-                hasher.update(b"\n");
+                text.push(trimmed);
             }
         }
         Self {
-            digest: hasher.finalize().to_hex().to_string(),
+            digest: normalized_digest(&text),
+            text,
             nonblank,
         }
     }
 
-    pub(super) fn matches(&self, old: &Evidence) -> bool {
-        self.digest == old.digest
+    pub(super) fn verify(
+        &self,
+        old: &OrganizerState,
+        cases: &Cases,
+        path: &str,
+        raw_digest: &str,
+        lines: &[&str],
+    ) -> Result<Verified> {
+        let exact = raw_digest == old.source_digest;
+        let same_note = exact
+            || (!old.fingerprints.is_empty()
+                && match &old.evidence {
+                    Some(ev) => ev.digest == self.digest,
+                    None => legacy_line_endings(lines, &old.source_digest),
+                });
+        let mut citations = BTreeMap::new();
+        let mut matched = BTreeMap::new();
+        if let Some(ev) = old
+            .evidence
+            .as_ref()
+            .filter(|ev| !same_note && !ev.passages.is_empty())
+        {
+            // One scan over the edited note. Prefer the original position.
+            // Do not guess which repeated line moved when the anchor no longer matches.
+            let mut positions: HashMap<_, _> = ev
+                .passages
+                .values()
+                .filter_map(|s| blake3::Hash::from_hex(&s.first).ok())
+                .map(|hash| (hash, (0usize, 0usize)))
+                .collect();
+            for (i, line) in self.text.iter().enumerate() {
+                if let Some((at, count)) = positions.get_mut(&blake3::hash(line.as_bytes())) {
+                    *at = i;
+                    *count += 1;
+                }
+            }
+            for (range, stamp) in &ev.passages {
+                let span = ev.ordinals(range)?;
+                let Some(len) = span.end.checked_sub(span.start).filter(|n| *n > 0) else {
+                    continue;
+                };
+                let relocated = blake3::Hash::from_hex(&stamp.first)
+                    .ok()
+                    .and_then(|key| positions.get(&key))
+                    .and_then(|&(at, count)| (count == 1).then_some(at));
+                for at in [Some(span.start), relocated].into_iter().flatten() {
+                    let end = at.saturating_add(len);
+                    if self
+                        .text
+                        .get(at..end)
+                        .is_some_and(|slice| Passage::stamp(slice) == *stamp)
+                    {
+                        matched.insert(range.as_str(), self.physical(at..end)?);
+                        break;
+                    }
+                }
+            }
+        }
+        for (id, (_, node)) in &cases.nodes {
+            if old.omitted.contains(id) {
+                continue;
+            }
+            let range = anchor(&node.sources[0])?;
+            let location = if same_note {
+                match &old.evidence {
+                    Some(ev) if !exact => self.physical(ev.ordinals(range)?)?,
+                    None if !exact => {
+                        // Legacy matching only moves trailing whitespace.
+                        // A range that included the deleted blank suffix must shrink.
+                        let (start, end) = source_line_bounds(range, usize::MAX)?;
+                        if end > lines.len() {
+                            let first = self.nonblank.partition_point(|&n| n < start);
+                            self.physical(first..self.nonblank.len())?
+                        } else {
+                            range.to_owned()
+                        }
+                    }
+                    _ => range.to_owned(),
+                }
+            } else if let Some(found) = matched.get(range) {
+                found.clone()
+            } else {
+                continue;
+            };
+            citations.insert(id.clone(), format!("{path}#{location}"));
+        }
+        Ok(Verified {
+            same_note,
+            citations,
+        })
     }
 
     pub(super) fn checkpoint(self, cases: &Cases, omitted: &BTreeSet<String>) -> Result<Evidence> {
         let mut counts = BTreeMap::new();
+        let mut passages = BTreeMap::new();
         for (id, (_, node)) in &cases.nodes {
             if omitted.contains(id) {
                 continue;
             }
             let range = anchor(&node.sources[0])?;
+            if passages.contains_key(range) {
+                continue;
+            }
             let (start, end) = source_line_bounds(range, usize::MAX)?;
-            for line in [start - 1, end] {
-                let count = self.nonblank.partition_point(|&n| n <= line);
+            let before = self.nonblank.partition_point(|&n| n < start);
+            let through = self.nonblank.partition_point(|&n| n <= end);
+            let lines = self
+                .text
+                .get(before..through)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| invalid("unverified passage"))?;
+            passages.insert(range.to_owned(), Passage::stamp(lines));
+            for (line, count) in [(start - 1, before), (end, through)] {
                 if line != count {
                     counts.insert(line, count);
                 }
@@ -61,17 +193,14 @@ impl SourceLines {
         Ok(Evidence {
             digest: self.digest,
             counts,
+            passages,
         })
     }
 
-    // Match the same ordered nonblank lines without trusting the rejected
-    // proposal. A range can include leading or trailing blank lines.
-    fn translate(&self, old: &Evidence, range: &str) -> Result<String> {
-        let (start, end) = source_line_bounds(range, usize::MAX)?;
-        let count = |n| old.counts.get(&n).copied().unwrap_or(n);
+    fn physical(&self, span: std::ops::Range<usize>) -> Result<String> {
         let rows = self
             .nonblank
-            .get(count(start - 1)..count(end))
+            .get(span)
             .filter(|rows| !rows.is_empty())
             .ok_or_else(|| invalid("unverified citation range"))?;
         let (start, end) = (rows[0], rows[rows.len() - 1]);
@@ -83,6 +212,14 @@ impl SourceLines {
     }
 }
 
+impl Evidence {
+    fn ordinals(&self, range: &str) -> Result<std::ops::Range<usize>> {
+        let (start, end) = source_line_bounds(range, usize::MAX)?;
+        let count = |n| self.counts.get(&n).copied().unwrap_or(n);
+        Ok(count(start - 1)..count(end))
+    }
+}
+
 fn anchor(source: &str) -> Result<&str> {
     source
         .rsplit_once('#')
@@ -90,8 +227,9 @@ fn anchor(source: &str) -> Result<&str> {
         .ok_or_else(|| invalid("missing source anchor"))
 }
 
-// Older checkpoints have only a raw digest. Compare a bounded set of
-// newline conventions, with or without BOM and a final newline.
+// Older checkpoints have only a raw digest. Try common line endings,
+// up to eight trailing breaks, and common editor whitespace suffixes.
+// Hash the body once per convention, reusing the prefix for each suffix.
 pub(super) fn legacy_line_endings(lines: &[&str], prior: &str) -> bool {
     let Some(last) = lines.iter().rposition(|line| !line.trim().is_empty()) else {
         return false;
@@ -100,16 +238,26 @@ pub(super) fn legacy_line_endings(lines: &[&str], prior: &str) -> bool {
         for ending in ["\n", "\r\n"] {
             let mut hash = blake3::Hasher::new();
             hash.update(prefix.as_bytes());
-            for (i, line) in lines[..=last].iter().enumerate() {
-                if i > 0 {
-                    hash.update(ending.as_bytes());
-                }
+            for line in &lines[..last] {
                 hash.update(line.as_bytes());
+                hash.update(ending.as_bytes());
             }
-            if hash.finalize().to_hex().as_str() == prior
-                || hash.update(ending.as_bytes()).finalize().to_hex().as_str() == prior
-            {
-                return true;
+            let body = lines[last].trim_end();
+            hash.update(body.as_bytes());
+            let suffix = &lines[last][body.len()..];
+            for pad in [suffix, "", " ", "  ", "\t"] {
+                // Editors can use a different convention at EOF than
+                // earlier in the file. Bound work even on all-blank tails.
+                for last_break in [b"\n".as_slice(), b"\r\n".as_slice()] {
+                    let mut trial = hash.clone();
+                    trial.update(pad.as_bytes());
+                    for _ in 0..=8 {
+                        if trial.finalize().to_hex().as_str() == prior {
+                            return true;
+                        }
+                        trial.update(last_break);
+                    }
+                }
             }
         }
     }
@@ -125,21 +273,18 @@ impl OrganizerResult {
         cases: &mut Cases,
         path: &str,
         source_digest: String,
-        lines: SourceLines,
+        lines: SourceLines<'_>,
+        verified: &Verified,
     ) -> Result<()> {
         if self.state.path != path || self.state.source_digest != source_digest {
             let mut updates = BTreeMap::<String, Vec<_>>::new();
             for (case, original) in cases.nodes.values() {
                 let range = anchor(&original.sources[0])?;
-                let citation = match &self.state.evidence {
-                    Some(old)
-                        if self.state.source_digest != source_digest
-                            && !self.state.omitted.contains(&original.id) =>
-                    {
-                        format!("{path}#{}", lines.translate(old, range)?)
-                    }
-                    _ => format!("{path}#{range}"),
-                };
+                let citation = verified
+                    .citations
+                    .get(&original.id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{path}#{range}"));
                 if citation != original.sources[0] {
                     let mut prior = original.to_upsert_node_input();
                     prior.sources = vec![citation];
@@ -158,6 +303,75 @@ impl OrganizerResult {
         self.state.path = path.to_owned();
         self.state.source_digest = source_digest;
         self.state.evidence = Some(lines.checkpoint(cases, &self.state.omitted)?);
+        Ok(())
+    }
+}
+
+impl Verified {
+    // IDs and an unchanged edge are insufficient if its labels trade
+    // places, collapse or change to other events in the same passage.
+    // Restrict literal substitution checks to extractive labels. A normal
+    // paraphrase need not contain the previous label verbatim.
+    pub(super) fn protect_identities(
+        &self,
+        cases: &Cases,
+        updates: &BTreeMap<String, Vec<super::UpsertNodeInput>>,
+        lines: &[&str],
+        retained: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        let mut edits = HashMap::new();
+        for update in updates.values().flatten() {
+            let Some(citation) = self.citations.get(&update.id) else {
+                continue;
+            };
+            let old = &cases.nodes[&update.id].1;
+            if old.content == update.content {
+                continue;
+            }
+            let (start, end) = source_line_bounds(anchor(citation)?, lines.len())?;
+            let cited = &lines[start - 1..end];
+            let literal = |text: &str| cited.iter().any(|line| line.contains(text));
+            let substituted = !old.content.contains(&update.content)
+                && !update.content.contains(&old.content)
+                && literal(&old.content)
+                && literal(&update.content);
+            edits.insert(update.id.as_str(), (update.content.as_str(), substituted));
+        }
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let label = |node: &'_ super::AstNode| edits.get(node.id.as_str()).copied();
+        for (effect, (_, to)) in &cases.nodes {
+            if !self.citations.contains_key(effect) {
+                continue;
+            }
+            let new_to = label(to);
+            for target in to
+                .edge_groups
+                .iter()
+                .filter(|g| g.relation == crate::EdgeRelation::Causes)
+                .flat_map(|g| &g.target_ids)
+            {
+                if !self.citations.contains_key(target) {
+                    continue;
+                }
+                let from = &cases.nodes[target].1;
+                let new_from = label(from);
+                if new_from.is_none() && new_to.is_none() {
+                    continue;
+                }
+                let (a, changed_a) = new_from.unwrap_or((&from.content, false));
+                let (b, changed_b) = new_to.unwrap_or((&to.content, false));
+                if changed_a
+                    || changed_b
+                    || (from.content != to.content
+                        && (a == b || a == to.content || b == from.content))
+                {
+                    retained.insert(target.clone());
+                    retained.insert(effect.clone());
+                }
+            }
+        }
         Ok(())
     }
 }

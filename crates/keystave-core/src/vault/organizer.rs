@@ -19,6 +19,7 @@ use crate::{
 mod causality;
 mod evidence;
 mod links;
+mod occurrences;
 mod topics;
 use evidence::{Evidence, SourceLines};
 pub use links::{organizer_revision, OrganizerLink};
@@ -103,6 +104,10 @@ impl OrganizerState {
         &self.path
     }
 
+    pub fn source_digest(&self) -> &str {
+        &self.source_digest
+    }
+
     /// Only for a committed vault move that rewrote the citations. The
     /// fingerprint keeps the anchor and all node fields except this prefix.
     pub fn follow_source_move(&mut self, old: &str, new: &str) {
@@ -133,6 +138,18 @@ pub struct OrganizerResult {
     /// verified retrieval terms, nominations and list of supported points.
     #[serde(skip)]
     pub preserve_evidence: bool,
+    /// Prior revisions of reworded points with unchanged source evidence.
+    #[serde(skip)]
+    pub unchanged_evidence: BTreeMap<String, String>,
+    /// The old point IDs still supported by the same source passage.
+    #[serde(skip)]
+    pub verified_endpoints: BTreeSet<String>,
+    /// Prior endpoints retained while applying unrelated changes.
+    #[serde(skip)]
+    pub retained: BTreeSet<String>,
+    /// Ambiguous continuations may use spare capacity in an existing review.
+    #[serde(skip)]
+    pub junctions: BTreeSet<(String, String)>,
 }
 
 impl OrganizerResult {
@@ -146,7 +163,11 @@ impl OrganizerResult {
             candidates: BTreeSet::new(),
             edges: 0,
             review: review.into_iter().collect(),
-            preserve_evidence: false,
+            preserve_evidence: true,
+            unchanged_evidence: BTreeMap::new(),
+            verified_endpoints: BTreeSet::new(),
+            retained: BTreeSet::new(),
+            junctions: BTreeSet::new(),
         }
     }
 }
@@ -539,19 +560,16 @@ impl Vault {
             };
             by_text.entry(text).or_insert(item);
         }
-        let evidence = (!prior_causes.is_empty()).then(|| SourceLines::new(&lines));
-        if let Some(current) = &evidence {
-            if source_digest != state.source_digest {
-                let same = match &state.evidence {
-                    Some(old) => current.matches(old),
-                    None => evidence::legacy_line_endings(&lines, &state.source_digest),
-                };
-                if !same {
-                    prior_causes.clear();
-                }
-            }
-        }
-        let local_causes = self.new_causal_occurrences(&proposal, &by_text, state)?;
+        let evidence = SourceLines::new(&lines);
+        let verified = evidence.verify(state, &baseline.cases, path, &source_digest, &lines)?;
+        // An edit elsewhere in a long note cannot withdraw a cited hop.
+        // Only the current evidence is authoritative for an actual correction.
+        prior_causes.retain(|effect, causes| {
+            causes.retain(|id| verified.citations.contains_key(*id));
+            !causes.is_empty() && verified.citations.contains_key(*effect)
+        });
+        let local_causes =
+            self.new_causal_occurrences(&proposal, &mut by_text, &baseline.context, state)?;
         let mut aliases = BTreeMap::new();
         let mut sources = BTreeMap::new();
         let mut ids = BTreeSet::new();
@@ -627,8 +645,9 @@ impl Vault {
         let mut updates = BTreeMap::<String, Vec<_>>::new();
         let mut destinations = BTreeMap::new();
         let mut node_ids = Vec::new();
-        let mut edges = 0;
-        let mut has_causes = false;
+        let mut unchanged_evidence = BTreeMap::new();
+        let mut verified_endpoints = BTreeSet::new();
+        let mut retained = BTreeSet::new();
         let mut candidates = BTreeSet::new();
         let mut seen_links = self.retained_links(&sources)?;
         // Reserve pairs before resolving edges in either direction. A precise
@@ -660,6 +679,17 @@ impl Vault {
             let case = baseline.cases.destination(self, &id, &node.topic)?;
             node_ids.push(id.clone());
             destinations.insert(id.clone(), case.clone());
+            // A provider can repeat an old line number that still happens to
+            // point to a valid but unrelated line after a shift.
+            if let (Some(previous), Some(verified_source)) = (old, verified.citations.get(&id)) {
+                if sources.get(&id) != Some(verified_source)
+                    && (verified.same_note
+                        || (previous.content == node.content.trim()
+                            && previous.sources.first() != Some(verified_source)))
+                {
+                    sources.insert(id.clone(), verified_source.clone());
+                }
+            }
             let mut input = UpsertNodeInput {
                 id: id.clone(),
                 kind: normalize_kind(&node.kind),
@@ -675,7 +705,16 @@ impl Vault {
                 &mut seen_links,
                 &mut candidates,
             )?;
-            has_causes |= !input.causes.is_empty();
+            if let Some(previous) = old {
+                if previous.kind == input.kind
+                    && verified.citations.get(&id) == input.sources.first()
+                {
+                    verified_endpoints.insert(id.clone());
+                    if previous.content != input.content {
+                        unchanged_evidence.insert(id.clone(), organizer_revision(previous));
+                    }
+                }
+            }
             if let Some(previous) = prior_causes.get_mut(id.as_str()) {
                 for cause in &input.causes {
                     if sources.contains_key(cause) {
@@ -692,7 +731,6 @@ impl Vault {
                     positive_group(&mut input, &edge.relation)?.push(edge.target.clone());
                 }
             }
-            edges += targets.len();
             if old.is_some_and(|previous| {
                 previous.content == input.content
                     && previous.kind == input.kind
@@ -708,36 +746,66 @@ impl Vault {
             updates.entry(case).or_default().push(input);
         }
 
+        verified.protect_identities(&baseline.cases, &updates, &lines, &mut retained)?;
+
         // Missing nodes may still be referenced elsewhere. Keep their text
         // and IDs, and flag the ambiguous evidence for human review.
-        let omitted: BTreeSet<_> = state
+        let mut omitted: BTreeSet<_> = state
             .fingerprints
             .keys()
             .filter(|id| !ids.contains(*id))
             .cloned()
             .collect();
         baseline.review.extend(omitted.iter().cloned());
-        // Compare resolved IDs in order, including omitted endpoints. Hold
-        // the proposal atomically rather than guessing at a merged cause.
+        // Compare resolved IDs in order, including omitted endpoints.
         prior_causes.retain(|_, causes| !causes.is_empty());
         if !prior_causes.is_empty() {
             causality::accept_refinements(&mut prior_causes, &updates, &sources, state);
         }
-        if !prior_causes.is_empty() {
-            for (effect, causes) in prior_causes {
-                baseline.review.insert(effect.to_owned());
-                baseline
-                    .review
-                    .extend(causes.into_iter().map(str::to_owned));
-            }
-            let mut held = OrganizerResult {
-                preserve_evidence: true,
-                ..OrganizerResult::held(state, baseline.review)
-            };
-            if let Some(evidence) = evidence {
-                held.refresh_citations(self, &mut baseline.cases, path, source_digest, evidence)?;
-            }
+        for (effect, causes) in prior_causes {
+            retained.insert(effect.to_owned());
+            retained.extend(causes.into_iter().map(str::to_owned));
+        }
+        baseline.review.extend(retained.iter().cloned());
+        if !retained.is_empty() && verified.same_note {
+            let mut held = OrganizerResult::held(state, baseline.review);
+            held.refresh_citations(
+                self,
+                &mut baseline.cases,
+                path,
+                source_digest,
+                evidence,
+                &verified,
+            )?;
             return Ok(held);
+        }
+
+        local_causes.review(&aliases, &mut baseline.review);
+        let mut junctions = local_causes.bridges(&aliases);
+        if !retained.is_empty() {
+            // On a partial edit retain disputed endpoints including omitted
+            // ones. Still commit independent facts in the same undo batch.
+            updates.retain(|_, nodes| {
+                nodes.retain(|n| !retained.contains(&n.id));
+                !nodes.is_empty()
+            });
+            candidates.retain(|(id, _)| !retained.contains(id));
+            junctions.retain(|(id, _)| !retained.contains(id));
+            unchanged_evidence.retain(|id, _| !retained.contains(id));
+            for id in &retained {
+                if omitted.remove(id) {
+                    node_ids.push(id.clone());
+                }
+                verified_endpoints.insert(id.clone());
+                let (case, original) = &baseline.cases.nodes[id];
+                let citation = &verified.citations[id];
+                if citation != &original.sources[0] {
+                    let mut prior = original.to_upsert_node_input();
+                    prior.sources = vec![citation.clone()];
+                    updates.entry(case.clone()).or_default().push(prior);
+                }
+                destinations.insert(id.clone(), case.clone());
+            }
         }
         // The entire old node, including every edge, matched the trusted
         // fingerprint. Hand-authored relations cannot reach here.
@@ -748,15 +816,12 @@ impl Vault {
         next.omitted = omitted;
         next.path = path.to_owned();
         next.source_digest = source_digest;
-        next.evidence = if has_causes {
-            Some(
-                evidence
-                    .unwrap_or_else(|| SourceLines::new(&lines))
-                    .checkpoint(&baseline.cases, &next.omitted)?,
-            )
-        } else {
+        next.evidence = if baseline.cases.nodes.is_empty() {
             None
+        } else {
+            Some(evidence.checkpoint(&baseline.cases, &next.omitted)?)
         };
+        let mut edges = 0;
         for (id, case) in destinations {
             let (_, node) = baseline
                 .cases
@@ -764,6 +829,11 @@ impl Vault {
                 .get(&id)
                 .filter(|(actual, _)| actual == &case)
                 .ok_or_else(|| invalid("missing resulting node"))?;
+            edges += node
+                .edge_groups
+                .iter()
+                .map(|group| group.target_ids.len())
+                .sum::<usize>();
             let hash =
                 fingerprint(node, path, &case)?.ok_or_else(|| invalid("unverified result"))?;
             next.fingerprints.insert(id, hash);
@@ -782,79 +852,11 @@ impl Vault {
             edges,
             review: baseline.review.into_iter().collect(),
             preserve_evidence: false,
+            unchanged_evidence,
+            verified_endpoints,
+            retained,
+            junctions,
         })
-    }
-
-    // A read-only match cannot carry a new explanation from this source.
-    // Compare only proposed causal pairs that collide with another note.
-    // Explicit references by ID still go through cross-note review.
-    fn new_causal_occurrences<'a>(
-        &self,
-        proposal: &OrganizerProposal,
-        by_text: &BTreeMap<(String, &str), &'a OrganizerContextNode>,
-        state: &OrganizerState,
-    ) -> Result<BTreeSet<&'a str>> {
-        let mut local = BTreeSet::new();
-        if by_text.values().all(|item| item.owned)
-            || !proposal
-                .nodes
-                .iter()
-                .any(|n| n.edges.iter().any(|e| e.relation == "causes"))
-        {
-            return Ok(local);
-        }
-        let matches: BTreeMap<_, _> = proposal
-            .nodes
-            .iter()
-            .filter_map(|n| {
-                let item = by_text.get(&(normalize_kind(&n.kind), n.content.trim()))?;
-                (!item.owned && !state.fingerprints.contains_key(&n.key))
-                    .then_some((n.key.as_str(), item.id.as_str()))
-            })
-            .collect();
-        if matches.is_empty() {
-            return Ok(local);
-        }
-        let mut known = self.db.connection().prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM edges WHERE branch_id='main'
-             AND relation='CAUSES' AND source_id=?1 AND target_id=?2)",
-        )?;
-        // If a new step needs a local occurrence of A, every repeated hop
-        // attached to A in this proposal needs that same occurrence. Use
-        // matched IDs so aliases for the same point cannot split the path.
-        let mut repeated = BTreeMap::<&str, Vec<&str>>::new();
-        for node in &proposal.nodes {
-            for edge in node.edges.iter().filter(|e| e.relation == "causes") {
-                let effect = matches.get(node.key.as_str()).copied();
-                let cause = matches.get(edge.target.as_str()).copied();
-                if let Some(effect) = effect {
-                    if known.query_row([cause.unwrap_or(&edge.target), effect], |r| {
-                        r.get::<_, bool>(0)
-                    })? {
-                        if let Some(cause) = cause {
-                            repeated.entry(cause).or_default().push(effect);
-                            repeated.entry(effect).or_default().push(cause);
-                        }
-                        continue;
-                    }
-                    local.insert(effect);
-                }
-                if let Some(cause) = cause {
-                    local.insert(cause);
-                }
-            }
-        }
-        // Only walk explicitly proposed hops. A pure repetition has no
-        // seed, and links to read-only IDs still require separate review.
-        let mut pending: Vec<_> = local.iter().copied().collect();
-        while let Some(id) = pending.pop() {
-            for neighbor in repeated.remove(id).unwrap_or_default() {
-                if local.insert(neighbor) {
-                    pending.push(neighbor);
-                }
-            }
-        }
-        Ok(local)
     }
 }
 

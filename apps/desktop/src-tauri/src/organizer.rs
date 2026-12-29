@@ -335,13 +335,14 @@ pub(super) fn dispatch(
                 .remove("review");
             let proposal = serde_json::from_value(input)?;
             let vault = wb.vault.as_mut().context("No project")?;
-            let committed = vault.apply_organizer_with_matches(
+            let mut committed = vault.apply_organizer_with_matches(
                 &job.path,
                 &job.content,
                 &job.state,
                 proposal,
                 queue.matches(token)?,
             )?;
+            queue.record_evidence(vault, token, &mut committed, concepts)?;
             let mut notes: Vec<_> = committed
                 .review
                 .into_iter()
@@ -355,14 +356,6 @@ pub(super) fn dispatch(
             {
                 notes.insert(0, note.to_owned());
             }
-            queue.record_evidence(
-                vault,
-                token,
-                &committed.aliases,
-                concepts,
-                committed.candidates,
-                committed.preserve_evidence,
-            )?;
             queue.complete(
                 token,
                 committed.state,

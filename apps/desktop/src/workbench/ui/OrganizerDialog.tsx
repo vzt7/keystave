@@ -18,7 +18,7 @@ import { effortOptions, effortStore, getEffort, setEffort } from "../../reasonin
 import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
 import { captureScope, modelIdentity } from "../agent/captureStore.ts";
-import { acknowledgeReview, canRunExtraction, configureOrganizer, enqueueManual, organizerRequirements, pauseOrganizer, organizerStore, retryOrganizer, type Retrieval } from "../agent/organizer.ts";
+import { acknowledgeReview, canRunExtraction, configureOrganizer, enqueueManual, organizerRequirements, pauseOrganizer, organizerStore, resolveCause, retryOrganizer, type CauseDecision, type Retrieval } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -71,20 +71,23 @@ interface Props {
 type Finding = Props["state"]["review"][number];
 const findingKey = (item: Finding) => item.id ?? JSON.stringify([item.path, item.reason]);
 
-function Reviews({ state, snapshot, close, openSource, saving, acknowledge, selected, choose }: Pick<Props, "state" | "snapshot" | "close" | "openSource"> & {
+function Reviews({ state, snapshot, close, openSource, saving, acknowledge, resolve, later, selected, choose }: Pick<Props, "state" | "snapshot" | "close" | "openSource"> & {
   saving: boolean;
   acknowledge: (id: string) => void;
+  resolve: (id: string, decision: CauseDecision) => void;
+  later: () => void;
   selected?: Finding;
   choose: (key: string) => void;
 }) {
   const [limit, setLimit] = useState(20);
   const scope = state.project;
+  const files = useMemo(() => new Set(snapshot.vault_files.map(f => f.rel_path)), [snapshot.vault_files]);
   if (!selected) return <>
     <div className="ks-org-list">
       {state.review.slice(0, limit).map((row, i) =>
         <button type="button" key={row.id ?? i} className="ks-review-row" title={row.path} disabled={saving}
           onClick={() => choose(findingKey(row))}>
-          <span><strong>{row.reason}</strong><small>{row.path}</small></span>
+          <span><strong>{row.cause && row.effect ? `${row.cause.content} → ${row.effect.content}` : row.reason}</strong><small>{row.path}</small></span>
           <Icon name="chevronDown" className="-rotate-90" />
         </button>)}
     </div>
@@ -92,10 +95,45 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, sele
       <Button variant="ghost" size="sm" onClick={() => setLimit(n => n + 20)}>{t("organizer.more")}</Button>
     )}
   </>;
-  const { path, reason, id } = selected;
+  const { path, reason, id, cause, effect, evidence } = selected;
+  if (cause && effect) {
+    const endpoint = (point: typeof cause, label: string) => (
+      <div className="grid min-w-0 gap-1">
+        <small>{label}</small>
+        <strong className="select-text" title={point.id}>{point.content}</strong>
+        {point.sources.map(citation => {
+          const file = citation.replace(/#L\d+(?:-L\d+)?$/, "");
+          return <button type="button" key={citation} className="ks-review-source" title={citation}
+            disabled={saving || !files.has(file)} onClick={() => { close(); openSource(file); }}>
+            <Icon name="sourceNote" /><span>{t("organizer.source")}</span><span className="truncate">{citation}</span>
+          </button>;
+        })}
+      </div>
+    );
+    return (
+      <section className="ks-review-item">
+        <p>{t("organizer.causePending")}</p>
+        {endpoint(cause, t("organizer.reviewCause"))}
+        {endpoint(effect, t("organizer.reviewEffect"))}
+        {evidence && <div className="grid gap-1">
+          <small>{t("organizer.causeEvidence")}</small>
+          <p className="whitespace-pre-wrap select-text">{evidence}</p>
+        </div>}
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          <Button size="sm" variant="ghost" disabled={saving} onClick={later}>{t("organizer.causeLater")}</Button>
+          {id && <>
+            <Button size="sm" variant="outline" className="ml-auto" disabled={saving}
+              onClick={() => resolve(id, "withdraw")}>{t("organizer.causeWithdraw")}</Button>
+            <Button size="sm" variant="outline" disabled={saving}
+              onClick={() => resolve(id, "keep")}>{t("organizer.causeKeep")}</Button>
+          </>}
+        </div>
+      </section>
+    );
+  }
   // Derive review destinations from the actual graph. Model-written review
   // text must never supply navigation instructions or composer text.
-  const available = snapshot.vault_files.some(file => file.rel_path === path);
+  const available = files.has(path);
   const ids = new Set(snapshot.scene.nodes.filter(node => node.branch_id === "main" &&
     node.sources?.some(citation => citation.split("#L", 1)[0] === path)).map(node => node.node_id));
   const first = ids.values().next().value;
@@ -327,7 +365,8 @@ export function OrganizerDialog(props: Props) {
           {screen === "pause" && <p>{tf("organizer.pauseHint", { folder: capture })}</p>}
           {!manualView && screen === "overview" && (browse || (!running && !!state.progress?.links)) &&
             <OrganizerLinks {...props} total={state.progress?.links ?? 0} browse={browse} navigate={setBrowse} />}
-          {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose}
+          {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose} later={back}
+            resolve={(id, decision) => void submit(() => resolveCause(id, decision), state.review.length === 1)}
             acknowledge={id => void submit(() => acknowledgeReview(id), state.review.length === 1)} />}
         </div>
         {settings && <DialogFooter className="ks-org-setup-footer flex-row flex-wrap items-center">

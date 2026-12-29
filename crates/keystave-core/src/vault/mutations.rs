@@ -21,12 +21,14 @@ use crate::router::{StructurerRouter, StructuringContext};
 use super::batch::read_optional;
 use super::{UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault};
 
+pub(super) type CauseRecords = std::collections::BTreeMap<String, Vec<crate::ast::InactiveCause>>;
+
 pub(super) enum CaseWrite<'a> {
     Normal,
     Promotion(Vec<AstNode>),
     /// The organizer inspected this exact case (or its absence) before
     /// deciding which nodes and edges were still safe to update.
-    Organizer(Option<&'a str>),
+    Organizer(Option<&'a str>, &'a CauseRecords),
 }
 
 struct WrittenUpsert {
@@ -112,6 +114,7 @@ impl Vault {
     pub(super) fn write_organizer_cases<'a>(
         &mut self,
         requests: impl IntoIterator<Item = (UpsertCaseRequest, Option<&'a str>)>,
+        records: &CauseRecords,
     ) -> Result<Option<String>> {
         let mut requests = requests.into_iter();
         let Some((first, before)) = requests.next() else {
@@ -119,10 +122,12 @@ impl Vault {
         };
         let start = Instant::now();
         self.validate_tool_sources(&first)?;
-        let mut written = self.write_main(&first, false, None, CaseWrite::Organizer(before))?;
+        let mut written =
+            self.write_main(&first, false, None, CaseWrite::Organizer(before, records))?;
         for (req, before) in requests {
             self.validate_tool_sources(&req)?;
-            let other = self.write_main(&req, false, None, CaseWrite::Organizer(before))?;
+            let other =
+                self.write_main(&req, false, None, CaseWrite::Organizer(before, records))?;
             written.snapshots.extend(other.snapshots);
             written.upserted_node_ids.extend(other.upserted_node_ids);
         }
@@ -140,7 +145,7 @@ impl Vault {
         edit: Option<&NodeEdit>,
         write: CaseWrite<'_>,
     ) -> Result<WrittenUpsert> {
-        let organizer = matches!(write, CaseWrite::Organizer(_));
+        let organizer = matches!(write, CaseWrite::Organizer(..));
         if req.case_id.trim().is_empty()
             && (req.principles.is_empty()
                 || !req.nodes.is_empty()
@@ -190,7 +195,7 @@ impl Vault {
             primary_rel_path = rel_path.clone();
 
             let previous_markdown = read_optional(&case_file)?;
-            if matches!(write, CaseWrite::Organizer(before) if before != previous_markdown.as_deref())
+            if matches!(write, CaseWrite::Organizer(before,_) if before != previous_markdown.as_deref())
             {
                 return Err(KeystaveError::InvalidInput(format!(
                     "Write conflict: {rel_path} changed while organizing"
@@ -235,13 +240,19 @@ impl Vault {
                         if resolved.class == NodeClass::Unclassified {
                             unclassified_set.insert(resolved.kind.clone());
                         }
-                        input.into_merged_ast_node(
+                        let mut ast = input.into_merged_ast_node(
                             resolved.maturity_default,
                             req.section_heading.clone(),
                             existing,
                             edit,
                             req.allow_replace_edges,
-                        )
+                        )?;
+                        if let CaseWrite::Organizer(_, records) = &write {
+                            if let Some(items) = records.get(&ast.id) {
+                                ast.inactive_causes.clone_from(items);
+                            }
+                        }
+                        Ok(ast)
                     })
                     .collect::<Result<_>>()?
             };

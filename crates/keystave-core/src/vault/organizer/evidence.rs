@@ -18,6 +18,8 @@ pub(super) struct Evidence {
     // Share a single stamp across all points that cite the same passage.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     passages: BTreeMap<String, Passage>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ranges: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -29,6 +31,14 @@ struct Passage {
     // in the original note. They can still verify the original position.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unique: Option<bool>,
+    // A repeated account is bound to its section, even at the old line number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    section: Option<String>,
+    // The rarest line is only a lookup key. Always verify the full passage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    landmark: Option<(usize, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
 }
 
 impl Passage {
@@ -73,51 +83,181 @@ fn normalized_digest(lines: &[&str], punctuation: bool) -> String {
     hash.finalize().to_hex().to_string()
 }
 
-// Index a repeated heading's complete passages once per cited length. A
-// template with thousands of identical headings needs no scan per citation.
-#[derive(Default)]
+impl OrganizerState {
+    /// Digest of the cited evidence, independent of its physical line numbers.
+    /// Missing for an omitted point or a pre-index checkpoint.
+    pub fn passage_revision(&self, id: &str) -> Option<&str> {
+        let evidence = self.evidence.as_ref()?;
+        let passage = evidence.passages.get(evidence.ranges.get(id)?)?;
+        Some(passage.revision.as_deref().unwrap_or(&passage.first))
+    }
+}
+
+type Hash = blake3::Hash;
+type Span = std::ops::Range<usize>;
+
+// Single inverted index for all cited lengths. In a log with repeated
+// headings, look up the specific record rather than hashing all windows of
+// every possible size. An identical sentence under another title is not a
+// relocation. A bare caption binds its next line, a Markdown section its body.
 struct Positions {
-    starts: HashMap<blake3::Hash, Vec<usize>>,
-    tails: HashMap<(blake3::Hash, usize), HashMap<String, Option<usize>>>,
+    hashes: Vec<Hash>,
+    sections: Vec<Option<Hash>>,
+    starts: HashMap<Hash, Vec<usize>>,
+    scoped: HashMap<(Hash, Hash), Vec<usize>>,
+}
+
+enum Match {
+    Found(usize),
+    Missing,
+    Ambiguous,
 }
 
 impl Positions {
-    fn unique(&mut self, text: &[&str], stamp: &Passage, len: usize) -> Option<usize> {
-        if self.starts.is_empty() {
-            for (i, line) in text.iter().enumerate() {
-                let head = blake3::hash(passage_line(line, true).as_bytes());
-                self.starts.entry(head).or_default().push(i);
+    fn new(text: &[&str]) -> Self {
+        let mut hashes = Vec::with_capacity(text.len());
+        let mut sections = Vec::with_capacity(text.len());
+        let mut starts = HashMap::<_, Vec<_>>::new();
+        let mut headings = Vec::<(usize, Hash)>::new();
+        let mut caption = None;
+        let nested = |parent: Option<Hash>, hash: Hash| {
+            parent.map_or(hash, |p| {
+                blake3::Hasher::new()
+                    .update(p.as_bytes())
+                    .update(hash.as_bytes())
+                    .finalize()
+            })
+        };
+        for (i, &line) in text.iter().enumerate() {
+            let hash = blake3::hash(passage_line(line, true).as_bytes());
+            hashes.push(hash);
+            starts.entry(hash).or_default().push(i);
+            let title = line.trim_start_matches('#');
+            let level = line.len() - title.len();
+            if (1..=6).contains(&level) && title.starts_with(char::is_whitespace) {
+                // Identical subheadings under different plants are distinct.
+                headings.truncate(headings.partition_point(|(l, _)| *l < level));
+                let parent = headings.last().map(|(_, key)| *key);
+                sections.push(parent);
+                headings.push((level, nested(parent, hash)));
+                caption = None;
+            } else {
+                let section = headings.last().map(|(_, key)| *key);
+                sections.push(caption.or(section));
+                caption = line
+                    .trim_end_matches([':', '：'])
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c.is_whitespace())
+                    .then(|| nested(section, hash));
             }
         }
-        let head = blake3::Hash::from_hex(&stamp.first).ok()?;
-        let starts = self.starts.get(&head)?;
-        if let [at] = starts.as_slice() {
-            // The caller always checks the complete passage at this position.
-            return Some(*at);
-        }
-        let rest = stamp.rest.as_ref()?;
-        let matches = self.tails.entry((head, len)).or_insert_with(|| {
-            let mut matches = HashMap::new();
-            for &start in starts {
-                if let Some(tail) = text.get(start + 1..start.saturating_add(len)) {
-                    matches
-                        .entry(normalized_digest(tail, true))
-                        .and_modify(|at| *at = None)
-                        .or_insert(Some(start));
+        let mut scoped = HashMap::<_, Vec<_>>::new();
+        for (i, scope) in sections.iter().enumerate() {
+            if let Some(section) = scope {
+                if starts[&hashes[i]].len() > 1 {
+                    scoped.entry((*section, hashes[i])).or_default().push(i);
                 }
             }
-            matches
+        }
+        Self {
+            hashes,
+            sections,
+            starts,
+            scoped,
+        }
+    }
+
+    fn stamp(&self, text: &[&str], span: Span) -> Passage {
+        let start = span.start;
+        let lines = &text[span.clone()];
+        let section = self.sections[start].map(|h| h.to_hex().to_string());
+        let first = self.hashes[start].to_hex().to_string();
+        let rest = (lines.len() > 1).then(|| normalized_digest(&lines[1..], true));
+        let revision = (section.is_some() || rest.is_some()).then(|| {
+            let mut h = blake3::Hasher::new();
+            h.update(section.as_deref().unwrap_or("-").as_bytes());
+            h.update(first.as_bytes());
+            if let Some(v) = &rest {
+                h.update(v.as_bytes());
+            }
+            h.finalize().to_hex().to_string()
         });
-        *matches.get(rest)?
+        let pivot = span
+            .min_by_key(|&i| self.starts[&self.hashes[i]].len())
+            .unwrap();
+        let landmark =
+            (pivot != start).then(|| (pivot - start, self.hashes[pivot].to_hex().to_string()));
+        let mut stamp = Passage {
+            first,
+            rest,
+            section,
+            landmark,
+            revision,
+            unique: Some(true),
+        };
+        stamp.unique = Some(matches!(
+            self.locate(text, &stamp, lines.len(), Some(start)),
+            Match::Found(_)
+        ));
+        stamp
+    }
+
+    fn compatible(&self, stamp: &Passage, start: usize) -> bool {
+        stamp
+            .section
+            .as_ref()
+            .is_none_or(|scope| self.sections[start].is_some_and(|h| h.to_hex().as_str() == scope))
+    }
+
+    fn locate(&self, text: &[&str], stamp: &Passage, len: usize, known: Option<usize>) -> Match {
+        let (offset, key) = stamp
+            .landmark
+            .as_ref()
+            .map_or((0, &stamp.first), |(i, key)| (*i, key));
+        let Ok(key) = Hash::from_hex(key) else {
+            return Match::Missing;
+        };
+        let Some(mut starts) = self.starts.get(&key) else {
+            return Match::Missing;
+        };
+        if offset == 0 && starts.len() > 1 {
+            if let Some(scope) = stamp.section.as_ref().and_then(|s| Hash::from_hex(s).ok()) {
+                let Some(hits) = self.scoped.get(&(scope, key)) else {
+                    return Match::Missing;
+                };
+                starts = hits;
+            }
+        }
+        let mut result = known;
+        for i in starts {
+            let Some(at) = i.checked_sub(offset) else {
+                continue;
+            };
+            if known == Some(at) || !self.compatible(stamp, at) {
+                continue;
+            }
+            if text
+                .get(at..at.saturating_add(len))
+                .is_some_and(|lines| stamp.matches(lines))
+            {
+                if result.is_some() {
+                    return Match::Ambiguous;
+                }
+                result = Some(at);
+            }
+        }
+        result.map_or(Match::Missing, Match::Found)
     }
 }
 
 pub(super) struct Verified {
     pub same_note: bool,
     pub citations: BTreeMap<String, String>,
+    pub uncertain: BTreeSet<String>,
 }
 
 pub(super) struct SourceLines<'a> {
+    positions: Positions,
     text: Vec<&'a str>,
     digest: String,
     nonblank: Vec<usize>,
@@ -136,9 +276,20 @@ impl<'a> SourceLines<'a> {
         }
         Self {
             digest: normalized_digest(&text, false),
+            positions: Positions::new(&text),
             text,
             nonblank,
         }
+    }
+
+    /// Compare one-based physical lines. A title on only one side is
+    /// insufficient evidence of a conflict.
+    pub(super) fn same_section(&self, one: usize, two: usize) -> bool {
+        let section = |line| {
+            let i = self.nonblank.binary_search(&line).ok()?;
+            self.positions.sections[i]
+        };
+        !matches!((section(one), section(two)), (Some(a), Some(b)) if a != b)
     }
 
     pub(super) fn verify(
@@ -157,34 +308,35 @@ impl<'a> SourceLines<'a> {
                     None => legacy_line_endings(lines, &old.source_digest),
                 });
         let mut citations = BTreeMap::new();
+        let mut uncertain = BTreeSet::new();
+        let mut ambiguous = BTreeSet::new();
         let mut matched = BTreeMap::new();
         if let Some(ev) = old
             .evidence
             .as_ref()
             .filter(|ev| !same_note && !ev.passages.is_empty())
         {
-            let mut positions = Positions::default();
             for (range, stamp) in &ev.passages {
                 let span = ev.ordinals(range)?;
                 let Some(len) = span.end.checked_sub(span.start).filter(|n| *n > 0) else {
                     continue;
                 };
-                // A correction to one of two identical accounts leaves just
-                // one copy. Only move a passage unique in *both* versions.
-                let matches = |span| self.text.get(span).is_some_and(|s| stamp.matches(s));
-                let location = if matches(span.clone()) {
+                let location = if self
+                    .text
+                    .get(span.clone())
+                    .is_some_and(|lines| stamp.matches(lines))
+                    && self.positions.compatible(stamp, span.start)
+                {
                     span
-                } else if stamp.unique == Some(true) {
-                    let Some(at) = positions.unique(&self.text, stamp, len) else {
-                        continue;
-                    };
-                    let found = at..at.saturating_add(len);
-                    if !matches(found.clone()) {
-                        continue;
-                    }
-                    found
                 } else {
-                    continue;
+                    match self.positions.locate(&self.text, stamp, len, None) {
+                        Match::Found(at) if stamp.unique == Some(true) => at..at + len,
+                        Match::Missing => continue,
+                        _ => {
+                            ambiguous.insert(range.as_str());
+                            continue;
+                        }
+                    }
                 };
                 matched.insert(range.as_str(), self.physical(location)?);
             }
@@ -213,6 +365,9 @@ impl<'a> SourceLines<'a> {
             } else if let Some(found) = matched.get(range) {
                 found.clone()
             } else {
+                if ambiguous.contains(range) {
+                    uncertain.insert(id.clone());
+                }
                 continue;
             };
             citations.insert(id.clone(), format!("{path}#{location}"));
@@ -220,37 +375,30 @@ impl<'a> SourceLines<'a> {
         Ok(Verified {
             same_note,
             citations,
+            uncertain,
         })
     }
 
     pub(super) fn checkpoint(self, cases: &Cases, omitted: &BTreeSet<String>) -> Result<Evidence> {
         let mut counts = BTreeMap::new();
         let mut passages = BTreeMap::new();
-        let mut positions = Positions::default();
+        let mut ranges = BTreeMap::new();
         for (id, (_, node)) in &cases.nodes {
             if omitted.contains(id) {
                 continue;
             }
             let range = anchor(&node.sources[0])?;
+            ranges.insert(id.clone(), range.to_owned());
             if passages.contains_key(range) {
                 continue;
             }
             let (start, end) = source_line_bounds(range, usize::MAX)?;
             let before = self.nonblank.partition_point(|&n| n < start);
             let through = self.nonblank.partition_point(|&n| n <= end);
-            let lines = self
-                .text
-                .get(before..through)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| invalid("unverified passage"))?;
-            let mut stamp = Passage {
-                first: blake3::hash(passage_line(lines[0], true).as_bytes())
-                    .to_hex()
-                    .to_string(),
-                rest: (lines.len() > 1).then(|| normalized_digest(&lines[1..], true)),
-                unique: None,
-            };
-            stamp.unique = Some(positions.unique(&self.text, &stamp, lines.len()).is_some());
+            if before >= through {
+                return Err(invalid("unverified passage"));
+            }
+            let stamp = self.positions.stamp(&self.text, before..through);
             passages.insert(range.to_owned(), stamp);
             for (line, count) in [(start - 1, before), (end, through)] {
                 if line != count {
@@ -262,6 +410,7 @@ impl<'a> SourceLines<'a> {
             digest: self.digest,
             counts,
             passages,
+            ranges,
         })
     }
 
@@ -375,6 +524,75 @@ impl OrganizerResult {
     }
 }
 
+// A reviewed cross-note cause has no new support when a re-extraction
+// merely rephrases its endpoint. Allow formatting and narrowly reversible
+// grammatical changes. Character overlap cannot validate a new event.
+pub(super) fn disputed_summary(before: &str, after: &str) -> bool {
+    fn normalized(text: &str) -> String {
+        let mut result = String::with_capacity(text.len());
+        for part in text.trim_end_matches(['。', '.']).split_whitespace() {
+            // "1 号" and "1号" are interchangeable, "1 2" and "12" are not.
+            if !result.is_empty() && !result.ends_with(is_han) && !part.starts_with(is_han) {
+                result.push(' ');
+            }
+            result.push_str(part);
+        }
+        result
+    }
+    fn rephrased(short: &str, long: &str) -> bool {
+        // Preserve the entire subject and object, including numbers. Chinese
+        // aspect marking can move the predicate from after to before its object.
+        if let Some((prefix, object)) = long.rsplit_once('了') {
+            if let Some((at, _)) = prefix.char_indices().rev().nth(1) {
+                let (subject, verb) = prefix.split_at(at);
+                if !subject.is_empty()
+                    && !object.is_empty()
+                    && verb.chars().all(is_han)
+                    && short
+                        .strip_prefix(subject)
+                        .and_then(|s| s.strip_suffix(verb))
+                        == Some(object)
+                {
+                    return true;
+                }
+            }
+        }
+        ["了", "出现", "而"].into_iter().any(|particle| {
+            let Some((left, right)) = long.split_once(particle) else {
+                return false;
+            };
+            left.ends_with(is_han)
+                && right.starts_with(is_han)
+                && short.strip_prefix(left) == Some(right)
+        })
+    }
+    let (before, after) = (normalized(before), normalized(after));
+    before != after && !rephrased(&before, &after) && !rephrased(&after, &before)
+}
+
+fn is_han(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{9fff}')
+}
+
+// A local pair is explicitly restated in this proposal. It can have a
+// broader paraphrase than a cached decision. Still flag changed identifiers,
+// polarity and actions before writing a label over unchanged evidence.
+fn changed_event(before: &str, after: &str) -> bool {
+    if !disputed_summary(before, after) {
+        return false;
+    }
+    let identifiers =
+        |c: char| !c.is_ascii_alphanumeric() && !"零一二三四五六七八九十百千万亿".contains(c);
+    let negation = |text: &str| text.contains(['未', '无', '不', '没', '否']);
+    before
+        .split(identifiers)
+        .filter(|s| !s.is_empty())
+        .ne(after.split(identifiers).filter(|s| !s.is_empty()))
+        || negation(before) != negation(after)
+        || before.chars().next() != after.chars().next()
+        || before.chars().rev().take(2).ne(after.chars().rev().take(2))
+}
+
 impl Verified {
     // IDs and an unchanged edge are insufficient if its labels trade
     // places, collapse or change to other events in the same passage.
@@ -392,6 +610,9 @@ impl Verified {
             let Some(citation) = self.citations.get(&update.id) else {
                 continue;
             };
+            if update.sources.first() != Some(citation) {
+                continue;
+            }
             let old = &cases.nodes[&update.id].1;
             if old.content == update.content {
                 continue;
@@ -399,10 +620,11 @@ impl Verified {
             let (start, end) = source_line_bounds(anchor(citation)?, lines.len())?;
             let cited = &lines[start - 1..end];
             let literal = |text: &str| cited.iter().any(|line| line.contains(text));
-            let substituted = !old.content.contains(&update.content)
-                && !update.content.contains(&old.content)
-                && literal(&old.content)
-                && literal(&update.content);
+            let substituted = changed_event(&old.content, &update.content)
+                || !old.content.contains(&update.content)
+                    && !update.content.contains(&old.content)
+                    && literal(&old.content)
+                    && literal(&update.content);
             edits.insert(update.id.as_str(), (update.content.as_str(), substituted));
         }
         if edits.is_empty() {

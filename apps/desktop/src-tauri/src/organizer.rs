@@ -292,6 +292,16 @@ pub(super) fn dispatch(
             return Ok(status(result));
         }
         "retry" => queue.retry()?,
+        "resolve_cause" => {
+            require_main(wb)?;
+            ensure!(allow_manual(wb), "Extraction paused");
+            queue.resolve_cause(
+                wb.vault.as_mut().context("No project")?,
+                p.token.as_deref().context("Missing review ID")?,
+                p.decision.as_deref().context("Missing decision")?,
+            )?;
+            return Ok(json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}));
+        }
         "acknowledge" => queue.acknowledge(p.token.as_deref().context("Missing review ID")?)?,
         "renew" => queue.renew(p.token.as_deref().context("Missing job")?)?,
         "decline" => queue.decline(p.token.as_deref().context("Missing job")?)?,
@@ -333,14 +343,25 @@ pub(super) fn dispatch(
                 .as_object_mut()
                 .context("Invalid proposal")?
                 .remove("review");
+            let corrections: Vec<keystave_core::vault::OrganizerCorrection> = input
+                .as_object_mut()
+                .context("Invalid proposal")?
+                .remove("corrections")
+                .map(serde_json::from_value)
+                .transpose()?
+                .unwrap_or_default();
             let proposal = serde_json::from_value(input)?;
             let vault = wb.vault.as_mut().context("No project")?;
-            let mut committed = vault.apply_organizer_with_matches(
+            let mut committed = vault.apply_organizer_evidence(
                 &job.path,
                 &job.content,
                 &job.state,
                 proposal,
-                queue.matches(token)?,
+                keystave_core::vault::OrganizerEvidence {
+                    matches: queue.matches(token)?,
+                    corrections: &corrections,
+                    peer: &|p| queue.authorized_peer(p),
+                },
             )?;
             queue.record_evidence(vault, token, &mut committed, concepts)?;
             let mut notes: Vec<_> = committed
@@ -373,6 +394,8 @@ pub(super) fn dispatch(
 
 #[cfg(test)]
 mod tests {
+    mod cause_review;
+
     use super::*;
     use std::{fs, path::PathBuf, thread, time::Duration};
     use tempfile::TempDir;

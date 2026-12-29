@@ -22,7 +22,7 @@ Detailed guide to capturing notes, configuring Auto-extract, matching options, e
 
 Extraction keeps stated causes and effects separately traceable. Conditional outcomes stay conditional. If a step disappears while its evidence still matches, Keystave keeps that step and flags it for review. You can correct the cause of an event while keeping its consequences. Cite an explicit correction when adding it to the end of a note. Blank lines, line endings and outer whitespace do not change the evidence.
 
-When two notes appear to continue a chain, compare their citations in **Review**. Matching words can describe different events. If a passage changes while the summary stays the same, an arrow between point IDs identifies the earlier cause and effect to check. The old connection stays visible until reviewed. Keystave can check these pairs in a scheduled batch with room. Opening a project does not re-extract completed notes.
+When two notes appear to continue a chain, compare their citations in **Review**. Matching words can describe different events. Once Keystave processes a correction, it can withdraw a denied cause or set aside a disputed link even when both point summaries stay the same. The two points remain available. The canvas and graph queries skip the link while it is pending or withdrawn, even if no further review batch runs. Opening a project does not re-extract completed notes or repair old gaps.
 
 **Choose models.** In **Settings → Models**, use **Edit connection** to change the provider, URL or credentials. With more than three models, search by name or ID, combine terms such as `deepseek flash`, or filter by family and adjustable effort. Use the arrow keys and Enter to choose a default. Changing models in Settings or Chat keeps the list in the same order. Escape clears the search and filters. **View all** opens the full list.
 
@@ -75,7 +75,8 @@ Choose **Not now** to skip the download. You can still take notes, chat and sear
 
 When a note changes in a way that conflicts with an earlier decision, Auto-extract can flag it for **Review** while keeping the original decision. Results depend on the model and the context it sees.
 
-- **Review a change.** Open the source to check the wording. For a cited node on the canvas, choose **View canvas** or **Discuss in Chat**. Discussion prepares a draft for you to send. **Mark reviewed** dismisses that finding for this revision and leaves the graph unchanged.
+- **Check a causal link.** In **Review**, read the cause, effect, their citations and any summary of the correction. Open either source to check the wording. **Keep causal link** restores the connection. **Withdraw causal link** records its withdrawal. **Decide later** leaves it pending. These choices make no model calls.
+- **Review other changes.** For a cited node on the canvas, choose **View canvas** or **Discuss in Chat**. Discussion prepares a draft for you to send. **Mark reviewed** dismisses that finding for this revision and leaves the graph unchanged.
 - **Explore on your own.** Select a decision on the canvas. Follow a connection to the reason and open its citation to check the original passage.
 - **Fit the graph.** Click the zoom percentage to see the whole project or the current document. This keeps your viewing angle in 2.5D and 3D. Use the wheel or pinch over the area you want to inspect. Large graphs can zoom out past 1%. On the canvas, Cmd/Ctrl+0 fits the graph when app zoom is at 100%. Otherwise it resets app zoom first.
 - **Explore a large graph in 3D.** Wide, shallow graphs automatically gain more vertical space between documents and between layers within a document. Drag the background to orbit and see how the layers line up. Zooming leaves their positions fixed. Small graphs, 2D and 2.5D keep their usual spacing.
@@ -97,6 +98,8 @@ Extraction saves each topic as a separate Markdown file under `.keystave/cases/`
 ## Data sent to AI models
 
 **What you authorize for Auto-extract.** The agent receives one complete UTF-8 Markdown note at a time along with existing topic titles and related point summaries from across your project. This covers existing files in the selected folders, new notes and edits made in any editor. Even a one-line edit sends that note again to check claims and update line citations. Comparing newly discovered pairs of points takes additional model calls and may incur charges. A manual run sends only the selected note versions with topic titles and related summaries. It grants no folder access or additional cross-note reviews. The import guide can scan in Chat first. Check the exact selection in **Manual extraction** before joining the queue.
+
+**Checking corrections.** When a scheduled connection check has room, it can include the previous link decision and a short summary of the correction alongside point summaries, topics and citations. The check excludes the original passage. Corrections alone do not start another model request.
 
 **Chat.** In Chat, the selected model can receive your message, project context and tool results. When the agent reads a document, the result includes its full text. A single turn can include several documents. You can use a local model. External clients handle information according to their own settings.
 

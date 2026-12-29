@@ -33,8 +33,10 @@ pub use config::{
 };
 pub(crate) use organizer::ORGANIZER_SUMMARY_CHARS;
 pub use organizer::{
-    organizer_revision, OrganizerContextNode, OrganizerEdge, OrganizerLink, OrganizerMatches,
-    OrganizerNode, OrganizerProposal, OrganizerResult, OrganizerState,
+    organizer_revision, CorrectionDecision, OrganizerCauseReview, OrganizerContextNode,
+    OrganizerContinuation, OrganizerCorrection, OrganizerEdge, OrganizerEvidence,
+    OrganizerJunctions, OrganizerLink, OrganizerMatches, OrganizerNode, OrganizerProposal,
+    OrganizerResult, OrganizerState,
 };
 pub use paths::scan_source_tree;
 pub(crate) use paths::{atomic_write_string, ensure_private_dir, write_private_file_atomic};

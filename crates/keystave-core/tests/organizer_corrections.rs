@@ -1,8 +1,8 @@
 //! Reconcile new evidence without transferring claims between independent incidents.
 use keystave_core::{
     vault::{
-        organizer_revision, OrganizerEdge, OrganizerLink, OrganizerNode, OrganizerProposal,
-        OrganizerResult,
+        organizer_revision, OrganizerEdge, OrganizerEvidence, OrganizerLink, OrganizerNode,
+        OrganizerProposal, OrganizerResult,
     },
     Vault,
 };
@@ -53,7 +53,7 @@ fn an_unchanged_proposal_cannot_certify_a_denied_cause_in_an_edited_passage() {
     fs::write(tmp.path().join("pump.md"), &text).unwrap();
     let mut proposal = OrganizerProposal { nodes };
     let mut state = first.state;
-    for _ in 0..2 {
+    for i in 0..2 {
         let held = v
             .apply_organizer(PATH, &text, &state, proposal.clone())
             .unwrap();
@@ -61,7 +61,12 @@ fn an_unchanged_proposal_cannot_certify_a_denied_cause_in_an_edited_passage() {
         assert!(
             held.review.contains(&first.aliases["a"]) && held.review.contains(&first.aliases["x"])
         );
-        assert!(held.mutation_id.is_none());
+        assert_eq!(held.mutation_id.is_some(), i == 0);
+        assert!(v
+            .db()
+            .find_downstream_dependent_nodes("main", &first.aliases["x"])
+            .unwrap()
+            .is_empty());
         state = serde_json::from_value(serde_json::to_value(held.state).unwrap()).unwrap();
     }
     proposal.nodes[1].edges.clear();
@@ -254,17 +259,45 @@ fn a_corrected_passage_reopens_an_unchanged_cross_note_summary_from_either_side(
         )
         .unwrap();
         let result = v
-            .apply_organizer(
+            .apply_organizer_evidence(
                 path,
                 text,
                 &states[path],
                 OrganizerProposal {
                     nodes: vec![n("n", label, 1, "")],
                 },
+                OrganizerEvidence {
+                    matches: &Default::default(),
+                    corrections: &[],
+                    peer: &|p| states.get(p),
+                },
             )
             .unwrap();
-        assert_eq!(result.changed_causes, [(link.from, link.target)].into());
-        assert!(result.mutation_id.is_none());
+        let review = &result.cause_reviews[0];
+        assert_eq!((&review.effect, &review.cause), (&link.from, &link.target));
+        assert!(result.mutation_id.is_some());
+        v.rebuild().unwrap();
+        assert!(v
+            .db()
+            .find_downstream_dependent_nodes("main", &link.target)
+            .unwrap()
+            .is_empty());
+        assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
+        // A normal relation lease has no authority to override this pending version.
+        let mut current = states.clone();
+        current.insert(path.into(), result.state);
+        current.extend(result.related_states);
+        let unchanged = v
+            .apply_organizer_links(&current, &versions, std::slice::from_ref(&link))
+            .unwrap();
+        assert_eq!(unchanged, current);
+        assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
+        v.undo_mutation(result.mutation_id.as_deref()).unwrap();
+        assert!(v
+            .db()
+            .find_downstream_dependent_nodes("main", &link.target)
+            .unwrap()
+            .contains(&link.from));
     }
 }
 
@@ -327,4 +360,66 @@ fn a_changed_event_or_negation_cannot_inherit_a_confirmed_cross_note_cause() {
         )
         .unwrap();
     assert!(accepted.review.is_empty() && accepted.unchanged_evidence.contains_key(&link.from));
+}
+
+#[test]
+fn a_correction_can_replace_one_parent_even_if_the_other_parent_was_omitted() {
+    for (append, keep_valve) in [
+        (
+            "复核更正，阀门堵塞与水压下降无关，实际是管道泄漏导致水压下降。",
+            false,
+        ),
+        (
+            "更正日期为周五。阀门堵塞和电机过热导致水压下降，管道泄漏也会导致水压下降。",
+            true,
+        ),
+    ] {
+        let (tmp, mut v) = fixture();
+        let original = "阀门堵塞导致水压下降。\n电机过热也会导致水压下降。";
+        let valve = n("x", "阀门堵塞", 1, "");
+        let motor = n("m", "电机过热", 2, "");
+        let mut pressure = n("p", "水压下降", 1, "x");
+        pressure.line_end = 2;
+        pressure.edges.push(OrganizerEdge {
+            relation: "causes".into(),
+            target: "m".into(),
+        });
+        let before = start(
+            &mut v,
+            PATH,
+            original,
+            vec![valve.clone(), motor.clone(), pressure],
+        );
+        let changed = format!("{original}\n{append}");
+        fs::write(tmp.path().join("pump.md"), &changed).unwrap();
+        let update = OrganizerProposal {
+            nodes: vec![
+                valve,
+                motor,
+                n("h", "管道泄漏", 3, ""),
+                n("p", "水压下降", 3, "h"),
+            ],
+        };
+        let after = v
+            .apply_organizer(PATH, &changed, &before.state, update.clone())
+            .unwrap();
+        let replay = v
+            .apply_organizer(PATH, &changed, &after.state, update)
+            .unwrap();
+        assert!(replay.mutation_id.is_none());
+        let effect = v
+            .organizer_graph()
+            .unwrap()
+            .into_iter()
+            .find(|n| n.id == before.aliases["p"])
+            .unwrap();
+        let has = |key: &str| {
+            effect
+                .edges
+                .iter()
+                .any(|edge| edge.relation == "causes" && edge.target == after.aliases[key])
+        };
+        assert!(has("m") && has("h"));
+        assert_eq!(has("x"), keep_valve);
+    }
 }

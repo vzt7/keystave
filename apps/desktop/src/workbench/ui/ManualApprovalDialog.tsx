@@ -66,6 +66,15 @@ export function ManualApprovalDialog() {
               ))}
             </div>
           ))}
+          {Array.isArray(proposal.corrections) && proposal.corrections.map((correction, i) => {
+            const cause = asText(correction?.target), effect = asText(correction?.from);
+            const label = correction?.decision === "withdraw" ? "organizer.causeWithdraw" :
+              correction?.decision === "confirm" ? "organizer.causeKeep" : "organizer.causeUncertain";
+            return <div key={i}>
+              <strong>{t(label)} #{numbers.get(cause) ?? cause} → #{numbers.get(effect) ?? effect}</strong>
+              <p>{asText(correction?.summary)}</p>
+            </div>;
+          })}
           {typeof proposal.review === "string" && proposal.review && <p>{proposal.review}</p>}
         </div>
         <DialogFooter>

@@ -61,7 +61,7 @@ fn owners(states: &BTreeMap<String, OrganizerState>) -> Result<BTreeMap<&str, &s
     Ok(owners)
 }
 
-fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Result<bool> {
+pub(super) fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Result<bool> {
     Ok(fingerprint(node, state.path(), case)?
         .is_some_and(|hash| state.fingerprints.get(&node.id) == Some(&hash)))
 }
@@ -225,7 +225,10 @@ impl Vault {
         Ok(reserved)
     }
 
-    fn check_link_sources(&self, states: &BTreeMap<String, OrganizerState>) -> Result<()> {
+    pub(super) fn check_link_sources(
+        &self,
+        states: &BTreeMap<String, OrganizerState>,
+    ) -> Result<()> {
         for (path, state) in states {
             let raw = read_optional(&self.mutation_path(path)?)?;
             if !raw.is_some_and(|text| digest(text.as_bytes()) == state.source_digest) {
@@ -276,6 +279,20 @@ impl Vault {
         links: &[OrganizerLink],
         retired: &[OrganizerLink],
     ) -> Result<BTreeMap<String, OrganizerState>> {
+        self.resolve_organizer_links(states, expected, links, retired, &[])
+    }
+
+    /// Decide the exact suspended version in the same transaction as any
+    /// replacement links. A normal link lease can never reactivate it.
+    pub fn resolve_organizer_links(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        links: &[OrganizerLink],
+        retired: &[OrganizerLink],
+        decisions: &[(super::OrganizerCauseReview, bool)],
+    ) -> Result<BTreeMap<String, OrganizerState>> {
+        use crate::ast::CauseStatus;
         let paths = owners(states)?;
         self.with_write_batch(|vault| {
             vault.check_link_sources(states)?;
@@ -334,7 +351,51 @@ impl Vault {
                 group.remove(index);
                 reserved.remove(&pair(&edge.from, &edge.target));
             }
+            for (claim, keep) in decisions {
+                let (effect, cause) = (&claim.effect, &claim.cause);
+                if !expected.contains_key(effect)
+                    || !expected.contains_key(cause)
+                    || !paths.contains_key(effect.as_str())
+                    || !paths.contains_key(cause.as_str())
+                {
+                    return Err(invalid("missing current causal evidence"));
+                }
+                let old = &managed[effect].1;
+                let records = cases
+                    .records
+                    .entry(effect.clone())
+                    .or_insert_with(|| old.inactive_causes.clone());
+                let pos = records
+                    .iter()
+                    .position(|r| {
+                        r.cause == *cause
+                            && r.revision == claim.revision
+                            && r.status == CauseStatus::Pending
+                    })
+                    .ok_or_else(|| invalid("causal decision expired"))?;
+                let input = updates
+                    .entry(effect.clone())
+                    .or_insert_with(|| old.to_upsert_node_input());
+                if *keep {
+                    if !reserved.insert(pair(effect, cause)) {
+                        return Err(invalid("relationship already exists"));
+                    }
+                    input.causes.push(cause.clone());
+                    records.remove(pos);
+                } else {
+                    records[pos].status = CauseStatus::Withdrawn;
+                }
+            }
             for link in links {
+                if link.relation == "causes"
+                    && managed[&link.from]
+                        .1
+                        .inactive_causes
+                        .iter()
+                        .any(|r| r.cause == link.target)
+                {
+                    continue;
+                }
                 if !reserved.insert(pair(&link.from, &link.target)) {
                     continue;
                 }
@@ -352,7 +413,7 @@ impl Vault {
                     touched.insert(id, case.clone());
                     grouped.entry(case.clone()).or_default().push(input);
                 }
-                cases.write(vault, grouped, !retired.is_empty())?;
+                cases.write(vault, grouped, !retired.is_empty() || !decisions.is_empty())?;
                 for (id, case) in touched {
                     let (_, node) = cases
                         .nodes

@@ -173,7 +173,7 @@ export const IPC_CONTRACT = {
   organizer: command("Project", {
     action: "string", enabled: "?boolean", folder: "?string", token: "?string", reason: "?string",
     include: "?strings", exclude: "?strings", entire: "?boolean", previous: "?string", new_folder: "?boolean",
-    sources: "?strings", confirmed: "?boolean",
+    sources: "?strings", confirmed: "?boolean", decision: "?string",
     scan: "?boolean", retrieval: "?string", proposal: "?object", provider: "?string", base_url: "?string", model: "?string",
   }, "organizer", graph),
   submit_cmd_k_dump: command("Project", {

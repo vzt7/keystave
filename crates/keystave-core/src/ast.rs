@@ -206,6 +206,46 @@ pub struct ResolvedGraphEdge {
     pub relation: EdgeRelation,
 }
 
+/// Non-asserting metadata on a managed effect. Only an ordinary CAUSES
+/// edge can participate in recall, rendering or invalidation cascades.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InactiveCause {
+    pub cause: String,
+    pub status: CauseStatus,
+    pub revision: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CauseStatus {
+    Pending,
+    Withdrawn,
+}
+
+impl InactiveCause {
+    fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.strip_prefix("- @cause-review: ")?.split_whitespace();
+        let cause = fields.next()?.strip_prefix('#')?;
+        let status = match fields.next()? {
+            "pending" => CauseStatus::Pending,
+            "withdrawn" => CauseStatus::Withdrawn,
+            _ => return None,
+        };
+        let revision = fields.next()?;
+        if !is_valid_node_id(cause)
+            || blake3::Hash::from_hex(revision).is_err()
+            || fields.next().is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            cause: cause.to_owned(),
+            status,
+            revision: revision.to_owned(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AstNode {
     pub id: String,
@@ -225,6 +265,8 @@ pub struct AstNode {
     pub section_heading: Option<String>,
     pub line_number: usize,
     pub edge_groups: Vec<InlineEdgeGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inactive_causes: Vec<InactiveCause>,
     #[serde(default)]
     pub sources: Vec<String>,
 }
@@ -610,6 +652,16 @@ impl AstNode {
                 lines.push(eg.format_markdown_line());
             }
         }
+        for inactive in &self.inactive_causes {
+            let status = match inactive.status {
+                CauseStatus::Pending => "pending",
+                CauseStatus::Withdrawn => "withdrawn",
+            };
+            lines.push(format!(
+                "  - @cause-review: #{} {status} {}",
+                inactive.cause, inactive.revision
+            ));
+        }
         for src in &self.sources {
             let trimmed = src.trim();
             if !trimmed.is_empty() {
@@ -869,6 +921,9 @@ fn parse_markdown_body_nodes(body: &str, body_start_line: usize) -> Vec<AstNode>
                     last_node.edge_groups.push(edge_group);
                 }
                 continue;
+            } else if let Some(item) = InactiveCause::parse(trimmed_start) {
+                nodes.last_mut().unwrap().inactive_causes.push(item);
+                continue;
             } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
                 if let Some(last_node) = nodes.last_mut() {
                     last_node.sources.push(source_ref);
@@ -954,7 +1009,10 @@ pub(crate) fn weave_what_if_steps(
         }
         if let Some(node) = updated {
             let replacement = node.to_markdown_lines();
-            if old.edge_groups == node.edge_groups && old.sources == node.sources {
+            if old.edge_groups == node.edge_groups
+                && old.sources == node.sources
+                && old.inactive_causes == node.inactive_causes
+            {
                 out.push_str(&replacement[0]);
                 out.push_str(newline);
                 continue;
@@ -963,7 +1021,7 @@ pub(crate) fn weave_what_if_steps(
             out.push_str(newline);
         }
         // The parser allows blank lines between structured rows.
-        for _ in 0..old.edge_groups.len() + old.sources.len() {
+        for _ in 0..old.edge_groups.len() + old.sources.len() + old.inactive_causes.len() {
             while let Some((_, line)) = lines.next_if(|(_, line)| line.trim().is_empty()) {
                 out.push_str(line);
             }
@@ -1089,6 +1147,7 @@ fn parse_node_declaration_line(
         section_heading,
         line_number,
         edge_groups: Vec::new(),
+        inactive_causes: Vec::new(),
         sources: Vec::new(),
     })
 }
@@ -1507,6 +1566,12 @@ impl UpsertNodeInput {
                 old.id
             )));
         }
+        node.inactive_causes = old
+            .inactive_causes
+            .iter()
+            .filter(|item| !node.has_edge(EdgeRelation::Causes, &item.cause))
+            .cloned()
+            .collect();
         Ok(node)
     }
 
@@ -1600,6 +1665,7 @@ impl UpsertNodeInput {
             section_heading,
             line_number: 0,
             edge_groups,
+            inactive_causes: Vec::new(),
             sources: self.sources,
         }
     }
@@ -1706,6 +1772,7 @@ pub(crate) fn weave_case_nodes(
                         if merged.sources.is_empty() {
                             merged.sources = old.sources;
                         }
+                        merged.inactive_causes = old.inactive_causes;
                         merged.maturity = merged.maturity.or(old.maturity);
                         merged.status = old.status;
                         merged.invalidated_at = old.invalidated_at;
@@ -1993,6 +2060,8 @@ fn parse_node_block(block_lines: &[String]) -> Option<AstNode> {
             let trimmed_start = trimmed.trim_start();
             if let Some(eg) = parse_inline_edge_line(trimmed_start) {
                 node.edge_groups.push(eg);
+            } else if let Some(item) = InactiveCause::parse(trimmed_start) {
+                node.inactive_causes.push(item);
             } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
                 node.sources.push(source_ref);
             }
@@ -2030,7 +2099,8 @@ fn node_block_end(lines: &[String], start: usize) -> usize {
         }
         if !(next.starts_with("  - ") || next.starts_with("\t- "))
             || (parse_inline_edge_line(next.trim_start()).is_none()
-                && parse_inline_source_line(next.trim_start()).is_none())
+                && parse_inline_source_line(next.trim_start()).is_none()
+                && InactiveCause::parse(next.trim_start()).is_none())
         {
             break;
         }

@@ -342,6 +342,53 @@ test("the second pass sends only the leased pairs and uses its own response sche
   assert.throws(() => organizerDecoder().result(200, body({ decisions })));
 });
 
+test("a correction identifies one earlier cause by effect and cause in the extraction request", () => {
+  const job = {
+    token: "lease", path: "sources/b.md", content: "停机。\n复测排除水压下降。", kinds: ["fact"],
+    topics: ["设备"], context: [{ id: "pressure", owned: false }],
+  };
+  const request = organizerRequest(job, "model", "zh");
+  assert.equal(request.tools.length, 1);
+  const parameters = request.tools[0].function.parameters;
+  assert.ok("corrections" in parameters.properties && !parameters.required.includes("corrections"));
+  const delta = { from: "stop", target: "pressure", line_start: 2, line_end: 2, decision: "withdraw", summary: "停机与水压无关" };
+  const decode = (edit: unknown, context = job.context, nodes = [{ key: "stop", topic: "设备" }]) => {
+    const args = { nodes, review: "", corrections: [edit] };
+    const call = { function: { name: ORGANIZE, arguments: JSON.stringify(args) } };
+    return organizerDecoder({ ...job, context }).result(200, { choices: [{ message: { tool_calls: [call] }, finish_reason: "tool_calls" }] });
+  };
+  assert.deepEqual(decode(delta).corrections, [delta]);
+  assert.deepEqual(decode(delta, [...job.context, { id: "stop", owned: true }], []).corrections, [delta]);
+  for (const decision of ["confirm", "uncertain"]) {
+    const revised = { ...delta, decision, summary: "甲".repeat(240) };
+    assert.deepEqual(decode(revised).corrections, [revised]);
+  }
+  for (const change of [{ from: "pressure" }, { target: "unknown" }, { line_end: 1 }, { decision: "delete" },
+    { summary: "x".repeat(241) }, { summary: "a\nb" }, { summary: "" }]) {
+    assert.throws(() => decode({ ...delta, ...change }), { code: "invalid" });
+  }
+});
+
+test("link review sees scoped topics and the new claim, without raw passages, local ids or extra calls", () => {
+  const correction = { from: "effect-id", target: "cause-id", summary: "本次为手动触发", evidence: "private excerpt" };
+  const job = {
+    token: "lease", phase: "link" as const, path: "sources/b.md", content: "private note", kinds: ["fact"],
+    pairs: [["cause-id", "effect-id"]] as [string, string][], corrections: [correction],
+    context: [{ id: "cause-id", owned: true, topic: "甲厂事故125" }, { id: "effect-id", owned: true, topic: "乙厂事故310" }],
+  };
+  const request = organizerRequest(job, "model", "zh");
+  assert.equal(request.tools.length, 1);
+  assert.deepEqual(JSON.parse(request.messages[1].content), {
+    pairs: [["p1", "p2"]], points: [{ id: "p1", topic: "甲厂事故125" }, { id: "p2", topic: "乙厂事故310" }],
+    corrections: [{ from: "p2", target: "p1", summary: correction.summary }],
+  });
+  for (const previous of ["none", "links", "causes"] as const) {
+    const checked = organizerRequest({ ...job, corrections: [{ ...correction, previous }] }, "model", "zh");
+    assert.equal(JSON.parse(checked.messages[1].content).corrections[0].previous, previous);
+  }
+  assert.throws(() => organizerRequest({ ...job, corrections: [{ ...correction, target: "other" }] }, "model", "zh"), { code: "invalid" });
+});
+
 test("the provider sees the entire note and can return a large complete proposal", () => {
   const text = "长笔记".repeat(30_000);
   const request = organizerRequest({

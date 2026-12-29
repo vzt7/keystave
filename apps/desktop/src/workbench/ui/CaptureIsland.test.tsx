@@ -6,7 +6,7 @@ import { discussNodesWithAgent, onAgentFeedClick } from "../agent/agentFeedActio
 import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
 import { captureScope, captureStore, modelIdentity } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, enqueueManual, setCaptureFolder, pauseOrganizer, organizerStore, retryOrganizer, saveCapture } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, enqueueManual, setCaptureFolder, pauseOrganizer, organizerStore, resolveCause, retryOrganizer, saveCapture } from "../agent/organizer.ts";
 import { embeddingSetupStore } from "../agent/embeddingSetup.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
@@ -19,6 +19,7 @@ import { CaptureIsland } from "./CaptureIsland.tsx";
 vi.mock("../agent/organizer.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../agent/organizer.ts")>(),
   acknowledgeReview: vi.fn(),
+  resolveCause: vi.fn(),
   saveCapture: vi.fn(),
   configureOrganizer: vi.fn(),
   enqueueManual: vi.fn(),
@@ -458,6 +459,34 @@ test("closing a review leaves it pending, marking it reviewed acknowledges only 
   await act(async () => document.querySelector<HTMLButtonElement>(".ks-review-done")!.click());
   expect(acknowledgeReview).toHaveBeenCalledExactlyOnceWith("r1");
   expect(configureOrganizer).not.toHaveBeenCalled();
+});
+
+test.each([["保留因果", "keep"], ["撤回因果", "withdraw"]])("a pending cause can be inspected, deferred and resolved with %s", async (label, decision) => {
+  const review = {
+    id: "checked-version", path: "sources/b.md", reason: "#pressure → #stop",
+    cause: { id: "pressure", content: "水压下降", sources: ["sources/a.md#L4"] },
+    effect: { id: "stop", content: "停机保护", sources: ["sources/b.md#L1-L2"] },
+    evidence: "<b>复测排除水压下降</b>",
+  };
+  act(() => {
+    update({ vault_files: [{ rel_path: review.path }, { rel_path: "sources/a.md" }] } as RuntimeSnapshot);
+    organizerStore.setState({ enabled: true, ready: true, review: [review] });
+  });
+  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
+  const detail = document.querySelector(".ks-review-item")!;
+  for (const text of ["水压下降", "停机保护", "sources/a.md#L4", "sources/b.md#L1-L2", "核对依据", review.evidence]) {
+    expect(detail.textContent).toContain(text);
+  }
+  expect(Array.from(detail.querySelectorAll<HTMLButtonElement>("button.ks-review-source"), button => button.disabled)).toEqual([false, false]);
+  expect(detail.querySelector(".ks-review-done")).toBeNull();
+  expect(detail.querySelector("b")).toBeNull();
+  fireEvent.click(screen.getByText("稍后处理"));
+  expect(resolveCause).not.toHaveBeenCalled();
+  fireEvent.click(element("organizer-review"));
+  await act(async () => fireEvent.click(screen.getByText(label)));
+  expect(resolveCause).toHaveBeenCalledExactlyOnceWith(review.id, decision);
+  expect(acknowledgeReview).not.toHaveBeenCalled();
 });
 
 test("the review list follows a finding across reordering and back leaves both pending", () => {

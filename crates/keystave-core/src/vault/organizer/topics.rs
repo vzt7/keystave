@@ -132,6 +132,7 @@ impl TopicFile {
 #[derive(Default)]
 pub(super) struct Cases {
     files: BTreeMap<String, TopicFile>,
+    pub records: super::super::mutations::CauseRecords,
     pub nodes: BTreeMap<String, (String, AstNode)>,
 }
 
@@ -176,6 +177,21 @@ impl Cases {
             cases.files.insert(id, doc);
         }
         Ok(cases)
+    }
+
+    pub fn include(&mut self, other: Self) -> Result<()> {
+        for (id, file) in other.files {
+            if self
+                .files
+                .get(&id)
+                .is_some_and(|old| old.before != file.before)
+            {
+                return Err(invalid("topic changed during evidence check"));
+            }
+            self.files.insert(id, file);
+        }
+        self.nodes.extend(other.nodes);
+        Ok(())
     }
 
     pub fn destination(&mut self, vault: &Vault, node: &str, topic: &str) -> Result<String> {
@@ -232,7 +248,7 @@ impl Cases {
             };
             (req, doc.before.as_deref())
         });
-        let mutation_id = vault.write_organizer_cases(requests)?;
+        let mutation_id = vault.write_organizer_cases(requests, &self.records)?;
         // Fingerprint what was actually persisted, including merged dates
         // and references. An unchanged topic must still match its baseline.
         self.nodes.clear();

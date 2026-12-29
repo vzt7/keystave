@@ -212,3 +212,43 @@ fn older_checkpoints_also_recognize_whitespace_at_the_end_of_the_note() {
         assert_eq!(held.review.len(), 2);
     }
 }
+
+#[test]
+fn a_shared_equipment_prefix_does_not_allow_a_different_unit_or_action() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let original = "1 号水泵水压下降导致停机保护触发。";
+    vault.create_source_document(PATH, original).unwrap();
+    let mut p = proposal();
+    p.nodes.remove(0);
+    p.nodes[0].content = "1 号水泵水压下降".into();
+    p.nodes[0].edges.clear();
+    p.nodes[1].content = "1 号水泵停机保护触发".into();
+    p.nodes[1].line_start = 1;
+    p.nodes[1].line_end = 1;
+    let old = vault
+        .apply_organizer(PATH, original, &Default::default(), p.clone())
+        .unwrap();
+    for node in &mut p.nodes {
+        node.key = old.aliases[&node.key].clone();
+        for edge in &mut node.edges {
+            edge.target = old.aliases[&edge.target].clone();
+        }
+    }
+    for change in [
+        "2 号水泵停机保护触发",
+        "1 号水泵停机保护解除",
+        "1 号水泵停机保护未触发",
+    ] {
+        p.nodes[1].content = change.into();
+        let held = vault
+            .apply_organizer(PATH, original, &old.state, p.clone())
+            .unwrap();
+        assert!(held.mutation_id.is_none() && held.review.contains(&old.aliases["b"]));
+    }
+    p.nodes[1].content = "1号水泵触发了停机保护".into();
+    let rewritten = vault
+        .apply_organizer(PATH, original, &old.state, p)
+        .unwrap();
+    assert!(rewritten.review.is_empty() && rewritten.mutation_id.is_some());
+}

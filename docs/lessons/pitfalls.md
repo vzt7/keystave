@@ -307,8 +307,8 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 ### [PIT-40] Assistant reply, write card and follow-up chips stack with no spacing
 - Inline display overrides `.ap-msg` flex layout. Style `<pi-*>` elements in `agent.css`. Guarded by `workbench.test.ts`.
 
-### [PIT-78] Valid organizer calls fail on coalesced SSE deltas
-- Join index-zero fragments of one named call. Reject parallel or truncated calls. See `agentRelay.test.ts`.
+### [PIT-78] Coalesced SSE deltas
+- Join one named call at index 0. Reject parallel or truncated calls. See `agentRelay.test.ts`.
 
 ### [PIT-77] Late jumps steal focus
 - Cancel on takeover, even before the first tool. See `AgentGuideIsland.test.tsx`.
@@ -415,5 +415,8 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 ### [PIT-79] Local discovery looks like a saved model
 - Keep suggestions separate from the selection. Guards in `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.
 
-### [PIT-80] Replays lose causal steps
-- Check each cited hop. See `organizer_corrections.rs`, `organizer_passages.rs` and `organizer_occurrences.rs`.
+### [PIT-80] Lost causal steps
+- Check each hop. See `organizer_passages.rs` and `organizer_occurrences.rs`.
+
+### [PIT-81] Stale causes
+- Suspend disputed links at extraction. See `organizer_corrections.rs`.

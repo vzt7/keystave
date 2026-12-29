@@ -125,7 +125,9 @@ struct Task {
     concepts: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     candidates: BTreeSet<(String, String)>,
-    // Confirmed causes with revised passages but unchanged node summaries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    findings: Vec<linking::Finding>,
+    // Legacy already-scheduled reviews from older checkpoints.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     corrections: BTreeSet<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -443,6 +445,12 @@ impl Queue {
                 }
                 continue;
             }
+            review.extend(
+                task.findings
+                    .iter()
+                    .filter_map(|f| f.row(self, path))
+                    .map(|row| (task.reviewed_at_ms, row)),
+            );
             for reason in &task.review {
                 let id = (task.failures == 0).then(|| task.review_id(path, reason));
                 review.push((

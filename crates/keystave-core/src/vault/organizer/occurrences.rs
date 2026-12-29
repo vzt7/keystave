@@ -3,8 +3,144 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    normalize_kind, OrganizerContextNode, OrganizerProposal, OrganizerState, Result, Vault,
+    evidence::Verified, normalize_kind, Cases, OrganizerContextNode, OrganizerNode,
+    OrganizerProposal, OrganizerState, Result, Vault,
 };
+
+mod junctions;
+mod scope;
+pub use junctions::{OrganizerContinuation, OrganizerJunctions};
+pub(super) use scope::{Events, Scope};
+
+type Label<'a> = (String, &'a str);
+type Role<'a> = Vec<(bool, &'a str)>;
+type Location<'a> = (&'a str, usize, usize, Role<'a>);
+type Prior<'a, 'b> = (Label<'a>, &'b str, &'b str, Role<'a>);
+
+// Local neighbors distinguish repeated occurrences even when the same
+// generic label occurs twice as an effect (or twice as a cause) on one
+// line. Proposal keys and input order may both change on a replay.
+fn roles<'a>(
+    nodes: impl Iterator<Item = (&'a str, &'a str, &'a [super::OrganizerEdge])> + Clone,
+) -> BTreeMap<&'a str, Role<'a>> {
+    let labels: BTreeMap<_, _> = nodes
+        .clone()
+        .map(|(id, text, _)| (id, text.trim()))
+        .collect();
+    let mut roles = BTreeMap::<&str, Role>::new();
+    for (id, text, edges) in nodes {
+        for e in edges.iter().filter(|e| e.relation == "causes") {
+            if let Some(&cause) = labels.get(e.target.as_str()) {
+                roles.entry(id).or_default().push((true, cause));
+                roles
+                    .entry(&e.target)
+                    .or_default()
+                    .push((false, text.trim()));
+            }
+        }
+    }
+    for role in roles.values_mut() {
+        role.sort_unstable();
+        role.dedup();
+    }
+    roles
+}
+
+pub(super) struct Reports<'a, 'b> {
+    separate: BTreeSet<Label<'a>>,
+    roles: BTreeMap<&'a str, Role<'a>>,
+    prior: BTreeMap<Prior<'a, 'b>, &'a OrganizerContextNode>,
+}
+
+impl<'a, 'b> Reports<'a, 'b> {
+    pub(super) fn new(
+        proposal: &'a OrganizerProposal,
+        context: &'a [OrganizerContextNode],
+        cases: &'b Cases,
+        verified: &'b Verified,
+        events: &Events<'_>,
+    ) -> Self {
+        let mut separate = BTreeSet::new();
+        let mut first = BTreeMap::new();
+        let mut duplicates = Vec::new();
+        for n in &proposal.nodes {
+            let label = (normalize_kind(&n.kind), n.content.trim());
+            let previous = *first.entry(label.clone()).or_insert(n);
+            if previous.key != n.key {
+                duplicates.push((label, previous, n));
+            }
+        }
+        let mut current = BTreeMap::new();
+        if !duplicates.is_empty() {
+            current = roles(
+                proposal
+                    .nodes
+                    .iter()
+                    .map(|n| (n.key.as_str(), n.content.as_str(), n.edges.as_slice())),
+            );
+            for (label, previous, n) in duplicates {
+                if (current.contains_key(previous.key.as_str())
+                    || current.contains_key(n.key.as_str()))
+                    && !separate.contains(&label)
+                    && !events.same_event(previous, n)
+                {
+                    separate.insert(label);
+                }
+            }
+        }
+        let mut prior = BTreeMap::new();
+        if !separate.is_empty() {
+            let mut previous = roles(
+                context
+                    .iter()
+                    .filter(|p| p.owned)
+                    .map(|n| (n.id.as_str(), n.content.as_str(), n.edges.as_slice())),
+            );
+            for p in context.iter().filter(|p| p.owned) {
+                let label = (p.kind.clone(), p.content.as_str());
+                if separate.contains(&label) {
+                    if let Some(range) = verified.citations.get(&p.id) {
+                        prior.insert(
+                            (
+                                label,
+                                cases.topic_of(&p.id),
+                                range.as_str(),
+                                previous.remove(p.id.as_str()).unwrap_or_default(),
+                            ),
+                            p,
+                        );
+                    }
+                }
+            }
+        }
+        Self {
+            separate,
+            prior,
+            roles: current,
+        }
+    }
+
+    pub(super) fn location(&self, label: &Label<'_>, n: &'a OrganizerNode) -> Option<Location<'a>> {
+        self.separate
+            .contains(label)
+            .then(|| (n.topic.trim(), n.line_start, n.line_end, self.role(n)))
+    }
+
+    fn role(&self, n: &OrganizerNode) -> Role<'a> {
+        self.roles.get(n.key.as_str()).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn at(
+        &self,
+        label: Label<'_>,
+        n: &OrganizerNode,
+        path: &str,
+    ) -> Option<&'a OrganizerContextNode> {
+        self.prior
+            .get(&(label, n.topic.trim(), &n.citation(path), self.role(n)))
+            .copied()
+    }
+}
 
 type Hop<'a> = (&'a str, &'a str);
 
@@ -90,6 +226,8 @@ impl Vault {
         by_text: &mut BTreeMap<(String, &str), &'a OrganizerContextNode>,
         context: &'a [OrganizerContextNode],
         state: &OrganizerState,
+        events: &Events<'_>,
+        evidence: &super::OrganizerEvidence<'_>,
     ) -> Result<Occurrences<'a>> {
         let mut result = Occurrences::default();
         if !proposal
@@ -237,6 +375,7 @@ impl Vault {
         }
 
         let mut replacements = BTreeMap::new();
+        let mut incompatible = None;
         while let Some((&root, _)) = turns.first_key_value() {
             let mut pending = vec![root];
             let mut component = Vec::new();
@@ -273,10 +412,17 @@ impl Vault {
                 }
             }
             if !extended {
-                if hops.iter().all(|p| known.contains(p)) {
+                // Deduplicate an entire path only against a compatible
+                // account. A known hop may describe an unrelated incident.
+                let conflicts = incompatible.get_or_insert_with(|| {
+                    events.conflicting_reports(&label, &by_id, &matches, proposal, evidence)
+                });
+                if hops.iter().all(|p| {
+                    !conflicts.contains(p.0) && !conflicts.contains(p.1) && known.contains(p)
+                }) {
                     continue;
                 }
-                if let Some(ids) = existing_path(&hops, &choices, &known, &by_id) {
+                if let Some(ids) = existing_path(&hops, &choices, &known, &by_id, conflicts) {
                     replacements.extend(ids);
                     continue;
                 }
@@ -301,10 +447,14 @@ fn existing_path<'a>(
     choices: &BTreeMap<Hop<'a>, Vec<Hop<'a>>>,
     known: &BTreeSet<Hop<'a>>,
     by_id: &BTreeMap<&'a str, &'a OrganizerContextNode>,
+    conflicts: &BTreeSet<&str>,
 ) -> Option<BTreeMap<&'a str, &'a str>> {
     let mut groups = BTreeMap::<&str, Vec<(Hop, Hop)>>::new();
     for &pair in hops {
         for &ids in &choices[&pair] {
+            if conflicts.contains(ids.0) || conflicts.contains(ids.1) {
+                continue;
+            }
             let source = by_id[ids.1]
                 .sources
                 .first()

@@ -37,6 +37,9 @@ export function extractionTotal(progress: OrganizerProgress) {
 
 export type Retrieval = "local" | "plugin" | "off";
 
+type CauseEndpoint = { id: string; content: string; sources: string[] };
+export type CauseDecision = "keep" | "withdraw";
+
 type Activity = { started: number; pairs?: number; lastData?: number; applying?: boolean; awaitingApproval?: boolean };
 
 interface Status {
@@ -49,7 +52,10 @@ interface Status {
   rules?: Record<string, boolean>;
   configured?: boolean;
   pending: number;
-  review: { path: string; reason: string; id?: string | null }[];
+  review: {
+    path: string; reason: string; id?: string | null;
+    cause?: CauseEndpoint; effect?: CauseEndpoint; evidence?: string;
+  }[];
   retryable: boolean;
   last: { path: string; nodes: number; edges: number; topics?: string[] } | null;
   progress?: OrganizerProgress;
@@ -424,4 +430,9 @@ export function retryOrganizer() {
 export async function acknowledgeReview(token: string) {
   if (!session || !active(session)) throw new Error(t("doc.saveScopeChanged"));
   await command(session, { action: "acknowledge", token });
+}
+
+export async function resolveCause(token: string, decision: CauseDecision) {
+  if (!session || !active(session)) throw new Error(t("doc.saveScopeChanged"));
+  await command(session, { action: "resolve_cause", token, decision });
 }

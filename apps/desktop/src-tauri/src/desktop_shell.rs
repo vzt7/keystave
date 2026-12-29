@@ -412,7 +412,11 @@ async fn dispatch_ipc<R: Runtime>(
                 "wake_workbench_from_tray" | "set_app_runtime_mode" => {
                     spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly))
                 }
-                "organizer" if payload["action"] == "apply" => request_tray_refresh(app),
+                "organizer"
+                    if matches!(payload["action"].as_str(), Some("apply" | "resolve_cause")) =>
+                {
+                    request_tray_refresh(app)
+                }
                 "snapshot_state"
                 | "organizer"
                 | "semantic_recall_status"

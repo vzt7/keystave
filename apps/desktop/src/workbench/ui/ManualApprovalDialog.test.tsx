@@ -23,12 +23,15 @@ test.each([true, false])("manual approval shows the exact source and proposed po
         { key: "n1", topic: "Timetable", content, edges: [{ relation: "supports", target: "n2" }] },
         { key: "n2", topic: "Timetable", content: "Check the calendar" },
       ],
+      corrections: [{ from: "n1", target: "n2", decision: "withdraw", summary: "No connection" }],
       review: "Check the day",
     },
   } });
   render(<ManualApprovalDialog />);
   const dialog = portal.querySelector("#manual-extraction-approval")!;
   expect(screen.getAllByText("Timetable")).toHaveLength(1);
+  expect(dialog.textContent).toContain(t("organizer.causeWithdraw") + " #2 → #1");
+  expect(dialog.textContent).toContain("No connection");
   for (const text of ["sources/a.txt", content, "Check the day", t("organizer.reviewEvidence") + " #2"]) {
     expect(dialog.textContent).toContain(text);
   }

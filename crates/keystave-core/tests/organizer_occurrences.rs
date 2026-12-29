@@ -242,3 +242,170 @@ fn a_bare_junction_uses_only_compatible_predecessors_and_never_guesses_between_t
         }
     }
 }
+
+#[test]
+fn a_single_line_cannot_conflate_two_incidents_but_adjacent_coreference_can_join() {
+    for same_event in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let name = if same_event {
+            "甲厂1号柜保险丝熔断"
+        } else {
+            FUSE
+        };
+        let result = if same_event {
+            "甲厂PLC断电"
+        } else {
+            "乙厂PLC断电"
+        };
+        let x = "甲厂接触器焊死";
+        add(&mut vault, 0, &[x, name]);
+        let note = if same_event {
+            "甲厂记录：甲厂接触器焊死导致甲厂1号柜保险丝熔断。\n同次事故中，甲厂1号柜保险丝熔断导致甲厂PLC断电。"
+        } else {
+            "甲厂记录：甲厂接触器焊死导致保险丝熔断。另一起独立事故中，乙厂记录：保险丝熔断导致乙厂PLC断电。"
+        };
+        let path = "sources/log.md";
+        vault.create_source_document(path, note).unwrap();
+        let mut p = proposal(2, &[x, name, name, result]);
+        p.nodes[2].edges.clear();
+        if same_event {
+            for n in &mut p.nodes[2..] {
+                n.line_start = 2;
+                n.line_end = 2;
+            }
+        }
+        let fresh = vault
+            .apply_organizer(path, note, &Default::default(), p.clone())
+            .unwrap();
+        assert_eq!(fresh.aliases["n1"] == fresh.aliases["n2"], same_event);
+        let downstream = vault
+            .db()
+            .find_downstream_dependent_nodes("main", &fresh.aliases["n0"])
+            .unwrap();
+        assert_eq!(downstream.contains(&fresh.aliases["n3"]), same_event);
+        p.nodes.reverse();
+        let replay = vault.apply_organizer(path, note, &fresh.state, p).unwrap();
+        assert_eq!(fresh.aliases, replay.aliases);
+        assert!(replay.mutation_id.is_none());
+    }
+}
+
+#[test]
+fn incident_evidence_survives_restarts_without_copying_prose_or_treating_topic_changes_as_conflicts(
+) {
+    for (initial, later, conflict) in [
+        ("甲厂", "乙厂", true),
+        ("甲厂事故 125", "乙厂独立事故 310，与甲厂无关", true),
+        ("事故 125", "事故 310", true),
+        ("1 号水泵", "2 号水泵", true),
+        ("甲厂事故 125", "甲厂事故 125 补录", false),
+        ("Plant A", "Plant B", true),
+        ("前半段", "接下来的观察", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let mut save = |i: usize, scope: &str, labels: &[&str]| {
+            let path = format!("sources/incident{i}.md");
+            let raw = format!("{scope}：{}。", labels.join("导致"));
+            let mut p = proposal(i, labels);
+            for n in &mut p.nodes {
+                n.topic = format!("部门{}", i);
+            }
+            vault.create_source_document(&path, &raw).unwrap();
+            vault
+                .apply_organizer(&path, &raw, &Default::default(), p)
+                .unwrap()
+        };
+        let a = save(0, initial, &[BEFORE, FUSE, AFTER]);
+        let b = save(1, later, &[FUSE, AFTER, ALARM]);
+        let (effect, cause) = b.junctions.first().unwrap();
+        let record = serde_json::to_string(&a.state).unwrap();
+        assert!(!record.contains(initial));
+        let prior: keystave_core::vault::OrganizerState = serde_json::from_str(&record).unwrap();
+        assert_eq!(b.state.conflicts(effect, &prior, cause), conflict);
+    }
+}
+
+#[test]
+fn two_same_line_chains_with_the_same_middle_role_remain_disjoint_on_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let path = "sources/events.md";
+    let note = "甲厂短路导致保险丝熔断，随后甲厂停机。乙厂漏水导致保险丝熔断，随后乙厂停机。";
+    vault.create_source_document(path, note).unwrap();
+    let mut p = proposal(
+        0,
+        &["甲厂短路", FUSE, "甲厂停机", "乙厂漏水", FUSE, "乙厂停机"],
+    );
+    p.nodes[3].edges.clear();
+    let fresh = vault
+        .apply_organizer(path, note, &Default::default(), p.clone())
+        .unwrap();
+    assert_eq!((fresh.node_ids.len(), fresh.edges), (6, 4));
+    assert_ne!(fresh.aliases["n1"], fresh.aliases["n4"]);
+    for (cause, result) in [("n0", "n5"), ("n3", "n2")] {
+        let downstream = vault
+            .db()
+            .find_downstream_dependent_nodes("main", &fresh.aliases[cause])
+            .unwrap();
+        assert!(!downstream.contains(&fresh.aliases[result]));
+    }
+    p.nodes.reverse();
+    let again = vault.apply_organizer(path, note, &fresh.state, p).unwrap();
+    assert_eq!(fresh.aliases, again.aliases);
+    assert!(again.mutation_id.is_none());
+}
+
+#[test]
+fn an_identical_full_hop_cannot_deduplicate_across_incompatible_reports() {
+    use keystave_core::vault::OrganizerEvidence;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let mut states = std::collections::BTreeMap::new();
+    let mut ids = vec![];
+    for (number, site) in ["甲厂", "乙厂", "甲厂", "乙厂"].into_iter().enumerate() {
+        let path = format!("sources/report{number}.md");
+        let note = format!("{site}：保险丝熔断导致PLC断电。");
+        vault.create_source_document(&path, &note).unwrap();
+        let next = vault
+            .apply_organizer_evidence(
+                &path,
+                &note,
+                &Default::default(),
+                proposal(number, &[FUSE, AFTER]),
+                OrganizerEvidence {
+                    matches: &Default::default(),
+                    corrections: &[],
+                    peer: &|name| states.get(name),
+                },
+            )
+            .unwrap();
+        if number < 2 {
+            assert_eq!((next.node_ids.len(), next.edges), (2, 1));
+            ids.push(next.node_ids);
+            states.insert(path, next.state);
+        } else {
+            assert!(next.mutation_id.is_none());
+            assert_eq!(next.review.len(), 2);
+            assert!(ids[number - 2].iter().all(|id| next.review.contains(id)));
+        }
+    }
+}
+
+#[test]
+fn an_explicit_separate_incident_distinguishes_repeated_labels_in_one_paragraph() {
+    for (prefix, shared) in [("随后", true), ("另一起事故中", false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let path = "sources/one.md";
+        let raw = format!("短路导致保险丝熔断。{prefix}，保险丝熔断导致停机。");
+        vault.create_source_document(path, &raw).unwrap();
+        let mut p = proposal(0, &["短路", FUSE, FUSE, "停机"]);
+        p.nodes[2].edges.clear();
+        let saved = vault
+            .apply_organizer(path, &raw, &Default::default(), p)
+            .unwrap();
+        assert_eq!(saved.aliases["n1"] == saved.aliases["n2"], shared);
+    }
+}

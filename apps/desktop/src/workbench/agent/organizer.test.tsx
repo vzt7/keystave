@@ -5,7 +5,7 @@ import type { TauriChannel } from "../core/ipc.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import type { RelayEvent } from "./agentRelay.ts";
-import { enqueueManual, extractionApproval, organizerStore, pauseOrganizer, syncOrganizer, tickBackgroundExtraction } from "./organizer.ts";
+import { enqueueManual, extractionApproval, organizerStore, pauseOrganizer, resolveCause, syncOrganizer, tickBackgroundExtraction } from "./organizer.ts";
 import { ORGANIZE, type OrganizerJob } from "./organizerPrompt.ts";
 
 const job = {
@@ -67,6 +67,14 @@ afterEach(() => {
   installHeadlessSnapshot(null);
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+test("a cause verdict sends the finding token to the host without requesting a model turn", async () => {
+  const { actions, invoke } = await startJob();
+  const before = invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream").length;
+  await resolveCause("verified-review", "withdraw");
+  expect(actions.at(-1)).toMatchObject({ action: "resolve_cause", token: "verified-review", decision: "withdraw" });
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream")).toHaveLength(before);
 });
 
 test("manual and automatic jobs read extraction effort when each request starts", async () => {

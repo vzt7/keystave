@@ -14545,8 +14545,8 @@ test("Sidebar Mutations merges Activity features cleanly, obeys Editorial Obsidi
 });
 
 test("copy alignment: brand tagline, secret-store paths, inspector labels, and index.html tooltips stay synchronized", () => {
-  assert.equal(I18N.en["settings.aboutTagline"], "Capture ideas. Organize and explore with your agent.");
-  assert.equal(I18N.zh["settings.aboutTagline"], "随手记录，交给 Agent 提炼，一起探索。");
+  assert.equal(I18N.en["settings.aboutTagline"], "You capture ideas. Your agent connects them. Explore together.");
+  assert.equal(I18N.zh["settings.aboutTagline"], "你记录想法，Agent 建立关联，一起探索。");
 
   for (const [langCode, dict] of Object.entries(I18N)) {
     const joined = Object.values(dict).join("\n");

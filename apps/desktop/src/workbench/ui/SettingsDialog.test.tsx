@@ -194,7 +194,7 @@ test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates w
   expect(aboutPane?.hidden).toBe(false);
   expect(aboutPane?.contains(document.getElementById("settings-app-update-group"))).toBe(true);
   expect(aboutPane?.contains(document.getElementById("settings-open-onboarding-btn"))).toBe(true);
-  expect(aboutPane?.querySelector(".ks-about-tagline")?.textContent).toBe("随手记录，交给 Agent 提炼，一起探索。");
+  expect(aboutPane?.querySelector(".ks-about-tagline")?.textContent).toBe("你记录想法，Agent 建立关联，一起探索。");
   expect(aboutPane?.textContent).toContain("~/.keystave/config.toml");
   expect(aboutPane?.textContent).toContain("~/.keystave/secrets.enc");
   expect(aboutPane?.textContent).not.toContain("配置与密钥");

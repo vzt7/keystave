@@ -740,7 +740,7 @@ export const I18N_ZH: Record<string, string> = {
   "settings.tabByok": "模型",
   "settings.tabPlugins": "插件",
   "settings.tabAbout": "关于",
-  "settings.aboutTagline": "随手记录，交给 Agent 提炼，一起探索。",
+  "settings.aboutTagline": "你记录想法，Agent 建立关联，一起探索。",
   "settings.aboutWorkspaceGroup": "存储与引导",
   "settings.aboutConfigPathLabel": "本机配置",
   "settings.aboutSecretsPathLabel": "凭据存储",

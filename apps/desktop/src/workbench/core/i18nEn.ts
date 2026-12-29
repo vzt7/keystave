@@ -741,7 +741,7 @@ export const I18N_EN: Record<string, string> = {
   "settings.tabByok": "Models",
   "settings.tabPlugins": "Plugins",
   "settings.tabAbout": "About",
-  "settings.aboutTagline": "Capture ideas. Organize and explore with your agent.",
+  "settings.aboutTagline": "You capture ideas. Your agent connects them. Explore together.",
   "settings.aboutWorkspaceGroup": "Storage & Setup",
   "settings.aboutConfigPathLabel": "Host Config",
   "settings.aboutSecretsPathLabel": "Secret Store",

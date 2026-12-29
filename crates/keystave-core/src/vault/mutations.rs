@@ -908,14 +908,19 @@ impl Vault {
             ));
         }
         let mode_schema = self.active_mode_schema()?;
-        let recall_query: String = ctx.raw_text.trim().chars().take(240).collect();
-        let recall_ctx = self
-            .recall(&RecallRequest {
-                query: (!recall_query.is_empty()).then_some(recall_query),
+        // Only the model uses candidate principles. Avoid a graph search for
+        // every passage when structured capture is known to run offline.
+        let recall_ctx = if router.uses_model_context() {
+            let query: String = ctx.raw_text.trim().chars().take(240).collect();
+            self.recall(&RecallRequest {
+                query: (!query.is_empty()).then_some(query),
                 include_principles: true,
                 ..Default::default()
             })
-            .ok();
+            .ok()
+        } else {
+            None
+        };
 
         let draft = router.structure_natural_language(
             &ctx,
@@ -948,6 +953,9 @@ impl Vault {
             let path = vault.mutation_path(&format!("cases/{}.md", request.case_id))?;
             if path.try_exists()? {
                 vault.sync_file(&path)?;
+                // An appended passage cannot rename or reopen an existing
+                // case, or change the title used to verify a managed topic.
+                request.case_meta = None;
             }
             // Check provider-suggested local citations as well as the selected passage.
             vault.validate_tool_sources(&request)?;

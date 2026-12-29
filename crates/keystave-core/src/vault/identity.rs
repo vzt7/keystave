@@ -154,9 +154,9 @@ impl Vault {
             }
         }
 
-        // Fix both forward and backward references within this capture. Links
-        // into the existing graph (e.g. recalled principles) remain untouched.
-        let mut previous = None;
+        // Resolve both forward and backward references within this capture.
+        // External targets (e.g. recalled principles) must exist on main.
+        let mut external = HashSet::new();
         for node in &mut req.nodes {
             for ids in [
                 &mut node.causes,
@@ -167,14 +167,25 @@ impl Vault {
                 &mut node.supersedes,
             ] {
                 for id in ids {
-                    if let Some(new) = assigned.get(&normalize_node_id(id)) {
+                    let target = normalize_node_id(id);
+                    if let Some(new) = assigned.get(&target) {
+                        if new.strip_prefix('#') == Some(&node.id) {
+                            return Err(KeystaveError::InvalidInput(
+                                "Self-reference in capture".into(),
+                            ));
+                        }
                         id.clone_from(new);
+                    } else if !external.contains(&target) {
+                        if !self.main_id_exists(&target)? {
+                            return Err(KeystaveError::InvalidInput(format!(
+                                "Unknown target #{target} in capture"
+                            )));
+                        }
+                        external.insert(target);
                     }
                 }
             }
             if let Some(citation) = source {
-                node.causes = previous.into_iter().collect();
-                previous = Some(format!("#{}", node.id));
                 if !citation.is_empty() && !node.sources.iter().any(|s| s == citation) {
                     node.sources.push(citation.to_owned());
                 }
@@ -182,4 +193,53 @@ impl Vault {
         }
         Ok(())
     }
+}
+
+#[test]
+fn source_capture_remaps_explicit_relations_without_overwriting_them() {
+    use crate::ast::UpsertNodeInput;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    std::fs::write(
+        tmp.path().join(".keystave/cases/prior.md"),
+        "---\ncase_id: prior\ntitle: Prior\n---\n- [fact] #existing Prior evidence\n",
+    )
+    .unwrap();
+    vault.sync_all().unwrap();
+    let source = "sources/trace.md#L1-L3";
+    let mut req = UpsertCaseRequest {
+        nodes: ["cause", "other", "result"]
+            .into_iter()
+            .map(|id| UpsertNodeInput {
+                id: id.into(),
+                kind: "fact".into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    req.nodes[0].sources.push(source.into());
+    req.nodes[0].links = vec!["#other".into(), "#existing".into()];
+    req.nodes[2].causes = vec!["#cause".into()];
+    let mode = ModeSchema::builtin("universal_core").unwrap();
+    for target in ["#result", "#missing"] {
+        let mut bad = req.clone();
+        bad.nodes[2].causes = vec![target.into()];
+        assert!(vault
+            .assign_capture_ids(&mut bad, &mode, Some(source))
+            .is_err());
+    }
+    vault
+        .assign_capture_ids(&mut req, &mode, Some(source))
+        .unwrap();
+
+    let nodes = req.nodes;
+    assert!(nodes.iter().all(|node| node.sources == [source]));
+    assert_eq!(
+        nodes[0].links,
+        [format!("#{}", nodes[1].id), "#existing".into()]
+    );
+    assert!(nodes[1].causes.is_empty());
+    assert_eq!(nodes[2].causes, [format!("#{}", nodes[0].id)]);
 }

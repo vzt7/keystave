@@ -257,7 +257,7 @@ fn external_duplicate_ids_are_reported_without_replacing_the_original_owner() {
 }
 
 #[test]
-fn repeated_captures_and_extractions_append_distinct_nodes_with_local_edges() {
+fn repeated_offline_captures_and_extractions_append_distinct_nodes_without_inventing_edges() {
     let (tmp, mut vault) = project();
     for case in ["alpha", "alpha", "beta"] {
         let capture = vault
@@ -275,10 +275,18 @@ fn repeated_captures_and_extractions_append_distinct_nodes_with_local_edges() {
             .unwrap();
         let path = tmp.path().join(format!(".keystave/cases/{case}.md"));
         let doc = parse_case_markdown(&fs::read_to_string(path).unwrap()).unwrap();
-        for ids in [capture.upserted_node_ids, extraction.upserted_node_ids] {
+        for (ids, cited) in [
+            (capture.upserted_node_ids, false),
+            (extraction.upserted_node_ids, true),
+        ] {
             assert_eq!(ids.len(), 2);
-            let second = doc.nodes.iter().find(|n| n.id == ids[1]).unwrap();
-            assert_eq!(second.resolved_edges()[0].source_id, ids[0]);
+            for id in ids {
+                let node = doc.nodes.iter().find(|n| n.id == id).unwrap();
+                assert!(node.resolved_edges().is_empty());
+                if cited {
+                    assert_eq!(node.sources, ["sources/a.md#L1"]);
+                }
+            }
         }
     }
     assert_eq!(vault.overview().unwrap().active_nodes, 12);

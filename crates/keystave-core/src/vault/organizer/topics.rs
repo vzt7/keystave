@@ -136,6 +136,15 @@ pub(super) struct Cases {
 }
 
 impl Cases {
+    pub(super) fn topic_of(&self, id: &str) -> &str {
+        let case = &self.nodes[id].0;
+        if case == CASE {
+            ""
+        } else {
+            &self.files[case].title
+        }
+    }
+
     /// Locate checkpoint IDs in the current index, then verify their actual
     /// document and contents. Never parse the entire library for one job.
     pub fn load<'a>(vault: &Vault, ids: impl Iterator<Item = &'a str>) -> Result<Self> {

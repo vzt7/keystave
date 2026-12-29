@@ -13,6 +13,12 @@ fn add(vault: &mut Vault, number: usize, labels: &[&str]) -> OrganizerResult {
     let path = format!("sources/case-{number}.md");
     let text = labels.join("导致");
     vault.create_source_document(&path, &text).unwrap();
+    vault
+        .apply_organizer(&path, &text, &Default::default(), proposal(number, labels))
+        .unwrap()
+}
+
+fn proposal(number: usize, labels: &[&str]) -> OrganizerProposal {
     let mut nodes: Vec<_> = labels
         .iter()
         .enumerate()
@@ -36,14 +42,7 @@ fn add(vault: &mut Vault, number: usize, labels: &[&str]) -> OrganizerResult {
     if number % 2 == 1 {
         nodes.reverse();
     }
-    vault
-        .apply_organizer(
-            &path,
-            &text,
-            &Default::default(),
-            OrganizerProposal { nodes },
-        )
-        .unwrap()
+    OrganizerProposal { nodes }
 }
 
 #[test]
@@ -82,6 +81,97 @@ fn local_keys_at_either_end_of_a_split_chain_surface_the_crossing_for_review() {
                 assert_eq!(item.sources, [format!("sources/case-{number}.md#L1")]);
             }
         }
+    }
+}
+
+#[test]
+fn a_shared_path_with_distinct_ends_nominates_only_the_missing_continuation() {
+    for reverse in [false, true] {
+        for steps in [2, 3] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut vault = Vault::init_bare(tmp.path()).unwrap();
+            let chain = [BEFORE, FUSE, AFTER, ALARM, "机组停机"];
+            let left = &chain[..=steps];
+            let right = &chain[1..=steps + 1];
+            let (a, b) = if reverse {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            let old = add(&mut vault, 0, a);
+            let new = add(&mut vault, 1, b);
+            let key = format!("n{}", if reverse { 0 } else { steps });
+            let pair = (new.aliases[&key].clone(), old.aliases[&key].clone());
+            assert_eq!(new.junctions, [pair.clone()].into());
+            assert_eq!(new.review.len(), 2);
+            assert!(new.review.contains(&pair.0) && new.review.contains(&pair.1));
+            assert!(new.candidates.is_empty());
+            assert_eq!(new.edges, steps);
+            assert_eq!(vault.organizer_graph().unwrap().len(), 2 * (steps + 1));
+            let copy = add(&mut vault, 2, b);
+            assert!(copy.mutation_id.is_none() && copy.junctions.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_visible_boundary_still_matters_after_its_neighbor_leaves_the_recent_set() {
+    for reverse in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let left = ["Contactor jammed", "Fuse tripped"];
+        let right = ["Fuse tripped", "PLC unpowered"];
+        let (a, b) = if reverse {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let old = add(&mut vault, 0, &a);
+        for i in 1..=12 {
+            add(&mut vault, i, &[&format!("Factory weather record {i}")]);
+        }
+        let path = "sources/incident.md";
+        let text = b.join(" led to ");
+        vault.create_source_document(path, &text).unwrap();
+        let context = vault.organizer_context(path, &Default::default()).unwrap();
+        let key = if reverse { "n0" } else { "n1" };
+        let boundary = &old.aliases[key];
+        assert!(context.iter().any(|n| n.id == *boundary));
+        let hidden = &old.aliases[if reverse { "n1" } else { "n0" }];
+        assert!(!context.iter().any(|n| n.id == *hidden));
+        let saved = vault
+            .apply_organizer(path, &text, &Default::default(), proposal(13, &b))
+            .unwrap();
+        assert_eq!(
+            saved.junctions,
+            [(saved.aliases[key].clone(), boundary.clone())].into()
+        );
+        assert_eq!(saved.review.len(), 2);
+        assert!(!saved.review.contains(hidden) && saved.candidates.is_empty());
+    }
+}
+
+#[test]
+fn two_independent_chains_sharing_an_entire_hop_do_not_create_a_junction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    add(&mut vault, 0, &["甲厂短路", FUSE, AFTER, "甲厂停机"]);
+    let new = add(&mut vault, 1, &["乙厂短路", FUSE, AFTER, "乙厂停机"]);
+    assert_eq!((new.node_ids.len(), new.edges), (4, 3));
+    assert!(new.junctions.is_empty() && new.review.is_empty());
+}
+
+#[test]
+fn two_possible_predecessors_of_a_shared_path_only_surface_a_manual_review() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let first = add(&mut vault, 0, &["甲厂短路", FUSE, AFTER]);
+    let second = add(&mut vault, 1, &["乙厂短路", FUSE, AFTER]);
+    let new = add(&mut vault, 2, &[FUSE, AFTER, ALARM]);
+    assert!(new.junctions.is_empty() && new.candidates.is_empty());
+    assert_eq!(new.review.len(), 3);
+    for item in [&first, &second, &new] {
+        assert!(new.review.contains(&item.aliases["n2"]));
     }
 }
 

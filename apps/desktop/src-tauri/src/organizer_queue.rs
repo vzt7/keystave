@@ -125,6 +125,9 @@ struct Task {
     concepts: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     candidates: BTreeSet<(String, String)>,
+    // Confirmed causes with revised passages but unchanged node summaries.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    corrections: BTreeSet<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     junctions: BTreeSet<(String, String)>,
     // A pending continuation can share an ID with an independent finding.
@@ -782,6 +785,11 @@ impl Queue {
         task.failures = 0;
         task.reviewed_at_ms = now_ms();
         task.review = review;
+        task.review.extend(
+            task.corrections
+                .iter()
+                .map(|(effect, cause)| format!("#{cause} → #{effect}")),
+        );
         self.finish_manual(&path);
         self.progress.claim = None;
         self.progress.last = Some(Last {

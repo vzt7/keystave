@@ -1,0 +1,330 @@
+//! Reconcile new evidence without transferring claims between independent incidents.
+use keystave_core::{
+    vault::{
+        organizer_revision, OrganizerEdge, OrganizerLink, OrganizerNode, OrganizerProposal,
+        OrganizerResult,
+    },
+    Vault,
+};
+use std::fs;
+const PATH: &str = "sources/pump.md";
+const INIT: &str = "阀门堵塞导致水压下降。\n水压下降触发停机保护。";
+fn n(k: &str, t: &str, line: usize, cause: &str) -> OrganizerNode {
+    OrganizerNode {
+        key: k.into(),
+        content: t.into(),
+        topic: "水泵".into(),
+        kind: "fact".into(),
+        line_start: line,
+        line_end: line,
+        edges: (!cause.is_empty())
+            .then(|| OrganizerEdge {
+                target: cause.into(),
+                relation: "causes".into(),
+            })
+            .into_iter()
+            .collect(),
+    }
+}
+fn start(v: &mut Vault, path: &str, text: &str, nodes: Vec<OrganizerNode>) -> OrganizerResult {
+    v.create_source_document(path, text).unwrap();
+    v.apply_organizer(path, text, &Default::default(), OrganizerProposal { nodes })
+        .unwrap()
+}
+fn fixture() -> (tempfile::TempDir, Vault) {
+    let root = tempfile::tempdir().unwrap();
+    let v = Vault::init_bare(root.path()).unwrap();
+    (root, v)
+}
+#[test]
+fn an_unchanged_proposal_cannot_certify_a_denied_cause_in_an_edited_passage() {
+    let (tmp, mut v) = fixture();
+    let old = "甲厂\n阀门堵塞导致水压下降。\n乙厂\n阀门堵塞导致水压下降。";
+    let nodes = vec![
+        n("x", "甲厂阀门堵塞", 2, ""),
+        n("a", "甲厂水压下降", 2, "x"),
+        n("y", "乙厂阀门堵塞", 4, ""),
+        n("b", "乙厂水压下降", 4, "y"),
+    ];
+    let first = start(&mut v, PATH, old, nodes.clone());
+    let text = old
+        .replacen("导致", "与", 1)
+        .replacen("下降。", "下降无关。", 1);
+    fs::write(tmp.path().join("pump.md"), &text).unwrap();
+    let mut proposal = OrganizerProposal { nodes };
+    let mut state = first.state;
+    for _ in 0..2 {
+        let held = v
+            .apply_organizer(PATH, &text, &state, proposal.clone())
+            .unwrap();
+        assert_eq!(held.review.len(), 2);
+        assert!(
+            held.review.contains(&first.aliases["a"]) && held.review.contains(&first.aliases["x"])
+        );
+        assert!(held.mutation_id.is_none());
+        state = serde_json::from_value(serde_json::to_value(held.state).unwrap()).unwrap();
+    }
+    proposal.nodes[1].edges.clear();
+    let corrected = v.apply_organizer(PATH, &text, &state, proposal).unwrap();
+    assert!(corrected.review.is_empty());
+    for p in v.organizer_graph().unwrap() {
+        assert_eq!(p.edges.len(), usize::from(p.id == first.aliases["b"]));
+        assert_eq!(
+            p.sources,
+            [format!(
+                "{PATH}#L{}",
+                if p.content.starts_with('甲') { 2 } else { 4 }
+            )]
+        );
+    }
+}
+#[test]
+fn a_disputed_upstream_event_does_not_reopen_an_unrelated_downstream_hop() {
+    let (tmp, mut v) = fixture();
+    let old = "1 号水泵水压下降导致停机保护触发，停机保护导致声光报警。";
+    let nodes = vec![
+        n("x", "1 号水泵触发停机保护", 1, ""),
+        n("a", "1 号水泵停机保护触发声光报警", 1, "x"),
+    ];
+    let first = start(&mut v, PATH, old, nodes.clone());
+    let text = "1 号水泵停机保护是手动触发的，与水压下降无关。停机保护触发了声光报警。";
+    fs::write(tmp.path().join("pump.md"), text).unwrap();
+    let result = v
+        .apply_organizer(PATH, text, &first.state, OrganizerProposal { nodes })
+        .unwrap();
+    assert!(result.review.is_empty());
+}
+#[test]
+fn holding_a_missing_hop_does_not_freeze_a_correction_on_its_shared_endpoint() {
+    for replacement in [false, true] {
+        let (tmp, mut v) = fixture();
+        let old = start(
+            &mut v,
+            PATH,
+            INIT,
+            vec![
+                n("x", "阀门堵塞", 1, ""),
+                n("a", "水压下降", 2, "x"),
+                n("b", "停机保护", 2, "a"),
+            ],
+        );
+        let (x, a, b) = (&old.aliases["x"], &old.aliases["a"], &old.aliases["b"]);
+        let text = "阀门堵塞已被排除，电机过热导致水压下降。\n水压下降触发停机保护。";
+        fs::write(tmp.path().join("pump.md"), text).unwrap();
+        let mut proposal = OrganizerProposal {
+            nodes: vec![
+                n(x, "阀门堵塞已被排除", 1, ""),
+                n(a, "水压下降", 2, if replacement { "c" } else { "" }),
+                n(b, "停机保护", 2, ""),
+                n("c", "电机过热", 1, ""),
+            ],
+        };
+        let result = v
+            .apply_organizer(PATH, text, &old.state, proposal.clone())
+            .unwrap();
+        assert!(result.review.contains(a) && result.review.contains(b));
+        let graph = v.organizer_graph().unwrap();
+        let item = |id: &str| graph.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(item(b).edges[0].target, *a);
+        assert_eq!(item(a).edges.len(), usize::from(replacement));
+        if replacement {
+            assert_eq!(item(a).edges[0].target, result.aliases["c"]);
+        }
+        proposal.nodes[2] = n(b, "停机保护", 2, a);
+        let replay = v
+            .apply_organizer(PATH, text, &result.state, proposal)
+            .unwrap();
+        assert!(replay.review.is_empty() && replay.mutation_id.is_none());
+        v.undo_mutation(result.mutation_id.as_deref()).unwrap();
+        assert_eq!(v.organizer_graph().unwrap().len(), 3);
+    }
+}
+#[test]
+fn an_appended_correction_with_specific_replacement_evidence_can_change_a_cause() {
+    let (tmp, mut v) = fixture();
+    let old = start(
+        &mut v,
+        PATH,
+        INIT,
+        vec![
+            n("x", "阀门堵塞", 1, ""),
+            n("a", "水压下降", 1, "x"),
+            n("b", "停机保护", 2, "a"),
+        ],
+    );
+    let text = format!("{INIT}\n复测更正：水压下降与停机无关，停机保护由电机过热触发。");
+    fs::write(tmp.path().join("pump.md"), &text).unwrap();
+    let proposal = OrganizerProposal {
+        nodes: vec![
+            n("x", "阀门堵塞", 1, ""),
+            n("a", "水压下降", 1, "x"),
+            n("b", "停机保护", 3, "c"),
+            n("c", "电机过热", 3, ""),
+        ],
+    };
+    let r = v
+        .apply_organizer(PATH, &text, &old.state, proposal)
+        .unwrap();
+    let graph = v.organizer_graph().unwrap();
+    let stop = graph.iter().find(|p| p.id == old.aliases["b"]).unwrap();
+    assert_eq!(stop.sources, ["sources/pump.md#L3"]);
+    assert_eq!(stop.edges.len(), 1);
+    assert_eq!(stop.edges[0].target, r.aliases["c"]);
+}
+#[test]
+fn distinct_reports_cannot_share_a_middle_id_just_because_the_label_matches() {
+    let (_tmp, mut v) = fixture();
+    let text = "甲厂接触器焊死导致保险丝熔断。\n乙厂保险丝熔断导致乙厂PLC断电。";
+    start(
+        &mut v,
+        "sources/earlier.md",
+        "甲厂接触器焊死导致保险丝熔断。",
+        vec![
+            n("x", "甲厂接触器焊死", 1, ""),
+            n("a", "保险丝熔断", 1, "x"),
+        ],
+    );
+    let mut nodes = vec![
+        n("x", "甲厂接触器焊死", 1, ""),
+        n("a", "保险丝熔断", 1, "x"),
+        n("b", "保险丝熔断", 2, ""),
+        n("c", "乙厂PLC断电", 2, "b"),
+    ];
+    for node in &mut nodes {
+        node.topic = if node.line_start == 1 {
+            "甲厂"
+        } else {
+            "乙厂"
+        }
+        .into();
+    }
+    let old = start(&mut v, PATH, text, nodes.clone());
+    assert_ne!(old.aliases.get("a"), old.aliases.get("b"));
+    let graph = v.organizer_graph().unwrap();
+    let plc = graph.iter().find(|p| p.content == "乙厂PLC断电").unwrap();
+    let fuse = graph.iter().find(|p| p.id == plc.edges[0].target).unwrap();
+    assert!(fuse.edges.is_empty());
+    assert_eq!(fuse.sources, ["sources/pump.md#L2"]);
+    nodes.reverse();
+    let again = v
+        .apply_organizer(PATH, text, &old.state, OrganizerProposal { nodes })
+        .unwrap();
+    assert!(again.mutation_id.is_none());
+    assert_eq!(old.aliases, again.aliases);
+}
+#[test]
+fn a_corrected_passage_reopens_an_unchanged_cross_note_summary_from_either_side() {
+    for first in [false, true] {
+        let (tmp, mut v) = fixture();
+        let other = "sources/stop.md";
+        let a = start(&mut v, PATH, "水压下降。", vec![n("a", "水压下降", 1, "")]);
+        let b = start(
+            &mut v,
+            other,
+            "水压下降导致停机。",
+            vec![n("b", "停机", 1, "")],
+        );
+        let link = OrganizerLink {
+            from: b.aliases["b"].clone(),
+            target: a.aliases["a"].clone(),
+            relation: "causes".into(),
+        };
+        let versions = v
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|p| (p.id.clone(), organizer_revision(p)))
+            .collect();
+        let states = v
+            .apply_organizer_links(
+                &[(PATH.into(), a.state), (other.into(), b.state)].into(),
+                &versions,
+                std::slice::from_ref(&link),
+            )
+            .unwrap();
+        let text = "停机与水压下降无关。";
+        let (path, label) = if first {
+            (PATH, "水压下降")
+        } else {
+            (other, "停机")
+        };
+        fs::write(
+            tmp.path().join(path.strip_prefix("sources/").unwrap()),
+            text,
+        )
+        .unwrap();
+        let result = v
+            .apply_organizer(
+                path,
+                text,
+                &states[path],
+                OrganizerProposal {
+                    nodes: vec![n("n", label, 1, "")],
+                },
+            )
+            .unwrap();
+        assert_eq!(result.changed_causes, [(link.from, link.target)].into());
+        assert!(result.mutation_id.is_none());
+    }
+}
+
+#[test]
+fn a_changed_event_or_negation_cannot_inherit_a_confirmed_cross_note_cause() {
+    let (_tmp, mut v) = fixture();
+    let other = "sources/stop.md";
+    let note = "1 号水泵水压下降导致停机保护触发，停机保护导致声光报警。";
+    let a = start(
+        &mut v,
+        PATH,
+        "1 号水泵水压下降。",
+        vec![n("a", "1 号水泵水压下降", 1, "")],
+    );
+    let b = start(
+        &mut v,
+        other,
+        note,
+        vec![n("b", "1 号水泵停机保护触发", 1, "")],
+    );
+    let link = OrganizerLink {
+        from: b.aliases["b"].clone(),
+        target: a.aliases["a"].clone(),
+        relation: "causes".into(),
+    };
+    let versions = v
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|p| (p.id.clone(), organizer_revision(p)))
+        .collect();
+    let states = v
+        .apply_organizer_links(
+            &[(PATH.into(), a.state), (other.into(), b.state)].into(),
+            &versions,
+            std::slice::from_ref(&link),
+        )
+        .unwrap();
+    for proposed in ["1 号水泵停机保护未触发", "1 号水泵发生声光报警"] {
+        let r = v
+            .apply_organizer(
+                other,
+                note,
+                &states[other],
+                OrganizerProposal {
+                    nodes: vec![n(&link.from, proposed, 1, "")],
+                },
+            )
+            .unwrap();
+        assert!(r.mutation_id.is_none() && r.review.contains(&link.from));
+    }
+    let accepted = v
+        .apply_organizer(
+            other,
+            note,
+            &states[other],
+            OrganizerProposal {
+                nodes: vec![n(&link.from, "1 号水泵触发了停机保护", 1, "")],
+            },
+        )
+        .unwrap();
+    assert!(accepted.review.is_empty() && accepted.unchanged_evidence.contains_key(&link.from));
+}

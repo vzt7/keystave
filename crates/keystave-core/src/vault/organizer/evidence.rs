@@ -1,5 +1,6 @@
 //! Evidence equivalence is only for causal replay. Leases, external moves
 //! and link review continue to require the exact source bytes.
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -24,23 +25,91 @@ struct Passage {
     first: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rest: Option<String>,
+    // Older stamps stored literal punctuation and cannot prove uniqueness
+    // in the original note. They can still verify the original position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unique: Option<bool>,
 }
 
 impl Passage {
-    fn stamp(lines: &[&str]) -> Self {
-        let first = blake3::hash(lines[0].as_bytes()).to_hex().to_string();
-        let rest = (lines.len() > 1).then(|| normalized_digest(&lines[1..]));
-        Self { first, rest }
+    fn matches(&self, lines: &[&str]) -> bool {
+        let current = self.unique.is_some();
+        self.first
+            == blake3::hash(passage_line(lines[0], current).as_bytes())
+                .to_hex()
+                .as_str()
+            && match &self.rest {
+                Some(rest) => lines.len() > 1 && *rest == normalized_digest(&lines[1..], current),
+                None => lines.len() == 1,
+            }
     }
 }
 
-fn normalized_digest(lines: &[&str]) -> String {
+// A Chinese sentence split can change the separator without changing the
+// cited event. Preserve questions, negations, numbers and all other marks.
+fn passage_line(line: &str, current: bool) -> Cow<'_, str> {
+    if !current || !line.contains('，') {
+        return Cow::Borrowed(line);
+    }
+    let mut normalized = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let separator = ch == '，'
+            && !normalized.is_empty()
+            && chars.peek().is_some()
+            && !(normalized.ends_with(|c: char| c.is_ascii_digit())
+                && chars.peek().is_some_and(char::is_ascii_digit));
+        normalized.push(if separator { '。' } else { ch });
+    }
+    Cow::Owned(normalized)
+}
+
+fn normalized_digest(lines: &[&str], punctuation: bool) -> String {
     let mut hash = blake3::Hasher::new();
     for line in lines {
-        hash.update(line.as_bytes());
+        hash.update(passage_line(line, punctuation).as_bytes());
         hash.update(b"\n");
     }
     hash.finalize().to_hex().to_string()
+}
+
+// Index a repeated heading's complete passages once per cited length. A
+// template with thousands of identical headings needs no scan per citation.
+#[derive(Default)]
+struct Positions {
+    starts: HashMap<blake3::Hash, Vec<usize>>,
+    tails: HashMap<(blake3::Hash, usize), HashMap<String, Option<usize>>>,
+}
+
+impl Positions {
+    fn unique(&mut self, text: &[&str], stamp: &Passage, len: usize) -> Option<usize> {
+        if self.starts.is_empty() {
+            for (i, line) in text.iter().enumerate() {
+                let head = blake3::hash(passage_line(line, true).as_bytes());
+                self.starts.entry(head).or_default().push(i);
+            }
+        }
+        let head = blake3::Hash::from_hex(&stamp.first).ok()?;
+        let starts = self.starts.get(&head)?;
+        if let [at] = starts.as_slice() {
+            // The caller always checks the complete passage at this position.
+            return Some(*at);
+        }
+        let rest = stamp.rest.as_ref()?;
+        let matches = self.tails.entry((head, len)).or_insert_with(|| {
+            let mut matches = HashMap::new();
+            for &start in starts {
+                if let Some(tail) = text.get(start + 1..start.saturating_add(len)) {
+                    matches
+                        .entry(normalized_digest(tail, true))
+                        .and_modify(|at| *at = None)
+                        .or_insert(Some(start));
+                }
+            }
+            matches
+        });
+        *matches.get(rest)?
+    }
 }
 
 pub(super) struct Verified {
@@ -66,7 +135,7 @@ impl<'a> SourceLines<'a> {
             }
         }
         Self {
-            digest: normalized_digest(&text),
+            digest: normalized_digest(&text, false),
             text,
             nonblank,
         }
@@ -94,40 +163,30 @@ impl<'a> SourceLines<'a> {
             .as_ref()
             .filter(|ev| !same_note && !ev.passages.is_empty())
         {
-            // One scan over the edited note. Prefer the original position.
-            // Do not guess which repeated line moved when the anchor no longer matches.
-            let mut positions: HashMap<_, _> = ev
-                .passages
-                .values()
-                .filter_map(|s| blake3::Hash::from_hex(&s.first).ok())
-                .map(|hash| (hash, (0usize, 0usize)))
-                .collect();
-            for (i, line) in self.text.iter().enumerate() {
-                if let Some((at, count)) = positions.get_mut(&blake3::hash(line.as_bytes())) {
-                    *at = i;
-                    *count += 1;
-                }
-            }
+            let mut positions = Positions::default();
             for (range, stamp) in &ev.passages {
                 let span = ev.ordinals(range)?;
                 let Some(len) = span.end.checked_sub(span.start).filter(|n| *n > 0) else {
                     continue;
                 };
-                let relocated = blake3::Hash::from_hex(&stamp.first)
-                    .ok()
-                    .and_then(|key| positions.get(&key))
-                    .and_then(|&(at, count)| (count == 1).then_some(at));
-                for at in [Some(span.start), relocated].into_iter().flatten() {
-                    let end = at.saturating_add(len);
-                    if self
-                        .text
-                        .get(at..end)
-                        .is_some_and(|slice| Passage::stamp(slice) == *stamp)
-                    {
-                        matched.insert(range.as_str(), self.physical(at..end)?);
-                        break;
+                // A correction to one of two identical accounts leaves just
+                // one copy. Only move a passage unique in *both* versions.
+                let matches = |span| self.text.get(span).is_some_and(|s| stamp.matches(s));
+                let location = if matches(span.clone()) {
+                    span
+                } else if stamp.unique == Some(true) {
+                    let Some(at) = positions.unique(&self.text, stamp, len) else {
+                        continue;
+                    };
+                    let found = at..at.saturating_add(len);
+                    if !matches(found.clone()) {
+                        continue;
                     }
-                }
+                    found
+                } else {
+                    continue;
+                };
+                matched.insert(range.as_str(), self.physical(location)?);
             }
         }
         for (id, (_, node)) in &cases.nodes {
@@ -167,6 +226,7 @@ impl<'a> SourceLines<'a> {
     pub(super) fn checkpoint(self, cases: &Cases, omitted: &BTreeSet<String>) -> Result<Evidence> {
         let mut counts = BTreeMap::new();
         let mut passages = BTreeMap::new();
+        let mut positions = Positions::default();
         for (id, (_, node)) in &cases.nodes {
             if omitted.contains(id) {
                 continue;
@@ -183,7 +243,15 @@ impl<'a> SourceLines<'a> {
                 .get(before..through)
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| invalid("unverified passage"))?;
-            passages.insert(range.to_owned(), Passage::stamp(lines));
+            let mut stamp = Passage {
+                first: blake3::hash(passage_line(lines[0], true).as_bytes())
+                    .to_hex()
+                    .to_string(),
+                rest: (lines.len() > 1).then(|| normalized_digest(&lines[1..], true)),
+                unique: None,
+            };
+            stamp.unique = Some(positions.unique(&self.text, &stamp, lines.len()).is_some());
+            passages.insert(range.to_owned(), stamp);
             for (line, count) in [(start - 1, before), (end, through)] {
                 if line != count {
                     counts.insert(line, count);

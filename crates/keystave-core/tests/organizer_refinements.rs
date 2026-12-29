@@ -136,3 +136,88 @@ fn shared_intermediate_steps_keep_distinct_sources_and_independent_paths() {
     vault.undo_mutation(refined.mutation_id.as_deref()).unwrap();
     assert_eq!(vault.organizer_graph().unwrap().len(), 260);
 }
+
+#[test]
+fn unchanged_hops_also_count_when_a_new_refinement_closes_a_loop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let text = "Valve blockage reduced pressure, triggering shutdown and then an alarm.";
+    v.create_source_document(FILE, text).unwrap();
+    let old = v
+        .apply_organizer(
+            FILE,
+            text,
+            &Default::default(),
+            OrganizerProposal {
+                nodes: vec![
+                    point("valve", &[]),
+                    point("shutdown", &["valve"]),
+                    point("alarm", &["shutdown"]),
+                ],
+            },
+        )
+        .unwrap();
+    let held = v
+        .apply_organizer(
+            FILE,
+            text,
+            &old.state,
+            OrganizerProposal {
+                nodes: vec![
+                    point("valve", &["alarm"]),
+                    point("pressure", &["valve"]),
+                    point("shutdown", &["pressure"]),
+                    point("alarm", &["shutdown"]),
+                ],
+            },
+        )
+        .unwrap();
+    assert!(held.preserve_evidence && held.mutation_id.is_none());
+    assert_eq!(held.review.len(), 2);
+}
+
+#[test]
+fn an_independent_feedback_loop_can_feed_the_same_effect() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let text="Low pressure caused shutdown. Motor current and heat affect each other. Heat also caused shutdown.";
+    v.create_source_document(FILE, text).unwrap();
+    let old = v
+        .apply_organizer(
+            FILE,
+            text,
+            &Default::default(),
+            OrganizerProposal {
+                nodes: vec![point("pressure", &[]), point("shutdown", &["pressure"])],
+            },
+        )
+        .unwrap();
+    let saved = v
+        .apply_organizer(
+            FILE,
+            text,
+            &old.state,
+            OrganizerProposal {
+                nodes: vec![
+                    point("pressure", &[]),
+                    point("alarm", &["pressure"]),
+                    point("shutdown", &["alarm", "heat"]),
+                    point("heat", &["current"]),
+                    point("current", &["heat"]),
+                ],
+            },
+        )
+        .unwrap();
+    assert!(saved.review.is_empty() && saved.mutation_id.is_some());
+    assert_eq!(saved.edges, 5);
+    let graph = v.organizer_graph().unwrap();
+    let stop = graph
+        .iter()
+        .find(|n| n.id == old.aliases["shutdown"])
+        .unwrap();
+    assert_eq!(stop.edges.len(), 2);
+    assert!(!stop
+        .edges
+        .iter()
+        .any(|e| e.target == old.aliases["pressure"]));
+}

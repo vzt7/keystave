@@ -54,10 +54,33 @@ impl Occurrences<'_> {
 // keys for the same point share a label before the actual IDs are allocated.
 #[derive(Default)]
 struct Turn<'a> {
-    incoming: Option<&'a str>,
+    incoming: Vec<Hop<'a>>,
     outgoing: Vec<&'a str>,
     adjacent: Vec<Hop<'a>>,
     prior: BTreeSet<&'a str>,
+}
+
+// Walk actual old IDs, not labels. An A→B in one report and a B→C in
+// another must not manufacture an old path through two distinct Bs.
+#[derive(Default)]
+struct Boundary<'a> {
+    ends: BTreeSet<&'a str>,
+    shared: BTreeMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> Boundary<'a> {
+    fn extend(&mut self) {
+        let mut stack: Vec<_> = self.ends.iter().copied().collect();
+        while let Some(id) = stack.pop() {
+            if let Some(next) = self.shared.get(id) {
+                for &other in next {
+                    if self.ends.insert(other) {
+                        stack.push(other);
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Vault {
@@ -102,22 +125,36 @@ impl Vault {
             }
         }
         let mut sql = self.db.connection().prepare_cached(
-            "SELECT source_id,target_id FROM edges
-             WHERE branch_id='main' AND polarity='positive' AND relation='CAUSES'
-               AND source_id IN (SELECT value FROM json_each(?1))
+            "SELECT e.source_id,e.target_id FROM edges e
+             WHERE e.branch_id='main' AND e.polarity='positive' AND e.relation='CAUSES'
+               AND e.source_id IN (SELECT value FROM json_each(?1))
+               AND EXISTS (SELECT 1 FROM nodes n WHERE n.id=e.target_id AND n.branch_id=e.branch_id
+                           AND n.tier='case' AND n.status='active' AND n.is_folded=0)
              UNION ALL
-             SELECT source_id,target_id FROM edges
-             WHERE branch_id='main' AND polarity='positive' AND relation='CAUSES'
-               AND target_id IN (SELECT value FROM json_each(?1))",
+             SELECT e.source_id,e.target_id FROM edges e
+             WHERE e.branch_id='main' AND e.polarity='positive' AND e.relation='CAUSES'
+               AND e.target_id IN (SELECT value FROM json_each(?1))
+               AND EXISTS (SELECT 1 FROM nodes n WHERE n.id=e.source_id AND n.branch_id=e.branch_id
+                           AND n.tier='case' AND n.status='active' AND n.is_folded=0)",
         )?;
         let mut rows = sql.query([serde_json::to_string(&label.keys().collect::<Vec<_>>())?])?;
         let mut known = BTreeSet::new();
         let mut choices = BTreeMap::<Hop, Vec<Hop>>::new();
+        let mut upstream = Boundary::default();
+        let mut downstream = Boundary::default();
         while let Some(row) = rows.next()? {
             let source: String = row.get(0)?;
             let target: String = row.get(1)?;
-            let (Some(a), Some(b)) = (by_id.get(source.as_str()), by_id.get(target.as_str()))
-            else {
+            // An adjacent active point may have fallen out of recall. Its
+            // direction still matters, but never export its ID or content.
+            let Some(a) = by_id.get(source.as_str()) else {
+                if let Some(b) = by_id.get(target.as_str()) {
+                    upstream.ends.insert(b.id.as_str());
+                }
+                continue;
+            };
+            let Some(b) = by_id.get(target.as_str()) else {
+                downstream.ends.insert(a.id.as_str());
                 continue;
             };
             let hop = (a.id.as_str(), b.id.as_str());
@@ -129,12 +166,14 @@ impl Vault {
         }
 
         let mut turns = BTreeMap::<&str, Turn>::new();
+        let mut shared = BTreeSet::new();
         for n in &proposal.nodes {
             for e in n.edges.iter().filter(|e| e.relation == "causes") {
                 let cause = matches.get(e.target.as_str()).copied();
                 let effect = matches.get(n.key.as_str()).copied();
                 if let (Some(x), Some(y)) = (cause, effect) {
                     if choices.contains_key(&(x, y)) {
+                        shared.insert((x, y));
                         turns.entry(x).or_default().adjacent.push((x, y));
                         turns.entry(y).or_default().adjacent.push((x, y));
                         continue;
@@ -144,7 +183,11 @@ impl Vault {
                     if cause.is_none() && known.contains(&(e.target.as_str(), y)) {
                         continue;
                     }
-                    turns.entry(y).or_default().incoming = Some(n.key.as_str());
+                    turns
+                        .entry(y)
+                        .or_default()
+                        .incoming
+                        .push((e.target.as_str(), n.key.as_str()));
                 }
                 if let Some(x) = cause {
                     turns.entry(x).or_default().outgoing.push(n.key.as_str());
@@ -152,22 +195,44 @@ impl Vault {
             }
         }
 
-        // A shared endpoint alone only warrants a review if one chain
-        // finishes there and another begins. Do not suggest a link between
-        // unrelated chains merely because they have the same middle step.
+        // For X→A→B and A→B→C, follow the old-only prefix through
+        // the shared A→B to nominate B_old→C_new. In reverse import
+        // order, follow the old-only suffix back to nominate X_new→A_old.
+        let mut next = BTreeMap::<_, BTreeSet<_>>::new();
         for &(a, b) in &known {
             if by_id[a].owned || by_id[b].owned {
                 continue;
             }
-            if let Some(t) = label.get(a).and_then(|x| turns.get_mut(x)) {
-                if t.incoming.is_some() && t.outgoing.is_empty() {
-                    t.prior.insert(b);
-                }
+            if label
+                .get(a)
+                .zip(label.get(b))
+                .is_some_and(|(&x, &y)| shared.contains(&(x, y)))
+            {
+                upstream.shared.entry(a).or_default().push(b);
+                downstream.shared.entry(b).or_default().push(a);
+            } else {
+                upstream.ends.insert(b);
+                downstream.ends.insert(a);
+                next.entry(a).or_default().insert(b);
             }
-            if let Some(t) = label.get(b).and_then(|x| turns.get_mut(x)) {
-                if t.incoming.is_none() && !t.outgoing.is_empty() {
-                    t.prior.insert(b);
-                }
+        }
+        // Different prefixes (or suffixes) on both reports can indicate
+        // unrelated incidents. A common middle step is not enough.
+        let turn = |id: &&str| label.get(id).and_then(|x| turns.get(x));
+        upstream
+            .ends
+            .retain(|id| turn(id).is_some_and(|t| t.incoming.is_empty()));
+        downstream
+            .ends
+            .retain(|id| turn(id).is_some_and(|t| t.outgoing.is_empty()));
+        upstream.extend();
+        downstream.extend();
+        for (&id, x) in &label {
+            let Some(t) = turns.get_mut(x) else { continue };
+            if (t.incoming.is_empty() && !t.outgoing.is_empty() && upstream.ends.contains(id))
+                || (t.outgoing.is_empty() && !t.incoming.is_empty() && downstream.ends.contains(id))
+            {
+                t.prior.insert(id);
             }
         }
 
@@ -180,14 +245,26 @@ impl Vault {
             while let Some(id) = pending.pop() {
                 let Some(t) = turns.remove(id) else { continue };
                 component.push(id);
-                extended |= t.incoming.is_some() || !t.outgoing.is_empty();
-                if !t.prior.is_empty() && t.adjacent.is_empty() {
-                    let mut keys = t.outgoing;
-                    keys.extend(t.incoming);
-                    result.joins.push(Junction {
-                        keys,
-                        prior: t.prior,
-                    });
+                extended |= !t.incoming.is_empty() || !t.outgoing.is_empty();
+                if !t.prior.is_empty() {
+                    let mut prior = t.prior;
+                    // Keep the single-point handoff when its unique old
+                    // boundary has a successor in the authorized context.
+                    let successors = prior
+                        .first()
+                        .filter(|_| {
+                            prior.len() == 1 && t.adjacent.is_empty() && t.outgoing.is_empty()
+                        })
+                        .and_then(|id| next.remove(id));
+                    let keys = if !t.outgoing.is_empty() {
+                        t.outgoing
+                    } else if let Some(successors) = successors {
+                        prior = successors;
+                        t.incoming.iter().map(|p| p.1).collect()
+                    } else {
+                        t.incoming.iter().map(|p| p.0).collect()
+                    };
+                    result.joins.push(Junction { keys, prior });
                 }
                 for (a, b) in t.adjacent {
                     if hops.insert((a, b)) {

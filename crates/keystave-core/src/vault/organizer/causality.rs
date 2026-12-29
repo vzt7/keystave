@@ -2,33 +2,68 @@
 //! graph could make an unrelated omission look like a refinement.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{OrganizerState, UpsertNodeInput};
+use super::{Cases, OrganizerState, UpsertNodeInput};
 
 struct Step {
     existing: bool,
-    incoming: usize,
+    parents: Vec<usize>,
+    cyclic: bool,
     effects: Vec<usize>,
 }
 
-// Only acyclic explanations can replace an existing direct cause. Kahn's
-// algorithm leaves a cycle and the results depending on it out of the order.
-// This includes feedback through new points, e.g. X -> A -> B -> C -> X.
+// Iterative Kosaraju traversal avoids recursion on long chains. Exclude
+// the members of a feedback loop, not every descendant of the loop.
+// Reverse finishing order still orders all remaining acyclic paths.
 fn causal_order(steps: &mut [Step]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..steps.len())
-        .filter(|&i| steps[i].incoming == 0)
-        .collect();
-    let mut cursor = 0;
-    while cursor < order.len() {
-        let next = order[cursor];
-        cursor += 1;
-        for edge in 0..steps[next].effects.len() {
-            let effect = steps[next].effects[edge];
-            steps[effect].incoming -= 1;
-            if steps[effect].incoming == 0 {
-                order.push(effect);
+    let mut order = Vec::with_capacity(steps.len());
+    let mut seen = vec![false; steps.len()];
+    let mut stack = Vec::new();
+    for root in 0..steps.len() {
+        if seen[root] {
+            continue;
+        }
+        seen[root] = true;
+        stack.push((root, 0));
+        while let Some((at, next)) = stack.last_mut() {
+            if let Some(&child) = steps[*at].effects.get(*next) {
+                *next += 1;
+                if !seen[child] {
+                    seen[child] = true;
+                    stack.push((child, 0));
+                }
+            } else {
+                order.push(*at);
+                stack.pop();
             }
         }
     }
+    order.reverse();
+    seen.fill(false);
+    let mut component = Vec::new();
+    for &root in &order {
+        if seen[root] {
+            continue;
+        }
+        component.clear();
+        component.push(root);
+        seen[root] = true;
+        let mut cursor = 0;
+        while cursor < component.len() {
+            for &parent in &steps[component[cursor]].parents {
+                if !seen[parent] {
+                    seen[parent] = true;
+                    component.push(parent);
+                }
+            }
+            cursor += 1;
+        }
+        if component.len() > 1 {
+            for &i in &component {
+                steps[i].cyclic = true;
+            }
+        }
+    }
+    order.retain(|&i| !steps[i].cyclic);
     order
 }
 
@@ -37,6 +72,7 @@ pub(super) fn accept_refinements(
     updates: &BTreeMap<String, Vec<UpsertNodeInput>>,
     sources: &BTreeMap<String, String>,
     state: &OrganizerState,
+    cases: &Cases,
 ) {
     // A mass omission or downgrade without any new steps needs no traversal.
     if !updates
@@ -56,18 +92,37 @@ pub(super) fn accept_refinements(
         .keys()
         .map(|id| Step {
             existing: state.fingerprints.contains_key(id),
-            incoming: 0,
+            parents: Vec::new(),
+            cyclic: false,
             effects: Vec::new(),
         })
         .collect();
-    for node in updates.values().flatten() {
-        let Some(&effect) = ids.get(node.id.as_str()) else {
-            continue;
-        };
-        for cause in &node.causes {
-            if let Some(&parent) = ids.get(cause.as_str()) {
+    let revised: HashMap<_, _> = updates
+        .values()
+        .flatten()
+        .map(|n| (n.id.as_str(), n))
+        .collect();
+    // sources contains only local, cited IDs resolved by this proposal.
+    // A cited but unchanged point isn't in the write set. Its confirmed
+    // incoming edges still participate in cycle detection.
+    for (&id, &effect) in &ids {
+        let mut connect = |cause: &str| {
+            if let Some(&parent) = ids.get(cause) {
                 steps[parent].effects.push(effect);
-                steps[effect].incoming += 1;
+                steps[effect].parents.push(parent);
+            }
+        };
+        if let Some(update) = revised.get(id) {
+            for cause in &update.causes {
+                connect(cause);
+            }
+        } else if let Some((_, old)) = cases.nodes.get(id) {
+            for group in &old.edge_groups {
+                if group.relation == crate::EdgeRelation::Causes {
+                    for cause in &group.target_ids {
+                        connect(cause);
+                    }
+                }
             }
         }
     }
@@ -110,7 +165,7 @@ pub(super) fn accept_refinements(
             let Some(&i) = ids.get(effect) else {
                 return true;
             };
-            if steps[i].incoming == 0 && reached[i] != 0 {
+            if !steps[i].cyclic && reached[i] != 0 {
                 required.retain(|&cause| ids.get(cause).is_none_or(|&j| reached[i] & seed[j] == 0));
             }
             !required.is_empty()

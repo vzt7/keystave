@@ -292,6 +292,124 @@ fn extracted(task: &Task) -> bool {
         && task.digest == task.completed
 }
 
+type Label<'a> = (&'a str, &'a str);
+
+fn label(node: &OrganizerContextNode) -> Label<'_> {
+    (&node.kind, &node.content)
+}
+
+// For X -> B₁ and B₂ -> C the candidate can be B₁ -> C or X -> B₂.
+// Check both accounts when leasing it. A later note can make a formerly
+// unique boundary ambiguous, or an edit can eliminate it altogether.
+#[derive(Default)]
+struct Neighbors<'a> {
+    labels: BTreeMap<&'a str, BTreeSet<Label<'a>>>,
+    // Count occurrences with this role, not edges. One event may branch.
+    occurrences: BTreeMap<Label<'a>, BTreeMap<&'a str, usize>>,
+}
+
+impl<'a> Neighbors<'a> {
+    fn add(
+        &mut self,
+        node: &'a OrganizerContextNode,
+        peer: &'a OrganizerContextNode,
+        path: &'a str,
+    ) {
+        let peers = self.labels.entry(&node.id).or_default();
+        if peers.is_empty() {
+            *self
+                .occurrences
+                .entry(label(node))
+                .or_default()
+                .entry(path)
+                .or_default() += 1;
+        }
+        peers.insert(label(peer));
+    }
+
+    // A longer overlap may use B on both sides in the same note. Only
+    // alternatives outside the other account compete for this role.
+    fn unique(&self, point: Label<'_>, path: &str, other: &str) -> bool {
+        let Some(counts) = self.occurrences.get(&point) else {
+            return false;
+        };
+        counts.get(path) == Some(&1) && counts.len() == 1 + usize::from(counts.contains_key(other))
+    }
+}
+
+#[derive(Default)]
+struct Junctions<'a> {
+    causes: Neighbors<'a>,
+    effects: Neighbors<'a>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Continuation {
+    Obsolete,
+    Ambiguous,
+    Unique,
+}
+
+impl<'a> Junctions<'a> {
+    fn index(
+        nodes: &'a [OrganizerContextNode],
+        by_id: &BTreeMap<&String, &'a OrganizerContextNode>,
+        owners: &'a BTreeMap<String, String>,
+    ) -> Self {
+        let mut index = Self::default();
+        for effect in nodes.iter().filter(|n| n.owned) {
+            let Some(path) = owners.get(&effect.id) else {
+                continue;
+            };
+            for edge in effect.edges.iter().filter(|e| e.relation == "causes") {
+                let Some(&cause) = by_id.get(&edge.target) else {
+                    continue;
+                };
+                if cause.owned && owners.get(&cause.id) == Some(path) {
+                    index.causes.add(effect, cause, path);
+                    index.effects.add(cause, effect, path);
+                }
+            }
+        }
+        index
+    }
+
+    // Never materialize all combinations of a common event across notes.
+    fn classify(
+        &self,
+        a: &OrganizerContextNode,
+        b: &OrganizerContextNode,
+        owners: &BTreeMap<String, String>,
+    ) -> Continuation {
+        let mut found = false;
+        for (point, end) in [(a, b), (b, a)] {
+            let shared = label(point);
+            for (same, opposite) in [(&self.causes, &self.effects), (&self.effects, &self.causes)] {
+                if same.labels.contains_key(point.id.as_str())
+                    && same
+                        .labels
+                        .get(end.id.as_str())
+                        .is_some_and(|s| s.contains(&shared))
+                {
+                    let (here, there) = (&owners[&point.id], &owners[&end.id]);
+                    if found
+                        || !same.unique(shared, here, there)
+                        || !opposite.unique(shared, there, here)
+                    {
+                        return Continuation::Ambiguous;
+                    }
+                    found = true;
+                }
+            }
+        }
+        if found {
+            Continuation::Unique
+        } else {
+            Continuation::Obsolete
+        }
+    }
+}
+
 impl Task {
     // A manual edit can block this extraction. Keep the last verified
     // metadata, but never use stale evidence to authorize a review.
@@ -326,9 +444,13 @@ impl Task {
     }
 
     fn finish_junctions(&mut self, reviewed: &BTreeMap<String, String>) {
+        self.remove_junctions(|k| reviewed.contains_key(k));
+    }
+
+    fn remove_junctions(&mut self, done: impl Fn(&str) -> bool) {
         let mut resolved = BTreeSet::new();
         self.junctions.retain(|(a, b)| {
-            if reviewed.contains_key(&key(a, b)) {
+            if done(&key(a, b)) {
                 resolved.insert(a.clone());
                 resolved.insert(b.clone());
                 return false;
@@ -420,6 +542,13 @@ impl Queue {
         }
         let retained = &result.retained;
         let linking = &mut self.progress.linking;
+        task.corrections.extend(
+            result
+                .changed_causes
+                .iter()
+                .filter(|(a, b)| linking.decided.contains_key(&key(a, b)))
+                .cloned(),
+        );
         if !linking.reworded.is_empty() {
             for id in task.state.node_ids() {
                 if !result.verified_endpoints.contains(&id) {
@@ -501,10 +630,9 @@ impl Queue {
         }
     }
 
-    // A same-text boundary can be a continuation or a separate incident.
-    // Let an already scheduled reviewer check it only if the request has
-    // room. These optional pairs never enter the pending queue on their own.
-    fn fill_junctions(
+    // Evidence-only changes cannot spend a request or retry on their own.
+    // A visible finding survives until this exact relation is reconsidered.
+    fn fill_corrections(
         &self,
         nodes: &[OrganizerContextNode],
         owners: &BTreeMap<String, String>,
@@ -513,14 +641,61 @@ impl Queue {
     ) {
         if batch.is_empty()
             || batch.len() >= BATCH
-            || self.progress.files.values().all(|t| t.junctions.is_empty())
+            || self
+                .progress
+                .files
+                .values()
+                .all(|t| t.corrections.is_empty())
         {
             return;
         }
-        let by_id: BTreeMap<_, _> = nodes.iter().map(|n| (&n.id, n)).collect();
-        let linking = &self.progress.linking;
-        let mut seen: BTreeSet<_> = linking.pending().map(Pair::key).collect();
+        let existing: BTreeSet<_> = cross_links(nodes, owners)
+            .into_iter()
+            .filter_map(|(from, to, rel)| (rel == "causes").then_some((from, to)))
+            .collect();
+        let mut seen: BTreeSet<_> = self.progress.linking.pending().map(Pair::key).collect();
         for (path, task) in &self.progress.files {
+            for (a, b) in &task.corrections {
+                if !owners.contains_key(a)
+                    || (owners.get(a) != Some(path) && owners.get(b) != Some(path))
+                    || !existing.contains(&(a.as_str(), b.as_str()))
+                    || !seen.insert(key(a, b))
+                {
+                    continue;
+                }
+                let mut pair = Pair::new(a.clone(), b.clone(), versions);
+                pair.previous = Some("causes".into());
+                batch.push(pair);
+                if batch.len() == BATCH {
+                    return;
+                }
+            }
+        }
+    }
+
+    // A same-text boundary can be a continuation or a separate incident.
+    // Let an already scheduled reviewer check it only if the request has
+    // room. These optional pairs never enter the pending queue on their own.
+    fn fill_junctions(
+        &mut self,
+        nodes: &[OrganizerContextNode],
+        owners: &BTreeMap<String, String>,
+        versions: &BTreeMap<String, String>,
+        batch: &mut Vec<Pair>,
+    ) {
+        if self.progress.files.values().all(|t| t.junctions.is_empty()) {
+            return;
+        }
+        let by_id: BTreeMap<_, _> = nodes.iter().map(|n| (&n.id, n)).collect();
+        let index = Junctions::index(nodes, &by_id, owners);
+        let linking = &self.progress.linking;
+        let mut seen: BTreeSet<_> = linking
+            .pending()
+            .chain(batch.iter())
+            .map(Pair::key)
+            .collect();
+        for (path, task) in &mut self.progress.files {
+            let mut obsolete = BTreeSet::new();
             for (a, b) in &task.junctions {
                 let (Some(left), Some(right)) = (by_id.get(a), by_id.get(b)) else {
                     continue;
@@ -528,7 +703,21 @@ impl Queue {
                 if !left.owned
                     || !right.owned
                     || owners.get(a) != Some(path)
+                    || !owners.contains_key(b)
                     || right.cites_source(path)
+                {
+                    continue;
+                }
+                match index.classify(left, right, owners) {
+                    Continuation::Obsolete => {
+                        obsolete.insert(key(a, b));
+                        continue;
+                    }
+                    Continuation::Ambiguous => continue,
+                    Continuation::Unique => {}
+                }
+                if batch.is_empty()
+                    || batch.len() >= BATCH
                     || left.edges.iter().any(|e| e.target == *b)
                     || right.edges.iter().any(|e| e.target == *a)
                     || !seen.insert(key(a, b))
@@ -538,10 +727,10 @@ impl Queue {
                 let pair = Pair::new(a.clone(), b.clone(), versions);
                 if linking.decided.get(&pair.key()) != Some(&pair.revision) {
                     batch.push(pair);
-                    if batch.len() == BATCH {
-                        return;
-                    }
                 }
+            }
+            if !obsolete.is_empty() {
+                task.remove_junctions(|k| obsolete.contains(k));
             }
         }
     }
@@ -923,14 +1112,17 @@ impl Queue {
                 .filter(|p| p.building())
                 .and_then(|p| p.stamp.as_deref())
                 .is_some_and(|key| bridge.organizer_index.coalescing(key));
+        let scheduled = pairs.len();
+        self.fill_corrections(&nodes, &owners, &versions, &mut pairs);
+        if !current || (!pairs.is_empty() && pairs.len() < BATCH && !coalesce) {
+            self.fill_junctions(&nodes, &owners, &versions, &mut pairs);
+        }
         if pairs.is_empty() || coalesce {
             if !current {
                 self.persist()?;
             }
             return Ok(None);
         }
-        let scheduled = pairs.len();
-        self.fill_junctions(&nodes, &owners, &versions, &mut pairs);
         let ids: BTreeSet<_> = pairs.iter().flat_map(|p| [&p.a, &p.b]).collect();
         let paths: BTreeSet<_> = ids
             .iter()
@@ -1038,6 +1230,17 @@ impl Queue {
                 .get_mut(&p)
                 .context("Source task missing")?;
             task.finish_junctions(&reviewed);
+            if !task.corrections.is_empty() {
+                let mut cleared = BTreeSet::new();
+                task.corrections.retain(|(effect, cause)| {
+                    let resolved = reviewed.contains_key(&key(effect, cause));
+                    if resolved {
+                        cleared.insert(format!("#{cause} → #{effect}"));
+                    }
+                    !resolved
+                });
+                task.review.retain(|r| !cleared.contains(r));
+            }
             task.state = state;
         }
         let l = &mut self.progress.linking;
@@ -1171,28 +1374,54 @@ fn only_confirmed_causes_with_both_evidence_revisions_intact_survive_rewording()
     }
 }
 
+#[cfg(test)]
+fn junction_node(id: &str, note: &str, content: &str, causes: &[&str]) -> OrganizerContextNode {
+    OrganizerContextNode {
+        id: id.into(),
+        kind: "fact".into(),
+        content: content.into(),
+        owned: true,
+        sources: vec![format!("sources/{note}.md#L1")],
+        edges: causes
+            .iter()
+            .map(|id| keystave_core::vault::OrganizerEdge {
+                relation: "causes".into(),
+                target: (*id).into(),
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+fn junction_owners(nodes: &[OrganizerContextNode]) -> BTreeMap<String, String> {
+    nodes
+        .iter()
+        .map(|n| {
+            (
+                n.id.clone(),
+                n.sources[0].split_once('#').unwrap().0.to_owned(),
+            )
+        })
+        .collect()
+}
+
 #[test]
-fn ambiguous_junctions_use_only_spare_batch_slots_without_revisiting_decisions() {
+fn junctions_use_only_spare_batch_slots_without_revisiting_decisions() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("project");
     fs::create_dir_all(&root).unwrap();
     let mut queue = Queue::open(&tmp.path().join("home"), &root, "p", "provider").unwrap();
-    let mut owners = BTreeMap::new();
-    let mut versions = BTreeMap::new();
-    let mut nodes = Vec::new();
-    for id in ["a", "b", "c", "d"] {
-        let path = format!("sources/{id}.md");
-        owners.insert(id.into(), path.clone());
-        versions.insert(id.into(), id.into());
-        nodes.push(OrganizerContextNode {
-            id: id.into(),
-            kind: "fact".into(),
-            content: id.into(),
-            owned: true,
-            sources: vec![format!("{path}#L1")],
-            edges: Vec::new(),
-        });
-    }
+    let mut nodes = vec![
+        junction_node("a", "a", "alarm", &["b2", "c2"]),
+        junction_node("b", "b", "fuse", &["d"]),
+        junction_node("c", "c", "leak", &["e"]),
+        junction_node("b2", "a", "fuse", &[]),
+        junction_node("c2", "a", "leak", &[]),
+        junction_node("d", "b", "short", &[]),
+        junction_node("e", "c", "crack", &[]),
+    ];
+    let owners = junction_owners(&nodes);
+    let versions = owners.keys().map(|id| (id.clone(), id.clone())).collect();
     let task = queue
         .progress
         .files
@@ -1222,6 +1451,70 @@ fn ambiguous_junctions_use_only_spare_batch_slots_without_revisiting_decisions()
 }
 
 #[test]
+fn later_reports_cannot_lend_an_ambiguous_or_corrected_step_to_an_earlier_junction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    let mut queue = Queue::open(&tmp.path().join("home"), &root, "p", "provider").unwrap();
+    let mut nodes = vec![
+        junction_node("x", "a", "short", &[]),
+        junction_node("b1", "a", "fuse", &["x"]),
+        junction_node("b2", "b", "fuse", &[]),
+        junction_node("c", "b", "power loss", &["b2"]),
+        junction_node("y", "c", "heat", &[]),
+        junction_node("b3", "c", "fuse", &["y"]),
+    ];
+    let owners = junction_owners(&nodes);
+    let versions = owners.keys().map(|id| (id.clone(), id.clone())).collect();
+    let mut batch = vec![Pair::new("x".into(), "y".into(), &versions)];
+    for (a, b) in [("c", "b1"), ("b3", "c")] {
+        let task = queue.progress.files.entry(owners[a].clone()).or_default();
+        task.junctions.insert((a.into(), b.into()));
+        task.review = vec![format!("#{a}"), format!("#{b}")];
+    }
+    // Each candidate was unique when its own note was processed.
+    queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+    assert_eq!(batch.len(), 1);
+    for task in queue.progress.files.values() {
+        assert_eq!(task.review.len(), 2);
+    }
+    let first = queue.progress.files.get_mut(&owners["c"]).unwrap();
+    first.independent_reviews.insert("c".into());
+    nodes[1].content = "damaged lamp".into();
+    queue.fill_junctions(&nodes, &owners, &versions, &mut Vec::new());
+    let first = &queue.progress.files[&owners["c"]];
+    assert!(first.junctions.is_empty());
+    assert_eq!(first.review, ["#c"]);
+    queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[1].key(), key("b3", "c"));
+}
+
+#[test]
+fn both_directions_of_a_multi_step_overlap_require_live_within_note_causes() {
+    let mut nodes = vec![
+        junction_node("x", "a", "short", &[]),
+        junction_node("a1", "a", "fuse", &["x"]),
+        junction_node("b1", "a", "power loss", &["a1"]),
+        junction_node("a2", "b", "fuse", &[]),
+        junction_node("b2", "b", "power loss", &["a2"]),
+        junction_node("c", "b", "alarm", &["b2"]),
+    ];
+    let owners = junction_owners(&nodes);
+    let check = |nodes: &[OrganizerContextNode], expected| {
+        let by_id = nodes.iter().map(|n| (&n.id, n)).collect();
+        let index = Junctions::index(nodes, &by_id, &owners);
+        for (a, b) in [(2, 5), (5, 2), (0, 3), (3, 0)] {
+            assert_eq!(index.classify(&nodes[a], &nodes[b], &owners), expected);
+        }
+    };
+    check(&nodes, Continuation::Unique);
+    nodes[2].edges[0].relation = "supports".into();
+    nodes[4].edges.clear();
+    check(&nodes, Continuation::Obsolete);
+}
+
+#[test]
 fn completing_one_junction_keeps_other_hints_and_independent_findings() {
     let mut task = Task {
         junctions: BTreeSet::from([("a".into(), "b".into()), ("a".into(), "c".into())]),
@@ -1235,4 +1528,44 @@ fn completing_one_junction_keeps_other_hints_and_independent_findings() {
     assert_eq!(task.review, ["#c", "note"]);
     assert!(task.junctions.is_empty());
     assert!(task.independent_reviews.is_empty());
+}
+
+#[test]
+fn evidence_only_corrections_share_a_batch_and_cannot_retire_an_unrelated_edge() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("notes");
+    std::fs::create_dir_all(project.join(".keystave")).unwrap();
+    let mut q = Queue::open(&root.path().join("home"), &project, "project", "provider").unwrap();
+    let versions = BTreeMap::from([
+        ("a".into(), "a1".into()),
+        ("b".into(), "b1".into()),
+        ("c".into(), "c1".into()),
+    ]);
+    let owners = BTreeMap::from([
+        ("a".into(), "pump".into()),
+        ("b".into(), "stop".into()),
+        ("c".into(), "other".into()),
+    ]);
+    let mut nodes:Vec<OrganizerContextNode>=serde_json::from_value(json!([
+        {"id":"a","content":"pressure","kind":"fact","owned":true,"sources":["pump"],"edges":[]},
+        {"id":"b","content":"stop","kind":"fact","owned":true,"sources":["stop"],"edges":[{"relation":"causes","target":"a"}]}
+    ])).unwrap();
+    let task = q.progress.files.entry("pump".into()).or_default();
+    task.corrections.insert(("b".into(), "a".into()));
+    let mut batch = Vec::new();
+    q.fill_corrections(&nodes, &owners, &versions, &mut batch);
+    assert!(batch.is_empty());
+    let regular = Pair::new("a".into(), "c".into(), &versions);
+    batch.resize(BATCH, regular);
+    q.fill_corrections(&nodes, &owners, &versions, &mut batch);
+    assert_eq!(batch.len(), BATCH);
+    batch.truncate(1);
+    q.fill_corrections(&nodes, &owners, &versions, &mut batch);
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[1].previous.as_deref(), Some("causes"));
+    assert_eq!(batch[1].a, "b");
+    nodes[1].edges[0].relation = "links".into();
+    batch.truncate(1);
+    q.fill_corrections(&nodes, &owners, &versions, &mut batch);
+    assert_eq!(batch.len(), 1);
 }

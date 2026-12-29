@@ -416,4 +416,4 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - Keep suggestions separate from the selection. Guards in `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.
 
 ### [PIT-80] Replays lose causal steps
-- Check passages and hops. See `organizer_evidence.rs` and `organizer_occurrences.rs`.
+- Check each cited hop. See `organizer_corrections.rs`, `organizer_passages.rs` and `organizer_occurrences.rs`.

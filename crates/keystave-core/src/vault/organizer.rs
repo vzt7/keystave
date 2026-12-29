@@ -20,6 +20,7 @@ mod causality;
 mod evidence;
 mod links;
 mod occurrences;
+mod reconciliation;
 mod topics;
 use evidence::{Evidence, SourceLines};
 pub use links::{organizer_revision, OrganizerLink};
@@ -93,6 +94,10 @@ pub struct OrganizerState {
     // Its old edges no longer describe the latest source revision.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     omitted: BTreeSet<String>,
+    // A previously recorded hop still proposed despite an explicit denial
+    // in edited evidence. A later correction must be able to withdraw it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    disputed_causes: BTreeSet<(String, String)>,
 }
 
 impl OrganizerState {
@@ -144,6 +149,10 @@ pub struct OrganizerResult {
     /// The old point IDs still supported by the same source passage.
     #[serde(skip)]
     pub verified_endpoints: BTreeSet<String>,
+    /// Confirmed cross-note causes whose cited text changed without a
+    /// change to the endpoint summary. Markdown orientation (effect, cause).
+    #[serde(skip)]
+    pub changed_causes: BTreeSet<(String, String)>,
     /// Prior endpoints retained while applying unrelated changes.
     #[serde(skip)]
     pub retained: BTreeSet<String>,
@@ -166,6 +175,7 @@ impl OrganizerResult {
             preserve_evidence: true,
             unchanged_evidence: BTreeMap::new(),
             verified_endpoints: BTreeSet::new(),
+            changed_causes: BTreeSet::new(),
             retained: BTreeSet::new(),
             junctions: BTreeSet::new(),
         }
@@ -562,6 +572,11 @@ impl Vault {
         }
         let evidence = SourceLines::new(&lines);
         let verified = evidence.verify(state, &baseline.cases, path, &source_digest, &lines)?;
+        for (effect, cause) in &state.disputed_causes {
+            if let Some(parents) = prior_causes.get_mut(effect.as_str()) {
+                parents.remove(cause.as_str());
+            }
+        }
         // An edit elsewhere in a long note cannot withdraw a cited hop.
         // Only the current evidence is authoritative for an actual correction.
         prior_causes.retain(|effect, causes| {
@@ -575,6 +590,8 @@ impl Vault {
         let mut ids = BTreeSet::new();
         let mut managed: Vec<(Cow<OrganizerNode>, String, Option<&OrganizerContextNode>)> =
             Vec::new();
+        let reports =
+            reconciliation::Reports::new(&proposal, &baseline.context, &baseline.cases, &verified);
         let mut seen_text = BTreeMap::<_, usize>::new();
 
         for node in &proposal.nodes {
@@ -595,14 +612,19 @@ impl Vault {
             let text = (normalize_kind(&node.kind), node.content.trim());
             // Reuse an exact match without handing another document to the
             // model for editing. Temporary keys never become real node IDs.
+            let location = reports.location(&text, node);
             let matched = existing.or_else(|| {
+                if location.is_some() {
+                    return reports.at(text.clone(), node, path);
+                }
                 by_text
                     .get(&text)
                     .copied()
                     .filter(|item| item.owned || !local_causes.contains(item.id.as_str()))
             });
+            let identity = (text, location);
             if let Some(&index) = seen_text
-                .get(&text)
+                .get(&identity)
                 .filter(|&&i| matched.is_none_or(|previous| previous.id == managed[i].1))
             {
                 // Two keys for the same point may carry different evidence.
@@ -637,7 +659,7 @@ impl Vault {
                 baseline.review.insert(id);
                 continue;
             }
-            seen_text.insert(text, managed.len());
+            seen_text.insert(identity, managed.len());
             sources.insert(id.clone(), node.citation(path));
             managed.push((Cow::Borrowed(node), id, matched));
         }
@@ -647,6 +669,9 @@ impl Vault {
         let mut node_ids = Vec::new();
         let mut unchanged_evidence = BTreeMap::new();
         let mut verified_endpoints = BTreeSet::new();
+        let mut changed = BTreeSet::new();
+        let mut disputed = BTreeSet::new();
+        let current: BTreeMap<_, _> = proposal.nodes.iter().map(|n| (n.key.as_str(), n)).collect();
         let mut retained = BTreeSet::new();
         let mut candidates = BTreeSet::new();
         let mut seen_links = self.retained_links(&sources)?;
@@ -681,13 +706,27 @@ impl Vault {
             destinations.insert(id.clone(), case.clone());
             // A provider can repeat an old line number that still happens to
             // point to a valid but unrelated line after a shift.
-            if let (Some(previous), Some(verified_source)) = (old, verified.citations.get(&id)) {
-                if sources.get(&id) != Some(verified_source)
-                    && (verified.same_note
-                        || (previous.content == node.content.trim()
-                            && previous.sources.first() != Some(verified_source)))
-                {
-                    sources.insert(id.clone(), verified_source.clone());
+            if let Some(verified_source) = verified.citations.get(&id) {
+                if sources.get(&id) != Some(verified_source) {
+                    let cited = &lines[node.line_start - 1..node.line_end];
+                    let replaces = !verified.same_note
+                        && prior_causes.get(id.as_str()).is_some_and(|parents| {
+                            reconciliation::replacement(
+                                parents,
+                                &node,
+                                cited,
+                                &current,
+                                &aliases,
+                                &baseline.cases,
+                            )
+                        });
+                    if replaces {
+                        prior_causes.remove(id.as_str());
+                    } else if verified.same_note
+                        || !reconciliation::supports_change(cited, node.content.trim())
+                    {
+                        sources.insert(id.clone(), verified_source.clone());
+                    }
                 }
             }
             let mut input = UpsertNodeInput {
@@ -711,8 +750,17 @@ impl Vault {
                 {
                     verified_endpoints.insert(id.clone());
                     if previous.content != input.content {
+                        if reconciliation::disputed_summary(&previous.content, &input.content) {
+                            disputed.insert(id.clone());
+                        }
                         unchanged_evidence.insert(id.clone(), organizer_revision(previous));
                     }
+                } else if previous.kind == input.kind
+                    && previous.content == input.content
+                    && !state.omitted.contains(&id)
+                    && !verified.same_note
+                {
+                    changed.insert(id.clone());
                 }
             }
             if let Some(previous) = prior_causes.get_mut(id.as_str()) {
@@ -747,6 +795,15 @@ impl Vault {
         }
 
         verified.protect_identities(&baseline.cases, &updates, &lines, &mut retained)?;
+        if !disputed.is_empty() {
+            for (effect, cause) in self.changed_cross_causes(state, &disputed)? {
+                for id in [effect, cause] {
+                    if disputed.contains(&id) {
+                        retained.insert(id);
+                    }
+                }
+            }
+        }
 
         // Missing nodes may still be referenced elsewhere. Keep their text
         // and IDs, and flag the ambiguous evidence for human review.
@@ -760,11 +817,18 @@ impl Vault {
         // Compare resolved IDs in order, including omitted endpoints.
         prior_causes.retain(|_, causes| !causes.is_empty());
         if !prior_causes.is_empty() {
-            causality::accept_refinements(&mut prior_causes, &updates, &sources, state);
+            causality::accept_refinements(
+                &mut prior_causes,
+                &updates,
+                &sources,
+                state,
+                &baseline.cases,
+            );
         }
-        for (effect, causes) in prior_causes {
+        let identities = retained.clone();
+        for (&effect, causes) in &prior_causes {
             retained.insert(effect.to_owned());
-            retained.extend(causes.into_iter().map(str::to_owned));
+            retained.extend(causes.iter().copied().map(str::to_owned));
         }
         baseline.review.extend(retained.iter().cloned());
         if !retained.is_empty() && verified.same_note {
@@ -785,13 +849,29 @@ impl Vault {
         if !retained.is_empty() {
             // On a partial edit retain disputed endpoints including omitted
             // ones. Still commit independent facts in the same undo batch.
+            let mut restored = BTreeSet::new();
             updates.retain(|_, nodes| {
-                nodes.retain(|n| !retained.contains(&n.id));
+                nodes.retain_mut(|n| {
+                    if !retained.contains(&n.id) {
+                        return true;
+                    }
+                    if identities.contains(&n.id) {
+                        return false;
+                    }
+                    restored.insert(n.id.clone());
+                    reconciliation::restore(
+                        n,
+                        &baseline.cases.nodes[&n.id].1,
+                        &verified.citations[&n.id],
+                        &prior_causes,
+                    )
+                });
                 !nodes.is_empty()
             });
             candidates.retain(|(id, _)| !retained.contains(id));
             junctions.retain(|(id, _)| !retained.contains(id));
             unchanged_evidence.retain(|id, _| !retained.contains(id));
+            changed.retain(|id| !retained.contains(id));
             for id in &retained {
                 if omitted.remove(id) {
                     node_ids.push(id.clone());
@@ -799,7 +879,7 @@ impl Vault {
                 verified_endpoints.insert(id.clone());
                 let (case, original) = &baseline.cases.nodes[id];
                 let citation = &verified.citations[id];
-                if citation != &original.sources[0] {
+                if !restored.contains(id) && citation != &original.sources[0] {
                     let mut prior = original.to_upsert_node_input();
                     prior.sources = vec![citation.clone()];
                     updates.entry(case.clone()).or_default().push(prior);
@@ -809,10 +889,21 @@ impl Vault {
         }
         // The entire old node, including every edge, matched the trusted
         // fingerprint. Hand-authored relations cannot reach here.
+        let changed_causes = self.changed_cross_causes(state, &changed)?;
         let mutation_id = baseline.cases.write(self, updates, true)?;
         let topics = baseline.cases.titles(&destinations);
 
         let mut next = state.clone();
+        next.disputed_causes = reconciliation::disputes(
+            &baseline.cases,
+            &baseline.context,
+            &changed,
+            &state.disputed_causes,
+            &lines,
+        );
+        for (effect, cause) in &next.disputed_causes {
+            baseline.review.extend([effect.clone(), cause.clone()]);
+        }
         next.omitted = omitted;
         next.path = path.to_owned();
         next.source_digest = source_digest;
@@ -854,6 +945,7 @@ impl Vault {
             preserve_evidence: false,
             unchanged_evidence,
             verified_endpoints,
+            changed_causes,
             retained,
             junctions,
         })

@@ -67,6 +67,36 @@ fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Result<bool> 
 }
 
 impl Vault {
+    // A changed passage can be on either side of an existing cross-note
+    // cause. The other author need not be in this note's recall window.
+    pub(super) fn changed_cross_causes(
+        &self,
+        state: &OrganizerState,
+        changed: &BTreeSet<String>,
+    ) -> Result<BTreeSet<(String, String)>> {
+        let mut pairs = BTreeSet::new();
+        if changed.is_empty() {
+            return Ok(pairs);
+        }
+        let mut sql = self.db.connection().prepare_cached(
+            "SELECT target_id, source_id FROM edges
+             WHERE branch_id='main' AND polarity='positive' AND relation='CAUSES'
+             AND source_id IN (SELECT value FROM json_each(?1))
+             UNION ALL SELECT target_id, source_id FROM edges
+             WHERE branch_id='main' AND polarity='positive' AND relation='CAUSES'
+             AND target_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = sql.query([serde_json::to_string(changed)?])?;
+        while let Some(row) = rows.next()? {
+            let effect: String = row.get(0)?;
+            let cause: String = row.get(1)?;
+            if state.fingerprints.contains_key(&effect) != state.fingerprints.contains_key(&cause) {
+                pairs.insert((effect, cause));
+            }
+        }
+        Ok(pairs)
+    }
+
     /// Add only the positive Markdown references to this note's verified
     /// nodes. Use each endpoint index directly instead of loading the graph.
     pub(super) fn include_incoming_references(

@@ -48,6 +48,7 @@ ipc_contract! {
         sources: Option<Vec<String>>,
         confirmed: Option<bool>,
         decision: Option<String>,
+        review_page: Option<usize>,
         scan: Option<bool>,
         retrieval: Option<String>,
         proposal: Option<Value>,

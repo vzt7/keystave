@@ -137,9 +137,7 @@ impl Queue {
         self.persist()?;
         // An unchanged completed note may only have changed the displayed selection.
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)?;
-        let mut result = self.status();
-        result["enqueue"] = json!({"queued":queued, "reused":reused, "skipped":skipped});
-        Ok(result)
+        Ok(json!({"queued":queued, "reused":reused, "skipped":skipped}))
     }
 
     pub(crate) fn decline(&mut self, token: &str) -> Result<()> {

@@ -59,7 +59,7 @@ type States = BTreeMap<String, OrganizerState>;
 pub(super) struct Changes {
     items: BTreeMap<Pair, OrganizerCauseReview>,
     nominated: BTreeSet<Pair>,
-    assertions: Assertions,
+    pub(super) assertions: Assertions,
     pub reviews: Vec<OrganizerCauseReview>,
     pub denials: BTreeSet<String>,
 }
@@ -108,12 +108,21 @@ impl Changes {
         let (lines, sections) = source;
         let mut changes = Self::default();
         if verified.same_note && scope.corrections.is_empty() {
+            // Repeated reports still need their directed assertion checked,
+            // even when no owned point needs correction.
+            if aliases
+                .values()
+                .any(|id| context.get(id.as_str()).is_some_and(|n| !n.owned))
+            {
+                changes.assertions = Assertions::new(sections);
+            }
             changes.denials = state.denials.clone();
             return Ok(changes);
         }
-        let assertions = Assertions::new(lines, sections);
+        let assertions = Assertions::new(sections);
         changes.denials = assertions.denials().map(|s| digest(s.as_bytes())).collect();
         if state.fingerprints.is_empty() {
+            changes.assertions = assertions;
             return Ok(changes);
         }
         // The set of existing relationships is independent of search ranking.
@@ -331,9 +340,9 @@ impl Changes {
             &BTreeMap<&str, &OrganizerContextNode>,
         ),
         verified: &Verified,
-        cases: &Cases,
+        (vault, cases): (&Vault, &Cases),
         deferred: &[OrganizerCauseReview],
-    ) {
+    ) -> Result<()> {
         for claim in deferred
             .iter()
             .filter(|r| r.deferred && cases.nodes.contains_key(&r.effect))
@@ -367,7 +376,17 @@ impl Changes {
             !verified.uncertain.contains(point)
                 && self.assertions.supports(&c.content, &e.content, start, end)
         };
+        // Reuse the result of source synchronization. A label edit on the
+        // upstream side need not restate the downstream conclusion.
+        let mut active = vault.db.connection().prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM cause_proofs WHERE effect=?1 AND cause=?2 AND blocked=0)",
+        )?;
         for pair in cross.iter().chain(&self.nominated) {
+            if !self.items.contains_key(pair)
+                && active.query_row([&pair.0, &pair.1], |r| r.get::<_, bool>(0))?
+            {
+                continue;
+            }
             let point = if changed.contains(&pair.0) {
                 &pair.0
             } else {
@@ -417,6 +436,7 @@ impl Changes {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -524,6 +544,27 @@ impl Changes {
         review: &mut BTreeSet<String>,
         source_digest: &str,
     ) -> Result<States> {
+        // An omission in this account does not retire a separately
+        // attested hop. A real correction still opens a dispute.
+        for (id, (_, n)) in &cases.nodes {
+            for parent in n.cause_sources.keys() {
+                let Some(active) = vault.live_support(id, parent)? else {
+                    continue;
+                };
+                let r = self
+                    .items
+                    .entry((id.clone(), parent.clone()))
+                    .or_insert_with(|| OrganizerCauseReview::pending(id, parent, 0));
+                if active && r.line_start == 0 && r.decision == CorrectionDecision::Uncertain {
+                    r.decision = CorrectionDecision::Confirm;
+                } else if !active
+                    && r.decision == CorrectionDecision::Withdraw
+                    && r.summary.is_empty()
+                {
+                    r.decision = CorrectionDecision::Uncertain;
+                }
+            }
+        }
         if self.items.is_empty() {
             return Ok(States::new());
         }
@@ -637,6 +678,7 @@ impl Changes {
             input.causes.extend(restore);
             cases
                 .records
+                .inactive
                 .insert(effect, records.into_values().collect());
         }
         Ok(states)

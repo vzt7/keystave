@@ -234,22 +234,39 @@ impl Cases {
             .cloned()
             .chain(updates.values().flatten().map(|n| n.id.clone()))
             .collect::<BTreeSet<_>>();
-        let mut moved: BTreeSet<_> = updates
-            .values()
-            .flatten()
-            .filter(|n| {
-                self.nodes
-                    .get(&n.id)
-                    .is_some_and(|(_, old)| !n.sources.is_empty() && old.sources != n.sources)
-            })
-            .filter_map(|n| {
-                n.sources
-                    .first()?
-                    .rsplit_once('#')
-                    .map(|(path, _)| path.to_owned())
-            })
-            .collect();
-        let proofs = self.proofs(vault, &updates, &mut moved)?;
+        let mut moved = BTreeSet::new();
+        let mut changed = Vec::new();
+        for node in updates.values().flatten() {
+            let Some((_, old)) = self.nodes.get(&node.id) else {
+                continue;
+            };
+            if old.content != node.content {
+                changed.push(&node.id);
+            }
+            if old.sources != node.sources {
+                if let Some((path, _)) = node.sources.first().and_then(|s| s.rsplit_once('#')) {
+                    moved.insert(path.to_owned());
+                }
+            }
+        }
+        // Reusing an ID for a revised statement requires rechecking both
+        // endpoints and their independent accounts, even on untouched files.
+        if !changed.is_empty() {
+            let mut query = vault.db.connection().prepare_cached(
+                "WITH changed(id) AS MATERIALIZED (SELECT value FROM json_each(?1))
+                 SELECT path FROM cause_sources WHERE cause IN changed
+                 UNION SELECT path FROM cause_sources WHERE effect IN changed
+                 UNION SELECT path FROM cause_points WHERE id IN (
+                     SELECT id FROM changed
+                     UNION SELECT cause FROM cause_proofs WHERE effect IN changed
+                     UNION SELECT effect FROM cause_proofs WHERE cause IN changed)",
+            )?;
+            let mut rows = query.query([serde_json::to_string(&changed)?])?;
+            while let Some(row) = rows.next()? {
+                moved.insert(row.get(0)?);
+            }
+        }
+        self.records.proofs = self.proofs(vault, &updates, &mut moved)?;
         let requests = updates.into_iter().map(|(id, nodes)| {
             let doc = &self.files[&id];
             let req = UpsertCaseRequest {
@@ -266,7 +283,19 @@ impl Cases {
             };
             (req, doc.before.as_deref())
         });
-        let mutation_id = vault.write_organizer_cases(requests, &self.records, &proofs)?;
+        let mutation_id = vault.write_organizer_cases(requests, &self.records)?;
+        // An explicit new citation can choose a different occurrence of
+        // identical text. Seed verification there, even with the same stamp.
+        for (effect, citations) in &self.records.citations {
+            for (cause, citation, _) in citations {
+                if let Some((path, anchor)) = citation.rsplit_once('#') {
+                    moved.insert(path.to_owned());
+                    vault.db.connection().prepare_cached(
+                        "UPDATE cause_sources SET anchor=?4 WHERE cause=?1 AND effect=?2 AND path=?3 AND anchor!=?4",
+                    )?.execute([cause.as_str(), effect.as_str(), path, anchor])?;
+                }
+            }
+        }
         vault.sync_causal_sources(&moved.into_iter().collect::<Vec<_>>())?;
         // Fingerprint what was actually persisted, including merged dates
         // and references. An unchanged topic must still match its baseline.

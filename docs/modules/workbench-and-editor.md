@@ -90,6 +90,8 @@ The [folder picker](../../apps/desktop/src/workbench/ui/OrganizerFolders.tsx) be
 
 On first setup, **Choose folders** preselects the current save folder. The heading shows the selected note count. With multiple folders, search reveals matches in the tree and **Selected only** lists explicit inclusions and exclusions. Partial selections show selected and total counts. Only **Entire project** covers files at the project root. **Find connections** shows local model availability when applicable. The footer identifies any missing Agent model or permission. **Next** shows the scope, model and data disclosure before approval. **Extraction settings** allows scope changes and pause. Cancelling discards draft changes. See [authorization](assistant.md#31-auto-extract).
 
+The ribbon and review heading count all findings. The dialog requests 20 rows at a time, with recent local findings first and live holds ordered by effect and cause. Changing pages sends a status request. Polls keep the selected page and a decision that empties the last page returns the user to the preceding one.
+
 For an ordinary review with visible citations, users can open the first cited node or bring all visible cited nodes and their direct neighbors into a Chat draft. Review text never supplies the prompt. **Mark reviewed** dismisses that finding for this revision. It cannot waive blocked files or network errors, edit the graph or suppress future findings.
 
 The [source check](../arch/storage-and-bitemporal.md#31-automatic-extraction) can already suspend a link before a review exists. Undoing a verified decision can reopen the review with a fresh token.

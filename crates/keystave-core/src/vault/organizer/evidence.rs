@@ -57,7 +57,7 @@ impl Passage {
 
 // A Chinese sentence split can change the separator without changing the
 // cited event. Preserve questions, negations, numbers and all other marks.
-fn passage_line(line: &str, current: bool) -> Cow<'_, str> {
+pub(super) fn passage_line(line: &str, current: bool) -> Cow<'_, str> {
     if !current || !line.contains('，') {
         return Cow::Borrowed(line);
     }
@@ -84,6 +84,17 @@ fn normalized_digest(lines: &[&str], punctuation: bool) -> String {
 }
 
 impl OrganizerState {
+    // Only a unique, unheaded, one-line checkpoint can be compared to
+    // a visible row without reconstructing historical Markdown.
+    pub(super) fn unique_observation(&self, id: &str) -> Option<Hash> {
+        let evidence = self.evidence.as_ref()?;
+        let passage = evidence.passages.get(evidence.ranges.get(id)?)?;
+        if passage.unique != Some(true) || passage.rest.is_some() || passage.section.is_some() {
+            return None;
+        }
+        Hash::from_hex(&passage.first).ok()
+    }
+
     /// Digest of the cited evidence, independent of its physical line numbers.
     /// Missing for an omitted point or a pre-index checkpoint.
     pub fn passage_revision(&self, id: &str) -> Option<&str> {
@@ -114,21 +125,13 @@ enum Match {
 }
 
 impl Positions {
-    fn new(text: &[&str]) -> Self {
+    fn new(text: &[&str], sections: Vec<Option<Hash>>) -> Self {
         let mut hashes = Vec::with_capacity(text.len());
-        let mut sections = Vec::with_capacity(text.len());
         let mut starts = HashMap::<_, Vec<_>>::new();
-        let mut context = super::occurrences::Sections::<Hash>::default();
         for (i, &line) in text.iter().enumerate() {
             let hash = blake3::hash(passage_line(line, true).as_bytes());
             hashes.push(hash);
             starts.entry(hash).or_default().push(i);
-            sections.push(context.push(line, hash, |parent, value| {
-                blake3::Hasher::new()
-                    .update(parent.as_bytes())
-                    .update(value.as_bytes())
-                    .finalize()
-            }));
         }
         let mut scoped = HashMap::<_, Vec<_>>::new();
         for (i, scope) in sections.iter().enumerate() {
@@ -182,10 +185,13 @@ impl Positions {
     }
 
     fn compatible(&self, stamp: &Passage, start: usize) -> bool {
-        stamp
-            .section
-            .as_ref()
-            .is_none_or(|scope| self.sections[start].is_some_and(|h| h.to_hex().as_str() == scope))
+        match (stamp.section.as_deref(), self.sections[start]) {
+            (Some(scope), Some(section)) => section.to_hex().as_str() == scope,
+            // Unheaded checkpoints have no title to compare. The event
+            // and assertion checks below still apply to any new heading.
+            (None, _) => true,
+            _ => false,
+        }
     }
 
     fn locate(&self, text: &[&str], stamp: &Passage, len: usize, known: Option<usize>) -> Match {
@@ -237,14 +243,15 @@ pub(super) struct Verified {
 
 pub(super) struct SourceLines<'a> {
     positions: Positions,
-    pub(super) events: super::occurrences::Events<'a>,
+    pub(super) structure: super::structure::Structure,
+    pub(super) events: super::occurrences::Events,
     text: Vec<&'a str>,
     digest: String,
     nonblank: Vec<usize>,
 }
 
 impl<'a> SourceLines<'a> {
-    pub(super) fn new(lines: &[&'a str]) -> Self {
+    pub(super) fn for_path(lines: &[&'a str], path: &str) -> Self {
         let mut text = Vec::new();
         let mut nonblank = Vec::new();
         for (i, line) in lines.iter().enumerate() {
@@ -254,17 +261,26 @@ impl<'a> SourceLines<'a> {
                 text.push(trimmed);
             }
         }
+        let structure = if path
+            .rsplit_once('.')
+            .is_some_and(|(_, e)| e.eq_ignore_ascii_case("txt"))
+        {
+            super::structure::Structure::new_plain(lines)
+        } else {
+            super::structure::Structure::new(lines)
+        };
+        let sections = nonblank
+            .iter()
+            .map(|n| structure.sections[*n - 1])
+            .collect();
         Self {
             digest: normalized_digest(&text, false),
-            positions: Positions::new(&text),
-            events: super::occurrences::Events::index(lines),
+            positions: Positions::new(&text, sections),
+            events: super::occurrences::Events::index(&structure),
+            structure,
             text,
             nonblank,
         }
-    }
-
-    pub(super) fn section(&self, line: usize) -> Option<Hash> {
-        self.positions.sections[self.nonblank.binary_search(&line).ok()?]
     }
 
     pub(super) fn physical_line(&self, index: usize) -> Option<usize> {
@@ -327,7 +343,13 @@ impl<'a> SourceLines<'a> {
             if old.omitted.contains(id) {
                 continue;
             }
-            let range = anchor(&node.sources[0])?;
+            let Some(primary) = node.sources.first() else {
+                continue;
+            };
+            let Ok(range) = anchor(primary) else {
+                uncertain.insert(id.clone());
+                continue;
+            };
             let location = if same_note {
                 match &old.evidence {
                     Some(ev) if !exact => self.physical(ev.ordinals(range)?)?,
@@ -352,6 +374,15 @@ impl<'a> SourceLines<'a> {
                 }
                 continue;
             };
+            if !same_note {
+                let (first, last) = source_line_bounds(&location, lines.len())?;
+                let scope = self.events.scope(first, last);
+                if self.structure.restricted[first - 1]
+                    || old.events.get(id).is_some_and(|before| *before != scope)
+                {
+                    continue;
+                }
+            }
             citations.insert(id.clone(), format!("{path}#{location}"));
         }
         Ok(Verified {
@@ -412,6 +443,14 @@ impl<'a> SourceLines<'a> {
 }
 
 impl Evidence {
+    // Sparse counts are authoritative only at the checkpoint's own boundaries.
+    pub(super) fn adjacent(&self, a: (&str, &str), b: (&str, &str)) -> bool {
+        let span = |(id, range): (&str, &str)| {
+            (self.ranges.get(id)? == range).then(|| self.ordinals(range).ok())?
+        };
+        matches!((span(a), span(b)), (Some(x), Some(y)) if x.end == y.start || y.end == x.start)
+    }
+
     fn ordinals(&self, range: &str) -> Result<std::ops::Range<usize>> {
         let (start, end) = source_line_bounds(range, usize::MAX)?;
         let count = |n| self.counts.get(&n).copied().unwrap_or(n);
@@ -656,61 +695,132 @@ impl SourceLines<'_> {
         self.nonblank.partition_point(|&n| n < first)..self.nonblank.partition_point(|&n| n <= last)
     }
 
-    pub(super) fn unchanged_context(&self, span: Span) -> bool {
-        span.into_iter().all(|i| {
-            let n = self.nonblank[i];
-            self.events.scope(n, n) == super::occurrences::Scope::parse(self.text[i])
-        })
-    }
-
-    fn locator(&self, row: usize) -> u64 {
+    fn locator(&self, row: usize, legacy: bool, text: Hash) -> u64 {
         let mut h = blake3::Hasher::new();
-        if let Some(s) = self.positions.sections[row] {
-            h.update(s.as_bytes());
+        if legacy {
+            if let Some(s) = self.positions.sections[row] {
+                h.update(s.as_bytes());
+            }
+        } else if self.structure.scopes[self.nonblank[row] - 1].is_qualified() {
+            // Identical continuation lines can be unique within one event.
+            for (_, key) in self.structure.scopes[self.nonblank[row] - 1].identifiers() {
+                h.update(&key.to_le_bytes());
+            }
         }
-        h.update(self.positions.hashes[row].as_bytes());
+        h.update(text.as_bytes());
         u64::from_be_bytes(h.finalize().as_bytes()[..8].try_into().unwrap())
     }
 
-    pub(super) fn locators(&self) -> impl Iterator<Item = (u64, usize)> + '_ {
-        (0..self.text.len()).map(|i| (self.locator(i), i))
+    // Old locators used raw Markdown. Register both spellings at the
+    // same physical row so a move and a format edit can be verified together.
+    pub(super) fn locators<'a>(
+        &'a self,
+        assertions: &'a super::Assertions,
+    ) -> impl Iterator<Item = (u64, usize)> + 'a {
+        self.nonblank
+            .iter()
+            .enumerate()
+            .flat_map(move |(i, &line)| {
+                let raw = self.positions.hashes[i];
+                let scoped = self.positions.sections[i].is_some()
+                    || self.structure.scopes[line - 1].is_qualified();
+                std::iter::once((self.locator(i, false, raw), i))
+                    .chain(scoped.then(|| (self.locator(i, true, raw), i)))
+                    .chain(
+                        assertions
+                            .visible(line)
+                            .filter(|&v| v != raw)
+                            .map(|v| (self.locator(i, false, v), i)),
+                    )
+            })
+    }
+
+    pub(super) fn identity(
+        &self,
+        first: usize,
+        last: usize,
+        cause: &str,
+        effect: &str,
+    ) -> blake3::Hasher {
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"claim-v2\0");
+        let scope = self.events.scope(first, last);
+        hash.update(&serde_json::to_vec(&(scope, cause, effect)).expect("serializable claim"));
+        hash
     }
 
     pub(super) fn proof_digest(
         &self,
         span: Span,
-        denial: Option<&str>,
-        unheaded: bool,
+        assertions: &super::Assertions,
+        pair: (&str, &str),
+        adjudicated: bool,
+        legacy: Option<&str>,
     ) -> Option<String> {
         let lines = self.positions.hashes.get(span.clone())?;
         let pivot = span
             .clone()
             .min_by_key(|&i| self.positions.starts[&self.positions.hashes[i]].len())?;
-        let mut hash = blake3::Hasher::new();
-        if let Some(section) = self.positions.sections[span.start].filter(|_| !unheaded) {
-            hash.update(section.as_bytes());
+        let first = self.nonblank[span.start];
+        let last = self.nonblank[span.end - 1];
+        let (cause, effect) = pair;
+        if !span
+            .clone()
+            .any(|i| assertions.visible(self.nonblank[i]).is_some())
+        {
+            return None;
         }
-        // A restated clause must still name the original incident. Keep
-        // the identity prefix independent of wording and line offsets.
-        for line in &self.text[span.clone()] {
-            let event = super::occurrences::Scope::parse(line);
-            if event != Default::default() {
-                hash.update(&serde_json::to_vec(&event).ok()?);
+        let mut hash = blake3::Hasher::new();
+        // V1 signed the literal section and inline identifiers. Verify this
+        // representation only, without inventing a missing inherited event.
+        if let Some(old) = legacy {
+            let unheaded = old[32..40] == hash.finalize().to_hex()[..8];
+            if let Some(section) = self.positions.sections[span.start].filter(|_| !unheaded) {
+                hash.update(section.as_bytes());
             }
+            for i in span.clone() {
+                let event = super::occurrences::Scope::parse(self.text[i]);
+                if (unheaded || self.positions.sections[i].is_none())
+                    && event != self.structure.scopes[self.nonblank[i] - 1]
+                {
+                    return None;
+                }
+                if event != Default::default() {
+                    hash.update(&serde_json::to_vec(&event).ok()?);
+                }
+            }
+        } else {
+            hash = self.identity(first, last, cause, effect);
         }
         let identity = hash.finalize();
-        for line in lines {
-            hash.update(line.as_bytes());
+        let legacy = legacy.is_some();
+        if legacy {
+            if self.structure.restricted[first - 1] {
+                return None;
+            }
+            for line in lines {
+                hash.update(line.as_bytes());
+            }
+        } else if !assertions.write_facts(&mut hash, first, last, cause, effect) {
+            return None;
         }
-        // Only a deliberate keep can sign the disputed version. A proof
-        // issued by an older automatic review never carries this domain.
-        if let Some(text) = denial {
-            hash.update(b"confirmed\0").update(text.as_bytes());
+        if adjudicated {
+            for text in assertions.disputes(cause, effect, first) {
+                hash.update(b"confirmed\0").update(text.as_bytes());
+            }
         }
+        // Version lives in the high bit of the (bounded) locator offset.
+        let offset = pivot - span.start;
         Some(format!(
             "{:016x}{:08x}{:08x}{}{}",
-            self.locator(pivot),
-            pivot - span.start,
+            self.locator(
+                pivot,
+                legacy,
+                assertions
+                    .visible(self.nonblank[pivot])
+                    .unwrap_or(self.positions.hashes[pivot])
+            ),
+            if legacy { offset } else { offset | 0x8000_0000 },
             span.len(),
             &identity.to_hex()[..8],
             &hash.finalize().to_hex()[..24]

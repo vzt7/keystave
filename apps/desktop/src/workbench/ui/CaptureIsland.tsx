@@ -91,7 +91,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
   return (
     <div className="ks-capture" data-mode={active ? "note" : "chat"}>
       {statusHost && createPortal(
-        <OrganizerRibbonButton badge={badge} reviews={state?.review.length ?? 0}
+        <OrganizerRibbonButton badge={badge} reviews={state?.review_total ?? state?.review.length ?? 0}
           locked={!!locked} disabled={!state} onClick={edit} />, statusHost,
       )}
       {active && (
@@ -121,7 +121,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
             )}
             {!!state?.review.length && (
               <button type="button" className="ks-capture-review" onClick={() => open("review")}>
-                <Icon name="alertTriangle" />{tf("organizer.review", { n: state.review.length })}　{state.review[0].reason}
+                <Icon name="alertTriangle" />{tf("organizer.review", { n: state.review_total ?? state.review.length })}　{state.review[0].reason}
               </button>
             )}
           </section>

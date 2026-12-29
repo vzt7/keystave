@@ -74,10 +74,10 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - `brand_assets_and_frontend_entry` catches a missing bundle but cannot detect a stale one.
 
 ### [PIT-75] Local files mask documentation failures
-- CI runs `scripts/check-docs.py` on a clean checkout. Inline paths to `docs/plans/` and `target/project-e2e/` need no local files. Links still require a destination.
+- On clean CI checkouts, inline paths to `docs/plans/` and `target/project-e2e/` need no local files. Links still require a destination.
 
 ### [PIT-45] `pnpm dev` or `cargo` fails at link time with undefined `_anon.*.llvm.*` symbols
-- **Cause**: Incremental ThinLTO can reuse objects referencing obsolete symbol suffixes across codegen units.
+- Incremental ThinLTO can reuse obsolete symbol suffixes.
 - **Rule**: Keep `lto = "off"` on `[profile.dev]` and `[profile.test]` in `Cargo.toml` whenever `opt-level >= 1` ([system-and-host.md](../arch/system-and-host.md)).
 - **Guard**: `workbench.test.ts` "Cargo dev and test profiles disable intra-crate ThinLTO (PIT-45)".
 
@@ -400,32 +400,43 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - **Guard**: First-run/BYOK tests.
 
 ### [PIT-70] Disabled BYOK keeps a model
-- **Rule**: Disabled writes empty `model` and `models`; cloud models come from the endpoint.
-- **Guard**: Router/runtime tests.
+- Clear `model` and `models` when disabled. Fetch cloud models. See router tests.
 
 ### [PIT-71] False copy confirmation
 - Await the [clipboard write](../../DESIGN.md#copy-feedback). Guarded by `CopyFeedback.test.tsx` and `sidebarExplorerDom.test.tsx`.
 
 ### [PIT-73] Selection lights a mainline twin
-- Match branch and ID. Guards include `canvasPerf.test.ts` and `CanvasNodeDetailIsland.test.tsx`.
+- Match branch and ID. See `canvasPerf.test.ts` and `CanvasNodeDetailIsland.test.tsx`.
 
 ### [PIT-74] Returns revive deleted steps
-- Recheck branch generation and node on return. Guarded by `documentSession.test.tsx`.
+- Recheck branch generation and node. See `documentSession.test.tsx`.
 
-### [PIT-79] Local discovery looks like a saved model
-- Keep suggestions separate from the selection. Guards in `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.
+### [PIT-79] Unsaved model
+- Store only selections. See `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.
 
 ### [PIT-80] Lost causal steps
-- Check each hop. See `organizer_passages.rs` and `organizer_occurrences.rs`.
+- Verify each hop in `organizer_passages.rs` and `organizer_occurrences.rs`.
 
 ### [PIT-81] Stale causes
 - See `organizer_corrections.rs`.
 
 ### [PIT-82] Stale before extraction
-- Check citations on save. See `organizer_freshness.rs`.
+- Check on save. See `organizer_freshness.rs`.
 
 ### [PIT-83] Mixed incidents
-- Bind both occurrences and the direction. See `organizer_occurrences.rs`.
+- Bind both ends. See `organizer_occurrences.rs`.
 
 ### [PIT-84] Unverified causes
-- Check provenance before traversal. Guarded by `organizer_freshness.rs` and `organizer_cascade.rs`.
+- Check proof. See `organizer_freshness.rs` and `organizer_cascade.rs`.
+
+### [PIT-85] Lost reviews on undo
+- Recheck sources. See `cause_review.rs`.
+
+### [PIT-86] Stale corroboration
+- Check disputes. See `organizer_attestations.rs`.
+
+### [PIT-87] Review ownership
+- Read blocked endpoints per page. See `cause_review.rs`.
+
+### [PIT-88] Hidden corrections
+- Preserve outer scope and verify visible evidence. See `organizer_freshness.rs` and `organizer_occurrences.rs`.

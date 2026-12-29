@@ -8,6 +8,8 @@ pub(crate) struct Reviews {
     by_source: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     graph: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    observed: BTreeMap<String, String>,
     #[serde(skip)]
     migrate: bool,
 }
@@ -20,7 +22,7 @@ impl Reviews {
         }
     }
 
-    pub(crate) fn load(&mut self, files: &mut BTreeMap<String, Task>) {
+    pub(crate) fn load(&mut self, files: &mut BTreeMap<String, Task>) -> bool {
         if std::mem::take(&mut self.migrate) {
             for (owner, t) in files {
                 for mut f in std::mem::take(&mut t.findings) {
@@ -35,6 +37,18 @@ impl Reviews {
                 }
             }
         }
+        // Older sidecars cached projections under a graph revision. The
+        // blocked side can change without that revision advancing.
+        let obsolete: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(_, f)| f.claim.is_projected())
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in &obsolete {
+            self.remove(k);
+        }
+        !obsolete.is_empty()
     }
 
     pub(crate) fn follow_move(
@@ -45,7 +59,7 @@ impl Reviews {
         let moved: Vec<_> = self
             .entries
             .iter()
-            .filter(|(_, f)| f.paths.iter().any(|p| remap(p) != *p))
+            .filter(|(_, f)| f.evidence_paths().any(|p| remap(p) != p))
             .map(|(k, _)| k.clone())
             .collect();
         for k in moved {
@@ -94,35 +108,39 @@ impl Reviews {
             .filter_map(|k| self.entries.get(k))
     }
 
-    pub(crate) fn rows<'a>(&'a self, q: &'a Queue) -> impl Iterator<Item = (u64, Value)> + 'a {
-        let mut current = BTreeMap::new();
-        self.entries.values().filter_map(move |f| {
-            let task = q.progress.files.get(&f.owner);
-            // A historical graph can have no trusted checkpoint. Its
-            // citations remain inspectable without granting write access.
-            if !f.claim.suspended
-                || !f.claim.is_projected()
-                    && (!q.visible(&f.owner) || task.is_none_or(|t| t.blocked.is_some()))
-            {
-                return None;
+    pub(in crate::organizer_queue) fn rows<'a>(
+        &'a self,
+        q: &'a Queue,
+        vault: Option<&Vault>,
+        rows: &mut Vec<(u64, ReviewRow<'a>)>,
+    ) -> Result<()> {
+        for f in self.entries.values().filter(|f| f.claim.suspended) {
+            // A deferred correction can coexist with a live hold while
+            // extraction waits on its other endpoint. Show one row only.
+            if f.claim.deferred {
+                if let Some(vault) = vault {
+                    if vault
+                        .organizer_projected_review(&f.claim.effect, &f.claim.cause)?
+                        .is_some()
+                    {
+                        continue;
+                    }
+                }
             }
-            // A save can precede the queue's next scan. Probe metadata only
-            // once per source and always recheck actual bytes at decision time.
-            let token = f.token(q).filter(|_| {
-                !f.claim.is_projected()
-                    || f.paths.iter().all(|p| {
-                        *current.entry(p).or_insert_with(|| {
-                            let t = &q.progress.files[p];
-                            source_stamp(&q.root, p).is_ok_and(|s| t.stamp.as_ref() == Some(&s))
-                        })
-                    })
-            });
-            Some((task.map_or(0, |t| t.reviewed_at_ms), f.row(token)))
-        })
+            if let Some(task) = q
+                .progress
+                .files
+                .get(&f.owner)
+                .filter(|t| q.visible(&f.owner) && t.blocked.is_none())
+            {
+                rows.push((task.reviewed_at_ms, ReviewRow::Cause(f)));
+            }
+        }
+        Ok(())
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Finding {
     #[serde(default)]
     owner: String,
@@ -144,6 +162,23 @@ impl Finding {
         key(&self.claim.effect, &self.claim.cause)
     }
 
+    // Both kinds of hold can involve reports besides the two authors. Bind
+    // exactly the reports displayed for this directed edge, not the other
+    // claims a node happens to carry.
+    fn evidence_paths(&self) -> impl Iterator<Item = &str> {
+        let reports = self.endpoints[0]["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(1)
+            .map(|s| {
+                s.as_str()
+                    .and_then(|s| s.rsplit_once("#L"))
+                    .map_or("", |(p, _)| p)
+            });
+        self.paths.iter().map(String::as_str).chain(reports)
+    }
+
     fn token(&self, q: &Queue) -> Option<String> {
         if self.claim.deferred {
             return None;
@@ -153,19 +188,60 @@ impl Finding {
         if !a.tracks_point(&self.claim.effect) || !b.tracks_point(&self.claim.cause) {
             return None;
         }
-        Some(digest(
-            format!(
-                "{}:{}:{}:{}",
-                self.ticket,
-                self.claim.revision,
-                a.source_digest(),
-                b.source_digest()
-            )
-            .as_bytes(),
+        let mut revision = format!(
+            "{}:{}:{}:{}",
+            self.ticket,
+            self.claim.revision,
+            a.source_digest(),
+            b.source_digest()
+        );
+        for path in self.evidence_paths().skip(2) {
+            revision.push(':');
+            revision.push_str(path);
+            revision.push(':');
+            revision.push_str(q.authorized_peer(path)?.source_digest());
+        }
+        // The pair is a lookup key only. Validate the entire token, including
+        // the directed revision, before accepting any user decision.
+        serde_json::to_string(&(
+            &self.claim.effect,
+            &self.claim.cause,
+            digest(revision.as_bytes()),
         ))
+        .ok()
     }
 
-    fn row(&self, token: Option<String>) -> Value {
+    // Report availability can change without a new queue checkpoint.
+    // Bind only live citations for the named pair, for both types of hold.
+    pub(crate) fn with_reports(mut self, vault: &Vault) -> Result<Self> {
+        if let Some(sources) = self.endpoints[0]["sources"].as_array_mut() {
+            sources.truncate(1);
+            for s in vault.organizer_supporting_sources(&self.claim.effect, &self.claim.cause)? {
+                sources.push(Value::String(s));
+            }
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn row(&self, q: &Queue, probes: &mut BTreeMap<String, bool>) -> Value {
+        // An editor save may precede the next scan. The writer independently
+        // verifies actual bytes before accepting any decision.
+        let token = self.token(q).filter(|_| {
+            self.evidence_paths().all(|p| {
+                *probes.entry(p.to_owned()).or_insert_with(|| {
+                    let t = &q.progress.files[p];
+                    source_stamp(&q.root, p).is_ok_and(|stamp| {
+                        if t.stamp.as_ref() == Some(&stamp) {
+                            return true;
+                        }
+                        // Undo may have restored the bytes with a different
+                        // mtime. Probe at most once per visible source.
+                        t.stamp.as_ref().is_none_or(|old| old.bytes == stamp.bytes)
+                            && read_note(&q.root, p, None).is_ok_and(|hash| hash == t.digest)
+                    })
+                })
+            })
+        });
         let path = &self.owner;
         let c = &self.claim;
         let evidence = if c.summary.is_empty() {
@@ -186,14 +262,29 @@ impl Finding {
         let mut versions = BTreeMap::new();
         let mut describe = |id: &str| -> Result<Option<_>> {
             let Some(mut n) = vault.organizer_candidate(id)? else {
-                return Ok(None);
+                return Ok(claim.is_projected().then(|| {
+                    (
+                        String::new(),
+                        json!({"id":id,"sources":[],"content":format!("#{id}")}),
+                    )
+                }));
             };
-            let Some((source, _)) = n.sources.first().and_then(|s| s.rsplit_once("#L")) else {
+            // A historical point can lack a line anchor. It remains
+            // inspectable, but its absent path cannot authorize a write.
+            let source = n
+                .sources
+                .first()
+                .and_then(|s| s.rsplit_once("#L"))
+                .map_or("", |(p, _)| p)
+                .to_owned();
+            if source.is_empty() && !claim.is_projected() {
                 return Ok(None);
-            };
-            let source = source.to_owned();
+            }
             versions.insert(id.to_owned(), organizer_revision(&n));
             n.summarize();
+            if claim.suspended {
+                n.sources.truncate(1);
+            }
             Ok(Some((
                 source,
                 json!({"id":id,"sources":n.sources,"content":n.content}),
@@ -205,7 +296,11 @@ impl Finding {
             return Ok(None);
         };
         Ok(Some(Self {
-            ticket: Uuid::new_v4().to_string(),
+            ticket: if claim.is_projected() {
+                vault.db().project_revision()?.graph.to_string()
+            } else {
+                Uuid::new_v4().to_string()
+            },
             owner,
             claim,
             paths: [a, b],
@@ -222,6 +317,7 @@ impl Queue {
         if self.progress.reviews.graph == Some(graph) {
             return Ok(());
         }
+        let reopened = self.reconcile_reviews(vault)?;
         // Only authenticated extraction checkpoints can establish a historical
         // baseline. A scan's latest observed digest is never evidence.
         if !self.untrusted_progress
@@ -236,30 +332,10 @@ impl Queue {
         {
             graph = vault.db().project_revision()?.graph;
         }
-        let reviews = &mut self.progress.reviews;
-        let old: Vec<_> = reviews
-            .entries
-            .iter()
-            .filter(|(_, f)| f.claim.is_projected())
-            .map(|(k, _)| k.clone())
-            .collect();
-        for k in old {
-            reviews.remove(&k);
+        self.progress.reviews.graph = Some(graph);
+        if reopened {
+            self.persist()?;
         }
-        for (owner, claim) in vault.organizer_projected_reviews()? {
-            let k = key(&claim.effect, &claim.cause);
-            // An actual pending marker or deferred correction takes precedence.
-            if reviews.entries.get(&k).is_some_and(|f| f.claim.suspended) {
-                continue;
-            }
-            if let Some(mut f) = Finding::current(vault, owner, claim, true)? {
-                // A read-only status request needn't persist a ticket. Undo
-                // advances the graph, so an old decision never becomes reusable.
-                f.ticket = graph.to_string();
-                reviews.insert(f);
-            }
-        }
-        reviews.graph = Some(graph);
         Ok(())
     }
 
@@ -283,55 +359,54 @@ impl Queue {
             .collect()
     }
 
-    // A successful undo can remove a pending marker or put one back. Only
-    // the exact verified Markdown decides which actions are available.
-    pub(crate) fn follow_cause_undo(&mut self, vault: &Vault) -> Result<()> {
+    // CLI, MCP and desktop undo all advance the same graph. Reconcile the
+    // affected markers before a token can be offered or consumed.
+    fn reconcile_reviews(&mut self, vault: &Vault) -> Result<bool> {
         let reviews = &mut self.progress.reviews;
         let pending: Vec<_> = reviews
             .entries
             .values()
-            .filter(|f| f.claim.suspended && !f.claim.deferred && !f.claim.is_projected())
+            .filter(|f| f.claim.suspended && !f.claim.deferred)
             .map(|f| (f.key(), f.claim.effect.clone()))
             .collect();
-        let rows = vault.organizer_reviews_after_undo(
+        let changes = vault.changed_organizer_reviews(
             self.progress.files.values_mut().map(|t| &mut t.state),
             pending.iter().map(|(_, id)| id.clone()).collect(),
+            &mut reviews.observed,
         )?;
-        if pending.len() == rows.len()
-            && rows.iter().all(|(_, r)| {
-                reviews
-                    .entries
-                    .get(&key(&r.effect, &r.cause))
-                    .is_some_and(|f| f.claim.revision == r.revision)
-            })
-        {
-            return Ok(());
+        if changes.is_empty() {
+            return Ok(false);
         }
         let mut old: BTreeMap<_, _> = pending
             .into_iter()
+            .filter(|(_, id)| changes.contains_key(id))
             .filter_map(|(k, _)| Some((k.clone(), reviews.remove(&k)?)))
             .collect();
-        for (owner, claim) in rows {
+        let mut changed = false;
+        for (owner, claim) in changes.into_values().flatten() {
             let k = key(&claim.effect, &claim.cause);
-            if let Some(previous) = old
+            if let Some(f) = old
                 .remove(&k)
                 .filter(|f| f.claim.revision == claim.revision)
             {
-                reviews.insert(previous);
+                reviews.insert(f);
             } else if let Some(f) = Finding::current(vault, owner, claim, true)? {
+                changed = true;
                 reviews.insert(f);
             }
         }
-        if self
-            .progress
-            .claim
-            .as_ref()
-            .is_some_and(|job| job.linking.is_some())
-        {
-            self.progress.claim = None;
+        if changed || !old.is_empty() {
+            if self
+                .progress
+                .claim
+                .as_ref()
+                .is_some_and(|job| job.linking.is_some())
+            {
+                self.progress.claim = None;
+            }
+            self.progress.linking.reset_plan();
         }
-        self.progress.linking.reset_plan();
-        self.persist()
+        Ok(true)
     }
 
     pub(super) fn record_changes(
@@ -340,12 +415,23 @@ impl Queue {
         path: &str,
         result: &mut OrganizerResult,
     ) -> Result<()> {
-        for (other, state) in std::mem::take(&mut result.related_states) {
-            self.progress
+        let suspended: BTreeSet<_> = result
+            .cause_reviews
+            .iter()
+            .filter(|c| c.suspended && !c.deferred)
+            .map(|c| c.effect.as_str())
+            .collect();
+        result
+            .state
+            .remember_suspended(&self.progress.files[path].state, &suspended);
+        for (other, mut state) in std::mem::take(&mut result.related_states) {
+            let peer = self
+                .progress
                 .files
                 .get_mut(&other)
-                .context("Missing peer")?
-                .state = state;
+                .context("Missing peer")?;
+            state.remember_suspended(&peer.state, &suspended);
+            peer.state = state;
         }
         let prior = &self.progress.files[path].state;
         if result.preserve_evidence || prior.path().is_empty() {
@@ -375,7 +461,7 @@ impl Queue {
         let mut obsolete = Vec::new();
         for f in reviews.affected(prior.path()) {
             let k = f.key();
-            if f.claim.is_projected() || incoming.contains_key(&k) {
+            if incoming.contains_key(&k) {
                 continue;
             }
             let revised = [&f.claim.effect, &f.claim.cause]
@@ -441,6 +527,48 @@ impl Queue {
         Ok(())
     }
 
+    fn review_finding(&self, vault: &Vault, effect: &str, cause: &str) -> Result<Option<Finding>> {
+        if let Some(f) = self
+            .progress
+            .reviews
+            .entries
+            .get(&key(effect, cause))
+            .filter(|f| f.claim.suspended)
+        {
+            return Ok(Some(f.clone().with_reports(vault)?));
+        }
+        let Some(claim) = vault.organizer_projected_review(effect, cause)? else {
+            return Ok(None);
+        };
+        Finding::current(vault, String::new(), claim, true)?
+            .map(|f| f.with_reports(vault))
+            .transpose()
+    }
+
+    pub(crate) fn projected_rows(
+        &self,
+        vault: &Vault,
+        offset: usize,
+        limit: usize,
+        probes: &mut BTreeMap<String, bool>,
+    ) -> Result<Vec<Value>> {
+        let mut rows = Vec::new();
+        for (owner, claim) in vault.organizer_projected_review_page(offset, limit)? {
+            if let Some(f) = self
+                .progress
+                .reviews
+                .entries
+                .get(&key(&claim.effect, &claim.cause))
+                .filter(|f| f.claim.deferred)
+            {
+                rows.push(f.clone().with_reports(vault)?.row(self, probes));
+            } else if let Some(f) = Finding::current(vault, owner, claim, true)? {
+                rows.push(f.with_reports(vault)?.row(self, probes));
+            }
+        }
+        Ok(rows)
+    }
+
     pub(crate) fn resolve_cause(
         &mut self,
         vault: &mut Vault,
@@ -456,19 +584,17 @@ impl Queue {
             "withdraw" => false,
             _ => bail!("Unknown decision"),
         };
+        let (effect, cause, _): (String, String, String) =
+            serde_json::from_str(token).context("Review has expired")?;
         let f = self
-            .progress
-            .reviews
-            .entries
-            .values()
-            .find(|f| f.claim.suspended && f.token(self).as_deref() == Some(token))
+            .review_finding(vault, &effect, &cause)?
+            .filter(|f| f.token(self).as_deref() == Some(token))
             .context("Review has expired")?;
         let states = f
-            .paths
-            .iter()
+            .evidence_paths()
             .map(|p| {
                 Ok((
-                    p.clone(),
+                    p.to_owned(),
                     self.authorized_peer(p).context("Changed evidence")?.clone(),
                 ))
             })

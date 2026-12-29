@@ -123,6 +123,45 @@ fn an_untrusted_project_can_show_held_citations_but_not_authorize_a_decision() -
 }
 
 #[test]
+fn a_live_hold_moves_to_the_remaining_changed_source_without_a_graph_revision() -> Result<()> {
+    let (desk, cause, effect) = established()?;
+    let before = fs::read(desk.root.join(GRAPH))?;
+    let edit = |name: &str, content: &str| {
+        desk.bridge.with_controller(|wb| {
+            let vault = wb.vault.as_mut().unwrap();
+            vault.save_source_document(
+                &format!("sources/Inbox/{name}.md"),
+                content,
+                None,
+                "editor-cm6",
+            )?;
+            Ok(vault.db().project_revision()?.graph)
+        })
+    };
+    let check = |file: &str| -> Result<()> {
+        let status = desk.send(json!({"action":"status"}))?;
+        let review = &status["result"]["review"][0];
+        assert_eq!(review["path"], format!("sources/Inbox/{file}.md"));
+        assert_eq!(review["cause"]["id"], cause);
+        assert_eq!(review["effect"]["id"], effect);
+        assert!(review["id"].is_null());
+        Ok(())
+    };
+    let held = edit("pressure", "水压始终稳定。")?;
+    check("pressure")?;
+    desk.send(json!({"action":"pause"}))?;
+    let persisted: Value =
+        serde_json::from_slice(&fs::read(desk.root.join(".keystave/organizer-queue.json"))?)?;
+    assert_eq!(persisted["reviews"]["entries"], json!({}));
+    assert_eq!(held, edit("stop", "急停开关触发保护停机。")?);
+    check("pressure")?;
+    assert_eq!(held, edit("pressure", "水压下降。")?);
+    check("stop")?;
+    assert_eq!(fs::read(desk.root.join(GRAPH))?, before);
+    Ok(())
+}
+
+#[test]
 fn a_source_hold_is_visible_before_extraction_and_through_failure() -> Result<()> {
     let (desk, cause, effect) = established()?;
     let before = fs::read(desk.root.join(GRAPH))?;
@@ -289,6 +328,53 @@ fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()>
         assert!(held["evidence"].is_null());
         assert_ne!(held["id"], row["id"]);
         assert_eq!(links()?, json!([]));
+    }
+    Ok(())
+}
+
+#[test]
+fn external_undo_reopens_only_the_restored_version_even_after_a_second_undo() -> Result<()> {
+    for decision in ["keep", "withdraw"] {
+        let (desk, cause, effect) = established()?;
+        let edit = select(&desk, "stop.md", UPDATE)?;
+        let applied = desk.send(json!({"action":"apply","token":edit["token"],"proposal":{
+            "nodes":[point(&effect, EFFECT)],
+            "corrections":[{"from":effect,"target":cause,"decision":"uncertain",
+                "line_start":1,"line_end":1,"summary":"两者关系待复查"}]
+        }}))?;
+        let closed = &applied["result"]["review"][0]["id"];
+        assert!(closed.is_string());
+        desk.send(json!({"action":"resolve_cause","token":closed,"decision":decision}))?;
+        // This writer has no access to the desktop queue or its undo handler.
+        let mut other = Vault::open(&desk.root)?;
+        other.undo()?;
+        let row = || -> Result<Value> {
+            Ok(desk.send(json!({"action":"status"}))?["result"]["review"][0].clone())
+        };
+        let reopened = row()?;
+        assert_eq!(reopened["cause"]["id"], cause);
+        assert_eq!(reopened["effect"]["id"], effect);
+        assert!(reopened["id"].is_string());
+        assert_ne!(reopened["id"], *closed);
+        assert_eq!(row()?, reopened);
+        assert!(desk
+            .send(json!({"action":"resolve_cause","token":closed,"decision":"keep"}))
+            .is_err());
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        other.undo()?;
+        // The marker is gone but the source has not been rolled back. Its
+        // hold is independently actionable against the restored author.
+        let held = row()?;
+        assert_ne!(held["id"], reopened["id"]);
+        assert!(held["id"].is_string());
+        assert!(desk
+            .send(json!({"action":"resolve_cause","token":reopened["id"],"decision":"withdraw"}))
+            .is_err());
+        desk.send(json!({"action":"resolve_cause","token":held["id"],"decision":"withdraw"}))?;
+        assert!(row()?.is_null());
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        assert!(fs::read_to_string(desk.root.join(GRAPH))?
+            .contains(&format!("@cause-review: #{cause} withdrawn ")));
     }
     Ok(())
 }

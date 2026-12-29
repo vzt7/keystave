@@ -10,7 +10,7 @@ use super::{
 mod junctions;
 mod scope;
 pub use junctions::{OrganizerContinuation, OrganizerJunctions};
-pub(super) use scope::{Events, Scope, Sections};
+pub(super) use scope::{Events, Scope};
 
 type Label<'a> = (String, &'a str);
 type Role<'a> = Vec<(bool, &'a str)>;
@@ -54,7 +54,7 @@ impl<'a> Reports<'a> {
         context: &'a [OrganizerContextNode],
         cases: &Cases,
         verified: &Verified,
-        events: &Events<'_>,
+        source: &super::SourceLines<'_>,
     ) -> Self {
         let mut reports = Self::default();
         let mut labels = BTreeMap::<Label, Vec<_>>::new();
@@ -96,7 +96,7 @@ impl<'a> Reports<'a> {
             if !points.iter().any(|n| current.contains_key(n.key.as_str())) {
                 continue;
             }
-            let groups = events.groups(&mut points);
+            let groups = source.events.groups(&source.structure, &mut points);
             if groups.len() == 1 {
                 continue;
             }
@@ -219,7 +219,7 @@ impl Vault {
         by_text: &mut BTreeMap<(String, &str), &'a OrganizerContextNode>,
         context: &'a [OrganizerContextNode],
         state: &OrganizerState,
-        events: &Events<'_>,
+        events: &Events,
         evidence: &super::OrganizerEvidence<'_>,
     ) -> Result<Occurrences<'a>> {
         let mut result = Occurrences::default();
@@ -255,6 +255,15 @@ impl Vault {
                 }
             }
         }
+        // Resolve competing occurrences before recognizing shared hops. A
+        // different incident can overlap more steps than the correct one.
+        // A lone conflict remains eligible for manual review, never reuse.
+        let conflicts = events.conflicting_reports(&label, &by_id, &matches, proposal, evidence);
+        let compatible: BTreeSet<_> = label
+            .iter()
+            .filter_map(|(id, &key)| (!conflicts.contains(id)).then_some(key))
+            .collect();
+        label.retain(|id, key| !conflicts.contains(id) || !compatible.contains(key));
         let mut sql = self.db.connection().prepare_cached(
             "SELECT e.source_id,e.target_id FROM edges e
              WHERE e.branch_id='main' AND e.polarity='positive' AND e.relation='CAUSES'
@@ -368,7 +377,6 @@ impl Vault {
         }
 
         let mut replacements = BTreeMap::new();
-        let mut incompatible = None;
         while let Some((&root, _)) = turns.first_key_value() {
             let mut pending = vec![root];
             let mut component = Vec::new();
@@ -407,15 +415,15 @@ impl Vault {
             if !extended {
                 // Deduplicate an entire path only against a compatible
                 // account. A known hop may describe an unrelated incident.
-                let conflicts = incompatible.get_or_insert_with(|| {
-                    events.conflicting_reports(&label, &by_id, &matches, proposal, evidence)
-                });
                 if hops.iter().all(|p| {
-                    !conflicts.contains(p.0) && !conflicts.contains(p.1) && known.contains(p)
+                    choices[p].len() == 1
+                        && !conflicts.contains(p.0)
+                        && !conflicts.contains(p.1)
+                        && known.contains(p)
                 }) {
                     continue;
                 }
-                if let Some(ids) = existing_path(&hops, &choices, &known, &by_id, conflicts) {
+                if let Some(ids) = existing_path(&hops, &choices, &known, &by_id, &conflicts) {
                     replacements.extend(ids);
                     continue;
                 }
@@ -456,19 +464,24 @@ fn existing_path<'a>(
             groups.entry(source).or_default().push((pair, ids));
         }
     }
-    for group in groups.into_values().filter(|g| g.len() >= hops.len()) {
+    let mut matched = None;
+    for group in groups.into_values().filter(|g| g.len() == hops.len()) {
         let mut ids = BTreeMap::new();
         for ((x, y), (a, b)) in group {
             ids.entry(x).or_insert(a);
             ids.entry(y).or_insert(b);
         }
-        if hops.iter().all(|(x, y)| {
+        if !hops.iter().all(|(x, y)| {
             ids.get(x)
                 .zip(ids.get(y))
                 .is_some_and(|(&a, &b)| known.contains(&(a, b)))
         }) {
-            return Some(ids);
+            continue;
+        }
+        // Two complete accounts are indistinguishable. Keep this report local.
+        if matched.replace(ids).is_some() {
+            return None;
         }
     }
-    None
+    matched
 }

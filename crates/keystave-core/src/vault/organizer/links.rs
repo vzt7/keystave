@@ -23,7 +23,14 @@ pub struct OrganizerLink {
 /// renumbered source lines. Ownership is separately verified at write time.
 pub fn organizer_revision(node: &OrganizerContextNode) -> String {
     let mut hash = blake3::Hasher::new();
-    let paths = node.sources.iter().map(|citation| {
+    // Additional attestations do not change the primary event and cannot
+    // create new model work for every neighbor of the same point.
+    let primary = if node.id.contains("-org-") {
+        1
+    } else {
+        node.sources.len()
+    };
+    let paths = node.sources.iter().take(primary).map(|citation| {
         let path = citation
             .split_once(" \"")
             .map_or(citation.as_str(), |(path, _)| path);
@@ -325,7 +332,21 @@ impl Vault {
         let paths = owners(states)?;
         self.with_write_batch(|vault| {
             vault.check_link_sources(states)?;
-            vault.sync_all()?;
+            // A lease names all endpoints, including rejections and read-only
+            // targets. Check those documents under the writer lock. Only an
+            // external case edit can require a wider rebuild of dependencies.
+            let files = {
+                let mut stmt = vault.db.connection().prepare_cached(
+                    "SELECT DISTINCT c.file_path FROM nodes n JOIN cases c ON c.case_id=n.case_id
+                  WHERE n.branch_id='main' AND n.id IN (SELECT key FROM json_each(?1))",
+                )?;
+                let files = stmt.query_map([serde_json::to_string(expected)?], |r| r.get(0))?;
+                files.collect::<rusqlite::Result<Vec<String>>>()?
+            };
+            let mut edited = false;
+            for path in files {
+                edited |= vault.sync_file_inner(&vault.mutation_path(&path)?, false)?;
+            }
             let mut cases = Cases::load(
                 vault,
                 expected
@@ -333,7 +354,29 @@ impl Vault {
                     .map(String::as_str)
                     .filter(|id| paths.contains_key(*id)),
             )?;
-            cases.witnesses = automatic.unwrap_or_default();
+            if edited {
+                vault.refresh_all_causes(true)?;
+                vault.sync_what_if_branches()?;
+            } else {
+                let mut sources: Vec<_> = states.keys().cloned().collect();
+                // A report can disappear or return before its watcher event.
+                // Recheck every citation for the selected pairs under lock.
+                for (claim, _) in decisions {
+                    if let Some(refs) = cases
+                        .nodes
+                        .get(&claim.effect)
+                        .and_then(|(_, n)| n.cause_sources.get(&claim.cause))
+                    {
+                        sources.extend(
+                            refs.keys().filter_map(|s| {
+                                s.rsplit_once('#').map(|(path, _)| path.to_owned())
+                            }),
+                        );
+                    }
+                }
+                vault.sync_causal_sources(&sources)?;
+            }
+            cases.bind_witnesses(automatic.unwrap_or_default(), states)?;
             let managed = &cases.nodes;
             for (id, revision) in expected {
                 let node = vault
@@ -393,6 +436,7 @@ impl Vault {
                 let old = &managed[effect].1;
                 let records = cases
                     .records
+                    .inactive
                     .entry(effect.clone())
                     .or_insert_with(|| old.inactive_causes.clone());
                 if manual && *keep {
@@ -485,6 +529,9 @@ impl Vault {
                     let case = &managed[&id].0;
                     touched.insert(id, case.clone());
                     grouped.entry(case.clone()).or_default().push(input);
+                }
+                if manual {
+                    cases.review_sources(vault, states, decisions)?;
                 }
                 cases.write(vault, grouped, !retired.is_empty() || !decisions.is_empty())?;
                 for (id, case) in touched {

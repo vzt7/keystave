@@ -3,7 +3,8 @@ use std::path::Path;
 
 use uuid::Uuid;
 
-use crate::ast::parse_case_markdown;
+pub use crate::ast::source_line_bounds;
+use crate::ast::{parse_case_markdown, parse_cause_source, parse_inline_source_line};
 use crate::error::{KeystaveError, Result};
 use crate::graph::{MutationFileSnapshot, SourceFileSummary, SourceInventorySummary};
 
@@ -630,21 +631,16 @@ fn rewrite_single_source_line(
     if !(line.starts_with("  - ") || line.starts_with("\t- ")) {
         return None;
     }
-    let indent_len = line.find("- ")? + 2;
-    let after_dash = &line[indent_len..];
-    let ws_before_tag = after_dash.len() - after_dash.trim_start().len();
-    let tag_slice = &after_dash[ws_before_tag..];
-    let tag_len = if tag_slice.starts_with("@source:") {
-        "@source:".len()
-    } else if tag_slice.starts_with("source:") {
-        "source:".len()
+    let citation = if let Some((_, source, _)) = parse_cause_source(line.trim()) {
+        // A cause source has no optional caption. A space belongs to the path.
+        if dir_prefix.is_none() && source.rsplit_once('#')?.0 != old_norm {
+            return None;
+        }
+        source
     } else {
-        return None;
+        parse_inline_source_line(line.trim())?
     };
-    let after_tag_idx = indent_len + ws_before_tag + tag_len;
-    let after_tag = &line[after_tag_idx..];
-    let ws_after_tag = after_tag.len() - after_tag.trim_start().len();
-    let val_idx = after_tag_idx + ws_after_tag;
+    let val_idx = line.trim_end().len() - citation.len();
     let val = &line[val_idx..];
 
     if let (Some(old_p), Some(new_p)) = (dir_prefix, new_dir_prefix) {
@@ -673,22 +669,47 @@ fn rewrite_single_source_line(
     None
 }
 
-/// One-based inclusive ranges shared by tool citations and selected passages.
-pub fn source_line_bounds(range: &str, count: usize) -> Result<(usize, usize)> {
-    let invalid =
-        || KeystaveError::InvalidInput(format!("Invalid source range {range} ({count} lines)"));
-    let line = |v: &str| {
-        v.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| v.parse::<usize>().ok())
-            .flatten()
-            .ok_or_else(invalid)
-    };
-    let rest = range.strip_prefix('L').ok_or_else(invalid)?;
-    let (start, end) = rest.split_once('-').unwrap_or((rest, rest));
-    let (a, b) = (line(start)?, line(end.strip_prefix('L').unwrap_or(end))?);
-    if a == 0 || b < a || b > count {
-        return Err(invalid());
+#[cfg(test)]
+mod citation_tests {
+    use super::*;
+
+    #[test]
+    fn moving_a_cause_source_preserves_stamps_ranges_and_unrelated_prose() {
+        let hash = "f".repeat(64);
+        let raw = format!(
+            "---
+case_id: case
+title: Test
+---
+- [fact] #e Event
+  - <- causes: #a
+  - @cause-source: #a {hash} sources/day 1/log 1.md#L3-L5
+  - @cause-source: #a {hash} sources/day 1/log 1.md copy.md#L1
+  - @source: sources/day 1/log 1.md#L1
+  - @cause-source: #a bad sources/day 1/log 1.md#L1
+"
+        )
+        .replace('\n', "\r\n");
+        let doc = parse_case_markdown(&raw).unwrap();
+        assert_eq!(doc.nodes[0].metadata_rows(), 4);
+        let moved = rewrite_case_source_citations(
+            &raw,
+            &doc.nodes,
+            "sources/day 1/log 1.md",
+            "sources/new file.md",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            moved,
+            raw.replacen("sources/day 1/log 1.md#", "sources/new file.md#", 2)
+        );
+        let directory =
+            rewrite_case_source_citations(&raw, &doc.nodes, "sources/day 1", "sources/day 2", true)
+                .unwrap();
+        assert_eq!(
+            directory,
+            raw.replacen("sources/day 1/", "sources/day 2/", 3)
+        );
     }
-    Ok((a, b))
 }

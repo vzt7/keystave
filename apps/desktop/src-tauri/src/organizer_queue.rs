@@ -199,6 +199,12 @@ pub(crate) struct Job {
     pub state: OrganizerState,
 }
 
+// Defer JSON, file probes and revision tokens until a row is visible.
+enum ReviewRow<'a> {
+    Note(&'a str, &'a str, Option<&'a Task>),
+    Cause(&'a linking::Finding),
+}
+
 pub(crate) struct Queue {
     pub(crate) allow_auto: bool,
     root: PathBuf,
@@ -341,12 +347,14 @@ impl Queue {
             self.untrusted_progress = true;
             return Ok(());
         }
-        if let Some(bytes) = bytes {
-            self.progress = serde_json::from_slice(&bytes)?;
-            self.progress.reviews.load(&mut self.progress.files);
-        }
         self.grant.digest = actual;
         self.grant.preparing = None;
+        if let Some(bytes) = bytes {
+            self.progress = serde_json::from_slice(&bytes)?;
+            if self.progress.reviews.load(&mut self.progress.files) {
+                self.persist()?;
+            }
+        }
         Ok(())
     }
 
@@ -430,7 +438,13 @@ impl Queue {
         self.allow_auto && self.enabled()
     }
 
-    pub(crate) fn status(&self) -> Value {
+    #[cfg(test)]
+    fn status(&self) -> Value {
+        self.status_page(None, 0).unwrap()
+    }
+
+    pub(crate) fn status_page(&self, vault: Option<&Vault>, page: usize) -> Result<Value> {
+        const PAGE: usize = 20;
         let mut review = Vec::new();
         let mut pending = 0;
         let mut retryable = false;
@@ -445,23 +459,56 @@ impl Queue {
                 // Older queues may still have a size warning until the next
                 // authorized scan. It no longer describes a blocked source.
                 if reason != "large" {
-                    review.push((0, json!({ "path": path, "reason": reason })));
+                    review.push((0, ReviewRow::Note(path, reason, None)));
                 }
                 continue;
             }
             for reason in &task.review {
-                let id = (task.failures == 0).then(|| task.review_id(path, reason));
                 review.push((
                     task.reviewed_at_ms,
-                    json!({ "path": path, "reason": reason, "id": id }),
+                    ReviewRow::Note(path, reason, (task.failures == 0).then_some(task)),
                 ));
             }
         }
-        review.extend(self.progress.reviews.rows(self));
+        self.progress.reviews.rows(self, vault, &mut review)?;
         let progress = self.link_status(&mut pending, &mut retryable, &mut review);
-        review.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let review: Vec<_> = review.into_iter().map(|(_, entry)| entry).collect();
-        json!({
+        // Newest local findings first, followed by a stable live graph order.
+        // If the last item disappeared, return the preceding page.
+        let ordinary = review.len();
+        let total = ordinary + vault.map_or(Ok(0), Vault::organizer_projected_review_count)?;
+        let pages = total.div_ceil(PAGE);
+        let page = page.min(pages.saturating_sub(1));
+        let offset = page * PAGE;
+        if offset < ordinary {
+            review.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        }
+        let mut probes = BTreeMap::new();
+        let mut review: Vec<_> = review
+            .into_iter()
+            .skip(offset)
+            .take(PAGE)
+            .map(|(_, entry)| {
+                Ok(match entry {
+                    ReviewRow::Cause(f) => f
+                        .clone()
+                        .with_reports(vault.context("No project")?)?
+                        .row(self, &mut probes),
+                    ReviewRow::Note(path, reason, t) => {
+                        json!({"path":path,"reason":reason,"id":t.map(|t|t.review_id(path,reason))})
+                    }
+                })
+            })
+            .collect::<Result<_>>()?;
+        if let Some(vault) = vault.filter(|_| review.len() < PAGE && total > ordinary) {
+            review.extend(self.projected_rows(
+                vault,
+                offset.saturating_sub(ordinary),
+                PAGE - review.len(),
+                &mut probes,
+            )?);
+        }
+        Ok(json!({
+            "review_page":page, "review_pages":pages, "review_total":total,
             "enabled": self.enabled(),
             "manual": self.manual_pending(),
             "retrieval": self.grant.retrieval,
@@ -472,7 +519,7 @@ impl Queue {
             "reauthorize": self.grant.enabled && !self.enabled(),
             "pending": pending, "progress":progress, "review": review, "retryable": retryable,
             "last": self.progress.last.as_ref().filter(|last| self.visible(&last.path))
-        })
+        }))
     }
 
     // Acknowledge just the reviewed finding. This grants no graph ownership
@@ -1027,17 +1074,15 @@ mod tests {
         let c = "sources/Inbox/c.md".to_string();
         let outside = "sources/manual.txt".to_string();
         let selection = [first.path.clone(), c.clone(), c.clone(), outside.clone()];
-        let receipt = q.enqueue(&selection).unwrap();
-        assert_eq!(
-            receipt["enqueue"],
-            json!({"queued":2,"reused":1,"skipped":0})
-        );
+        let counts = q.enqueue(&selection).unwrap();
+        let receipt = q.status();
+        assert_eq!(counts, json!({"queued":2,"reused":1,"skipped":0}));
         assert_eq!(receipt["manual"], 2);
         assert_eq!(receipt["pending"], 4);
         assert_eq!(receipt["progress"]["total"], 4);
         assert!(!q.validate(&first.token).unwrap().manual);
         assert!(q.poll(true).unwrap().is_none());
-        assert_eq!(q.enqueue(&selection).unwrap()["enqueue"]["reused"], 3);
+        assert_eq!(q.enqueue(&selection).unwrap()["reused"], 3);
         q.complete(&first.token, first.state, vec![], 0, 0, vec![])
             .unwrap();
         drop(q);
@@ -1056,7 +1101,7 @@ mod tests {
         q.complete(&last.token, last.state, vec![], 0, 0, vec![])
             .unwrap();
         assert_eq!(q.status()["progress"]["extracted"], 4);
-        assert_eq!(q.enqueue(&selection).unwrap()["enqueue"]["skipped"], 3);
+        assert_eq!(q.enqueue(&selection).unwrap()["skipped"], 3);
         assert!(q.poll(true).unwrap().is_none());
     }
 
@@ -1289,8 +1334,14 @@ mod tests {
         reviews.insert(0, explanation.clone());
         q.complete(&verified.token, verified.state, reviews, 35, 0, vec![])
             .unwrap();
-        assert_eq!(q.status()["review"].as_array().unwrap().len(), 36);
-        assert_eq!(q.status()["review"][0]["reason"], explanation);
+        let first = q.status();
+        assert_eq!(first["review"].as_array().unwrap().len(), 20);
+        assert_eq!(first["review_total"], 36);
+        assert_eq!(first["review"][0]["reason"], explanation);
+        let last = q.status_page(None, usize::MAX).unwrap();
+        assert_eq!(last["review_page"], 1);
+        assert_eq!(last["review"].as_array().unwrap().len(), 16);
+        assert_eq!(last["review"][15]["reason"], "#case-34");
     }
 
     #[test]

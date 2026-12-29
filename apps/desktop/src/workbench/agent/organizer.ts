@@ -52,6 +52,9 @@ interface Status {
   rules?: Record<string, boolean>;
   configured?: boolean;
   pending: number;
+  review_total?: number;
+  review_page?: number;
+  review_pages?: number;
   review: {
     path: string; reason: string; id?: string | null;
     cause?: CauseEndpoint; effect?: CauseEndpoint; evidence?: string;
@@ -60,7 +63,7 @@ interface Status {
   last: { path: string; nodes: number; edges: number; topics?: string[] } | null;
   progress?: OrganizerProgress;
 }
-const empty: Status = { manual: 0, retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], last: null, progress: undefined };
+const empty: Status = { manual: 0, retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], review_page: undefined, review_total: undefined, review_pages: undefined, last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
   ...empty, project: "", ready: false, manualReady: false, busy: "", error: "", activity: undefined as Activity | undefined,
 }));
@@ -167,11 +170,14 @@ function command(s: Session, action: Action) {
 
 async function dispatch(s: Session, action: Action) {
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
-  const { result, error } = await callIpcResult("organizer", { ...s.model, ...action }, s.scope);
+  // Serialize navigation with background polls and decisions. The host
+  // clamps the requested page if another operation removed its final row.
+  const page = organizerStore.getState().review_page;
+  const { result, error } = await callIpcResult("organizer", { ...s.model, ...(page ? { review_page: page } : {}), ...action }, s.scope);
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
   if (action.action === "renew") return;
-  const { enabled, manual = 0, reauthorize, folder, capture, rules, configured, retrieval, pending, review, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
+  const { enabled, manual = 0, reauthorize, folder, capture, rules, configured, retrieval, pending, review, review_total, review_page, review_pages, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
   const old = organizerStore.getState();
   if (old.capture && capture && old.capture !== capture && old.project === JSON.stringify(s.scope) &&
       wb.SNAP?.overview.recent_mutations.some(m => m.undone && m.source_move?.to === "sources/" + old.capture &&
@@ -183,6 +189,7 @@ async function dispatch(s: Session, action: Action) {
     progress: job?.phase && progress ? { ...progress, phase: job.phase } :
       action.action === "enqueue" && old.busy && progress && old.progress
         ? { ...progress, phase: old.progress.phase } : progress,
+    review_total, review_page, review_pages,
     review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });
   if (action.action === "enqueue") {
     const counts = result.enqueue as Record<string, number>;
@@ -425,6 +432,11 @@ function remapReceipts(key: string, from: string, to: string) {
 
 export function retryOrganizer() {
   return change({ action: "retry" });
+}
+
+export async function readReviewPage(page: number) {
+  if (!session || !active(session)) throw new Error(t("doc.saveScopeChanged"));
+  await command(session, { action: "status", review_page: page });
 }
 
 export async function acknowledgeReview(token: string) {

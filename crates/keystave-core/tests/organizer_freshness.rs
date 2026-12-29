@@ -1,6 +1,6 @@
 //! These tests never submit another proposal after the edit.
 use keystave_core::{
-    vault::{OrganizerEdge, OrganizerNode, OrganizerProposal},
+    vault::{OrganizerEdge, OrganizerNode, OrganizerProposal, OrganizerState},
     Vault,
 };
 use std::fs;
@@ -11,14 +11,14 @@ fn fixture() -> (tempfile::TempDir, Vault) {
     let (tmp, v, _) = with_state();
     (tmp, v)
 }
-fn with_state() -> (
-    tempfile::TempDir,
-    Vault,
-    keystave_core::vault::OrganizerState,
-) {
+fn with_state() -> (tempfile::TempDir, Vault, OrganizerState) {
+    with_source(SOURCE)
+}
+
+fn with_source(source: &str) -> (tempfile::TempDir, Vault, OrganizerState) {
     let tmp = tempfile::tempdir().unwrap();
     let mut v = Vault::init_bare(tmp.path()).unwrap();
-    v.create_source_document(PATH, SOURCE).unwrap();
+    v.create_source_document(PATH, source).unwrap();
     let point = |key: &str, content: &str, line_start, line_end, causes: &[&str]| OrganizerNode {
         key: key.into(),
         topic: String::new(),
@@ -37,7 +37,7 @@ fn with_state() -> (
     let extraction = v
         .apply_organizer(
             PATH,
-            SOURCE,
+            source,
             &Default::default(),
             OrganizerProposal {
                 nodes: vec![
@@ -66,6 +66,19 @@ fn hops(v: &Vault) -> Vec<String> {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap()
+}
+
+#[test]
+fn one_nonprose_citation_does_not_reject_the_other_observations() {
+    let (_dir, mut v, state) = with_source(&format!(" \t{SOURCE}"));
+    for rebuilt in [false, true] {
+        if rebuilt {
+            v.rebuild().unwrap();
+        }
+        v.verify_organizer_history([&state].into_iter()).unwrap();
+        assert_eq!(hops(&v), ["水压下降", "电机过热"]);
+        assert_eq!(v.organizer_projected_reviews().unwrap().len(), 1);
+    }
 }
 
 #[test]
@@ -214,6 +227,20 @@ fn rebuilding_never_propagates_stale_through_a_suspended_cause() {
     assert_eq!(stale, 0);
 }
 
+// Recreate an old host checkpoint before making any external edits.
+fn checkpoint_for(prior: OrganizerState, legacy: &str) -> OrganizerState {
+    let mut checkpoint = serde_json::to_value(prior).unwrap();
+    for mut node in keystave_core::parse_case_markdown(legacy).unwrap().nodes {
+        node.line_number = 0;
+        node.sources[0] = node.sources[0].strip_prefix(PATH).unwrap().to_string();
+        checkpoint["fingerprints"][&node.id] = blake3::hash(&serde_json::to_vec(&node).unwrap())
+            .to_hex()
+            .to_string()
+            .into();
+    }
+    serde_json::from_value(checkpoint).unwrap()
+}
+
 #[test]
 fn a_checkpoint_must_verify_both_the_case_and_original_passage() {
     let (tmp, mut v, prior) = with_state();
@@ -228,19 +255,16 @@ fn a_checkpoint_must_verify_both_the_case_and_original_passage() {
     fs::write(&file, &legacy).unwrap();
     v.sync_all().unwrap();
     assert!(hops(&v).is_empty());
-    // Build an equivalent pre-stamp checkpoint using the original AST
-    // and citation layout. The host is the only source of trusted states.
-    let mut checkpoint = serde_json::to_value(prior).unwrap();
-    for mut node in keystave_core::parse_case_markdown(&legacy).unwrap().nodes {
-        node.line_number = 0;
-        node.sources[0] = node.sources[0].strip_prefix(PATH).unwrap().to_string();
-        checkpoint["fingerprints"][&node.id] = blake3::hash(&serde_json::to_vec(&node).unwrap())
-            .to_hex()
-            .to_string()
-            .into();
-    }
-    let state = serde_json::from_value(checkpoint).unwrap();
+    let state = checkpoint_for(prior, &legacy);
     assert!(v.verify_organizer_history([&state].into_iter()).unwrap());
+    assert_eq!(hops(&v).len(), 3);
+    let formatted = SOURCE.replace(
+        "水压下降触发停机保护。",
+        "## 周报\n- 补录：**水压下降**触发停机保护。",
+    );
+    fs::write(tmp.path().join("test.md"), formatted).unwrap();
+    v.rebuild().unwrap();
+    v.verify_organizer_history([&state].into_iter()).unwrap();
     assert_eq!(hops(&v).len(), 3);
     let correction = SOURCE.replace("水压下降触发停机保护", "值班员按下按钮触发停机保护");
     v.save_source_document(PATH, &correction, None, "editor-cm6")
@@ -252,10 +276,91 @@ fn a_checkpoint_must_verify_both_the_case_and_original_passage() {
         assert!(hops(&v).is_empty());
         v.verify_organizer_history([&state].into_iter()).unwrap();
     }
+    // The old citation for water pressure covered both causes. An edit
+    // to the first does not invalidate the other or the downstream hop.
+    let upstream = SOURCE.replace("阀门堵塞导致水压下降", "滤芯堵塞导致水压下降");
+    fs::write(tmp.path().join("test.md"), upstream).unwrap();
+    v.rebuild().unwrap();
+    v.verify_organizer_history([&state].into_iter()).unwrap();
+    assert_eq!(hops(&v), ["水压下降", "电机过热"]);
+    for hidden in [
+        format!("<!--\n{SOURCE}\n-->"),
+        format!("~~~\n{SOURCE}\n~~~"),
+    ] {
+        fs::write(tmp.path().join("test.md"), hidden).unwrap();
+        v.rebuild().unwrap();
+        v.verify_organizer_history([&state].into_iter()).unwrap();
+        assert!(hops(&v).is_empty());
+    }
+    fs::write(tmp.path().join("test.md"), correction).unwrap();
     fs::write(&file, legacy.replace("阀门堵塞", "新阀门堵塞")).unwrap();
     v.sync_all().unwrap();
     v.verify_organizer_history([&state].into_iter()).unwrap();
     assert_eq!(hops(&v), ["电机过热"]);
+}
+
+#[test]
+fn old_stamps_require_verified_endpoints_including_independent_reports() {
+    let (tmp, mut vault, prior) = with_state();
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let original = fs::read_to_string(&file).unwrap();
+    let id = keystave_core::parse_case_markdown(&original)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .find(|n| n.content == "水压下降")
+        .unwrap()
+        .id;
+    let line = original
+        .lines()
+        .find(|s| s.contains(&format!("@cause-proof: #{id} ")))
+        .unwrap();
+    let stamp = "c80dfca2dfb2a6260000000000000001af1349b9c80dfca2dfb2a62629c65ec8";
+    let extra = "sources/extra.md";
+    let legacy = original.replace(
+        line,
+        &format!(
+            "  - @cause-proof: #{id} {stamp} {stamp}\n  - @cause-source: #{id} {stamp} {extra}#L1"
+        ),
+    );
+    let state = checkpoint_for(prior, &legacy);
+    vault
+        .create_source_document(extra, "水压下降触发停机保护。")
+        .unwrap();
+    fs::write(&file, &legacy).unwrap();
+    vault.sync_all().unwrap();
+    assert!(vault.needs_organizer_history().unwrap());
+    assert_eq!(hops(&vault).len(), 2);
+    vault
+        .verify_organizer_history([&state].into_iter())
+        .unwrap();
+    assert!(!vault.needs_organizer_history().unwrap());
+    assert_eq!(hops(&vault).len(), 3);
+    let edit = SOURCE.replace("水压下降触发停机保护。", "材料已归档。");
+    vault
+        .save_source_document(PATH, &edit, None, "editor-cm6")
+        .unwrap();
+    assert_eq!(hops(&vault).len(), 3);
+    vault
+        .save_source_document(extra, "材料已归档。", None, "editor-cm6")
+        .unwrap();
+    assert_eq!(hops(&vault).len(), 2);
+    vault.rebuild().unwrap();
+    vault
+        .verify_organizer_history([&state].into_iter())
+        .unwrap();
+    assert_eq!(hops(&vault).len(), 2);
+    vault
+        .save_source_document(PATH, SOURCE, None, "editor-cm6")
+        .unwrap();
+    assert_eq!(hops(&vault).len(), 3);
+    assert_eq!(fs::read_to_string(&file).unwrap(), legacy);
+    fs::write(&file, legacy.replace("停机保护", "设备损坏")).unwrap();
+    vault.sync_all().unwrap();
+    vault
+        .verify_organizer_history([&state].into_iter())
+        .unwrap();
+    assert_eq!(hops(&vault).len(), 2);
 }
 
 #[test]
@@ -301,5 +406,70 @@ fn scoped_conflicts_are_filtered_before_selecting_a_correction() {
             .unwrap();
         v.sync_all().unwrap();
         assert_eq!(hops(&v).len(), count);
+    }
+}
+
+#[test]
+fn visible_observations_survive_explanatory_edits_but_not_a_change_in_status() {
+    let (_tmp, mut vault) = fixture();
+    let last = SOURCE.lines().last().unwrap();
+    for (change, live) in [
+        (format!("周报补录：{last}本周已归档。"), true),
+        ("- **水压下降**触发[停机保护](report.md)。".into(), true),
+        (
+            format!("{last}\n\n~~~\n水压下降与停机保护无关。\n~~~"),
+            true,
+        ),
+        (format!("{last}\n\n> 水压下降与停机保护无关。"), true),
+        (format!("周报补录：已撤回：{last}"), false),
+        (format!("周报错误记录：{last}"), false),
+        (format!("## 待确认\n{last}"), false),
+        (format!("假设：{last}"), false),
+        ("水压下降触发停机保护？".into(), false),
+        (
+            format!("{last}\n更正：水压下降与停机保护的因果关系不成立。"),
+            false,
+        ),
+        (format!("## 周报\n{last}"), true),
+    ] {
+        let edit = SOURCE.replace(last, &change);
+        vault
+            .save_source_document(PATH, &edit, None, "editor-cm6")
+            .unwrap();
+        for _ in 0..2 {
+            let current = hops(&vault);
+            assert_eq!(current.iter().any(|c| c == "水压下降"), live, "{edit}");
+            assert_eq!(current.len(), 2 + usize::from(live), "{edit}");
+            vault.rebuild().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_missing_primary_anchor_cannot_borrow_the_other_endpoint_after_rebuild() {
+    let (tmp, mut vault, state) = with_state();
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let changed = fs::read_to_string(&file)
+        .unwrap()
+        .replace("sources/test.md#L3", PATH);
+    fs::write(&file, &changed).unwrap();
+    for stamped in [true, false] {
+        if !stamped {
+            fs::write(
+                &file,
+                changed
+                    .lines()
+                    .filter(|s| !s.contains("@cause-proof:"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .unwrap();
+        }
+        vault.rebuild().unwrap();
+        vault
+            .verify_organizer_history([&state].into_iter())
+            .unwrap();
+        assert!(!hops(&vault).iter().any(|c| c == "水压下降"));
+        assert!(!vault.organizer_projected_reviews().unwrap().is_empty());
     }
 }

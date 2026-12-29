@@ -621,13 +621,14 @@ impl Queue {
             return result;
         }
         let by_id: BTreeMap<_, _> = nodes.iter().map(|n| (&n.id, n)).collect();
-        let index = Junctions::index(nodes, &by_id, owners);
-        let state = |path: &str| files.get(path).map(|t| &t.state);
+        let index = Junctions::index(nodes, &by_id, owners, |path| {
+            files.get(path).map(|t| &t.state)
+        });
         // A new search hit can be a continuation even if the earlier
         // extraction never saw its peer in its bounded context.
         for (a, b) in search {
             if let Some((left, right)) = by_id.get(a).zip(by_id.get(b)) {
-                let verdict = index.classify(left, right, owners, state);
+                let verdict = index.classify(left, right);
                 if verdict != Continuation::Obsolete {
                     result.insert(key(a, b), verdict);
                 }
@@ -665,7 +666,7 @@ impl Queue {
                 {
                     continue;
                 }
-                let verdict = index.classify(left, right, owners, state);
+                let verdict = index.classify(left, right);
                 if verdict == Continuation::Obsolete {
                     obsolete.insert(key(a, b));
                 }
@@ -719,11 +720,11 @@ impl Queue {
         }
     }
 
-    pub(super) fn link_status(
-        &self,
+    pub(super) fn link_status<'a>(
+        &'a self,
         pending: &mut usize,
         retryable: &mut bool,
-        review: &mut Vec<(u64, Value)>,
+        review: &mut Vec<(u64, ReviewRow<'a>)>,
     ) -> Value {
         let mut total = 0;
         let mut done = 0;
@@ -773,7 +774,7 @@ impl Queue {
             if let Some(f) = l.failures.get(&pair.key()) {
                 *retryable = true;
                 if failed.insert((&f.path, &f.reason)) {
-                    review.push((0, json!({"path":f.path,"reason":f.reason})));
+                    review.push((0, ReviewRow::Note(&f.path, &f.reason, None)));
                 }
                 let Some(due) = f.due else {
                     continue;
@@ -820,7 +821,7 @@ impl Queue {
         if plan.and_then(|p| p.stamp.as_deref()) == Some(FAILED_INDEX) {
             result["index_failed"] = json!(true);
             *retryable = true;
-            review.push((0, json!({"path":"","reason":"localIndex"})));
+            review.push((0, ReviewRow::Note("", "localIndex", None)));
         }
         if let Some((indexed, total)) = plan.and_then(|p| p.vectors) {
             result["vectors"] = json!({"indexed":indexed,"total":total});
@@ -993,7 +994,7 @@ impl Queue {
             return Ok(None);
         }
         let (states, hints, owners) = self.evidence();
-        let (mut nodes, writable, graph) = bridge.with_controller(|wb| {
+        let (mut nodes, writable, graph, projected) = bridge.with_controller(|wb| {
             origin.check(wb)?;
             let vault = wb.vault.as_ref().context("No project")?;
             let generation = vault.db().project_revision()?.graph;
@@ -1003,7 +1004,12 @@ impl Queue {
                 generation == vault.db().project_revision()?.graph,
                 "Graph changed during link scan"
             );
-            Ok((nodes, writable, generation))
+            let projected: BTreeSet<_> = vault
+                .organizer_projected_keys()?
+                .into_iter()
+                .map(|(a, b)| key(&a, &b))
+                .collect();
+            Ok((nodes, writable, generation, projected))
         })?;
         nodes.retain_mut(|n| {
             n.owned = owners.contains_key(&n.id) && writable.contains(&n.id);
@@ -1019,6 +1025,9 @@ impl Queue {
             plan.graph == graph
                 && plan.stamp == stamp
                 && plan.pending.iter().all(|p| {
+                    if projected.contains(&p.key()) {
+                        return false;
+                    }
                     let (a, b) = if p.a < p.b {
                         (&p.a, &p.b)
                     } else {
@@ -1030,7 +1039,7 @@ impl Queue {
                         .is_some_and(|(x, y)| revision(x, y) == p.revision)
                 })
         });
-        let junctions;
+        let mut junctions;
         if !current {
             let reviewed =
                 |a: &str, b: &str| self.progress.linking.decided.contains_key(&key(a, b));
@@ -1077,14 +1086,16 @@ impl Queue {
             self.include_suggestions(&nodes, &owners, &mut found.pairs);
             junctions = self.junctions(&nodes, &owners, &found.pairs);
             let reserved = &self.progress.reviews.entries;
-            if !reserved.is_empty() || !junctions.is_empty() {
+            if !reserved.is_empty() || !projected.is_empty() || !junctions.is_empty() {
                 found.pairs.retain(|(a, b)| {
                     let id = key(a, b);
                     !reserved.contains_key(&id)
+                        && !projected.contains(&id)
                         && matches!(junctions.get(&id), None | Some(Continuation::Unique { .. }))
                 });
             }
-            let links = cross_links(&nodes, &owners);
+            let mut links = cross_links(&nodes, &owners);
+            links.retain(|(a, b, _)| !projected.contains(&key(a, b)));
             self.progress
                 .linking
                 .replan(graph, stamp, found, &links, &owners, &versions);
@@ -1104,6 +1115,7 @@ impl Queue {
         } else {
             junctions = self.junctions(&nodes, &owners, &[]);
         }
+        junctions.retain(|id, _| !projected.contains(id));
         let mut pairs: Vec<_> = self
             .progress
             .linking
@@ -1123,6 +1135,7 @@ impl Queue {
                 .is_some_and(|key| bridge.organizer_index.coalescing(key));
         let scheduled = pairs.len();
         self.fill_corrections(&nodes, &owners, &versions, &mut pairs);
+        pairs.retain(|pair| pair.correction.is_none() || !projected.contains(&pair.key()));
         if pairs.is_empty() || coalesce {
             if !current {
                 self.persist()?;
@@ -1607,7 +1620,7 @@ fn both_directions_of_a_multi_step_overlap_require_live_within_note_causes() {
     let owners = junction_owners(&nodes);
     let check = |nodes: &[OrganizerContextNode], live| {
         let by_id = nodes.iter().map(|n| (&n.id, n)).collect();
-        let index = Junctions::index(nodes, &by_id, &owners);
+        let index = Junctions::index(nodes, &by_id, &owners, |_| None);
         for (a, b, effect, cause, via) in [(2, 5, "c", "b1", "b2"), (0, 3, "a2", "x", "a1")] {
             let expected = if live {
                 Continuation::Unique { effect, cause, via }
@@ -1615,10 +1628,7 @@ fn both_directions_of_a_multi_step_overlap_require_live_within_note_causes() {
                 Continuation::Obsolete
             };
             for (first, second) in [(a, b), (b, a)] {
-                assert_eq!(
-                    index.classify(&nodes[first], &nodes[second], &owners, |_| None),
-                    expected
-                );
+                assert_eq!(index.classify(&nodes[first], &nodes[second]), expected);
             }
         }
     };

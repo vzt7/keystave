@@ -12,13 +12,13 @@ import {
 } from "#components/ui/dialog";
 import { destinationOf, equalSelection, folderIndex, selectionOf, selectTree } from "../agent/organizerFolders.ts";
 import { DestinationPicker, fmt, ScopePicker } from "./OrganizerFolders.tsx";
-import { OrganizerLinks, type Browse } from "./OrganizerLinks.tsx";
+import { OrganizerLinks, Pager, type Browse } from "./OrganizerLinks.tsx";
 import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { effortOptions, effortStore, getEffort, setEffort } from "../../reasoningEffort.ts";
 import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
 import { captureScope, modelIdentity } from "../agent/captureStore.ts";
-import { acknowledgeReview, canRunExtraction, configureOrganizer, enqueueManual, organizerRequirements, pauseOrganizer, organizerStore, resolveCause, retryOrganizer, type CauseDecision, type Retrieval } from "../agent/organizer.ts";
+import { acknowledgeReview, canRunExtraction, configureOrganizer, enqueueManual, organizerRequirements, pauseOrganizer, organizerStore, readReviewPage, resolveCause, retryOrganizer, type CauseDecision, type Retrieval } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -71,28 +71,28 @@ interface Props {
 type Finding = Props["state"]["review"][number];
 const findingKey = (item: Finding) => item.id ?? JSON.stringify([item.path, item.reason]);
 
-function Reviews({ state, snapshot, close, openSource, saving, acknowledge, resolve, later, selected, choose }: Pick<Props, "state" | "snapshot" | "close" | "openSource"> & {
+function Reviews({ state, snapshot, close, openSource, saving, acknowledge, resolve, later, selected, choose, navigate }: Pick<Props, "state" | "snapshot" | "close" | "openSource"> & {
   saving: boolean;
   acknowledge: (id: string) => void;
   resolve: (id: string, decision: CauseDecision) => void;
   later: () => void;
   selected?: Finding;
   choose: (key: string) => void;
+  navigate: (page: number) => void;
 }) {
-  const [limit, setLimit] = useState(20);
   const scope = state.project;
   const files = useMemo(() => new Set(snapshot.vault_files.map(f => f.rel_path)), [snapshot.vault_files]);
   if (!selected) return <>
-    <div className="ks-org-list">
-      {state.review.slice(0, limit).map((row, i) =>
+    <div className="ks-org-list" key={state.review_page}>
+      {state.review.map((row, i) =>
         <button type="button" key={row.id ?? i} className="ks-review-row" title={row.path} disabled={saving}
           onClick={() => choose(findingKey(row))}>
           <span><strong>{row.cause && row.effect ? `${row.cause.content} → ${row.effect.content}` : row.reason}</strong><small>{row.path}</small></span>
           <Icon name="chevronDown" className="-rotate-90" />
         </button>)}
     </div>
-    {limit < state.review.length && (
-      <Button variant="ghost" size="sm" onClick={() => setLimit(n => n + 20)}>{t("organizer.more")}</Button>
+    {state.review_pages !== undefined && state.review_pages > 1 && (
+      <Pager pages disabled={saving} index={state.review_page ?? 0} length={state.review_pages} go={navigate} />
     )}
   </>;
   const { path, reason, id, cause, effect, evidence } = selected;
@@ -181,11 +181,12 @@ type Screen = "overview" | "review" | "settings" | "confirm" | "pause" | "destin
 export function OrganizerDialog(props: Props) {
   const { state, snapshot, close, badge, view } = props;
   const capture = destinationOf(state);
-  const canReturn = state.enabled || state.manual > 0 || state.review.length > 0 || !!state.progress?.extracted || state.retryable;
+  const reviews = state.review_total ?? state.review.length;
+  const canReturn = state.enabled || state.manual > 0 || reviews > 0 || !!state.progress?.extracted || state.retryable;
   const [screen, setScreen] = useState<Screen>(view === "destination" || view === "review" ? view :
     view === "include" || !canReturn ? "settings" : "overview");
   const [finding, choose] = useState<string>();
-  const selected = state.review.length === 1 ? state.review[0] : state.review.find(row => findingKey(row) === finding);
+  const selected = reviews === 1 ? state.review[0] : state.review.find(row => findingKey(row) === finding);
   const [browse, setBrowse] = useState<Browse | null>(null);
   const [selection, change] = useState(() => {
     const current = selectionOf(state);
@@ -206,7 +207,7 @@ export function OrganizerDialog(props: Props) {
   const [retrieval, setRetrieval] = useState<Retrieval>(initialRetrieval);
   const needsPlugin = retrieval === "plugin" && !plugin;
   const matchingHint = retrieval === "plugin" && builtin ? t("organizer.builtinPluginHint") : undefined;
-  const reviewLabel = tf("organizer.review", { n: state.review.length });
+  const reviewLabel = tf("organizer.review", { n: reviews });
   const project = activeProjectDisplayLabel(snapshot);
   const previous = useMemo(() => selectionOf(state), [state.folder, state.capture, state.rules]);
   const index = useMemo(() => folderIndex(snapshot, capture, selection, previous),
@@ -247,7 +248,7 @@ export function OrganizerDialog(props: Props) {
     setScreen(next);
   }
   function back() {
-    if (screen === "review" && state.review.length > 1 && selected) choose(undefined);
+    if (screen === "review" && reviews > 1 && selected) choose(undefined);
     else if (browse?.detail !== undefined) setBrowse({ ...browse, detail: undefined });
     else if (browse?.topic) setBrowse({page: 0});
     else if (browse) setBrowse(null);
@@ -306,7 +307,7 @@ export function OrganizerDialog(props: Props) {
               <TabsTrigger id="extraction-auto" disabled={saving} value="auto">{t("organizer.title")}</TabsTrigger>
               <TabsTrigger id="extraction-manual" disabled={saving} value="manual">{t("organizer.manual")}</TabsTrigger>
             </TabsList>
-            {overview && !!state.review.length && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
+            {overview && !!reviews && <Button id="organizer-review" size="sm" variant="ghost" onClick={() => go("review")}>
               {reviewLabel}<Icon name="chevronDown" className="-rotate-90" /></Button>}
             {!needsModel && config?.provider && <ExtractionEffort provider={config.provider} model={config.model} baseUrl={config.base_url} disabled={saving} />}
           </Tabs>}
@@ -366,8 +367,9 @@ export function OrganizerDialog(props: Props) {
           {!manualView && screen === "overview" && (browse || (!running && !!state.progress?.links)) &&
             <OrganizerLinks {...props} total={state.progress?.links ?? 0} browse={browse} navigate={setBrowse} />}
           {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose} later={back}
-            resolve={(id, decision) => void submit(() => resolveCause(id, decision), state.review.length === 1)}
-            acknowledge={id => void submit(() => acknowledgeReview(id), state.review.length === 1)} />}
+            navigate={page => void submit(() => readReviewPage(page), false)}
+            resolve={(id, decision) => void submit(() => resolveCause(id, decision), reviews === 1)}
+            acknowledge={id => void submit(() => acknowledgeReview(id), reviews === 1)} />}
         </div>
         {settings && <DialogFooter className="ks-org-setup-footer flex-row flex-wrap items-center">
           {!state.ready && <small className="ks-org-requirement">

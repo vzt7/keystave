@@ -30,6 +30,8 @@ pub use decisions::{
 mod occurrences;
 pub use occurrences::{OrganizerContinuation, OrganizerJunctions};
 mod reconciliation;
+mod structure;
+mod support;
 mod topics;
 use evidence::{Evidence, SourceLines};
 pub use links::{organizer_revision, OrganizerLink};
@@ -364,7 +366,8 @@ impl Vault {
         let mut blocked = !review.is_empty();
         let mut cited = self.db.connection().prepare_cached(
             "SELECT n.id,n.kind,n.content,n.sources_json,
-                    EXISTS (SELECT 1 FROM json_each(c.tags_json) WHERE value=?2)
+                    EXISTS (SELECT 1 FROM json_each(c.tags_json) WHERE value=?2),
+                    EXISTS (SELECT 1 FROM cause_sources s WHERE s.path=?1 AND s.effect=n.id)
              FROM nodes n JOIN cases c ON c.case_id=n.case_id
              WHERE n.branch_id='main' AND n.tier='case'
              AND EXISTS (SELECT 1 FROM json_each(sources_json)
@@ -378,8 +381,12 @@ impl Vault {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            blocked |= row.get::<_, bool>(4)?;
-            review.insert(id.clone());
+            // A supplemental citation is read-only context for this
+            // source. Only its primary account can hold write ownership.
+            if !row.get::<_, bool>(5)? {
+                blocked |= row.get::<_, bool>(4)?;
+                review.insert(id.clone());
+            }
             context.push(OrganizerContextNode {
                 id,
                 owned: false,
@@ -630,7 +637,7 @@ impl Vault {
             };
             by_text.entry(text).or_insert(item);
         }
-        let evidence = SourceLines::new(&lines);
+        let evidence = SourceLines::for_path(&lines, path);
         let verified = evidence.verify(state, &baseline.cases, path, &source_digest, &lines)?;
         // An edit elsewhere in a long note cannot withdraw a cited hop.
         // Only the current evidence is authoritative for an actual correction.
@@ -657,9 +664,10 @@ impl Vault {
             &baseline.context,
             &baseline.cases,
             &verified,
-            events,
+            &evidence,
         );
         let mut seen_text = BTreeMap::<_, usize>::new();
+        let mut reused = BTreeSet::new();
 
         for node in &proposal.nodes {
             node.validate(&lines)?;
@@ -723,7 +731,7 @@ impl Vault {
                 continue;
             }
             if matched.is_some_and(|n| !n.owned) {
-                baseline.review.insert(id);
+                reused.insert(id);
                 continue;
             }
             seen_text.insert(identity, managed.len());
@@ -780,6 +788,13 @@ impl Vault {
                 }
             }
         }
+        // A directed proof lives on the effect even when only the cause
+        // was rewritten. Revisit only proposed dependents of changed labels.
+        let relabeled: BTreeSet<_> = managed
+            .iter()
+            .filter(|(node, _, old)| old.is_some_and(|p| p.content != node.content))
+            .map(|(_, id, _)| id.clone())
+            .collect();
         for (node, id, old) in managed {
             let case = baseline.cases.destination(self, &id, &node.topic)?;
             node_ids.push(id.clone());
@@ -857,6 +872,10 @@ impl Vault {
             }
             if old.is_some_and(|previous| {
                 previous.content == input.content
+                    && !input
+                        .causes
+                        .iter()
+                        .any(|id| relabeled.contains(id.trim_start_matches('#')))
                     && previous.kind == input.kind
                     && previous.sources == input.sources
                     && previous.edges.len() == targets.len()
@@ -908,6 +927,7 @@ impl Vault {
         }
         baseline.review.extend(retained.iter().cloned());
         if !retained.is_empty() && verified.same_note && changes.is_empty() && deferred.is_empty() {
+            baseline.review.extend(reused);
             let mut held = OrganizerResult::held(state, baseline.review);
             held.refresh_citations(
                 self,
@@ -981,9 +1001,9 @@ impl Vault {
             &changed,
             (&sources, &by_id),
             &verified,
-            &baseline.cases,
+            (self, &baseline.cases),
             deferred,
-        );
+        )?;
         let mut related_states = changes.stage(
             self,
             &scope,
@@ -992,6 +1012,18 @@ impl Vault {
             &mut baseline.review,
             &source_digest,
         )?;
+        let supported = baseline.cases.corroborate(
+            self,
+            &scope,
+            &mut related_states,
+            &mut updates,
+            (&proposal, &aliases, &by_id),
+            (path, &evidence, &changes.assertions),
+        )?;
+        // Suppress only generic reuse notices, never a separate identity dispute.
+        baseline
+            .review
+            .extend(reused.difference(&supported).cloned());
         let cause_reviews = changes.reviews;
 
         let mutation_id = baseline.cases.write(self, updates, true)?;
@@ -1001,7 +1033,7 @@ impl Vault {
         let mut next = state.clone();
         for id in &omitted {
             if let Some((case, node)) = baseline.cases.nodes.get(id) {
-                if baseline.cases.records.contains_key(id) {
+                if baseline.cases.records.inactive.contains_key(id) {
                     next.fingerprints.insert(
                         id.clone(),
                         fingerprint(node, path, case)?

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::time::Instant;
 
@@ -21,18 +21,22 @@ use crate::router::{StructurerRouter, StructuringContext};
 use super::batch::read_optional;
 use super::{UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault};
 
-pub(super) type CauseRecords = std::collections::BTreeMap<String, Vec<crate::ast::InactiveCause>>;
+// Cause, source citation and stamp. One report per path for each directed pair.
+type CitationEdit = (String, String, String);
+
+#[derive(Default)]
+pub(super) struct CauseRecords {
+    pub inactive: BTreeMap<String, Vec<crate::ast::InactiveCause>>,
+    pub proofs: BTreeMap<String, crate::ast::CauseProofs>,
+    pub citations: BTreeMap<String, Vec<CitationEdit>>,
+}
 
 pub(super) enum CaseWrite<'a> {
     Normal,
     Promotion(Vec<AstNode>),
     /// The organizer inspected this exact case (or its absence) before
     /// deciding which nodes and edges were still safe to update.
-    Organizer(
-        Option<&'a str>,
-        &'a CauseRecords,
-        &'a std::collections::BTreeMap<String, crate::ast::CauseProofs>,
-    ),
+    Organizer(Option<&'a str>, &'a CauseRecords),
 }
 
 struct WrittenUpsert {
@@ -119,7 +123,6 @@ impl Vault {
         &mut self,
         requests: impl IntoIterator<Item = (UpsertCaseRequest, Option<&'a str>)>,
         records: &CauseRecords,
-        proofs: &std::collections::BTreeMap<String, crate::ast::CauseProofs>,
     ) -> Result<Option<String>> {
         let mut requests = requests.into_iter();
         let Some((first, before)) = requests.next() else {
@@ -127,20 +130,12 @@ impl Vault {
         };
         let start = Instant::now();
         self.validate_tool_sources(&first)?;
-        let mut written = self.write_main(
-            &first,
-            false,
-            None,
-            CaseWrite::Organizer(before, records, proofs),
-        )?;
+        let mut written =
+            self.write_main(&first, false, None, CaseWrite::Organizer(before, records))?;
         for (req, before) in requests {
             self.validate_tool_sources(&req)?;
-            let other = self.write_main(
-                &req,
-                false,
-                None,
-                CaseWrite::Organizer(before, records, proofs),
-            )?;
+            let other =
+                self.write_main(&req, false, None, CaseWrite::Organizer(before, records))?;
             written.snapshots.extend(other.snapshots);
             written.upserted_node_ids.extend(other.upserted_node_ids);
         }
@@ -253,19 +248,43 @@ impl Vault {
                         if resolved.class == NodeClass::Unclassified {
                             unclassified_set.insert(resolved.kind.clone());
                         }
+                        let records = match &write {
+                            CaseWrite::Organizer(_, records) => Some(*records),
+                            _ => None,
+                        };
+                        let inactive = records.and_then(|r| r.inactive.get(&existing?.id));
                         let mut ast = input.into_merged_ast_node(
                             resolved.maturity_default,
                             req.section_heading.clone(),
                             existing,
                             edit,
                             req.allow_replace_edges,
+                            inactive.map(Vec::as_slice),
                         )?;
-                        if let CaseWrite::Organizer(_, records, proofs) = &write {
-                            if let Some(stamps) = proofs.get(&ast.id) {
+                        if let Some(records) = records {
+                            if let Some(stamps) = records.proofs.get(&ast.id) {
                                 ast.cause_proofs.extend(stamps.clone());
                             }
-                            if let Some(items) = records.get(&ast.id) {
-                                ast.inactive_causes.clone_from(items);
+                            if let Some(rows) = records.citations.get(&ast.id) {
+                                // A historical account can have multiple anchors
+                                // on the same path. Replace each path in one pass.
+                                let replaced: BTreeSet<_> = rows
+                                    .iter()
+                                    .filter_map(|(cause, s, _)| {
+                                        Some((cause.as_str(), s.rsplit_once('#')?.0))
+                                    })
+                                    .collect();
+                                for (cause, group) in &mut ast.cause_sources {
+                                    group.retain(|s, _| {
+                                        s.rsplit_once('#').is_none_or(|(p, _)| {
+                                            !replaced.contains(&(cause.as_str(), p))
+                                        })
+                                    });
+                                }
+                                for (cause, citation, stamp) in rows {
+                                    let group = ast.cause_sources.entry(cause.clone()).or_default();
+                                    group.insert(citation.clone(), stamp.clone());
+                                }
                             }
                         }
                         Ok(ast)

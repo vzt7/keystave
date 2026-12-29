@@ -18,6 +18,7 @@ notify.workspace = true
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "download-binaries"] }
 spm_precompiled = "0.1.4"
 unicode-segmentation = "1"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 regex.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
@@ -49,3 +50,4 @@ test-fixtures = []
 [dev-dependencies]
 # Integration tests (`tests/*.rs`) link the library without `cfg(test)`.
 keystave-core = { path = ".", features = ["test-fixtures"] }
+proptest = { version = "1", default-features = false, features = ["std"] }

@@ -32,7 +32,7 @@ export function organizerBadge(state: OrganizerState | null): Badge {
     if (p.phase === "link") return working(t("organizer.link"), p.checked, p.checks);
     if (p.phase === "waiting" && !state.review.length) return { tone: "info", label: t("organizer.waiting") };
   }
-  if (state.review.length) return { tone: "warning", label: tf("organizer.review", { n: state.review.length }) };
+  if (state.review.length) return { tone: "warning", label: tf("organizer.review", { n: state.review_total ?? state.review.length }) };
   if (!state.enabled && !state.manual) return { tone: "", label: t("organizer.off") };
   if (!canRunExtraction(state)) return { tone: "warning", label: t("organizer.wait") };
   if (state.busy) return working(t("organizer.busy"));

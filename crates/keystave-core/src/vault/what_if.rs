@@ -511,6 +511,7 @@ impl Vault {
                 existing,
                 edit,
                 req.allow_replace_edges,
+                None,
             )?;
             if let Some(pos) = position {
                 nodes[pos] = node;

@@ -158,7 +158,13 @@ pub(super) fn enqueue(
         current(wb, Some(&p))
     })?;
     let sources = p.sources.as_deref().context("Missing selection")?;
-    Ok(status(queue.enqueue(sources)?))
+    let counts = queue.enqueue(sources)?;
+    let mut result = bridge.with_controller(|wb| {
+        origin.check(wb)?;
+        queue.status_page(wb.vault.as_ref(), p.review_page.unwrap_or_default())
+    })?;
+    result["enqueue"] = counts;
+    Ok(status(result))
 }
 
 // Scan source trees and hash files without holding the workbench controller.
@@ -172,11 +178,17 @@ pub(super) fn poll(
         origin.check(wb)?;
         current(wb, Some(&p))
     })?;
+    let page = |queue: &Queue| {
+        bridge.with_controller(|wb| {
+            origin.check(wb)?;
+            queue.status_page(wb.vault.as_ref(), p.review_page.unwrap_or_default())
+        })
+    };
     queue.prepare_model(bridge);
     let job = queue.poll(p.scan.unwrap_or(false))?;
     let Some(job) = job else {
         let link = queue.poll_links(bridge, origin)?;
-        let mut result = queue.status();
+        let mut result = page(&queue)?;
         if let Some(job) = link {
             result["job"] = job;
         }
@@ -258,7 +270,7 @@ pub(super) fn poll(
             return Err(e);
         }
     };
-    let mut result = queue.status();
+    let mut result = page(&queue)?;
     result["job"] = json!({"phase":"extract","manual":job.manual,"token":job.token,"path":job.path,"content":job.content,
         "topics":topics,"kinds":kinds});
     result["job"]["context"] = Value::Array(
@@ -287,13 +299,14 @@ pub(super) fn dispatch(
         || p.action == "retry"
         || (p.action == "configure" && p.enabled == Some(true));
     let mut queue = current(wb, gated.then_some(&p))?;
+    let page = p.review_page.unwrap_or_default();
     match p.action.as_str() {
         "status" => {}
         "configure" => queue.configure_request(&p)?,
         "pause" => queue.pause()?,
         "destination" => queue.destination(&p)?,
         "preview" => {
-            let mut result = queue.status();
+            let mut result = queue.status_page(wb.vault.as_ref(), page)?;
             result["links"] = queue.preview(wb.vault.as_ref().context("No project")?)?;
             return Ok(status(result));
         }
@@ -306,7 +319,9 @@ pub(super) fn dispatch(
                 p.token.as_deref().context("Missing review ID")?,
                 p.decision.as_deref().context("Missing decision")?,
             )?;
-            return Ok(json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}));
+            return Ok(
+                json!({"result":queue.status_page(wb.vault.as_ref(),page)?,"snapshot":wb.snapshot_state_delta(known)?}),
+            );
         }
         "acknowledge" => queue.acknowledge(p.token.as_deref().context("Missing review ID")?)?,
         "renew" => queue.renew(p.token.as_deref().context("Missing job")?)?,
@@ -338,7 +353,7 @@ pub(super) fn dispatch(
                 queue.apply_links(token, vault, input)?;
                 queue.refresh_reviews(vault)?;
                 return Ok(
-                    json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}),
+                    json!({"result":queue.status_page(wb.vault.as_ref(),page)?,"snapshot":wb.snapshot_state_delta(known)?}),
                 );
             }
             let job = queue.validate(token)?;
@@ -395,11 +410,13 @@ pub(super) fn dispatch(
                 committed.topics,
             )?;
             queue.refresh_reviews(vault)?;
-            return Ok(json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}));
+            return Ok(
+                json!({"result":queue.status_page(wb.vault.as_ref(),page)?,"snapshot":wb.snapshot_state_delta(known)?}),
+            );
         }
         _ => bail!("Unknown organizer action"),
     }
-    Ok(status(queue.status()))
+    Ok(status(queue.status_page(wb.vault.as_ref(), page)?))
 }
 
 #[cfg(test)]

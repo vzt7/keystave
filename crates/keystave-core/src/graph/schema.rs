@@ -18,6 +18,10 @@ pub(super) fn writable_version(conn: &Connection) -> Result<i32> {
 }
 
 const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
+    (
+        "cause_sources",
+        &["cause", "effect", "path", "anchor", "stamp", "status"],
+    ),
     ("cause_points", &["id", "path", "case_id"]),
     (
         "cause_proofs",
@@ -400,12 +404,25 @@ fn upgrade_history_columns(conn: &Connection) -> Result<()> {
 // The public graph contains only usable links. The organizer also needs
 // access to the original directed pair when processing a correction.
 fn ensure_cause_index(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
+    // Empty stamps and bare V1 stamps lack a claim binding. The high bit
+    // of the offset (hex digit 17) marks V2. A verified V1 stamp carries
+    // its binding after the original 64 digits in the derived cache only.
+    let primary =
+        "(length(lhs)<=64 AND substr(lhs,17,1)<'8') OR (length(rhs)<=64 AND substr(rhs,17,1)<'8')";
+    let report = "length(stamp)=64 AND substr(stamp,17,1)<'8'";
+    conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS cause_points (
            id TEXT PRIMARY KEY, path TEXT NOT NULL, case_id TEXT NOT NULL
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS cause_points_path ON cause_points(path);
          CREATE INDEX IF NOT EXISTS cause_points_case ON cause_points(case_id);
+         CREATE TABLE IF NOT EXISTS cause_sources (
+           cause TEXT NOT NULL,effect TEXT NOT NULL,path TEXT NOT NULL,
+           anchor TEXT NOT NULL,stamp TEXT NOT NULL,status INTEGER NOT NULL DEFAULT 0,
+           PRIMARY KEY(cause,effect,path)
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS cause_sources_path ON cause_sources(path);
+         CREATE INDEX IF NOT EXISTS cause_sources_effect ON cause_sources(effect);
          CREATE TABLE IF NOT EXISTS cause_proofs (
            cause TEXT NOT NULL, effect TEXT NOT NULL, case_id TEXT NOT NULL,
            lhs TEXT NOT NULL, rhs TEXT NOT NULL, blocked INTEGER NOT NULL,
@@ -414,12 +431,18 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS cause_proofs_effect ON cause_proofs(effect);
          CREATE INDEX IF NOT EXISTS cause_proofs_case ON cause_proofs(case_id);
          CREATE INDEX IF NOT EXISTS cause_proofs_blocked ON cause_proofs(effect,cause) WHERE blocked != 0;
-         CREATE INDEX IF NOT EXISTS cause_proofs_unverified ON cause_proofs(effect,cause) WHERE lhs='' OR rhs='';
+         DROP INDEX IF EXISTS cause_proofs_unverified;
+         CREATE INDEX IF NOT EXISTS cause_proofs_unbound ON cause_proofs(effect,cause) WHERE {primary};
+         CREATE INDEX IF NOT EXISTS cause_sources_unbound ON cause_sources(effect,cause) WHERE {report};
+         CREATE VIEW IF NOT EXISTS unbound_causes AS
+           SELECT cause,effect FROM cause_proofs WHERE {primary}
+           UNION ALL SELECT s.cause,s.effect FROM cause_sources s WHERE {report}
+             AND EXISTS (SELECT 1 FROM cause_proofs p WHERE p.cause=s.cause AND p.effect=s.effect);
          CREATE VIEW IF NOT EXISTS organizer_edges AS
            SELECT source_id,target_id,branch_id,polarity,relation FROM edges
            UNION ALL
            SELECT cause,effect,'main','positive','CAUSES' FROM cause_proofs WHERE blocked != 0;",
-    )?;
+    ))?;
     Ok(())
 }
 
@@ -427,7 +450,7 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
 pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
     let missing_cascade = table_missing_column(conn, "nodes", "cascade_stale")?;
     ensure_additive_column_in_tx(conn, "nodes", "cascade_stale", "INTEGER NOT NULL DEFAULT 0")?;
-    let legacy = table_columns(conn, "cause_proofs")?.is_empty();
+    let legacy = !has_source_index(conn)? || table_columns(conn, "cause_points")?.is_empty();
     let missing_ownership = table_missing_column(conn, "nodes", "is_branch_step")?;
     ensure_additive_column_in_tx(
         conn,
@@ -470,11 +493,10 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         // edge is unverified until the host supplies an authenticated baseline.
         conn.execute_batch(
             "INSERT OR IGNORE INTO cause_points
-             SELECT n.id, substr(json_extract(n.sources_json,'$[0]'),1,
-                instr(json_extract(n.sources_json,'$[0]'),'#L')-1), n.case_id
+             SELECT n.id, coalesce(substr(json_extract(n.sources_json,'$[0]'),1,
+                instr(json_extract(n.sources_json,'$[0]')||'#L','#L')-1),''), n.case_id
              FROM nodes n JOIN cases c ON n.case_id=c.case_id
              WHERE n.branch_id='main' AND n.id LIKE '%-org-%'
-             AND json_extract(n.sources_json,'$[0]') LIKE 'sources/%#L%'
              AND EXISTS(SELECT 1 FROM json_each(c.tags_json) WHERE value='keystave-organizer-v1');
              INSERT OR IGNORE INTO cause_proofs
              SELECT e.source_id,e.target_id,e.case_id,'','',0 FROM edges e
@@ -490,7 +512,12 @@ fn tables_match(conn: &Connection, include_fts: bool, require_blocks: bool) -> R
         if !include_fts && matches!(table, "nodes_fts" | "nodes_fts_words") {
             continue;
         }
-        if !require_blocks && matches!(table, "mutation_blocks" | "cause_points" | "cause_proofs") {
+        if !require_blocks
+            && matches!(
+                table,
+                "mutation_blocks" | "cause_points" | "cause_proofs" | "cause_sources"
+            )
+        {
             continue;
         }
         let cols = table_columns(conn, table)?;
@@ -512,8 +539,22 @@ fn tables_match(conn: &Connection, include_fts: bool, require_blocks: bool) -> R
     )?)
 }
 
+fn has_source_index(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='cause_sources_effect')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
-    tables_match(conn, true, true)
+    Ok(has_source_index(conn)?
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='unbound_causes')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?
+        && tables_match(conn, true, true)?)
 }
 
 pub(super) fn sqlite_schema_readable(conn: &Connection) -> Result<bool> {
@@ -555,6 +596,8 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
             DROP TABLE IF EXISTS nodes_fts_words;
             DROP TABLE IF EXISTS node_entities;
             DROP VIEW IF EXISTS organizer_edges;
+            DROP VIEW IF EXISTS unbound_causes;
+            DROP TABLE IF EXISTS cause_sources;
             DROP TABLE IF EXISTS cause_proofs;
             DROP TABLE IF EXISTS cause_points;
             DROP TABLE IF EXISTS edges;

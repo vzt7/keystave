@@ -6,7 +6,7 @@ import { discussNodesWithAgent, onAgentFeedClick } from "../agent/agentFeedActio
 import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
 import { captureScope, captureStore, modelIdentity } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, enqueueManual, setCaptureFolder, pauseOrganizer, organizerStore, resolveCause, retryOrganizer, saveCapture } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, enqueueManual, setCaptureFolder, pauseOrganizer, organizerStore, readReviewPage, resolveCause, retryOrganizer, saveCapture } from "../agent/organizer.ts";
 import { embeddingSetupStore } from "../agent/embeddingSetup.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
@@ -20,6 +20,7 @@ vi.mock("../agent/organizer.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../agent/organizer.ts")>(),
   acknowledgeReview: vi.fn(),
   resolveCause: vi.fn(),
+  readReviewPage: vi.fn(),
   saveCapture: vi.fn(),
   configureOrganizer: vi.fn(),
   enqueueManual: vi.fn(),
@@ -487,6 +488,21 @@ test.each([["保留因果", "keep"], ["撤回因果", "withdraw"]])("a pending c
   await act(async () => fireEvent.click(screen.getByText(label)));
   expect(resolveCause).toHaveBeenCalledExactlyOnceWith(review.id, decision);
   expect(acknowledgeReview).not.toHaveBeenCalled();
+});
+
+test("a one-row last page keeps the total, navigation and explicit selection", async () => {
+  act(() => organizerStore.setState({
+    enabled: true, ready: true, review_page: 1, review_pages: 2, review_total: 21,
+    review: [{ id: "last", path: "sources/end.md", reason: "Last finding" }],
+  }));
+  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
+  expect(element("organizer-dialog").textContent).toContain("21");
+  expect(document.querySelector(".ks-review-item")).toBeNull();
+  expect(document.querySelector(".ks-review-row")?.textContent).toContain("Last finding");
+  expect(document.querySelector<HTMLButtonElement>(".ks-org-next")!.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>(".ks-org-prev")!.click());
+  expect(readReviewPage).toHaveBeenCalledExactlyOnceWith(0);
 });
 
 test("the review list follows a finding across reordering and back leaves both pending", () => {

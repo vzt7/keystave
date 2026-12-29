@@ -41,16 +41,16 @@ function resolveLinks(snapshot: RuntimeSnapshot, rows: LinkRow[]) {
   return { pairs, groups };
 }
 
-function Pager({ index, length, go, pages }: {
-  index: number; length: number; go: (n: number) => void; pages?: boolean;
+export function Pager({ index, length, go, pages, disabled }: {
+  index: number; length: number; go: (n: number) => void; pages?: boolean; disabled?: boolean;
 }) {
   return <div className="ks-org-row ks-org-pager">
-    <Button size="icon-xs" variant="ghost" className="ks-org-prev" disabled={!index}
+    <Button size="icon-xs" variant="ghost" className="ks-org-prev" disabled={disabled || !index}
       aria-label={t(pages ? "organizer.prevPage" : "organizer.prev")} onClick={() => go(index - 1)}>
       <Icon name="chevronDown" className="rotate-90" />
     </Button>
     <small>{index + 1} / {length}</small>
-    <Button size="icon-xs" variant="ghost" className="ks-org-next" disabled={index >= length - 1}
+    <Button size="icon-xs" variant="ghost" className="ks-org-next" disabled={disabled || index >= length - 1}
       aria-label={t(pages ? "organizer.nextPage" : "organizer.nextItem")} onClick={() => go(index + 1)}>
       <Icon name="chevronDown" className="-rotate-90" />
     </Button>

@@ -283,6 +283,8 @@ pub struct AstNode {
     pub inactive_causes: Vec<InactiveCause>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cause_proofs: BTreeMap<String, [String; 2]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cause_sources: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     pub sources: Vec<String>,
 }
@@ -494,12 +496,65 @@ impl AstNode {
         Ok(())
     }
 
+    fn push_metadata(&mut self, line: &str) -> bool {
+        if let Some(group) = parse_inline_edge_line(line) {
+            self.edge_groups.push(group);
+        } else if let Some(item) = InactiveCause::parse(line) {
+            self.inactive_causes.push(item);
+        } else if let Some((id, proof)) = parse_cause_proof(line) {
+            self.cause_proofs.insert(id, proof);
+        } else if let Some((id, citation, stamp)) = parse_cause_source(line) {
+            self.cause_sources
+                .entry(id.to_owned())
+                .or_default()
+                .insert(citation.to_owned(), stamp.to_owned());
+        } else if let Some(citation) = parse_inline_source_line(line) {
+            self.sources.push(citation.to_owned());
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn inherit_cause_evidence(&mut self, old: &Self) {
+        self.cause_proofs.clear();
+        self.cause_sources.clear();
+        for id in self
+            .edge_groups
+            .iter()
+            .filter(|g| g.relation == EdgeRelation::Causes)
+            .flat_map(|g| &g.target_ids)
+        {
+            if let Some(proof) = old.cause_proofs.get(id) {
+                self.cause_proofs.insert(id.clone(), proof.clone());
+            }
+            if let Some(citations) = old.cause_sources.get(id) {
+                self.cause_sources.insert(id.clone(), citations.clone());
+            }
+        }
+        // Keep independent accounts through suspension. An explicit
+        // withdrawal or removing the edge retires them as well.
+        for item in &self.inactive_causes {
+            if item.status == CauseStatus::Pending {
+                if let Some(citations) = old.cause_sources.get(&item.cause) {
+                    self.cause_sources
+                        .insert(item.cause.clone(), citations.clone());
+                }
+            }
+        }
+    }
+
     /// Number of nonblank structured rows after this declaration.
     pub(crate) fn metadata_rows(&self) -> usize {
         self.edge_groups.len()
             + self.sources.len()
             + self.inactive_causes.len()
             + self.cause_proofs.len()
+            + self
+                .cause_sources
+                .values()
+                .map(BTreeMap::len)
+                .sum::<usize>()
     }
 
     pub(crate) fn has_edge(&self, relation: EdgeRelation, id: &str) -> bool {
@@ -678,6 +733,11 @@ impl AstNode {
         }
         for (cause, [left, right]) in &self.cause_proofs {
             lines.push(format!("  - @cause-proof: #{cause} {left} {right}"));
+        }
+        for (cause, citations) in &self.cause_sources {
+            for (citation, stamp) in citations {
+                lines.push(format!("  - @cause-source: #{cause} {stamp} {citation}"));
+            }
         }
         for inactive in &self.inactive_causes {
             let status = match inactive.status {
@@ -940,26 +1000,11 @@ fn parse_markdown_body_nodes(body: &str, body_start_line: usize) -> Vec<AstNode>
 
         if (trimmed_end.starts_with("  - ") || trimmed_end.starts_with("\t- "))
             && last_line_was_node_block
-            && !nodes.is_empty()
+            && nodes
+                .last_mut()
+                .is_some_and(|node| node.push_metadata(trimmed_end.trim_start()))
         {
-            let trimmed_start = trimmed_end.trim_start();
-            if let Some(edge_group) = parse_inline_edge_line(trimmed_start) {
-                if let Some(last_node) = nodes.last_mut() {
-                    last_node.edge_groups.push(edge_group);
-                }
-                continue;
-            } else if let Some(item) = InactiveCause::parse(trimmed_start) {
-                nodes.last_mut().unwrap().inactive_causes.push(item);
-                continue;
-            } else if let Some((id, proof)) = parse_cause_proof(trimmed_start) {
-                nodes.last_mut().unwrap().cause_proofs.insert(id, proof);
-                continue;
-            } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
-                if let Some(last_node) = nodes.last_mut() {
-                    last_node.sources.push(source_ref);
-                }
-                continue;
-            }
+            continue;
         }
 
         if !trimmed_end.is_empty() {
@@ -1043,6 +1088,7 @@ pub(crate) fn weave_what_if_steps(
                 && old.sources == node.sources
                 && old.inactive_causes == node.inactive_causes
                 && old.cause_proofs == node.cause_proofs
+                && old.cause_sources == node.cause_sources
             {
                 out.push_str(&replacement[0]);
                 out.push_str(newline);
@@ -1180,6 +1226,7 @@ fn parse_node_declaration_line(
         edge_groups: Vec::new(),
         inactive_causes: Vec::new(),
         cause_proofs: BTreeMap::new(),
+        cause_sources: BTreeMap::new(),
         sources: Vec::new(),
     })
 }
@@ -1297,7 +1344,42 @@ fn parse_inline_edge_line(trimmed: &str) -> Option<InlineEdgeGroup> {
     })
 }
 
-fn parse_inline_source_line(trimmed: &str) -> Option<String> {
+/// One-based inclusive ranges shared by tool citations and selected passages.
+pub fn source_line_bounds(range: &str, count: usize) -> Result<(usize, usize)> {
+    let invalid =
+        || KeystaveError::InvalidInput(format!("Invalid source range {range} ({count} lines)"));
+    let line = |v: &str| {
+        v.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| v.parse::<usize>().ok())
+            .flatten()
+            .ok_or_else(invalid)
+    };
+    let rest = range.strip_prefix('L').ok_or_else(invalid)?;
+    let (start, end) = rest.split_once('-').unwrap_or((rest, rest));
+    let (a, b) = (line(start)?, line(end.strip_prefix('L').unwrap_or(end))?);
+    if a == 0 || b < a || b > count {
+        return Err(invalid());
+    }
+    Ok((a, b))
+}
+
+/// An additional witness to a directed cause. Keep the entire citation,
+/// including any spaces in the source path, as the identity of the passage.
+pub(crate) fn parse_cause_source(line: &str) -> Option<(&str, &str, &str)> {
+    let rest = line.strip_prefix("- @cause-source: ")?.trim_start();
+    let (id, rest) = rest.strip_prefix('#')?.split_once(char::is_whitespace)?;
+    let (stamp, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    let citation = rest.trim_start();
+    let (path, range) = citation.strip_prefix("sources/")?.rsplit_once('#')?;
+    (is_valid_node_id(id)
+        && blake3::Hash::from_hex(stamp).is_ok()
+        && !path.is_empty()
+        && source_line_bounds(range, usize::MAX).is_ok())
+    .then_some((id, citation, stamp))
+}
+
+pub(crate) fn parse_inline_source_line(trimmed: &str) -> Option<&str> {
     let body = trimmed.strip_prefix("- ")?.trim();
     let raw = body
         .strip_prefix("@source:")
@@ -1306,7 +1388,7 @@ fn parse_inline_source_line(trimmed: &str) -> Option<String> {
     if cleaned.is_empty() {
         None
     } else {
-        Some(cleaned.to_string())
+        Some(cleaned)
     }
 }
 
@@ -1532,6 +1614,7 @@ impl UpsertNodeInput {
         existing: Option<&AstNode>,
         edit: Option<&NodeEdit>,
         allow_replace_edges: bool,
+        inactive: Option<&[InactiveCause]>,
     ) -> Result<AstNode> {
         self.recorded_at = crate::resolve_recorded_at(
             self.recorded_at.take(),
@@ -1598,19 +1681,16 @@ impl UpsertNodeInput {
                 old.id
             )));
         }
-        node.cause_proofs = node
-            .edge_groups
-            .iter()
-            .filter(|g| g.relation == EdgeRelation::Causes)
-            .flat_map(|g| &g.target_ids)
-            .filter_map(|id| old.cause_proofs.get(id).map(|v| (id.clone(), v.clone())))
-            .collect();
-        node.inactive_causes = old
-            .inactive_causes
-            .iter()
-            .filter(|item| !node.has_edge(EdgeRelation::Causes, &item.cause))
-            .cloned()
-            .collect();
+        node.inactive_causes = match inactive {
+            Some(decisions) => decisions.to_vec(),
+            None => old
+                .inactive_causes
+                .iter()
+                .filter(|item| !node.has_edge(EdgeRelation::Causes, &item.cause))
+                .cloned()
+                .collect(),
+        };
+        node.inherit_cause_evidence(old);
         Ok(node)
     }
 
@@ -1706,6 +1786,7 @@ impl UpsertNodeInput {
             edge_groups,
             inactive_causes: Vec::new(),
             cause_proofs: BTreeMap::new(),
+            cause_sources: BTreeMap::new(),
             sources: self.sources,
         }
     }
@@ -1809,15 +1890,11 @@ pub(crate) fn weave_case_nodes(
                         .get(&start)
                         .map_or(&body_lines[start..end], |(_, lines)| lines.as_slice());
                     if let Some(old) = parse_node_block(prior) {
+                        merged.inactive_causes.clone_from(&old.inactive_causes);
+                        merged.inherit_cause_evidence(&old);
                         if merged.sources.is_empty() {
                             merged.sources = old.sources;
                         }
-                        merged.inactive_causes = old.inactive_causes;
-                        merged.cause_proofs = old
-                            .cause_proofs
-                            .into_iter()
-                            .filter(|(id, _)| merged.has_edge(EdgeRelation::Causes, id))
-                            .collect();
                         merged.maturity = merged.maturity.or(old.maturity);
                         merged.status = old.status;
                         merged.invalidated_at = old.invalidated_at;
@@ -1955,6 +2032,7 @@ pub fn remove_or_redirect_node_in_case_markdown(
             }
             if changed {
                 updated_node.cause_proofs.remove(&norm_removed);
+                updated_node.cause_sources.remove(&norm_removed);
                 if let Some((s, e)) = find_node_line_span(&body_lines, &updated_node.id) {
                     body_lines.splice(s..e, updated_node.to_markdown_lines());
                 }
@@ -2103,16 +2181,7 @@ fn parse_node_block(block_lines: &[String]) -> Option<AstNode> {
     for line in &block_lines[1..] {
         let trimmed = line.trim_end();
         if trimmed.starts_with("  - ") || trimmed.starts_with("\t- ") {
-            let trimmed_start = trimmed.trim_start();
-            if let Some(eg) = parse_inline_edge_line(trimmed_start) {
-                node.edge_groups.push(eg);
-            } else if let Some(item) = InactiveCause::parse(trimmed_start) {
-                node.inactive_causes.push(item);
-            } else if let Some((id, proof)) = parse_cause_proof(trimmed_start) {
-                node.cause_proofs.insert(id, proof);
-            } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
-                node.sources.push(source_ref);
-            }
+            node.push_metadata(trimmed.trim_start());
         }
     }
     Some(node)
@@ -2149,6 +2218,7 @@ fn node_block_end(lines: &[String], start: usize) -> usize {
             || (parse_inline_edge_line(next.trim_start()).is_none()
                 && parse_inline_source_line(next.trim_start()).is_none()
                 && parse_cause_proof(next.trim_start()).is_none()
+                && parse_cause_source(next.trim_start()).is_none()
                 && InactiveCause::parse(next.trim_start()).is_none())
         {
             break;
@@ -2194,6 +2264,62 @@ fn find_section_insert_index(lines: &[String], section_title: &str) -> Option<us
 #[cfg(test)]
 mod batch_case_tests {
     use super::*;
+
+    #[test]
+    fn cause_sources_follow_only_their_original_directed_edge() {
+        let hash = "a".repeat(64);
+        let original = format!(
+            "---
+case_id: case
+title: Test
+---
+- [fact] #a First
+- [fact] #b Second
+- [fact] #c Effect
+  - <- causes: #a, #b
+  - @cause-proof: #a {hash} {hash}
+  - @cause-source: #a {hash} sources/log 1.md#L3
+  - @cause-source: #a {hash} sources/log 1.md#L5-L7
+  - @cause-source: #b {hash} sources/log 2.md#L1
+  - @source: sources/main.md#L1
+  - prose
+"
+        );
+        let doc = parse_case_markdown(&original).unwrap();
+        let legacy = serde_json::to_value(&doc.nodes[0]).unwrap();
+        assert!(legacy.get("cause_sources").is_none());
+        assert_eq!(
+            serde_json::from_value::<AstNode>(legacy).unwrap(),
+            doc.nodes[0]
+        );
+        let old = &doc.nodes[2];
+        assert_eq!(old.metadata_rows(), 6);
+        assert_eq!(old.cause_sources["a"].len(), 2);
+        assert_eq!(old.cause_sources["a"]["sources/log 1.md#L3"], hash);
+        assert_eq!(old.sources, ["sources/main.md#L1"]);
+
+        let mut edited = old.clone();
+        edited.content = "Revised".into();
+        edited.cause_sources.clear();
+        let kept = weave_upsert_into_case_markdown(Some(&original), "case", None, None, &[edited])
+            .unwrap();
+        assert_eq!(kept, original.replace("Effect", "Revised"));
+        let mut input = old.to_upsert_node_input();
+        input.causes.retain(|id| normalize_node_id(id) != "a");
+        let updated = input
+            .into_merged_ast_node(NodeMaturity::Working, None, Some(old), None, true, None)
+            .unwrap();
+        assert!(updated.cause_proofs.is_empty());
+        assert_eq!(updated.cause_sources.len(), 1);
+        assert_eq!(updated.cause_sources["b"], old.cause_sources["b"]);
+        let redirect =
+            remove_or_redirect_node_in_case_markdown(&original, "a", Some("replacement")).unwrap();
+        let parsed = parse_case_markdown(&redirect).unwrap();
+        assert_eq!(
+            parsed.nodes.last().unwrap().cause_sources,
+            updated.cause_sources
+        );
+    }
 
     #[test]
     fn out_of_order_replacements_leave_examples_prose_and_blank_lines_intact() {

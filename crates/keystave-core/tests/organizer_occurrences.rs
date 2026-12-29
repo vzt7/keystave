@@ -299,10 +299,31 @@ fn incident_evidence_survives_restarts_without_copying_prose_or_treating_topic_c
         ("甲厂事故 125", "乙厂独立事故 310，与甲厂无关", true),
         ("事故 125", "事故 310", true),
         ("1 号水泵", "2 号水泵", true),
+        ("03号泵", "泵3号", false),
+        ("水泵1号", "水泵2号", true),
+        ("泵P-1", "泵P-2", true),
+        ("上海工厂事故125", "杭州工厂事故125", true),
+        ("上海厂事故125", "杭州厂事故125", true),
+        ("上海仓库事故125", "杭州仓库事故125", true),
+        ("上海仓库3号柜事故125", "杭州仓库3号柜事故125", true),
+        (
+            "上海仓库 2026-10-08 事故125",
+            "杭州仓库 2026-10-08 事故125",
+            true,
+        ),
+        ("上海仓库3号柜事故125", "3号柜事故125", true),
+        ("上海仓库事故125", "上海仓库事故125 补录", false),
+        ("甲厂事故125", "事故125", true),
+        ("甲厂3号柜事故125", "甲厂事故125", true),
+        ("甲厂 P-1 事故125", "甲厂 P-2 事故125", true),
+        ("甲厂事故125", "甲厂事故125，和上篇并非同一事故", true),
         ("甲厂事故 125", "甲厂事故 125 补录", false),
         ("Plant A", "Plant B", true),
         ("2026年3月9日", "2026-03-09", false),
         ("2026年3月9日", "2026/3/10", true),
+        ("2026年2月29日", "2026/3/10", false),
+        ("2024年2月29日", "2024/3/10", true),
+        ("11月13日", "11月29日", true),
         ("前半段", "接下来的观察", false),
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -366,7 +387,10 @@ fn an_identical_full_hop_cannot_deduplicate_across_incompatible_reports() {
     let mut vault = Vault::init_bare(tmp.path()).unwrap();
     let mut states = std::collections::BTreeMap::new();
     let mut ids = vec![];
-    for (number, site) in ["甲厂", "乙厂", "甲厂", "乙厂"].into_iter().enumerate() {
+    for (number, site) in ["甲厂", "乙厂", "甲厂", "乙厂", "无编号"]
+        .into_iter()
+        .enumerate()
+    {
         let path = format!("sources/report{number}.md");
         let note = format!("{site}：保险丝熔断导致PLC断电。");
         vault.create_source_document(&path, &note).unwrap();
@@ -383,7 +407,8 @@ fn an_identical_full_hop_cannot_deduplicate_across_incompatible_reports() {
                 },
             )
             .unwrap();
-        if number < 2 {
+        // Without a qualifier the two old paths remain indistinguishable.
+        if number < 2 || number == 4 {
             assert_eq!((next.node_ids.len(), next.edges), (2, 1));
             ids.push(next.node_ids);
             states.insert(path, next.state);
@@ -452,6 +477,9 @@ fn a_denied_reference_is_not_a_positive_event_identity() {
         ("两处并非同一事故", false),
         ("not the same incident", false),
         ("同一事故中", true),
+        ("- **同一事故中**", true),
+        ("- **并非同一事故**", false),
+        ("> 同一事故中", false),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let mut vault = Vault::init_bare(tmp.path()).unwrap();
@@ -479,6 +507,16 @@ fn a_report_qualifier_above_the_citation_is_checked_for_whole_path_reuse() {
         ("甲厂另一起独立事故，和前次事故无关。", true),
         ("甲厂事故125 补录：", false),
         ("## 乙厂事故310\n", true),
+        ("乙厂事故310\n----------\n", true),
+        ("**乙厂事故310**\n", true),
+        ("乙厂事故125 补录。\n", true),
+        ("事故125", true),
+        ("甲厂3号柜事故125", true),
+        ("甲厂事故125，和上篇并非同一事故。", true),
+        ("乙厂事故310，现场确认。", true),
+        ("甲厂事故125，现场确认。", false),
+        ("## 甲厂事故125\n\n> 乙厂事故310\n", false),
+        ("## 甲厂事故125\n\n~~~\n## 乙厂事故310\n~~~\n", false),
         ("## 乙厂\n### 事故310\n2026 年值班纪要", true),
         ("## 乙厂事故310\n## 甲厂事故125\n", false),
         ("并非同一事故：", true),
@@ -509,18 +547,176 @@ fn a_report_qualifier_above_the_citation_is_checked_for_whole_path_reuse() {
             )
             .unwrap();
         assert_eq!(fresh.edges, usize::from(independent));
+        let citations = vault
+            .organizer_supporting_sources(&first.aliases["n2"], &first.aliases["n1"])
+            .unwrap();
         if independent {
             assert_ne!(fresh.aliases["n0"], first.aliases["n1"]);
+            assert!(citations.is_empty());
         } else {
-            assert!(fresh.node_ids.is_empty() && fresh.review.contains(&first.aliases["n1"]));
+            assert!(fresh.node_ids.is_empty() && fresh.review.is_empty());
+            assert_eq!(citations, [format!("{path}#L{}", note.lines().count())]);
         }
+    }
+}
+
+#[test]
+fn a_third_report_competes_for_a_continuation_only_while_compatible() {
+    use keystave_core::vault::{OrganizerContinuation, OrganizerEvidence, OrganizerJunctions};
+    use std::collections::BTreeMap;
+
+    for (third, longer, unique) in [
+        ("乙厂事故310", false, true),
+        ("乙厂事故310", true, true),
+        ("事故125", false, true),
+        ("甲厂事故125", false, false),
+        ("巡检记录", false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let mut states = BTreeMap::new();
+        let mut owners = BTreeMap::new();
+        let mut save = |number: usize, title: &str, labels: &[&str]| {
+            let path = format!("sources/report{number}.md");
+            let raw = format!("## {title}\n\n{}。", labels.join("导致"));
+            vault.create_source_document(&path, &raw).unwrap();
+            let mut p = proposal(number, labels);
+            for n in &mut p.nodes {
+                n.line_start = 3;
+                n.line_end = 3;
+            }
+            let result = vault
+                .apply_organizer_evidence(
+                    &path,
+                    &raw,
+                    &Default::default(),
+                    p,
+                    OrganizerEvidence {
+                        matches: &Default::default(),
+                        corrections: &[],
+                        peer: &|name| states.get(name),
+                    },
+                )
+                .unwrap();
+            for id in result.aliases.values() {
+                owners.insert(id.clone(), path.clone());
+            }
+            states.insert(path, result.state.clone());
+            result
+        };
+        let (first, other, end, via) = if longer {
+            // Only the unrelated incident also mentions PLC power loss.
+            (
+                save(0, "甲厂事故125", &[BEFORE, FUSE]),
+                save(1, third, &["电池损坏", FUSE, AFTER]),
+                "n1",
+                "n0",
+            )
+        } else {
+            (
+                save(0, "甲厂事故125", &[BEFORE, FUSE, AFTER]),
+                save(1, third, &["电池损坏", AFTER]),
+                "n2",
+                "n1",
+            )
+        };
+        let next = save(2, "甲厂事故125", &[FUSE, AFTER, ALARM]);
+        let (cause, effect) = (&first.aliases[end], &next.aliases[end]);
+        assert_eq!(next.review.contains(&other.aliases["n1"]), !unique);
+        assert_eq!(
+            next.junctions.contains(&(effect.clone(), cause.clone())),
+            unique
+        );
+        let writable = vault.organizer_writable_nodes(&states).unwrap();
+        let mut nodes = vault.organizer_graph().unwrap();
+        for n in &mut nodes {
+            n.owned = writable.contains(&n.id);
+        }
+        let by_id = nodes.iter().map(|n| (&n.id, n)).collect::<BTreeMap<_, _>>();
+        let index = OrganizerJunctions::index(&nodes, &by_id, &owners, |name| states.get(name));
+        let expected = if unique {
+            OrganizerContinuation::Unique {
+                cause,
+                effect,
+                via: &next.aliases[via],
+            }
+        } else {
+            OrganizerContinuation::Ambiguous
+        };
+        assert_eq!(index.classify(by_id[cause], by_id[effect]), expected);
+    }
+}
+
+#[test]
+fn only_same_incident_blank_lines_can_extend_a_local_witness() {
+    use keystave_core::vault::{organizer_revision, OrganizerLink};
+    for (heading, gap, allowed) in [
+        ("## 甲厂事故125", "   \n\n", true),
+        ("## 甲厂事故125", "另行调查。\n", false),
+        ("## 甲厂事故125", "## 乙厂事故310\n", false),
+        ("## 甲厂", "\n", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let a = add(&mut vault, 0, &[BEFORE, FUSE]);
+        let path = "sources/b.md";
+        let raw = format!("{heading}\n\n- 保险丝熔断。\n{gap}- 保险丝熔断导致PLC断电。");
+        vault.create_source_document(path, &raw).unwrap();
+        let mut p = proposal(0, &[FUSE, AFTER]);
+        for (node, line) in p.nodes.iter_mut().zip([3, raw.lines().count()]) {
+            node.line_start = line;
+            node.line_end = line;
+        }
+        let b = vault
+            .apply_organizer(path, &raw, &Default::default(), p)
+            .unwrap();
+        let expected = vault
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|node| (node.id.clone(), organizer_revision(node)))
+            .collect();
+        let states = [
+            (a.state.path().to_owned(), a.state),
+            (path.to_owned(), b.state),
+        ]
+        .into();
+        let (effect, cause) = (&b.aliases["n1"], &a.aliases["n1"]);
+        let saved = vault.resolve_organizer_links_with_witnesses(
+            &states,
+            &expected,
+            &[OrganizerLink {
+                from: effect.clone(),
+                target: cause.clone(),
+                relation: "causes".into(),
+            }],
+            &[],
+            &[],
+            [((effect.clone(), cause.clone()), b.aliases["n0"].clone())].into(),
+        );
+        assert_eq!(saved.is_ok(), allowed, "{raw}: {saved:?}");
+        vault.rebuild().unwrap();
+        let active = vault
+            .db()
+            .find_downstream_dependent_nodes("main", cause)
+            .unwrap();
+        assert_eq!(active.contains(effect), allowed, "{raw}");
     }
 }
 
 #[test]
 fn changing_only_the_other_occurrence_pauses_the_handoff_without_extraction() {
     use keystave_core::vault::{organizer_revision, OrganizerLink};
-    for (reverse, adjacent) in [(false, true), (true, true), (false, false), (true, false)] {
+    for (reverse, adjacent, outer, replacement) in [
+        (false, true, "", "乙厂事故310"),
+        (true, true, "", "乙厂事故310"),
+        (false, false, "", "乙厂事故310"),
+        (true, false, "", "乙厂事故310"),
+        (false, false, "## 甲厂事故125\n\n> ", "乙厂事故125"),
+        (false, false, "## 甲厂事故125\n\n> ", "已作废"),
+        (false, false, "- 甲厂事故125\n  - ", "乙厂事故125"),
+        (false, false, "- 甲厂事故125\n  - ", "已作废"),
+    ] {
         let tmp = tempfile::tempdir().unwrap();
         let mut vault = Vault::init_bare(tmp.path()).unwrap();
         let (left, right) = if adjacent {
@@ -534,12 +730,25 @@ fn changing_only_the_other_occurrence_pauses_the_handoff_without_extraction() {
                 "甲厂事故125：保险丝熔断导致PLC断电。",
             )
         };
-        let mut extract = |path, note, labels: &[&str]| {
+        let formatted;
+        let right = if outer.is_empty() {
+            right
+        } else {
+            formatted = format!("{outer}保险丝熔断导致PLC断电。");
+            &formatted
+        };
+        let mut extract = |path, note: &str, labels: &[&str]| {
             vault.create_source_document(path, note).unwrap();
             let mut p = proposal(0, labels);
             if adjacent {
                 p.nodes[1].line_start = 2;
                 p.nodes[1].line_end = 2;
+            } else {
+                let row = note.lines().count();
+                for n in &mut p.nodes {
+                    n.line_start = row;
+                    n.line_end = row;
+                }
             }
             vault
                 .apply_organizer(path, note, &Default::default(), p)
@@ -599,7 +808,7 @@ fn changing_only_the_other_occurrence_pauses_the_handoff_without_extraction() {
         assert!(connected(&vault));
         std::fs::write(
             tmp.path().join(path),
-            text.replace("甲厂事故125", "乙厂事故310"),
+            text.replace("甲厂事故125", replacement),
         )
         .unwrap();
         vault
@@ -609,4 +818,147 @@ fn changing_only_the_other_occurrence_pauses_the_handoff_without_extraction() {
         vault.rebuild().unwrap();
         assert!(!connected(&vault));
     }
+}
+
+#[test]
+fn a_second_verified_account_supports_just_its_own_step() {
+    use keystave_core::vault::{organizer_revision, OrganizerEvidence};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let a = "sources/first.md";
+    let b = "sources/second report.md";
+    let original = "甲厂事故125：接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。";
+    let repeat = "甲厂事故125补录：保险丝熔断导致PLC断电。";
+    v.create_source_document(a, original).unwrap();
+    v.create_source_document(b, repeat).unwrap();
+    let first = v
+        .apply_organizer(
+            a,
+            original,
+            &Default::default(),
+            proposal(0, &[BEFORE, FUSE, AFTER]),
+        )
+        .unwrap();
+    let before = v
+        .organizer_candidate(&first.aliases["n2"])
+        .unwrap()
+        .unwrap();
+    let more = v
+        .apply_organizer_evidence(
+            b,
+            repeat,
+            &Default::default(),
+            proposal(1, &[FUSE, AFTER]),
+            OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[],
+                peer: &|p| (p == a).then_some(&first.state),
+            },
+        )
+        .unwrap();
+    assert!(more.aliases.is_empty()); // No additional write ownership.
+    assert!(more.node_ids.is_empty());
+    let again = v
+        .apply_organizer_evidence(
+            b,
+            repeat,
+            &more.state,
+            proposal(1, &[FUSE, AFTER]),
+            OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[],
+                peer: &|p| more.related_states.get(p),
+            },
+        )
+        .unwrap();
+    assert!(again.review.is_empty(), "{:?}", again.review);
+    assert!(again.related_states.is_empty());
+    let after = v.organizer_candidate(&before.id).unwrap().unwrap();
+    assert_eq!(organizer_revision(&before), organizer_revision(&after));
+    assert_eq!(after.sources, [format!("{a}#L1"), format!("{b}#L1")]);
+    let check = |v: &Vault, expected: bool| {
+        let down = v
+            .db()
+            .find_downstream_dependent_nodes("main", &first.aliases["n0"])
+            .unwrap();
+        assert!(down.contains(&first.aliases["n1"]));
+        assert_eq!(down.contains(&before.id), expected);
+    };
+    let denied = "甲厂事故125：保险丝熔断与PLC断电无关。";
+    for path in [b, a] {
+        let edit = v
+            .save_source_document(path, denied, None, "editor-cm6")
+            .unwrap();
+        assert!(!v.organizer_projected_reviews().unwrap().is_empty());
+        v.rebuild().unwrap();
+        assert!(!v
+            .db()
+            .find_downstream_dependent_nodes("main", &first.aliases["n1"])
+            .unwrap()
+            .contains(&before.id));
+        v.undo_mutation(Some(&edit)).unwrap();
+        check(&v, true);
+    }
+    let reduced = "甲厂事故125：接触器焊死导致保险丝熔断。";
+    v.save_source_document(a, reduced, None, "editor-cm6")
+        .unwrap();
+    check(&v, true);
+    let result = v
+        .apply_organizer(
+            a,
+            reduced,
+            &more.related_states[a],
+            proposal(0, &[BEFORE, FUSE]),
+        )
+        .unwrap();
+    assert!(result.cause_reviews.is_empty());
+    check(&v, true);
+    drop(v);
+    let mut v = Vault::open(tmp.path()).unwrap();
+    v.rebuild().unwrap();
+    check(&v, true);
+    let removed = v
+        .save_source_document(
+            b,
+            "乙厂事故310：保险丝熔断导致PLC断电。",
+            None,
+            "editor-cm6",
+        )
+        .unwrap();
+    check(&v, false);
+    v.undo_mutation(Some(&removed)).unwrap();
+    check(&v, true);
+
+    // Keeping the pair removes the last disputed source, including its
+    // empty group, so Markdown and the in-memory AST still round-trip.
+    v.save_source_document(b, denied, None, "editor-cm6")
+        .unwrap();
+    let supplement = v
+        .apply_organizer(b, denied, &more.state, OrganizerProposal { nodes: vec![] })
+        .unwrap();
+    let (_, claim) = v.organizer_projected_reviews().unwrap().pop().unwrap();
+    let expected = v
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|n| (n.id.clone(), organizer_revision(n)))
+        .collect();
+    v.resolve_organizer_links(
+        &[
+            (a.to_owned(), result.state),
+            (b.to_owned(), supplement.state),
+        ]
+        .into(),
+        &expected,
+        &[],
+        &[],
+        &[(claim, true)],
+    )
+    .unwrap();
+    v.rebuild().unwrap();
+    check(&v, true);
+    assert!(v
+        .organizer_supporting_sources(&before.id, &first.aliases["n1"])
+        .unwrap()
+        .is_empty());
 }

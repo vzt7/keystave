@@ -7,7 +7,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const PROJECTION: &str = "projection:";
 
+type ChangedReviews = BTreeMap<String, Vec<(String, OrganizerCauseReview)>>;
+
 impl OrganizerState {
+    /// A source correction can suspend an existing author in a peer note.
+    /// Retain only the authenticated pre-suspension version of that author.
+    pub fn remember_suspended(&mut self, previous: &Self, effects: &BTreeSet<&str>) {
+        if effects.is_empty() || self.path != previous.path {
+            return;
+        }
+        for (id, hash) in &previous.fingerprints {
+            if effects.contains(id.as_str()) && self.fingerprints.get(id) != Some(hash) {
+                self.pending_undo
+                    .entry(id.clone())
+                    .or_default()
+                    .insert(hash.clone());
+            }
+        }
+    }
+
     /// Membership is a prerequisite for displaying an action. The writer
     /// independently verifies the actual fingerprint against disk.
     pub fn tracks_point(&self, id: &str) -> bool {
@@ -43,13 +61,40 @@ impl Vault {
     /// Only held pairs are read, regardless of project size. The host
     /// supplies the separate endpoint, ownership and source version checks.
     pub fn organizer_projected_reviews(&self) -> Result<Vec<(String, OrganizerCauseReview)>> {
+        self.organizer_projected_review_page(0, i64::MAX as usize)
+    }
+
+    pub fn organizer_projected_review_count(&self) -> Result<usize> {
+        Ok(self
+            .db
+            .connection()
+            .prepare_cached("SELECT count(*) FROM cause_proofs WHERE blocked != 0")?
+            .query_row([], |row| row.get(0))?)
+    }
+
+    /// Only candidate planning needs the full set. Do not hydrate endpoints
+    /// or calculate revision tokens while reserving these pairs.
+    pub fn organizer_projected_keys(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .db
+            .connection()
+            .prepare_cached("SELECT effect,cause FROM cause_proofs WHERE blocked != 0")?;
+        let keys = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(keys.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn organizer_projected_review_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<(String, OrganizerCauseReview)>> {
         let mut query = self.db.connection().prepare_cached(
-            "SELECT p.effect,p.cause,p.lhs,p.rhs,p.blocked,i.path
-             FROM cause_proofs p CROSS JOIN cause_points i
+            "SELECT p.effect,p.cause,p.lhs,p.rhs,p.blocked,coalesce(i.path,'')
+             FROM cause_proofs p LEFT JOIN cause_points i
              ON i.id=CASE WHEN p.blocked & 1 != 0 THEN p.cause ELSE p.effect END
-             WHERE p.blocked != 0",
+             WHERE p.blocked != 0 ORDER BY p.effect,p.cause LIMIT ?1 OFFSET ?2",
         )?;
-        let mut rows = query.query([])?;
+        let mut rows = query.query([limit, offset])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push((row.get(5)?, projection(row)?));
@@ -57,55 +102,99 @@ impl Vault {
         Ok(out)
     }
 
-    pub(super) fn projected_revision(&self, effect: &str, cause: &str) -> Result<Option<String>> {
+    /// Re-read a single decision independently of offsets in the live list.
+    pub fn organizer_projected_review(
+        &self,
+        effect: &str,
+        cause: &str,
+    ) -> Result<Option<OrganizerCauseReview>> {
         let mut query = self.db.connection().prepare_cached(
             "SELECT effect,cause,lhs,rhs,blocked FROM cause_proofs
              WHERE effect=?1 AND cause=?2 AND blocked != 0",
         )?;
         let mut rows = query.query([effect, cause])?;
-        Ok(rows
-            .next()?
-            .map(projection)
-            .transpose()?
-            .map(|claim| claim.revision))
+        rows.next()?.map(projection).transpose()
     }
 
-    /// Called only after a successful case undo. Limit parsing to authors
-    /// that have an outstanding review or a previously resolved version.
-    pub fn organizer_reviews_after_undo<'a>(
+    pub(super) fn projected_revision(&self, effect: &str, cause: &str) -> Result<Option<String>> {
+        Ok(self
+            .organizer_projected_review(effect, cause)?
+            .map(|c| c.revision))
+    }
+
+    /// Observe only the authors of open or reversible reviews. The graph can
+    /// advance many times without touching one of these documents. Never
+    /// parse an unchanged case or treat its index hash as write authority.
+    pub fn changed_organizer_reviews<'a>(
         &self,
         states: impl Iterator<Item = &'a mut OrganizerState>,
         mut effects: BTreeSet<String>,
-    ) -> Result<Vec<(String, OrganizerCauseReview)>> {
+        observed: &mut BTreeMap<String, String>,
+    ) -> Result<ChangedReviews> {
         let mut by_source = BTreeMap::new();
+        let pending = !effects.is_empty();
         for state in states {
-            effects.extend(state.pending_undo.keys().cloned());
-            if !state.path.is_empty() {
-                by_source.insert(state.path.clone(), state);
+            if !state.path.is_empty() && (pending || !state.pending_undo.is_empty()) {
+                effects.extend(state.pending_undo.keys().cloned());
+                by_source.insert(
+                    state.path.as_str(),
+                    (&mut state.fingerprints, &mut state.pending_undo),
+                );
             }
         }
+        if effects.is_empty() {
+            observed.clear();
+            return Ok(BTreeMap::new());
+        }
+        let mut query = self.db.connection().prepare_cached(
+            "SELECT p.id,p.path,c.content_hash FROM cause_points p
+             JOIN cases c ON c.case_id=p.case_id WHERE p.id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = query.query([serde_json::to_string(&effects)?])?;
+        let mut versions = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let path: String = row.get(1)?;
+            let case: String = row.get(2)?;
+            let Some(hash) = by_source
+                .get(path.as_str())
+                .and_then(|(known, _)| known.get(&id))
+            else {
+                continue;
+            };
+            // Undo may restore exactly the previously observed document before
+            // the host has seen the intermediate decision. Bind both sides.
+            let stamp = format!("{case}:{hash}");
+            if observed.get(&id) == Some(&stamp) {
+                effects.remove(&id);
+            }
+            versions.insert(id, stamp);
+        }
+        *observed = versions;
         let cases = Cases::load(self, effects.iter().map(String::as_str))?;
-        let mut restored = Vec::new();
+        let mut restored: ChangedReviews = effects.into_iter().map(|id| (id, Vec::new())).collect();
         for (effect, (case, node)) in cases.nodes {
             let Some((path, _)) = node.sources.first().and_then(|s| s.rsplit_once("#L")) else {
                 continue;
             };
-            let Some(state) = by_source.get_mut(path) else {
+            let Some((fingerprints, undo)) = by_source.get_mut(path) else {
                 continue;
             };
-            let Some(current) = state.fingerprints.get_mut(&effect) else {
+            let Some(current) = fingerprints.get_mut(&effect) else {
                 continue;
             };
             let Some(hash) = fingerprint(&node, path, &case)? else {
                 continue;
             };
             if *current != hash {
-                if !state
-                    .pending_undo
-                    .get_mut(&effect)
-                    .is_some_and(|hashes| hashes.remove(&hash))
-                {
+                let Some(known) = undo.get_mut(&effect) else {
                     continue;
+                };
+                if !known.remove(&hash) {
+                    continue;
+                }
+                if known.is_empty() {
+                    undo.remove(&effect);
                 }
                 *current = hash;
             }
@@ -116,7 +205,10 @@ impl Vault {
             {
                 let mut claim = OrganizerCauseReview::pending(&effect, &item.cause, 0);
                 claim.revision = item.revision;
-                restored.push((path.to_owned(), claim));
+                restored
+                    .get_mut(&effect)
+                    .unwrap()
+                    .push((path.to_owned(), claim));
             }
         }
         Ok(restored)

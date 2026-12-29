@@ -168,6 +168,21 @@ impl GraphDb {
 
         // Preserve a suspended edge across unrelated edits of its author.
         // The vault verifies new evidence against source files before commit.
+        let mut old_sources = HashSet::new();
+        {
+            let mut q = tx.prepare_cached(
+                "SELECT s.cause,s.effect,s.path FROM cause_points p
+                CROSS JOIN cause_sources s ON p.id=s.effect WHERE p.case_id=?1",
+            )?;
+            let mut rows = q.query([case_id])?;
+            while let Some(row) = rows.next()? {
+                old_sources.insert((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ));
+            }
+        }
         tx.execute("DELETE FROM cause_points WHERE case_id=?1", [case_id])?;
         let mut prior = HashSet::new();
         {
@@ -198,9 +213,25 @@ impl GraphDb {
             if !organized || !node.id.contains("-org-") {
                 continue;
             }
-            if let Some((path, _)) = node.sources.first().and_then(|s| s.rsplit_once("#L")) {
-                tx.prepare_cached("INSERT INTO cause_points VALUES (?1,?2,?3)")?
-                    .execute(params![node.id, path, case_id])?;
+            // Missing anchors are still endpoints and must fail verification.
+            let citation = node.sources.first().map_or("", String::as_str);
+            let path = citation.rsplit_once('#').map_or(citation, |p| p.0);
+            tx.prepare_cached("INSERT INTO cause_points VALUES (?1,?2,?3)")?
+                .execute(params![node.id, path, case_id])?;
+            // A pending assertion keeps all its reporting sources.
+            for (cause, sources) in &node.cause_sources {
+                for (citation, stamp) in sources {
+                    let Some((path, anchor)) = citation.rsplit_once('#') else {
+                        continue;
+                    };
+                    old_sources.remove(&(cause.clone(), node.id.clone(), path.to_owned()));
+                    // The current verified line can differ from the one in
+                    // Markdown. Reindexing another point must not erase it.
+                    tx.prepare_cached("INSERT INTO cause_sources(cause,effect,path,anchor,stamp) VALUES (?1,?2,?3,?4,?5)
+                        ON CONFLICT(cause,effect,path) DO UPDATE SET anchor=excluded.anchor, stamp=excluded.stamp,status=0
+                        WHERE stamp!=excluded.stamp")?
+                        .execute(params![cause,node.id,path,anchor,stamp])?;
+                }
             }
             for cause in node
                 .edge_groups
@@ -219,6 +250,12 @@ impl GraphDb {
                     WHERE lhs!=excluded.lhs OR rhs!=excluded.rhs")?
                     .execute(params![cause,node.id,case_id,lhs,rhs])?;
             }
+        }
+        for (a, b, path) in old_sources {
+            tx.prepare_cached(
+                "DELETE FROM cause_sources WHERE cause=?1 AND effect=?2 AND path=?3",
+            )?
+            .execute([a, b, path])?;
         }
         for (a, b) in prior {
             tx.prepare_cached("DELETE FROM cause_proofs WHERE cause=?1 AND effect=?2")?
@@ -287,7 +324,16 @@ impl GraphDb {
         let layout_x = idx as f64 * 10.0;
         let layout_y = resolved.rank as f64 * 5.0;
         let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
-        let sources_json = serde_json::to_string(&node.sources)?;
+        let sources_json = if node.cause_sources.is_empty() {
+            serde_json::to_string(&node.sources)?
+        } else {
+            let extra = node
+                .cause_sources
+                .values()
+                .flat_map(|s| s.keys())
+                .collect::<std::collections::BTreeSet<_>>();
+            serde_json::to_string(&node.sources.iter().chain(extra).collect::<Vec<_>>())?
+        };
 
         // Only an overlay may shadow its own copy of a baseline node.
         if branch_id != MAIN_BRANCH {
@@ -451,6 +497,7 @@ impl GraphDb {
             .optional()?;
         if let Some(case_id) = &case_id {
             tx.execute("DELETE FROM cases WHERE case_id = ?1", params![case_id])?;
+            tx.execute("DELETE FROM cause_sources WHERE effect IN (SELECT id FROM cause_points WHERE case_id=?1)", [case_id])?;
             tx.execute("DELETE FROM cause_points WHERE case_id=?1", [case_id])?;
             tx.execute("DELETE FROM cause_proofs WHERE case_id=?1", [case_id])?;
             tx.execute(

@@ -1,8 +1,9 @@
 //! Explicit event qualifiers are negative evidence for a proposed handoff.
 //! Store only hashes of identifiers in cited text, never the underlying prose.
 //! Neither equal qualifiers nor a shared subject prove a relationship.
-use super::super::OrganizerEvidence;
+use super::super::{structure::Structure, OrganizerEvidence};
 use super::{Cases, OrganizerContextNode, OrganizerNode, OrganizerProposal, OrganizerState};
+use chrono::NaiveDate;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,48 +15,146 @@ use std::{
 pub(crate) struct Scope([u64; 4]);
 
 impl Scope {
+    fn record(&mut self, slot: usize, value: &str) {
+        let key = u64::from_le_bytes(
+            blake3::hash(value.as_bytes()).as_bytes()[..8]
+                .try_into()
+                .unwrap(),
+        );
+        self.0[slot] = match self.0[slot] {
+            0 => key,
+            prior if prior == key => prior,
+            _ => u64::MAX,
+        };
+    }
+
     pub(in crate::vault::organizer) fn parse(line: &str) -> Self {
         // Site, event, numbered equipment, calendar date. Unlike free-form
         // topic names, these can rule out a same-event match unambiguously.
         static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
-            r"(?i)([甲乙丙丁戊己庚辛壬癸A-Z0-9]厂|\b(?:plant|factory|site)\s+[a-z0-9-]{1,20}\b)",
+            r"(?i)([甲乙丙丁戊己庚辛壬癸A-Z0-9]厂|工厂|\b(?:plant|factory|site)\s+[a-z0-9-]{1,20}\b)",
             r"|(?:事故|事件|\bincident\b|\bticket\b)\s*(?:编号|id)?\s*[#：:]?\s*([a-z_-]{0,10}[0-9][a-z0-9_-]{0,15})",
-            r"|(\d+\s*号\s*(?:柜|机组?|泵|水泵|设备|产线|车间))",
-            r"|(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2})",
+            r"|(\d+\s*号\s*(?:柜|机组?|泵|水泵|设备|产线|车间)",
+            r"|(?:柜|机组?|泵|水泵|设备|产线|车间)\s*(?:\d+\s*号|[a-z]+-?\d+))",
+            r"|([0-9]{4}[-/.年][0-9]{1,2}[-/.月][0-9]{1,2}|[0-9]{1,2}月[0-9]{1,2}日)",
         )).unwrap()
         });
         let mut result = Self::default();
+        let mut end = 0;
+        let mut prefix = "";
         for m in MARKERS.captures_iter(line) {
+            let marker = m.get(0).unwrap();
+            let before = line[end..marker.start()].trim_end();
+            end = marker.end();
             if let Some((i, Some(value))) = m.iter().skip(1).enumerate().find(|(_, v)| v.is_some())
             {
+                // Preserve a report's local identifier before its number.
+                // E.g. 上海仓库事故125 and 杭州仓库事故125 use different
+                // numbering spaces. Only look back from a matched marker.
+                // Adjacent device/date markers can intervene between the
+                // local name and its number, as in 上海仓库3号柜事故125.
+                if !before.is_empty() || i == 0 {
+                    prefix = before
+                        .rsplit(|c: char| !(c.is_alphanumeric() || c == '-'))
+                        .next()
+                        .unwrap_or_default();
+                }
+                if i == 1 && prefix.chars().nth(1).is_some() {
+                    if result.0[0] == 0 {
+                        result.record(0, &prefix.to_ascii_lowercase());
+                    } else if prefix.contains(|c: char| c.is_numeric() || c == '号') {
+                        result.record(2, &prefix.to_ascii_lowercase());
+                    }
+                }
                 let mut value = value
                     .as_str()
                     .split_whitespace()
                     .collect::<String>()
                     .to_ascii_lowercase();
-                // Normalize a calendar date once, before comparing or persisting it.
-                if i == 3 {
-                    let mut fields = value.split(['-', '/', '.', '年', '月']);
-                    if let (Some(y), Some(m), Some(d)) =
-                        (fields.next(), fields.next(), fields.next())
-                    {
-                        value = format!("{y}-{m:0>2}-{d:0>2}");
+                if i == 0 && value == "工厂" {
+                    if prefix.is_empty() {
+                        continue;
+                    }
+                    value.insert_str(0, &prefix.to_ascii_lowercase());
+                }
+                if i <= 1 {
+                    prefix = "";
+                }
+                if i == 2 {
+                    // The same numbered device can be written as 03号泵 or 泵3号.
+                    if let Some((left, right)) = value.split_once('号') {
+                        let (name, number) = if right.is_empty() {
+                            left.split_at(
+                                left.find(|c: char| c.is_ascii_digit())
+                                    .unwrap_or(left.len()),
+                            )
+                        } else {
+                            (right, left)
+                        };
+                        if let Ok(n) = number.parse::<u64>() {
+                            value = format!("{n}号{name}");
+                        }
+                    }
+                } else if i == 3 {
+                    // Validate dates, including leap days. A month/day alone
+                    // can distinguish reports without assuming today's year.
+                    let canonical = value.replace(['/', '.', '年', '月'], "-");
+                    if let Some(partial) = canonical.strip_suffix('日') {
+                        let Ok(date) =
+                            NaiveDate::parse_from_str(&format!("2000-{partial}"), "%Y-%m-%d")
+                        else {
+                            continue;
+                        };
+                        value = date.format("--%m-%d").to_string();
+                    } else {
+                        let Ok(date) = NaiveDate::parse_from_str(&canonical, "%Y-%m-%d") else {
+                            continue;
+                        };
+                        value = date.to_string();
                     }
                 }
-                let key = u64::from_le_bytes(
-                    blake3::hash(value.as_bytes()).as_bytes()[..8]
-                        .try_into()
-                        .unwrap(),
-                );
-                result.0[i] = match result.0[i] {
-                    0 => key,
-                    prior if prior == key => prior,
-                    _ => u64::MAX,
-                };
+                result.record(i, &value);
             }
         }
         result
+    }
+
+    pub(in super::super) fn event(text: &str) -> Self {
+        static SEPARATE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)另一起|(?:另[一次]|独立|不同|(?:非|不是)同一)(?:的)?(?:事故|事件|故障)|\b(?:separate|different|unrelated|another|not\s+(?:the\s+)?same)\s+(?:incident|event|fault)\b").unwrap()
+        });
+        let mut scope = Self::parse(text);
+        // An explicit disavowal overrides even a repeated incident number.
+        if SEPARATE.is_match(text) {
+            scope.0[1] = u64::MAX;
+        }
+        scope
+    }
+
+    pub(in super::super) fn identifiers(self) -> impl Iterator<Item = (usize, u64)> {
+        self.0.into_iter().enumerate()
+    }
+
+    // An unknown site or device does not contradict a statement, but
+    // must not authenticate a reused incident number across reports.
+    pub(super) fn compatible_report(self, other: Self) -> bool {
+        !self.conflicts(other)
+            && (!self.numbered()
+                || !other.numbered()
+                || self.0[0] == other.0[0] && self.0[2] == other.0[2])
+    }
+
+    pub(in super::super) fn same_incident(self, other: Self) -> bool {
+        self.numbered() && other.numbered() && self.compatible_report(other)
+    }
+
+    pub(in super::super) fn standalone_site(self) -> bool {
+        self.0[0] != 0 && self.0[1..] == [0; 3]
+    }
+
+    pub(in super::super) fn numbered(self) -> bool {
+        self.0[1] != 0 && self.0[1] != u64::MAX
     }
 
     pub(in super::super) fn is_qualified(self) -> bool {
@@ -74,6 +173,10 @@ impl Scope {
 
     pub(in crate::vault::organizer) fn conflicts(mut self, other: Self) -> bool {
         self.include(other);
+        self.ambiguous()
+    }
+
+    pub(super) fn ambiguous(self) -> bool {
         self.0.contains(&u64::MAX)
     }
 }
@@ -87,11 +190,12 @@ impl OrganizerState {
 
     /// Does the cited context rule out an automatic same-event handoff?
     pub fn conflicts(&self, id: &str, other: &Self, peer: &str) -> bool {
-        self.events
+        !self
+            .events
             .get(id)
             .copied()
             .unwrap_or_default()
-            .conflicts(other.events.get(peer).copied().unwrap_or_default())
+            .compatible_report(other.events.get(peer).copied().unwrap_or_default())
     }
 }
 
@@ -103,102 +207,19 @@ struct Marker {
     conflict: usize,
 }
 
-// Both the evidence locator and occurrence matching must assign a passage to
-// the same Markdown section. A bare caption qualifies one nonblank row.
-pub(in super::super) struct Sections<T> {
-    headings: Vec<(usize, T)>,
-    caption: Option<T>,
-}
-
-impl<T> Default for Sections<T> {
-    fn default() -> Self {
-        Self {
-            headings: Vec::new(),
-            caption: None,
-        }
-    }
-}
-
-impl<T: Copy> Sections<T> {
-    pub(in super::super) fn push(
-        &mut self,
-        line: &str,
-        value: T,
-        combine: impl Fn(T, T) -> T,
-    ) -> Option<T> {
-        let title = line.trim_start_matches('#');
-        let level = line.len() - title.len();
-        let heading = (1..=6).contains(&level) && title.starts_with(char::is_whitespace);
-        if heading {
-            self.headings
-                .truncate(self.headings.partition_point(|(l, _)| *l < level));
-            self.caption = None;
-        }
-        let parent = self.headings.last().map(|(_, key)| *key);
-        let context = self.caption.take().or(parent);
-        let nested = || parent.map_or(value, |p| combine(p, value));
-        if heading {
-            self.headings.push((level, nested()));
-        } else if line
-            .trim_end_matches([':', '：'])
-            .chars()
-            .all(|c| c.is_alphanumeric() || c.is_whitespace())
-        {
-            self.caption = Some(nested());
-        }
-        context
-    }
-}
-
-pub(in super::super) struct Events<'a> {
-    lines: Vec<&'a str>,
+pub(in super::super) struct Events {
+    lines: usize,
     markers: [Vec<Marker>; 4],
 }
 
-impl<'a> Events<'a> {
-    pub(in super::super) fn index(lines: &[&'a str]) -> Self {
-        static SEPARATE: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)另一起|(?:另[一次]|独立|不同|(?:非|不是)同一)(?:的)?(?:事故|事件|故障)|\b(?:separate|different|unrelated|another|not\s+(?:the\s+)?same)\s+(?:incident|event|fault)\b").unwrap()
-        });
+impl Events {
+    pub(in super::super) fn index(structure: &Structure) -> Self {
         let mut events = Self {
-            lines: lines.to_vec(),
+            lines: structure.prose.len(),
             markers: Default::default(),
         };
-        let mut context = Sections::<Scope>::default();
-        let mut paragraph = Scope::default();
-        for (i, line) in lines.iter().enumerate() {
-            let text = line.trim();
-            if text.is_empty() {
-                paragraph = Scope::default();
-                continue;
-            }
+        for (i, scope) in structure.scopes.iter().enumerate() {
             let row = i + 1;
-            let mut scope = Scope::parse(text);
-            let distinct = SEPARATE.is_match(text);
-            if distinct && scope.0[1] == 0 {
-                // Explicitly distinct, but no incident number to disambiguate it.
-                scope.0[1] = u64::MAX;
-            }
-            let inherited = context.push(text, scope, |mut parent, child| {
-                parent.include(child);
-                parent
-            });
-            if let Some(parent) = inherited {
-                scope.include(parent);
-            }
-            // A continuation without its own qualifier belongs to the
-            // current paragraph. Never carry identity past a blank or heading.
-            if text.starts_with('#') {
-                paragraph = Scope::default();
-            } else if scope.is_qualified() {
-                paragraph = scope;
-            } else {
-                scope = paragraph;
-            }
-            // A standalone separation notice may include punctuation.
-            if distinct && !text.starts_with('#') && !text.contains([':', '：']) {
-                context.caption = Some(scope);
-            }
             for (markers, key) in events.markers.iter_mut().zip(scope.0) {
                 if key != 0 {
                     let conflict =
@@ -249,8 +270,7 @@ impl<'a> Events<'a> {
                     return None;
                 }
                 let (src, range) = cases.nodes.get(id)?.1.sources.first()?.rsplit_once('#')?;
-                let (first, last) =
-                    crate::vault::source_line_bounds(range, self.lines.len()).ok()?;
+                let (first, last) = crate::vault::source_line_bounds(range, self.lines).ok()?;
                 let scope = self.scope(first, last);
                 (src == path && scope.is_qualified()).then(|| (id.clone(), scope))
             })
@@ -280,9 +300,7 @@ impl<'a> Events<'a> {
                 let scope = current.get(label)?;
                 let (path, _) = by_id[id].sources.first()?.rsplit_once('#')?;
                 let old = (evidence.peer)(path).and_then(|state| state.events.get(id));
-                scope
-                    .conflicts(old.copied().unwrap_or_default())
-                    .then_some(id)
+                (!scope.compatible_report(old.copied().unwrap_or_default())).then_some(id)
             })
             .collect()
     }
@@ -291,6 +309,7 @@ impl<'a> Events<'a> {
     // third incident cannot split two mentions of the same incident.
     pub(super) fn groups<'b>(
         &self,
+        structure: &Structure,
         nodes: &mut [&'b OrganizerNode],
     ) -> Vec<Vec<&'b OrganizerNode>> {
         nodes.sort_unstable_by_key(|n| (n.line_start, n.line_end, n.key.as_str()));
@@ -305,11 +324,11 @@ impl<'a> Events<'a> {
                 previous.filter(|&i: &usize| {
                     let (prior, group) = &groups[i];
                     (scope.0[1] != 0 && scope.0[1] == prior.0[1])
-                        || self.same_reference(group.last().unwrap(), n)
+                        || Self::same_reference(structure, group.last().unwrap(), n)
                 })
             });
             let index = known
-                .filter(|&i| !groups[i].0.conflicts(scope))
+                .filter(|&i| groups[i].0.compatible_report(scope))
                 .unwrap_or_else(|| {
                     groups.push((Scope::default(), Vec::new()));
                     groups.len() - 1
@@ -317,7 +336,7 @@ impl<'a> Events<'a> {
             let (evidence, group) = &mut groups[index];
             evidence.include(scope);
             group.push(n);
-            if scope.0[1] != 0 && !scope.0.contains(&u64::MAX) {
+            if scope.0[1] != 0 && !scope.ambiguous() {
                 incidents.insert(scope, index);
             }
             previous = Some(index);
@@ -325,7 +344,11 @@ impl<'a> Events<'a> {
         groups.into_iter().map(|(_, group)| group).collect()
     }
 
-    fn same_reference(&self, earlier: &OrganizerNode, later: &OrganizerNode) -> bool {
+    fn same_reference(
+        structure: &Structure,
+        earlier: &OrganizerNode,
+        later: &OrganizerNode,
+    ) -> bool {
         if earlier.line_start == later.line_start && earlier.line_end == later.line_end {
             return earlier.topic.trim() == later.topic.trim();
         }
@@ -337,14 +360,14 @@ impl<'a> Events<'a> {
             ).unwrap()
         });
         let text = earlier.content.trim();
-        earlier.line_end.checked_add(1) == Some(later.line_start)
-            && self
-                .lines
-                .get(earlier.line_end.saturating_sub(1))
-                .is_some_and(|l| l.contains(text))
-            && self
-                .lines
-                .get(later.line_start.saturating_sub(1))
+        let from = earlier.line_end.saturating_sub(1);
+        let to = later.line_start.saturating_sub(1);
+        from + 1 == to
+            && structure.quoted.get(from) == structure.quoted.get(to)
+            && structure.prose.get(from).is_some_and(|l| l.contains(text))
+            && structure
+                .prose
+                .get(to)
                 .and_then(|s| s.split_once(text))
                 .is_some_and(|(prefix, _)| REFERENCE.is_match(prefix))
     }

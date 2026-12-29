@@ -86,6 +86,15 @@ impl Vault {
         tx.0.db.check_index_version()?;
         let before = tx.0.db.connection().total_changes();
         let result = apply(tx.0)?;
+        let mut projection_changed = false;
+        if let Some(batch) = &tx.0.pending_files {
+            for path in batch.changed_sources() {
+                projection_changed |= tx.0.refresh_causes(path)?;
+            }
+        }
+        if projection_changed {
+            tx.0.sync_what_if_branches()?;
+        }
         // Compare within the outermost transaction only. A nested sync, including
         // branch replay, participates in its caller's single atomic revision.
         if tx.0.db.connection().total_changes() != before {
@@ -94,7 +103,8 @@ impl Vault {
                     .as_ref()
                     .map(|batch| (batch.affects_graph(), batch.affects_files()))
                     .unwrap_or((true, true));
-            tx.0.db.advance_project_revision(graph, files)?;
+            tx.0.db
+                .advance_project_revision(graph || projection_changed, files)?;
         }
         tx.0.db.connection().execute_batch("COMMIT")?;
         Ok(result)
@@ -103,7 +113,7 @@ impl Vault {
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
         self.with_index_transaction(|vault| {
             let mode = vault.active_mode_schema()?;
-            vault.sync_all_inner(&mode)
+            vault.sync_all_inner(&mode, true)
         })
     }
 
@@ -111,10 +121,19 @@ impl Vault {
         self.invalidate_mode_cache();
         let mode = self.active_mode_schema()?;
         self.db.reset_derived_schema(&mode)?;
-        self.sync_all_inner(&mode)
+        self.sync_all_inner(&mode, true)
     }
 
-    fn sync_all_inner(&mut self, mode: &ModeSchema) -> Result<(usize, usize)> {
+    pub(super) fn sync_for_extraction(&mut self, path: &str) -> Result<()> {
+        self.with_index_transaction(|vault| {
+            let mode = vault.active_mode_schema()?;
+            vault.refresh_causes(path)?;
+            vault.sync_all_inner(&mode, false)?;
+            Ok(())
+        })
+    }
+
+    fn sync_all_inner(&mut self, mode: &ModeSchema, check_sources: bool) -> Result<(usize, usize)> {
         let (mut cases_forgotten, mut principles_forgotten) = (0usize, 0usize);
         for rel_path in self.db.indexed_document_paths()? {
             let physical = Self::resolve_rel_path_in_root(&self.root, &rel_path)
@@ -144,6 +163,9 @@ impl Vault {
             }
         }
 
+        if check_sources || cases_synced > 0 {
+            self.refresh_all_causes(cases_synced > 0)?;
+        }
         self.sync_what_if_branches_inner(mode)?;
 
         Ok((cases_synced, principles_synced))
@@ -244,7 +266,14 @@ impl Vault {
         });
 
         if rel_path.starts_with("sources/") {
-            Ok(false)
+            if !replay_what_if {
+                return Ok(false);
+            }
+            let changed = self.refresh_causes(&rel_path)?;
+            if changed {
+                self.sync_what_if_branches_inner(mode)?;
+            }
+            Ok(changed)
         } else if rel_path.starts_with("principles/") {
             let doc = parse_principles_markdown(&raw)?;
             self.db
@@ -269,8 +298,9 @@ impl Vault {
             let doc = parse_case_markdown(&raw)?;
             let changed =
                 self.db
-                    .sync_case_doc(&rel_path, content_hash.to_hex().as_str(), &doc, mode)?;
+                    .index_case_doc(&rel_path, content_hash.to_hex().as_str(), &doc, mode)?;
             if changed && replay_what_if {
+                self.refresh_all_causes(true)?;
                 self.sync_what_if_branches_inner(mode)?;
             }
             Ok(changed)

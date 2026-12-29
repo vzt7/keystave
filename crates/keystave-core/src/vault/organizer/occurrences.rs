@@ -10,13 +10,10 @@ use super::{
 mod junctions;
 mod scope;
 pub use junctions::{OrganizerContinuation, OrganizerJunctions};
-pub(super) use scope::{Events, Scope};
+pub(super) use scope::{Events, Scope, Sections};
 
 type Label<'a> = (String, &'a str);
 type Role<'a> = Vec<(bool, &'a str)>;
-type Location<'a> = (&'a str, usize, usize, Role<'a>);
-type Prior<'a, 'b> = (Label<'a>, &'b str, &'b str, Role<'a>);
-
 // Local neighbors distinguish repeated occurrences even when the same
 // generic label occurs twice as an effect (or twice as a cause) on one
 // line. Proposal keys and input order may both change on a replay.
@@ -46,99 +43,95 @@ fn roles<'a>(
     roles
 }
 
-pub(super) struct Reports<'a, 'b> {
-    separate: BTreeSet<Label<'a>>,
-    roles: BTreeMap<&'a str, Role<'a>>,
-    prior: BTreeMap<Prior<'a, 'b>, &'a OrganizerContextNode>,
+#[derive(Default)]
+pub(super) struct Reports<'a> {
+    occurrences: BTreeMap<&'a str, (usize, Option<&'a OrganizerContextNode>)>,
 }
 
-impl<'a, 'b> Reports<'a, 'b> {
+impl<'a> Reports<'a> {
     pub(super) fn new(
         proposal: &'a OrganizerProposal,
         context: &'a [OrganizerContextNode],
-        cases: &'b Cases,
-        verified: &'b Verified,
+        cases: &Cases,
+        verified: &Verified,
         events: &Events<'_>,
     ) -> Self {
-        let mut separate = BTreeSet::new();
-        let mut first = BTreeMap::new();
-        let mut duplicates = Vec::new();
+        let mut reports = Self::default();
+        let mut labels = BTreeMap::<Label, Vec<_>>::new();
         for n in &proposal.nodes {
-            let label = (normalize_kind(&n.kind), n.content.trim());
-            let previous = *first.entry(label.clone()).or_insert(n);
-            if previous.key != n.key {
-                duplicates.push((label, previous, n));
-            }
+            labels
+                .entry((normalize_kind(&n.kind), n.content.trim()))
+                .or_default()
+                .push(n);
         }
-        let mut current = BTreeMap::new();
-        if !duplicates.is_empty() {
-            current = roles(
-                proposal
-                    .nodes
-                    .iter()
-                    .map(|n| (n.key.as_str(), n.content.as_str(), n.edges.as_slice())),
-            );
-            for (label, previous, n) in duplicates {
-                if (current.contains_key(previous.key.as_str())
-                    || current.contains_key(n.key.as_str()))
-                    && !separate.contains(&label)
-                    && !events.same_event(previous, n)
-                {
-                    separate.insert(label);
+        labels.retain(|_, v| v.len() > 1);
+        if labels.is_empty() {
+            return reports;
+        }
+        let mut current = roles(
+            proposal
+                .nodes
+                .iter()
+                .map(|n| (n.key.as_str(), n.content.as_str(), n.edges.as_slice())),
+        );
+        let mut previous = roles(
+            context
+                .iter()
+                .filter(|p| p.owned)
+                .map(|n| (n.id.as_str(), n.content.as_str(), n.edges.as_slice())),
+        );
+        let mut prior = BTreeMap::new();
+        for p in context.iter().filter(|p| p.owned) {
+            let label = (p.kind.clone(), p.content.as_str());
+            if labels.contains_key(&label) {
+                if let Some(range) = verified.citations.get(&p.id).and_then(|s| {
+                    crate::vault::source_line_bounds(s.rsplit_once('#')?.1, usize::MAX).ok()
+                }) {
+                    let role = previous.remove(p.id.as_str()).unwrap_or_default();
+                    prior.insert((label, cases.topic_of(&p.id), range, role), p);
                 }
             }
         }
-        let mut prior = BTreeMap::new();
-        if !separate.is_empty() {
-            let mut previous = roles(
-                context
-                    .iter()
-                    .filter(|p| p.owned)
-                    .map(|n| (n.id.as_str(), n.content.as_str(), n.edges.as_slice())),
-            );
-            for p in context.iter().filter(|p| p.owned) {
-                let label = (p.kind.clone(), p.content.as_str());
-                if separate.contains(&label) {
-                    if let Some(range) = verified.citations.get(&p.id) {
-                        prior.insert(
-                            (
-                                label,
-                                cases.topic_of(&p.id),
-                                range.as_str(),
-                                previous.remove(p.id.as_str()).unwrap_or_default(),
-                            ),
-                            p,
-                        );
+        for (label, mut points) in labels {
+            if !points.iter().any(|n| current.contains_key(n.key.as_str())) {
+                continue;
+            }
+            let groups = events.groups(&mut points);
+            if groups.len() == 1 {
+                continue;
+            }
+            for group in groups {
+                let mut role = Vec::new();
+                let first = group[0];
+                let mut last = first.line_end;
+                for n in &group {
+                    last = last.max(n.line_end);
+                    if let Some(peers) = current.remove(n.key.as_str()) {
+                        role.extend(peers);
                     }
                 }
+                role.sort_unstable();
+                role.dedup();
+                // Match the same combined citation and neighbors the writer
+                // committed, even if the proposal keys have changed.
+                let range = (first.line_start, last);
+                let existing = prior
+                    .get(&(label.clone(), first.topic.trim(), range, role))
+                    .copied();
+                let index = reports.occurrences.len();
+                for n in group {
+                    reports.occurrences.insert(&n.key, (index, existing));
+                }
             }
         }
-        Self {
-            separate,
-            prior,
-            roles: current,
-        }
+        reports
     }
 
-    pub(super) fn location(&self, label: &Label<'_>, n: &'a OrganizerNode) -> Option<Location<'a>> {
-        self.separate
-            .contains(label)
-            .then(|| (n.topic.trim(), n.line_start, n.line_end, self.role(n)))
-    }
-
-    fn role(&self, n: &OrganizerNode) -> Role<'a> {
-        self.roles.get(n.key.as_str()).cloned().unwrap_or_default()
-    }
-
-    pub(super) fn at(
+    pub(super) fn lookup(
         &self,
-        label: Label<'_>,
         n: &OrganizerNode,
-        path: &str,
-    ) -> Option<&'a OrganizerContextNode> {
-        self.prior
-            .get(&(label, n.topic.trim(), &n.citation(path), self.role(n)))
-            .copied()
+    ) -> Option<(usize, Option<&'a OrganizerContextNode>)> {
+        self.occurrences.get(n.key.as_str()).copied()
     }
 }
 

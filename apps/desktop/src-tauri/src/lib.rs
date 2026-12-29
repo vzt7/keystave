@@ -1093,6 +1093,9 @@ impl TauriHostBridge {
                 let res = wb.undo_last_mutation(p.mutation_id)?;
                 if let Ok(mut queue) = organizer::open(wb, None) {
                     queue.follow_undo(wb, &res.undo.mutation_id)?;
+                    if res.undo.file_path.starts_with("cases/") {
+                        queue.follow_cause_undo(wb.vault.as_ref().context("No project")?)?;
+                    }
                 }
                 Ok(serde_json::to_value(res)?)
             }

@@ -28,7 +28,11 @@ pub(super) enum CaseWrite<'a> {
     Promotion(Vec<AstNode>),
     /// The organizer inspected this exact case (or its absence) before
     /// deciding which nodes and edges were still safe to update.
-    Organizer(Option<&'a str>, &'a CauseRecords),
+    Organizer(
+        Option<&'a str>,
+        &'a CauseRecords,
+        &'a std::collections::BTreeMap<String, crate::ast::CauseProofs>,
+    ),
 }
 
 struct WrittenUpsert {
@@ -115,6 +119,7 @@ impl Vault {
         &mut self,
         requests: impl IntoIterator<Item = (UpsertCaseRequest, Option<&'a str>)>,
         records: &CauseRecords,
+        proofs: &std::collections::BTreeMap<String, crate::ast::CauseProofs>,
     ) -> Result<Option<String>> {
         let mut requests = requests.into_iter();
         let Some((first, before)) = requests.next() else {
@@ -122,12 +127,20 @@ impl Vault {
         };
         let start = Instant::now();
         self.validate_tool_sources(&first)?;
-        let mut written =
-            self.write_main(&first, false, None, CaseWrite::Organizer(before, records))?;
+        let mut written = self.write_main(
+            &first,
+            false,
+            None,
+            CaseWrite::Organizer(before, records, proofs),
+        )?;
         for (req, before) in requests {
             self.validate_tool_sources(&req)?;
-            let other =
-                self.write_main(&req, false, None, CaseWrite::Organizer(before, records))?;
+            let other = self.write_main(
+                &req,
+                false,
+                None,
+                CaseWrite::Organizer(before, records, proofs),
+            )?;
             written.snapshots.extend(other.snapshots);
             written.upserted_node_ids.extend(other.upserted_node_ids);
         }
@@ -195,7 +208,7 @@ impl Vault {
             primary_rel_path = rel_path.clone();
 
             let previous_markdown = read_optional(&case_file)?;
-            if matches!(write, CaseWrite::Organizer(before,_) if before != previous_markdown.as_deref())
+            if matches!(write, CaseWrite::Organizer(before,..) if before != previous_markdown.as_deref())
             {
                 return Err(KeystaveError::InvalidInput(format!(
                     "Write conflict: {rel_path} changed while organizing"
@@ -247,7 +260,10 @@ impl Vault {
                             edit,
                             req.allow_replace_edges,
                         )?;
-                        if let CaseWrite::Organizer(_, records) = &write {
+                        if let CaseWrite::Organizer(_, records, proofs) = &write {
+                            if let Some(stamps) = proofs.get(&ast.id) {
+                                ast.cause_proofs.extend(stamps.clone());
+                            }
                             if let Some(items) = records.get(&ast.id) {
                                 ast.inactive_causes.clone_from(items);
                             }

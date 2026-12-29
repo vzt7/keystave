@@ -200,6 +200,7 @@ impl Vault {
         }
         // Replay once, after every mainline change (including deletions) is indexed.
         if cases_changed || mode_files_restored {
+            self.refresh_all_causes(cases_changed)?;
             self.sync_what_if_branches()?;
         }
         if let Some((req, _)) = legacy_branch {

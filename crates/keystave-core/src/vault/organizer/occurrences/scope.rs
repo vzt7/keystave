@@ -10,11 +10,11 @@ use std::{
     sync::LazyLock,
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Scope([u64; 4]);
 
 impl Scope {
-    fn parse(line: &str) -> Self {
+    pub(in crate::vault::organizer) fn parse(line: &str) -> Self {
         // Site, event, numbered equipment, calendar date. Unlike free-form
         // topic names, these can rule out a same-event match unambiguously.
         static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
@@ -29,11 +29,20 @@ impl Scope {
         for m in MARKERS.captures_iter(line) {
             if let Some((i, Some(value))) = m.iter().skip(1).enumerate().find(|(_, v)| v.is_some())
             {
-                let value = value
+                let mut value = value
                     .as_str()
                     .split_whitespace()
                     .collect::<String>()
                     .to_ascii_lowercase();
+                // Normalize a calendar date once, before comparing or persisting it.
+                if i == 3 {
+                    let mut fields = value.split(['-', '/', '.', '年', '月']);
+                    if let (Some(y), Some(m), Some(d)) =
+                        (fields.next(), fields.next(), fields.next())
+                    {
+                        value = format!("{y}-{m:0>2}-{d:0>2}");
+                    }
+                }
                 let key = u64::from_le_bytes(
                     blake3::hash(value.as_bytes()).as_bytes()[..8]
                         .try_into()
@@ -49,11 +58,23 @@ impl Scope {
         result
     }
 
-    pub(super) fn conflicts(self, other: Self) -> bool {
-        self.0
-            .into_iter()
-            .zip(other.0)
-            .any(|(a, b)| a == u64::MAX || b == u64::MAX || (a != 0 && b != 0 && a != b))
+    pub(in super::super) fn is_qualified(self) -> bool {
+        self != Self::default()
+    }
+
+    pub(in super::super) fn include(&mut self, other: Self) {
+        for (old, new) in self.0.iter_mut().zip(other.0) {
+            if *old == 0 {
+                *old = new;
+            } else if new != 0 && *old != new {
+                *old = u64::MAX;
+            }
+        }
+    }
+
+    pub(in crate::vault::organizer) fn conflicts(mut self, other: Self) -> bool {
+        self.include(other);
+        self.0.contains(&u64::MAX)
     }
 }
 
@@ -82,72 +103,116 @@ struct Marker {
     conflict: usize,
 }
 
-// Parse each cited row once for local aliases, old account lookup, and
-// the next checkpoint. Uncited rows and notes without causes cost no scan.
+// Both the evidence locator and occurrence matching must assign a passage to
+// the same Markdown section. A bare caption qualifies one nonblank row.
+pub(in super::super) struct Sections<T> {
+    headings: Vec<(usize, T)>,
+    caption: Option<T>,
+}
+
+impl<T> Default for Sections<T> {
+    fn default() -> Self {
+        Self {
+            headings: Vec::new(),
+            caption: None,
+        }
+    }
+}
+
+impl<T: Copy> Sections<T> {
+    pub(in super::super) fn push(
+        &mut self,
+        line: &str,
+        value: T,
+        combine: impl Fn(T, T) -> T,
+    ) -> Option<T> {
+        let title = line.trim_start_matches('#');
+        let level = line.len() - title.len();
+        let heading = (1..=6).contains(&level) && title.starts_with(char::is_whitespace);
+        if heading {
+            self.headings
+                .truncate(self.headings.partition_point(|(l, _)| *l < level));
+            self.caption = None;
+        }
+        let parent = self.headings.last().map(|(_, key)| *key);
+        let context = self.caption.take().or(parent);
+        let nested = || parent.map_or(value, |p| combine(p, value));
+        if heading {
+            self.headings.push((level, nested()));
+        } else if line
+            .trim_end_matches([':', '：'])
+            .chars()
+            .all(|c| c.is_alphanumeric() || c.is_whitespace())
+        {
+            self.caption = Some(nested());
+        }
+        context
+    }
+}
+
 pub(in super::super) struct Events<'a> {
-    lines: &'a [&'a str],
+    lines: Vec<&'a str>,
     markers: [Vec<Marker>; 4],
-    separate: Vec<usize>,
 }
 
 impl<'a> Events<'a> {
-    pub(in super::super) fn new(
-        proposal: &OrganizerProposal,
-        verified: &super::Verified,
-        lines: &'a [&'a str],
-        prior: bool,
-    ) -> Self {
+    pub(in super::super) fn index(lines: &[&'a str]) -> Self {
         static SEPARATE: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)另一起|(?:另[一次]|独立|不同)(?:的)?(?:事故|事件|故障)|\b(?:separate|different|unrelated|another) (?:incident|event|fault)\b").unwrap()
+            Regex::new(r"(?i)另一起|(?:另[一次]|独立|不同|(?:非|不是)同一)(?:的)?(?:事故|事件|故障)|\b(?:separate|different|unrelated|another|not\s+(?:the\s+)?same)\s+(?:incident|event|fault)\b").unwrap()
         });
         let mut events = Self {
-            lines,
+            lines: lines.to_vec(),
             markers: Default::default(),
-            separate: Vec::new(),
         };
-        let mut ranges = Vec::new();
-        if proposal
-            .nodes
-            .iter()
-            .any(|n| n.edges.iter().any(|e| e.relation == "causes"))
-        {
-            ranges.extend(proposal.nodes.iter().map(|n| (n.line_start, n.line_end)));
-        }
-        if prior {
-            ranges.extend(verified.citations.values().filter_map(|s| {
-                crate::vault::source_line_bounds(s.rsplit_once('#')?.1, lines.len()).ok()
-            }));
-        }
-        ranges.sort_unstable();
-        let mut read = 0;
-        for (first, last) in ranges {
-            if first == 0 || first > last || last > lines.len() {
+        let mut context = Sections::<Scope>::default();
+        let mut paragraph = Scope::default();
+        for (i, line) in lines.iter().enumerate() {
+            let text = line.trim();
+            if text.is_empty() {
+                paragraph = Scope::default();
                 continue;
             }
-            for row in first.max(read + 1)..=last {
-                if SEPARATE.is_match(lines[row - 1]) {
-                    events.separate.push(row);
-                }
-                for (markers, key) in events
-                    .markers
-                    .iter_mut()
-                    .zip(Scope::parse(lines[row - 1]).0)
-                {
-                    if key != 0 {
-                        let conflict =
-                            markers
-                                .last()
-                                .map_or(0, |m| if m.key == key { m.conflict } else { m.row });
-                        markers.push(Marker { row, key, conflict });
-                    }
+            let row = i + 1;
+            let mut scope = Scope::parse(text);
+            let distinct = SEPARATE.is_match(text);
+            if distinct && scope.0[1] == 0 {
+                // Explicitly distinct, but no incident number to disambiguate it.
+                scope.0[1] = u64::MAX;
+            }
+            let inherited = context.push(text, scope, |mut parent, child| {
+                parent.include(child);
+                parent
+            });
+            if let Some(parent) = inherited {
+                scope.include(parent);
+            }
+            // A continuation without its own qualifier belongs to the
+            // current paragraph. Never carry identity past a blank or heading.
+            if text.starts_with('#') {
+                paragraph = Scope::default();
+            } else if scope.is_qualified() {
+                paragraph = scope;
+            } else {
+                scope = paragraph;
+            }
+            // A standalone separation notice may include punctuation.
+            if distinct && !text.starts_with('#') && !text.contains([':', '：']) {
+                context.caption = Some(scope);
+            }
+            for (markers, key) in events.markers.iter_mut().zip(scope.0) {
+                if key != 0 {
+                    let conflict =
+                        markers
+                            .last()
+                            .map_or(0, |m| if m.key == key { m.conflict } else { m.row });
+                    markers.push(Marker { row, key, conflict });
                 }
             }
-            read = read.max(last);
         }
         events
     }
 
-    fn scope(&self, first: usize, last: usize) -> Scope {
+    pub(in super::super) fn scope(&self, first: usize, last: usize) -> Scope {
         Scope(std::array::from_fn(|i| {
             let rows = &self.markers[i];
             let end = rows.partition_point(|m| m.row <= last);
@@ -187,7 +252,7 @@ impl<'a> Events<'a> {
                 let (first, last) =
                     crate::vault::source_line_bounds(range, self.lines.len()).ok()?;
                 let scope = self.scope(first, last);
-                (src == path && scope != Scope::default()).then(|| (id.clone(), scope))
+                (src == path && scope.is_qualified()).then(|| (id.clone(), scope))
             })
             .collect()
     }
@@ -203,17 +268,10 @@ impl<'a> Events<'a> {
         let mut current = BTreeMap::new();
         for n in &proposal.nodes {
             if let Some(&label) = matches.get(n.key.as_str()) {
-                let scope = self.scope(n.line_start, n.line_end);
-                if scope != Scope::default() {
-                    current
-                        .entry(label)
-                        .and_modify(|old: &mut Scope| {
-                            if old.conflicts(scope) {
-                                *old = Scope([u64::MAX; 4]);
-                            }
-                        })
-                        .or_insert(scope);
-                }
+                current
+                    .entry(label)
+                    .or_insert_with(Scope::default)
+                    .include(self.scope(n.line_start, n.line_end));
             }
         }
         labels
@@ -221,47 +279,64 @@ impl<'a> Events<'a> {
             .filter_map(|(&id, &label)| {
                 let scope = current.get(label)?;
                 let (path, _) = by_id[id].sources.first()?.rsplit_once('#')?;
-                let old = (evidence.peer)(path)?.events.get(id)?;
-                scope.conflicts(*old).then_some(id)
+                let old = (evidence.peer)(path).and_then(|state| state.events.get(id));
+                scope
+                    .conflicts(old.copied().unwrap_or_default())
+                    .then_some(id)
             })
             .collect()
     }
 
-    // Distinct keys that would otherwise create a new path need an explicit
-    // co-reference. A repeated generic label alone cannot connect two incidents.
-    pub(super) fn same_event(&self, first: &OrganizerNode, second: &OrganizerNode) -> bool {
-        let (earlier, later) = if first.line_start < second.line_start {
-            (first, second)
-        } else {
-            (second, first)
-        };
-        let text = first.content.trim();
-        let sa = self.scope(earlier.line_start, earlier.line_end);
-        let sb = self.scope(later.line_start, later.line_end);
-        if sa.conflicts(sb) {
-            return false;
+    // Group repeated mentions by occurrence, not by label. An incompatible
+    // third incident cannot split two mentions of the same incident.
+    pub(super) fn groups<'b>(
+        &self,
+        nodes: &mut [&'b OrganizerNode],
+    ) -> Vec<Vec<&'b OrganizerNode>> {
+        nodes.sort_unstable_by_key(|n| (n.line_start, n.line_end, n.key.as_str()));
+        let mut groups: Vec<(Scope, Vec<&OrganizerNode>)> = Vec::new();
+        let mut incidents = BTreeMap::<Scope, usize>::new();
+        let mut previous = None;
+        for &n in nodes.iter() {
+            let scope = self.scope(n.line_start, n.line_end);
+            // Compare against the accumulated evidence. A less specific
+            // middle mention cannot bridge two incompatible sites.
+            let known = incidents.get(&scope).copied().or_else(|| {
+                previous.filter(|&i: &usize| {
+                    let (prior, group) = &groups[i];
+                    (scope.0[1] != 0 && scope.0[1] == prior.0[1])
+                        || self.same_reference(group.last().unwrap(), n)
+                })
+            });
+            let index = known
+                .filter(|&i| !groups[i].0.conflicts(scope))
+                .unwrap_or_else(|| {
+                    groups.push((Scope::default(), Vec::new()));
+                    groups.len() - 1
+                });
+            let (evidence, group) = &mut groups[index];
+            evidence.include(scope);
+            group.push(n);
+            if scope.0[1] != 0 && !scope.0.contains(&u64::MAX) {
+                incidents.insert(scope, index);
+            }
+            previous = Some(index);
         }
-        if first.line_start == second.line_start && first.line_end == second.line_end {
-            // Preserve ordinary same-passage deduplication. Query the
-            // explicit separators once per range, never scan the entire
-            // citation again for every repeated label.
-            let i = self.separate.partition_point(|&row| row < first.line_start);
-            return first.topic.trim() == second.topic.trim()
-                && self.separate.get(i).is_none_or(|&row| row > first.line_end);
+        groups.into_iter().map(|(_, group)| group).collect()
+    }
+
+    fn same_reference(&self, earlier: &OrganizerNode, later: &OrganizerNode) -> bool {
+        if earlier.line_start == later.line_start && earlier.line_end == later.line_end {
+            return earlier.topic.trim() == later.topic.trim();
         }
-        if earlier.line_end >= later.line_start {
-            return false;
-        }
-        // The same incident number is sufficient across headings. A textual
-        // reference must be local, otherwise the antecedent may be unrelated.
-        if sa.0[1] != 0 && sa.0[1] == sb.0[1] {
-            return true;
-        }
+        // Only an affirmative reference at the start of a clause can
+        // identify the previous mention. A substring can be under negation.
         static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-        r"(?i)(?:同次|同一|本次|上述)(?:事故|事件|故障)|\b(?:the )?same (?:incident|event|fault)\b"
-    ).unwrap()
+                r"(?i)(?:^|[，,。;；:：])\s*(?:(?:同次|同一|本次|上述)(?:事故|事件|故障)|(?:the )?same (?:incident|event|fault)\b)"
+            ).unwrap()
         });
+        let text = earlier.content.trim();
         earlier.line_end.checked_add(1) == Some(later.line_start)
             && self
                 .lines

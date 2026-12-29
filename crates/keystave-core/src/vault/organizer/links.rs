@@ -1,6 +1,8 @@
 //! Reconcile a batch of cross-document candidates. The model can name only
 //! edges. Node fields and the existing edge set always come from Markdown.
 
+mod undo;
+
 use super::{
     digest, fingerprint, invalid, positive_group, read_optional, source_path_guard, AstNode, Cases,
     OrganizerContextNode, OrganizerEdge, OrganizerState, Result, UpsertNodeInput, Vault,
@@ -79,10 +81,10 @@ impl Vault {
             return Ok(pairs);
         }
         let mut sql = self.db.connection().prepare_cached(
-            "SELECT target_id, source_id FROM edges
+            "SELECT target_id, source_id FROM organizer_edges
              WHERE branch_id='main' AND polarity='positive' AND relation='CAUSES'
              AND source_id IN (SELECT value FROM json_each(?1))
-             UNION ALL SELECT target_id, source_id FROM edges
+             UNION ALL SELECT target_id, source_id FROM organizer_edges
              WHERE branch_id='main' AND polarity='positive' AND relation='CAUSES'
              AND target_id IN (SELECT value FROM json_each(?1))",
         )?;
@@ -111,12 +113,12 @@ impl Vault {
         // conclusion, which is the node carrying the Markdown reference.
         let mut stmt = self.db.connection().prepare_cached(
             "SELECT target_id AS owner, lower(relation) AS kind, source_id AS ref
-             FROM edges WHERE branch_id='main' AND polarity='positive'
+             FROM organizer_edges WHERE branch_id='main' AND polarity='positive'
                AND relation IN ('CAUSES','SUPPORTS')
                AND source_id IN (SELECT value FROM json_each(?1))
              UNION ALL
              SELECT source_id, lower(relation), target_id
-             FROM edges WHERE branch_id='main' AND polarity='positive'
+             FROM organizer_edges WHERE branch_id='main' AND polarity='positive'
                AND relation IN ('DEPENDS_ON','LINKS')
                AND target_id IN (SELECT value FROM json_each(?1))
              ORDER BY owner, kind, ref",
@@ -245,7 +247,7 @@ impl Vault {
         expected: &BTreeMap<String, String>,
     ) -> Result<BTreeSet<(String, String)>> {
         let mut stmt = self.db.connection().prepare_cached(
-            "SELECT source_id,target_id FROM edges WHERE branch_id='main' AND polarity='positive'
+            "SELECT source_id,target_id FROM organizer_edges WHERE branch_id='main' AND polarity='positive'
              AND source_id IN (SELECT key FROM json_each(?1))
              AND target_id IN (SELECT key FROM json_each(?1))",
         )?;
@@ -292,6 +294,33 @@ impl Vault {
         retired: &[OrganizerLink],
         decisions: &[(super::OrganizerCauseReview, bool)],
     ) -> Result<BTreeMap<String, OrganizerState>> {
+        self.resolve_batch(states, expected, links, retired, decisions, None)
+    }
+
+    /// Only the host can bind a repeated event to a directed continuation.
+    /// Its node is included in the lease but never added to the model reply.
+    pub fn resolve_organizer_links_with_witnesses(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        links: &[OrganizerLink],
+        retired: &[OrganizerLink],
+        decisions: &[(super::OrganizerCauseReview, bool)],
+        witnesses: BTreeMap<(String, String), String>,
+    ) -> Result<BTreeMap<String, OrganizerState>> {
+        self.resolve_batch(states, expected, links, retired, decisions, Some(witnesses))
+    }
+
+    fn resolve_batch(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        links: &[OrganizerLink],
+        retired: &[OrganizerLink],
+        decisions: &[(super::OrganizerCauseReview, bool)],
+        automatic: Option<BTreeMap<(String, String), String>>,
+    ) -> Result<BTreeMap<String, OrganizerState>> {
+        let manual = automatic.is_none();
         use crate::ast::CauseStatus;
         let paths = owners(states)?;
         self.with_write_batch(|vault| {
@@ -304,6 +333,7 @@ impl Vault {
                     .map(String::as_str)
                     .filter(|id| paths.contains_key(*id)),
             )?;
+            cases.witnesses = automatic.unwrap_or_default();
             let managed = &cases.nodes;
             for (id, revision) in expected {
                 let node = vault
@@ -365,6 +395,34 @@ impl Vault {
                     .records
                     .entry(effect.clone())
                     .or_insert_with(|| old.inactive_causes.clone());
+                if manual && *keep {
+                    cases.confirmed.insert((effect.clone(), cause.clone()));
+                }
+                if claim.is_projected() {
+                    if !manual
+                        || vault.projected_revision(effect, cause)?.as_ref()
+                            != Some(&claim.revision)
+                    {
+                        return Err(invalid("causal decision expired"));
+                    }
+                    let input = updates
+                        .entry(effect.clone())
+                        .or_insert_with(|| old.to_upsert_node_input());
+                    if !*keep {
+                        input
+                            .causes
+                            .retain(|id| id.trim_start_matches('#') != cause);
+                        records.push(crate::ast::InactiveCause {
+                            cause: cause.clone(),
+                            revision: digest(claim.revision.as_bytes()),
+                            status: CauseStatus::Withdrawn,
+                        });
+                        if states[paths[effect.as_str()]].omitted.contains(effect) {
+                            input.sources.clear();
+                        }
+                    }
+                    continue;
+                }
                 let pos = records
                     .iter()
                     .position(|r| {
@@ -383,6 +441,12 @@ impl Vault {
                     input.causes.push(cause.clone());
                     records.remove(pos);
                 } else {
+                    // No new citation is asserted by a withdrawal. Retain an
+                    // omitted point's historical anchor even after its line
+                    // was removed from the source.
+                    if states[paths[effect.as_str()]].omitted.contains(effect) {
+                        input.sources.clear();
+                    }
                     records[pos].status = CauseStatus::Withdrawn;
                 }
             }
@@ -405,6 +469,15 @@ impl Vault {
                 positive_group(input, &link.relation)?.push(link.target.clone());
             }
             let mut next = states.clone();
+            for (claim, _) in decisions {
+                let effect = &claim.effect;
+                let state = next.get_mut(paths[effect.as_str()]).unwrap();
+                state
+                    .pending_undo
+                    .entry(effect.clone())
+                    .or_default()
+                    .insert(state.fingerprints[effect].clone());
+            }
             if !updates.is_empty() {
                 let mut grouped = BTreeMap::<String, Vec<_>>::new();
                 let mut touched = BTreeMap::new();

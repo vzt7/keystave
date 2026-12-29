@@ -128,6 +128,12 @@ pub(super) fn open(wb: &WorkbenchController, request: Option<&OrganizerPayload>)
     Ok(queue)
 }
 
+fn current(wb: &mut WorkbenchController, request: Option<&OrganizerPayload>) -> Result<Queue> {
+    let mut queue = open(wb, request)?;
+    queue.refresh_reviews(wb.vault.as_mut().context("No project")?)?;
+    Ok(queue)
+}
+
 pub fn check_relay(wb: &WorkbenchController, token: &str, body: &Value) -> Result<()> {
     ensure!(allow_manual(wb), "Extraction paused");
     let effective = wb.resolve_byok_snapshot();
@@ -149,7 +155,7 @@ pub(super) fn enqueue(
 ) -> Result<Value> {
     let mut queue = bridge.with_controller(|wb| {
         origin.check(wb)?;
-        open(wb, Some(&p))
+        current(wb, Some(&p))
     })?;
     let sources = p.sources.as_deref().context("Missing selection")?;
     Ok(status(queue.enqueue(sources)?))
@@ -164,7 +170,7 @@ pub(super) fn poll(
 ) -> Result<Value> {
     let mut queue = bridge.with_controller(|wb| {
         origin.check(wb)?;
-        open(wb, Some(&p))
+        current(wb, Some(&p))
     })?;
     queue.prepare_model(bridge);
     let job = queue.poll(p.scan.unwrap_or(false))?;
@@ -280,7 +286,7 @@ pub(super) fn dispatch(
         || p.action == "decline"
         || p.action == "retry"
         || (p.action == "configure" && p.enabled == Some(true));
-    let mut queue = open(wb, gated.then_some(&p))?;
+    let mut queue = current(wb, gated.then_some(&p))?;
     match p.action.as_str() {
         "status" => {}
         "configure" => queue.configure_request(&p)?,
@@ -328,7 +334,9 @@ pub(super) fn dispatch(
             let token = p.token.as_deref().context("Missing job")?;
             let mut input = p.proposal.take().context("Missing proposal")?;
             if queue.is_link_job(token)? {
-                queue.apply_links(token, wb.vault.as_mut().context("No project")?, input)?;
+                let vault = wb.vault.as_mut().context("No project")?;
+                queue.apply_links(token, vault, input)?;
+                queue.refresh_reviews(vault)?;
                 return Ok(
                     json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}),
                 );
@@ -352,7 +360,7 @@ pub(super) fn dispatch(
                 .unwrap_or_default();
             let proposal = serde_json::from_value(input)?;
             let vault = wb.vault.as_mut().context("No project")?;
-            let mut committed = vault.apply_organizer_evidence(
+            let mut committed = vault.apply_organizer_with_deferred(
                 &job.path,
                 &job.content,
                 &job.state,
@@ -362,6 +370,7 @@ pub(super) fn dispatch(
                     corrections: &corrections,
                     peer: &|p| queue.authorized_peer(p),
                 },
+                &queue.deferred_for(&job.path),
             )?;
             queue.record_evidence(vault, token, &mut committed, concepts)?;
             let mut notes: Vec<_> = committed
@@ -385,6 +394,7 @@ pub(super) fn dispatch(
                 committed.edges,
                 committed.topics,
             )?;
+            queue.refresh_reviews(vault)?;
             return Ok(json!({"result":queue.status(),"snapshot":wb.snapshot_state_delta(known)?}));
         }
         _ => bail!("Unknown organizer action"),

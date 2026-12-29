@@ -59,7 +59,8 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 2. **2-space indented sub-items**:
    - Positive edges: `- <- causes: #id1, #id2`, `- <- supports: #id1`, `- <- depends_on: #id1`, `- -> links: #prin-001`
    - Negative edges: `- ! falsifies: #target1`, `- ! supersedes: #old1`
-   - Inactive cause metadata on the effect uses `- @cause-review: #<cause_id> <status> <revision>`. Status is `pending` or `withdrawn`. The revision is a hexadecimal BLAKE3 digest. The AST keeps these records separately from edge groups. They survive Markdown round trips and contribute no edges to the graph on sync or rebuild. An active cause keeps its ordinary `<- causes` syntax. See [correction handling](../arch/storage-and-bitemporal.md#31-automatic-extraction).
+   - Inactive cause metadata on the effect uses `- @cause-review: #<cause_id> <status> <revision>`. Status is `pending` or `withdrawn`. The revision is a hexadecimal BLAKE3 digest. The AST keeps these records separately from edge groups. They survive Markdown round trips and contribute no edges to the graph on sync or rebuild. An asserted cause keeps its ordinary `<- causes` syntax.
+   - On an organizer effect, `- @cause-proof: #<cause_id> <cause_stamp> <effect_stamp>` records two 64-hex passage stamps. Each includes a locator, offset, length and a content hash covering the section. Only a manual keep can bind a disputed passage to the applicable correction. The stamps do not introduce edges or grant writes. Older unstamped cases remain readable. See [correction handling](../arch/storage-and-bitemporal.md#31-automatic-extraction).
    - Source citation: `- @source: sources/<subpath>.{md,markdown,txt}[#L<start>[-L<end>]] ["<label>"]`
 
 ### 1.2 `principles/*.md` Syntax

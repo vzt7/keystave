@@ -118,38 +118,17 @@ impl Positions {
         let mut hashes = Vec::with_capacity(text.len());
         let mut sections = Vec::with_capacity(text.len());
         let mut starts = HashMap::<_, Vec<_>>::new();
-        let mut headings = Vec::<(usize, Hash)>::new();
-        let mut caption = None;
-        let nested = |parent: Option<Hash>, hash: Hash| {
-            parent.map_or(hash, |p| {
-                blake3::Hasher::new()
-                    .update(p.as_bytes())
-                    .update(hash.as_bytes())
-                    .finalize()
-            })
-        };
+        let mut context = super::occurrences::Sections::<Hash>::default();
         for (i, &line) in text.iter().enumerate() {
             let hash = blake3::hash(passage_line(line, true).as_bytes());
             hashes.push(hash);
             starts.entry(hash).or_default().push(i);
-            let title = line.trim_start_matches('#');
-            let level = line.len() - title.len();
-            if (1..=6).contains(&level) && title.starts_with(char::is_whitespace) {
-                // Identical subheadings under different plants are distinct.
-                headings.truncate(headings.partition_point(|(l, _)| *l < level));
-                let parent = headings.last().map(|(_, key)| *key);
-                sections.push(parent);
-                headings.push((level, nested(parent, hash)));
-                caption = None;
-            } else {
-                let section = headings.last().map(|(_, key)| *key);
-                sections.push(caption.or(section));
-                caption = line
-                    .trim_end_matches([':', '：'])
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c.is_whitespace())
-                    .then(|| nested(section, hash));
-            }
+            sections.push(context.push(line, hash, |parent, value| {
+                blake3::Hasher::new()
+                    .update(parent.as_bytes())
+                    .update(value.as_bytes())
+                    .finalize()
+            }));
         }
         let mut scoped = HashMap::<_, Vec<_>>::new();
         for (i, scope) in sections.iter().enumerate() {
@@ -258,6 +237,7 @@ pub(super) struct Verified {
 
 pub(super) struct SourceLines<'a> {
     positions: Positions,
+    pub(super) events: super::occurrences::Events<'a>,
     text: Vec<&'a str>,
     digest: String,
     nonblank: Vec<usize>,
@@ -277,19 +257,18 @@ impl<'a> SourceLines<'a> {
         Self {
             digest: normalized_digest(&text, false),
             positions: Positions::new(&text),
+            events: super::occurrences::Events::index(lines),
             text,
             nonblank,
         }
     }
 
-    /// Compare one-based physical lines. A title on only one side is
-    /// insufficient evidence of a conflict.
-    pub(super) fn same_section(&self, one: usize, two: usize) -> bool {
-        let section = |line| {
-            let i = self.nonblank.binary_search(&line).ok()?;
-            self.positions.sections[i]
-        };
-        !matches!((section(one), section(two)), (Some(a), Some(b)) if a != b)
+    pub(super) fn section(&self, line: usize) -> Option<Hash> {
+        self.positions.sections[self.nonblank.binary_search(&line).ok()?]
+    }
+
+    pub(super) fn physical_line(&self, index: usize) -> Option<usize> {
+        self.nonblank.get(index).copied()
     }
 
     pub(super) fn verify(
@@ -341,7 +320,10 @@ impl<'a> SourceLines<'a> {
                 matched.insert(range.as_str(), self.physical(location)?);
             }
         }
-        for (id, (_, node)) in &cases.nodes {
+        for id in old.fingerprints.keys() {
+            let Some((_, node)) = cases.nodes.get(id) else {
+                continue;
+            };
             if old.omitted.contains(id) {
                 continue;
             }
@@ -663,5 +645,75 @@ impl Verified {
             }
         }
         Ok(())
+    }
+}
+
+// A compact, relocatable stamp. The locator uses an uncommon line and
+// its section. The complete passage and the applicable denial are always
+// verified, even if the locator is unique.
+impl SourceLines<'_> {
+    pub(super) fn proof_span(&self, first: usize, last: usize) -> Span {
+        self.nonblank.partition_point(|&n| n < first)..self.nonblank.partition_point(|&n| n <= last)
+    }
+
+    pub(super) fn unchanged_context(&self, span: Span) -> bool {
+        span.into_iter().all(|i| {
+            let n = self.nonblank[i];
+            self.events.scope(n, n) == super::occurrences::Scope::parse(self.text[i])
+        })
+    }
+
+    fn locator(&self, row: usize) -> u64 {
+        let mut h = blake3::Hasher::new();
+        if let Some(s) = self.positions.sections[row] {
+            h.update(s.as_bytes());
+        }
+        h.update(self.positions.hashes[row].as_bytes());
+        u64::from_be_bytes(h.finalize().as_bytes()[..8].try_into().unwrap())
+    }
+
+    pub(super) fn locators(&self) -> impl Iterator<Item = (u64, usize)> + '_ {
+        (0..self.text.len()).map(|i| (self.locator(i), i))
+    }
+
+    pub(super) fn proof_digest(
+        &self,
+        span: Span,
+        denial: Option<&str>,
+        unheaded: bool,
+    ) -> Option<String> {
+        let lines = self.positions.hashes.get(span.clone())?;
+        let pivot = span
+            .clone()
+            .min_by_key(|&i| self.positions.starts[&self.positions.hashes[i]].len())?;
+        let mut hash = blake3::Hasher::new();
+        if let Some(section) = self.positions.sections[span.start].filter(|_| !unheaded) {
+            hash.update(section.as_bytes());
+        }
+        // A restated clause must still name the original incident. Keep
+        // the identity prefix independent of wording and line offsets.
+        for line in &self.text[span.clone()] {
+            let event = super::occurrences::Scope::parse(line);
+            if event != Default::default() {
+                hash.update(&serde_json::to_vec(&event).ok()?);
+            }
+        }
+        let identity = hash.finalize();
+        for line in lines {
+            hash.update(line.as_bytes());
+        }
+        // Only a deliberate keep can sign the disputed version. A proof
+        // issued by an older automatic review never carries this domain.
+        if let Some(text) = denial {
+            hash.update(b"confirmed\0").update(text.as_bytes());
+        }
+        Some(format!(
+            "{:016x}{:08x}{:08x}{}{}",
+            self.locator(pivot),
+            pivot - span.start,
+            span.len(),
+            &identity.to_hex()[..8],
+            &hash.finalize().to_hex()[..24]
+        ))
     }
 }

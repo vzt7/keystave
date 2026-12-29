@@ -1,5 +1,6 @@
-use super::OrganizerContextNode;
-use std::collections::{BTreeMap, BTreeSet};
+use super::super::invalid;
+use super::{Cases, OrganizerContextNode, OrganizerState, Result};
+use std::collections::BTreeMap;
 
 type Label<'a> = (&'a str, &'a str);
 
@@ -12,7 +13,7 @@ fn label(node: &OrganizerContextNode) -> Label<'_> {
 // unique boundary ambiguous, or an edit can eliminate it altogether.
 #[derive(Default)]
 struct Neighbors<'a> {
-    labels: BTreeMap<&'a str, BTreeSet<Label<'a>>>,
+    labels: BTreeMap<&'a str, BTreeMap<Label<'a>, &'a OrganizerContextNode>>,
     // Count occurrences with this role, not edges. One event may branch.
     occurrences: BTreeMap<Label<'a>, BTreeMap<&'a str, usize>>,
 }
@@ -33,7 +34,7 @@ impl<'a> Neighbors<'a> {
                 .entry(path)
                 .or_default() += 1;
         }
-        peers.insert(label(peer));
+        peers.insert(label(peer), peer);
     }
 
     // A longer overlap may use B on both sides in the same note. Only
@@ -53,10 +54,15 @@ pub struct OrganizerJunctions<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OrganizerContinuation {
+pub enum OrganizerContinuation<'a> {
     Obsolete,
     Ambiguous,
-    Unique,
+    Unique {
+        effect: &'a str,
+        cause: &'a str,
+        // The second occurrence of the shared event, not a write target.
+        via: &'a str,
+    },
 }
 
 impl<'a> OrganizerJunctions<'a> {
@@ -84,40 +90,111 @@ impl<'a> OrganizerJunctions<'a> {
     }
 
     // Never materialize all combinations of a common event across notes.
-    pub fn classify(
+    pub fn classify<'s>(
         &self,
-        a: &OrganizerContextNode,
-        b: &OrganizerContextNode,
+        a: &'a OrganizerContextNode,
+        b: &'a OrganizerContextNode,
         owners: &BTreeMap<String, String>,
-    ) -> OrganizerContinuation {
-        let mut found = false;
+        state: impl Fn(&str) -> Option<&'s OrganizerState>,
+    ) -> OrganizerContinuation<'a> {
+        let mut found = OrganizerContinuation::Obsolete;
         for (point, end) in [(a, b), (b, a)] {
             let shared = label(point);
-            for (same, opposite) in [(&self.causes, &self.effects), (&self.effects, &self.causes)] {
-                if same.labels.contains_key(point.id.as_str())
-                    && same
-                        .labels
-                        .get(end.id.as_str())
-                        .is_some_and(|s| s.contains(&shared))
+            for (same, opposite, effect, cause) in [
+                (&self.causes, &self.effects, end, point),
+                (&self.effects, &self.causes, point, end),
+            ] {
+                if !same.labels.contains_key(point.id.as_str()) {
+                    continue;
+                }
+                let Some(&via) = same
+                    .labels
+                    .get(end.id.as_str())
+                    .and_then(|l| l.get(&shared))
+                else {
+                    continue;
+                };
+                let (Some(here), Some(there)) = (owners.get(&point.id), owners.get(&end.id)) else {
+                    return OrganizerContinuation::Obsolete;
+                };
+                if found != OrganizerContinuation::Obsolete
+                    || !same.unique(shared, here, there)
+                    || !opposite.unique(shared, there, here)
+                    || local_span(&end.sources, &via.sources).is_none()
                 {
-                    let (Some(here), Some(there)) = (owners.get(&point.id), owners.get(&end.id))
-                    else {
-                        return OrganizerContinuation::Obsolete;
-                    };
-                    if found
-                        || !same.unique(shared, here, there)
-                        || !opposite.unique(shared, there, here)
+                    return OrganizerContinuation::Ambiguous;
+                }
+                // For X→B₁ and B₂→C, C may have no incident qualifiers.
+                // Check B₁ against B₂ before offering B₁→C or X→B₂.
+                if let Some((left, right)) = state(here).zip(state(there)) {
+                    if left.conflicts(&point.id, right, &via.id)
+                        || left.conflicts(&point.id, right, &end.id)
                     {
                         return OrganizerContinuation::Ambiguous;
                     }
-                    found = true;
                 }
+                found = OrganizerContinuation::Unique {
+                    effect: &effect.id,
+                    cause: &cause.id,
+                    via: &via.id,
+                };
             }
         }
-        if found {
-            OrganizerContinuation::Unique
-        } else {
-            OrganizerContinuation::Obsolete
+        found
+    }
+}
+
+// One proof can cover a contiguous local step. Do not attach unrelated
+// intervening paragraphs to a bridge whose evidence is not contiguous.
+fn local_span(a: &[String], b: &[String]) -> Option<(usize, usize)> {
+    let (path, range) = a.first()?.rsplit_once('#')?;
+    let (peer, other) = b.first()?.rsplit_once('#')?;
+    let (x, y) = crate::vault::source_line_bounds(range, usize::MAX).ok()?;
+    let (u, v) = crate::vault::source_line_bounds(other, usize::MAX).ok()?;
+    (path == peer && x.max(u) <= y.min(v).saturating_add(1)).then_some((x.min(u), y.max(v)))
+}
+
+impl Cases {
+    /// Cover the repeated local occurrence in the existing proof without
+    /// changing either endpoint's citation or the stored evidence format.
+    pub(in crate::vault::organizer) fn evidence_range(
+        &self,
+        effect: &str,
+        cause: &str,
+        src: &str,
+    ) -> Result<String> {
+        use crate::ast::EdgeRelation::Causes;
+        let (_, range) = src
+            .rsplit_once('#')
+            .ok_or_else(|| invalid("missing causal citation"))?;
+        if self.witnesses.is_empty() {
+            return Ok(range.into());
         }
+        let Some(via) = self.witnesses.get(&(effect.into(), cause.into())) else {
+            return Ok(range.into());
+        };
+        let node = |id: &str| {
+            self.nodes
+                .get(id)
+                .map(|(_, n)| n)
+                .ok_or_else(|| invalid("missing continuation evidence"))
+        };
+        let (a, b, other) = (node(effect)?, node(cause)?, node(via)?);
+        let (end, point) = if a.has_edge(Causes, via) {
+            (a, b)
+        } else if other.has_edge(Causes, cause) {
+            (b, a)
+        } else {
+            return Err(invalid("missing local continuation"));
+        };
+        if point.kind != other.kind || point.content != other.content {
+            return Err(invalid("unmatched continuation"));
+        }
+        if end.sources.first().is_none_or(|s| s != src) {
+            return Ok(range.into());
+        }
+        let (first, last) = local_span(&end.sources, &other.sources)
+            .ok_or_else(|| invalid("nonlocal continuation"))?;
+        Ok(format!("L{first}-L{last}"))
     }
 }

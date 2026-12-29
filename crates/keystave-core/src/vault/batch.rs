@@ -23,6 +23,13 @@ pub(super) struct FileBatch {
 }
 
 impl FileBatch {
+    pub(super) fn changed_sources(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .keys()
+            .map(String::as_str)
+            .filter(|p| p.starts_with("sources/"))
+    }
+
     pub(super) fn affects_graph(&self) -> bool {
         self.files.keys().any(|rel| !rel.starts_with("sources/"))
     }

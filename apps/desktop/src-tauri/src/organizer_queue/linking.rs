@@ -11,14 +11,14 @@ use keystave_core::{
     semantic::{organizer_pairs, organizer_pairs_local_with_spans, organizer_vector_stamp},
     vault::{organizer_revision, OrganizerContextNode, OrganizerLink, OrganizerResult},
 };
-pub(crate) use resolutions::Finding;
+pub(crate) use resolutions::{Finding, Reviews};
 use std::ops::Range;
 
 // Batching limits one reply, never the number of pairs the queue can check.
 const BATCH: usize = 16;
 // Changing how candidates are ranked must wake idle projects without
 // re-embedding points or reopening decisions about unchanged evidence.
-const RANKING_VERSION: u8 = 2;
+const RANKING_VERSION: u8 = 3;
 // Negative and positive decisions share the same ledger across this
 // temporary keyword pass and the final pass with local vectors.
 const WAITING_MODEL: &str = "awaiting-local-model";
@@ -71,6 +71,10 @@ struct Pair {
     previous: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     correction: Option<OrganizerCauseReview>,
+    // Continuations lease a directed pair (a = effect, b = cause) and
+    // verify the other occurrence of the shared event before writing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via: Option<String>,
     // Positions only. Re-read the scoped, revision-checked bodies on lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     a_span: Option<Range<usize>>,
@@ -103,9 +107,24 @@ impl Pair {
             revision,
             previous: None,
             correction: None,
+            via: None,
             a_span: None,
             b_span: None,
         }
+    }
+
+    fn bind(&mut self, junctions: &BTreeMap<String, Continuation<'_>>) {
+        if let Some(&Continuation::Unique { effect, via, .. }) = junctions.get(&self.key()) {
+            if self.a != effect {
+                std::mem::swap(&mut self.a, &mut self.b);
+                std::mem::swap(&mut self.a_span, &mut self.b_span);
+            }
+            self.via = Some(via.into());
+        }
+    }
+
+    fn accepts(&self, link: &OrganizerLink) -> bool {
+        self.via.is_none() || link.relation != "causes" || link.from == self.a
     }
 
     fn evidence(&self, id: &str) -> Option<Range<usize>> {
@@ -338,10 +357,6 @@ impl Task {
         self.junctions.append(&mut result.junctions);
     }
 
-    fn finish_junctions(&mut self, reviewed: &BTreeMap<String, String>) {
-        self.remove_junctions(|k| reviewed.contains_key(k));
-    }
-
     fn remove_junctions(&mut self, done: impl Fn(&str) -> bool) {
         let mut resolved = BTreeSet::new();
         self.junctions.retain(|(a, b)| {
@@ -528,13 +543,15 @@ impl Queue {
         versions: &BTreeMap<String, String>,
         batch: &mut Vec<Pair>,
     ) {
-        if batch.is_empty()
-            || batch.len() >= BATCH
-            || self
+        if batch.is_empty() || batch.len() >= BATCH {
+            return;
+        }
+        if self.progress.reviews.is_empty()
+            && self
                 .progress
                 .files
                 .values()
-                .all(|t| t.corrections.is_empty() && t.findings.is_empty())
+                .all(|t| t.corrections.is_empty())
         {
             return;
         }
@@ -543,33 +560,34 @@ impl Queue {
             .map(|(a, b, r)| (key(a, b), (a, b, r)))
             .collect();
         let mut seen: BTreeSet<_> = self.progress.linking.pending().map(Pair::key).collect();
-        for (path, task) in &self.progress.files {
-            for finding in &task.findings {
-                let r = &finding.claim;
-                let (a, b) = (&r.effect, &r.cause);
-                if finding.offered
-                    || !owners.contains_key(a)
-                    || !owners.contains_key(b)
-                    || owners[a] == owners[b]
-                    || !seen.insert(finding.key())
-                {
+        for finding in self.progress.reviews.entries.values() {
+            let r = &finding.claim;
+            let (a, b) = (&r.effect, &r.cause);
+            if r.deferred
+                || finding.offered
+                || !owners.contains_key(a)
+                || !owners.contains_key(b)
+                || owners[a] == owners[b]
+                || !seen.insert(finding.key())
+            {
+                continue;
+            }
+            let mut pair = Pair::new(a.clone(), b.clone(), versions);
+            pair.correction = Some(r.clone());
+            if let Some(&(from, to, rel)) = existing.get(&finding.key()) {
+                if rel != "links" || !owners.contains_key(from) {
                     continue;
                 }
-                let mut pair = Pair::new(a.clone(), b.clone(), versions);
-                pair.correction = Some(r.clone());
-                if let Some(&(from, to, rel)) = existing.get(&finding.key()) {
-                    if rel != "links" || !owners.contains_key(from) {
-                        continue;
-                    }
-                    pair.a = from.into();
-                    pair.b = to.into();
-                    pair.previous = Some(rel.into());
-                }
-                batch.push(pair);
-                if batch.len() == BATCH {
-                    return;
-                }
+                pair.a = from.into();
+                pair.b = to.into();
+                pair.previous = Some(rel.into());
             }
+            batch.push(pair);
+            if batch.len() == BATCH {
+                return;
+            }
+        }
+        for (path, task) in &self.progress.files {
             for (a, b) in &task.corrections {
                 if !owners.contains_key(a)
                     || (owners.get(a) != Some(path) && owners.get(b) != Some(path))
@@ -588,72 +606,48 @@ impl Queue {
         }
     }
 
-    fn conflicting_junctions(&self, owners: &BTreeMap<String, String>) -> BTreeSet<String> {
-        let file = |id: &str| {
-            owners
-                .get(id)
-                .and_then(|path| self.progress.files.get(path))
-        };
-        self.progress
-            .files
-            .values()
-            .flat_map(|task| &task.junctions)
-            .filter(|(a, b)| {
-                file(a)
-                    .zip(file(b))
-                    .is_some_and(|(left, right)| left.state.conflicts(a, &right.state, b))
-            })
-            .map(|(a, b)| key(a, b))
-            .collect()
-    }
-
-    // An ordinary search can rediscover a candidate whose accounts refer
-    // to different incidents. Keep the manual finding in that case as well.
-    fn filter_junction_conflicts(
-        &self,
-        pairs: &mut Vec<(String, String)>,
-        owners: &BTreeMap<String, String>,
-    ) {
-        let conflicts = self.conflicting_junctions(owners);
-        if !conflicts.is_empty() {
-            pairs.retain(|(a, b)| !conflicts.contains(&key(a, b)));
-        }
-    }
-
-    // A same-text boundary can be a continuation or a separate incident.
-    // Let an already scheduled reviewer check it only if the request has
-    // room. These optional pairs never enter the pending queue on their own.
-    fn fill_junctions(
+    // Resolve once against current, authorized graph evidence. Search and
+    // spare-slot nominations must agree about both identity and direction.
+    fn junctions<'a>(
         &mut self,
-        nodes: &[OrganizerContextNode],
-        owners: &BTreeMap<String, String>,
-        versions: &BTreeMap<String, String>,
-        batch: &mut Vec<Pair>,
-    ) {
-        if self.progress.files.values().all(|t| t.junctions.is_empty()) {
-            return;
+        nodes: &'a [OrganizerContextNode],
+        owners: &'a BTreeMap<String, String>,
+        search: &[(String, String)],
+    ) -> BTreeMap<String, Continuation<'a>> {
+        let files = &self.progress.files;
+        let mut result = BTreeMap::new();
+        let hints = files.values().any(|t| !t.junctions.is_empty());
+        if !hints && search.is_empty() {
+            return result;
         }
         let by_id: BTreeMap<_, _> = nodes.iter().map(|n| (&n.id, n)).collect();
         let index = Junctions::index(nodes, &by_id, owners);
-        let conflicts = self.conflicting_junctions(owners);
+        let state = |path: &str| files.get(path).map(|t| &t.state);
+        // A new search hit can be a continuation even if the earlier
+        // extraction never saw its peer in its bounded context.
+        for (a, b) in search {
+            if let Some((left, right)) = by_id.get(a).zip(by_id.get(b)) {
+                let verdict = index.classify(left, right, owners, state);
+                if verdict != Continuation::Obsolete {
+                    result.insert(key(a, b), verdict);
+                }
+            }
+        }
+        if !hints {
+            return result;
+        }
         // A scope change or a paused extraction is temporary. Prune a missing
         // endpoint only with positive evidence of omission or file removal.
         let mut retired = BTreeSet::new();
-        for task in self.progress.files.values() {
+        for task in files.values() {
             if task.blocked.as_deref() == Some("missing") {
                 retired.extend(task.state.node_ids());
             } else {
                 retired.extend(task.state.retired_endpoints().cloned());
             }
         }
-        let linking = &self.progress.linking;
-        let mut seen: BTreeSet<_> = linking
-            .pending()
-            .chain(batch.iter())
-            .map(Pair::key)
-            .collect();
-        for (path, task) in &mut self.progress.files {
-            let mut obsolete = BTreeSet::new();
+        let mut obsolete = BTreeSet::new();
+        for (path, task) in files {
             for (a, b) in &task.junctions {
                 let (Some(left), Some(right)) = (by_id.get(a), by_id.get(b)) else {
                     if retired.contains(a) || retired.contains(b) {
@@ -666,33 +660,61 @@ impl Queue {
                     || owners.get(a) != Some(path)
                     || !owners.contains_key(b)
                     || right.cites_source(path)
-                {
-                    continue;
-                }
-                match index.classify(left, right, owners) {
-                    Continuation::Obsolete => {
-                        obsolete.insert(key(a, b));
-                        continue;
-                    }
-                    Continuation::Ambiguous => continue,
-                    Continuation::Unique => {}
-                }
-                if batch.is_empty()
-                    || batch.len() >= BATCH
-                    || conflicts.contains(&key(a, b))
                     || left.edges.iter().any(|e| e.target == *b)
                     || right.edges.iter().any(|e| e.target == *a)
-                    || !seen.insert(key(a, b))
                 {
                     continue;
                 }
-                let pair = Pair::new(a.clone(), b.clone(), versions);
-                if linking.decided.get(&pair.key()) != Some(&pair.revision) {
+                let verdict = index.classify(left, right, owners, state);
+                if verdict == Continuation::Obsolete {
+                    obsolete.insert(key(a, b));
+                }
+                result.insert(key(a, b), verdict);
+            }
+        }
+        if !obsolete.is_empty() {
+            for task in self.progress.files.values_mut() {
+                task.remove_junctions(|k| obsolete.contains(k));
+            }
+        }
+        result
+    }
+
+    fn fill_junctions(
+        &self,
+        junctions: &BTreeMap<String, Continuation<'_>>,
+        versions: &BTreeMap<String, String>,
+        batch: &mut Vec<Pair>,
+    ) {
+        if junctions.is_empty() || batch.is_empty() {
+            return;
+        }
+        let linking = &self.progress.linking;
+        if batch.len() < BATCH {
+            let seen: BTreeSet<_> = linking
+                .pending()
+                .chain(batch.iter())
+                .map(Pair::key)
+                .collect();
+            for (id, verdict) in junctions {
+                let Continuation::Unique { effect, cause, .. } = *verdict else {
+                    continue;
+                };
+                if seen.contains(id) || self.progress.reviews.entries.contains_key(id) {
+                    continue;
+                }
+                let pair = Pair::new(effect.to_owned(), cause.to_owned(), versions);
+                if linking.decided.get(id) != Some(&pair.revision) {
                     batch.push(pair);
+                    if batch.len() == BATCH {
+                        break;
+                    }
                 }
             }
-            if !obsolete.is_empty() {
-                task.remove_junctions(|k| obsolete.contains(k));
+        }
+        for pair in batch {
+            if pair.previous.is_none() && pair.correction.is_none() {
+                pair.bind(junctions);
             }
         }
     }
@@ -1008,6 +1030,7 @@ impl Queue {
                         .is_some_and(|(x, y)| revision(x, y) == p.revision)
                 })
         });
+        let junctions;
         if !current {
             let reviewed =
                 |a: &str, b: &str| self.progress.linking.decided.contains_key(&key(a, b));
@@ -1052,20 +1075,34 @@ impl Queue {
                 local
             };
             self.include_suggestions(&nodes, &owners, &mut found.pairs);
-            self.filter_junction_conflicts(&mut found.pairs, &owners);
-            let reserved: BTreeSet<_> = self
-                .progress
-                .files
-                .values()
-                .flat_map(|t| t.findings.iter().map(Finding::key))
-                .collect();
-            if !reserved.is_empty() {
-                found.pairs.retain(|(a, b)| !reserved.contains(&key(a, b)));
+            junctions = self.junctions(&nodes, &owners, &found.pairs);
+            let reserved = &self.progress.reviews.entries;
+            if !reserved.is_empty() || !junctions.is_empty() {
+                found.pairs.retain(|(a, b)| {
+                    let id = key(a, b);
+                    !reserved.contains_key(&id)
+                        && matches!(junctions.get(&id), None | Some(Continuation::Unique { .. }))
+                });
             }
             let links = cross_links(&nodes, &owners);
             self.progress
                 .linking
                 .replan(graph, stamp, found, &links, &owners, &versions);
+            if !junctions.is_empty() {
+                for pair in self
+                    .progress
+                    .linking
+                    .plan
+                    .iter_mut()
+                    .flat_map(|p| &mut p.pending)
+                {
+                    if pair.previous.is_none() {
+                        pair.bind(&junctions);
+                    }
+                }
+            }
+        } else {
+            junctions = self.junctions(&nodes, &owners, &[]);
         }
         let mut pairs: Vec<_> = self
             .progress
@@ -1086,24 +1123,23 @@ impl Queue {
                 .is_some_and(|key| bridge.organizer_index.coalescing(key));
         let scheduled = pairs.len();
         self.fill_corrections(&nodes, &owners, &versions, &mut pairs);
-        if !current || (!pairs.is_empty() && pairs.len() < BATCH && !coalesce) {
-            self.fill_junctions(&nodes, &owners, &versions, &mut pairs);
-        }
         if pairs.is_empty() || coalesce {
             if !current {
                 self.persist()?;
             }
             return Ok(None);
         }
+        self.fill_junctions(&junctions, &versions, &mut pairs);
         let ids: BTreeSet<_> = pairs.iter().flat_map(|p| [&p.a, &p.b]).collect();
         let paths: BTreeSet<_> = ids
             .iter()
             .filter_map(|id| owners.get(*id).cloned())
             .collect();
         let path = paths.first().context("No writable endpoint")?.clone();
+        let witnesses: BTreeSet<_> = pairs.iter().filter_map(|pair| pair.via.as_ref()).collect();
         let expected = versions
             .into_iter()
-            .filter(|(id, _)| ids.contains(id))
+            .filter(|(id, _)| ids.contains(id) || witnesses.contains(id))
             .collect::<BTreeMap<_, _>>();
         let context: Vec<_> = nodes
             .into_iter()
@@ -1195,11 +1231,21 @@ impl Queue {
         let mut links = Vec::new();
         let mut retired = Vec::new();
         let mut resolutions = Vec::new();
+        let mut witnesses = BTreeMap::new();
         let mut unsettled = BTreeSet::new();
         for link in reply.decisions {
             let pair = remaining
                 .remove(&key(&link.from, &link.target))
                 .context("Unknown or duplicate pair")?;
+            if !pair.accepts(&link) {
+                unsettled.insert(pair.key());
+                continue;
+            }
+            if link.relation == "causes" {
+                if let Some(via) = &pair.via {
+                    witnesses.insert((pair.a.clone(), pair.b.clone()), via.clone());
+                }
+            }
             if let Some(r) = &pair.correction {
                 let keep = link.relation == "causes" && link.from == r.effect;
                 let withdraw = matches!(link.relation.as_str(), "none" | "links");
@@ -1242,12 +1288,13 @@ impl Queue {
             .map(|p| (p.clone(), self.progress.files[p].state.clone()))
             .collect();
         let before = vault.db().project_revision()?;
-        let next = vault.resolve_organizer_links(
+        let next = vault.resolve_organizer_links_with_witnesses(
             &states,
             &batch.expected,
             &links,
             &retired,
             &resolutions,
+            witnesses,
         )?;
         let reviewed: BTreeMap<_, _> = batch
             .pairs
@@ -1260,15 +1307,7 @@ impl Queue {
                 .files
                 .get_mut(&p)
                 .context("Source task missing")?;
-            task.finish_junctions(&reviewed);
-            task.findings.retain_mut(|f| {
-                let k = f.key();
-                if unsettled.contains(&k) {
-                    f.offered = true;
-                    return true;
-                }
-                !reviewed.contains_key(&k)
-            });
+            task.remove_junctions(|k| reviewed.contains_key(k) && !unsettled.contains(k));
             if !task.corrections.is_empty() {
                 let mut cleared = BTreeSet::new();
                 task.corrections.retain(|(effect, cause)| {
@@ -1281,6 +1320,16 @@ impl Queue {
                 task.review.retain(|r| !cleared.contains(r));
             }
             task.state = state;
+        }
+        let book = &mut self.progress.reviews;
+        for k in reviewed.keys() {
+            if unsettled.contains(k) {
+                if let Some(f) = book.entries.get_mut(k) {
+                    f.offered = true;
+                }
+            } else {
+                book.remove(k);
+            }
         }
         let l = &mut self.progress.linking;
         l.failures.retain(|key, _| !reviewed.contains_key(key));
@@ -1476,16 +1525,30 @@ fn junctions_use_only_spare_batch_slots_without_revisiting_decisions() {
     let normal = Pair::new("d".into(), "c".into(), &versions);
     for (count, expected) in [(0, 0), (1, 2), (BATCH - 1, BATCH), (BATCH, BATCH)] {
         let mut batch = vec![normal.clone(); count];
-        queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+        let junctions = queue.junctions(&nodes, &owners, &[]);
+        queue.fill_junctions(&junctions, &versions, &mut batch);
         assert_eq!(batch.len(), expected);
         if count < expected {
-            assert_eq!(batch.last().unwrap().key(), key("a", "c"));
+            let pair = batch.last().unwrap();
+            assert_eq!(pair.key(), key("a", "c"));
+            assert_eq!(pair.via.as_deref(), Some("c2"));
+            for (from, target, allowed) in [("a", "c", true), ("c", "a", false)] {
+                assert_eq!(
+                    pair.accepts(&OrganizerLink {
+                        from: from.into(),
+                        target: target.into(),
+                        relation: "causes".into()
+                    }),
+                    allowed
+                );
+            }
         }
         assert!(queue.progress.linking.pending().next().is_none());
     }
     nodes[2].owned = false;
     let mut batch = vec![normal];
-    queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+    let junctions = queue.junctions(&nodes, &owners, &[]);
+    queue.fill_junctions(&junctions, &versions, &mut batch);
     assert_eq!(batch.len(), 1);
 }
 
@@ -1512,7 +1575,8 @@ fn later_reports_cannot_lend_an_ambiguous_or_corrected_step_to_an_earlier_juncti
         task.review = vec![format!("#{a}"), format!("#{b}")];
     }
     // Each candidate was unique when its own note was processed.
-    queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+    let junctions = queue.junctions(&nodes, &owners, &[]);
+    queue.fill_junctions(&junctions, &versions, &mut batch);
     assert_eq!(batch.len(), 1);
     for task in queue.progress.files.values() {
         assert_eq!(task.review.len(), 2);
@@ -1520,11 +1584,12 @@ fn later_reports_cannot_lend_an_ambiguous_or_corrected_step_to_an_earlier_juncti
     let first = queue.progress.files.get_mut(&owners["c"]).unwrap();
     first.independent_reviews.insert("c".into());
     nodes[1].content = "damaged lamp".into();
-    queue.fill_junctions(&nodes, &owners, &versions, &mut Vec::new());
+    queue.junctions(&nodes, &owners, &[]);
     let first = &queue.progress.files[&owners["c"]];
     assert!(first.junctions.is_empty());
     assert_eq!(first.review, ["#c"]);
-    queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+    let junctions = queue.junctions(&nodes, &owners, &[]);
+    queue.fill_junctions(&junctions, &versions, &mut batch);
     assert_eq!(batch.len(), 2);
     assert_eq!(batch[1].key(), key("b3", "c"));
 }
@@ -1540,17 +1605,27 @@ fn both_directions_of_a_multi_step_overlap_require_live_within_note_causes() {
         junction_node("c", "b", "alarm", &["b2"]),
     ];
     let owners = junction_owners(&nodes);
-    let check = |nodes: &[OrganizerContextNode], expected| {
+    let check = |nodes: &[OrganizerContextNode], live| {
         let by_id = nodes.iter().map(|n| (&n.id, n)).collect();
         let index = Junctions::index(nodes, &by_id, &owners);
-        for (a, b) in [(2, 5), (5, 2), (0, 3), (3, 0)] {
-            assert_eq!(index.classify(&nodes[a], &nodes[b], &owners), expected);
+        for (a, b, effect, cause, via) in [(2, 5, "c", "b1", "b2"), (0, 3, "a2", "x", "a1")] {
+            let expected = if live {
+                Continuation::Unique { effect, cause, via }
+            } else {
+                Continuation::Obsolete
+            };
+            for (first, second) in [(a, b), (b, a)] {
+                assert_eq!(
+                    index.classify(&nodes[first], &nodes[second], &owners, |_| None),
+                    expected
+                );
+            }
         }
     };
-    check(&nodes, Continuation::Unique);
+    check(&nodes, true);
     nodes[2].edges[0].relation = "supports".into();
     nodes[4].edges.clear();
-    check(&nodes, Continuation::Obsolete);
+    check(&nodes, false);
 }
 
 #[test]
@@ -1597,20 +1672,51 @@ fn a_conflicting_incident_cannot_be_leased_via_an_unrelated_search_hit() {
             task.junctions.insert(("a".into(), "b".into()));
         }
     }
-    let mut ordinary = vec![("b".into(), "a".into()), ("d".into(), "a".into())];
-    queue.filter_junction_conflicts(&mut ordinary, &owners);
-    assert_eq!(ordinary, vec![("d".to_owned(), "a".to_owned())]);
+    let junctions = queue.junctions(&nodes, &owners, &[]);
+    assert_eq!(
+        junctions.get(&key("b", "a")),
+        Some(&Continuation::Ambiguous)
+    );
+    assert!(!junctions.contains_key(&key("d", "a")));
     let mut batch = vec![Pair::new("d".into(), "a".into(), &versions)];
-    queue.fill_junctions(&nodes, &owners, &versions, &mut batch);
+    queue.fill_junctions(&junctions, &versions, &mut batch);
     assert_eq!(batch.len(), 1);
+    // The alarm is on another line. Only the repeated fuse has a site.
+    let task = queue.progress.files.get_mut(&owners["a"]).unwrap();
+    let mut state = serde_json::to_value(&task.state).unwrap();
+    state["events"] = json!({"b2":[1,0,0,0]});
+    task.state = serde_json::from_value(state).unwrap();
+    let junctions = queue.junctions(&nodes, &owners, &[]);
+    assert_eq!(
+        junctions.get(&key("b", "a")),
+        Some(&Continuation::Ambiguous)
+    );
+    // The search route still checks the same pair without a stored hint.
+    let saved = std::mem::take(
+        &mut queue
+            .progress
+            .files
+            .get_mut(&owners["a"])
+            .unwrap()
+            .junctions,
+    );
+    let search = [("b".to_owned(), "a".to_owned())];
+    let ordinary = queue.junctions(&nodes, &owners, &search);
+    assert_eq!(ordinary.get(&key("b", "a")), Some(&Continuation::Ambiguous));
+    queue
+        .progress
+        .files
+        .get_mut(&owners["a"])
+        .unwrap()
+        .junctions = saved;
     // A temporarily unavailable source isn't proof of a withdrawal.
-    queue.fill_junctions(&nodes[..2], &owners, &versions, &mut batch);
+    queue.junctions(&nodes[..2], &owners, &[]);
     assert_eq!(queue.progress.files[&owners["a"]].junctions.len(), 1);
     let task = queue.progress.files.get_mut(&owners["b"]).unwrap();
     let mut state = serde_json::to_value(&task.state).unwrap();
     state["omitted"] = json!(["b"]);
     task.state = serde_json::from_value(state).unwrap();
-    queue.fill_junctions(&nodes[..2], &owners, &versions, &mut batch);
+    queue.junctions(&nodes[..2], &owners, &[]);
     assert!(queue.progress.files[&owners["a"]].junctions.is_empty());
 }
 
@@ -1622,9 +1728,9 @@ fn completing_one_junction_keeps_other_hints_and_independent_findings() {
         independent_reviews: BTreeSet::from(["c".into()]),
         ..Task::default()
     };
-    task.finish_junctions(&BTreeMap::from([(key("b", "a"), "first".into())]));
+    task.remove_junctions(|k| k == key("b", "a"));
     assert_eq!(task.review, ["#a", "#c", "note"]);
-    task.finish_junctions(&BTreeMap::from([(key("a", "c"), "second".into())]));
+    task.remove_junctions(|k| k == key("a", "c"));
     assert_eq!(task.review, ["#c", "note"]);
     assert!(task.junctions.is_empty());
     assert!(task.independent_reviews.is_empty());

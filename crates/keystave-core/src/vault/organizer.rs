@@ -16,9 +16,12 @@ use crate::{
     KeystaveError, NodeClass, NodeStatus, RecallRequest, Result, UpsertNodeInput,
 };
 
+mod assertions;
+pub(super) use assertions::Assertions;
 mod causality;
 mod decisions;
 mod evidence;
+mod freshness;
 mod links;
 use decisions::Changes;
 pub use decisions::{
@@ -106,6 +109,10 @@ pub struct OrganizerState {
     // Its old edges no longer describe the latest source revision.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     omitted: BTreeSet<String>,
+    // Only a byte-identical author from a previous pending decision may
+    // recover ownership after undo. A new extraction retires these hashes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending_undo: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl OrganizerState {
@@ -260,7 +267,7 @@ impl Vault {
     ) -> Result<Vec<OrganizerContextNode>> {
         source_path_guard(path)?;
         let source = fs::read_to_string(self.mutation_path(path)?)?;
-        self.sync_all()?;
+        self.sync_for_extraction(path)?;
         let mut context = self.organizer_baseline(path, &source, state)?.context;
         // Only summaries of other notes are shared with the model. Never use
         // shortened text for exact-match deduplication in the write path.
@@ -514,6 +521,20 @@ impl Vault {
         proposal: OrganizerProposal,
         scope: OrganizerEvidence<'_>,
     ) -> Result<OrganizerResult> {
+        self.apply_organizer_with_deferred(path, expected_source, state, proposal, scope, &[])
+    }
+
+    /// Carry prior corrections across queue order without authorizing an
+    /// edit to a stale peer. They are rechecked against the current author.
+    pub fn apply_organizer_with_deferred(
+        &mut self,
+        path: &str,
+        expected_source: &str,
+        state: &OrganizerState,
+        proposal: OrganizerProposal,
+        scope: OrganizerEvidence<'_>,
+        deferred: &[OrganizerCauseReview],
+    ) -> Result<OrganizerResult> {
         source_path_guard(path)?;
         self.with_write_batch(|vault| {
             let verify = |vault: &Vault| -> Result<()> {
@@ -523,7 +544,7 @@ impl Vault {
                 Ok(())
             };
             verify(vault)?;
-            vault.sync_all()?;
+            vault.sync_for_extraction(path)?;
             let mut baseline = vault.organizer_baseline(path, expected_source, state)?;
             for (id, expected) in &scope.matches.0 {
                 if let Some(node) = vault.organizer_candidate(id)? {
@@ -544,8 +565,14 @@ impl Vault {
                     return Err(invalid("related node changed during organization"));
                 }
             }
-            let result =
-                vault.organize_checked(path, expected_source, state, proposal, baseline, scope)?;
+            let result = vault.organize_checked(
+                path,
+                expected_source,
+                state,
+                proposal,
+                baseline,
+                (scope, deferred),
+            )?;
             verify(vault)?;
             Ok(result)
         })
@@ -558,7 +585,7 @@ impl Vault {
         state: &OrganizerState,
         proposal: OrganizerProposal,
         mut baseline: Baseline,
-        scope: OrganizerEvidence<'_>,
+        (scope, deferred): (OrganizerEvidence<'_>, &[OrganizerCauseReview]),
     ) -> Result<OrganizerResult> {
         if baseline.blocked {
             return Ok(OrganizerResult::held(state, baseline.review));
@@ -611,14 +638,13 @@ impl Vault {
             causes.retain(|id| verified.citations.contains_key(*id));
             !causes.is_empty() && verified.citations.contains_key(*effect)
         });
-        let events =
-            occurrences::Events::new(&proposal, &verified, &lines, !prior_causes.is_empty());
+        let events = &evidence.events;
         let local_causes = self.new_causal_occurrences(
             &proposal,
             &mut by_text,
             &baseline.context,
             state,
-            &events,
+            events,
             &scope,
         )?;
         let mut aliases = BTreeMap::new();
@@ -631,7 +657,7 @@ impl Vault {
             &baseline.context,
             &baseline.cases,
             &verified,
-            &events,
+            events,
         );
         let mut seen_text = BTreeMap::<_, usize>::new();
 
@@ -653,17 +679,17 @@ impl Vault {
             let text = (normalize_kind(&node.kind), node.content.trim());
             // Reuse an exact match without handing another document to the
             // model for editing. Temporary keys never become real node IDs.
-            let location = reports.location(&text, node);
+            let occurrence = reports.lookup(node);
             let matched = existing.or_else(|| {
-                if location.is_some() {
-                    return reports.at(text.clone(), node, path);
+                if let Some((_, prior)) = occurrence {
+                    return prior;
                 }
                 by_text
                     .get(&text)
                     .copied()
                     .filter(|item| item.owned || !local_causes.contains(item.id.as_str()))
             });
-            let identity = (text, location);
+            let identity = (text, occurrence.map(|(group, _)| group));
             if let Some(&index) = seen_text
                 .get(&identity)
                 .filter(|&&i| matched.is_none_or(|previous| previous.id == managed[i].1))
@@ -881,7 +907,7 @@ impl Vault {
             retained.extend(causes.iter().copied().map(str::to_owned));
         }
         baseline.review.extend(retained.iter().cloned());
-        if !retained.is_empty() && verified.same_note {
+        if !retained.is_empty() && verified.same_note && changes.is_empty() && deferred.is_empty() {
             let mut held = OrganizerResult::held(state, baseline.review);
             held.refresh_citations(
                 self,
@@ -953,9 +979,10 @@ impl Vault {
         changes.include_changed(
             &changed_causes,
             &changed,
-            &sources,
+            (&sources, &by_id),
             &verified,
             &baseline.cases,
+            deferred,
         );
         let mut related_states = changes.stage(
             self,
@@ -982,6 +1009,9 @@ impl Vault {
                     );
                 }
             }
+        }
+        if next.source_digest != source_digest {
+            next.pending_undo.clear();
         }
         next.denials = changes.denials;
         next.omitted = omitted;

@@ -465,6 +465,7 @@ impl Vault {
         }
 
         if !snapshots.is_empty() {
+            self.refresh_all_causes(true)?;
             self.sync_what_if_branches()?;
         }
         if movement.is_some() || !snapshots.is_empty() {
@@ -584,7 +585,7 @@ fn rewrite_case_source_citations(
     for (idx, chunk) in raw.split_inclusive('\n').enumerate() {
         if blocks.peek().is_some_and(|n| n.line_number == idx + 1) {
             let node = blocks.next().unwrap();
-            remaining = node.edge_groups.len() + node.sources.len();
+            remaining = node.metadata_rows();
             out.push_str(chunk);
             continue;
         }

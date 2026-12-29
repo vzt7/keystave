@@ -293,6 +293,18 @@ fn a_corrected_passage_reopens_an_unchanged_cross_note_summary_from_either_side(
         assert_eq!(unchanged, current);
         assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
         v.undo_mutation(result.mutation_id.as_deref()).unwrap();
+        // Undo restores the authored edge, but the source still denies it.
+        assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
+        fs::write(
+            tmp.path().join(path.strip_prefix("sources/").unwrap()),
+            if first {
+                "水压下降。"
+            } else {
+                "水压下降导致停机。"
+            },
+        )
+        .unwrap();
+        v.rebuild().unwrap();
         assert!(v
             .db()
             .find_downstream_dependent_nodes("main", &link.target)
@@ -422,4 +434,203 @@ fn a_correction_can_replace_one_parent_even_if_the_other_parent_was_omitted() {
         assert!(has("m") && has("h"));
         assert_eq!(has("x"), keep_valve);
     }
+}
+
+fn withdraw(effect: &str, cause: &str, line: usize) -> keystave_core::vault::OrganizerCorrection {
+    serde_json::from_value(serde_json::json!({
+        "from":effect,"target":cause,"decision":"withdraw",
+        "line_start":line,"line_end":line,"summary":"复核排除了原来的解释。"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_late_directed_correction_needs_nonblank_evidence_and_is_idempotent() {
+    let (tmp, mut v) = fixture();
+    let nodes = vec![n("x", "阀门堵塞", 1, ""), n("a", "水压下降", 1, "x")];
+    let old = start(&mut v, PATH, INIT, nodes.clone());
+    let source = format!("{INIT}\n\n复核后，阀门堵塞对水压下降的影响已排除。");
+    fs::write(tmp.path().join("pump.md"), &source).unwrap();
+    let mut state = v
+        .apply_organizer(
+            PATH,
+            &source,
+            &old.state,
+            OrganizerProposal {
+                nodes: nodes.clone(),
+            },
+        )
+        .unwrap()
+        .state;
+    for (line, expected) in [(1, true), (3, true), (4, false), (4, false)] {
+        let r = v
+            .apply_organizer_evidence(
+                PATH,
+                &source,
+                &state,
+                OrganizerProposal {
+                    nodes: nodes.clone(),
+                },
+                OrganizerEvidence {
+                    matches: &Default::default(),
+                    corrections: &[withdraw("a", "x", line)],
+                    peer: &|_| None,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            !v.db()
+                .grounds_of("main", &old.aliases["a"])
+                .unwrap()
+                .is_empty(),
+            expected
+        );
+        if expected || state == r.state {
+            assert!(r.mutation_id.is_none());
+        }
+        state = r.state;
+    }
+}
+
+#[test]
+fn editing_one_parent_in_place_does_not_erase_the_other_parents_clause() {
+    let (tmp, mut v) = fixture();
+    let original = "阀门堵塞导致水压下降。\n电机过热也会导致水压下降。";
+    let updated = "阀门堵塞与水压下降无关。\n电机过热也会导致水压下降。";
+    let x = n("x", "阀门堵塞", 1, "");
+    let m = n("m", "电机过热", 2, "");
+    let mut a = n("a", "水压下降", 1, "x");
+    a.line_end = 2;
+    a.edges.push(OrganizerEdge {
+        relation: "causes".into(),
+        target: "m".into(),
+    });
+    let old = start(&mut v, PATH, original, vec![x.clone(), m.clone(), a]);
+    fs::write(tmp.path().join("pump.md"), updated).unwrap();
+    v.apply_organizer_evidence(
+        PATH,
+        updated,
+        &old.state,
+        OrganizerProposal {
+            nodes: vec![x, m, n("a", "水压下降", 2, "")],
+        },
+        OrganizerEvidence {
+            matches: &Default::default(),
+            corrections: &[withdraw("a", "x", 1)],
+            peer: &|_| None,
+        },
+    )
+    .unwrap();
+    v.rebuild().unwrap();
+    let parents = v.db().grounds_of("main", &old.aliases["a"]).unwrap();
+    assert_eq!(parents.len(), 1);
+    assert_eq!(parents[0].id, old.aliases["m"]);
+}
+
+#[test]
+fn omitting_a_deleted_result_retires_only_its_hop() {
+    let (tmp, mut v) = fixture();
+    let mut nodes = vec![
+        n("x", "阀门堵塞", 1, ""),
+        n("a", "水压下降", 1, "x"),
+        n("b", "停机保护", 2, "a"),
+    ];
+    let old = start(&mut v, PATH, INIT, nodes.clone());
+    let source = INIT.lines().next().unwrap();
+    fs::write(tmp.path().join("pump.md"), source).unwrap();
+    nodes.pop();
+    let r = v
+        .apply_organizer(PATH, source, &old.state, OrganizerProposal { nodes })
+        .unwrap();
+    assert_eq!(r.cause_reviews.len(), 1);
+    assert_eq!(r.cause_reviews[0].effect, old.aliases["b"]);
+    v.rebuild().unwrap();
+    assert_eq!(v.organizer_graph().unwrap().len(), 3);
+    assert_eq!(
+        v.db()
+            .find_downstream_dependent_nodes("main", &old.aliases["x"])
+            .unwrap(),
+        vec![old.aliases["a"].clone()]
+    );
+}
+
+#[test]
+fn correction_targets_a_managed_hop_even_outside_recall_and_after_a_peer_edit() {
+    let (tmp, mut v) = fixture();
+    let path = "sources/stop.md";
+    let first = "阀门堵塞导致水压下降。";
+    let second = "水压下降触发停机保护。";
+    let nodes = vec![n("x", "阀门堵塞", 1, ""), n("a", "水压下降", 1, "x")];
+    let a = start(&mut v, PATH, first, nodes.clone());
+    let b = start(&mut v, path, second, vec![n("b", "停机保护", 1, "")]);
+    let link = OrganizerLink {
+        from: b.aliases["b"].clone(),
+        target: a.aliases["a"].clone(),
+        relation: "causes".into(),
+    };
+    let versions = v
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|p| (p.id.clone(), organizer_revision(p)))
+        .collect();
+    let states = v
+        .apply_organizer_links(
+            &[(PATH.into(), a.state), (path.into(), b.state)].into(),
+            &versions,
+            std::slice::from_ref(&link),
+        )
+        .unwrap();
+    let noise = (0..54)
+        .map(|i| format!("其他项目第{i}轮检验"))
+        .collect::<Vec<_>>();
+    start(
+        &mut v,
+        "sources/noise.md",
+        &noise.join("\n"),
+        noise
+            .iter()
+            .enumerate()
+            .map(|(i, s)| n(&format!("n{i}"), s, i + 1, ""))
+            .collect(),
+    );
+    let source = format!("{first}\n调查排除了水压下降对停机保护的影响。");
+    let peer = format!("{second}\n下周开例会。");
+    fs::write(tmp.path().join("pump.md"), &source).unwrap();
+    fs::write(tmp.path().join("stop.md"), &peer).unwrap();
+    let first = v
+        .apply_organizer_evidence(
+            PATH,
+            &source,
+            &states[PATH],
+            OrganizerProposal { nodes },
+            OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[withdraw(&link.from, &link.target, 2)],
+                peer: &|_| None,
+            },
+        )
+        .unwrap();
+    assert_eq!(first.cause_reviews.len(), 1);
+    assert!(first.cause_reviews[0].deferred);
+    let result = v
+        .apply_organizer_with_deferred(
+            path,
+            &peer,
+            &states[path],
+            OrganizerProposal {
+                nodes: vec![n(&link.from, "停机保护", 1, "")],
+            },
+            OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[],
+                peer: &|p| (p == PATH).then_some(&first.state),
+            },
+            &first.cause_reviews,
+        )
+        .unwrap();
+    assert_eq!(result.cause_reviews.len(), 1);
+    assert!(!result.cause_reviews[0].deferred);
+    v.rebuild().unwrap();
+    assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
 }

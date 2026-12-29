@@ -92,7 +92,9 @@ On first setup, **Choose folders** preselects the current save folder. The headi
 
 For an ordinary review with visible citations, users can open the first cited node or bring all visible cited nodes and their direct neighbors into a Chat draft. Review text never supplies the prompt. **Mark reviewed** dismisses that finding for this revision. It cannot waive blocked files or network errors, edit the graph or suppress future findings.
 
-For a pending cause, the [review dialog](../../apps/desktop/src/workbench/ui/OrganizerDialog.tsx) shows cause → effect, both sets of citations and any correction citation and summary as plain text. Only sources in the current project inventory can open. **Keep causal link** and **Withdraw causal link** send a revision-bound [decision](../standards/ipc-and-mcp-contracts.md#command-specific-checks). **Decide later** or closing the dialog makes no change. The [manual proposal](../../apps/desktop/src/workbench/ui/ManualApprovalDialog.tsx) shows proposed corrections before approval. See [review tests](../../apps/desktop/src/workbench/ui/CaptureIsland.test.tsx).
+The [source check](../arch/storage-and-bitemporal.md#31-automatic-extraction) can already suspend a link before a review exists. Undoing a verified decision can reopen the review with a fresh token.
+
+For a pending cause or an unverified historical link, the [review dialog](../../apps/desktop/src/workbench/ui/OrganizerDialog.tsx) shows cause → effect, both sets of citations and any correction citation and summary as plain text. Only sources in the current project inventory can open. A pair without a current decision token is read-only. **Keep causal link** and **Withdraw causal link** send a revision-bound [decision](../standards/ipc-and-mcp-contracts.md#command-specific-checks). **Decide later** or closing the dialog makes no change. The [manual proposal](../../apps/desktop/src/workbench/ui/ManualApprovalDialog.tsx) shows proposed corrections before approval. See [review tests](../../apps/desktop/src/workbench/ui/CaptureIsland.test.tsx).
 
 ---
 

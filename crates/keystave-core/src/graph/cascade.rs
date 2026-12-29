@@ -17,78 +17,51 @@ impl GraphDb {
     }
 
     pub(super) fn recompute_cascades(conn: &rusqlite::Connection, branch_id: &str) -> Result<()> {
-        let mut stmt = conn.prepare(
-            r#"
-            SELECT DISTINCT n.id
-            FROM nodes n
-            WHERE n.branch_id = ?1 AND n.status = 'falsified'
-            UNION
-            SELECT DISTINCT e.target_id
-            FROM edges e
-            WHERE e.branch_id = ?1 AND e.polarity = 'negative'
-            "#,
-        )?;
-        let falsified_ids: Vec<String> = stmt
-            .query_map(params![branch_id], |row| row.get(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        // A negative edge is also a root. Unchanged roots need no write.
+        conn.prepare_cached(
+            "UPDATE nodes SET status='falsified', cascade_stale=0, revalidated_at=NULL
+             WHERE branch_id=?1 AND id IN (
+                SELECT target_id FROM edges WHERE branch_id=?1 AND polarity='negative'
+             ) AND (status!='falsified' OR revalidated_at IS NOT NULL)",
+        )?
+        .execute([branch_id])?;
 
-        for fid in falsified_ids {
-            let downstream = Self::find_unrevalidated_downstream_nodes(conn, branch_id, &fid)?;
-            conn.execute(
-                "UPDATE nodes SET status = 'falsified', revalidated_at = NULL WHERE branch_id = ?1 AND id = ?2",
-                params![branch_id, fid],
-            )?;
-            for dep_id in downstream {
-                if dep_id != fid {
-                    conn.execute(
-                        "UPDATE nodes SET status = 'stale' WHERE branch_id = ?1 AND id = ?2 AND status = 'active' AND revalidated_at IS NULL",
-                        params![branch_id, dep_id],
-                    )?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn find_unrevalidated_downstream_nodes(
-        conn: &rusqlite::Connection,
-        branch_id: &str,
-        target_id: &str,
-    ) -> Result<Vec<String>> {
-        let norm_target = normalize_node_id(target_id);
-        let mut stmt = conn.prepare(
+        // Visit shared descendants once, even with cycles or multiple roots.
+        // Only a transition made by the index can be undone here. Markdown
+        // and inherited branch statuses have cascade_stale=0.
+        // CROSS JOIN keeps each recursive lookup driven by the reached id.
+        conn.prepare_cached(
             r#"
-            WITH RECURSIVE downstream_chain(node_id) AS (
-                SELECT ?1
+            WITH RECURSIVE reached(id) AS (
+                SELECT id FROM nodes WHERE branch_id=?1 AND status='falsified'
                 UNION
-                SELECT
-                    CASE
-                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
-                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
-                    END AS next_node_id
-                FROM edges e
-                JOIN downstream_chain dc ON (
-                    (e.relation IN ('CAUSES', 'SUPPORTS') AND e.source_id = dc.node_id)
-                    OR (e.relation = 'DEPENDS_ON' AND e.target_id = dc.node_id)
-                )
-                JOIN nodes n_next ON n_next.branch_id = e.branch_id AND n_next.id = (
-                    CASE
-                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
-                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
-                    END
-                )
-                WHERE e.branch_id = ?2
-                  AND e.polarity = 'positive'
-                  AND NOT (n_next.status = 'active' AND n_next.revalidated_at IS NOT NULL)
+                SELECT e.target_id FROM reached r
+                CROSS JOIN edges e ON e.branch_id=?1 AND e.source_id=r.id
+                CROSS JOIN nodes n ON n.branch_id=?1 AND n.id=e.target_id
+                WHERE e.polarity='positive' AND e.relation IN ('CAUSES','SUPPORTS')
+                  AND NOT (n.status='active' AND n.revalidated_at IS NOT NULL)
+                UNION
+                SELECT e.source_id FROM reached r
+                CROSS JOIN edges e ON e.branch_id=?1 AND e.target_id=r.id
+                CROSS JOIN nodes n ON n.branch_id=?1 AND n.id=e.source_id
+                WHERE e.polarity='positive' AND e.relation='DEPENDS_ON'
+                  AND NOT (n.status='active' AND n.revalidated_at IS NOT NULL)
             )
-            SELECT node_id FROM downstream_chain WHERE node_id != ?1 ORDER BY node_id
+            UPDATE nodes SET status=CASE WHEN status='active' THEN 'stale' ELSE 'active' END,
+                             cascade_stale=(status='active')
+            WHERE rowid IN (
+                SELECT n.rowid FROM reached r
+                CROSS JOIN nodes n ON n.id=r.id AND n.branch_id=?1
+                WHERE n.status='active' AND n.revalidated_at IS NULL
+                UNION ALL
+                SELECT rowid FROM nodes
+                WHERE branch_id=?1 AND status='stale' AND cascade_stale=1
+                  AND id NOT IN (SELECT id FROM reached)
+            )
             "#,
-        )?;
-
-        let rows = stmt
-            .query_map(params![norm_target, branch_id], |row| row.get(0))?
-            .collect::<std::result::Result<Vec<String>, _>>()?;
-        Ok(rows)
+        )?
+        .execute([branch_id])?;
+        Ok(())
     }
 
     pub fn find_downstream_dependent_nodes(
@@ -295,7 +268,7 @@ impl GraphDb {
 
         let tx = self.conn.savepoint()?;
         tx.execute(
-            "UPDATE nodes SET status = 'falsified', invalidated_at = ?1, revalidated_at = NULL WHERE id = ?2 AND branch_id = ?3",
+            "UPDATE nodes SET status = 'falsified', cascade_stale = 0, invalidated_at = ?1, revalidated_at = NULL WHERE id = ?2 AND branch_id = ?3",
             params![invalidated_at, target_id, req.branch_id],
         )?;
 
@@ -320,7 +293,7 @@ impl GraphDb {
 
         for dep_id in &downstream {
             tx.execute(
-                "UPDATE nodes SET status = 'stale', revalidated_at = NULL WHERE id = ?1 AND branch_id = ?2 AND status = 'active'",
+                "UPDATE nodes SET status = 'stale', cascade_stale = 1, revalidated_at = NULL WHERE id = ?1 AND branch_id = ?2 AND status = 'active'",
                 params![dep_id, req.branch_id],
             )?;
         }
@@ -366,13 +339,13 @@ impl GraphDb {
 
         let tx = self.conn.savepoint()?;
         tx.execute(
-            "UPDATE nodes SET status = 'active', invalidated_at = NULL, revalidated_at = ?1 WHERE id = ?2 AND branch_id = ?3",
+            "UPDATE nodes SET status = 'active', cascade_stale = 0, invalidated_at = NULL, revalidated_at = ?1 WHERE id = ?2 AND branch_id = ?3",
             params![revalidated_at, target_id, branch_id],
         )?;
         for dep_id in &candidate_downstream {
             tx.execute(
-                "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND status = 'stale'",
-                params![dep_id, branch_id],
+                "UPDATE nodes SET status = 'active', cascade_stale = 0 WHERE id = ?1 AND branch_id = ?2 AND status = 'stale' AND (case_id = ?3 OR cascade_stale = 1)",
+                params![dep_id, branch_id, req.case_id],
             )?;
         }
         Self::mark_what_if_dirty(&tx, &branch_id)?;

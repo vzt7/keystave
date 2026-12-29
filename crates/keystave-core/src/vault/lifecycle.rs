@@ -181,6 +181,17 @@ impl Vault {
             // Empty identity is also a durable marker if a previous process
             // stopped between schema migration and branch replay.
             vault.sync_all()?;
+        } else if vault.db.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM cause_proofs)",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            vault.with_index_transaction(|v| {
+                if v.refresh_all_causes(false)? {
+                    v.sync_what_if_branches()?;
+                }
+                Ok(())
+            })?;
         }
         Ok(vault)
     }

@@ -1053,6 +1053,8 @@ impl WorkbenchController {
         let root = vault.root().to_path_buf();
         let canon_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         let mut touches_active_sources = false;
+        let mut notes = Vec::new();
+        let mut directory_changed = false;
         let mut touches_active_index = false;
 
         for path in paths {
@@ -1090,13 +1092,20 @@ impl WorkbenchController {
                 continue;
             }
             touches_active_sources = true;
+            if Vault::is_supported_source_extension(&resolved) {
+                notes.push(format!("sources/{}", comps.join("/")));
+            } else {
+                directory_changed = true;
+            }
         }
 
         if !touches_active_sources && !touches_active_index {
             return Ok(false);
         }
-        if touches_active_index {
+        if touches_active_index || directory_changed {
             vault.sync_all()?;
+        } else if !notes.is_empty() {
+            vault.sync_causal_sources(&notes)?;
         }
         let before = self.revisions.files;
         let refreshed = self.refresh_project_projection()?;

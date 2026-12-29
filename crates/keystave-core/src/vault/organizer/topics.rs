@@ -134,6 +134,8 @@ pub(super) struct Cases {
     files: BTreeMap<String, TopicFile>,
     pub records: super::super::mutations::CauseRecords,
     pub nodes: BTreeMap<String, (String, AstNode)>,
+    pub confirmed: BTreeSet<(String, String)>,
+    pub witnesses: BTreeMap<(String, String), String>,
 }
 
 impl Cases {
@@ -232,6 +234,22 @@ impl Cases {
             .cloned()
             .chain(updates.values().flatten().map(|n| n.id.clone()))
             .collect::<BTreeSet<_>>();
+        let mut moved: BTreeSet<_> = updates
+            .values()
+            .flatten()
+            .filter(|n| {
+                self.nodes
+                    .get(&n.id)
+                    .is_some_and(|(_, old)| !n.sources.is_empty() && old.sources != n.sources)
+            })
+            .filter_map(|n| {
+                n.sources
+                    .first()?
+                    .rsplit_once('#')
+                    .map(|(path, _)| path.to_owned())
+            })
+            .collect();
+        let proofs = self.proofs(vault, &updates, &mut moved)?;
         let requests = updates.into_iter().map(|(id, nodes)| {
             let doc = &self.files[&id];
             let req = UpsertCaseRequest {
@@ -248,7 +266,8 @@ impl Cases {
             };
             (req, doc.before.as_deref())
         });
-        let mutation_id = vault.write_organizer_cases(requests, &self.records)?;
+        let mutation_id = vault.write_organizer_cases(requests, &self.records, &proofs)?;
+        vault.sync_causal_sources(&moved.into_iter().collect::<Vec<_>>())?;
         // Fingerprint what was actually persisted, including merged dates
         // and references. An unchanged topic must still match its baseline.
         self.nodes.clear();

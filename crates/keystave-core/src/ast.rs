@@ -246,6 +246,20 @@ impl InactiveCause {
     }
 }
 
+/// Directed organizer evidence, in graph order (cause, effect). Other
+/// Markdown and tool input have no implicit ownership or write authority.
+pub(crate) type CauseProofs = BTreeMap<String, [String; 2]>;
+
+fn parse_cause_proof(line: &str) -> Option<(String, [String; 2])> {
+    let mut parts = line.strip_prefix("- @cause-proof: ")?.split_whitespace();
+    let id = parts.next()?.strip_prefix('#')?;
+    let hashes = [parts.next()?, parts.next()?];
+    (is_valid_node_id(id)
+        && parts.next().is_none()
+        && hashes.iter().all(|s| blake3::Hash::from_hex(s).is_ok()))
+    .then(|| (id.to_owned(), hashes.map(str::to_owned)))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AstNode {
     pub id: String,
@@ -267,6 +281,8 @@ pub struct AstNode {
     pub edge_groups: Vec<InlineEdgeGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inactive_causes: Vec<InactiveCause>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cause_proofs: BTreeMap<String, [String; 2]>,
     #[serde(default)]
     pub sources: Vec<String>,
 }
@@ -478,7 +494,15 @@ impl AstNode {
         Ok(())
     }
 
-    fn has_edge(&self, relation: EdgeRelation, id: &str) -> bool {
+    /// Number of nonblank structured rows after this declaration.
+    pub(crate) fn metadata_rows(&self) -> usize {
+        self.edge_groups.len()
+            + self.sources.len()
+            + self.inactive_causes.len()
+            + self.cause_proofs.len()
+    }
+
+    pub(crate) fn has_edge(&self, relation: EdgeRelation, id: &str) -> bool {
         self.edge_groups
             .iter()
             .any(|g| g.relation == relation && g.target_ids.iter().any(|target| target == id))
@@ -651,6 +675,9 @@ impl AstNode {
             if !eg.target_ids.is_empty() {
                 lines.push(eg.format_markdown_line());
             }
+        }
+        for (cause, [left, right]) in &self.cause_proofs {
+            lines.push(format!("  - @cause-proof: #{cause} {left} {right}"));
         }
         for inactive in &self.inactive_causes {
             let status = match inactive.status {
@@ -924,6 +951,9 @@ fn parse_markdown_body_nodes(body: &str, body_start_line: usize) -> Vec<AstNode>
             } else if let Some(item) = InactiveCause::parse(trimmed_start) {
                 nodes.last_mut().unwrap().inactive_causes.push(item);
                 continue;
+            } else if let Some((id, proof)) = parse_cause_proof(trimmed_start) {
+                nodes.last_mut().unwrap().cause_proofs.insert(id, proof);
+                continue;
             } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
                 if let Some(last_node) = nodes.last_mut() {
                     last_node.sources.push(source_ref);
@@ -1012,6 +1042,7 @@ pub(crate) fn weave_what_if_steps(
             if old.edge_groups == node.edge_groups
                 && old.sources == node.sources
                 && old.inactive_causes == node.inactive_causes
+                && old.cause_proofs == node.cause_proofs
             {
                 out.push_str(&replacement[0]);
                 out.push_str(newline);
@@ -1021,7 +1052,7 @@ pub(crate) fn weave_what_if_steps(
             out.push_str(newline);
         }
         // The parser allows blank lines between structured rows.
-        for _ in 0..old.edge_groups.len() + old.sources.len() + old.inactive_causes.len() {
+        for _ in 0..old.metadata_rows() {
             while let Some((_, line)) = lines.next_if(|(_, line)| line.trim().is_empty()) {
                 out.push_str(line);
             }
@@ -1148,6 +1179,7 @@ fn parse_node_declaration_line(
         line_number,
         edge_groups: Vec::new(),
         inactive_causes: Vec::new(),
+        cause_proofs: BTreeMap::new(),
         sources: Vec::new(),
     })
 }
@@ -1566,6 +1598,13 @@ impl UpsertNodeInput {
                 old.id
             )));
         }
+        node.cause_proofs = node
+            .edge_groups
+            .iter()
+            .filter(|g| g.relation == EdgeRelation::Causes)
+            .flat_map(|g| &g.target_ids)
+            .filter_map(|id| old.cause_proofs.get(id).map(|v| (id.clone(), v.clone())))
+            .collect();
         node.inactive_causes = old
             .inactive_causes
             .iter()
@@ -1666,6 +1705,7 @@ impl UpsertNodeInput {
             line_number: 0,
             edge_groups,
             inactive_causes: Vec::new(),
+            cause_proofs: BTreeMap::new(),
             sources: self.sources,
         }
     }
@@ -1773,6 +1813,11 @@ pub(crate) fn weave_case_nodes(
                             merged.sources = old.sources;
                         }
                         merged.inactive_causes = old.inactive_causes;
+                        merged.cause_proofs = old
+                            .cause_proofs
+                            .into_iter()
+                            .filter(|(id, _)| merged.has_edge(EdgeRelation::Causes, id))
+                            .collect();
                         merged.maturity = merged.maturity.or(old.maturity);
                         merged.status = old.status;
                         merged.invalidated_at = old.invalidated_at;
@@ -1909,6 +1954,7 @@ pub fn remove_or_redirect_node_in_case_markdown(
                 }
             }
             if changed {
+                updated_node.cause_proofs.remove(&norm_removed);
                 if let Some((s, e)) = find_node_line_span(&body_lines, &updated_node.id) {
                     body_lines.splice(s..e, updated_node.to_markdown_lines());
                 }
@@ -2062,6 +2108,8 @@ fn parse_node_block(block_lines: &[String]) -> Option<AstNode> {
                 node.edge_groups.push(eg);
             } else if let Some(item) = InactiveCause::parse(trimmed_start) {
                 node.inactive_causes.push(item);
+            } else if let Some((id, proof)) = parse_cause_proof(trimmed_start) {
+                node.cause_proofs.insert(id, proof);
             } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
                 node.sources.push(source_ref);
             }
@@ -2100,6 +2148,7 @@ fn node_block_end(lines: &[String], start: usize) -> usize {
         if !(next.starts_with("  - ") || next.starts_with("\t- "))
             || (parse_inline_edge_line(next.trim_start()).is_none()
                 && parse_inline_source_line(next.trim_start()).is_none()
+                && parse_cause_proof(next.trim_start()).is_none()
                 && InactiveCause::parse(next.trim_start()).is_none())
         {
             break;

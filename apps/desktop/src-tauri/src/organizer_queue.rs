@@ -88,6 +88,8 @@ struct Grant {
 struct Progress {
     #[serde(default)]
     linking: LinkProgress,
+    #[serde(default = "linking::Reviews::legacy")]
+    reviews: linking::Reviews,
     files: BTreeMap<String, Task>,
     claim: Option<Claim>,
     last: Option<Last>,
@@ -125,7 +127,8 @@ struct Task {
     concepts: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     candidates: BTreeSet<(String, String)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // Accepted only while reading a pre-index checkpoint.
+    #[serde(default, skip_serializing)]
     findings: Vec<linking::Finding>,
     // Legacy already-scheduled reviews from older checkpoints.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -340,6 +343,7 @@ impl Queue {
         }
         if let Some(bytes) = bytes {
             self.progress = serde_json::from_slice(&bytes)?;
+            self.progress.reviews.load(&mut self.progress.files);
         }
         self.grant.digest = actual;
         self.grant.preparing = None;
@@ -445,12 +449,6 @@ impl Queue {
                 }
                 continue;
             }
-            review.extend(
-                task.findings
-                    .iter()
-                    .filter_map(|f| f.row(self, path))
-                    .map(|row| (task.reviewed_at_ms, row)),
-            );
             for reason in &task.review {
                 let id = (task.failures == 0).then(|| task.review_id(path, reason));
                 review.push((
@@ -459,6 +457,7 @@ impl Queue {
                 ));
             }
         }
+        review.extend(self.progress.reviews.rows(self));
         let progress = self.link_status(&mut pending, &mut retryable, &mut review);
         review.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let review: Vec<_> = review.into_iter().map(|(_, entry)| entry).collect();
@@ -675,6 +674,7 @@ impl Queue {
             target.concepts = previous.concepts;
             target.supported = previous.supported;
             target.candidates = previous.candidates;
+            target.corrections = previous.corrections;
             target.junctions = previous.junctions;
             target.completed = previous.completed;
             target.due = Some(now + SETTLE_MS);
@@ -893,13 +893,7 @@ fn read_note(
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-fn observe_source(
-    root: &Path,
-    path: &str,
-    task: &mut Task,
-    now: u64,
-    full: bool,
-) -> std::result::Result<(), &'static str> {
+fn source_stamp(root: &Path, path: &str) -> std::result::Result<Stamp, &'static str> {
     let meta = source_path(root, path)
         .and_then(|p| Ok(p.metadata()?))
         .map_err(|_| "unreadable")?;
@@ -908,7 +902,7 @@ fn observe_source(
     }
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
-    let stamp = Stamp {
+    Ok(Stamp {
         bytes: meta.len(),
         modified: meta
             .modified()
@@ -917,7 +911,17 @@ fn observe_source(
             .map(|d| d.as_nanos()),
         #[cfg(unix)]
         changed: (meta.ctime(), meta.ctime_nsec()),
-    };
+    })
+}
+
+fn observe_source(
+    root: &Path,
+    path: &str,
+    task: &mut Task,
+    now: u64,
+    full: bool,
+) -> std::result::Result<(), &'static str> {
+    let stamp = source_stamp(root, path)?;
     if full || stamp.modified.is_none() || task.stamp.as_ref() != Some(&stamp) {
         task.observe(path, read_note(root, path, None)?, now);
         task.stamp = Some(stamp);

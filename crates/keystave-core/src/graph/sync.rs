@@ -85,6 +85,22 @@ impl GraphDb {
         doc: &ParsedCaseDoc,
         mode_schema: &ModeSchema,
     ) -> Result<bool> {
+        let changed = self.index_case_doc(rel_file_path, content_hash, doc, mode_schema)?;
+        if changed {
+            self.recompute_falsification_cascades(MAIN_BRANCH)?;
+        }
+        Ok(changed)
+    }
+
+    // Disk imports may contain suspended claims. The vault projects all
+    // current evidence before propagating any stale status across them.
+    pub(crate) fn index_case_doc(
+        &mut self,
+        rel_file_path: &str,
+        content_hash: &str,
+        doc: &ParsedCaseDoc,
+        mode_schema: &ModeSchema,
+    ) -> Result<bool> {
         let case_id = &doc.frontmatter.case_id;
         let existing: Option<(String, String)> = self
             .conn
@@ -101,26 +117,6 @@ impl GraphDb {
             if hash == content_hash && self.indexed_node_count(case_id, "case")? == doc.nodes.len()
             {
                 return Ok(false);
-            }
-        }
-
-        let mut stale_reset_candidates: Vec<String> = Vec::new();
-        if existing.is_some() {
-            let mut prev_stmt = self.conn.prepare_cached(
-                "SELECT id FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND status = 'falsified'",
-            )?;
-            let prev_falsified: Vec<String> = prev_stmt
-                .query_map(params![case_id, MAIN_BRANCH], |row| row.get(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for old_fid in prev_falsified {
-                let still_falsified = doc
-                    .nodes
-                    .iter()
-                    .any(|n| n.id == old_fid && n.status == crate::ast::NodeStatus::Falsified);
-                if !still_falsified {
-                    stale_reset_candidates
-                        .extend(self.find_downstream_dependent_nodes(MAIN_BRANCH, &old_fid)?);
-                }
             }
         }
 
@@ -170,6 +166,23 @@ impl GraphDb {
         tx.prepare_cached("DELETE FROM nodes_fts_words WHERE case_id = ?1 AND branch_id = ?2")?
             .execute(params![case_id, MAIN_BRANCH])?;
 
+        // Preserve a suspended edge across unrelated edits of its author.
+        // The vault verifies new evidence against source files before commit.
+        tx.execute("DELETE FROM cause_points WHERE case_id=?1", [case_id])?;
+        let mut prior = HashSet::new();
+        {
+            let mut stmt =
+                tx.prepare_cached("SELECT cause,effect FROM cause_proofs WHERE case_id=?1")?;
+            let mut rows = stmt.query([case_id])?;
+            while let Some(row) = rows.next()? {
+                prior.insert((row.get::<_, String>(0)?, row.get::<_, String>(1)?));
+            }
+        }
+        let organized = doc
+            .frontmatter
+            .tags
+            .iter()
+            .any(|s| s == "keystave-organizer-v1");
         for (idx, node) in doc.nodes.iter().enumerate() {
             Self::insert_ast_node_in_tx(
                 &tx,
@@ -182,17 +195,40 @@ impl GraphDb {
                 node,
                 mode_schema,
             )?;
+            if !organized || !node.id.contains("-org-") {
+                continue;
+            }
+            if let Some((path, _)) = node.sources.first().and_then(|s| s.rsplit_once("#L")) {
+                tx.prepare_cached("INSERT INTO cause_points VALUES (?1,?2,?3)")?
+                    .execute(params![node.id, path, case_id])?;
+            }
+            for cause in node
+                .edge_groups
+                .iter()
+                .filter(|g| g.relation == crate::ast::EdgeRelation::Causes)
+                .flat_map(|g| &g.target_ids)
+                .filter(|id| id.contains("-org-"))
+            {
+                let (lhs, rhs) = node
+                    .cause_proofs
+                    .get(cause)
+                    .map_or(("", ""), |[a, b]| (a.as_str(), b.as_str()));
+                prior.remove(&(cause.clone(), node.id.clone()));
+                tx.prepare_cached("INSERT INTO cause_proofs VALUES (?1,?2,?3,?4,?5,0)
+                    ON CONFLICT(cause,effect) DO UPDATE SET lhs=excluded.lhs,rhs=excluded.rhs,blocked=0
+                    WHERE lhs!=excluded.lhs OR rhs!=excluded.rhs")?
+                    .execute(params![cause,node.id,case_id,lhs,rhs])?;
+            }
         }
-
-        for dep_id in &stale_reset_candidates {
-            tx.execute(
-                "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND case_id != ?3 AND status = 'stale'",
-                params![dep_id, MAIN_BRANCH, case_id],
-            )?;
+        for (a, b) in prior {
+            tx.prepare_cached("DELETE FROM cause_proofs WHERE cause=?1 AND effect=?2")?
+                .execute([a, b])?;
         }
+        tx.prepare_cached("DELETE FROM edges WHERE branch_id='main' AND relation='CAUSES'
+            AND (source_id,target_id) IN (SELECT cause,effect FROM cause_proofs WHERE case_id=?1 AND blocked!=0)")?
+            .execute([case_id])?;
 
         tx.commit()?;
-        self.recompute_falsification_cascades(MAIN_BRANCH)?;
         Ok(true)
     }
 
@@ -398,28 +434,6 @@ impl GraphDb {
             let branch_id = format!("what-if/{slug}");
             return self.forget_what_if_branch(&branch_id);
         }
-        let existing_case_id: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT case_id FROM cases WHERE file_path = ?1",
-                params![rel_file_path],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let mut stale_reset_candidates: Vec<String> = Vec::new();
-        if let Some(cid) = &existing_case_id {
-            let mut prev_stmt = self.conn.prepare_cached(
-                "SELECT id FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND status = 'falsified'",
-            )?;
-            let prev_falsified: Vec<String> = prev_stmt
-                .query_map(params![cid, MAIN_BRANCH], |row| row.get(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for old_fid in prev_falsified {
-                stale_reset_candidates
-                    .extend(self.find_downstream_dependent_nodes(MAIN_BRANCH, &old_fid)?);
-            }
-        }
-
         let tx = self.conn.savepoint()?;
         let case_id: Option<String> = tx
             .query_row(
@@ -437,6 +451,8 @@ impl GraphDb {
             .optional()?;
         if let Some(case_id) = &case_id {
             tx.execute("DELETE FROM cases WHERE case_id = ?1", params![case_id])?;
+            tx.execute("DELETE FROM cause_points WHERE case_id=?1", [case_id])?;
+            tx.execute("DELETE FROM cause_proofs WHERE case_id=?1", [case_id])?;
             tx.execute(
                 "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'case'",
                 params![case_id, MAIN_BRANCH],
@@ -445,12 +461,6 @@ impl GraphDb {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE case_id = ?1 AND branch_id = ?2"),
                     params![case_id, MAIN_BRANCH],
-                )?;
-            }
-            for dep_id in &stale_reset_candidates {
-                tx.execute(
-                    "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND status = 'stale'",
-                    params![dep_id, MAIN_BRANCH],
                 )?;
             }
         }
@@ -475,7 +485,7 @@ impl GraphDb {
             )?;
         }
         tx.commit()?;
-        if !stale_reset_candidates.is_empty() {
+        if case_id.is_some() {
             self.recompute_falsification_cascades(MAIN_BRANCH)?;
         }
         Ok(case_id.is_some() || principles_set.is_some())

@@ -77,7 +77,7 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - CI runs `scripts/check-docs.py` on a clean checkout. Inline paths to `docs/plans/` and `target/project-e2e/` need no local files. Links still require a destination.
 
 ### [PIT-45] `pnpm dev` or `cargo` fails at link time with undefined `_anon.*.llvm.*` symbols
-- **Cause**: With `opt-level = 1` and Cargo's default `lto = false`, `rustc` runs intra-crate ThinLTO across the incremental codegen units; an incremental rebuild can emit a new `.llvm.<hash>` suffix in a recompiled unit while reusing importing `.rcgu.o` units that still reference the previous hash.
+- **Cause**: Incremental ThinLTO can reuse objects referencing obsolete symbol suffixes across codegen units.
 - **Rule**: Keep `lto = "off"` on `[profile.dev]` and `[profile.test]` in `Cargo.toml` whenever `opt-level >= 1` ([system-and-host.md](../arch/system-and-host.md)).
 - **Guard**: `workbench.test.ts` "Cargo dev and test profiles disable intra-crate ThinLTO (PIT-45)".
 
@@ -145,7 +145,7 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - **Guards**. `workbench.test.ts` covers popover surfaces and sidebar triggers. `reactHouseRules.test.ts` checks [button hover colors](../../DESIGN.md#buttons-dialogs--segmented-controls) across legacy CSS and Base UI.
 
 ### [PIT-50] Switching back to the 1-card tab in Create Project leaves a vertical stripe slicing through the card
-- **Cause**: Keeping all 7 mode cards mounted inside a permanent 2-column CSS Grid (`.ks-proj-mode-grid` with `gap: 8px`) via `hidden` (`display: none !important`) and `.is-full-span` (`grid-column: 1 / -1`) kept the grid's outer bounding box and column tracks unchanged when switching between 2-column tabs (`strategy`/`humanistic`/`creative`) and the 1-card tab (`universal`); inside the fixed/transformed `DialogContent`, macOS WebKit/WKWebView repainted only the two column track rects and left the stale center `column-gap` unpainted over the full-width card.
+- **Cause**: WebKit repainted just the two card columns when seven hidden mode cards shared a grid with a full-width card in a transformed dialog. The gap kept the previous color.
 - **Rule**: Render only the active tab's cards inside a keyed `.ks-proj-mode-grid` (`key={activeThemeTab}` in `ProjectDialogs.tsx`) whose `data-columns="1"` mode explicitly sets `grid-template-columns: minmax(0, 1fr); gap: 0;` in `modals-and-plugins.css`, with no `hidden` sibling cards and no `grid-column: 1 / -1` span across a 2-column gap ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `createProjectModal.test.tsx` tab switch/remount assertions and `workbench.test.ts` PIT-50 CSS/TSX assertions.
 
@@ -419,4 +419,13 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - Check each hop. See `organizer_passages.rs` and `organizer_occurrences.rs`.
 
 ### [PIT-81] Stale causes
-- Suspend disputed links at extraction. See `organizer_corrections.rs`.
+- See `organizer_corrections.rs`.
+
+### [PIT-82] Stale before extraction
+- Check citations on save. See `organizer_freshness.rs`.
+
+### [PIT-83] Mixed incidents
+- Bind both occurrences and the direction. See `organizer_occurrences.rs`.
+
+### [PIT-84] Unverified causes
+- Check provenance before traversal. Guarded by `organizer_freshness.rs` and `organizer_cascade.rs`.

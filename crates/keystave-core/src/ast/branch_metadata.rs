@@ -116,9 +116,9 @@ impl super::ParsedWhatIfDoc {
             }
             header_allowed = false;
             if let Some(node) = steps.next_if(|node| node.line_number == number) {
-                fields = node.edge_groups.len() + node.sources.len();
+                fields = node.metadata_rows();
             } else if fields > 0 {
-                // Only consecutive, parsed edge and source rows contribute to this count.
+                // Only structured rows parsed with this node contribute to the count.
                 fields -= 1;
             } else if !line.starts_with("## ") {
                 return Err(KeystaveError::InvalidInput(format!(

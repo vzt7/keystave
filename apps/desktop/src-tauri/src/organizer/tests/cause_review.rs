@@ -31,32 +31,156 @@ fn point_id<'a>(job: &'a Value, content: &str) -> &'a str {
         .unwrap()
 }
 
+fn established() -> Result<(Desktop, String, String)> {
+    proposed("水压下降导致保护停机。")
+}
+
+fn proposed(source: &str) -> Result<(Desktop, String, String)> {
+    let desk = Desktop::new();
+    fs::create_dir_all(desk.root.join("Inbox"))?;
+    desk.bridge
+        .dispatch_current("configure_byok_provider", provider())?;
+    desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+    let first = select(&desk, "pressure.md", "水压下降。")?;
+    desk.send(
+        json!({"action":"apply","token":first["token"],"proposal":{"nodes":[point("a", CAUSE)]}}),
+    )?;
+    let second = select(&desk, "stop.md", source)?;
+    let cause = point_id(&second, CAUSE);
+    let mut node = point("b", EFFECT);
+    node["edges"] = json!([{"relation":"causes","target":cause}]);
+    desk.send(json!({"action":"apply","token":second["token"],"proposal":{"nodes":[node]}}))?;
+    let link = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+    assert_eq!(link["phase"], "link");
+    let effect = point_id(&link, EFFECT);
+    desk.send(
+        json!({"action":"apply","token":link["token"],"proposal":{"decisions":[
+            {"from":effect,"target":cause,"relation":"causes"}
+        ]}}),
+    )?;
+    Ok((desk, cause.to_owned(), effect.to_owned()))
+}
+
+#[test]
+fn a_held_proposal_can_be_decided_without_another_model_batch() -> Result<()> {
+    for decision in ["withdraw", "keep"] {
+        let (desk, cause, effect) = proposed("水压下降与保护停机无关。")?;
+        let status = desk.send(json!({"action":"status"}))?;
+        let r = &status["result"]["review"][0];
+        assert_eq!(r["effect"]["id"], effect);
+        assert_eq!(r["cause"]["id"], cause);
+        assert!(r["id"].is_string());
+        assert_eq!(
+            desk.send(json!({"action":"preview"}))?["result"]["links"],
+            json!([])
+        );
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        let verdict = json!({"action":"resolve_cause","token":r["id"],"decision":decision});
+        let done = desk.send(verdict.clone())?;
+        assert_eq!(done["result"]["review"], json!([]));
+        assert!(desk.send(verdict).is_err());
+        let links = desk.send(json!({"action":"preview"}))?["result"]["links"].take();
+        assert_eq!(
+            links.as_array().unwrap().len(),
+            usize::from(decision == "keep")
+        );
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_untrusted_project_can_show_held_citations_but_not_authorize_a_decision() -> Result<()> {
+    let (desk, cause, effect) = proposed("水压下降与保护停机无关。")?;
+    let status = desk.send(json!({"action":"status"}))?;
+    let token = &status["result"]["review"][0]["id"];
+    assert!(token.is_string());
+    let case = fs::read(desk.root.join(GRAPH))?;
+    let sidecar = desk.root.join(".keystave/organizer-queue.json");
+    let mut replaced = fs::read(&sidecar)?;
+    replaced.push(b' ');
+    fs::write(&sidecar, &replaced)?;
+    let unknown = desk.send(json!({"action":"status"}))?;
+    let row = &unknown["result"]["review"][0];
+    assert_eq!(row["effect"]["id"], effect);
+    assert_eq!(row["cause"]["id"], cause);
+    assert!(row["id"].is_null());
+    assert!(desk
+        .send(json!({"action":"resolve_cause","token":token,"decision":"keep"}))
+        .is_err());
+    assert_eq!(fs::read(desk.root.join(GRAPH))?, case);
+    assert_eq!(fs::read(sidecar)?, replaced);
+    let reset =
+        desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+    assert!(reset["result"]["review"][0]["id"].is_null());
+    let clean: Value =
+        serde_json::from_slice(&fs::read(desk.root.join(".keystave/organizer-queue.json"))?)?;
+    assert_eq!(clean["files"], json!({}));
+    assert!(desk
+        .send(json!({"action":"resolve_cause","token":token,"decision":"keep"}))
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn a_source_hold_is_visible_before_extraction_and_through_failure() -> Result<()> {
+    let (desk, cause, effect) = established()?;
+    let before = fs::read(desk.root.join(GRAPH))?;
+    let path = "sources/Inbox/stop.md";
+    let edit = desk.bridge.with_controller(|wb| {
+        Ok(wb.vault.as_mut().unwrap().save_source_document(
+            path,
+            "急停开关触发保护停机。",
+            None,
+            "editor-cm6",
+        )?)
+    })?;
+    let check = || -> Result<()> {
+        let s = desk.send(json!({"action":"status"}))?;
+        let r = s["result"]["review"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["cause"]["id"] == cause)
+            .unwrap();
+        assert_eq!(r["cause"]["id"], cause);
+        assert_eq!(r["effect"]["id"], effect);
+        assert!(
+            r["id"].is_null(),
+            "a stale checkpoint cannot authorize a decision"
+        );
+        assert_eq!(
+            desk.send(json!({"action":"preview"}))?["result"]["links"],
+            json!([])
+        );
+        assert_eq!(fs::read(desk.root.join(GRAPH))?, before);
+        Ok(())
+    };
+    check()?;
+    desk.send(json!({"action":"enqueue","sources":[path]}))?;
+    let job = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+    assert_eq!(job["phase"], "extract");
+    desk.send(json!({"action":"fail","token":job["token"],"reason":"invalid"}))?;
+    check()?;
+    assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+    desk.bridge
+        .dispatch_current("undo_last_mutation", json!({"mutation_id":edit}))?;
+    let after = desk.send(json!({"action":"status"}))?;
+    assert!(after["result"]["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["cause"].is_null()));
+    Ok(())
+}
+
 #[test]
 fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()> {
     for (decision, changed, label) in [
         ("keep", "stop.md", EFFECT),
         ("withdraw", "pressure.md", CAUSE),
     ] {
-        let desk = Desktop::new();
-        fs::create_dir_all(desk.root.join("Inbox"))?;
-        desk.bridge
-            .dispatch_current("configure_byok_provider", provider())?;
-        desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
-        let first = select(&desk, "pressure.md", "水压下降。")?;
-        desk.send(json!({"action":"apply","token":first["token"],"proposal":{"nodes":[point("a", CAUSE)]}}))?;
-        let second = select(&desk, "stop.md", "水压下降导致保护停机。")?;
-        let cause = point_id(&second, CAUSE);
-        let mut node = point("b", EFFECT);
-        node["edges"] = json!([{"relation":"causes","target":cause}]);
-        desk.send(json!({"action":"apply","token":second["token"],"proposal":{"nodes":[node]}}))?;
-        let link = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
-        assert_eq!(link["phase"], "link");
-        let effect = point_id(&link, EFFECT);
-        desk.send(
-            json!({"action":"apply","token":link["token"],"proposal":{"decisions":[
-                {"from":effect,"target":cause,"relation":"causes"}
-            ]}}),
-        )?;
+        let (desk, cause, effect) = established()?;
         let links = || -> Result<Value> {
             Ok(desk.send(json!({"action":"preview"}))?["result"]["links"].take())
         };
@@ -133,6 +257,122 @@ fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()>
             assert_eq!(links()?, json!([]));
         }
         assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+
+        // Undo must bring back an actionable pair, even after a restart.
+        // Each IPC opens the persisted queue independently.
+        desk.bridge
+            .dispatch_current("undo_last_mutation", json!({}))?;
+        assert_eq!(fs::read_to_string(&graph)?, before);
+        let restored = desk.send(json!({"action":"status"}))?;
+        let row = &restored["result"]["review"][0];
+        assert_eq!(row["effect"]["id"], effect);
+        assert_eq!(row["cause"]["id"], cause);
+        assert_ne!(row["id"], token);
+        assert!(desk
+            .send(json!({"action":"resolve_cause","token":token,"decision":"withdraw"}))
+            .is_err());
+        desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"withdraw"}))?;
+        assert!(
+            fs::read_to_string(&graph)?.contains(&format!("@cause-review: #{cause} withdrawn "))
+        );
+        desk.bridge
+            .dispatch_current("undo_last_mutation", json!({}))?;
+        desk.bridge
+            .dispatch_current("undo_last_mutation", json!({}))?;
+        let status = desk.send(json!({"action":"status"}))?;
+        // Undo restored the authored edge, but the corrected source is
+        // still on disk. Its hold is independent of the old pending marker.
+        assert!(!fs::read_to_string(&graph)?.contains("@cause-review:"));
+        let held = &status["result"]["review"][0];
+        assert_eq!(held["effect"]["id"], effect);
+        assert_eq!(held["cause"]["id"], cause);
+        assert!(held["evidence"].is_null());
+        assert_ne!(held["id"], row["id"]);
+        assert_eq!(links()?, json!([]));
     }
+    Ok(())
+}
+
+#[test]
+fn an_inbound_correction_waits_for_the_effect_then_reuses_its_extraction() -> Result<()> {
+    let (desk, cause, effect) = established()?;
+    let inbox = desk.root.join("Inbox");
+    fs::write(
+        inbox.join("pressure.md"),
+        "水压下降。\n更正，水压下降与保护停机无关。",
+    )?;
+    fs::write(inbox.join("stop.md"), "水压下降导致保护停机。\n下周会议。")?;
+    desk.send(
+        json!({"action":"enqueue","sources":["sources/Inbox/pressure.md","sources/Inbox/stop.md"]}),
+    )?;
+    let first = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+    assert_eq!(first["path"], "sources/Inbox/pressure.md");
+    let outcome = desk.send(json!({"action":"apply","token":first["token"],"proposal":{
+        "nodes":[point(&cause,CAUSE)],
+        "corrections":[{"from":effect,"target":cause,"decision":"withdraw",
+            "line_start":2,"line_end":2,"summary":"水压下降与保护停机无关。"}]
+    }}))?;
+    let row = &outcome["result"]["review"][0];
+    assert_eq!(row["effect"]["id"], effect);
+    assert!(row["id"].is_null());
+    assert!(!fs::read_to_string(desk.root.join(GRAPH))?.contains("@cause-review:"));
+    let effect_job = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+    assert_eq!(effect_job["path"], "sources/Inbox/stop.md");
+    desk.send(json!({"action":"fail","token":effect_job["token"],"reason":"invalid"}))?;
+    desk.send(json!({"action":"retry"}))?;
+    let retry = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+    assert_eq!(retry["path"], effect_job["path"]);
+    let result = desk.send(json!({"action":"apply","token":retry["token"],"proposal":{
+        "nodes":[point(&effect,EFFECT)]
+    }}))?;
+    let row = &result["result"]["review"][0];
+    assert_eq!(row["effect"]["id"], effect);
+    assert_eq!(row["cause"]["id"], cause);
+    assert!(row["id"].is_string());
+    assert!(row["evidence"].as_str().unwrap().contains("pressure.md#L2"));
+    assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+    assert_eq!(
+        desk.send(json!({"action":"preview"}))?["result"]["links"],
+        json!([])
+    );
+    desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"withdraw"}))?;
+    Ok(())
+}
+
+#[test]
+fn withdrawing_a_retired_point_keeps_its_historical_anchor() -> Result<()> {
+    let desk = Desktop::new();
+    fs::create_dir_all(desk.root.join("Inbox"))?;
+    desk.bridge
+        .dispatch_current("configure_byok_provider", provider())?;
+    desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+    let job = select(&desk, "alarm.md", "保护停机。\n保护停机触发声光报警。")?;
+    desk.send(
+        json!({"action":"apply","token":job["token"],"proposal":{"nodes":[
+            point("stop",EFFECT),
+            {"key":"alarm","kind":"fact","content":"声光报警","line_start":2,"line_end":2,
+            "edges":[{"relation":"causes","target":"stop"}]}
+        ]}}),
+    )?;
+    let next = select(&desk, "alarm.md", "保护停机。")?;
+    let stop = point_id(&next, EFFECT);
+    let result = desk.send(
+        json!({"action":"apply","token":next["token"],"proposal":{"nodes":[point(stop,EFFECT)]}}),
+    )?;
+    let row = result["result"]["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["cause"]["id"] == stop)
+        .expect("missing pending cause");
+    let graph = desk.root.join(GRAPH);
+    let before = fs::read_to_string(&graph)?;
+    assert!(before.contains("alarm.md#L2"));
+    assert!(before.contains(&format!("@cause-review: #{stop} pending ")));
+    desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"withdraw"}))?;
+    assert_eq!(
+        fs::read_to_string(graph)?,
+        before.replace(" pending ", " withdrawn ")
+    );
     Ok(())
 }

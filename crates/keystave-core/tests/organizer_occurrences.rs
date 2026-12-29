@@ -301,6 +301,8 @@ fn incident_evidence_survives_restarts_without_copying_prose_or_treating_topic_c
         ("1 号水泵", "2 号水泵", true),
         ("甲厂事故 125", "甲厂事故 125 补录", false),
         ("Plant A", "Plant B", true),
+        ("2026年3月9日", "2026-03-09", false),
+        ("2026年3月9日", "2026/3/10", true),
         ("前半段", "接下来的观察", false),
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -407,5 +409,204 @@ fn an_explicit_separate_incident_distinguishes_repeated_labels_in_one_paragraph(
             .apply_organizer(path, &raw, &Default::default(), p)
             .unwrap();
         assert_eq!(saved.aliases["n1"] == saved.aliases["n2"], shared);
+    }
+}
+
+#[test]
+fn an_independent_occurrence_cannot_split_the_other_incident_or_steal_its_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+    let path = "sources/events.md";
+    let note = "甲厂事故125：接触器焊死导致保险丝熔断。\n甲厂事故125：保险丝熔断导致PLC断电。\n乙厂事故310：雷击导致保险丝熔断。";
+    vault.create_source_document(path, note).unwrap();
+    let mut p = proposal(0, &[BEFORE, FUSE, FUSE, AFTER, "雷击", FUSE]);
+    for (i, n) in p.nodes.iter_mut().enumerate() {
+        n.line_start = i / 2 + 1;
+        n.line_end = n.line_start;
+        if i % 2 == 0 {
+            n.edges.clear();
+        }
+    }
+    let saved = vault
+        .apply_organizer(path, note, &Default::default(), p.clone())
+        .unwrap();
+    assert_eq!((saved.node_ids.len(), saved.edges), (5, 3));
+    assert_eq!(saved.aliases["n1"], saved.aliases["n2"]);
+    assert_ne!(saved.aliases["n1"], saved.aliases["n5"]);
+    for (key, connected) in [("n0", true), ("n4", false)] {
+        let downstream = vault
+            .db()
+            .find_downstream_dependent_nodes("main", &saved.aliases[key])
+            .unwrap();
+        assert_eq!(downstream.contains(&saved.aliases["n3"]), connected);
+    }
+    p.nodes.reverse();
+    let replay = vault.apply_organizer(path, note, &saved.state, p).unwrap();
+    assert_eq!(saved.aliases, replay.aliases);
+    assert!(replay.mutation_id.is_none());
+}
+
+#[test]
+fn a_denied_reference_is_not_a_positive_event_identity() {
+    for (prefix, shared) in [
+        ("两处并非同一事故", false),
+        ("not the same incident", false),
+        ("同一事故中", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let path = "sources/events.md";
+        let note = format!("接触器焊死导致保险丝熔断。\n{prefix}，保险丝熔断导致PLC断电。");
+        vault.create_source_document(path, &note).unwrap();
+        let mut p = proposal(0, &[BEFORE, FUSE, FUSE, AFTER]);
+        p.nodes[2].edges.clear();
+        for n in &mut p.nodes[2..] {
+            n.line_start = 2;
+            n.line_end = 2;
+        }
+        let result = vault
+            .apply_organizer(path, &note, &Default::default(), p)
+            .unwrap();
+        assert_eq!(result.aliases["n1"] == result.aliases["n2"], shared);
+    }
+}
+
+#[test]
+fn a_report_qualifier_above_the_citation_is_checked_for_whole_path_reuse() {
+    use keystave_core::vault::OrganizerEvidence;
+    for (caption, independent) in [
+        ("乙厂独立事故310，与甲厂无关。", true),
+        ("甲厂另一起独立事故，和前次事故无关。", true),
+        ("甲厂事故125 补录：", false),
+        ("## 乙厂事故310\n", true),
+        ("## 乙厂\n### 事故310\n2026 年值班纪要", true),
+        ("## 乙厂事故310\n## 甲厂事故125\n", false),
+        ("并非同一事故：", true),
+        ("Not the same incident:", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let first = add(&mut vault, 0, &["甲厂事故125：接触器焊死", FUSE, AFTER]);
+        let path = "sources/again.md";
+        let note = format!("{caption}\n保险丝熔断导致PLC断电。");
+        vault.create_source_document(path, &note).unwrap();
+        let mut p = proposal(2, &[FUSE, AFTER]);
+        for n in &mut p.nodes {
+            n.line_start = note.lines().count();
+            n.line_end = n.line_start;
+        }
+        let fresh = vault
+            .apply_organizer_evidence(
+                path,
+                &note,
+                &Default::default(),
+                p,
+                OrganizerEvidence {
+                    matches: &Default::default(),
+                    corrections: &[],
+                    peer: &|name| (name == first.state.path()).then_some(&first.state),
+                },
+            )
+            .unwrap();
+        assert_eq!(fresh.edges, usize::from(independent));
+        if independent {
+            assert_ne!(fresh.aliases["n0"], first.aliases["n1"]);
+        } else {
+            assert!(fresh.node_ids.is_empty() && fresh.review.contains(&first.aliases["n1"]));
+        }
+    }
+}
+
+#[test]
+fn changing_only_the_other_occurrence_pauses_the_handoff_without_extraction() {
+    use keystave_core::vault::{organizer_revision, OrganizerLink};
+    for (reverse, adjacent) in [(false, true), (true, true), (false, false), (true, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let (left, right) = if adjacent {
+            (
+                "接触器焊死。\n甲厂事故125：接触器焊死导致保险丝熔断。",
+                "甲厂事故125：保险丝熔断。\n保险丝熔断导致PLC断电。",
+            )
+        } else {
+            (
+                "甲厂事故125：接触器焊死导致保险丝熔断。",
+                "甲厂事故125：保险丝熔断导致PLC断电。",
+            )
+        };
+        let mut extract = |path, note, labels: &[&str]| {
+            vault.create_source_document(path, note).unwrap();
+            let mut p = proposal(0, labels);
+            if adjacent {
+                p.nodes[1].line_start = 2;
+                p.nodes[1].line_end = 2;
+            }
+            vault
+                .apply_organizer(path, note, &Default::default(), p)
+                .unwrap()
+        };
+        let a = extract("sources/a.md", left, &[BEFORE, FUSE]);
+        let b = extract("sources/b.md", right, &[FUSE, AFTER]);
+        let (effect, cause, via, path, text) = if reverse {
+            (
+                &b.aliases["n0"],
+                &a.aliases["n0"],
+                &a.aliases["n1"],
+                "a.md",
+                left,
+            )
+        } else {
+            (
+                &b.aliases["n1"],
+                &a.aliases["n1"],
+                &b.aliases["n0"],
+                "b.md",
+                right,
+            )
+        };
+        let expected = vault
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|node| (node.id.clone(), organizer_revision(node)))
+            .collect();
+        let states = [
+            ("sources/a.md".into(), a.state),
+            ("sources/b.md".into(), b.state),
+        ]
+        .into();
+        vault
+            .resolve_organizer_links_with_witnesses(
+                &states,
+                &expected,
+                &[OrganizerLink {
+                    from: effect.clone(),
+                    target: cause.clone(),
+                    relation: "causes".into(),
+                }],
+                &[],
+                &[],
+                [((effect.clone(), cause.clone()), via.clone())].into(),
+            )
+            .unwrap();
+        let connected = |v: &Vault| {
+            v.db()
+                .find_downstream_dependent_nodes("main", cause)
+                .unwrap()
+                .contains(effect)
+        };
+        vault.rebuild().unwrap();
+        assert!(connected(&vault));
+        std::fs::write(
+            tmp.path().join(path),
+            text.replace("甲厂事故125", "乙厂事故310"),
+        )
+        .unwrap();
+        vault
+            .sync_causal_sources(&[format!("sources/{path}")])
+            .unwrap();
+        assert!(!connected(&vault));
+        vault.rebuild().unwrap();
+        assert!(!connected(&vault));
     }
 }

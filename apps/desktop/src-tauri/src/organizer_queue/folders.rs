@@ -204,6 +204,9 @@ impl Queue {
                 old,
                 new,
             )?;
+            self.progress
+                .reviews
+                .follow_move(wb.vault.as_ref().context("No project")?, source)?;
             self.grant.manual.files = std::mem::take(&mut self.grant.manual.files)
                 .into_iter()
                 .map(|(path, hash)| (source(&path), hash))

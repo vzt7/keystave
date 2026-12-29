@@ -109,6 +109,18 @@ impl GraphDb {
             .query_row([case_id], |row| row.get(0))
             .optional()?;
         hash.update(content_hash.as_deref().unwrap_or_default().as_bytes());
+        // A source correction can change inherited links without touching the case.
+        let mut links = self.conn.prepare_cached(
+            "SELECT cause,effect FROM cause_proofs
+            WHERE case_id=?1 AND blocked!=0 ORDER BY cause,effect",
+        )?;
+        let mut rows = links.query([case_id])?;
+        while let Some(row) = rows.next()? {
+            hash.update(&serde_json::to_vec(&(
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+            ))?);
+        }
         // Cross-case cascades change statuses without changing this case's Markdown.
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, status, invalidated_at, revalidated_at FROM nodes

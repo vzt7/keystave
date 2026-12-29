@@ -2,6 +2,7 @@
 //! upsert. A proposal is data, not a write command. The source, destination,
 //! ownership records and target IDs come from the host and current Markdown.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::ops::Range;
@@ -484,20 +485,32 @@ impl Vault {
         // once, preserving the first (highest priority) match for each text.
         let mut by_id = BTreeMap::new();
         let mut by_text = BTreeMap::new();
+        // Match temporary keys against the revised text. Otherwise a new
+        // observation repeating yesterday's value can claim the ID of a
+        // correction later in this proposal, silently hiding the correction.
+        let revisions: BTreeMap<_, _> = proposal
+            .nodes
+            .iter()
+            .filter(|n| state.fingerprints.contains_key(&n.key))
+            .map(|n| (n.key.as_str(), n))
+            .collect();
         for item in &baseline.context {
             by_id.insert(item.id.as_str(), item);
-            by_text
-                .entry((item.kind.as_str(), item.content.as_str()))
-                .or_insert(item);
+            let text = match revisions.get(item.id.as_str()) {
+                Some(node) => (normalize_kind(&node.kind), node.content.trim()),
+                None => (item.kind.clone(), item.content.as_str()),
+            };
+            by_text.entry(text).or_insert(item);
         }
         let mut aliases = BTreeMap::new();
         let mut sources = BTreeMap::new();
         let mut ids = BTreeSet::new();
-        let mut managed = Vec::new();
-        let mut seen_text = BTreeMap::<_, String>::new();
+        let mut managed: Vec<(Cow<OrganizerNode>, String, Option<&OrganizerContextNode>)> =
+            Vec::new();
+        let mut seen_text = BTreeMap::<_, usize>::new();
 
         for node in &proposal.nodes {
-            let anchor = node.citation(path, &lines)?;
+            node.validate(&lines)?;
             let resolved = mode.resolve_kind(&node.kind);
             if resolved.class == NodeClass::Unclassified || aliases.contains_key(node.key.as_str())
             {
@@ -514,11 +527,24 @@ impl Vault {
             let text = (normalize_kind(&node.kind), node.content.trim());
             // Reuse an exact match without handing another document to the
             // model for editing. Temporary keys never become real node IDs.
-            let matched = existing.or_else(|| by_text.get(&(text.0.as_str(), text.1)).copied());
+            let matched = existing.or_else(|| by_text.get(&text).copied());
+            if let Some(&index) = seen_text
+                .get(&text)
+                .filter(|&&i| matched.is_none_or(|previous| previous.id == managed[i].1))
+            {
+                // Two keys for the same point may carry different evidence.
+                // Keep one anchor covering both and resolve all edges after aliasing.
+                let (first, id, _) = &mut managed[index];
+                let first = first.to_mut();
+                first.line_start = first.line_start.min(node.line_start);
+                first.line_end = first.line_end.max(node.line_end);
+                first.edges.extend_from_slice(&node.edges);
+                aliases.insert(node.key.as_str(), id.clone());
+                sources.insert(id.clone(), first.citation(path));
+                continue;
+            }
             let id = if let Some(previous) = matched {
                 previous.id.clone()
-            } else if let Some(id) = seen_text.get(&text) {
-                id.clone()
             } else {
                 let fresh = format!(
                     "{}-org-{}",
@@ -534,13 +560,13 @@ impl Vault {
             if !ids.insert(id.clone()) {
                 continue;
             }
-            seen_text.insert(text, id.clone());
             if matched.is_some_and(|n| !n.owned) {
                 baseline.review.insert(id);
                 continue;
             }
-            sources.insert(id.clone(), anchor);
-            managed.push((node, id, matched));
+            seen_text.insert(text, managed.len());
+            sources.insert(id.clone(), node.citation(path));
+            managed.push((Cow::Borrowed(node), id, matched));
         }
 
         let mut updates = BTreeMap::<String, Vec<_>>::new();
@@ -549,6 +575,31 @@ impl Vault {
         let mut edges = 0;
         let mut candidates = BTreeSet::new();
         let mut seen_links = self.retained_links(&sources)?;
+        // Reserve pairs before resolving edges in either direction. A precise
+        // local relation supersedes a proposed generic link, regardless of
+        // proposal order. Leave previously recorded relationships alone.
+        if managed
+            .iter()
+            .any(|(n, _, _)| n.edges.iter().any(|e| e.relation == "links"))
+        {
+            for (node, id, _) in &managed {
+                for edge in &node.edges {
+                    if edge.relation != "links" {
+                        let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
+                        if sources.contains_key(target) {
+                            seen_links.insert(links::pair(id, target));
+                        }
+                    }
+                }
+            }
+            for (_, id, old) in &managed {
+                for edge in old.iter().flat_map(|n| &n.edges) {
+                    if edge.relation == "links" && sources.contains_key(&edge.target) {
+                        seen_links.remove(&links::pair(id, &edge.target));
+                    }
+                }
+            }
+        }
         for (node, id, old) in managed {
             let case = baseline.cases.destination(self, &id, &node.topic)?;
             node_ids.push(id.clone());
@@ -731,7 +782,7 @@ impl OrganizerContextNode {
 }
 
 impl OrganizerNode {
-    fn citation(&self, path: &str, lines: &[&str]) -> Result<String> {
+    fn validate(&self, lines: &[&str]) -> Result<()> {
         if !is_valid_node_id(&self.key)
             || self.key.contains('/')
             // The Markdown parser only recognizes tags up to 24 characters.
@@ -740,6 +791,7 @@ impl OrganizerNode {
             || self.content.trim().is_empty()
             || self.content.trim().starts_with('@')
             || self.content.chars().any(char::is_control)
+            || self.edges.iter().any(|edge| edge.target == self.key)
         {
             return Err(invalid("malformed node"));
         }
@@ -752,12 +804,17 @@ impl OrganizerNode {
         {
             return Err(invalid("invalid source lines"));
         }
+        Ok(())
+    }
+
+    fn citation(&self, path: &str) -> String {
+        let (start, end) = (self.line_start, self.line_end);
         let range = if start == end {
             format!("L{start}")
         } else {
             format!("L{start}-L{end}")
         };
-        Ok(format!("{path}#{range}"))
+        format!("{path}#{range}")
     }
 
     fn resolve_edges(
@@ -771,6 +828,14 @@ impl OrganizerNode {
         let mut seen = BTreeSet::new();
         for edge in &self.edges {
             let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
+            // Exact copies can refer to each other. Their generic association
+            // vanishes when both keys resolve to a single node.
+            if target == &input.id
+                && edge.relation == "links"
+                && aliases.contains_key(edge.target.as_str())
+            {
+                continue;
+            }
             // A retained incoming link can be visible only for review. Ignore
             // a redundant reverse link without authorizing any new relation.
             if edge.relation == "links" && !links.insert(links::pair(&input.id, target)) {

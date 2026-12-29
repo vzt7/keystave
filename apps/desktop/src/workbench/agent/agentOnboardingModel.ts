@@ -231,7 +231,7 @@ export function buildColdStartExecutePrompt(lang: LangCode): string {
       `我已确认上述提炼计划，请开始执行阶段 2 提炼：`,
       `- 只读取已确认计划中的原始文档。`,
       `- 按确认的主题划分创建或更新对应的 \`cases/<slug>.md\`（使用 \`keystave_create_document\` / \`keystave_upsert\`）；`,
-      `- 每个节点务必附上准确的 \`@source: sources/<file>.md#L<start>-L<end>\` 溯源引用和有方向的因果边（\`causes\` / \`supports\` / \`depends_on\` / \`falsifies\` 等）；`,
+      `- 每个节点务必附上准确的 \`@source: sources/<file>.md#L<start>-L<end>\` 溯源引用。原文明示的原因、中间环节和结果分别建点，逐步保留条件与因果方向。仅添加有直接依据的关系（\`causes\` / \`supports\` / \`depends_on\` / \`falsifies\` 等）；`,
       `- 完成后汇总本次新建的脉络文档、关键 \`#node-id\` 列表，并提示我可随时切到「画布」查看因果脉络。`,
     ].join("\n");
   }
@@ -239,7 +239,7 @@ export function buildColdStartExecutePrompt(lang: LangCode): string {
     `I confirm the extraction plan above—please proceed with Phase 2:`,
     `- Read only the source notes in the confirmed plan.`,
     `- Create or update the planned \`cases/<slug>.md\` files via \`keystave_create_document\` / \`keystave_upsert\`;`,
-    `- Attach exact \`@source: sources/<file>.md#L<start>-L<end>\` citations and polarized causal edges (\`causes\`, \`supports\`, \`depends_on\`, \`falsifies\`, etc.) to each node;`,
+    `- Attach exact \`@source: sources/<file>.md#L<start>-L<end>\` citations to every node. Separate stated causes, intermediate steps and effects, preserving their conditions. Add directed edges (\`causes\`, \`supports\`, \`depends_on\`, \`falsifies\`, etc.) only with direct source support.`,
     `- Summarize the created cases and key \`#node-id\` entries when finished so I can inspect them on the Canvas if needed.`,
   ].join("\n");
 }
@@ -316,7 +316,7 @@ export function buildExternalMcpOnboardPrompt(input: {
           ? `只读取这 ${picked.length} 篇待提炼或已更新文档（${formatInlineSourceList(picked, "zh")}）`
           : `只读取已勾选的原始文档（${formatInlineSourceList(picked, "zh")}）`
         : `调用 keystave_list_sources(unextracted_only: true) 扫描未提炼的 ${input.unextractedCount} 篇原始文档，并用 keystave_read_document 阅读核心内容`;
-    return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 提炼计划」（说明归入已有 cases/*.md 或新建 cases/<slug>.md 的安排），等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
+    return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 提炼计划」（说明归入已有 cases/*.md 或新建 cases/<slug>.md 的安排），优先复用原有主题。先保留原文明示的因果链，再合并复述。每个结果用 causes 指向直接原因，中间环节单独建点。保留条件、数值、独立证据和反例，不从先后顺序推断因果。等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
   }
   const scope =
     picked.length > 0
@@ -324,7 +324,7 @@ export function buildExternalMcpOnboardPrompt(input: {
         ? `read only these ${picked.length} pending or updated note(s) (${formatInlineSourceList(picked, "en")})`
         : `read only the selected source notes (${formatInlineSourceList(picked, "en")})`
       : `call keystave_list_sources(unextracted_only: true) to inspect the ${input.unextractedCount} unextracted note(s) and read key files via keystave_read_document`;
-  return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan (routing into existing cases/*.md or creating new ones) for my confirmation before calling keystave_upsert with @source citations.`;
+  return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan (routing into existing cases/*.md or creating new ones) for my confirmation before calling keystave_upsert with @source citations. Prefer existing topics. Trace explicit causal chains before merging restatements. Keep separate points for each step, with causes on the effect targeting its direct cause. Preserve conditions, measurements, independent evidence and exceptions. Order alone never implies causation.`;
 }
 
 export type AgentQuickConfirmPayload =

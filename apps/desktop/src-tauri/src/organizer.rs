@@ -176,7 +176,6 @@ pub(super) fn poll(
         }
         return Ok(status(result));
     };
-    let mut result = queue.status();
     let prepared = bridge.with_controller(|wb| {
         origin.check(wb)?;
         ensure!(
@@ -185,18 +184,11 @@ pub(super) fn poll(
         );
         let vault = wb.vault.as_mut().context("No project")?;
         let context = vault.organizer_context(&job.path, &job.state)?;
-        let topics = vault.organizer_topics()?;
         let mode = vault.active_mode_schema()?;
         let kinds = mode.kinds.keys().cloned().collect::<Vec<_>>();
-        Ok((
-            context,
-            topics,
-            kinds,
-            vault.root().to_owned(),
-            wb.home_dir.clone(),
-        ))
+        Ok((context, kinds, vault.root().to_owned(), wb.home_dir.clone()))
     });
-    let (mut context, topics, kinds, root, home) = match prepared {
+    let (mut context, kinds, root, home) = match prepared {
         Ok(value) => value,
         Err(e) => {
             queue.fail(&job.token, "failed")?;
@@ -244,10 +236,37 @@ pub(super) fn poll(
                 }
             }
         }
-        result = current.status();
+        queue = current;
     }
+    // Resolve the final context after semantic retrieval. Topic hints belong
+    // only to extraction requests, never to candidate fingerprints or links.
+    let catalog = bridge.with_controller(|wb| {
+        origin.check(wb)?;
+        let vault = wb.vault.as_ref().context("No project")?;
+        Ok(vault.organizer_topics_for_context(&context)?)
+    });
+    let (topics, mut hints) = match catalog {
+        Ok(value) => value,
+        Err(e) => {
+            queue.fail(&job.token, "failed")?;
+            return Err(e);
+        }
+    };
+    let mut result = queue.status();
     result["job"] = json!({"phase":"extract","manual":job.manual,"token":job.token,"path":job.path,"content":job.content,
-        "context":context,"topics":topics,"kinds":kinds});
+        "topics":topics,"kinds":kinds});
+    result["job"]["context"] = Value::Array(
+        context
+            .into_iter()
+            .map(|node| {
+                let mut item = json!(node);
+                if let Some(title) = hints.remove(&node.id) {
+                    item["topic"] = Value::String(title);
+                }
+                item
+            })
+            .collect(),
+    );
     Ok(status(result))
 }
 
@@ -689,11 +708,26 @@ mod tests {
         assert_eq!(result["progress"]["skipped"], 0);
         assert!(!desk.root.join(GRAPH).exists());
         fs::write(desk.root.join("Inbox/next.md"), "读书会改期").unwrap();
+        fs::write(
+            desk.root.join(".keystave/cases/topic-manual.md"),
+            "---\ncase_id: topic-manual\ntitle: 手工文档\n---\n\
+             - [fact] #manual-101 手工记录\n  - @source: sources/Inbox/next.md#L1\n",
+        )
+        .unwrap();
         desk.send(json!({"action":"poll","scan":true})).unwrap();
         thread::sleep(Duration::from_millis(1050));
         let next = desk.send(json!({"action":"poll"})).unwrap();
-        let catalog = next["result"]["job"]["topics"].as_array().unwrap();
-        assert!(topics.iter().all(|topic| catalog.contains(topic)));
+        let job = &next["result"]["job"];
+        assert_eq!(job["topics"], result["last"]["topics"]);
+        let context = job["context"].as_array().unwrap();
+        for (text, title) in [("三人七点下班", "成员排班"), ("读书会定在七点半", "读书会")]
+        {
+            let point = context.iter().find(|n| n["content"] == text).unwrap();
+            assert_eq!(point["topic"], title);
+            assert_eq!(point["owned"], false);
+        }
+        let manual = context.iter().find(|n| n["id"] == "manual-101").unwrap();
+        assert!(manual.get("topic").is_none());
         assert_eq!(next["result"]["progress"]["nodes"], 2);
     }
 

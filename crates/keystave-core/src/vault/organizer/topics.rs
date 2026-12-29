@@ -1,8 +1,8 @@
 //! Topic labels never name files directly. A checkpoint for a previously
 //! extracted point is tied to the document in which its fingerprint was made.
 use super::{
-    digest, invalid, parse_case_markdown, read_optional, AstNode, CaseMetaPatch, Result,
-    UpsertCaseRequest, UpsertNodeInput, Vault, CASE, MARKER,
+    digest, invalid, parse_case_markdown, read_optional, AstNode, CaseMetaPatch,
+    OrganizerContextNode, Result, UpsertCaseRequest, UpsertNodeInput, Vault, CASE, MARKER,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +38,29 @@ impl Vault {
     /// Only advertise managed destinations. Other documents may inform
     /// extraction via recall, but their titles never grant write access.
     pub fn organizer_topics(&self) -> Result<Vec<String>> {
+        Ok(self.organizer_topics_for_context(&[])?.0)
+    }
+
+    /// Resolve topic hints from the same validated catalog as the title list.
+    /// Only look up the requested mainline IDs, including read-only matches.
+    pub fn organizer_topics_for_context(
+        &self,
+        context: &[OrganizerContextNode],
+    ) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+        let mut by_case = BTreeMap::<String, Vec<String>>::new();
+        if !context.is_empty() {
+            let ids: Vec<_> = context.iter().map(|n| n.id.as_str()).collect();
+            // Drive primary-key lookups from the bounded input even on large graphs.
+            let mut stmt = self.db.connection().prepare_cached(
+                "SELECT n.case_id,n.id FROM json_each(?1) ids
+                 CROSS JOIN nodes n ON n.id=ids.value AND n.branch_id='main'
+                 WHERE n.tier='case'",
+            )?;
+            let mut rows = stmt.query([serde_json::to_string(&ids)?])?;
+            while let Some(row) = rows.next()? {
+                by_case.entry(row.get(0)?).or_default().push(row.get(1)?);
+            }
+        }
         let mut stmt = self.db.connection().prepare_cached(
             "SELECT case_id,title FROM cases WHERE case_id LIKE 'topic-%'
              AND file_path='cases/'||case_id||'.md'
@@ -46,14 +69,20 @@ impl Vault {
         )?;
         let mut rows = stmt.query([MARKER])?;
         let mut titles = Vec::new();
+        let mut hints = BTreeMap::new();
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let title: String = row.get(1)?;
             if checked_title(&id, &title) {
+                if let Some(nodes) = by_case.remove(&id) {
+                    for node in nodes {
+                        hints.insert(node, title.clone());
+                    }
+                }
                 titles.push(title);
             }
         }
-        Ok(titles)
+        Ok((titles, hints))
     }
 }
 

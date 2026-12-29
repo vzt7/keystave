@@ -20,6 +20,8 @@ Detailed guide to capturing notes, configuring Auto-extract, matching options, e
 
 **Choose how to extract.** Click the sparkle icon above Settings in the lower left to open **Extraction**. Both modes turn source notes into points with citations on the canvas. They share one queue and one progress display.
 
+Extraction asks the model to keep each stated cause and effect separately traceable, even when they share a line. A possible outcome stays conditional. Supporting details can stay with their finding. If a note repeats an earlier report, check **Review** for the earlier point and the new passage. The model can miss a detail or a match, so follow the citation to verify it.
+
 **Choose models.** In **Settings → Models**, use **Edit connection** to change the provider, URL or credentials. With more than three models, search by name or ID, combine terms such as `deepseek flash`, or filter by family and adjustable effort. Use the arrow keys and Enter to choose a default. Changing models in Settings or Chat keeps the list in the same order. Escape clears the search and filters. **View all** opens the full list.
 
 **Add models.** Open **Add models** and click **Fetch** to check what your provider offers. Select models across pages or searches, then click **Add selected**. The first selection becomes the default if you have none. For an unlisted local model, use **Add manually**. Click **Save Settings** to apply your changes.

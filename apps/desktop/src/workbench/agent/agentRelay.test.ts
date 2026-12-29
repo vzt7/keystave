@@ -1,6 +1,7 @@
 import "../../testEffortCatalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { extractionGuidance } from "../../extractionGuidance.ts";
 import { setEffort } from "../../reasoningEffort.ts";
 import { ORGANIZE, organizerDecoder, organizerRequest } from "./organizerPrompt.ts";
 import { createTauriRelayLlmStream, type RelayEvent } from "./agentRelay.ts";
@@ -170,6 +171,50 @@ test("organizer isolates source lines, accepts a single finished call split acro
   decoder.data("[DONE]");
   assert.deepEqual(decoder.result(200, null), { nodes: [], review: "无结论" });
   assert.throws(() => feed({ name: ORGANIZE, arguments: "{}" }));
+});
+
+test("extraction keeps existing claims and topic hints while allowing independent points without edges", () => {
+  const topic = "学习测评";
+  const context = [
+    { id: "prior", owned: true, kind: "fact", topic, content: "甲班两次均到课 18 人。", edges: [], sources: ["sources/results.md#L1"] },
+    { id: "other", owned: false, kind: "fact", topic, content: "乙班首周到课 18 人。", edges: [], sources: ["sources/other.md#L2"] },
+  ];
+  const job = { token: "lease", path: "sources/results.md", kinds: ["fact"], context, topics: [topic],
+    content: "甲班两次均到课 18 人。\n其中一人第一次选错，第二次说对。" };
+  const request = organizerRequest(job, "model", "zh");
+  const rules = request.messages[0].content;
+  assert.ok(rules.includes(extractionGuidance));
+  assert.match(rules, /every still-supported owned point separately/);
+  assert.match(rules, /no independent evidence.*review/);
+  assert.deepEqual(JSON.parse(request.messages[1].content).related, context);
+  const nodes = job.content.split("\n").map((content, i) => ({
+    key: i ? "n1" : "prior", topic, kind: "fact", content, line_start: i + 1, line_end: i + 1, edges: [], concepts: [],
+  }));
+  const call = { function: { name: ORGANIZE, arguments: JSON.stringify({ nodes, review: "" }) } };
+  const decoded = organizerDecoder(job).result(200, { choices: [{ message: { tool_calls: [call] }, finish_reason: "tool_calls" }] });
+  assert.deepEqual(decoded.nodes, nodes);
+});
+
+test("one extraction can cite both ends of a causal step on one line and keep the intermediate point", () => {
+  const job = {
+    path: "sources/incident.md", token: "lease", context: [], kinds: ["fact"], topics: [],
+    content: "阀门堵塞导致水压下降。\n水压下降触发停机保护。\n同期气温为 20°C。",
+  };
+  const request = organizerRequest(job, "model", "zh");
+  assert.equal(request.tools.length, 1);
+  assert.equal(request.messages.length, 2);
+  const rules = request.messages[0].content;
+  assert.match(rules, /causes on B targeting A and on C targeting B/);
+  assert.match(rules, /conditional wording/);
+  assert.match(rules, /correlation.*never establish causes/);
+  const nodes = ["阀门堵塞", "水压下降", "停机保护触发", "同期气温为 20°C"].map((content, i) => ({
+    key: "n" + i, kind: "fact", topic: "设备停机", content,
+    line_start: [1, 1, 2, 3][i], line_end: [1, 2, 2, 3][i], concepts: [],
+    edges: i === 1 || i === 2 ? [{ relation: "causes", target: "n" + (i - 1) }] : [],
+  }));
+  const call = { function: { name: ORGANIZE, arguments: JSON.stringify({ nodes, review: "" }) } };
+  const decoded = organizerDecoder(job).result(200, { choices: [{ message: { tool_calls: [call] }, finish_reason: "tool_calls" }] });
+  assert.deepEqual(decoded.nodes, nodes);
 });
 
 test("extraction groups individual points by topic and rejects missing or unusable titles", () => {

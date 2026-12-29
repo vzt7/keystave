@@ -31,6 +31,144 @@ fn proposal() -> OrganizerProposal {
 }
 
 #[test]
+fn repeated_new_points_preserve_evidence_and_prefer_direct_relations_in_either_order() {
+    let note = "周五夜读会定在七点半。\n三人七点下班。\n因此周五夜读会定在七点半。\n";
+    for reverse in [false, true] {
+        let (tmp, mut vault) = fixture();
+        fs::write(tmp.path().join("Inbox/club.md"), note).unwrap();
+        let mut input = proposal();
+        let mut duplicate = input.nodes[0].clone();
+        duplicate.key = "repeat".into();
+        duplicate.edges[0].relation = "supports".into();
+        input.nodes[0].line_start = 1;
+        input.nodes[0].line_end = 1;
+        input.nodes[0].edges[0] = OrganizerEdge {
+            relation: "links".into(),
+            target: duplicate.key.clone(),
+        };
+        input.nodes[1].edges.push(OrganizerEdge {
+            relation: "links".into(),
+            target: duplicate.key.clone(),
+        });
+        input.nodes.push(duplicate);
+        if reverse {
+            input.nodes.reverse();
+        }
+        let first = vault
+            .apply_organizer(PATH, note, &Default::default(), input.clone())
+            .unwrap();
+        assert_eq!((first.node_ids.len(), first.edges), (2, 1));
+        assert_eq!(first.aliases["meeting"], first.aliases["repeat"]);
+        let context = vault.organizer_context(PATH, &first.state).unwrap();
+        let decision = context.iter().find(|n| n.kind == "decision").unwrap();
+        assert_eq!(decision.sources, [format!("{PATH}#L1-L3")]);
+        assert_eq!(decision.edges[0].relation, "supports");
+        assert_eq!(decision.edges[0].target, first.aliases["reason"]);
+        let again = vault
+            .apply_organizer(PATH, note, &first.state, input)
+            .unwrap();
+        assert_eq!(again.state, first.state);
+        assert!(again.mutation_id.is_none());
+    }
+}
+
+#[test]
+fn new_observation_cannot_claim_the_id_of_a_correction_in_the_same_batch() {
+    for reverse in [false, true] {
+        let (tmp, mut vault) = fixture();
+        let mut input = proposal();
+        input.nodes.remove(0);
+        let old = vault
+            .apply_organizer(PATH, NOTE, &Default::default(), input.clone())
+            .unwrap();
+        let old_id = &old.node_ids[0];
+        let revised = "三人八点下班。\n三人七点下班。\n";
+        fs::write(tmp.path().join("Inbox/club.md"), revised).unwrap();
+        let mut correction = input.nodes[0].clone();
+        correction.key.clone_from(old_id);
+        correction.content = "三人八点下班".into();
+        correction.line_start = 1;
+        correction.line_end = 1;
+        input.nodes.push(correction);
+        if reverse {
+            input.nodes.reverse();
+        }
+        let next = vault
+            .apply_organizer(PATH, revised, &old.state, input)
+            .unwrap();
+        assert_eq!(next.node_ids.len(), 2);
+        let nodes = vault.organizer_context(PATH, &next.state).unwrap();
+        let corrected = nodes.iter().find(|n| n.id == *old_id).unwrap();
+        assert_eq!(corrected.content, "三人八点下班");
+        assert_eq!(corrected.sources, [format!("{PATH}#L1")]);
+        assert_ne!(next.aliases["reason"], *old_id);
+    }
+}
+
+#[test]
+fn a_precise_relation_does_not_erase_a_preexisting_generic_link_on_replay() {
+    let (tmp, mut vault) = fixture();
+    let mut legacy = proposal();
+    legacy.nodes[0].edges[0].relation = "links".into();
+    let old = vault
+        .apply_organizer(PATH, NOTE, &Default::default(), legacy.clone())
+        .unwrap();
+    let original = fs::read(tmp.path().join(CASE)).unwrap();
+    legacy.nodes[0].edges.push(OrganizerEdge {
+        relation: "supports".into(),
+        target: "reason".into(),
+    });
+    let both = vault
+        .apply_organizer(PATH, NOTE, &old.state, legacy.clone())
+        .unwrap();
+    assert_eq!(both.edges, 2);
+    assert_eq!(both.node_ids, old.node_ids);
+    let replay = vault
+        .apply_organizer(PATH, NOTE, &both.state, legacy)
+        .unwrap();
+    assert!(replay.mutation_id.is_none());
+    vault.undo_mutation(both.mutation_id.as_deref()).unwrap();
+    assert_eq!(fs::read(tmp.path().join(CASE)).unwrap(), original);
+}
+
+#[test]
+fn similar_reports_with_different_values_and_negations_keep_their_own_sources() {
+    let (tmp, mut vault) = fixture();
+    let mut original = proposal();
+    original.nodes.remove(0);
+    original.nodes[0].content = "三人七点下班".into();
+    let old = vault
+        .apply_organizer(PATH, NOTE, &Default::default(), original.clone())
+        .unwrap();
+    let before = fs::read(tmp.path().join(CASE)).unwrap();
+    let other = "sources/Inbox/update.md";
+    let note = "三人七点下班\n另有三人七点未下班\n另有三人八点下班\n";
+    vault.create_source_document(other, note).unwrap();
+    let mut input = OrganizerProposal { nodes: vec![] };
+    for (i, text) in note.lines().enumerate() {
+        let mut point = original.nodes[0].clone();
+        point.key = format!("p{i}");
+        point.line_start = i + 1;
+        point.line_end = i + 1;
+        point.content = text.to_owned();
+        point.topic = "排班".into();
+        input.nodes.push(point);
+    }
+    let next = vault
+        .apply_organizer(other, note, &Default::default(), input)
+        .unwrap();
+    assert_eq!(next.review, old.node_ids);
+    assert_eq!(next.node_ids.len(), 2);
+    assert_eq!(fs::read(tmp.path().join(CASE)).unwrap(), before);
+    let context = vault.organizer_context(other, &next.state).unwrap();
+    for (i, text) in note.lines().enumerate().skip(1) {
+        let point = context.iter().find(|p| p.content == text).unwrap();
+        assert!(point.owned);
+        assert_eq!(point.sources, [format!("{other}#L{}", i + 1)]);
+    }
+}
+
+#[test]
 fn large_note_keeps_all_points_edges_and_absolute_line_numbers() {
     let (tmp, mut vault) = fixture();
     let path = "sources/Inbox/report.md";

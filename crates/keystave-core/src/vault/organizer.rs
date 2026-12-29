@@ -708,7 +708,9 @@ impl Vault {
                 let first = first.to_mut();
                 first.line_start = first.line_start.min(node.line_start);
                 first.line_end = first.line_end.max(node.line_end);
-                first.edges.extend_from_slice(&node.edges);
+                first
+                    .edges
+                    .extend_from_slice(&local_causes.local_node(node).edges);
                 aliases.insert(node.key.as_str(), id.clone());
                 sources.insert(id.clone(), first.citation(path));
                 continue;
@@ -736,7 +738,7 @@ impl Vault {
             }
             seen_text.insert(identity, managed.len());
             sources.insert(id.clone(), node.citation(path));
-            managed.push((Cow::Borrowed(node), id, matched));
+            managed.push((local_causes.local_node(node), id, matched));
         }
 
         let mut updates = BTreeMap::<String, Vec<_>>::new();
@@ -1001,9 +1003,9 @@ impl Vault {
             &changed,
             (&sources, &by_id),
             &verified,
-            (self, &baseline.cases),
+            &baseline.cases,
             deferred,
-        )?;
+        );
         let mut related_states = changes.stage(
             self,
             &scope,
@@ -1017,7 +1019,7 @@ impl Vault {
             &scope,
             &mut related_states,
             &mut updates,
-            (&proposal, &aliases, &by_id),
+            (&proposal, &aliases, &by_id, &local_causes),
             (path, &evidence, &changes.assertions),
         )?;
         // Suppress only generic reuse notices, never a separate identity dispute.

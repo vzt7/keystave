@@ -22,7 +22,10 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
         "cause_sources",
         &["cause", "effect", "path", "anchor", "stamp", "status"],
     ),
-    ("cause_points", &["id", "path", "case_id"]),
+    (
+        "cause_points",
+        &["id", "path", "case_id", "anchor", "identity"],
+    ),
     (
         "cause_proofs",
         &["cause", "effect", "case_id", "lhs", "rhs", "blocked"],
@@ -412,7 +415,8 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
     let report = "length(stamp)=64 AND substr(stamp,17,1)<'8'";
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS cause_points (
-           id TEXT PRIMARY KEY, path TEXT NOT NULL, case_id TEXT NOT NULL
+           id TEXT PRIMARY KEY, path TEXT NOT NULL, case_id TEXT NOT NULL,
+           anchor TEXT NOT NULL DEFAULT '', identity TEXT
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS cause_points_path ON cause_points(path);
          CREATE INDEX IF NOT EXISTS cause_points_case ON cause_points(case_id);
@@ -437,7 +441,11 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
          CREATE VIEW IF NOT EXISTS unbound_causes AS
            SELECT cause,effect FROM cause_proofs WHERE {primary}
            UNION ALL SELECT s.cause,s.effect FROM cause_sources s WHERE {report}
-             AND EXISTS (SELECT 1 FROM cause_proofs p WHERE p.cause=s.cause AND p.effect=s.effect);
+             AND EXISTS (SELECT 1 FROM cause_proofs p WHERE p.cause=s.cause AND p.effect=s.effect)
+           UNION ALL SELECT p.cause,p.effect FROM cause_proofs p
+             CROSS JOIN cause_points a ON p.cause=a.id CROSS JOIN cause_points b ON p.effect=b.id
+             WHERE p.blocked!=0 AND length(p.lhs)=64 AND substr(p.lhs,17,1)>='8'
+               AND (a.identity IS NULL OR b.identity IS NULL);
          CREATE VIEW IF NOT EXISTS organizer_edges AS
            SELECT source_id,target_id,branch_id,polarity,relation FROM edges
            UNION ALL
@@ -473,7 +481,13 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         )?;
     }
     ensure_project_revision(conn)?;
+    let migrate_anchors = legacy || table_missing_column(conn, "cause_points", "anchor")?;
+    if migrate_anchors {
+        conn.execute_batch("DROP VIEW IF EXISTS unbound_causes")?;
+    }
     ensure_cause_index(conn)?;
+    ensure_additive_column_in_tx(conn, "cause_points", "anchor", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_additive_column_in_tx(conn, "cause_points", "identity", "TEXT")?;
     upgrade_history_columns(conn)?;
     if fts_tables_need_upgrade(conn)? && tables_match(conn, false, true)? {
         rebuild_fts_tables_in_active_tx(conn)?;
@@ -492,7 +506,7 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         // No case rewrite or resubmission on upgrade. An old organizer
         // edge is unverified until the host supplies an authenticated baseline.
         conn.execute_batch(
-            "INSERT OR IGNORE INTO cause_points
+            "INSERT OR IGNORE INTO cause_points(id,path,case_id)
              SELECT n.id, coalesce(substr(json_extract(n.sources_json,'$[0]'),1,
                 instr(json_extract(n.sources_json,'$[0]')||'#L','#L')-1),''), n.case_id
              FROM nodes n JOIN cases c ON n.case_id=c.case_id
@@ -502,6 +516,15 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
              SELECT e.source_id,e.target_id,e.case_id,'','',0 FROM edges e
              JOIN cause_points p ON p.id=e.target_id JOIN cause_points q ON q.id=e.source_id
              WHERE e.branch_id='main' AND e.relation='CAUSES';",
+        )?;
+    }
+    if migrate_anchors && tables_match(conn, true, true)? {
+        conn.execute(
+            "UPDATE cause_points SET anchor=coalesce((
+                SELECT substr(json_extract(n.sources_json,'$[0]'),length(cause_points.path)+2)
+                FROM nodes n WHERE n.branch_id='main' AND n.id=cause_points.id
+            ),'')",
+            [],
         )?;
     }
     Ok(())

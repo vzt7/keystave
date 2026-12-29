@@ -53,15 +53,15 @@ fn an_unchanged_proposal_cannot_certify_a_denied_cause_in_an_edited_passage() {
     fs::write(tmp.path().join("pump.md"), &text).unwrap();
     let mut proposal = OrganizerProposal { nodes };
     let mut state = first.state;
-    for i in 0..2 {
+    for _ in 0..2 {
         let held = v
             .apply_organizer(PATH, &text, &state, proposal.clone())
             .unwrap();
-        assert_eq!(held.review.len(), 2);
-        assert!(
-            held.review.contains(&first.aliases["a"]) && held.review.contains(&first.aliases["x"])
-        );
-        assert_eq!(held.mutation_id.is_some(), i == 0);
+        let rows = v.organizer_projected_reviews().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.effect, first.aliases["a"]);
+        assert_eq!(rows[0].1.cause, first.aliases["x"]);
+        assert!(held.mutation_id.is_none() && held.cause_reviews.is_empty());
         assert!(v
             .db()
             .find_downstream_dependent_nodes("main", &first.aliases["x"])
@@ -72,6 +72,8 @@ fn an_unchanged_proposal_cannot_certify_a_denied_cause_in_an_edited_passage() {
     proposal.nodes[1].edges.clear();
     let corrected = v.apply_organizer(PATH, &text, &state, proposal).unwrap();
     assert!(corrected.review.is_empty());
+    assert!(corrected.mutation_id.is_some());
+    assert!(v.organizer_projected_reviews().unwrap().is_empty());
     for p in v.organizer_graph().unwrap() {
         assert_eq!(p.edges.len(), usize::from(p.id == first.aliases["b"]));
         assert_eq!(
@@ -273,9 +275,11 @@ fn a_corrected_passage_reopens_an_unchanged_cross_note_summary_from_either_side(
                 },
             )
             .unwrap();
-        let review = &result.cause_reviews[0];
+        let rows = v.organizer_projected_reviews().unwrap();
+        assert_eq!(rows.len(), 1);
+        let review = &rows[0].1;
         assert_eq!((&review.effect, &review.cause), (&link.from, &link.target));
-        assert!(result.mutation_id.is_some());
+        assert!(result.mutation_id.is_none() && result.cause_reviews.is_empty());
         v.rebuild().unwrap();
         assert!(v
             .db()
@@ -283,7 +287,7 @@ fn a_corrected_passage_reopens_an_unchanged_cross_note_summary_from_either_side(
             .unwrap()
             .is_empty());
         assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
-        // A normal relation lease has no authority to override this pending version.
+        // A normal relation lease cannot override the live hold.
         let mut current = states.clone();
         current.insert(path.into(), result.state);
         current.extend(result.related_states);
@@ -292,9 +296,7 @@ fn a_corrected_passage_reopens_an_unchanged_cross_note_summary_from_either_side(
             .unwrap();
         assert_eq!(unchanged, current);
         assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
-        v.undo_mutation(result.mutation_id.as_deref()).unwrap();
-        // Undo restores the authored edge, but the source still denies it.
-        assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
+        // Restoration needs no undo of an intermediate extraction.
         fs::write(
             tmp.path().join(path.strip_prefix("sources/").unwrap()),
             if first {
@@ -542,8 +544,10 @@ fn omitting_a_deleted_result_retires_only_its_hop() {
     let r = v
         .apply_organizer(PATH, source, &old.state, OrganizerProposal { nodes })
         .unwrap();
-    assert_eq!(r.cause_reviews.len(), 1);
-    assert_eq!(r.cause_reviews[0].effect, old.aliases["b"]);
+    assert!(r.cause_reviews.is_empty() && r.mutation_id.is_none());
+    let held = v.organizer_projected_reviews().unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].1.effect, old.aliases["b"]);
     v.rebuild().unwrap();
     assert_eq!(v.organizer_graph().unwrap().len(), 3);
     assert_eq!(
@@ -633,4 +637,84 @@ fn correction_targets_a_managed_hop_even_outside_recall_and_after_a_peer_edit() 
     assert!(!result.cause_reviews[0].deferred);
     v.rebuild().unwrap();
     assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
+}
+
+#[test]
+fn editing_a_report_checks_only_the_disputed_step_before_extraction() {
+    let (_tmp, mut v) = fixture();
+    let text = "1 号水泵水压下降导致停机保护触发，停机保护导致声光报警。";
+    let first = start(
+        &mut v,
+        PATH,
+        text,
+        vec![
+            n("a", "1 号水泵水压下降", 1, ""),
+            n("b", "1 号水泵触发停机保护", 1, "a"),
+            n("c", "1 号水泵停机保护触发声光报警", 1, "b"),
+        ],
+    );
+    let mut check = |edit: String, ab, bc| {
+        v.save_source_document(PATH, &edit, None, "editor-cm6")
+            .unwrap();
+        for (from, to, live) in [("a", "b", ab), ("b", "c", bc), ("a", "c", ab && bc)] {
+            let downstream = v
+                .db()
+                .find_downstream_dependent_nodes("main", &first.aliases[from])
+                .unwrap();
+            assert_eq!(
+                downstream.contains(&first.aliases[to]),
+                live,
+                "{from} → {to}: {edit}"
+            );
+        }
+    };
+    for intro in [
+        "## 水泵失效分析\n",
+        "## 错误码说明\n",
+        "配置错误已排除。",
+        "此前有人误报。",
+        "现场记录：",
+    ] {
+        check(format!("{intro}{text}"), true, true);
+    }
+    for intro in [
+        "已推翻：",
+        "此前的结论不属实：",
+        "## 未经证实\n",
+        "## 非真实案例\n",
+        "演练场景：",
+        "## 这只是一个假设\n",
+        "历史误传：",
+    ] {
+        check(format!("{intro}{text}"), false, false);
+    }
+    for change in [
+        "水压下降实际未导致停机保护触发",
+        "停机保护并非由水压下降引起",
+        "停机保护改由人工急停触发",
+        "人工急停触发了停机保护",
+        "“水压下降导致停机保护触发”是错误的",
+    ] {
+        check(format!("{text}\n更正：1 号水泵{change}。"), false, true);
+    }
+    let correction = "水压下降与停机保护无关。";
+    for (at, _) in correction.char_indices().skip(1) {
+        check(
+            format!(
+                "{text}\n## 更正\n{}\n{}",
+                &correction[..at],
+                &correction[at..]
+            ),
+            false,
+            true,
+        );
+    }
+    for note in [
+        "## 另一件事\n更正：水压下降与停机保护无关。",
+        "更正：人工急停也会触发停机保护。",
+        "更正：停机保护由水压下降触发。",
+        "`水压下降与停机保护无关。`  ",
+    ] {
+        check(format!("{text}\n{note}"), true, true);
+    }
 }

@@ -652,18 +652,7 @@ impl TauriHostBridge {
         let initial_vault = resolve_startup_vault_for_home(&home_dir, explicit_vault)?;
         let controller =
             WorkbenchController::new_with_home(home_dir, initial_vault, width, height)?;
-        let read_context = RwLock::new(BridgeReadContext::from_controller(&controller));
-        let bridge = Self {
-            controller: Mutex::new(controller),
-            read_context,
-            self_weak: Mutex::new(None),
-            active_watcher: Mutex::new(None),
-            revisions_listener: Mutex::new(None),
-            semantic_indexer: Arc::new(SemanticIndexerState::default()),
-            organizer_index: Default::default(),
-        };
-        bridge.maybe_schedule_auto_semantic_sync();
-        Ok(bridge)
+        Self::from_controller(controller)
     }
 
     pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
@@ -674,6 +663,13 @@ impl TauriHostBridge {
             Vault::init(root)?
         };
         let controller = WorkbenchController::new(vault, width, height)?;
+        Self::from_controller(controller)
+    }
+
+    fn from_controller(mut controller: WorkbenchController) -> Result<Self> {
+        if organizer::restore_history(&mut controller) {
+            controller.snapshot_revisions()?;
+        }
         let read_context = RwLock::new(BridgeReadContext::from_controller(&controller));
         let bridge = Self {
             controller: Mutex::new(controller),
@@ -904,6 +900,25 @@ impl TauriHostBridge {
             precomputed_semantic.as_ref(),
             origin.is_some(),
         );
+        if let Ok(Value::Object(snapshot)) = &mut outcome {
+            if before_revisions.scene != wb.revisions().scene
+                && matches!(
+                    command,
+                    "open_or_init_project_directory"
+                        | "switch_project"
+                        | "relocate_project_directory"
+                        | "remove_project_from_registry"
+                )
+                && organizer::restore_history(&mut wb)
+            {
+                // Keep the just-built file inventory. Only the graph changed.
+                let known = wb.revisions();
+                if let Value::Object(mut delta) = wb.snapshot_state_delta(Some(known))? {
+                    delta.remove("files_omitted");
+                    snapshot.extend(delta);
+                }
+            }
+        }
         if command == "organizer" {
             if let Ok(response) = &mut outcome {
                 let result = &mut response["result"];

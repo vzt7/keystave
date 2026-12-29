@@ -14,6 +14,12 @@ use std::{
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Scope([u64; 4]);
 
+#[derive(Default)]
+pub(super) struct Comparison<'a> {
+    pub(super) confirmed: BTreeSet<&'a str>,
+    pub(super) excluded: BTreeSet<&'a str>,
+}
+
 impl Scope {
     fn record(&mut self, slot: usize, value: &str) {
         let key = u64::from_le_bytes(
@@ -33,55 +39,54 @@ impl Scope {
         // topic names, these can rule out a same-event match unambiguously.
         static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
-            r"(?i)([甲乙丙丁戊己庚辛壬癸A-Z0-9]厂|工厂|\b(?:plant|factory|site)\s+[a-z0-9-]{1,20}\b)",
+            r"(?i)([甲乙丙丁戊己庚辛壬癸]厂|工厂|厂|仓库|公司|\b(?:plant|factory|site)\s+[a-z0-9-]{1,20}\b)",
             r"|(?:事故|事件|\bincident\b|\bticket\b)\s*(?:编号|id)?\s*[#：:]?\s*([a-z_-]{0,10}[0-9][a-z0-9_-]{0,15})",
             r"|(\d+\s*号\s*(?:柜|机组?|泵|水泵|设备|产线|车间)",
             r"|(?:柜|机组?|泵|水泵|设备|产线|车间)\s*(?:\d+\s*号|[a-z]+-?\d+))",
-            r"|([0-9]{4}[-/.年][0-9]{1,2}[-/.月][0-9]{1,2}|[0-9]{1,2}月[0-9]{1,2}日)",
+            r"|([0-9]{4}[-/.年][0-9]{1,2}[-/.月][0-9]{1,2}日?|[0-9]{1,2}月[0-9]{1,2}日)",
         )).unwrap()
+        });
+        // Introductory particles do not name a place. Keep an unfamiliar
+        // local identifier only when anchored to a numbered incident.
+        static INTRO: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(?:(?:确认)?属于|关于|[本此这该同](?:次|起|件))+").unwrap()
         });
         let mut result = Self::default();
         let mut end = 0;
         let mut prefix = "";
         for m in MARKERS.captures_iter(line) {
             let marker = m.get(0).unwrap();
-            let before = line[end..marker.start()].trim_end();
+            let before = line[end..marker.start()]
+                .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '，' | ','));
             end = marker.end();
             if let Some((i, Some(value))) = m.iter().skip(1).enumerate().find(|(_, v)| v.is_some())
             {
-                // Preserve a report's local identifier before its number.
-                // E.g. 上海仓库事故125 and 杭州仓库事故125 use different
-                // numbering spaces. Only look back from a matched marker.
-                // Adjacent device/date markers can intervene between the
-                // local name and its number, as in 上海仓库3号柜事故125.
+                // A date or device can intervene between a local label
+                // and its incident number. Never scan a segment twice.
                 if !before.is_empty() || i == 0 {
-                    prefix = before
+                    let name = before
                         .rsplit(|c: char| !(c.is_alphanumeric() || c == '-'))
                         .next()
                         .unwrap_or_default();
-                }
-                if i == 1 && prefix.chars().nth(1).is_some() {
-                    if result.0[0] == 0 {
-                        result.record(0, &prefix.to_ascii_lowercase());
-                    } else if prefix.contains(|c: char| c.is_numeric() || c == '号') {
-                        result.record(2, &prefix.to_ascii_lowercase());
-                    }
+                    prefix = INTRO.find(name).map_or(name, |m| &name[m.end()..]);
                 }
                 let mut value = value
                     .as_str()
                     .split_whitespace()
                     .collect::<String>()
                     .to_ascii_lowercase();
-                if i == 0 && value == "工厂" {
+                if i == 0 && matches!(value.as_str(), "工厂" | "厂" | "仓库" | "公司") {
                     if prefix.is_empty() {
                         continue;
                     }
                     value.insert_str(0, &prefix.to_ascii_lowercase());
-                }
-                if i <= 1 {
-                    prefix = "";
-                }
-                if i == 2 {
+                } else if i == 1 && prefix.chars().nth(1).is_some() {
+                    if result.0[0] == 0 {
+                        result.record(0, &prefix.to_ascii_lowercase());
+                    } else if prefix.contains(|c: char| c.is_numeric() || c == '号') {
+                        result.record(2, &prefix.to_ascii_lowercase());
+                    }
+                } else if i == 2 {
                     // The same numbered device can be written as 03号泵 or 泵3号.
                     if let Some((left, right)) = value.split_once('号') {
                         let (name, number) = if right.is_empty() {
@@ -99,10 +104,12 @@ impl Scope {
                 } else if i == 3 {
                     // Validate dates, including leap days. A month/day alone
                     // can distinguish reports without assuming today's year.
-                    let canonical = value.replace(['/', '.', '年', '月'], "-");
-                    if let Some(partial) = canonical.strip_suffix('日') {
+                    let canonical = value
+                        .trim_end_matches('日')
+                        .replace(['/', '.', '年', '月'], "-");
+                    if canonical.matches('-').count() == 1 {
                         let Ok(date) =
-                            NaiveDate::parse_from_str(&format!("2000-{partial}"), "%Y-%m-%d")
+                            NaiveDate::parse_from_str(&format!("2000-{canonical}"), "%Y-%m-%d")
                         else {
                             continue;
                         };
@@ -115,6 +122,9 @@ impl Scope {
                     }
                 }
                 result.record(i, &value);
+                if i <= 1 {
+                    prefix = "";
+                }
             }
         }
         result
@@ -122,7 +132,7 @@ impl Scope {
 
     pub(in super::super) fn event(text: &str) -> Self {
         static SEPARATE: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)另一起|(?:另[一次]|独立|不同|(?:非|不是)同一)(?:的)?(?:事故|事件|故障)|\b(?:separate|different|unrelated|another|not\s+(?:the\s+)?same)\s+(?:incident|event|fault)\b").unwrap()
+            Regex::new(r"(?i)另一(?:起|件事)|(?:另[一次]|独立|不同|(?:非|不是)同一)(?:的)?(?:事故|事件|故障)|\b(?:separate|different|unrelated|another|not\s+(?:the\s+)?same)\s+(?:incident|event|fault)\b").unwrap()
         });
         let mut scope = Self::parse(text);
         // An explicit disavowal overrides even a repeated incident number.
@@ -136,8 +146,8 @@ impl Scope {
         self.0.into_iter().enumerate()
     }
 
-    // An unknown site or device does not contradict a statement, but
-    // must not authenticate a reused incident number across reports.
+    // A compatible pair may be reviewed. Reusing a numbered report as
+    // evidence needs a positive identity on both sides, including its date.
     pub(super) fn compatible_report(self, other: Self) -> bool {
         !self.conflicts(other)
             && (!self.numbered()
@@ -146,7 +156,7 @@ impl Scope {
     }
 
     pub(in super::super) fn same_incident(self, other: Self) -> bool {
-        self.numbered() && other.numbered() && self.compatible_report(other)
+        self == other && self.numbered() && !self.ambiguous()
     }
 
     pub(in super::super) fn standalone_site(self) -> bool {
@@ -256,6 +266,12 @@ impl Events {
         }
         let mut endpoints = BTreeSet::new();
         for (id, (_, node)) in &cases.nodes {
+            // Keep identity through a hold or withdrawal. These are point
+            // checkpoints, never asserted graph edges.
+            for claim in &node.inactive_causes {
+                endpoints.insert(id);
+                endpoints.insert(&claim.cause);
+            }
             for edge in &node.edge_groups {
                 if edge.relation == crate::ast::EdgeRelation::Causes {
                     endpoints.insert(id);
@@ -277,14 +293,14 @@ impl Events {
             .collect()
     }
 
-    pub(super) fn conflicting_reports<'b>(
+    pub(super) fn compare_reports<'b>(
         &self,
         labels: &BTreeMap<&'b str, &str>,
         by_id: &BTreeMap<&str, &OrganizerContextNode>,
         matches: &BTreeMap<&str, &str>,
         proposal: &OrganizerProposal,
         evidence: &OrganizerEvidence<'_>,
-    ) -> BTreeSet<&'b str> {
+    ) -> Comparison<'b> {
         let mut current = BTreeMap::new();
         for n in &proposal.nodes {
             if let Some(&label) = matches.get(n.key.as_str()) {
@@ -294,15 +310,28 @@ impl Events {
                     .include(self.scope(n.line_start, n.line_end));
             }
         }
-        labels
-            .iter()
-            .filter_map(|(&id, &label)| {
-                let scope = current.get(label)?;
-                let (path, _) = by_id[id].sources.first()?.rsplit_once('#')?;
-                let old = (evidence.peer)(path).and_then(|state| state.events.get(id));
-                (!scope.compatible_report(old.copied().unwrap_or_default())).then_some(id)
-            })
-            .collect()
+        let mut result = Comparison::default();
+        for (&id, &label) in labels {
+            let Some(&scope) = current.get(label) else {
+                continue;
+            };
+            let old = by_id[id]
+                .sources
+                .first()
+                .and_then(|s| s.rsplit_once('#'))
+                .and_then(|(path, _)| (evidence.peer)(path))
+                .and_then(|state| state.events.get(id))
+                .copied()
+                .unwrap_or_default();
+            // A missing number can nominate a review, but cannot establish
+            // identity for reuse. Unnumbered paths retain their normal match.
+            if scope.same_incident(old) {
+                result.confirmed.insert(id);
+            } else if scope.numbered() || old.numbered() || scope.conflicts(old) {
+                result.excluded.insert(id);
+            }
+        }
+        result
     }
 
     // Group repeated mentions by occurrence, not by label. An incompatible

@@ -659,8 +659,9 @@ impl Queue {
                 if !left.owned
                     || !right.owned
                     || owners.get(a) != Some(path)
-                    || !owners.contains_key(b)
-                    || right.cites_source(path)
+                    // A corroborating citation in this note does not
+                    // change who owns the earlier occurrence.
+                    || owners.get(b).is_none_or(|other| other==path)
                     || left.edges.iter().any(|e| e.target == *b)
                     || right.edges.iter().any(|e| e.target == *a)
                 {
@@ -722,10 +723,11 @@ impl Queue {
 
     pub(super) fn link_status<'a>(
         &'a self,
+        vault: Option<&Vault>,
         pending: &mut usize,
         retryable: &mut bool,
         review: &mut Vec<(u64, ReviewRow<'a>)>,
-    ) -> Value {
+    ) -> Result<Value> {
         let mut total = 0;
         let mut done = 0;
         let mut has_link_inputs = false;
@@ -735,15 +737,36 @@ impl Queue {
         let now = now_ms();
         let mut retry_at = u64::MAX;
         let mut runnable = false;
+        let automatic = self.automatic();
         for (path, t) in &self.progress.files {
-            if self.visible(path) && t.blocked.as_deref() != Some("missing") {
+            let eligible = self.grant.eligible(path);
+            if !self.visible_with_grant(path, eligible) {
+                continue;
+            }
+            let permitted = (automatic && eligible) || self.manual(path);
+            *pending += usize::from(permitted && t.due.is_some());
+            *retryable |= permitted && t.failures > 0;
+            if let Some(reason) = &t.blocked {
+                // The old size warning expires on the next authorized scan.
+                if reason != "large" {
+                    review.push((0, ReviewRow::Note(path, reason, None)));
+                }
+            } else {
+                for reason in &t.review {
+                    review.push((
+                        t.reviewed_at_ms,
+                        ReviewRow::Note(path, reason, (t.failures == 0).then_some(t)),
+                    ));
+                }
+            }
+            if t.blocked.as_deref() != Some("missing") {
                 total += 1;
                 if let Some(due) = t.due {
                     runnable |= t.failures == 0 || due <= now;
                     retry_at = retry_at.min(due);
                 }
                 if extracted(t) {
-                    has_link_inputs |= self.grant.eligible(path) && t.can_link();
+                    has_link_inputs |= eligible && t.can_link();
                     done += 1;
                     // Each managed ID has one source owner. New checkpoints
                     // explicitly exclude omitted and protected points.
@@ -764,6 +787,7 @@ impl Queue {
                 }
             }
         }
+        self.progress.reviews.rows(self, vault, review)?;
         let l = &self.progress.linking;
         let extracting = *pending > 0;
         let mut waiting = false;
@@ -826,7 +850,7 @@ impl Queue {
         if let Some((indexed, total)) = plan.and_then(|p| p.vectors) {
             result["vectors"] = json!({"indexed":indexed,"total":total});
         }
-        result
+        Ok(result)
     }
 
     pub(super) fn link_claim(&self, token: &str) -> Result<Option<&LinkClaim>> {
@@ -1521,6 +1545,7 @@ fn junctions_use_only_spare_batch_slots_without_revisiting_decisions() {
         junction_node("d", "b", "short", &[]),
         junction_node("e", "c", "crack", &[]),
     ];
+    nodes[2].sources.push("sources/a.md#L1".into());
     let owners = junction_owners(&nodes);
     let versions = owners.keys().map(|id| (id.clone(), id.clone())).collect();
     let task = queue

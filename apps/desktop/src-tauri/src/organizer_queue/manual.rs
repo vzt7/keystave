@@ -41,9 +41,13 @@ impl Queue {
     }
 
     pub(super) fn visible(&self, path: &str) -> bool {
+        self.visible_with_grant(path, self.grant.eligible(path))
+    }
+
+    pub(super) fn visible_with_grant(&self, path: &str, eligible: bool) -> bool {
         let selected = self.selection();
         selected.is_some_and(|s| s.files.contains_key(path))
-            || ((self.automatic() || selected.is_none()) && self.grant.eligible(path))
+            || ((self.automatic() || selected.is_none()) && eligible)
     }
 
     pub(super) fn finish_manual(&mut self, path: &str) {

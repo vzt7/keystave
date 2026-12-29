@@ -258,6 +258,12 @@ fn a_checkpoint_must_verify_both_the_case_and_original_passage() {
     let state = checkpoint_for(prior, &legacy);
     assert!(v.verify_organizer_history([&state].into_iter()).unwrap());
     assert_eq!(hops(&v).len(), 3);
+    // An unrelated rewrite of the case must not erase a recovered proof.
+    fs::write(&file, format!("{legacy}\n")).unwrap();
+    v.sync_all().unwrap();
+    assert!(!v.needs_organizer_history().unwrap());
+    assert_eq!(hops(&v).len(), 3);
+    fs::write(&file, &legacy).unwrap();
     let formatted = SOURCE.replace(
         "水压下降触发停机保护。",
         "## 周报\n- 补录：**水压下降**触发停机保护。",
@@ -341,6 +347,15 @@ fn old_stamps_require_verified_endpoints_including_independent_reports() {
         .save_source_document(PATH, &edit, None, "editor-cm6")
         .unwrap();
     assert_eq!(hops(&vault).len(), 3);
+    // Only the extra account still supplies this hop. Reindexing the same
+    // case and reopening without the host must preserve both bindings.
+    fs::write(&file, format!("{legacy}\n")).unwrap();
+    vault.sync_all().unwrap();
+    drop(vault);
+    let mut vault = Vault::open(tmp.path()).unwrap();
+    assert_eq!(hops(&vault).len(), 3);
+    assert!(!vault.needs_organizer_history().unwrap());
+    fs::write(&file, &legacy).unwrap();
     vault
         .save_source_document(extra, "材料已归档。", None, "editor-cm6")
         .unwrap();
@@ -472,4 +487,89 @@ fn a_missing_primary_anchor_cannot_borrow_the_other_endpoint_after_rebuild() {
         assert!(!hops(&vault).iter().any(|c| c == "水压下降"));
         assert!(!vault.organizer_projected_reviews().unwrap().is_empty());
     }
+}
+
+#[test]
+fn a_moved_observation_publishes_its_current_lines_without_moving_the_authored_anchor() {
+    let (tmp, mut vault) = fixture();
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let original = fs::read(&file).unwrap();
+    let last = SOURCE.lines().last().unwrap();
+    for (observation, range) in [
+        ("## 周报\n已记录。**水压下降** 触发 停机保护！", "L4"),
+        ("## 周报\n水压下降触发\n停机保护。", "L4-L5"),
+        (last, "L3"),
+    ] {
+        vault
+            .save_source_document(PATH, &SOURCE.replace(last, observation), None, "editor-cm6")
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(hops(&vault).len(), 3);
+            let stop = vault
+                .organizer_graph()
+                .unwrap()
+                .into_iter()
+                .find(|n| n.content == "停机保护")
+                .unwrap();
+            assert_eq!(stop.sources, [format!("{PATH}#{range}")]);
+            assert_eq!(fs::read(&file).unwrap(), original);
+            vault.rebuild().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_scope_upgrade_replays_the_original_proof_and_preserves_a_shared_anchor() {
+    // Archived checkpoint for the same three observations. The old reader
+    // recognized “A厂” in both Shanghai and Hangzhou.
+    let source = format!("上海A厂事故125 记录：{SOURCE}");
+    let (tmp, mut v, prior) = with_source(&source);
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let mut old = fs::read_to_string(&file).unwrap();
+    for (name, stamp) in [
+        (
+            "阀门堵塞",
+            "6934c92a6efdeb7d8000000000000001dc53b407b80e7d4e2789bd67f0ffea6d",
+        ),
+        (
+            "电机过热",
+            "3241679d828ea3878000000000000001ad86d05bf0044949289294924eee7c4b",
+        ),
+        (
+            "水压下降",
+            "bf61ad5b4a2eb1bc8000000000000001f62384b5af146db9f35e1e362180cd24",
+        ),
+    ] {
+        let id = keystave_core::parse_case_markdown(&old)
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|n| n.content == name)
+            .unwrap()
+            .id;
+        let tag = format!("@cause-proof: #{id}");
+        let line = old.lines().find(|s| s.contains(&tag)).unwrap();
+        old = old.replace(line, &format!("  - {tag} {stamp} {stamp}"));
+    }
+    let mut json = serde_json::to_value(checkpoint_for(prior, &old)).unwrap();
+    for scope in json["events"].as_object_mut().unwrap().values_mut() {
+        scope[0] = serde_json::json!(6827572582316475602u64);
+    }
+    let checkpoint: OrganizerState = serde_json::from_value(json).unwrap();
+    fs::write(&file, &old).unwrap();
+    v.sync_all().unwrap();
+    assert!(hops(&v).is_empty());
+    assert!(v
+        .verify_organizer_history([&checkpoint].into_iter())
+        .unwrap());
+    assert_eq!(hops(&v).len(), 3);
+    assert!(!v.needs_organizer_history().unwrap());
+    v.save_source_document(PATH, &source.replace("上海", "杭州"), None, "editor-cm6")
+        .unwrap();
+    assert!(hops(&v).is_empty());
+    v.rebuild().unwrap();
+    v.verify_organizer_history([&checkpoint].into_iter())
+        .unwrap();
+    assert!(hops(&v).is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), old);
 }

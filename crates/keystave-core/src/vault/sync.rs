@@ -65,6 +65,16 @@ impl Vault {
         &mut self,
         apply: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
+        self.index_change(apply, |_| true)
+    }
+
+    // Source-only transactions can move a verified citation without a
+    // topology change. Let the operation report whether the graph changed.
+    pub(super) fn index_change<T>(
+        &mut self,
+        apply: impl FnOnce(&mut Self) -> Result<T>,
+        graph_changed: impl FnOnce(&T) -> bool,
+    ) -> Result<T> {
         if !self.db.connection().is_autocommit() {
             return apply(self);
         }
@@ -102,7 +112,7 @@ impl Vault {
                 tx.0.pending_files
                     .as_ref()
                     .map(|batch| (batch.affects_graph(), batch.affects_files()))
-                    .unwrap_or((true, true));
+                    .unwrap_or_else(|| (graph_changed(&result), true));
             tx.0.db
                 .advance_project_revision(graph || projection_changed, files)?;
         }
@@ -223,7 +233,10 @@ impl Vault {
     }
 
     pub fn sync_file(&mut self, file_path: &Path) -> Result<bool> {
-        self.with_index_transaction(|vault| vault.sync_file_inner(file_path, true))
+        self.index_change(
+            |vault| vault.sync_file_inner(file_path, true),
+            |changed| *changed,
+        )
     }
 
     pub(super) fn sync_file_inner(

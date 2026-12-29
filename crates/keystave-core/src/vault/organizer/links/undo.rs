@@ -72,6 +72,27 @@ impl Vault {
             .query_row([], |row| row.get(0))?)
     }
 
+    /// Check a batch of directed claims without reading the entire review
+    /// list or fetching either endpoint. Only the supplied keys are probed.
+    pub fn organizer_projected_subset<'a>(
+        &self,
+        pairs: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> Result<BTreeSet<(String, String)>> {
+        let pairs: Vec<_> = pairs.collect();
+        if pairs.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut query = self.db.connection().prepare_cached(
+            "SELECT p.effect,p.cause FROM json_each(?1) j CROSS JOIN cause_proofs p
+             ON p.effect=json_extract(j.value,'$[0]') AND p.cause=json_extract(j.value,'$[1]')
+             WHERE p.blocked != 0",
+        )?;
+        let rows = query.query_map([serde_json::to_string(&pairs)?], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Only candidate planning needs the full set. Do not hydrate endpoints
     /// or calculate revision tokens while reserving these pairs.
     pub fn organizer_projected_keys(&self) -> Result<Vec<(String, String)>> {

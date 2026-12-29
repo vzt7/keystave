@@ -29,6 +29,56 @@ pub(super) fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
 }
 
 impl GraphDb {
+    // A historical grant is valid only for the same authored node. Ignore
+    // physical displacement, but include its owner, anchors and witness list.
+    pub(crate) fn historical_identity(node: &AstNode) -> Result<String> {
+        let mut node = node.clone();
+        node.line_number = 0;
+        Ok(blake3::hash(&serde_json::to_vec(&node)?)
+            .to_hex()
+            .to_string())
+    }
+
+    fn retained_identities(
+        conn: &Connection,
+        case: &str,
+        nodes: &[AstNode],
+    ) -> Result<HashMap<String, String>> {
+        let mut query = conn.prepare_cached(
+            "SELECT id,identity FROM cause_points WHERE case_id=?1 AND identity IS NOT NULL",
+        )?;
+        let mut prior = query
+            .query_map([case], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<String, String>>>()?;
+        let mut retained = HashMap::new();
+        if prior.is_empty() {
+            return Ok(retained);
+        }
+        for node in nodes {
+            if let Some(old) = prior.get(&node.id) {
+                let key = Self::historical_identity(node)?;
+                if old == &key {
+                    prior.remove(&node.id);
+                    retained.insert(node.id.clone(), key);
+                }
+            }
+        }
+        // Other cases may own the effects. Revoke their cached bindings as
+        // well. A derived V2 stamp had no original stamp to fall back to.
+        for id in prior.keys() {
+            conn.prepare_cached(
+                "UPDATE cause_proofs SET
+                 lhs=CASE WHEN length(lhs)>64 AND substr(lhs,17,1)>='8' THEN '' ELSE substr(lhs,1,64) END,
+                 rhs=CASE WHEN length(rhs)>64 AND substr(rhs,17,1)>='8' THEN '' ELSE substr(rhs,1,64) END
+                 WHERE cause=?1 AND (length(lhs)>64 OR length(rhs)>64)",
+            )?.execute([id])?;
+            conn.prepare_cached(
+                "UPDATE cause_sources SET stamp=substr(stamp,1,64),status=0 WHERE cause=?1 AND length(stamp)>64",
+            )?.execute([id])?;
+        }
+        Ok(retained)
+    }
+
     /// Edges, FTS, and recall all address nodes by (branch, id). A mainline id can
     /// be updated in place, but cannot be claimed by a second Markdown document.
     pub(crate) fn validate_main_ids<'a>(
@@ -183,6 +233,13 @@ impl GraphDb {
                 ));
             }
         }
+        let organized = doc
+            .frontmatter
+            .tags
+            .iter()
+            .any(|s| s == "keystave-organizer-v1");
+        let retained =
+            Self::retained_identities(&tx, case_id, if organized { &doc.nodes } else { &[] })?;
         tx.execute("DELETE FROM cause_points WHERE case_id=?1", [case_id])?;
         let mut prior = HashSet::new();
         {
@@ -193,11 +250,6 @@ impl GraphDb {
                 prior.insert((row.get::<_, String>(0)?, row.get::<_, String>(1)?));
             }
         }
-        let organized = doc
-            .frontmatter
-            .tags
-            .iter()
-            .any(|s| s == "keystave-organizer-v1");
         for (idx, node) in doc.nodes.iter().enumerate() {
             Self::insert_ast_node_in_tx(
                 &tx,
@@ -215,16 +267,23 @@ impl GraphDb {
             }
             // Missing anchors are still endpoints and must fail verification.
             let citation = node.sources.first().map_or("", String::as_str);
-            let path = citation.rsplit_once('#').map_or(citation, |p| p.0);
-            tx.prepare_cached("INSERT INTO cause_points VALUES (?1,?2,?3)")?
-                .execute(params![node.id, path, case_id])?;
+            let identity = retained.get(&node.id);
+            let (path, anchor) = citation.rsplit_once('#').unwrap_or((citation, ""));
+            tx.prepare_cached(
+                "INSERT INTO cause_points(id,path,case_id,anchor,identity) VALUES (?1,?2,?3,?4,?5)",
+            )?
+            .execute(params![node.id, path, case_id, anchor, identity])?;
             // A pending assertion keeps all its reporting sources.
             for (cause, sources) in &node.cause_sources {
                 for (citation, stamp) in sources {
                     let Some((path, anchor)) = citation.rsplit_once('#') else {
                         continue;
                     };
-                    old_sources.remove(&(cause.clone(), node.id.clone(), path.to_owned()));
+                    if old_sources.remove(&(cause.clone(), node.id.clone(), path.to_owned()))
+                        && identity.is_some()
+                    {
+                        continue;
+                    }
                     // The current verified line can differ from the one in
                     // Markdown. Reindexing another point must not erase it.
                     tx.prepare_cached("INSERT INTO cause_sources(cause,effect,path,anchor,stamp) VALUES (?1,?2,?3,?4,?5)
@@ -244,7 +303,9 @@ impl GraphDb {
                     .cause_proofs
                     .get(cause)
                     .map_or(("", ""), |[a, b]| (a.as_str(), b.as_str()));
-                prior.remove(&(cause.clone(), node.id.clone()));
+                if prior.remove(&(cause.clone(), node.id.clone())) && identity.is_some() {
+                    continue;
+                }
                 tx.prepare_cached("INSERT INTO cause_proofs VALUES (?1,?2,?3,?4,?5,0)
                     ON CONFLICT(cause,effect) DO UPDATE SET lhs=excluded.lhs,rhs=excluded.rhs,blocked=0
                     WHERE lhs!=excluded.lhs OR rhs!=excluded.rhs")?
@@ -498,6 +559,7 @@ impl GraphDb {
         if let Some(case_id) = &case_id {
             tx.execute("DELETE FROM cases WHERE case_id = ?1", params![case_id])?;
             tx.execute("DELETE FROM cause_sources WHERE effect IN (SELECT id FROM cause_points WHERE case_id=?1)", [case_id])?;
+            Self::retained_identities(&tx, case_id, &[])?;
             tx.execute("DELETE FROM cause_points WHERE case_id=?1", [case_id])?;
             tx.execute("DELETE FROM cause_proofs WHERE case_id=?1", [case_id])?;
             tx.execute(

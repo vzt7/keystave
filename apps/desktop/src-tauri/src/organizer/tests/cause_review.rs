@@ -214,6 +214,38 @@ fn a_source_hold_is_visible_before_extraction_and_through_failure() -> Result<()
 }
 
 #[test]
+fn a_source_only_dispute_can_recover_after_extraction_unless_withdrawn() -> Result<()> {
+    for withdraw in [false, true] {
+        let (desk, cause, effect) = established()?;
+        let graph = desk.root.join(GRAPH);
+        let before = fs::read(&graph)?;
+        let extract = |text: &str| -> Result<Value> {
+            let job = select(&desk, "stop.md", text)?;
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":{
+                "nodes":[point(&effect, EFFECT)]
+            }}))
+        };
+        let changed = extract("水压下降与保护停机无关。")?;
+        let review = &changed["result"]["review"];
+        assert_eq!(review.as_array().unwrap().len(), 1);
+        assert_eq!(review[0]["cause"]["id"], cause);
+        let token = review[0]["id"].as_str().unwrap();
+        assert_eq!(fs::read(&graph)?, before);
+        let decision = json!({"action":"resolve_cause","token":token,"decision":"withdraw"});
+        if withdraw {
+            desk.send(decision.clone())?;
+        }
+        let restored = extract("水压下降导致保护停机。")?;
+        assert_eq!(restored["result"]["review"], json!([]));
+        assert!(desk.send(decision).is_err());
+        let links = desk.send(json!({"action":"preview"}))?["result"]["links"].take();
+        assert_eq!(links.as_array().unwrap().len(), usize::from(!withdraw));
+        assert_eq!(fs::read(&graph)? == before, !withdraw);
+    }
+    Ok(())
+}
+
+#[test]
 fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()> {
     for (decision, changed, label) in [
         ("keep", "stop.md", EFFECT),
@@ -454,11 +486,12 @@ fn withdrawing_a_retired_point_keeps_its_historical_anchor() -> Result<()> {
     let graph = desk.root.join(GRAPH);
     let before = fs::read_to_string(&graph)?;
     assert!(before.contains("alarm.md#L2"));
-    assert!(before.contains(&format!("@cause-review: #{stop} pending ")));
+    assert!(before.contains(&format!("@cause-proof: #{stop} ")));
+    assert!(!before.contains("@cause-review:"));
     desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"withdraw"}))?;
-    assert_eq!(
-        fs::read_to_string(graph)?,
-        before.replace(" pending ", " withdrawn ")
-    );
+    let after = fs::read_to_string(graph)?;
+    assert!(after.contains("alarm.md#L2"));
+    assert!(after.contains(&format!("@cause-review: #{stop} withdrawn ")));
+    assert!(!after.contains(&format!("<- causes: #{stop}")));
     Ok(())
 }

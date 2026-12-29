@@ -1,9 +1,10 @@
 //! One CommonMark pass maps visible prose and inherited titles back to the
 //! original physical rows used by every citation. Never rewrite source text.
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use std::collections::HashMap;
 
 use super::{
-    assertions::{is_correction, qualified, PREDICATES},
+    assertions::{is_correction, qualified},
     evidence::passage_line,
     occurrences::Scope,
 };
@@ -11,6 +12,10 @@ use super::{
 pub(super) struct Structure {
     pub(super) prose: Vec<String>,
     pub(super) sections: Vec<Option<blake3::Hash>>,
+    // For V1, distinguish a signed heading from extra context contributed
+    // by previous prose. A neutral outer heading can wrap a signed report.
+    pub(super) inherited: Vec<bool>,
+    pub(super) named_sections: HashMap<blake3::Hash, blake3::Hash>,
     pub(super) restricted: Vec<bool>,
     pub(super) corrections: Vec<bool>,
     pub(super) quoted: Vec<bool>,
@@ -21,6 +26,7 @@ pub(super) struct Structure {
 // Reduce each title once, even in a long report with deeply nested headings.
 struct Title {
     section: blake3::Hash,
+    named: Option<blake3::Hash>,
     restricted: bool,
     correction: bool,
     scope: Scope,
@@ -28,20 +34,26 @@ struct Title {
 
 impl Title {
     fn new(parent: Option<&Self>, text: &str, mut scope: Scope) -> Self {
-        let mut section = blake3::hash(passage_line(text, true).as_bytes());
+        let leaf = blake3::hash(passage_line(text, true).as_bytes());
+        let combine = |outer: blake3::Hash| {
+            blake3::Hasher::new()
+                .update(outer.as_bytes())
+                .update(leaf.as_bytes())
+                .finalize()
+        };
         let label = text.trim_start_matches('#').trim();
-        let mut restricted = qualified(label);
-        let mut correction = is_correction(label);
+        let restricted = qualified(label) || parent.is_some_and(|t| t.restricted);
+        let correction = is_correction(label) || parent.is_some_and(|t| t.correction);
         if let Some(parent) = parent {
             scope.include(parent.scope);
-            restricted |= parent.restricted;
-            correction |= parent.correction;
-            section = blake3::Hasher::new()
-                .update(parent.section.as_bytes())
-                .update(section.as_bytes())
-                .finalize();
         }
+        let section = parent.map_or(leaf, |p| combine(p.section));
+        let named = parent
+            .and_then(|t| t.named)
+            .map(combine)
+            .or_else(|| (scope.is_qualified() || restricted || correction).then_some(leaf));
         Self {
+            named,
             restricted,
             correction,
             section,
@@ -61,6 +73,8 @@ impl Structure {
         Self {
             prose: vec![String::new(); n],
             sections: vec![None; n],
+            inherited: vec![false; n],
+            named_sections: HashMap::new(),
             restricted: vec![false; n],
             corrections: vec![false; n],
             quoted: vec![false; n],
@@ -124,7 +138,7 @@ impl Structure {
                     }
                     // Inline identifiers are prose. A line consisting
                     // solely of a code sample cannot assert a correction.
-                    if !code || span != (starts[row]..starts[row] + lines[row].len()) {
+                    if !code || source[span.clone()].trim() != lines[row].trim() {
                         result.prose[row].push_str(&text);
                     }
                 }
@@ -145,7 +159,7 @@ impl Structure {
         let mut containers = Vec::new();
         let mut titles: Vec<(usize, Title)> = Vec::new();
         let mut caption: Option<Title> = None;
-        let mut in_report = false;
+        let mut report = false;
         let mut i = 0;
         'row: while i < lines.len() {
             while let Some(&(end, floor)) = containers.last() {
@@ -179,6 +193,9 @@ impl Structure {
                     self.sections[rows.clone()].fill(parent.map(|t| t.section));
                     i = rows.end;
                     self.prose[rows].fill(String::new());
+                    if let Some(key) = title.named.filter(|&v| v != title.section) {
+                        self.named_sections.insert(title.section, key);
+                    }
                     titles.push((level, title));
                     caption = None;
                     continue 'row;
@@ -199,35 +216,33 @@ impl Structure {
                     } else {
                         text.trim_end_matches([':', '：'])
                     };
+                let marker = qualified(label) || is_correction(label);
                 let mut is_caption = label
                     .chars()
-                    .all(|c| c.is_alphanumeric() || c.is_whitespace())
-                    && !PREDICATES.iter().any(|p| label.contains(p));
-                // A soft wrap inside a sentence can look like a heading.
-                // Keep explicit captions and standalone report identifiers.
-                if is_caption
-                    && label == text
+                    .all(|c| c.is_alphanumeric() || c.is_whitespace());
+                if self.continues.get(i + 1) == Some(&true)
+                    && !marker
                     && !scope.numbered()
-                    && !qualified(label)
-                    && !is_correction(label)
-                    && self.continues.get(i + 1) == Some(&true)
+                    && !scope.standalone_site()
+                    && !text.ends_with(['。', '！', '？', '.', '!', '?', '：', ':', '；', ';'])
                 {
+                    // A physical wrap can split a report identifier or an
+                    // assertion. A bare title cannot split a directed claim.
                     let joined = format!("{text}{}", self.prose[i + 1].trim());
-                    if PREDICATES.iter().any(|p| joined.contains(p)) && !scope.standalone_site() {
+                    if !is_caption || super::assertions::is_statement(&joined) {
                         scope = Scope::event(&joined);
                         is_caption = false;
                     }
                 }
-                // Two labeled reports can be separated by a soft break.
-                // A stand-alone introduction still qualifies its first report.
                 let starts_report = scope.numbered()
                     && text
                         .split_once(['：', ':'])
                         .is_some_and(|(_, body)| !body.trim().is_empty());
-                if in_report && starts_report {
+                if starts_report && self.continues[i] && (report || !self.scopes[i - 1].numbered())
+                {
                     self.continues[i] = false;
                 }
-                in_report = starts_report || in_report && self.continues[i];
+                report = starts_report || report && self.continues[i];
                 if let Some(title) = prior.as_ref().or(parent) {
                     self.restricted[i] = title.restricted;
                     self.corrections[i] = title.correction;
@@ -237,7 +252,9 @@ impl Structure {
                 // Within a paragraph, a device qualifier does not erase
                 // the incident number or site supplied on a previous row.
                 if !is_caption && self.continues[i] {
+                    let signed = scope;
                     scope.include(self.scopes[i - 1]);
+                    self.inherited[i] = scope != signed;
                     self.restricted[i] |= self.restricted[i - 1];
                     self.corrections[i] |= self.corrections[i - 1];
                 }
@@ -248,12 +265,7 @@ impl Structure {
                     if blocks.peek().is_some_and(|(next, _)| next.start < end) {
                         titles.push((0, Title::new(prior.as_ref().or(parent), text, scope)));
                     }
-                } else if is_caption
-                    && (!self.continues[i]
-                        || scope.is_qualified()
-                        || qualified(label)
-                        || is_correction(label))
-                {
+                } else if is_caption && (!self.continues[i] || scope.is_qualified() || marker) {
                     // A neutral interjection within the current paragraph
                     // cannot split a direct denial from its subject.
                     caption = Some(Title::new(parent, text, scope));

@@ -114,18 +114,22 @@ impl Reviews {
         vault: Option<&Vault>,
         rows: &mut Vec<(u64, ReviewRow<'a>)>,
     ) -> Result<()> {
+        // A deferred correction may also be on a page of live holds.
+        // Resolve overlaps in one indexed query without describing every pair.
+        let deferred = self
+            .entries
+            .values()
+            .filter(|f| f.claim.deferred)
+            .map(|f| f.claim.endpoints());
+        let projected = vault
+            .map(|v| v.organizer_projected_subset(deferred))
+            .transpose()?
+            .unwrap_or_default();
         for f in self.entries.values().filter(|f| f.claim.suspended) {
-            // A deferred correction can coexist with a live hold while
-            // extraction waits on its other endpoint. Show one row only.
-            if f.claim.deferred {
-                if let Some(vault) = vault {
-                    if vault
-                        .organizer_projected_review(&f.claim.effect, &f.claim.cause)?
-                        .is_some()
-                    {
-                        continue;
-                    }
-                }
+            if f.claim.deferred
+                && projected.contains(&(f.claim.effect.clone(), f.claim.cause.clone()))
+            {
+                continue;
             }
             if let Some(task) = q
                 .progress
@@ -318,17 +322,10 @@ impl Queue {
             return Ok(());
         }
         let reopened = self.reconcile_reviews(vault)?;
-        // Only authenticated extraction checkpoints can establish a historical
-        // baseline. A scan's latest observed digest is never evidence.
         if !self.untrusted_progress
             && !self.progress.files.is_empty()
             && vault.needs_organizer_history()?
-            && vault.verify_organizer_history(
-                self.progress
-                    .files
-                    .iter()
-                    .filter_map(|(path, t)| (t.state.path() == path).then_some(&t.state)),
-            )?
+            && self.progress.verify_history(vault)?
         {
             graph = vault.db().project_revision()?.graph;
         }

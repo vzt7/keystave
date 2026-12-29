@@ -52,22 +52,7 @@ fn accounts(v: &mut Vault, reports: &[&str]) -> ([String; 3], States) {
     let mut states = States::from([(OWNER.into(), first.state)]);
     for &path in reports {
         v.create_source_document(path, REPEAT).unwrap();
-        let result = v
-            .apply_organizer_evidence(
-                path,
-                REPEAT,
-                &Default::default(),
-                plan(&keys, &LABELS[1..]),
-                OrganizerEvidence {
-                    matches: &Default::default(),
-                    corrections: &[],
-                    peer: &|p| states.get(p),
-                },
-            )
-            .unwrap();
-        assert!(result.node_ids.is_empty());
-        states.extend(result.related_states);
-        states.insert(path.into(), result.state);
+        assert_eq!(report(v, &mut states, path, REPEAT), 0);
     }
     assert_eq!(
         v.organizer_supporting_sources(&ids[2], &ids[1])
@@ -83,6 +68,193 @@ fn connected(v: &Vault, ids: &[String; 3]) -> bool {
         .find_downstream_dependent_nodes("main", &ids[1])
         .unwrap()
         .contains(&ids[2])
+}
+
+fn decide(v: &mut Vault, states: &mut States, keep: bool) {
+    let mut rows = v.organizer_projected_reviews().unwrap();
+    assert_eq!(rows.len(), 1);
+    let expected = v
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|n| (n.id.clone(), organizer_revision(n)))
+        .collect();
+    *states = v
+        .resolve_organizer_links(
+            states,
+            &expected,
+            &[],
+            &[],
+            &[(rows.pop().unwrap().1, keep)],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_report_cannot_reopen_the_owners_adjudicated_denial() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (ids, mut states) = accounts(&mut v, &[SECOND]);
+    let owner = format!("{FIRST}\n{DENIAL}");
+    let mut proposal = plan(&ids.each_ref().map(String::as_str), &LABELS);
+    v.save_source_document(OWNER, &owner, None, "editor-cm6")
+        .unwrap();
+    states.insert(
+        OWNER.into(),
+        v.apply_organizer(OWNER, &owner, &states[OWNER], proposal.clone())
+            .unwrap()
+            .state,
+    );
+    decide(&mut v, &mut states, true);
+    assert!(connected(&v, &ids));
+    v.save_source_document(
+        OWNER,
+        &format!("{FIRST}\n说明：{DENIAL}"),
+        None,
+        "editor-cm6",
+    )
+    .unwrap();
+    assert!(connected(&v, &ids));
+    v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+        .unwrap();
+    let note = format!("{owner}\n\n整理说明。");
+    v.save_source_document(OWNER, &note, None, "editor-cm6")
+        .unwrap();
+    proposal.nodes[2].edges.clear();
+    let result = v
+        .apply_organizer(OWNER, &note, &states[OWNER], proposal)
+        .unwrap();
+    assert!(result.mutation_id.is_none());
+    assert_eq!(v.organizer_projected_review_count().unwrap(), 1);
+    v.save_source_document(SECOND, REPEAT, None, "editor-cm6")
+        .unwrap();
+    v.rebuild().unwrap();
+    assert!(connected(&v, &ids));
+}
+
+fn report(v: &mut Vault, states: &mut States, path: &str, text: &str) -> usize {
+    let result = v
+        .apply_organizer_evidence(
+            path,
+            text,
+            &states.get(path).cloned().unwrap_or_default(),
+            plan(&["b", "c"], &LABELS[1..]),
+            OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[],
+                peer: &|p| states.get(p),
+            },
+        )
+        .unwrap();
+    states.extend(result.related_states);
+    states.insert(path.into(), result.state);
+    result.node_ids.len()
+}
+
+#[test]
+fn replaying_a_report_cannot_clone_a_disputed_or_withdrawn_hop() {
+    for withdraw in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let (ids, mut states) = accounts(&mut v, &[SECOND]);
+        let disputed = format!("{REPEAT}\n{DENIAL}");
+        v.save_source_document(SECOND, &disputed, None, "editor-cm6")
+            .unwrap();
+        assert_eq!(report(&mut v, &mut states, SECOND, &disputed), 0);
+        assert_eq!(v.organizer_projected_review_count().unwrap(), 1);
+        if withdraw {
+            decide(&mut v, &mut states, false);
+        }
+        v.save_source_document(SECOND, REPEAT, None, "editor-cm6")
+            .unwrap();
+        assert_eq!(report(&mut v, &mut states, SECOND, REPEAT), 0);
+        v.rebuild().unwrap();
+        assert_eq!(v.organizer_graph().unwrap().len(), 3);
+        assert_eq!(connected(&v, &ids), !withdraw);
+        if withdraw {
+            let other = REPEAT.replace("甲厂事故125", "乙厂事故125");
+            v.save_source_document(SECOND, &other, None, "editor-cm6")
+                .unwrap();
+            assert_eq!(report(&mut v, &mut states, SECOND, &other), 2);
+            assert!(!connected(&v, &ids));
+        }
+    }
+}
+
+#[test]
+fn an_extended_report_keeps_its_local_tail_without_copying_the_registered_hop() {
+    for withdraw in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let (ids, mut states) = accounts(&mut v, &[SECOND]);
+        let extended = REPEAT.replace("。", "，PLC断电导致声光报警。");
+        let disputed = format!("{extended}\n{DENIAL}");
+        v.save_source_document(SECOND, &disputed, None, "editor-cm6")
+            .unwrap();
+        if withdraw {
+            assert_eq!(report(&mut v, &mut states, SECOND, &disputed), 0);
+            decide(&mut v, &mut states, false);
+        }
+        for text in [&disputed, &extended] {
+            if text == &extended {
+                v.save_source_document(SECOND, text, None, "editor-cm6")
+                    .unwrap();
+            }
+            let r = v
+                .apply_organizer_evidence(
+                    SECOND,
+                    text,
+                    &states[SECOND],
+                    plan(&["b", "c", "d"], &["保险丝熔断", "PLC断电", "声光报警"]),
+                    OrganizerEvidence {
+                        matches: &Default::default(),
+                        corrections: &[],
+                        peer: &|p| states.get(p),
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                r.junctions
+                    .contains(&(r.aliases["d"].clone(), ids[2].clone())),
+                !withdraw && text == &extended,
+                "only a live owner can nominate the continuation"
+            );
+            assert_eq!(r.node_ids.len(), 2);
+            assert!(v
+                .db()
+                .find_downstream_dependent_nodes("main", &r.aliases["c"])
+                .unwrap()
+                .contains(&r.aliases["d"]));
+            assert_eq!(
+                v.organizer_projected_review_count().unwrap(),
+                usize::from(!withdraw && text == &disputed)
+            );
+            assert_eq!(connected(&v, &ids), !withdraw && text == &extended);
+            states.insert(SECOND.into(), r.state);
+            states.extend(r.related_states);
+        }
+        v.save_source_document(OWNER, REDUCED, None, "editor-cm6")
+            .unwrap();
+        assert_eq!(connected(&v, &ids), !withdraw);
+    }
+}
+
+#[test]
+fn a_disputed_report_cannot_authorize_an_omission_in_the_unchanged_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (ids, states) = accounts(&mut v, &[SECOND]);
+    v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+        .unwrap();
+    let mut p = plan(&ids.each_ref().map(String::as_str), &LABELS);
+    p.nodes[2].edges.clear();
+    let result = v.apply_organizer(OWNER, FIRST, &states[OWNER], p).unwrap();
+    assert!(result.mutation_id.is_none());
+    assert!(!connected(&v, &ids));
+    assert_eq!(v.organizer_projected_reviews().unwrap().len(), 1);
+    v.save_source_document(SECOND, REPEAT, None, "editor-cm6")
+        .unwrap();
+    assert!(connected(&v, &ids));
 }
 
 #[test]
@@ -329,6 +501,39 @@ fn only_the_original_incident_can_support_or_dispute_a_claim() {
 
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(20))]
+    #[test]
+    fn stale_report_replays_preserve_one_pair_across_decisions(
+        ops in proptest::collection::vec(0u8..5, 1..9)
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let (ids, mut states) = accounts(&mut vault, &[SECOND]);
+        let disputed = format!("{REPEAT}\n{DENIAL}");
+        let mut text = REPEAT;
+        let mut withdrawn = false;
+        for op in ops {
+            match op {
+                0 => { vault.rebuild().unwrap(); }
+                1 => {
+                    text = if text == REPEAT { &disputed } else { REPEAT };
+                    vault.save_source_document(SECOND, text, None, "editor-cm6").unwrap();
+                }
+                _ => {
+                    proptest::prop_assert_eq!(report(&mut vault, &mut states, SECOND, text), 0);
+                    if op >= 3 && vault.organizer_projected_review_count().unwrap() != 0 {
+                        decide(&mut vault, &mut states, op == 3);
+                        withdrawn |= op == 4;
+                    }
+                }
+            }
+            proptest::prop_assert_eq!(vault.organizer_graph().unwrap().len(), 3);
+            proptest::prop_assert!(vault.organizer_projected_review_count().unwrap() <= 1);
+            if withdrawn || text == REPEAT {
+                proptest::prop_assert_eq!(connected(&vault, &ids), !withdrawn);
+            }
+        }
+    }
+
     #[test]
     fn evidence_depends_on_the_reports_not_edit_order(
         ops in proptest::collection::vec((0u8..5, 0usize..3, proptest::bool::ANY, proptest::bool::ANY), 1..8)

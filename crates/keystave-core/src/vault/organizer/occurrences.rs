@@ -140,6 +140,7 @@ type Hop<'a> = (&'a str, &'a str);
 #[derive(Default)]
 pub(super) struct Occurrences<'a> {
     local: BTreeSet<&'a str>,
+    pub(super) reported: BTreeMap<Hop<'a>, Hop<'a>>,
     joins: Vec<Junction<'a>>,
 }
 
@@ -151,6 +152,25 @@ struct Junction<'a> {
 }
 
 impl Occurrences<'_> {
+    // An extension keeps its local endpoints and edges, but a report
+    // already assigned to another author must not create a second hop.
+    pub(super) fn local_node<'a>(
+        &self,
+        node: &'a OrganizerNode,
+    ) -> std::borrow::Cow<'a, OrganizerNode> {
+        let local = |e: &super::OrganizerEdge| {
+            e.relation != "causes"
+                || !self
+                    .reported
+                    .contains_key(&(e.target.as_str(), node.key.as_str()))
+        };
+        let mut input = std::borrow::Cow::Borrowed(node);
+        if !self.reported.is_empty() && !node.edges.iter().all(local) {
+            input.to_mut().edges.retain(local);
+        }
+        input
+    }
+
     pub(super) fn contains(&self, id: &str) -> bool {
         self.local.contains(id)
     }
@@ -230,13 +250,12 @@ impl Vault {
         {
             return Ok(result);
         }
-        let matches: BTreeMap<_, _> = proposal
+        let mut matches: BTreeMap<_, _> = proposal
             .nodes
             .iter()
             .filter_map(|n| {
                 let item = by_text.get(&(normalize_kind(&n.kind), n.content.trim()))?;
-                (!item.owned && !state.fingerprints.contains_key(&n.key))
-                    .then_some((n.key.as_str(), item.id.as_str()))
+                Some((n.key.as_str(), item.id.as_str()))
             })
             .collect();
         if matches.is_empty() {
@@ -258,12 +277,76 @@ impl Vault {
         // Resolve competing occurrences before recognizing shared hops. A
         // different incident can overlap more steps than the correct one.
         // A lone conflict remains eligible for manual review, never reuse.
-        let conflicts = events.conflicting_reports(&label, &by_id, &matches, proposal, evidence);
+        let scope::Comparison {
+            excluded,
+            confirmed,
+        } = events.compare_reports(&label, &by_id, &matches, proposal, evidence);
+        // A registered account keeps its original directed identity even
+        // when the edge is suspended, withdrawn or no longer in inference.
+        // Require an exact incident and a verified common author.
+        let mut replacements = BTreeMap::new();
+        if !confirmed.is_empty() && !state.path().is_empty() {
+            let peers = Cases::load(self, confirmed.iter().copied())?;
+            let owners = peers.verified_owners(evidence)?;
+            let mut assigned = BTreeMap::new();
+            for (id, &owner) in &owners {
+                let effect = &peers.nodes[*id].1;
+                let witnessed = effect.cause_sources.iter().filter_map(|(cause, sources)| {
+                    sources
+                        .keys()
+                        .any(|s| s.rsplit_once('#').is_some_and(|(p, _)| p == state.path()))
+                        .then_some(cause)
+                });
+                for cause in witnessed.chain(effect.inactive_causes.iter().map(|r| &r.cause)) {
+                    if owners.get(cause.as_str()) == Some(&owner) {
+                        let pair = (label[cause.as_str()], label[id]);
+                        let ids = (by_id[cause.as_str()].id.as_str(), by_id[id].id.as_str());
+                        assigned
+                            .entry(pair)
+                            .and_modify(|p| {
+                                if *p != Some(ids) {
+                                    *p = None;
+                                }
+                            })
+                            .or_insert(Some(ids));
+                    }
+                }
+            }
+            for n in &proposal.nodes {
+                let Some(&y) = matches.get(n.key.as_str()) else {
+                    continue;
+                };
+                for e in n.edges.iter().filter(|e| e.relation == "causes") {
+                    let Some(&x) = matches.get(e.target.as_str()) else {
+                        continue;
+                    };
+                    if let Some(&Some((a, b))) = assigned.get(&(x, y)) {
+                        if by_id[&y].owned && by_id[&x].owned {
+                            continue;
+                        }
+                        replacements.extend([(x, a), (y, b)]);
+                        result
+                            .reported
+                            .insert((e.target.as_str(), n.key.as_str()), (a, b));
+                    }
+                }
+            }
+        }
+        // A local boundary can also refer to a registered point. Keep it
+        // available for nomination. Only live neighbors can supply a join.
+        let boundary = |id: &str| replacements.contains_key(id);
+        matches.retain(|key, id| {
+            boundary(id) || !by_id[id].owned && !state.fingerprints.contains_key(*key)
+        });
+        if matches.is_empty() {
+            return Ok(result);
+        }
+        label.retain(|_, id| boundary(id) || !by_id[id].owned);
         let compatible: BTreeSet<_> = label
             .iter()
-            .filter_map(|(id, &key)| (!conflicts.contains(id)).then_some(key))
+            .filter_map(|(id, &key)| (!excluded.contains(id)).then_some(key))
             .collect();
-        label.retain(|id, key| !conflicts.contains(id) || !compatible.contains(key));
+        label.retain(|id, key| !compatible.contains(key) || !excluded.contains(id));
         let mut sql = self.db.connection().prepare_cached(
             "SELECT e.source_id,e.target_id FROM edges e
              WHERE e.branch_id='main' AND e.polarity='positive' AND e.relation='CAUSES'
@@ -309,6 +392,12 @@ impl Vault {
         let mut shared = BTreeSet::new();
         for n in &proposal.nodes {
             for e in n.edges.iter().filter(|e| e.relation == "causes") {
+                if result
+                    .reported
+                    .contains_key(&(e.target.as_str(), n.key.as_str()))
+                {
+                    continue;
+                }
                 let cause = matches.get(e.target.as_str()).copied();
                 let effect = matches.get(n.key.as_str()).copied();
                 if let (Some(x), Some(y)) = (cause, effect) {
@@ -376,7 +465,6 @@ impl Vault {
             }
         }
 
-        let mut replacements = BTreeMap::new();
         while let Some((&root, _)) = turns.first_key_value() {
             let mut pending = vec![root];
             let mut component = Vec::new();
@@ -417,13 +505,13 @@ impl Vault {
                 // account. A known hop may describe an unrelated incident.
                 if hops.iter().all(|p| {
                     choices[p].len() == 1
-                        && !conflicts.contains(p.0)
-                        && !conflicts.contains(p.1)
                         && known.contains(p)
+                        && !excluded.contains(p.0)
+                        && !excluded.contains(p.1)
                 }) {
                     continue;
                 }
-                if let Some(ids) = existing_path(&hops, &choices, &known, &by_id, &conflicts) {
+                if let Some(ids) = existing_path(&hops, &choices, &known, &by_id, &excluded) {
                     replacements.extend(ids);
                     continue;
                 }
@@ -432,6 +520,9 @@ impl Vault {
         }
         if !replacements.is_empty() {
             for item in by_text.values_mut() {
+                if item.owned || result.contains(item.id.as_str()) {
+                    continue;
+                }
                 if let Some(&replacement) = replacements.get(item.id.as_str()) {
                     *item = by_id[replacement];
                 }

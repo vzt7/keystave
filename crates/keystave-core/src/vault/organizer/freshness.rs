@@ -1,7 +1,8 @@
 //! A source edit changes the usable graph without rewriting any case. Keep
 //! the authored pair available to the organizer for a later correction.
 use super::{
-    digest, invalid, Assertions, Cases, OrganizerState, Result, SourceLines, UpsertNodeInput, Vault,
+    digest, invalid, occurrences::Scope, Assertions, Cases, OrganizerState, Result, SourceLines,
+    UpsertNodeInput, Vault,
 };
 use crate::{ast::CauseProofs, vault::source_line_bounds};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -9,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(super) struct PassageIndex<'a> {
     lines: SourceLines<'a>,
     assertions: Assertions,
-    unique: HashMap<u64, Option<usize>>,
+    unique: std::cell::OnceCell<HashMap<u64, Option<usize>>>,
 }
 
 pub(super) enum EvidenceState {
@@ -18,22 +19,23 @@ pub(super) enum EvidenceState {
     Missing,
 }
 
+fn citation(first: usize, last: usize) -> String {
+    if first == last {
+        format!("L{first}")
+    } else {
+        format!("L{first}-L{last}")
+    }
+}
+
 impl<'a> PassageIndex<'a> {
     pub(super) fn new(source: &'a str, path: &str) -> Self {
         let raw: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
         let lines = SourceLines::for_path(&raw, path);
-        let mut unique = HashMap::new();
         let assertions = Assertions::new(&lines);
-        for (key, i) in lines.locators(&assertions) {
-            unique
-                .entry(key)
-                .and_modify(|v| *v = None)
-                .or_insert(Some(i));
-        }
         Self {
             assertions,
             lines,
-            unique,
+            unique: Default::default(),
         }
     }
 
@@ -45,7 +47,7 @@ impl<'a> PassageIndex<'a> {
         effect: &str,
         adjudicated: bool,
     ) -> Option<String> {
-        lines.proof_digest(span, assertions, (cause, effect), adjudicated, None)
+        lines.proof_digest(span, assertions, (cause, effect), adjudicated, None, None)
     }
 
     // Both endpoints in a note can rely on the same direct statement.
@@ -140,14 +142,7 @@ impl<'a> PassageIndex<'a> {
             EvidenceState::Conflict(at) => (-1, at, at),
             EvidenceState::Missing => return (0, anchor.to_owned()),
         };
-        (
-            status,
-            if first == last {
-                format!("L{first}")
-            } else {
-                format!("L{first}-L{last}")
-            },
-        )
+        (status, citation(first, last))
     }
 
     fn verify(
@@ -157,22 +152,42 @@ impl<'a> PassageIndex<'a> {
         effect: &str,
         expected: &str,
     ) -> Option<(usize, usize)> {
+        self.verify_scope(anchor, cause, effect, expected, None)
+    }
+
+    fn verify_scope(
+        &self,
+        anchor: &str,
+        cause: &str,
+        effect: &str,
+        expected: &str,
+        checkpoint: Option<Scope>,
+    ) -> Option<(usize, usize)> {
         let (a, b) = source_line_bounds(anchor, usize::MAX).ok()?;
         let (key, offset, count) = decode(expected)?;
         let legacy = offset & 0x8000_0000 == 0;
         let offset = offset & 0x7fff_ffff;
         let span = self.lines.proof_span(a, b);
-        let located = self
-            .unique
-            .get(&key)
-            .copied()
-            .flatten()
-            .and_then(|i| i.checked_sub(offset))
-            .map(|i| i..i + count);
+        // Most saves leave every cited passage in place. Only build the
+        // relocation index after an anchor fails its full proof.
+        let located = std::iter::once_with(|| {
+            let i = self
+                .unique
+                .get_or_init(|| self.lines.locators(&self.assertions))
+                .get(&key)
+                .copied()
+                .flatten()?
+                .checked_sub(offset)?;
+            Some(i..i + count)
+        });
         let adjacent = (count > span.len() && !span.is_empty())
             .then(|| span.end.checked_sub(count).map(|n| n..span.end))
             .flatten();
-        for range in [Some(span), located, adjacent].into_iter().flatten() {
+        for range in std::iter::once(Some(span))
+            .chain(located)
+            .chain([adjacent])
+            .flatten()
+        {
             let Some(first) = self
                 .lines
                 .physical_line(range.start)
@@ -190,11 +205,13 @@ impl<'a> PassageIndex<'a> {
                 (cause, effect),
                 true,
                 legacy.then_some(expected),
+                checkpoint,
             ) else {
                 continue;
             };
             if current[32..] == expected[32..]
-                || count <= range.len()
+                || checkpoint.is_none()
+                    && count <= range.len()
                     && current[32..40] == expected[32..40]
                     && self.assertions.supports(cause, effect, first, last)
             {
@@ -368,7 +385,7 @@ impl Vault {
         if states.is_empty() {
             return Ok(false);
         }
-        self.with_index_transaction(|v| v.restore_history(&states))
+        self.index_change(|v| v.restore_history(&states), |changed| *changed)
     }
 
     fn restore_history(&mut self, states: &HashMap<&str, &OrganizerState>) -> Result<bool> {
@@ -403,6 +420,13 @@ impl Vault {
                 continue;
             };
             if !state.omitted.contains(id) && super::links::verified(node, state, case)? {
+                db.prepare_cached(
+                    "UPDATE cause_points SET identity=?2 WHERE id=?1 AND identity IS NULL",
+                )?
+                .execute(params![
+                    id,
+                    crate::graph::GraphDb::historical_identity(node)?
+                ])?;
                 verified.insert(id, (path, node));
             }
         }
@@ -417,12 +441,15 @@ impl Vault {
                 continue;
             }
             refresh.extend([left.to_owned(), right.to_owned()]);
-            let Some([lhs, rhs]) = b.cause_proofs.get(cause) else {
+            let proofs = b.cause_proofs.get(cause);
+            // Pre-stamp cases and old scopes both need the authenticated
+            // checkpoint. Keep historical and current events separate.
+            if proofs.is_none_or(|pair| pair.iter().all(|s| s.as_bytes()[16] >= b'8')) {
                 for (side, path) in [left, right].into_iter().enumerate() {
                     groups.entry(path).or_default().push((cause, effect, side));
                 }
-                continue;
-            };
+            }
+            let Some([lhs, rhs]) = proofs else { continue };
             let key = claim_key(&a.content, &b.content).to_hex();
             let bind = |s: &String| {
                 if s.as_bytes()[16] < b'8' {
@@ -431,21 +458,23 @@ impl Vault {
                     s.clone()
                 }
             };
-            db.prepare_cached("UPDATE cause_proofs SET lhs=?3,rhs=?4 WHERE cause=?1 AND effect=?2 AND lhs=?5 AND rhs=?6")?
-                .execute(params![cause,effect,bind(lhs),bind(rhs),lhs,rhs])?;
+            if lhs.as_bytes()[16] < b'8' || rhs.as_bytes()[16] < b'8' {
+                db.prepare_cached("UPDATE cause_proofs SET lhs=?3,rhs=?4 WHERE cause=?1 AND effect=?2 AND lhs=?5 AND rhs=?6")?
+                    .execute(params![cause,effect,bind(lhs),bind(rhs),lhs,rhs])?;
+            }
             if let Some(accounts) = b.cause_sources.get(cause) {
                 for (citation, stamp) in accounts {
                     let Some((path, anchor)) = citation.rsplit_once('#') else {
                         continue;
                     };
-                    if db.prepare_cached("UPDATE cause_sources SET stamp=?6 WHERE cause=?1 AND effect=?2 AND path=?3 AND anchor=?4 AND stamp=?5")?
+                    if db.prepare_cached("UPDATE cause_sources SET stamp=?6 WHERE cause=?1 AND effect=?2 AND path=?3 AND anchor=?4 AND stamp=?5 AND stamp!=?6")?
                         .execute(params![cause,effect,path,anchor,stamp,bind(stamp)])? > 0 {
                         refresh.insert(path.to_owned());
                     }
                 }
             }
         }
-        let mut stamps = BTreeMap::<_, [String; 2]>::new();
+        let mut stamps = BTreeMap::<_, [(String, Scope); 2]>::new();
         for (path, refs) in &groups {
             let state = states[path];
             let Ok(raw) = std::fs::read_to_string(self.mutation_path(path)?) else {
@@ -458,7 +487,11 @@ impl Vault {
             // A formatted row can still prove the exact original wording.
             // Build this map only for a changed pre-stamp note. Repeated
             // rows and ambiguous historical ranges remain unverified.
-            if !evidence.same_note {
+            if !evidence.same_note
+                && refs
+                    .iter()
+                    .any(|(a, b, _)| !verified[b].1.cause_proofs.contains_key(*a))
+            {
                 let mut visible = HashMap::new();
                 for line in 1..=lines.len() {
                     if let Some(key) = index.assertions.visible(line) {
@@ -502,26 +535,67 @@ impl Vault {
                     (effect, cause)
                 };
                 let anchor = range(owner);
+                let other = range(peer).filter(|_| {
+                    verified[peer].0 == *path
+                        && state.events.get(owner) == state.events.get(peer)
+                        && !state.conflicts(owner, state, peer)
+                });
+
+                if let Some(old) = b.cause_proofs.get(cause) {
+                    // Never use a changed note to repair its own proof. The
+                    // original stamp must reproduce every fact and decision
+                    // under the event recorded at extraction.
+                    let Some(anchor) = anchor.filter(|_| hash == state.source_digest) else {
+                        continue;
+                    };
+                    let before = state.events.get(owner).copied().unwrap_or_default();
+                    let Some((start, end)) = [Some(anchor), other.filter(|_| old[0] == old[1])]
+                        .into_iter()
+                        .flatten()
+                        .find_map(|r| {
+                            index.verify_scope(r, &a.content, &b.content, &old[i], Some(before))
+                        })
+                    else {
+                        continue;
+                    };
+                    let now = index.lines.events.scope(start, end);
+                    let span = index.lines.proof_span(start, end);
+                    if let Some(stamp) = PassageIndex::sign(
+                        &index.lines,
+                        &index.assertions,
+                        span,
+                        &a.content,
+                        &b.content,
+                        true,
+                    ) {
+                        stamps.entry((cause, effect)).or_default()[i] = (stamp, now);
+                    }
+                    continue;
+                }
                 if anchor.is_none()
                     && (state.passage_revision(owner).is_none()
                         || evidence.uncertain.contains(owner))
                 {
                     continue;
                 }
-                let other = range(peer).filter(|_| {
-                    verified[peer].0 == *path
-                        && state.events.get(owner) == state.events.get(peer)
-                        && !state.conflicts(owner, state, peer)
-                });
                 if let Some(stamp) = index.issue(anchor, other, &a.content, &b.content, false) {
-                    stamps.entry((cause, effect)).or_default()[i] = stamp;
+                    stamps.entry((cause, effect)).or_default()[i].0 = stamp;
                 }
             }
         }
-        for ((cause, effect), [lhs, rhs]) in stamps {
+        for ((cause, effect), [(lhs, left), (rhs, right)]) in stamps {
+            let previous = verified[effect].1.cause_proofs.get(cause);
+            if previous.is_some()
+                && verified[cause].0 != verified[effect].0
+                && !left.same_incident(right)
+            {
+                continue;
+            }
             if !lhs.is_empty() && !rhs.is_empty() {
-                db.prepare_cached("UPDATE cause_proofs SET lhs=?3,rhs=?4 WHERE cause=?1 AND effect=?2 AND (lhs='' OR rhs='')")?
-                        .execute(rusqlite::params![cause,effect,lhs,rhs])?;
+                let key =
+                    claim_key(&verified[cause].1.content, &verified[effect].1.content).to_hex();
+                db.prepare_cached("UPDATE cause_proofs SET lhs=?3||':'||?5,rhs=?4||':'||?5 WHERE cause=?1 AND effect=?2 AND lhs=?6 AND rhs=?7")?
+                        .execute(params![cause,effect,lhs,rhs,key.as_str(),previous.map_or("",|p|p[0].as_str()),previous.map_or("",|p|p[1].as_str())])?;
             }
         }
         self.sync_causal_sources(&refresh.into_iter().collect::<Vec<_>>())
@@ -533,13 +607,16 @@ impl Vault {
         if paths.is_empty() {
             return Ok(false);
         }
-        self.with_index_transaction(|v| {
-            let changed = v.refresh_paths(paths.iter().cloned().collect(), false)?;
-            if changed {
-                v.sync_what_if_branches()?;
-            }
-            Ok(changed)
-        })
+        self.index_change(
+            |v| {
+                let changed = v.refresh_paths(paths.iter().cloned().collect(), false)?;
+                if changed {
+                    v.sync_what_if_branches()?;
+                }
+                Ok(changed)
+            },
+            |changed| *changed,
+        )
     }
 
     pub(in crate::vault) fn refresh_all_causes(&self, cases_changed: bool) -> Result<bool> {
@@ -582,14 +659,16 @@ impl Vault {
         let db = self.db.connection();
         let mut stmt = db.prepare_cached(
             "WITH endpoints AS (
-                SELECT p.cause,p.effect,p.case_id,p.blocked,p.lhs stamp,1 bit
+                SELECT p.cause,p.effect,p.case_id,p.blocked,p.lhs stamp,1 bit,i.anchor
                 FROM cause_points i CROSS JOIN cause_proofs p ON p.cause=i.id WHERE i.path=?1
                 UNION ALL
-                SELECT p.cause,p.effect,p.case_id,p.blocked,p.rhs,2
+                SELECT p.cause,p.effect,p.case_id,p.blocked,p.rhs,2,i.anchor
                 FROM cause_points i CROSS JOIN cause_proofs p ON p.effect=i.id WHERE i.path=?1
              )
              SELECT p.cause,p.effect,p.case_id,p.blocked,p.stamp,p.bit,a.content,b.content,
-                    json_extract(a.sources_json,'$[0]'),json_extract(b.sources_json,'$[0]'),
+                    p.anchor,(SELECT anchor FROM cause_points WHERE path=?1
+                              AND id=CASE p.bit WHEN 1 THEN p.effect ELSE p.cause END),
+                    json_extract(CASE p.bit WHEN 1 THEN a.sources_json ELSE b.sources_json END,'$[0]'),
                     (SELECT CASE WHEN min(status)<0 THEN -1 ELSE max(status) END
                      FROM cause_sources s WHERE s.cause=p.cause AND s.effect=p.effect)
              FROM endpoints p CROSS JOIN nodes a ON a.id=p.cause AND a.branch_id='main'
@@ -608,40 +687,62 @@ impl Vault {
             .unwrap_or_default();
         let index = PassageIndex::new(&source, path);
         let mut changed = HashMap::new();
+        let mut moves = HashMap::new();
         let mut row = first;
         loop {
             let old = row.get::<_, i32>(3)?;
             let bit = row.get::<_, i32>(5)?;
             let stamp: String = row.get(4)?;
-            let anchors: [Option<String>; 2] = [row.get(8)?, row.get(9)?];
             let cause: String = row.get(6)?;
             let effect: String = row.get(7)?;
-            // Within one note the most specific statement can be cited by
-            // either endpoint. Never borrow a citation from another note.
-            let support = row.get::<_, Option<i32>>(10)?.unwrap_or(0);
-            let mut local = anchors
-                .iter()
-                .flatten()
-                .filter_map(|s| s.rsplit_once('#'))
-                .filter(|(owner, _)| *owner == path)
-                .map(|(_, range)| range);
-            let own = anchors[if bit == 1 { 0 } else { 1 }]
-                .as_deref()
-                .and_then(|s| s.rsplit_once('#'));
-            let valid = own
-                .is_some_and(|(p, r)| p == path && source_line_bounds(r, usize::MAX).is_ok())
+            let own: String = row.get(8)?;
+            let peer: Option<String> = row.get(9)?;
+            let current: Option<String> = row.get(10)?;
+            let support = row.get::<_, Option<i32>>(11)?.unwrap_or(0);
+            let bounds = source_line_bounds(&own, usize::MAX).ok();
+            let other = peer.as_deref().filter(|&p| p != own);
+            let review = |r| index.assess(r, &cause, &effect, &stamp);
+            let mut verdict = review(&own);
+            if let Some(other) = other.filter(|_| !matches!(verdict, EvidenceState::Verified(..))) {
+                // The more specific statement can appear at either local endpoint.
+                let secondary = review(other);
+                if !matches!(secondary, EvidenceState::Missing) {
+                    verdict = secondary;
+                }
+            }
+            let valid = bounds.is_some()
                 && support >= 0
-                && {
-                    let mut independent = support > 0;
-                    local.any(|range| match index.assess(range, &cause, &effect, &stamp) {
-                        EvidenceState::Verified(..) => true,
-                        EvidenceState::Conflict(_) => {
-                            independent = false;
-                            false
-                        }
-                        EvidenceState::Missing => false,
-                    }) || independent
+                && match verdict {
+                    EvidenceState::Verified(..) => true,
+                    EvidenceState::Conflict(_) => false,
+                    EvidenceState::Missing => support > 0,
                 };
+            // Use the authored range for verification, the live range for
+            // navigation. Never move the other endpoint onto a shared proof.
+            if let (Some(original), EvidenceState::Verified(first, last)) = (bounds, verdict) {
+                let moved = original != (first, last)
+                    || current
+                        .as_deref()
+                        .and_then(|c| c.rsplit_once('#'))
+                        .is_some_and(|(_, r)| r != own);
+                if moved
+                    && other.is_none_or(|r| {
+                        let Some((_, _, n)) = stamp.get(..64).and_then(decode) else {
+                            return false;
+                        };
+                        // When both endpoints have the signed length, ownership is ambiguous.
+                        original.1 - original.0 + 1 == n
+                            && source_line_bounds(r, usize::MAX).is_ok_and(|(a, b)| b - a + 1 != n)
+                    })
+                {
+                    let id: String = row.get(if bit == 1 { 0 } else { 1 })?;
+                    let found = Some((first, last));
+                    let entry = moves.entry(id).or_insert(found);
+                    if *entry != found {
+                        *entry = None;
+                    }
+                }
+            }
             if valid != (old & bit == 0) {
                 let key = (
                     row.get::<_, String>(0)?,
@@ -655,6 +756,16 @@ impl Vault {
             row = next;
         }
         drop(rows);
+        for (id, source) in moves {
+            if let Some((first, last)) = source {
+                let source = format!("{path}#{}", citation(first, last));
+                db.prepare_cached(
+                    "UPDATE nodes SET sources_json=json_set(sources_json,'$[0]',?2)
+                    WHERE branch_id='main' AND id=?1 AND json_extract(sources_json,'$[0]')!=?2",
+                )?
+                .execute(params![id, source])?;
+            }
+        }
         let mut graph_changed = false;
         for ((cause, effect, case), (old, blocked)) in changed {
             db.prepare_cached("UPDATE cause_proofs SET blocked=?3 WHERE cause=?1 AND effect=?2")?
@@ -715,6 +826,44 @@ mod tests {
                 valid,
                 "{heading}"
             );
+        }
+    }
+
+    #[test]
+    fn historical_sections_do_not_sign_an_incident_inserted_below_the_title() {
+        // Real V1 stamps for the two observations under the nested title.
+        let stamps = [
+            (
+                "L3",
+                "水压下降",
+                "停机保护",
+                "205f3303010f19ec000000000000000139e3eedc205f3303010f19ecc998df61",
+            ),
+            (
+                "L4",
+                "停机保护",
+                "声光报警",
+                "96524c0d2d217ab7000000000000000139e3eedc96524c0d2d217ab7f3bfe61c",
+            ),
+        ];
+        for (outer, lead, valid) in [
+            ("", "", true),
+            ("# 周报\n", "", true),
+            ("", "乙厂事故319。\n", false),
+            ("", "乙厂事故319：\n", false),
+            ("", "另一起事故。\n", false),
+            ("# 乙厂事故319\n", "", false),
+            ("# 已撤回\n", "", false),
+        ] {
+            let source = format!("{outer}## 甲厂事故125\n### 经过\n{lead}水压下降触发停机保护。\n停机保护触发声光报警。");
+            let index = PassageIndex::new(&source, "sources/b.md");
+            for (anchor, cause, effect, stamp) in stamps {
+                assert_eq!(
+                    index.verify(anchor, cause, effect, stamp).is_some(),
+                    valid,
+                    "{source} / {anchor}"
+                );
+            }
         }
     }
 

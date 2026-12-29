@@ -695,15 +695,11 @@ impl SourceLines<'_> {
         self.nonblank.partition_point(|&n| n < first)..self.nonblank.partition_point(|&n| n <= last)
     }
 
-    fn locator(&self, row: usize, legacy: bool, text: Hash) -> u64 {
+    fn locator(&self, row: usize, text: Hash) -> u64 {
         let mut h = blake3::Hasher::new();
-        if legacy {
-            if let Some(s) = self.positions.sections[row] {
-                h.update(s.as_bytes());
-            }
-        } else if self.structure.scopes[self.nonblank[row] - 1].is_qualified() {
-            // Identical continuation lines can be unique within one event.
-            for (_, key) in self.structure.scopes[self.nonblank[row] - 1].identifiers() {
+        let scope = self.structure.scopes[self.nonblank[row] - 1];
+        if scope.is_qualified() {
+            for (_, key) in scope.identifiers() {
                 h.update(&key.to_le_bytes());
             }
         }
@@ -711,28 +707,46 @@ impl SourceLines<'_> {
         u64::from_be_bytes(h.finalize().as_bytes()[..8].try_into().unwrap())
     }
 
-    // Old locators used raw Markdown. Register both spellings at the
-    // same physical row so a move and a format edit can be verified together.
-    pub(super) fn locators<'a>(
-        &'a self,
-        assertions: &'a super::Assertions,
-    ) -> impl Iterator<Item = (u64, usize)> + 'a {
-        self.nonblank
-            .iter()
-            .enumerate()
-            .flat_map(move |(i, &line)| {
-                let raw = self.positions.hashes[i];
-                let scoped = self.positions.sections[i].is_some()
-                    || self.structure.scopes[line - 1].is_qualified();
-                std::iter::once((self.locator(i, false, raw), i))
-                    .chain(scoped.then(|| (self.locator(i, true, raw), i)))
-                    .chain(
-                        assertions
-                            .visible(line)
-                            .filter(|&v| v != raw)
-                            .map(|v| (self.locator(i, false, v), i)),
-                    )
-            })
+    // Old stamps used raw Markdown or the entire visible row. Resolve
+    // those alongside the individual observations, then verify the proof.
+    pub(super) fn locators(&self, assertions: &super::Assertions) -> HashMap<u64, Option<usize>> {
+        let mut unique = HashMap::with_capacity(self.nonblank.len());
+        for (i, &line) in self.nonblank.iter().enumerate() {
+            let mut add = |key| {
+                let at = unique.entry(key).or_insert(Some(i));
+                if *at != Some(i) {
+                    *at = None;
+                }
+            };
+            let raw = self.positions.hashes[i];
+            add(self.locator(i, raw));
+            if let Some(section) = self.positions.sections[i] {
+                for title in
+                    std::iter::once(&section).chain(self.structure.named_sections.get(&section))
+                {
+                    let hash = blake3::Hasher::new()
+                        .update(title.as_bytes())
+                        .update(raw.as_bytes())
+                        .finalize();
+                    add(u64::from_be_bytes(hash.as_bytes()[..8].try_into().unwrap()));
+                }
+            } else if self.structure.scopes[line - 1].is_qualified() {
+                add(u64::from_be_bytes(
+                    blake3::hash(raw.as_bytes()).as_bytes()[..8]
+                        .try_into()
+                        .unwrap(),
+                ));
+            }
+            for key in assertions
+                .visible(line)
+                .into_iter()
+                .filter(|v| *v != raw)
+                .chain(assertions.observations(line))
+            {
+                add(self.locator(i, key));
+            }
+        }
+        unique
     }
 
     pub(super) fn identity(
@@ -742,9 +756,16 @@ impl SourceLines<'_> {
         cause: &str,
         effect: &str,
     ) -> blake3::Hasher {
+        Self::claim_identity(self.events.scope(first, last), cause, effect)
+    }
+
+    fn claim_identity(
+        scope: super::occurrences::Scope,
+        cause: &str,
+        effect: &str,
+    ) -> blake3::Hasher {
         let mut hash = blake3::Hasher::new();
         hash.update(b"claim-v2\0");
-        let scope = self.events.scope(first, last);
         hash.update(&serde_json::to_vec(&(scope, cause, effect)).expect("serializable claim"));
         hash
     }
@@ -756,6 +777,7 @@ impl SourceLines<'_> {
         pair: (&str, &str),
         adjudicated: bool,
         legacy: Option<&str>,
+        checkpoint: Option<super::occurrences::Scope>,
     ) -> Option<String> {
         let lines = self.positions.hashes.get(span.clone())?;
         let pivot = span
@@ -774,36 +796,66 @@ impl SourceLines<'_> {
         // V1 signed the literal section and inline identifiers. Verify this
         // representation only, without inventing a missing inherited event.
         if let Some(old) = legacy {
-            let unheaded = old[32..40] == hash.finalize().to_hex()[..8];
-            if let Some(section) = self.positions.sections[span.start].filter(|_| !unheaded) {
+            let section = self.positions.sections[span.start]
+                .filter(|_| old[32..40] != hash.finalize().to_hex()[..8]);
+            let mut inner = None;
+            if let Some(section) = section {
                 hash.update(section.as_bytes());
+                inner = self.structure.named_sections.get(&section).map(|key| {
+                    let mut h = blake3::Hasher::new();
+                    h.update(key.as_bytes());
+                    h
+                });
             }
             for i in span.clone() {
+                let row = self.nonblank[i] - 1;
                 let event = super::occurrences::Scope::parse(self.text[i]);
-                if (unheaded || self.positions.sections[i].is_none())
-                    && event != self.structure.scopes[self.nonblank[i] - 1]
+                let signed_title = section.is_some() && self.positions.sections[i] == section;
+                if self.structure.inherited[row]
+                    || !signed_title && event != self.structure.scopes[row]
                 {
                     return None;
                 }
                 if event != Default::default() {
-                    hash.update(&serde_json::to_vec(&event).ok()?);
+                    let bytes = serde_json::to_vec(&event).ok()?;
+                    hash.update(&bytes);
+                    if let Some(h) = &mut inner {
+                        h.update(&bytes);
+                    }
                 }
             }
+            // A neutral outer heading may wrap an existing signed report.
+            // The inner title and its inline qualifiers must still match.
+            if let Some(inner) = inner {
+                if hash.finalize().to_hex()[..8] != old[32..40] {
+                    hash = inner;
+                }
+            }
+        } else if let Some(scope) = checkpoint {
+            hash = Self::claim_identity(scope, cause, effect);
         } else {
             hash = self.identity(first, last, cause, effect);
         }
         let identity = hash.finalize();
         let legacy = legacy.is_some();
-        if legacy {
+        let (pivot, landmark) = if legacy {
             if self.structure.restricted[first - 1] {
                 return None;
             }
             for line in lines {
                 hash.update(line.as_bytes());
             }
-        } else if !assertions.write_facts(&mut hash, first, last, cause, effect) {
-            return None;
-        }
+            (pivot, self.positions.hashes[pivot])
+        } else {
+            let (line, fact) =
+                assertions.write_facts(&mut hash, first, last, pair, self.nonblank[pivot])?;
+            let pivot = if line == self.nonblank[pivot] {
+                pivot
+            } else {
+                self.nonblank.binary_search(&line).ok()?
+            };
+            (pivot, blake3::hash(fact.as_bytes()))
+        };
         if adjudicated {
             for text in assertions.disputes(cause, effect, first) {
                 hash.update(b"confirmed\0").update(text.as_bytes());
@@ -813,13 +865,7 @@ impl SourceLines<'_> {
         let offset = pivot - span.start;
         Some(format!(
             "{:016x}{:08x}{:08x}{}{}",
-            self.locator(
-                pivot,
-                legacy,
-                assertions
-                    .visible(self.nonblank[pivot])
-                    .unwrap_or(self.positions.hashes[pivot])
-            ),
+            self.locator(pivot, landmark),
             if legacy { offset } else { offset | 0x8000_0000 },
             span.len(),
             &identity.to_hex()[..8],

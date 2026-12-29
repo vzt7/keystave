@@ -1,11 +1,11 @@
 # Pitfalls Playbook
 
-Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constraints in [watchlist.md](watchlist.md).
+Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
 | PIT-01 | build | `cargo` fails or ships a stale UI after a HUD edit |
-| PIT-02 | HUD | Tests pass against markup the app does not serve |
+| PIT-02 | HUD | Tests use obsolete markup |
 | PIT-03 | HUD | Dropdown menus clipped by the top bar |
 | PIT-04 | HUD | Native select chevron cramped |
 | PIT-05 | HUD | Path shown without its project, or IPC given a prefixed path |
@@ -74,10 +74,10 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - `brand_assets_and_frontend_entry` catches a missing bundle but cannot detect a stale one.
 
 ### [PIT-75] Local files mask documentation failures
-- On clean CI checkouts, inline paths to `docs/plans/` and `target/project-e2e/` need no local files. Links still require a destination.
+- Skip inline paths under `docs/plans/` and `target/project-e2e/` on CI. Check links.
 
-### [PIT-45] `pnpm dev` or `cargo` fails at link time with undefined `_anon.*.llvm.*` symbols
-- Incremental ThinLTO can reuse obsolete symbol suffixes.
+### [PIT-45] Undefined `_anon.*.llvm.*` symbols
+- ThinLTO can reuse stale symbols.
 - **Rule**: Keep `lto = "off"` on `[profile.dev]` and `[profile.test]` in `Cargo.toml` whenever `opt-level >= 1` ([system-and-host.md](../arch/system-and-host.md)).
 - **Guard**: `workbench.test.ts` "Cargo dev and test profiles disable intra-crate ThinLTO (PIT-45)".
 
@@ -436,7 +436,16 @@ Keep IDs stable. Give recurrences a fresh ID and test. Track unguarded constrain
 - Check disputes. See `organizer_attestations.rs`.
 
 ### [PIT-87] Review ownership
-- Read blocked endpoints per page. See `cause_review.rs`.
+- Page blocked endpoints. See `cause_review.rs`.
 
 ### [PIT-88] Hidden corrections
-- Preserve outer scope and verify visible evidence. See `organizer_freshness.rs` and `organizer_occurrences.rs`.
+- Check outer scope and visible prose. See `organizer_freshness.rs` and `organizer_occurrences.rs`.
+
+### [PIT-89] Sticky disputes
+- Keep holds transient. See `organizer_corrections.rs` and `cause_review.rs`.
+
+### [PIT-90] Lost decisions
+- Verify repeats against their owner. See `organizer_attestations.rs`.
+
+### [PIT-91] Lost bindings
+- Preserve verified anchors on reindex. See `organizer_freshness.rs`.

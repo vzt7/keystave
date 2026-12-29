@@ -10,6 +10,14 @@ use keystave_renderer::{WorkbenchController, WorkbenchRevisions};
 use serde_json::{json, Value};
 use std::path::Path;
 
+// Unavailable or unauthenticated history leaves the affected hops on hold.
+// Opening a project remains independent of the organizer and model settings.
+pub(super) fn restore_history(wb: &mut WorkbenchController) -> bool {
+    wb.vault.as_mut().is_some_and(|vault| {
+        Queue::restore_history(&wb.home_dir, &wb.active_project_id, vault).unwrap_or(false)
+    })
+}
+
 fn require_main(wb: &WorkbenchController) -> Result<&Path> {
     ensure!(
         wb.active_branch_id == "main",

@@ -55,8 +55,16 @@ type Pair = (String, String);
 type Inputs = BTreeMap<String, Vec<UpsertNodeInput>>;
 type States = BTreeMap<String, OrganizerState>;
 
+// A blocked edge may be disputed by another account. Its absence from
+// inference cannot authorize an edit to a previously adjudicated source.
+struct Claim {
+    blocked: bool,
+    reported: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Changes {
+    current: BTreeMap<Pair, Claim>,
     items: BTreeMap<Pair, OrganizerCauseReview>,
     nominated: BTreeSet<Pair>,
     pub(super) assertions: Assertions,
@@ -65,6 +73,10 @@ pub(super) struct Changes {
 }
 
 impl OrganizerCauseReview {
+    pub fn endpoints(&self) -> (&str, &str) {
+        (&self.effect, &self.cause)
+    }
+
     pub(super) fn pending(effect: &str, cause: &str, line: usize) -> Self {
         Self {
             suspended: true,
@@ -107,7 +119,29 @@ impl Changes {
     ) -> Result<Self> {
         let (lines, sections) = source;
         let mut changes = Self::default();
-        if verified.same_note && scope.corrections.is_empty() {
+        // Only claims touching this note. Keep the directed pair and its
+        // evidence together throughout reconciliation and staging.
+        if !state.fingerprints.is_empty() {
+            let mut sql = vault.db.connection().prepare_cached(
+                "WITH owned(id) AS MATERIALIZED (SELECT value FROM json_each(?1))
+                 SELECT p.effect,p.cause,p.blocked,EXISTS(
+                   SELECT 1 FROM cause_sources s WHERE s.cause=p.cause AND s.effect=p.effect AND s.status!=0)
+                 FROM cause_proofs p WHERE p.effect IN owned OR p.cause IN owned",
+            )?;
+            let mut rows = sql.query([serde_json::to_string(
+                &state.fingerprints.keys().collect::<Vec<_>>(),
+            )?])?;
+            while let Some(row) = rows.next()? {
+                changes.current.insert(
+                    (row.get(0)?, row.get(1)?),
+                    Claim {
+                        blocked: row.get(2)?,
+                        reported: row.get(3)?,
+                    },
+                );
+            }
+        }
+        if verified.same_note && scope.corrections.is_empty() && state.denials.is_empty() {
             // Repeated reports still need their directed assertion checked,
             // even when no owned point needs correction.
             if aliases
@@ -116,11 +150,13 @@ impl Changes {
             {
                 changes.assertions = Assertions::new(sections);
             }
-            changes.denials = state.denials.clone();
             return Ok(changes);
         }
         let assertions = Assertions::new(sections);
         changes.denials = assertions.denials().map(|s| digest(s.as_bytes())).collect();
+        if verified.same_note {
+            changes.denials.extend(state.denials.iter().cloned());
+        }
         if state.fingerprints.is_empty() {
             changes.assertions = assertions;
             return Ok(changes);
@@ -128,7 +164,7 @@ impl Changes {
         // The set of existing relationships is independent of search ranking.
         // This index can authorize a challenge, never a new edge or alias.
         let mut incoming = BTreeSet::new();
-        if !changes.denials.is_empty() || !scope.corrections.is_empty() {
+        if !verified.same_note && !changes.denials.is_empty() || !scope.corrections.is_empty() {
             let owned = state.fingerprints.keys().cloned().collect();
             incoming = vault.changed_cross_causes(state, &owned)?;
         }
@@ -223,7 +259,7 @@ impl Changes {
         }
         // Direct denials are a safety signal. They can suspend a specified
         // hop, never authorize a permanent withdrawal by themselves.
-        if !verified.same_note && assertions.denials().next().is_some() {
+        if assertions.denials().next().is_some() {
             let mut check = |e: &OrganizerContextNode, c: &OrganizerContextNode| {
                 let anchor = [&e.id, &c.id]
                     .into_iter()
@@ -239,7 +275,17 @@ impl Changes {
                 else {
                     return;
                 };
+                let pair = (e.id.clone(), c.id.clone());
+                // Only a denial still unresolved in this very note may
+                // accompany a later omission. Another report cannot revive it.
+                let unresolved = c.owned
+                    && e.owned
+                    && changes
+                        .current
+                        .get(&pair)
+                        .is_some_and(|p| p.blocked && !p.reported);
                 if state.denials.contains(&digest(sentence.as_bytes()))
+                    && !unresolved
                     && [&c.id, &e.id].iter().all(|id| {
                         !state.fingerprints.contains_key(*id)
                             || verified.citations.contains_key(*id)
@@ -249,7 +295,7 @@ impl Changes {
                 }
                 changes
                     .items
-                    .entry((e.id.clone(), c.id.clone()))
+                    .entry(pair)
                     .or_insert_with(|| OrganizerCauseReview {
                         // A second decision is still required. For local
                         // claims that can be the revised authored edge list.
@@ -340,9 +386,9 @@ impl Changes {
             &BTreeMap<&str, &OrganizerContextNode>,
         ),
         verified: &Verified,
-        (vault, cases): (&Vault, &Cases),
+        cases: &Cases,
         deferred: &[OrganizerCauseReview],
-    ) -> Result<()> {
+    ) {
         for claim in deferred
             .iter()
             .filter(|r| r.deferred && cases.nodes.contains_key(&r.effect))
@@ -378,13 +424,8 @@ impl Changes {
         };
         // Reuse the result of source synchronization. A label edit on the
         // upstream side need not restate the downstream conclusion.
-        let mut active = vault.db.connection().prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM cause_proofs WHERE effect=?1 AND cause=?2 AND blocked=0)",
-        )?;
         for pair in cross.iter().chain(&self.nominated) {
-            if !self.items.contains_key(pair)
-                && active.query_row([&pair.0, &pair.1], |r| r.get::<_, bool>(0))?
-            {
+            if self.current.get(pair).is_some_and(|p| !p.blocked) {
                 continue;
             }
             let point = if changed.contains(&pair.0) {
@@ -436,7 +477,6 @@ impl Changes {
                 }
             }
         }
-        Ok(())
     }
 }
 
@@ -546,23 +586,21 @@ impl Changes {
     ) -> Result<States> {
         // An omission in this account does not retire a separately
         // attested hop. A real correction still opens a dispute.
-        for (id, (_, n)) in &cases.nodes {
-            for parent in n.cause_sources.keys() {
-                let Some(active) = vault.live_support(id, parent)? else {
-                    continue;
-                };
-                let r = self
-                    .items
-                    .entry((id.clone(), parent.clone()))
-                    .or_insert_with(|| OrganizerCauseReview::pending(id, parent, 0));
-                if active && r.line_start == 0 && r.decision == CorrectionDecision::Uncertain {
-                    r.decision = CorrectionDecision::Confirm;
-                } else if !active
-                    && r.decision == CorrectionDecision::Withdraw
-                    && r.summary.is_empty()
-                {
-                    r.decision = CorrectionDecision::Uncertain;
-                }
+        for ((id, parent), proof) in &self.current {
+            if !proof.reported || !cases.nodes.contains_key(id) {
+                continue;
+            }
+            let r = self
+                .items
+                .entry((id.clone(), parent.clone()))
+                .or_insert_with(|| OrganizerCauseReview::pending(id, parent, 0));
+            if !proof.blocked && r.line_start == 0 && r.decision == CorrectionDecision::Uncertain {
+                r.decision = CorrectionDecision::Confirm;
+            } else if proof.blocked
+                && r.decision == CorrectionDecision::Withdraw
+                && r.summary.is_empty()
+            {
+                r.decision = CorrectionDecision::Uncertain;
             }
         }
         if self.items.is_empty() {
@@ -572,17 +610,23 @@ impl Changes {
             .values()
             .flat_map(|nodes| nodes.iter().enumerate().map(|(i, n)| (n.id.clone(), i)))
             .collect();
+        // A source-only hold is already enforced by the effective graph.
+        // Turning it into a pending marker would discard the original proof
+        // and make recovery depend on whether extraction happened to run.
+        // Explicit corrections have an independently validated citation and summary.
         let states = load_peers(vault, scope, cases, &mut self.items)?;
         // Handle every author once. A conclusion can have thousands of
         // parents. Repeatedly scanning and shrinking its edge list is quadratic.
-        let mut by_effect = BTreeMap::<String, Vec<OrganizerCauseReview>>::new();
-        for ((id, _), claim) in std::mem::take(&mut self.items) {
-            by_effect.entry(id).or_default().push(claim);
+        let mut by_effect = BTreeMap::<String, Vec<_>>::new();
+        for (pair, claim) in std::mem::take(&mut self.items) {
+            let held =
+                claim.summary.is_empty() && self.current.get(&pair).is_some_and(|p| p.blocked);
+            by_effect.entry(pair.0).or_default().push((claim, held));
         }
         for (effect, claims) in by_effect {
             let Some((case, old)) = cases.nodes.get(&effect) else {
-                for mut claim in claims {
-                    if claim.decision != CorrectionDecision::Confirm {
+                for (mut claim, held) in claims {
+                    if !held && claim.decision != CorrectionDecision::Confirm {
                         claim.deferred = true;
                         claim.revision = digest(&serde_json::to_vec(&(source_digest, &claim))?);
                         self.reviews.push(claim);
@@ -613,7 +657,7 @@ impl Changes {
                 .unwrap_or_else(|| active.iter().map(|s| s.as_str()).collect());
             let mut remove = BTreeSet::new();
             let mut restore = Vec::new();
-            for mut claim in claims {
+            for (mut claim, held) in claims {
                 let cause = &claim.cause;
                 let local = cases.nodes.get(cause).is_some_and(|(_, parent)| {
                     old.sources[0].rsplit_once("#L").map(|s| s.0)
@@ -628,18 +672,17 @@ impl Changes {
                     }
                     continue;
                 }
-                if claim.decision == CorrectionDecision::Confirm && asserted {
-                    if local && !proposed.contains(cause.as_str()) {
+                let omitted = local && asserted && !proposed.contains(cause.as_str());
+                let resolved = omitted && claim.decision == CorrectionDecision::Withdraw;
+                if asserted && (claim.decision == CorrectionDecision::Confirm || held && !resolved)
+                {
+                    if omitted {
                         restore.push(cause.clone());
                         records.remove(cause);
                     }
                     continue;
                 }
                 claim.revision = digest(&serde_json::to_vec(&(source_digest, &claim))?);
-                let resolved = local
-                    && asserted
-                    && !proposed.contains(cause.as_str())
-                    && claim.decision == CorrectionDecision::Withdraw;
                 records.insert(
                     cause.clone(),
                     InactiveCause {

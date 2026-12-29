@@ -6,16 +6,36 @@ use super::{
     OrganizerEvidence, OrganizerProposal, OrganizerState, Result, SourceLines, UpsertNodeInput,
     Vault,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
 type ProposalContext<'a> = (
     &'a OrganizerProposal,
     &'a BTreeMap<&'a str, String>,
     &'a BTreeMap<&'a str, &'a OrganizerContextNode>,
+    &'a super::occurrences::Occurrences<'a>,
 );
 
 impl Cases {
+    pub(super) fn verified_owners(
+        &self,
+        scope: &OrganizerEvidence<'_>,
+    ) -> Result<BTreeMap<&str, &str>> {
+        // Authenticate each participating point once, even for high-degree effects.
+        let mut verified = BTreeMap::new();
+        for (id, (case, node)) in &self.nodes {
+            let Some((owner, _)) = node.sources.first().and_then(|s| s.rsplit_once('#')) else {
+                continue;
+            };
+            if let Some(peer) = (scope.peer)(owner) {
+                if peer.path() == owner && links::verified(node, peer, case)? {
+                    verified.insert(id.as_str(), owner);
+                }
+            }
+        }
+        Ok(verified)
+    }
+
     /// Only an authenticated peer can receive a supplemental citation.
     /// Require an explicit repetition in the same identified incident.
     pub(super) fn corroborate(
@@ -24,35 +44,41 @@ impl Cases {
         scope: &OrganizerEvidence<'_>,
         states: &mut BTreeMap<String, OrganizerState>,
         updates: &mut BTreeMap<String, Vec<UpsertNodeInput>>,
-        (proposal, aliases, context): ProposalContext<'_>,
+        (proposal, aliases, context, claims): ProposalContext<'_>,
         (path, source, assertions): (&str, &SourceLines, &Assertions),
     ) -> Result<BTreeSet<String>> {
         let mut refs = BTreeMap::new();
         for n in &proposal.nodes {
-            let effect = &aliases[n.key.as_str()];
-            let Some(e) = context.get(effect.as_str()).filter(|e| !e.owned) else {
-                continue;
-            };
-            let Some((owner, _)) = e.sources.first().and_then(|s| s.rsplit_once('#')) else {
-                continue;
-            };
-            let Some(peer) = (scope.peer)(owner).filter(|p| p.path() == owner && owner != path)
-            else {
-                continue;
-            };
-            let event = source.events.scope(n.line_start, n.line_end);
-            if !peer
-                .events
-                .get(effect)
-                .is_some_and(|s| s.same_incident(event))
-            {
-                continue;
-            }
             for edge in n.edges.iter().filter(|e| e.relation == "causes") {
-                let Some(cause) = aliases.get(edge.target.as_str()) else {
+                let pair = (edge.target.as_str(), n.key.as_str());
+                // An extended report can have its own local copy of a
+                // boundary point. Its citation still belongs to the author.
+                let Some((cause, effect)) =
+                    claims.reported.get(&pair).copied().or_else(|| {
+                        Some((aliases.get(pair.0)?.as_str(), aliases[pair.1].as_str()))
+                    })
+                else {
                     continue;
                 };
-                let Some(c) = context.get(cause.as_str()).filter(|c| !c.owned) else {
+                let Some(e) = context.get(effect).filter(|e| !e.owned) else {
+                    continue;
+                };
+                let Some((owner, _)) = e.sources.first().and_then(|s| s.rsplit_once('#')) else {
+                    continue;
+                };
+                let Some(peer) = (scope.peer)(owner).filter(|p| p.path() == owner && owner != path)
+                else {
+                    continue;
+                };
+                let event = source.events.scope(n.line_start, n.line_end);
+                if !peer
+                    .events
+                    .get(effect)
+                    .is_some_and(|s| s.same_incident(event))
+                {
+                    continue;
+                }
+                let Some(c) = context.get(cause).filter(|c| !c.owned) else {
                     continue;
                 };
                 if !peer.fingerprints.contains_key(cause)
@@ -64,7 +90,7 @@ impl Cases {
                 if let Some(stamp) =
                     PassageIndex::sign(source, assertions, span, &c.content, &e.content, false)
                 {
-                    refs.insert((effect, cause), (owner, n.citation(path), stamp));
+                    refs.insert((&e.id, &c.id), (owner, n.citation(path), stamp));
                 }
             }
         }
@@ -75,18 +101,7 @@ impl Cases {
             vault,
             refs.keys().flat_map(|(a, b)| [a.as_str(), b.as_str()]),
         )?;
-        // Authenticate each participating point once, even for high-degree effects.
-        let mut verified = BTreeMap::new();
-        for (id, (case, node)) in &peers.nodes {
-            let Some((owner, _)) = node.sources.first().and_then(|s| s.rsplit_once('#')) else {
-                continue;
-            };
-            if let Some(peer) = (scope.peer)(owner) {
-                if peer.path() == owner && links::verified(node, peer, case)? {
-                    verified.insert(id.as_str(), owner);
-                }
-            }
-        }
+        let verified = peers.verified_owners(scope)?;
         let mut supported = BTreeSet::new();
         let mut staged: BTreeSet<_> = updates.values().flatten().map(|n| n.id.clone()).collect();
         let mut touched = BTreeSet::new();
@@ -197,20 +212,6 @@ impl Vault {
             out.push((row.get(0)?, row.get(1)?, row.get::<_, i32>(2)? < 0));
         }
         Ok(out)
-    }
-
-    /// An independent witness may support a disputed primary account.
-    /// Absence of any positive witness is distinct from a blocked pair.
-    pub(super) fn live_support(&self, effect: &str, cause: &str) -> Result<Option<bool>> {
-        Ok(self
-            .db
-            .connection()
-            .prepare_cached(
-                "SELECT p.blocked=0 FROM cause_sources s JOIN cause_proofs p USING(cause,effect)
-                 WHERE s.cause=?2 AND s.effect=?1 AND s.status=1 LIMIT 1",
-            )?
-            .query_row([effect, cause], |r| r.get(0))
-            .optional()?)
     }
 
     /// Recheck a reporting source once. Only its primary accounts need

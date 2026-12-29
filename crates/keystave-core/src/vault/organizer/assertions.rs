@@ -10,6 +10,7 @@ pub(in crate::vault) struct Assertions {
     rows: Vec<Row>,
     by_term: HashMap<(char, char), Vec<usize>>,
     disputes: HashMap<(char, char), Vec<usize>>,
+    abbreviations: HashMap<(char, char), Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -43,7 +44,7 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
-pub(super) const PREDICATES: [&str; 4] = ["导致", "触发", "caused", "cause"];
+const PREDICATES: [&str; 4] = ["导致", "触发", "caused", "cause"];
 
 impl Clause {
     fn parse(text: &str, previous: &str, correcting: bool) -> Option<Self> {
@@ -73,7 +74,7 @@ impl Clause {
         {
             return Some(Self {
                 cause: cause.into(),
-                effect: effect.trim_end_matches('的').into(),
+                effect: effect.trim_end_matches(['的', '改']).into(),
                 denial: true,
                 symmetric: false,
                 exclusive: true,
@@ -103,7 +104,12 @@ impl Clause {
             .iter()
             .find_map(|p| text.split_once(p))
         {
-            (b, a, true, false)
+            (b.trim_end_matches("引起"), a, true, false)
+        } else if let Some((effect, cause)) = text
+            .strip_suffix("所致")
+            .and_then(|s| s.rsplit_once("并非"))
+        {
+            (cause, effect, true, false)
         } else if let Some((a, b)) = text
             .strip_suffix("的原因")
             .and_then(|s| s.split_once("并非"))
@@ -113,12 +119,12 @@ impl Clause {
             let (a, b) = PREDICATES.iter().find_map(|p| text.split_once(p))?;
             // Negation belongs to the predicate, including its modifiers.
             static NEGATION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-                regex::Regex::new(r"(?:(?:从来|从|并)?(?:不(?:可能|能|会|再|应)?|未|没有)|didnot)$")
+                regex::Regex::new(r"(?:(?:实际上?)?(?:从来|从|并)?(?:不(?:可能|能|会|再|应)?|未|没有)(?:直接)?|didnot)$")
                     .unwrap()
             });
             // A verdict can also take the whole quoted assertion as subject.
             static VERDICT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-                regex::Regex::new(r#"(?:[”」’"](?:这[一条]?|的)?|这[一条]?|的)(?:说法|结论|表述|判断)?(?:已被|被|已)?(?:证伪|撤回|作废|不成立|不属实|有误)$"#).unwrap()
+                regex::Regex::new(r#"(?:[”」’"](?:这[一条]?|的)?|这[一条]?|的)(?:说法|结论|表述|判断)?(?:已被|被|已)?(?:证伪|撤回|作废|不成立|不属实|有误|是错误的)$"#).unwrap()
             });
             let negative = NEGATION.find(a);
             let verdict = VERDICT.find(b);
@@ -149,6 +155,14 @@ impl Clause {
         })
     }
 
+    fn subject(&self) -> &str {
+        self.effect
+            .rsplit(['：', ':'])
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches("本次")
+    }
+
     fn matches(&self, cause: &str, effect: &str, text: &str) -> bool {
         // Restrict short names to complete arguments. “A 的时间与 B 的时间无关”
         // does not retract A -> B. A shared device can be named just once.
@@ -169,12 +183,7 @@ impl Clause {
                         && text.contains(event)))
         };
         if self.exclusive {
-            let subject = self
-                .effect
-                .rsplit(['：', ':'])
-                .next()
-                .unwrap_or_default()
-                .trim_start_matches("本次");
+            let subject = self.subject();
             return !self.cause.contains(cause)
                 && (names(subject, effect)
                     || subject.chars().count() >= 2 && effect.starts_with(subject));
@@ -212,31 +221,27 @@ fn events(cause: &str, effect: &str) -> (String, String) {
     (c, result.to_owned())
 }
 
+pub(super) fn is_statement(text: &str) -> bool {
+    plain(text)
+        .split(['，', ',', '。', '.', '！', '!', '？', '?', '；', ';'])
+        .any(|part| Clause::parse(part, "", true).is_some())
+}
+
 pub(super) fn is_correction(label: &str) -> bool {
     label.contains("更正") || label.contains("修正") || label.contains("勘误")
 }
 
+// A disposition qualifies a claim or a report, not every noun in
+// a heading. Match it at a grammatical boundary ("错误记录" vs "错误码").
 pub(super) fn qualified(label: &str) -> bool {
-    [
-        "否定",
-        "失效",
-        "撤回",
-        "撤销",
-        "作废",
-        "错误",
-        "误传",
-        "非真实",
-        "不成立",
-        "演练",
-        "假设",
-        "如果",
-        "假如",
-        "待确认",
-        "待核实",
-        "误报",
-    ]
-    .iter()
-    .any(|s| label.contains(s))
+    static STATUS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?:^|[：:，,（(]|已被?|被|前文|结论|说法|记录)(?:否定|失效|撤[回销]|作废|推翻|否认|误传|误报|非真实|不成立|不属实|错误|演练|假设|假如|如果|推测|疑似|待(?:确认|核实|复核)|未经?证实)[）)]?$",
+            r"|(?:作废|撤回|假设|错误|演练|误报|非真实|失效)的?旧?(?:说法|结论|记录|报告|情况|示例|场景|案例)(?:如下)?$",
+            r"|(?:假设|演练|误传)$",
+        )).unwrap()
+    });
+    STATUS.is_match(label.trim())
 }
 
 // An inline caption may move into a heading. Its incident and stance
@@ -278,6 +283,13 @@ impl Assertions {
                 .collect(),
             ..Self::default()
         };
+        // A reversed assertion corrects the original direction. Index
+        // earlier statements once, only for notes containing corrections.
+        let mut directions = structure
+            .prose
+            .iter()
+            .any(|t| is_correction(t))
+            .then(BTreeSet::new);
         let mut paragraph = false;
         let mut next = 0;
         while next < structure.prose.len() {
@@ -331,10 +343,11 @@ impl Assertions {
                     || raw
                         .split_once(['，', ','])
                         .is_some_and(|p| is_correction(p.0));
+                let labeled = qualified(label);
                 let retracted = structure.restricted[i]
                     || paragraph
                     || raw.ends_with(['?', '？'])
-                    || qualified(label)
+                    || labeled
                     || ["假如", "假设", "如果"].iter().any(|s| raw.starts_with(s));
                 let raw = raw.trim_end_matches(['。', '！', '.', '!', '?', '？']);
                 if raw.is_empty() {
@@ -346,16 +359,50 @@ impl Assertions {
                 } else {
                     plain(fact_text(raw))
                 };
-                row.facts.push(fact);
+                out.rows[i].facts.push(fact);
                 // An explicit subject qualifies every coordinated clause.
                 // Index the shared sentence once, including abbreviated names.
                 let mut previous = "";
-                let mut clauses = Vec::new();
+                let mut clauses: Vec<Clause> = Vec::new();
                 for part in text.split(['，', ',']) {
                     if let Some(mut clause) =
                         Clause::parse(part, previous, correction || label.contains("复核"))
                     {
+                        clause.denial |= retracted;
+                        if !clause.denial {
+                            if let Some(seen) = &mut directions {
+                                seen.insert((
+                                    structure.scopes[i],
+                                    clause.cause.clone(),
+                                    clause.effect.clone(),
+                                ));
+                            }
+                        }
                         if !clause.denial && correction {
+                            // A corrected assignment disputes a different cause
+                            // of this result. An additional cause can coexist.
+                            // A reversal targets the opposite directed edge only.
+                            if clauses.is_empty()
+                                && !directions.as_ref().is_some_and(|seen| {
+                                    seen.contains(&(
+                                        structure.scopes[i],
+                                        clause.effect.clone(),
+                                        clause.cause.clone(),
+                                    ))
+                                })
+                                && !clause
+                                    .cause
+                                    .trim_end_matches(['会', '可'])
+                                    .ends_with(['也', '还', '亦'])
+                            {
+                                clauses.push(Clause {
+                                    cause: clause.cause.clone(),
+                                    effect: clause.effect.trim_start_matches('了').to_owned(),
+                                    denial: true,
+                                    symmetric: false,
+                                    exclusive: true,
+                                });
+                            }
                             clauses.push(Clause {
                                 cause: clause.effect.clone(),
                                 effect: clause.cause.clone(),
@@ -364,18 +411,26 @@ impl Assertions {
                                 exclusive: false,
                             });
                         }
-                        clause.denial |= retracted;
                         clauses.push(clause);
                     }
                     previous = part;
                 }
                 // A caption can be a complete sentence of its own. Apply
                 // its stance before considering the next statement.
-                if row.facts.len() == 1 {
-                    paragraph |= qualified(label) || clauses.is_empty() && qualified(raw);
+                if out.rows[i].facts.len() == 1 {
+                    paragraph |= labeled || clauses.is_empty() && qualified(raw);
                 }
                 if clauses.is_empty() {
                     continue;
+                }
+                for clause in clauses.iter().filter(|c| c.exclusive) {
+                    let mut chars = clause.subject().chars();
+                    if let (Some(a), Some(b)) = (chars.next(), chars.next()) {
+                        out.abbreviations
+                            .entry((a, b))
+                            .or_default()
+                            .push(out.sentences.len());
+                    }
                 }
                 for (denial, index) in [(false, &mut out.by_term), (true, &mut out.disputes)] {
                     if !clauses.iter().any(|c| c.denial == denial) {
@@ -389,7 +444,10 @@ impl Assertions {
                     }
                 }
                 out.sentences.push(Sentence {
-                    correction,
+                    correction: correction
+                        || text
+                            .split(['，', ','])
+                            .any(|part| part.starts_with("上述") || part.starts_with("以上")),
                     restricted: retracted || structure.quoted[i],
                     line: i + 1,
                     text,
@@ -398,6 +456,13 @@ impl Assertions {
             }
         }
         out
+    }
+
+    pub(super) fn observations(&self, line: usize) -> impl Iterator<Item = blake3::Hash> + '_ {
+        self.rows[line - 1]
+            .facts
+            .iter()
+            .map(|fact| blake3::hash(fact.as_bytes()))
     }
 
     pub(super) fn visible(&self, line: usize) -> Option<blake3::Hash> {
@@ -415,13 +480,14 @@ impl Assertions {
         hash: &mut blake3::Hasher,
         start: usize,
         end: usize,
-        cause: &str,
-        effect: &str,
-    ) -> bool {
-        let (a, b) = events(cause, effect);
-        let mut any = false;
+        pair: (&str, &str),
+        pivot: usize,
+    ) -> Option<(usize, &str)> {
+        let (a, b) = events(pair.0, pair.1);
+        let mut landmark = None;
         let mut at = start - 1;
         while at < end {
+            let line = at + 1;
             let row = &self.rows[at];
             at = row.end.max(at + 1);
             let row = &row.facts;
@@ -429,17 +495,19 @@ impl Assertions {
             let filter = row.len() > 1 && row.iter().any(relevant);
             for fact in row.iter().filter(|s| !filter || relevant(s)) {
                 hash.update(fact.as_bytes()).update(&[0]);
-                any = true;
+                if landmark.is_none() || line == pivot {
+                    landmark = Some((line, fact.as_str()));
+                }
             }
         }
-        any
+        landmark
     }
 
     pub(super) fn denials(&self) -> impl Iterator<Item = &str> {
         self.sentences
             .iter()
             .filter(|s| s.clauses.iter().any(|c| c.denial))
-            .map(|s| s.text.as_str())
+            .map(|s| fact_text(&s.text))
     }
 
     /// Check a provider's verdict against the cited *directed* assertion.
@@ -483,17 +551,19 @@ impl Assertions {
             return directed.then_some(Uncertain);
         }
         let affirmed = self.supports(cause, effect, start, end);
-        let denied = !self
+        let denied = self
             .scan(cause, effect, true, start..=end, start)
-            .is_empty();
+            .next()
+            .is_some();
         match decision {
             Confirm if !affirmed => Some(Uncertain),
             Withdraw
                 if !denied
                     && (affirmed
-                        || !self
+                        || self
                             .scan(effect, cause, true, start..=end, start)
-                            .is_empty()) =>
+                            .next()
+                            .is_some()) =>
             {
                 None
             }
@@ -508,48 +578,63 @@ impl Assertions {
         denial: bool,
         range: std::ops::RangeInclusive<usize>,
         anchor: usize,
-    ) -> Vec<&'a Sentence> {
-        if self.sentences.is_empty() {
-            return vec![];
-        }
-        let (c, e) = events(cause, effect);
-        if c.is_empty() || e.is_empty() {
-            return vec![];
-        }
+    ) -> impl Iterator<Item = &'a Sentence> + 'a {
         let (scope, section) = self
             .rows
             .get(anchor.wrapping_sub(1))
             .map(|r| r.context)
             .unwrap_or_default();
-        // Look up the result for a correction. An exclusive new assignment
-        // can omit the old cause, and may use a shortened event name.
         let terms = if denial {
             &self.disputes
         } else {
             &self.by_term
         };
-        if terms.is_empty() {
-            return vec![];
-        }
-        let ids = |t| terms.get(&t).map_or(&[][..], Vec::as_slice);
-        let term = if denial {
-            e.chars().zip(e.chars().skip(1)).next().map_or(&[][..], ids)
+        let (c, e) = if terms.is_empty() {
+            Default::default()
         } else {
-            [&*c, &*e]
-                .into_iter()
-                .flat_map(|s| s.chars().zip(s.chars().skip(1)))
+            events(cause, effect)
+        };
+        // Every exact match contains the result. Only exclusive assignments
+        // can abbreviate it or omit the former cause.
+        let ids = |t| terms.get(&t).map_or(&[][..], Vec::as_slice);
+        let mut pairs = e.chars().zip(e.chars().skip(1)).peekable();
+        let extra = if denial { "" } else { &c };
+        let abbreviated = denial
+            .then(|| self.abbreviations.get(pairs.peek()?))
+            .flatten();
+        let exact = if c.is_empty() || e.is_empty() {
+            &[][..]
+        } else {
+            pairs
+                .chain(extra.chars().zip(extra.chars().skip(1)))
                 .map(ids)
                 .min_by_key(|v| v.len())
                 .unwrap_or_default()
         };
-        let a = term.partition_point(|&i| self.sentences[i].line < *range.start());
-        let b = term.partition_point(|&i| self.sentences[i].line <= *range.end());
-        let term = &term[a..b];
-        let mut subject = None;
-        term.iter()
+        // A short exclusive assignment adds only its own postings. It
+        // cannot force every ordinary dispute into a common-prefix scan.
+        let within = |terms: &'a [usize]| {
+            let a = terms.partition_point(|&i| self.sentences[i].line < *range.start());
+            let b = terms.partition_point(|&i| self.sentences[i].line <= *range.end());
+            &terms[a..b]
+        };
+        let exact = within(exact);
+        let short = within(abbreviated.map_or(&[], Vec::as_slice));
+        let mut expected = scope;
+        if !exact.is_empty() || !short.is_empty() {
+            expected.include(Scope::parse(&format!("{cause} {effect}")));
+        }
+        exact
+            .iter()
             .rev()
-            .map(|&id| &self.sentences[id])
-            .filter(|s| {
+            .chain(
+                short
+                    .iter()
+                    .rev()
+                    .filter(move |id| exact.binary_search(id).is_err()),
+            )
+            .map(move |&id| &self.sentences[id])
+            .filter(move |s| {
                 let (other, heading) = self.rows[s.line - 1].context;
                 if (s.restricted && anchor != s.line)
                     || (anchor > 0
@@ -563,18 +648,9 @@ impl Assertions {
                 {
                     return false;
                 }
-                let expected = *subject.get_or_insert_with(|| {
-                    let mut id = Scope::parse(&format!("{cause} {effect}"));
-                    if anchor > 0 {
-                        id.include(scope);
-                    }
-                    id
-                });
                 !other.conflicts(expected)
                     && (anchor == 0 || !denial || !other.is_qualified() || expected.is_qualified())
             })
-            .take(if denial { usize::MAX } else { 1 })
-            .collect()
     }
 
     #[cfg(test)]
@@ -588,15 +664,13 @@ impl Assertions {
         effect: &str,
     ) -> impl Iterator<Item = usize> + 'a {
         self.scan(cause, effect, true, 1..=usize::MAX, 0)
-            .into_iter()
             .map(|s| s.line)
     }
 
     // The order of disputed statements cannot change a human decision.
     pub(super) fn disputes(&self, cause: &str, effect: &str, anchor: usize) -> BTreeSet<&str> {
         self.scan(cause, effect, true, 1..=usize::MAX, anchor)
-            .into_iter()
-            .map(|s| s.text.as_str())
+            .map(|s| fact_text(&s.text))
             .collect()
     }
 
@@ -607,14 +681,14 @@ impl Assertions {
         anchor: usize,
     ) -> Option<(usize, &str)> {
         self.scan(cause, effect, true, 1..=usize::MAX, anchor)
-            .first()
-            .map(|s| (s.line, s.text.as_str()))
+            .next()
+            .map(|s| (s.line, fact_text(&s.text)))
     }
 
     pub(super) fn supports(&self, cause: &str, effect: &str, start: usize, end: usize) -> bool {
-        !self
-            .scan(cause, effect, false, start..=end, start)
-            .is_empty()
+        self.scan(cause, effect, false, start..=end, start)
+            .next()
+            .is_some()
             && self.conflict(cause, effect, start).is_none()
     }
 

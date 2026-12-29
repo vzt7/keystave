@@ -51,3 +51,8 @@ test-fixtures = []
 # Integration tests (`tests/*.rs`) link the library without `cfg(test)`.
 keystave-core = { path = ".", features = ["test-fixtures"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
+criterion = { version = "0.8", default-features = false }
+
+[[bench]]
+name = "causal_projection"
+harness = false

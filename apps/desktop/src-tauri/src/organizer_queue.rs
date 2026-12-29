@@ -217,6 +217,12 @@ pub(crate) struct Queue {
     untrusted_progress: bool,
 }
 
+fn sidecar(root: &Path) -> Result<PathBuf> {
+    let dir = root.join(".keystave");
+    ensure!(dir.canonicalize()? == dir, "Invalid organizer directory");
+    Ok(root.join(SIDECAR))
+}
+
 fn settings_path(home: &Path, root: &Path, project_id: &str) -> Result<PathBuf> {
     let key = blake3::hash(&serde_json::to_vec(&(root, project_id))?);
     Ok(home.join(format!("organizer-{key}.json")))
@@ -236,7 +242,34 @@ fn check_folder(folder: &str) -> Result<()> {
     Ok(())
 }
 
+impl Progress {
+    // Only authenticated extraction checkpoints can establish a historical
+    // baseline. A scan's latest observed digest is never evidence.
+    fn verify_history(&self, vault: &mut Vault) -> Result<bool> {
+        Ok(vault.verify_organizer_history(
+            self.files
+                .iter()
+                .filter_map(|(path, t)| (t.state.path() == path).then_some(&t.state)),
+        )?)
+    }
+}
+
 impl Grant {
+    fn read_progress(&mut self, root: &Path) -> Result<Option<Progress>> {
+        let bytes = read_regular(&sidecar(root)?)?;
+        let actual = bytes.as_ref().map(|b| digest(b));
+        if actual != self.digest && (actual.is_none() || actual != self.preparing) {
+            // Never deserialize ownership data from git or another project.
+            return Ok(None);
+        }
+        self.digest = actual;
+        self.preparing = None;
+        Ok(Some(match bytes {
+            Some(bytes) => serde_json::from_slice(&bytes)?,
+            None => Progress::default(),
+        }))
+    }
+
     fn eligible(&self, path: &str) -> bool {
         let Some(rel) = path.strip_prefix("sources/") else {
             return false;
@@ -340,28 +373,31 @@ impl Queue {
         } else {
             return Ok(());
         }
-        let bytes = read_regular(&self.sidecar()?)?;
-        let actual = bytes.as_ref().map(|b| digest(b));
-        if actual != self.grant.digest && (actual.is_none() || actual != self.grant.preparing) {
-            // Never deserialize ownership data from git or another project.
+        let Some(progress) = self.grant.read_progress(&self.root)? else {
             self.untrusted_progress = true;
             return Ok(());
-        }
-        self.grant.digest = actual;
-        self.grant.preparing = None;
-        if let Some(bytes) = bytes {
-            self.progress = serde_json::from_slice(&bytes)?;
-            if self.progress.reviews.load(&mut self.progress.files) {
-                self.persist()?;
-            }
+        };
+        self.progress = progress;
+        if self.progress.reviews.load(&mut self.progress.files) {
+            self.persist()?;
         }
         Ok(())
     }
 
-    fn sidecar(&self) -> Result<PathBuf> {
-        let dir = self.root.join(".keystave");
-        ensure!(dir.canonicalize()? == dir, "Invalid organizer directory");
-        Ok(self.root.join(SIDECAR))
+    // A mount must not create a queue, change its settings or lease a job.
+    pub(crate) fn restore_history(home: &Path, project: &str, vault: &mut Vault) -> Result<bool> {
+        if vault.is_read_only_newer_format() || !vault.needs_organizer_history()? {
+            return Ok(false);
+        }
+        let Some(mut grant) = Self::read_grant(home, vault.root(), project)?
+            .filter(|g| g.digest.is_some() || g.preparing.is_some())
+        else {
+            return Ok(false);
+        };
+        let Some(progress) = grant.read_progress(&vault.root().canonicalize()?)? else {
+            return Ok(false);
+        };
+        progress.verify_history(vault)
     }
 
     fn persist(&mut self) -> Result<()> {
@@ -379,7 +415,7 @@ impl Queue {
         }
         self.grant.preparing = Some(next.clone());
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)?;
-        write_private(&self.sidecar()?, &data)?;
+        write_private(&sidecar(&self.root)?, &data)?;
         self.grant.digest = Some(next);
         self.grant.preparing = None;
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)
@@ -448,30 +484,7 @@ impl Queue {
         let mut review = Vec::new();
         let mut pending = 0;
         let mut retryable = false;
-        for (path, task) in &self.progress.files {
-            if !self.visible(path) {
-                continue;
-            }
-            let permitted = self.manual(path) || (self.automatic() && self.grant.eligible(path));
-            pending += usize::from(permitted && task.due.is_some());
-            retryable |= permitted && task.failures > 0;
-            if let Some(reason) = &task.blocked {
-                // Older queues may still have a size warning until the next
-                // authorized scan. It no longer describes a blocked source.
-                if reason != "large" {
-                    review.push((0, ReviewRow::Note(path, reason, None)));
-                }
-                continue;
-            }
-            for reason in &task.review {
-                review.push((
-                    task.reviewed_at_ms,
-                    ReviewRow::Note(path, reason, (task.failures == 0).then_some(task)),
-                ));
-            }
-        }
-        self.progress.reviews.rows(self, vault, &mut review)?;
-        let progress = self.link_status(&mut pending, &mut retryable, &mut review);
+        let progress = self.link_status(vault, &mut pending, &mut retryable, &mut review)?;
         // Newest local findings first, followed by a stable live graph order.
         // If the last item disappeared, return the preceding page.
         let ordinary = review.len();
@@ -643,7 +656,7 @@ impl Queue {
     }
 
     fn scan(&mut self, now: u64) -> Result<()> {
-        self.sidecar()?;
+        sidecar(&self.root)?;
         let full = full_sweep(&self.root);
         let before = self.link_inputs();
         let files = scan_source_tree(&self.root)?
@@ -1050,6 +1063,21 @@ mod tests {
         fn write(&self, path: &str, text: &str) {
             fs::write(self.root.join(path), text).unwrap();
         }
+    }
+
+    #[test]
+    fn mounted_history_accepts_only_the_host_authenticated_checkpoint() -> Result<()> {
+        let project = Project::new();
+        let root = project.root.canonicalize()?;
+        let mut queue = project.enabled();
+        queue.persist()?;
+        drop(queue);
+        let mut grant = Queue::read_grant(&project.home, &root, "project")?.unwrap();
+        assert!(grant.read_progress(&root)?.is_some());
+        assert!(Queue::read_grant(&project.home, &root, "other")?.is_none());
+        project.write(SIDECAR, "invalid external queue");
+        assert!(grant.read_progress(&root)?.is_none());
+        Ok(())
     }
 
     // Force only this test's debounce deadline to pass, with no real sleep.

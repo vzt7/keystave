@@ -31,9 +31,16 @@ impl<'a> Roles<'a> {
         }
     }
 
-    fn unique(&self, other: &str, scope: Scope) -> bool {
+    fn unique(&self, other: &str, scope: Scope, confirmed: bool) -> bool {
+        // As in extraction, an incomplete account cannot displace a
+        // confirmed incident. Without confirmation all candidates compete.
         let eligible = |(path, candidate): &(&str, Scope)| {
-            *path != other && scope.compatible_report(*candidate)
+            *path != other
+                && if confirmed {
+                    scope == *candidate
+                } else {
+                    scope.compatible_report(*candidate)
+                }
         };
         if self.rows.len() == 1 || !scope.is_qualified() {
             return self.rows.iter().filter(|r| eligible(r)).take(2).count() == 1;
@@ -42,7 +49,12 @@ impl<'a> Roles<'a> {
         let (same, unknown) = scope
             .identifiers()
             .filter(|(_, value)| *value != 0)
-            .map(|key| (rows(key), rows((key.0, 0))))
+            .map(|key| {
+                (
+                    rows(key),
+                    if confirmed { &[][..] } else { rows((key.0, 0)) },
+                )
+            })
             .min_by_key(|(a, b)| a.len() + b.len())
             .unwrap();
         same.iter()
@@ -190,16 +202,14 @@ impl<'a> OrganizerJunctions<'a> {
                 let Some(via) = witness else {
                     return OrganizerContinuation::Ambiguous;
                 };
-                let Some(scope) = continuation(
-                    here.scope,
-                    there.scope,
-                    opposite.points[via.id.as_str()].scope,
-                ) else {
+                let witness = opposite.points[via.id.as_str()].scope;
+                let Some(scope) = continuation(here.scope, there.scope, witness) else {
                     return OrganizerContinuation::Ambiguous;
                 };
+                let confirmed = scope.same_incident(here.scope) && scope == witness;
                 if found != OrganizerContinuation::Obsolete
-                    || !same.occurrences[&shared].unique(there.path, scope)
-                    || !opposite.occurrences[&shared].unique(here.path, scope)
+                    || !same.occurrences[&shared].unique(there.path, scope, confirmed)
+                    || !opposite.occurrences[&shared].unique(here.path, scope, confirmed)
                 {
                     return OrganizerContinuation::Ambiguous;
                 }

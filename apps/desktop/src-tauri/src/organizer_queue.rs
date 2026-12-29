@@ -657,6 +657,7 @@ impl Queue {
             target.state = previous.state;
             target.concepts = previous.concepts;
             target.supported = previous.supported;
+            target.candidates = previous.candidates;
             target.completed = previous.completed;
             target.due = Some(now + SETTLE_MS);
         }

@@ -317,6 +317,7 @@ impl Queue {
         aliases: &BTreeMap<String, String>,
         hints: Concepts,
         candidates: BTreeSet<(String, String)>,
+        preserve_evidence: bool,
     ) -> Result<()> {
         let path = self.claim_path(token)?.to_owned();
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
@@ -327,6 +328,9 @@ impl Queue {
             self.progress
                 .linking
                 .follow_prefix(vault, &format!("{old}#"), &format!("{path}#"))?;
+        }
+        if preserve_evidence {
+            return Ok(());
         }
         task.supported = Some(aliases.values().cloned().collect());
         task.candidates = candidates;

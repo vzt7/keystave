@@ -333,6 +333,142 @@ fn same_note_repeated_then_revised_keeps_ids_provenance_and_undo() {
 }
 
 #[test]
+fn same_line_chain_survives_replays_that_drop_reverse_or_compress_a_hop() {
+    let (tmp, mut vault) = fixture();
+    let note = "阀门堵塞导致水压下降。\n水压下降触发停机保护。\n";
+    fs::write(tmp.path().join("Inbox/club.md"), note).unwrap();
+    let chain: OrganizerProposal = serde_json::from_value(json!({"nodes":[
+        {"key":"stop","kind":"fact","content":"停机保护触发","line_start":2,"line_end":2,
+            "edges":[{"relation":"causes","target":"pressure"}]},
+        {"key":"pressure","kind":"fact","content":"水压下降","line_start":1,"line_end":2,
+            "edges":[{"relation":"causes","target":"valve"}]},
+        {"key":"valve","kind":"fact","content":"阀门堵塞","line_start":1,"line_end":1}
+    ]}))
+    .unwrap();
+    let saved = vault
+        .apply_organizer(PATH, note, &Default::default(), chain.clone())
+        .unwrap();
+    let original = fs::read_to_string(tmp.path().join(CASE)).unwrap();
+    let parsed = parse_case_markdown(&original).unwrap();
+    for (i, (cause, effect, anchor)) in [("pressure", "stop", "L2"), ("valve", "pressure", "L1-L2")]
+        .iter()
+        .enumerate()
+    {
+        let edge = &parsed.nodes[i].resolved_edges()[0];
+        assert_eq!(edge.source_id, saved.aliases[*cause]);
+        assert_eq!(edge.target_id, saved.aliases[*effect]);
+        assert_eq!(parsed.nodes[i].sources, [format!("{PATH}#{anchor}")]);
+    }
+    let revision = vault.db().project_revision().unwrap();
+    for variant in ["missing", "supports", "links", "reversed", "shortcut"] {
+        let mut weaker = chain.clone();
+        let nodes = &mut weaker.nodes;
+        nodes[0].edges.clear();
+        match variant {
+            "missing" => (),
+            "reversed" => nodes[1].edges.push(OrganizerEdge {
+                relation: "causes".into(),
+                target: "stop".into(),
+            }),
+            "shortcut" => {
+                nodes.remove(1);
+                nodes[0].content = "水压下降触发停机保护".into();
+                nodes[0].edges.push(OrganizerEdge {
+                    relation: "causes".into(),
+                    target: "valve".into(),
+                });
+            }
+            relation => nodes[0].edges.push(OrganizerEdge {
+                relation: relation.into(),
+                target: "pressure".into(),
+            }),
+        }
+        let result = vault
+            .apply_organizer(PATH, note, &saved.state, weaker)
+            .unwrap();
+        assert!(result.review.contains(&saved.aliases["pressure"]));
+        assert!(result.review.contains(&saved.aliases["stop"]));
+        assert!(result.mutation_id.is_none() && result.aliases.is_empty());
+        assert!(result.preserve_evidence);
+        assert_eq!(result.state, saved.state);
+        assert_eq!(fs::read_to_string(tmp.path().join(CASE)).unwrap(), original);
+        assert_eq!(vault.db().project_revision().unwrap(), revision);
+    }
+    let mut reordered = chain;
+    reordered.nodes.reverse();
+    let repeated = vault
+        .apply_organizer(PATH, note, &saved.state, reordered)
+        .unwrap();
+    assert!(repeated.review.is_empty() && repeated.mutation_id.is_none());
+    assert_eq!(repeated.edges, 2);
+}
+
+#[test]
+fn an_omitted_explanation_does_not_block_replaying_the_revised_note() {
+    let (tmp, mut vault) = fixture();
+    let initial = vault
+        .apply_organizer(PATH, NOTE, &Default::default(), proposal())
+        .unwrap();
+    let revised = "下周分享会地点待定。";
+    fs::write(tmp.path().join("Inbox/club.md"), revised).unwrap();
+    let input = serde_json::from_value::<OrganizerProposal>(json!({"nodes":[
+        {"key":"place","kind":"fact","content":revised,"line_start":1,"line_end":1}
+    ]}))
+    .unwrap();
+    let saved = vault
+        .apply_organizer(PATH, revised, &initial.state, input.clone())
+        .unwrap();
+    assert_eq!(saved.review.len(), 2);
+    let replay = vault
+        .apply_organizer(PATH, revised, &saved.state, input)
+        .unwrap();
+    assert_eq!(replay.node_ids, saved.node_ids);
+    assert_eq!(replay.state, saved.state);
+    assert!(!replay.preserve_evidence);
+    assert!(replay.mutation_id.is_none());
+}
+
+#[test]
+fn same_result_with_a_new_local_explanation_keeps_the_new_chain_and_leaves_the_old_one_alone() {
+    let (tmp, mut vault) = fixture();
+    let initial = vault
+        .apply_organizer(PATH, NOTE, &Default::default(), proposal())
+        .unwrap();
+    let original = fs::read(tmp.path().join(CASE)).unwrap();
+    let path = "sources/next.md";
+    let note = "场地七点半才开放，因此夜读会定在七点半。";
+    vault.create_source_document(path, note).unwrap();
+    let mut input = proposal();
+    input.nodes[1].content = "场地七点半才开放".into();
+    for node in &mut input.nodes {
+        node.line_start = 1;
+        node.line_end = 1;
+        node.topic = "新场地".into();
+    }
+    let saved = vault
+        .apply_organizer(path, note, &Default::default(), input.clone())
+        .unwrap();
+    assert_eq!((saved.node_ids.len(), saved.edges), (2, 1));
+    assert!(saved.review.is_empty() && saved.candidates.is_empty());
+    assert_ne!(saved.aliases["meeting"], initial.aliases["meeting"]);
+    let context = vault.organizer_context(path, &saved.state).unwrap();
+    let result = context
+        .iter()
+        .find(|n| n.id == saved.aliases["meeting"])
+        .unwrap();
+    assert_eq!(result.sources, [format!("{path}#L1")]);
+    assert_eq!(result.edges[0].relation, "causes");
+    assert_eq!(result.edges[0].target, saved.aliases["reason"]);
+    input.nodes.reverse();
+    let replay = vault
+        .apply_organizer(path, note, &saved.state, input)
+        .unwrap();
+    assert_eq!(replay.aliases, saved.aliases);
+    assert!(replay.mutation_id.is_none());
+    assert_eq!(fs::read(tmp.path().join(CASE)).unwrap(), original);
+}
+
+#[test]
 fn another_note_can_link_to_an_existing_decision_without_acquiring_ownership() {
     let (tmp, mut vault) = fixture();
     let first = vault
@@ -521,6 +657,38 @@ title: Manual
     .unwrap();
     let context = vault.organizer_context(PATH, &saved.state).unwrap();
     assert!(!context.iter().any(|n| n.id == "negative"));
+}
+
+#[test]
+fn a_rejected_replay_after_an_external_move_only_updates_the_source_path() {
+    let (tmp, mut vault) = fixture();
+    let first = vault
+        .apply_organizer(PATH, NOTE, &Default::default(), proposal())
+        .unwrap();
+    let original = fs::read_to_string(tmp.path().join(CASE)).unwrap();
+    let path = "sources/moved.md";
+    fs::rename(
+        tmp.path().join("Inbox/club.md"),
+        tmp.path().join("moved.md"),
+    )
+    .unwrap();
+    let mut weaker = proposal();
+    weaker.nodes[0].edges.clear();
+    weaker.nodes[0].content = "不应写入的改述".into();
+    let moved = vault
+        .apply_organizer(path, NOTE, &first.state, weaker)
+        .unwrap();
+    assert!(moved.preserve_evidence);
+    assert_eq!(moved.state.path(), path);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join(CASE)).unwrap(),
+        original.replace(PATH, path)
+    );
+    let again = vault
+        .apply_organizer(path, NOTE, &moved.state, proposal())
+        .unwrap();
+    assert_eq!(again.node_ids, first.node_ids);
+    assert!(again.review.is_empty() && again.mutation_id.is_none());
 }
 
 #[test]

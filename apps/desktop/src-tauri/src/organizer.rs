@@ -361,6 +361,7 @@ pub(super) fn dispatch(
                 &committed.aliases,
                 concepts,
                 committed.candidates,
+                committed.preserve_evidence,
             )?;
             queue.complete(
                 token,

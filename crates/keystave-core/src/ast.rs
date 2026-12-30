@@ -5,6 +5,38 @@ use serde::{Deserialize, Serialize};
 use crate::error::{KeystaveError, Result};
 use crate::mode::{normalize_kind_key, NodeMaturity};
 
+/// Visible text for comparing observation labels. It is never an identity
+/// by itself. Keep the original Markdown in the node and its fingerprint.
+pub(crate) fn summary_text(text: &str) -> String {
+    let mut visible = String::new();
+    if text.contains(['*', '_', '`', '[', '<']) {
+        use pulldown_cmark::{Event, Parser};
+        for e in Parser::new(text) {
+            if let Event::Text(t) | Event::Code(t) = e {
+                visible.push_str(&t)
+            }
+        }
+    }
+    let label = if visible.is_empty() { text } else { &visible };
+    compact_spacing(label.trim().trim_end_matches(['。', '.']))
+}
+
+pub(crate) fn compact_spacing(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for part in text.split_whitespace() {
+        // "1 号" and "1号" are interchangeable, "1 2" and "12" are not.
+        if !result.is_empty() && !result.ends_with(is_han) && !part.starts_with(is_han) {
+            result.push(' ');
+        }
+        result.push_str(part);
+    }
+    result
+}
+
+pub(crate) fn is_han(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{9fff}')
+}
+
 /// Normalizes a node ID by trimming whitespace and stripping an optional leading `#`.
 pub fn normalize_node_id(raw: &str) -> String {
     raw.trim().trim_start_matches('#').to_string()
@@ -219,6 +251,9 @@ pub struct InactiveCause {
 #[serde(rename_all = "lowercase")]
 pub enum CauseStatus {
     Pending,
+    /// A local assertion omitted after a verified correction. Only this
+    /// state permits fresh positive evidence to reopen a review.
+    Retired,
     Withdrawn,
 }
 
@@ -228,6 +263,7 @@ impl InactiveCause {
         let cause = fields.next()?.strip_prefix('#')?;
         let status = match fields.next()? {
             "pending" => CauseStatus::Pending,
+            "retired" => CauseStatus::Retired,
             "withdrawn" => CauseStatus::Withdrawn,
             _ => return None,
         };
@@ -742,6 +778,7 @@ impl AstNode {
         for inactive in &self.inactive_causes {
             let status = match inactive.status {
                 CauseStatus::Pending => "pending",
+                CauseStatus::Retired => "retired",
                 CauseStatus::Withdrawn => "withdrawn",
             };
             lines.push(format!(

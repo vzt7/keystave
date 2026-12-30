@@ -43,14 +43,22 @@ impl Vault {
         }
         self.with_write_batch(|vault| {
             let (_, rel, _) = vault.normalize_what_if_branch_and_path(branch)?;
-            vault.undo_mutation_inner(mutation_id, Some(&rel))
+            vault.undo_mutation_inner(mutation_id, Some(&rel), false)
         })
+    }
+
+    pub fn undo_from_tool(&mut self, id: &str, branch: &str) -> Result<UndoResponse> {
+        if branch != "main" {
+            return self.undo_in_branch(Some(id), branch);
+        }
+        self.with_write_batch(|v| v.undo_mutation_inner(Some(id), None, true))
     }
 
     pub(super) fn undo_mutation_inner(
         &mut self,
         mutation_id: Option<&str>,
         branch_path: Option<&str>,
+        via_tool: bool,
     ) -> Result<UndoResponse> {
         let mut entry = self
             .db
@@ -165,6 +173,14 @@ impl Vault {
             return Err(undo_conflict(&files.join(", ")));
         }
 
+        // Validate every destination before restoring any of them.
+        if via_tool {
+            for (snap, content) in entry.snapshots.iter().zip(&current) {
+                if snap.rel_path.starts_with("cases/") {
+                    self.check_tool_undo(content.as_deref(), snap.previous_markdown.as_deref())?;
+                }
+            }
+        }
         if let Some(movement) = &entry.source_move {
             self.rename_source(&movement.inverse())?;
         }

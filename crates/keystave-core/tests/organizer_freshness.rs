@@ -272,6 +272,14 @@ fn a_checkpoint_must_verify_both_the_case_and_original_passage() {
     v.rebuild().unwrap();
     v.verify_organizer_history([&state].into_iter()).unwrap();
     assert_eq!(hops(&v).len(), 3);
+    for (reason, expected) in [("水压下降而非电机过热", 3), ("电机过热而非水压下降", 2)]
+    {
+        let edited = SOURCE.replace("水压下降触发停机保护", &format!("停机保护由{reason}触发"));
+        fs::write(tmp.path().join("test.md"), edited).unwrap();
+        v.rebuild().unwrap();
+        v.verify_organizer_history([&state].into_iter()).unwrap();
+        assert_eq!(hops(&v).len(), expected, "{reason}");
+    }
     let correction = SOURCE.replace("水压下降触发停机保护", "值班员按下按钮触发停机保护");
     v.save_source_document(PATH, &correction, None, "editor-cm6")
         .unwrap();

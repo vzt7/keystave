@@ -174,12 +174,13 @@ impl Vault {
         if vault.db.needs_index_rebuild()? {
             vault.with_index_transaction(Self::reset_and_sync_index)?;
         } else if vault.db.connection().query_row(
-            "SELECT EXISTS (SELECT 1 FROM branches WHERE branch_id != 'main' AND generation_id = '')",
+            "SELECT EXISTS (SELECT 1 FROM branches WHERE branch_id != 'main' AND generation_id = '')
+                 OR EXISTS (SELECT 1 FROM cases WHERE content_hash='')",
             [],
             |row| row.get::<_, bool>(0),
         )? {
-            // Empty identity is also a durable marker if a previous process
-            // stopped between schema migration and branch replay.
+            // Empty identities survive interruption between schema upgrade
+            // and replay of the affected branches or cases.
             vault.sync_all()?;
         } else if vault.db.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM cause_proofs)",

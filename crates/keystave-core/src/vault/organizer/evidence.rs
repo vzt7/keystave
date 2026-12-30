@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use super::{fingerprint, invalid, Cases, OrganizerResult, OrganizerState, Result, Vault};
+use crate::ast::{compact_spacing, is_han, summary_text};
 use crate::vault::source_line_bounds;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -666,22 +667,6 @@ impl OrganizerResult {
     }
 }
 
-pub(super) fn summary_text(text: &str) -> String {
-    compact_spacing(text.trim_end_matches(['。', '.']))
-}
-
-fn compact_spacing(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    for part in text.split_whitespace() {
-        // "1 号" and "1号" are interchangeable, "1 2" and "12" are not.
-        if !result.is_empty() && !result.ends_with(is_han) && !part.starts_with(is_han) {
-            result.push(' ');
-        }
-        result.push_str(part);
-    }
-    result
-}
-
 // A reviewed cross-note cause has no new support when a re-extraction
 // merely rephrases its endpoint. Allow formatting and narrowly reversible
 // grammatical changes. Character overlap cannot validate a new event.
@@ -715,10 +700,6 @@ pub(super) fn disputed_summary(before: &str, after: &str) -> bool {
     }
     let (before, after) = (summary_text(before), summary_text(after));
     before != after && !rephrased(&before, &after) && !rephrased(&after, &before)
-}
-
-fn is_han(c: char) -> bool {
-    matches!(c, '\u{3400}'..='\u{9fff}')
 }
 
 // A local pair is explicitly restated in this proposal. It can have a
@@ -819,6 +800,27 @@ impl Verified {
 impl SourceLines<'_> {
     pub(super) fn proof_span(&self, first: usize, last: usize) -> Span {
         self.nonblank.partition_point(|&n| n < first)..self.nonblank.partition_point(|&n| n <= last)
+    }
+
+    /// A changed passage can only be reconsidered at its original position.
+    /// A matching event and a fresh directed statement are checked by the caller.
+    pub(super) fn original_position(
+        &self,
+        state: &OrganizerState,
+        id: &str,
+        first: usize,
+        last: usize,
+    ) -> bool {
+        let Some(ev) = &state.evidence else {
+            return false;
+        };
+        let span = self.proof_span(first, last);
+        !span.is_empty()
+            && ev
+                .ranges
+                .get(id)
+                .and_then(|r| ev.passages.get(r))
+                .is_some_and(|p| p.unique == Some(true) && self.positions.compatible(p, span.start))
     }
 
     fn locator(&self, row: usize, text: Hash) -> u64 {
@@ -982,10 +984,15 @@ impl SourceLines<'_> {
             };
             (pivot, blake3::hash(fact.as_bytes()))
         };
-        if adjudicated {
-            for text in assertions.disputes(cause, effect, first) {
-                hash.update(b"confirmed\0").update(text.as_bytes());
-            }
+        // Bind disputed proposals to their actual contrary evidence. A
+        // provider cannot sign a human acceptance, and deleting the denial
+        // cannot make an unrelated endpoint match the original proposal.
+        let disputes = assertions.disputes(cause, effect, first);
+        for text in disputes {
+            let stance = if adjudicated { "confirmed" } else { "disputed" };
+            hash.update(stance.as_bytes())
+                .update(&[0])
+                .update(text.as_bytes());
         }
         // V5 signs the full event. The next two bits are reserved for the
         // issuer and the endpoint owning the passage (see PassageIndex::issue).

@@ -63,6 +63,7 @@ ipc_contract! {
         raw_text: String,
     } => capture [scene, files, mutations];
     Project undo_last_mutation UndoLastMutationPayload {
+        via_agent: Option<bool>,
         mutation_id: Option<String>,
     } => undo [scene, files, mutations];
     Project clear_mutation_log ClearMutationLogPayload {
@@ -175,6 +176,7 @@ ipc_contract! {
         initial_relation: Option<String>,
     } => branch [scene, files, mutations];
     Project promote_what_if_branch PromoteWhatIfBranchPayload {
+        via_agent: Option<bool>,
         branch_id: Option<String>,
         branch_slug: Option<String>,
         generation_id: Option<String>,

@@ -179,7 +179,7 @@ export const IPC_CONTRACT = {
   submit_cmd_k_dump: command("Project", {
     expected_project_id: "?string", expected_branch_id: "?string", case_id: "?string", raw_text: "string",
   }, "capture", graph),
-  undo_last_mutation: command("Project", { mutation_id: "?string" }, "undo", graph),
+  undo_last_mutation: command("Project", { via_agent: "?boolean", mutation_id: "?string" }, "undo", graph),
   clear_mutation_log: command("Project", projectScope, "snapshot", ["mutations"]),
   open_markdown_file: command("View", { rel_path: "string" }, "snapshot", ["files"]),
   save_markdown_file: command("Project", {
@@ -221,7 +221,7 @@ export const IPC_CONTRACT = {
     branch_slug: "?string", case_id: "?string", pivot_node_id: "?string", title: "?string",
     hypothesis: "?string", decision_content: "?string", initial_relation: "?relation",
   }, "branch", graph),
-  promote_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string", generation_id: "?string", case_id: "?string" }, "snapshot", graph),
+  promote_what_if_branch: command("Project", { via_agent: "?boolean", branch_id: "?string", branch_slug: "?string", generation_id: "?string", case_id: "?string" }, "snapshot", graph),
   discard_what_if_branch: command("Project", { branch_id: "?string", branch_slug: "?string", generation_id: "?string" }, "snapshot", graph),
   update_what_if_branch_meta: command("Project", {
     branch_id: "?string", branch_slug: "?string", generation_id: "?string", title: "?string", hypothesis: "?string",

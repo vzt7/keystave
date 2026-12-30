@@ -19,6 +19,7 @@ use crate::{
 mod assertions;
 pub(super) use assertions::Assertions;
 mod causality;
+mod claims;
 mod decisions;
 mod evidence;
 mod freshness;
@@ -625,7 +626,7 @@ impl Vault {
         path: &str,
         source: &str,
         state: &OrganizerState,
-        proposal: OrganizerProposal,
+        mut proposal: OrganizerProposal,
         mut baseline: Baseline,
         (scope, history): (OrganizerEvidence<'_>, OrganizerHistory<'_>),
     ) -> Result<OrganizerResult> {
@@ -635,7 +636,15 @@ impl Vault {
         let source_digest = digest(source.as_bytes());
         let mut prior_causes = BTreeMap::<&str, BTreeSet<&str>>::new();
         let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
+        for node in &proposal.nodes {
+            node.validate(&lines)?;
+        }
         let mode = self.active_mode_schema()?;
+        let evidence = SourceLines::for_path(&lines, path);
+        let verified = evidence.verify(state, &baseline.cases, path, &source_digest, &lines)?;
+        baseline
+            .cases
+            .restore_spelling(&mut proposal, &verified, path);
         // A long note may have many points and links. Index the full baseline
         // once, preserving the first (highest priority) match for each text.
         let mut by_id = BTreeMap::new();
@@ -672,8 +681,6 @@ impl Vault {
             };
             by_text.entry(text).or_insert(item);
         }
-        let evidence = SourceLines::for_path(&lines, path);
-        let verified = evidence.verify(state, &baseline.cases, path, &source_digest, &lines)?;
         // An edit elsewhere in a long note cannot withdraw a cited hop.
         // Only the current evidence is authoritative for an actual correction.
         prior_causes.retain(|effect, causes| {
@@ -706,7 +713,6 @@ impl Vault {
         let mut reused = BTreeSet::new();
 
         for node in &proposal.nodes {
-            node.validate(&lines)?;
             let resolved = mode.resolve_kind(&node.kind);
             if resolved.class == NodeClass::Unclassified || aliases.contains_key(node.key.as_str())
             {
@@ -836,7 +842,19 @@ impl Vault {
             .into_iter()
             .flat_map(|(a, b)| [a, b])
             .collect();
-        let inactive = baseline.cases.inactive_pairs();
+        let proposed = managed.iter().flat_map(|(n, id, _)| {
+            n.edges.iter().map(|e| {
+                let target = aliases.get(e.target.as_str()).unwrap_or(&e.target);
+                (id.as_str(), target.as_str())
+            })
+        });
+        let inactive = baseline.cases.reserved_pairs(
+            self,
+            managed
+                .iter()
+                .map(|(n, id, _)| (id.as_str(), n.content.as_str(), sources[id].as_str())),
+            proposed,
+        )?;
         for (mut node, id, old) in managed {
             if !inactive.is_empty() && !node.edges.is_empty() {
                 node.to_mut().edges.retain(|edge| {
@@ -882,17 +900,9 @@ impl Vault {
                 &mut input,
                 &mut seen_links,
                 &mut candidates,
+                &mut changes.nominated,
             )?;
             if let Some(previous) = old {
-                // Display whitespace cannot revise a signed label. The
-                // current source and incident still need independent checks.
-                if previous.kind == input.kind
-                    && previous.content != input.content
-                    && evidence::summary_text(&previous.content)
-                        == evidence::summary_text(&input.content)
-                {
-                    input.content.clone_from(&previous.content);
-                }
                 if previous.kind == input.kind
                     && verified.citations.get(&id) == input.sources.first()
                 {
@@ -912,7 +922,6 @@ impl Vault {
                     changed.insert(id.clone());
                 }
             }
-            changes.observe(&node, &id, &aliases, &by_id, &verified, state);
             if let Some(previous) = prior_causes.get_mut(id.as_str()) {
                 for cause in &input.causes {
                     if sources.contains_key(cause) {
@@ -1279,6 +1288,7 @@ impl OrganizerNode {
         input: &mut UpsertNodeInput,
         links: &mut BTreeSet<(String, String)>,
         candidates: &mut BTreeSet<(String, String)>,
+        nominated: &mut BTreeSet<(String, String)>,
     ) -> Result<BTreeSet<(String, String)>> {
         let mut seen = BTreeSet::new();
         for edge in &self.edges {
@@ -1304,6 +1314,9 @@ impl OrganizerNode {
             }
             if by_id.get(target.as_str()).is_some_and(|n| !n.owned) {
                 positive_group(input, &edge.relation)?;
+                if edge.relation == "causes" {
+                    nominated.insert((input.id.clone(), target.clone()));
+                }
                 candidates.insert((input.id.clone(), target.clone()));
                 continue;
             }

@@ -656,7 +656,17 @@ impl Vault {
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         self.with_write_batch(|vault| {
-            vault.promote_what_if_branch_inner(target.into(), case_id, source_channel)
+            vault.promote_what_if_branch_inner(target.into(), case_id, source_channel, false)
+        })
+    }
+
+    pub fn promote_what_if_from_tool(
+        &mut self,
+        target: WhatIfTarget<'_>,
+        case_id: &str,
+    ) -> Result<UpsertCaseResponse> {
+        self.with_write_batch(|vault| {
+            vault.promote_what_if_branch_inner(target, case_id, "what-if:promote", true)
         })
     }
 
@@ -694,6 +704,7 @@ impl Vault {
         target: WhatIfTarget<'_>,
         case_id: &str,
         source_channel: &str,
+        via_agent: bool,
     ) -> Result<UpsertCaseResponse> {
         let (normalized_branch, wi_rel_path, wi_abs_path) =
             self.normalize_what_if_branch_and_path(target.branch_id)?;
@@ -746,7 +757,7 @@ impl Vault {
             source_channel,
             true,
             None,
-            super::mutations::CaseWrite::Promotion(nodes_to_promote),
+            super::mutations::CaseWrite::Promotion(nodes_to_promote, via_agent),
         )?;
 
         // Use exactly the before-image that upsert checked and replaced.

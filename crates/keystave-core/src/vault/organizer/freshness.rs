@@ -277,7 +277,10 @@ impl<'a> PassageIndex<'a> {
             ) else {
                 continue;
             };
+            // Identical bytes prove continuity, not that a question or an
+            // observation of the reverse direction asserted this cause.
             if current[32..] == expected[32..]
+                && (!automatic(expected) || !self.assertions.vetoes(cause, effect, first, last))
                 || checkpoint.is_none()
                     && count <= range.len()
                     && current[32..40] == expected[32..40]
@@ -799,6 +802,19 @@ impl Vault {
                 {
                     continue;
                 }
+                // A pre-proof checkpoint can lose its literal match after a
+                // paraphrase. Require the same directed fact at that anchor.
+                let anchor = anchor.or_else(|| {
+                    let original = verified[owner].1.sources.first()?.rsplit_once('#')?.1;
+                    let (first, last) = source_line_bounds(original, lines.len()).ok()?;
+                    (index.lines.original_position(state, owner, first, last)
+                        && state.events.get(owner).copied().unwrap_or_default()
+                            == index.lines.events.scope(first, last)
+                        && index
+                            .assertions
+                            .supports(&a.content, &b.content, first, last))
+                    .then_some(original)
+                });
                 if let Some(stamp) = index.issue(anchor, other, &a.content, &b.content, false) {
                     stamps.entry((cause, effect)).or_default()[i].0 = stamp;
                 }

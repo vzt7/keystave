@@ -387,17 +387,14 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - **Rule**: Gate the floor by a downward ray, use ordered `smoothstep`, blend via `u_volumetricMix`, and keep a coarse dot fallback ([canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `canvasSemanticColors.test.ts` rejects reversed smoothstep and forced slope fallback.
 
-### [PIT-67] Source sync races across processes or trusts a planted project opt-in
-- **Rule**: Hold `.keystave/source-vectors.sqlite.lock` across sync. Require host-global consent for `indexSources`, merged under `plugins.json.lock`.
-- **Guard**: `semantic_sources.rs`, `plugin_storage.rs` and Settings cover consent and locked sync.
+### [PIT-67] Source sync and consent
+- Hold `.keystave/source-vectors.sqlite.lock` during sync. Merge host consent for `indexSources` under `plugins.json.lock`. See `semantic_sources.rs`, `plugin_storage.rs` and Settings.
 
-### [PIT-68] A disabled BYOK endpoint is still treated as an active provider
-- **Rule**: `enabled: false` resolves to the offline planner and never selects the provider relay. Retain endpoint settings for re-enabling.
-- **Guard**: `piHostTools.test.ts` covers the disabled-provider gate.
+### [PIT-68] Disabled BYOK endpoint
+- Keep settings but use only the offline planner. See `piHostTools.test.ts`.
 
-### [PIT-69] New cloud setup uses retired IDs
-- **Rule**: Cloud presets use current endpoint/catalog IDs; preserve explicit saved models.
-- **Guard**: First-run/BYOK tests.
+### [PIT-69] Retired cloud IDs
+- Use current presets and preserve saved models. See BYOK tests.
 
 ### [PIT-70] Disabled BYOK keeps a model
 - Clear `model` and `models` when disabled. Fetch cloud models. See router tests.
@@ -415,7 +412,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - Store only selections. See `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.
 
 ### [PIT-80] Lost causal steps
-- Verify each hop in `organizer_passages.rs` and `organizer_occurrences.rs`.
+- Verify hops in `organizer_passages.rs` and `organizer_occurrences.rs`.
 
 ### [PIT-81] Stale causes
 ### [PIT-89] Sticky disputes
@@ -425,7 +422,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-88] Hidden corrections
 ### [PIT-91] Lost bindings
 ### [PIT-93] Unrepeatable upgrades
-- Check each report in `organizer_freshness.rs`.
+- Check reports in `organizer_freshness.rs`.
 
 ### [PIT-83] Mixed incidents
 - Bind both ends. See `organizer_occurrences.rs`.
@@ -436,17 +433,26 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-86] Stale corroboration
 ### [PIT-90] Lost decisions
 ### [PIT-95] Lost corroboration on failure
-- Cover disputes and recovery in `organizer_attestations.rs`.
+### [PIT-99] Aliased decisions
+- Test tool writes, aliases and disputes in `organizer_attestations.rs`.
 
 ### [PIT-96] Hidden corrections
 ### [PIT-97] Stale scene citations
 ### [PIT-98] Bypassed decisions
-- Test moves and both crossings in `cause_review.rs`.
+### [PIT-100] Hidden nominations
+- Test moves, links and crossings in `cause_review.rs`.
 
 ### [PIT-87] Review ownership
-- Page blocked endpoints. See `cause_review.rs`.
+- Page holds in `cause_review.rs`.
 
 ### [PIT-85] Lost reviews on undo
 ### [PIT-92] Lost continuations
 ### [PIT-94] Lost decisions on pause
 - Test undo in `cause_review.rs`.
+
+### [PIT-101] Split writes bypass decisions
+### [PIT-103] Indirect writes bypass decisions
+- Check the final case, incoming edges, undo and promotion. See `upsert_guards.rs`, `organizer_attestations.rs` and `cause_review.rs`.
+
+### [PIT-102] Stale recommendations
+- Recheck the statement and both notes. See `cause_review.rs`.

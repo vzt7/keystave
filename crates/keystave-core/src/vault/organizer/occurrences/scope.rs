@@ -25,10 +25,18 @@ pub(super) struct Comparison<'a> {
 // Strip only the document noun and its modifier. Keep any unfamiliar
 // qualifier, including the site in e.g. “上海记录”.
 fn compact(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+    let mut key = String::with_capacity(s.len());
+    for part in s.split_whitespace() {
+        // Adjacent numbers are separate fields even in a compact label.
+        if key.ends_with(|c: char| c.is_ascii_digit())
+            && part.starts_with(|c: char| c.is_ascii_digit())
+        {
+            key.push(' ');
+        }
+        key.push_str(part);
+    }
+    key.make_ascii_lowercase();
+    key
 }
 
 fn incident_id(value: &str) -> String {
@@ -535,6 +543,13 @@ fn a_replayed_handoff_preserves_unnumbered_evidence_and_document_roles() {
     assert!(scope("甲厂").same_handoff(scope("甲厂")));
     assert!(scope("").same_handoff(scope("")));
     assert!(!scope("甲厂").same_handoff(scope("乙厂")));
+    for (left, right) in [
+        ("事故 12 3号车间", "事故 1 23号车间"),
+        ("事故 12 3区", "事故 123区"),
+    ] {
+        assert!(scope(left).conflicts(scope(right)));
+        assert_eq!(scope(left), scope(&left.replace(' ', "  ")));
+    }
     let event = scope("甲厂事故125");
     assert!(!event.same_handoff(scope("甲厂")));
     for heading in [

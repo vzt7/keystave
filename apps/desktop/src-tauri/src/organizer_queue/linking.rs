@@ -18,7 +18,7 @@ use std::ops::Range;
 const BATCH: usize = 16;
 // Changing how candidates are ranked must wake idle projects without
 // re-embedding points or reopening decisions about unchanged evidence.
-const RANKING_VERSION: u8 = 5;
+const RANKING_VERSION: u8 = 6;
 // Negative and positive decisions share the same ledger across this
 // temporary keyword pass and the final pass with local vectors.
 const WAITING_MODEL: &str = "awaiting-local-model";
@@ -79,8 +79,6 @@ pub(super) struct Pair {
     revision: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    correction: Option<OrganizerCauseReview>,
     // Continuations lease a directed pair (a = effect, b = cause) and
     // verify the other occurrence of the shared event before writing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,7 +166,6 @@ impl Pair {
             b,
             revision,
             previous: None,
-            correction: None,
             via: None,
             a_span: None,
             b_span: None,
@@ -586,59 +583,6 @@ impl Queue {
         }
     }
 
-    // Evidence-only changes cannot spend a request or retry on their own.
-    // A visible finding survives until this exact relation is reconsidered.
-    fn fill_corrections(
-        &self,
-        nodes: &[OrganizerContextNode],
-        owners: &BTreeMap<String, String>,
-        versions: &BTreeMap<String, String>,
-        batch: &mut Vec<Pair>,
-    ) {
-        if batch.is_empty() || batch.len() >= BATCH {
-            return;
-        }
-        if self.progress.reviews.is_empty() {
-            return;
-        }
-        let existing: BTreeMap<_, _> = cross_links(nodes, owners)
-            .into_iter()
-            .map(|(a, b, r)| (key(a, b), (a, b, r)))
-            .collect();
-        let mut seen: BTreeSet<_> = self.progress.linking.pending().map(Pair::key).collect();
-        for finding in self.progress.reviews.entries.values() {
-            let r = &finding.claim;
-            let (a, b) = (&r.effect, &r.cause);
-            if r.suspended
-                || r.deferred
-                || r.decision != CorrectionDecision::Confirm
-                || finding.offered
-                || !owners.contains_key(a)
-                || !owners.contains_key(b)
-                || !versions.contains_key(a)
-                || !versions.contains_key(b)
-                || owners[a] == owners[b]
-                || !seen.insert(finding.key())
-            {
-                continue;
-            }
-            let mut pair = Pair::new(a.clone(), b.clone(), versions);
-            pair.correction = Some(r.clone());
-            if let Some(&(from, to, rel)) = existing.get(&finding.key()) {
-                if rel != "links" || !owners.contains_key(from) {
-                    continue;
-                }
-                pair.a = from.into();
-                pair.b = to.into();
-                pair.previous = Some(rel.into());
-            }
-            batch.push(pair);
-            if batch.len() == BATCH {
-                return;
-            }
-        }
-    }
-
     // Resolve once against current, authorized graph evidence. Search and
     // spare-slot nominations must agree about both identity and direction.
     fn junctions<'a, 'b>(
@@ -692,8 +636,14 @@ impl Queue {
                     }
                     continue;
                 };
-                if left.edges.iter().any(|e| e.target == *b)
-                    || right.edges.iter().any(|e| e.target == *a)
+                if left
+                    .edges
+                    .iter()
+                    .any(|e| e.target == *b && e.relation != "links")
+                    || right
+                        .edges
+                        .iter()
+                        .any(|e| e.target == *a && e.relation != "links")
                 {
                     obsolete.insert(key(a, b));
                     continue;
@@ -726,6 +676,7 @@ impl Queue {
         junctions: &BTreeMap<String, Continuation<'_>>,
         projected: &BTreeSet<String>,
         versions: &BTreeMap<String, String>,
+        existing: &[(&str, &str, &str)],
     ) -> Result<Vec<Pair>> {
         let linking = &self.progress.linking;
         let mut points = BTreeSet::new();
@@ -767,6 +718,13 @@ impl Queue {
                 boundaries.insert((point, via));
             }
         }
+        let occupied: BTreeMap<_, _> = existing
+            .iter()
+            .filter_map(|(a, b, r)| {
+                let k = key(a, b);
+                junctions.contains_key(&k).then_some((k, *r))
+            })
+            .collect();
         let mut joins = Vec::new();
         for (id, verdict) in junctions {
             let Continuation::Unique {
@@ -784,8 +742,15 @@ impl Queue {
                 settled.insert(id.as_str());
                 continue;
             }
+            // An ordinary link can become a causal continuation only
+            // with explicit approval. Keep other authored relations intact.
+            let previous = occupied.get(id).copied();
+            if previous.is_some_and(|r| r != "links") {
+                continue;
+            }
             boundaries.insert((point, via));
             let mut pair = Pair::new(effect.into(), cause.into(), versions);
+            pair.previous = previous.map(str::to_owned);
             pair.via = Some(via.into());
             joins.push(pair);
         }
@@ -813,7 +778,9 @@ impl Queue {
                 .into_iter()
                 .filter(|p| {
                     let id = p.key();
-                    !seen.contains(&id) && self.progress.linking.needs_review(&id, p)
+                    p.previous.is_none()
+                        && !seen.contains(&id)
+                        && self.progress.linking.needs_review(&id, p)
                 })
                 .take(BATCH - batch.len())
                 .cloned(),
@@ -1144,23 +1111,23 @@ impl Queue {
                 .joins
                 .as_ref()
                 .is_some_and(|j| j.graph == graph)
-            || !self
-                .progress
-                .files
-                .values()
-                .any(|t| !t.junctions.is_empty())
+            || self.progress.linking.linked_at.is_empty()
+                && self.progress.files.values().all(|t| t.junctions.is_empty())
             || self.extracting()
         {
             return Ok(());
         }
         let (states, _, owners) = self.evidence();
         let (graph, nodes, projected) = Self::review_graph(vault, &states, &owners)?;
-        let junctions = self.junctions(
-            &nodes,
-            &owners,
-            projected.iter().filter_map(|k| k.split_once('\0')),
-        );
-        let pairs = self.eligible_joins(vault, &junctions, &projected, &Self::versions(&nodes))?;
+        let existing = cross_links(&nodes, &owners);
+        let junctions = self.junctions(&nodes, &owners, prior_pairs(&existing, &projected));
+        let pairs = self.eligible_joins(
+            vault,
+            &junctions,
+            &projected,
+            &Self::versions(&nodes),
+            &existing,
+        )?;
         self.progress.linking.joins = Some(LocalJoins { graph, pairs });
         self.persist()
     }
@@ -1313,35 +1280,30 @@ impl Queue {
                 local
             };
             self.include_suggestions(&nodes, &owners, &mut found.pairs);
-            let mut links = cross_links(&nodes, &owners);
+            let mut links = cross_links(nodes.iter().chain(&local), &owners);
             // A previously generic link can be the other spelling of a
             // rejected continuation. Check it before leasing a replacement.
-            let existing: BTreeSet<_> = links
-                .iter()
-                .filter(|(_, _, r)| *r != "causes")
-                .map(|(a, b, _)| key(a, b))
-                .collect();
             let search = found
                 .pairs
                 .iter()
                 .map(|(a, b)| (a.as_str(), b.as_str()))
-                .chain(
-                    existing
-                        .iter()
-                        .chain(&projected)
-                        .filter_map(|k| k.split_once('\0')),
-                );
+                .chain(prior_pairs(&links, &projected));
             let junctions = self.junctions(nodes.iter().chain(&local), &owners, search);
-            let mut joins = bridge.with_controller(|wb| {
+            let joins = bridge.with_controller(|wb| {
                 origin.check(wb)?;
                 self.eligible_joins(
                     wb.vault.as_ref().context("No project")?,
                     &junctions,
                     &projected,
                     &versions,
+                    &links,
                 )
             })?;
-            let eligible: BTreeSet<_> = joins.iter().map(Pair::key).collect();
+            let eligible: BTreeSet<_> = joins
+                .iter()
+                .filter(|p| p.previous.is_none())
+                .map(Pair::key)
+                .collect();
             let available = |a: &str, b: &str| {
                 let id = key(a, b);
                 !self.progress.reviews.entries.contains_key(&id)
@@ -1349,22 +1311,23 @@ impl Queue {
                     && (!junctions.contains_key(&id) || eligible.contains(&id))
             };
             found.pairs.retain(|(a, b)| available(a, b));
-            joins.retain(|p| !existing.contains(&p.key()));
-            links.retain(|(a, b, relation)| *relation == "causes" || available(a, b));
+            let count = links.len();
+            links.retain(|(a, b, relation)| {
+                *relation == "causes"
+                    || available(a, b)
+                        && [a, b].into_iter().all(|id| {
+                            owners
+                                .get(*id)
+                                .is_none_or(|path| self.progress.files[path].can_link())
+                        })
+            });
             self.progress
                 .linking
                 .replan(graph, stamp, found, &links, &owners, &versions);
-            if !junctions.is_empty() {
-                for pair in self
-                    .progress
-                    .linking
-                    .plan
-                    .iter_mut()
-                    .flat_map(|p| &mut p.pending)
-                {
-                    if pair.previous.is_none() {
-                        pair.bind(&junctions);
-                    }
+            if let Some(plan) = &mut self.progress.linking.plan {
+                plan.links = count;
+                for pair in &mut plan.pending {
+                    pair.bind(&junctions);
                 }
             }
             // Search may have found the other occurrence outside an earlier
@@ -1406,8 +1369,6 @@ impl Queue {
                 .and_then(|p| p.stamp.as_deref())
                 .is_some_and(|key| bridge.organizer_index.coalescing(key));
         let scheduled = pairs.len();
-        self.fill_corrections(&nodes, &owners, &versions, &mut pairs);
-        pairs.retain(|pair| pair.correction.is_none() || !projected.contains(&pair.key()));
         if pairs.is_empty() || coalesce {
             if !current {
                 self.persist()?;
@@ -1481,21 +1442,6 @@ impl Queue {
         if !continuations.is_empty() {
             job["continuations"] = Value::Array(continuations);
         }
-        let changes: Vec<_> = pairs
-            .iter()
-            .filter_map(|p| {
-                let r = p.correction.as_ref().filter(|r| !r.summary.is_empty())?;
-                let previous = p.previous.as_deref().unwrap_or("none");
-                Some(json!({
-                    "from": r.effect, "target": r.cause,
-                    "summary": r.summary, "previous": previous,
-                    "source": self.progress.reviews.entries.get(&p.key()).and_then(|f| f.change())
-                }))
-            })
-            .collect();
-        if !changes.is_empty() {
-            job["corrections"] = Value::Array(changes);
-        }
         let batch = LinkClaim {
             extra: pairs.len() - scheduled,
             local: None,
@@ -1565,16 +1511,7 @@ impl Queue {
                 .remove(&key(&link.from, &link.target))
                 .context("Unknown or duplicate pair")?;
             // Recheck leases persisted by older hosts as well as today's plan.
-            if !pair.accepts(&link, manual)
-                || pair.previous.as_deref() == Some("causes")
-                || pair.correction.as_ref().is_some_and(|r| {
-                    r.suspended
-                        || r.deferred
-                        || r.decision != CorrectionDecision::Confirm
-                        || link.relation != "causes"
-                        || link.from != r.effect
-                })
-            {
+            if !pair.accepts(&link, manual) || pair.previous.as_deref() == Some("causes") {
                 unsettled.insert(pair.key());
                 continue;
             }
@@ -1583,7 +1520,9 @@ impl Queue {
                     witnesses.insert((pair.a.clone(), pair.b.clone()), via.clone());
                 }
             }
-            if let Some(old) = &pair.previous {
+            // A local connection replaces a verified generic link under
+            // the writer lock. Declining it leaves the link untouched.
+            if let Some(old) = pair.previous.as_ref().filter(|_| !manual) {
                 if *old == link.relation && (pair.a == link.from || *old == "links") {
                     continue;
                 }
@@ -1667,16 +1606,6 @@ impl Queue {
             task.remove_junctions(|k| reviewed.contains_key(k) && !unsettled.contains(k));
             task.state = state;
         }
-        let book = &mut self.progress.reviews;
-        for k in reviewed.keys() {
-            if unsettled.contains(k) {
-                if let Some(f) = book.entries.get_mut(k) {
-                    f.offered = true;
-                }
-            } else {
-                book.remove(k);
-            }
-        }
         let l = &mut self.progress.linking;
         l.failures.retain(|key, _| !reviewed.contains_key(key));
         if let Some(joins) = &mut l.joins {
@@ -1704,6 +1633,11 @@ impl Queue {
             // Leave the old revision stale so the next poll reranks them.
             if before.graph == plan.graph && after.graph == expected {
                 plan.graph = after.graph;
+                // A reviewed cross-note edge cannot change the local
+                // witnesses of another pair. Reuse their cached index.
+                if let Some(joins) = l.joins.as_mut().filter(|j| j.graph == before.graph) {
+                    joins.graph = after.graph;
+                }
             }
         }
         for link in retired {
@@ -1749,11 +1683,21 @@ impl Queue {
     }
 }
 
+fn prior_pairs<'a>(
+    links: &'a [(&'a str, &'a str, &'a str)],
+    projected: &'a BTreeSet<String>,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    links
+        .iter()
+        .filter_map(|&(a, b, r)| (r != "causes").then_some((a, b)))
+        .chain(projected.iter().filter_map(|k| k.split_once('\0')))
+}
+
 fn cross_links<'a>(
-    nodes: &'a [OrganizerContextNode],
+    nodes: impl IntoIterator<Item = &'a OrganizerContextNode> + Clone,
     owners: &BTreeMap<String, String>,
 ) -> Vec<(&'a str, &'a str, &'a str)> {
-    let visible: BTreeSet<_> = nodes.iter().map(|n| &n.id).collect();
+    let visible: BTreeSet<_> = nodes.clone().into_iter().map(|n| &n.id).collect();
     let mut seen = BTreeSet::new();
     let mut pairs = Vec::new();
     for n in nodes {
@@ -1879,7 +1823,7 @@ fn settling_one_branch_blocks_the_opposite_crossing_but_not_a_second_effect() {
     let hits = [("x", "b2"), ("b1", "y"), ("b1", "z")];
     let junctions = queue.junctions(&nodes, &owners, hits);
     let open = |q: &mut Queue, held: &BTreeSet<_>| {
-        q.eligible_joins(&vault, &junctions, held, &versions)
+        q.eligible_joins(&vault, &junctions, held, &versions, &[])
             .unwrap()
             .into_iter()
             .map(|p| p.a)
@@ -1930,7 +1874,7 @@ fn junctions_use_only_spare_batch_slots_without_revisiting_decisions() {
         let mut batch = vec![normal.clone(); count];
         let junctions = queue.junctions(&nodes, &owners, []);
         let joins = queue
-            .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions)
+            .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions, &[])
             .unwrap();
         assert_eq!(joins.len(), 2, "both remain locally reviewable");
         queue.fill_junctions(&joins, &mut batch);
@@ -1959,7 +1903,7 @@ fn junctions_use_only_spare_batch_slots_without_revisiting_decisions() {
     let mut batch = vec![normal];
     let junctions = queue.junctions(&nodes, &owners, []);
     let joins = queue
-        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions)
+        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions, &[])
         .unwrap();
     queue.fill_junctions(&joins, &mut batch);
     assert_eq!(batch.len(), 1);
@@ -1991,7 +1935,7 @@ fn later_reports_cannot_lend_an_ambiguous_or_corrected_step_to_an_earlier_juncti
     // Each candidate was unique when its own note was processed.
     let junctions = queue.junctions(&nodes, &owners, []);
     let joins = queue
-        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions)
+        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions, &[])
         .unwrap();
     queue.fill_junctions(&joins, &mut batch);
     assert_eq!(batch.len(), 1);
@@ -2008,7 +1952,7 @@ fn later_reports_cannot_lend_an_ambiguous_or_corrected_step_to_an_earlier_juncti
     assert_eq!(first.review.len(), 2);
     let junctions = queue.junctions(&nodes, &owners, []);
     let joins = queue
-        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions)
+        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions, &[])
         .unwrap();
     queue.fill_junctions(&joins, &mut batch);
     assert_eq!(batch.len(), 2);
@@ -2107,7 +2051,7 @@ fn a_conflicting_incident_cannot_be_leased_via_an_unrelated_search_hit() {
     assert!(!junctions.contains_key(&key("d", "a")));
     let mut batch = vec![Pair::new("d".into(), "a".into(), &versions)];
     let joins = queue
-        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions)
+        .eligible_joins(&vault, &junctions, &BTreeSet::new(), &versions, &[])
         .unwrap();
     queue.fill_junctions(&joins, &mut batch);
     assert_eq!(batch.len(), 1);

@@ -301,6 +301,15 @@ impl WorkbenchController {
         target: impl Into<WhatIfTarget<'a>>,
         case_id: Option<String>,
     ) -> Result<WorkbenchHudSnapshot> {
+        self.promote_with_origin(target, case_id, false)
+    }
+
+    pub fn promote_with_origin<'a>(
+        &mut self,
+        target: impl Into<WhatIfTarget<'a>>,
+        case_id: Option<String>,
+        via_agent: bool,
+    ) -> Result<WorkbenchHudSnapshot> {
         let target = target.into();
         let branch_id = target.branch_id;
         let normalized_branch = if branch_id.starts_with("what-if/") || branch_id == "main" {
@@ -312,14 +321,15 @@ impl WorkbenchController {
         // transaction, even when the overlay is hidden or another case is open.
         let target_case = case_id.unwrap_or_default();
         let vault = self.require_vault_mut()?;
-        let upsert = vault.promote_what_if_branch(
-            WhatIfTarget {
-                branch_id: &normalized_branch,
-                ..target
-            },
-            &target_case,
-            "what-if:promote",
-        )?;
+        let target = WhatIfTarget {
+            branch_id: &normalized_branch,
+            ..target
+        };
+        let upsert = if via_agent {
+            vault.promote_what_if_from_tool(target, &target_case)?
+        } else {
+            vault.promote_what_if_branch(target, &target_case, "what-if:promote")?
+        };
         let next_scene = vault.compute_layout(true, true)?;
         self.active_file_path = upsert.file_path;
         self.active_branch_id = "main".to_string();

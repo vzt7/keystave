@@ -253,6 +253,7 @@ test("user action tools send the workbench's own commands", async () => {
   await byName("keystave_create_document").execute("2", { kind: "case", id: "c-1", title: "新案卷" });
   await byName("keystave_extract_source").execute("3", { source_path: "sources/s.md", target_case_id: "c-1", excerpt: "一段" });
   await byName("keystave_manage_what_if").execute("4", { action: "delete_step", branch_id: "what-if/a", node_id: "#w-1" });
+  await byName("keystave_manage_what_if").execute("4a", { action: "promote", branch_id: "what-if/a", case_id: "c-1" });
   await byName("keystave_undo").execute("5", { mutation_id: "mut-9" });
   assert.deepEqual(shown, [
     ["switch_branch", "what-if/a"],
@@ -263,7 +264,8 @@ test("user action tools send the workbench's own commands", async () => {
     ["create_markdown_file", { case_id: "c-1", title: "新案卷" }],
     ["extract_from_source_to_case", { source_path: "sources/s.md", case_id: "c-1", raw_excerpt: "一段" }],
     ["delete_what_if_node", { branch_id: "what-if/a", node_id: "w-1" }],
-    ["undo_last_mutation", { mutation_id: "mut-9" }],
+    ["promote_what_if_branch", { via_agent: true, branch_id: "what-if/a", case_id: "c-1" }],
+    ["undo_last_mutation", { via_agent: true, mutation_id: "mut-9" }],
   ]);
   await assert.rejects(byName("keystave_manage_what_if").execute("6", { action: "discard" }), /what-if/);
 });

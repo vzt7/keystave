@@ -1105,7 +1105,7 @@ impl TauriHostBridge {
             "undo_last_mutation" => {
                 let p: ipc_payloads::UndoLastMutationPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let res = wb.undo_last_mutation(p.mutation_id)?;
+                let res = wb.undo_with_origin(p.mutation_id, p.via_agent.unwrap_or_default())?;
                 if let Ok(mut queue) = organizer::open(wb, None) {
                     queue.follow_undo(wb, &res.undo.mutation_id)?;
                 }
@@ -1390,12 +1390,13 @@ impl TauriHostBridge {
                     p.branch_id.as_deref(),
                     p.branch_slug.as_deref(),
                 )?;
-                let snap = wb.promote_what_if_branch(
+                let snap = wb.promote_with_origin(
                     keystave_core::WhatIfTarget {
                         branch_id,
                         generation_id: p.generation_id.as_deref(),
                     },
                     p.case_id,
+                    p.via_agent.unwrap_or_default(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }

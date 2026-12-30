@@ -333,9 +333,15 @@ impl GraphDb {
             let identity = retained.get(&node.id);
             let (path, anchor) = citation.rsplit_once('#').unwrap_or((citation, ""));
             tx.prepare_cached(
-                "INSERT INTO cause_points(id,path,case_id,anchor,identity) VALUES (?1,?2,?3,?4,?5)",
+                "INSERT INTO cause_points(id,path,case_id,anchor,identity,label) VALUES (?1,?2,?3,?4,?5,?6)",
             )?
-            .execute(params![node.id, path, case_id, anchor, identity])?;
+            .execute(params![node.id, path, case_id, anchor, identity, crate::ast::summary_text(&node.content)])?;
+            for item in &node.inactive_causes {
+                tx.prepare_cached(
+                    "INSERT OR IGNORE INTO cause_reservations(effect,cause) VALUES (?1,?2)",
+                )?
+                .execute(params![node.id, item.cause])?;
+            }
             // A pending assertion keeps all its reporting sources.
             for (cause, sources) in &node.cause_sources {
                 for (citation, stamp) in sources {

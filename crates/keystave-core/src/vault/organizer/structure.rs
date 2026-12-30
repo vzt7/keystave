@@ -241,7 +241,10 @@ impl Structure {
                     // A physical wrap can split a report identifier or an
                     // assertion. A bare title cannot split a directed claim.
                     let joined = format!("{text}{}", self.prose[i + 1].trim());
-                    if !is_caption || super::assertions::is_statement(&joined) {
+                    if !is_caption
+                        || super::assertions::is_statement(text)
+                        || super::assertions::is_statement(&joined)
+                    {
                         scope = Scope::event(&joined);
                         is_caption = false;
                     }

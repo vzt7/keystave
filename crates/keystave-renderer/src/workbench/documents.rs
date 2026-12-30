@@ -122,10 +122,26 @@ impl WorkbenchController {
 
     /// IPC 7: `undo_last_mutation({ mutation_id?: string })`
     pub fn undo_last_mutation(&mut self, mutation_id: Option<String>) -> Result<UndoRefreshResult> {
+        self.undo_with_origin(mutation_id, false)
+    }
+
+    pub fn undo_with_origin(
+        &mut self,
+        mutation_id: Option<String>,
+        via_agent: bool,
+    ) -> Result<UndoRefreshResult> {
         let start = Instant::now();
         let branch = self.active_branch_id.clone();
         let vault = self.require_vault_mut()?;
-        let undo = vault.undo_in_branch(mutation_id.as_deref(), &branch)?;
+        let undo = if via_agent {
+            let id = mutation_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("Missing tool mutation id"))?;
+            vault.undo_from_tool(id, &branch)?
+        } else {
+            vault.undo_in_branch(mutation_id.as_deref(), &branch)?
+        };
         let removed_branch =
             branch != "main" && !vault.db().what_if_branch_ids()?.contains(&branch);
         let next_scene = vault.compute_layout(true, true)?;

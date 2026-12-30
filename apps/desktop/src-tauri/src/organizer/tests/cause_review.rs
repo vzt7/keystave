@@ -44,6 +44,15 @@ fn proposed_direction(
     source: &str,
     reverse: bool,
 ) -> Result<(Desktop, String, String)> {
+    proposed_relation(first_text, source, reverse, "causes")
+}
+
+fn proposed_relation(
+    first_text: &str,
+    source: &str,
+    reverse: bool,
+    relation: &str,
+) -> Result<(Desktop, String, String)> {
     let desk = Desktop::new();
     fs::create_dir_all(desk.root.join("Inbox"))?;
     desk.bridge
@@ -68,7 +77,7 @@ fn proposed_direction(
     };
     desk.send(
         json!({"action":"apply","token":link["token"],"proposal":{"decisions":[
-            {"from":from,"target":target,"relation":"causes"}
+            {"from":from,"target":target,"relation":relation}
         ]}}),
     )?;
     Ok((desk, cause.to_owned(), effect.to_owned()))
@@ -569,6 +578,28 @@ fn external_undo_reopens_only_the_restored_version_even_after_a_second_undo() ->
         )?;
         // This writer has no access to the desktop queue or its undo handler.
         let mut other = Vault::open(&desk.root)?;
+        let id:String=other.db().connection().query_row(
+            "SELECT mutation_id FROM mutation_log WHERE source_channel='organizer' ORDER BY rowid DESC LIMIT 1",
+            [],|r|r.get(0)
+        )?;
+        let before = fs::read(desk.root.join(GRAPH))?;
+        let error = desk
+            .bridge
+            .dispatch_current(
+                "undo_last_mutation",
+                json!({"mutation_id":id,"via_agent":true}),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("causal decision"), "{error}");
+        let error = keystave_core::mcp::dispatch_tool_call(
+            &mut other,
+            "keystave_undo",
+            json!({"mutation_id":id,"via_agent":false}),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("causal decision"), "{error}");
+        assert_eq!(fs::read(desk.root.join(GRAPH))?, before);
+        // A person can still revert this exact decision.
         other.undo()?;
         let row = || -> Result<Value> {
             Ok(desk.send(json!({"action":"status"}))?["result"]["review"][0].clone())
@@ -1040,6 +1071,54 @@ fn an_idle_continuation_can_be_decided_once_without_a_model_batch() -> Result<()
 }
 
 #[test]
+fn a_tool_cannot_republish_a_rejected_crossing_or_a_copy() -> Result<()> {
+    let desk = continuation(false)?;
+    let row = desk.send(json!({"action":"pause"}))?["result"]["review"][0].take();
+    desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"reject"}))?;
+    desk.bridge.with_controller(|wb| {
+        let v = wb.vault.as_mut().unwrap();
+        let effect = &row["effect"]["id"];
+        let case: String = v.db().connection().query_row(
+            "SELECT case_id FROM nodes WHERE id=?1",
+            [effect.as_str().unwrap()],
+            |r| r.get(0),
+        )?;
+        let adjacent = &row["via"]["id"];
+        let first = &row["cause"]["id"];
+        let parent = v
+            .organizer_graph()?
+            .into_iter()
+            .find(|p| p.content == INCIDENT[1])
+            .unwrap()
+            .id;
+        for args in [
+            json!({"case_id":case,"nodes":[{"id":effect,"kind":"fact","content":INCIDENT[3],
+                "causes":[adjacent,first]}]}),
+            json!({"case_id":case,"nodes":[{"id":adjacent,"kind":"fact","content":INCIDENT[2],
+                "causes":[parent]}]}),
+            json!({"case_id":"manual","nodes":[{"id":"copy","kind":"fact","content":INCIDENT[3],
+                "sources":row["effect"]["sources"],"supports":[first]}]}),
+        ] {
+            let err = keystave_core::mcp::dispatch_tool_call_with_channel(
+                v,
+                "keystave_upsert",
+                args,
+                "agent",
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("causal review"), "{err}");
+        }
+        Ok(())
+    })?;
+    assert!(!reachable(&desk)?);
+    assert_eq!(
+        desk.send(json!({"action":"status"}))?["result"]["review"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[test]
 fn undo_reopens_the_connected_pair_but_never_an_explicit_rejection() -> Result<()> {
     let desk = continuation(false)?;
     let action = |row: &Value, decision: &str| {
@@ -1218,5 +1297,304 @@ fn a_denial_in_the_other_note_blocks_only_the_new_continuation() -> Result<()> {
     assert!(resolve("connect").is_err());
     assert_eq!(resolve("reject")?["result"]["review"], json!([]));
     assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+    Ok(())
+}
+
+#[test]
+fn a_new_direct_statement_can_be_decided_without_another_model_batch() -> Result<()> {
+    for (old, decision) in [
+        ("supports", "skip"),
+        ("depends_on", "skip"),
+        ("none", "keep"),
+        ("links", "keep"),
+        ("links", "withdraw"),
+        ("causes", "withdraw"),
+    ] {
+        let (desk, cause, effect) = proposed_relation(
+            "甲厂事故 125：水压下降。",
+            "甲厂事故 125：保护停机。",
+            false,
+            old,
+        )?;
+        let edited = "甲厂事故 125：水压下降导致保护停机。";
+        let change = |text| -> Result<Value> {
+            let job = select(&desk, "stop.md", text)?;
+            let mut node = point(&effect, EFFECT);
+            node["edges"] = json!([{"relation":"causes","target":cause}]);
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[node]}}))
+        };
+        let before = change(edited)?;
+        if decision == "skip" {
+            assert_eq!(before["result"]["review"], json!([]));
+            continue;
+        }
+        let row = &before["result"]["review"][0];
+        assert_eq!(row["cause"]["id"], cause, "{before}");
+        assert_eq!(row["effect"]["id"], effect);
+        assert!(row["change"].is_null());
+        assert!(row["id"].is_string());
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        let verdict = json!({"action":"resolve_cause","token":row["id"],"decision":decision});
+        let resolved = desk.send(verdict.clone())?;
+        assert_eq!(resolved["result"]["review"], json!([]));
+        assert!(desk.send(verdict).is_err());
+        let replay = change(&format!("{edited}\n\n附录。"))?;
+        assert_eq!(replay["result"]["review"], json!([]));
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        let links = desk.send(json!({"action":"preview"}))?["result"]["links"].take();
+        if decision == "keep" {
+            assert_eq!(links.as_array().unwrap().len(), 1);
+            assert_eq!(links[0]["relation"], "causes");
+        } else {
+            if old == "links" {
+                assert_eq!(links.as_array().unwrap().len(), 1);
+                assert_eq!(links[0]["relation"], "links");
+            } else {
+                assert_eq!(links, json!([]));
+            }
+            assert!(fs::read_to_string(desk.root.join(GRAPH))?
+                .contains(&format!("@cause-review: #{cause} withdrawn ")));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_ordinary_link_can_be_upgraded_without_masking_or_forcing_a_handoff() -> Result<()> {
+    for (decision, reverse) in [("connect", false), ("connect", true), ("reject", false)] {
+        let desk = Desktop::new();
+        fs::create_dir_all(desk.root.join("Inbox"))?;
+        desk.bridge
+            .dispatch_current("configure_byok_provider", provider())?;
+        desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+        let first = select(
+            &desk,
+            "first.md",
+            "甲厂事故 125 记录：控制柜接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。",
+        )?;
+        desk.send(json!({"action":"apply","token":first["token"],"proposal":{"nodes":chain(&INCIDENT[..3])}}))?;
+        let second = select(&desk, "next.md", "甲厂事故 125 补录：声光报警。")?;
+        let cause = point_id(&second, INCIDENT[2]);
+        let mut alarm = point("n3", INCIDENT[3]);
+        alarm["topic"] = json!("故障报告");
+        alarm["edges"] = json!([{"relation":"links","target":cause}]);
+        desk.send(json!({"action":"apply","token":second["token"],"proposal":{"nodes":[alarm]}}))?;
+        let link = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+        let effect = point_id(&link, INCIDENT[3]);
+        let (from, target) = if reverse {
+            (cause, effect)
+        } else {
+            (effect, cause)
+        };
+        desk.send(json!({"action":"apply","token":link["token"],"proposal":{"decisions":[{"from":from,"target":target,"relation":"links"}]}}))?;
+        let job = select(&desk, "next.md", "甲厂事故 125 补录：PLC断电导致声光报警。")?;
+        let mut local = chain(&INCIDENT[2..]);
+        local[1]["key"] = json!(effect);
+        let got =
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":local}}))?;
+        let row = &got["result"]["review"][0];
+        assert_eq!(row["cause"]["id"], cause, "{got}");
+        assert_eq!(row["effect"]["id"], effect);
+        assert!(row["via"].is_object());
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":decision}))?;
+        let links = desk.send(json!({"action":"preview"}))?["result"]["links"].take();
+        assert_eq!(links.as_array().unwrap().len(), 1);
+        assert_eq!(
+            links[0]["relation"],
+            if decision == "connect" {
+                "causes"
+            } else {
+                "links"
+            }
+        );
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        assert_eq!(
+            desk.send(json!({"action":"status"}))?["result"]["review"],
+            json!([])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_appended_statement_binds_the_review_and_expires_on_either_denial() -> Result<()> {
+    const OLD: &str = "甲厂事故 125：保护停机。";
+    const CAUSE_NOTE: &str = "甲厂事故 125：水压下降。";
+    const DIRECT: &str = "甲厂事故 125：水压下降导致保护停机。";
+    const DENIAL: &str = "甲厂事故 125 更正：水压下降与保护停机无关。";
+    for (first, last, correction, action) in [
+        (2, 2, false, "keep"),
+        (1, 2, false, "withdraw"),
+        (1, 1, true, "keep"),
+        (1, 1, false, "keep"),
+        (1, 1, true, "peer"),
+        (2, 2, false, "deny"),
+        (2, 2, false, "other"),
+    ] {
+        let (desk, cause, effect) = proposed_relation(CAUSE_NOTE, OLD, false, "none")?;
+        let line = if action == "other" {
+            "乙厂事故 126：水压下降导致保护停机。"
+        } else {
+            DIRECT
+        };
+        let text = format!("{OLD}\n{line}");
+        let apply = |text: &str| -> Result<Value> {
+            let job = select(&desk, "stop.md", text)?;
+            let mut node = point(&effect, EFFECT);
+            node["line_start"] = json!(first);
+            node["line_end"] = json!(last);
+            let mut proposal = json!({"nodes":[node]});
+            if correction {
+                proposal["corrections"] = json!([{"from":effect,"target":cause,"decision":"confirm",
+                    "line_start":2,"line_end":2,"summary":"确认关系"}]);
+            } else {
+                proposal["nodes"][0]["edges"] = json!([{"relation":"causes","target":cause}]);
+            }
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":proposal}))
+        };
+        let result = apply(&text)?;
+        if action == "other" {
+            assert_eq!(result["result"]["review"], json!([]));
+            continue;
+        }
+        let row = &result["result"]["review"][0];
+        assert_eq!(row["effect"]["id"], effect, "{action} {result}");
+        assert!(row["change"].is_null());
+        let detail = desk
+            .send(json!({"action":"review_passages","reason":row["reason"],"token":row["id"]}))?;
+        assert_eq!(detail["result"]["complete"], true);
+        assert!(
+            detail["result"]["passages"]["sources/Inbox/stop.md#L2"]
+                .as_str()
+                .is_some_and(|s| s.contains(DIRECT)),
+            "{detail}"
+        );
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+        let keep = json!({"action":"resolve_cause","token":row["id"],"decision":"keep"});
+        if matches!(action, "deny" | "peer") {
+            let update = if action == "peer" {
+                let peer = select(&desk, "pressure.md", &format!("{CAUSE_NOTE}\n{DENIAL}"))?;
+                desk.send(json!({"action":"apply","token":peer["token"],"proposal":{"nodes":[point(&cause,CAUSE)]}}))?
+            } else {
+                apply(&format!("{text}\n{DENIAL}"))?
+            };
+            assert_eq!(update["result"]["review"], json!([]), "{action} {update}");
+            assert!(desk.send(keep).is_err());
+        } else {
+            desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":action}))?;
+            let links = desk.send(json!({"action":"preview"}))?["result"]["links"].take();
+            if action == "keep" {
+                assert_eq!(links[0]["relation"], "causes", "{links}");
+                // Revoke the extra evidence while the observation stays intact.
+                desk.bridge.with_controller(|wb| {
+                    Ok(wb.vault.as_mut().unwrap().save_source_document(
+                        "sources/Inbox/stop.md",
+                        OLD,
+                        None,
+                        "editor-cm6",
+                    )?)
+                })?;
+            } else {
+                let replay = apply(&format!("{text}\n附录。"))?;
+                assert_eq!(replay["result"]["review"], json!([]));
+            }
+        }
+        assert_eq!(
+            desk.send(json!({"action":"preview"}))?["result"]["links"],
+            json!([]),
+            "{action}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pending_statement_moves_with_its_report_but_cannot_borrow_another_incident() -> Result<()> {
+    let (desk, cause, effect) = proposed_relation(
+        "甲厂事故 125：水压下降。",
+        "甲厂事故 125：保护停机。",
+        false,
+        "none",
+    )?;
+    let append = |suffix: &str, propose: bool| -> Result<Value> {
+        let job = select(
+            &desk,
+            "stop.md",
+            &format!("甲厂事故 125：保护停机。\n{suffix}"),
+        )?;
+        let mut n = point(&effect, EFFECT);
+        if propose {
+            n["edges"] = json!([{"relation":"causes","target":cause}]);
+        }
+        Ok(
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[n]}}))?
+                ["result"]["review"]
+                .take(),
+        )
+    };
+    let original = append("甲厂事故 125：水压下降导致保护停机。", true)?;
+    let shifted = append("说明。\n甲厂事故 125：**水压下降**导致保护停机。", false)?;
+    let token = &shifted[0]["id"];
+    assert!(original[0]["id"].is_string() && token.is_string());
+    assert_ne!(token, &original[0]["id"]);
+    assert_eq!(
+        shifted[0]["effect"]["sources"],
+        json!(["sources/Inbox/stop.md#L1", "sources/Inbox/stop.md#L3"])
+    );
+    assert_eq!(
+        append("说明。\n乙厂事故 126：水压下降导致保护停机。", false)?,
+        json!([])
+    );
+    assert!(desk
+        .send(json!({"action":"resolve_cause","token":token,"decision":"keep"}))
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn a_sandbox_cannot_launder_a_withdrawal_during_tool_promotion() -> Result<()> {
+    for conclusion in [EFFECT, "启用备用泵"] {
+        let (desk, cause, _) = proposed("水压下降与保护停机无关。")?;
+        let review = desk.send(json!({"action":"status"}))?["result"]["review"][0].take();
+        desk.send(json!({"action":"resolve_cause","token":review["id"],"decision":"withdraw"}))?;
+        let case = "organized-notes";
+        let branch = "what-if/alt";
+        let command = |name: &str, payload: Value| desk.bridge.dispatch_current(name, payload);
+        command(
+            "create_what_if_branch",
+            json!({"branch_slug":"alt","case_id":case,"pivot_node_id":cause,"title":"测试","decision_content":"演练"}),
+        )?;
+        let generation = desk.bridge.with_controller(|wb| {
+            Ok(wb.vault.as_ref().unwrap().db().connection().query_row(
+                "SELECT generation_id FROM branches WHERE branch_id=?1",
+                [branch],
+                |r| r.get::<_, String>(0),
+            )?)
+        })?;
+        command(
+            "upsert_what_if_nodes",
+            json!({"branch_id":branch,"case_id":case,"generation_id":generation,"nodes":[
+                {"id":"alt-a","kind":"fact","content":CAUSE,"sources":["sources/Inbox/pressure.md#L1"]},
+                {"id":"alt-b","kind":"fact","content":conclusion,"sources":["sources/Inbox/stop.md#L1"],"causes":["alt-a"]}
+            ]}),
+        )?;
+        let graph = desk.root.join(GRAPH);
+        let sandbox = desk.root.join(".keystave/what-if/alt.md");
+        let before = (fs::read(&graph)?, fs::read(&sandbox)?);
+        let result = command(
+            "promote_what_if_branch",
+            json!({"branch_id":branch,"case_id":case,"generation_id":generation,"via_agent":true}),
+        );
+        if conclusion == EFFECT {
+            let error = result.unwrap_err();
+            assert!(error.to_string().contains("causal review"), "{error}");
+            assert_eq!((fs::read(graph)?, fs::read(sandbox)?), before);
+        } else {
+            result?;
+            assert!(fs::read_to_string(graph)?.contains(conclusion));
+            assert!(!sandbox.exists());
+        }
+    }
     Ok(())
 }

@@ -183,6 +183,214 @@ fn a_local_replay_cannot_reverse_or_retype_a_withdrawn_pair() {
 }
 
 #[test]
+fn tools_and_local_copies_respect_a_reviewed_cross_note_claim() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let text = format!("{REPEAT}\n{DENIAL}");
+    let mut states = States::new();
+    for (path, src, name) in [(OWNER, REDUCED, LABELS[1]), (SECOND, &text, LABELS[2])] {
+        v.create_source_document(path, src).unwrap();
+        let result = v
+            .apply_organizer(path, src, &Default::default(), plan(&["x"], &[name]))
+            .unwrap();
+        states.insert(path.into(), result.state);
+    }
+    let cause = states[OWNER].node_ids().pop().unwrap();
+    let effect = states[SECOND].node_ids().pop().unwrap();
+    let versions = v
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|n| (n.id.clone(), organizer_revision(n)))
+        .collect();
+    let link = keystave_core::vault::OrganizerLink {
+        from: effect.clone(),
+        target: cause.clone(),
+        relation: "causes".into(),
+    };
+    let mut states = v
+        .apply_organizer_links(&states, &versions, &[link])
+        .unwrap();
+    let case: String = v
+        .db()
+        .connection()
+        .query_row("SELECT case_id FROM nodes WHERE id=?1", [&effect], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let copied = |a: &str, b: &str| {
+        serde_json::json!({
+            "case_id": "other",
+            "nodes": [
+                {"id":"new-a","kind":"fact","content":LABELS[1],"sources":[format!("{a}#L1")]},
+                {"id":"new-b","kind":"fact","content":"PLC 断电","sources":[format!("{b}#L1-L1")],"causes":["new-a"]},
+            ]
+        })
+    };
+    for status in ["suspended", "withdrawn"] {
+        if status == "withdrawn" {
+            decide(&mut v, &mut states, false);
+        }
+        for id in [&effect, &cause] {
+            let args = serde_json::json!({"case_id":case,"target_node_id":format!("#{id}")});
+            let err = keystave_core::mcp::dispatch_tool_call(&mut v, "keystave_invalidate", args)
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("extracted point"),
+                "{status}: {err}"
+            );
+        }
+        for (id, target, relation) in [(&effect, &cause, "causes"), (&cause, &effect, "supports")] {
+            let args = serde_json::json!({"case_id":case,"nodes":[{"kind":"fact","id":id,
+                "content":"replay", (relation):[format!("#{target}")]}]});
+            for channel in ["agent", "mcp"] {
+                let err = keystave_core::mcp::dispatch_tool_call_with_channel(
+                    &mut v,
+                    "keystave_upsert",
+                    args.clone(),
+                    channel,
+                )
+                .unwrap_err();
+                assert!(err.to_string().contains("causal review"), "{status}: {err}");
+            }
+        }
+        for src in [OWNER, SECOND] {
+            let mut copy = copied(src, SECOND);
+            // The decisive citation may follow an unrelated reference.
+            if src == OWNER {
+                copy["nodes"][1]["sources"] =
+                    serde_json::json!([format!("{OWNER}#L1"), format!("{SECOND}#L1-L1")]);
+            }
+            let err = keystave_core::mcp::dispatch_tool_call(&mut v, "keystave_upsert", copy)
+                .unwrap_err();
+            assert!(err.to_string().contains("causal review"), "{status}: {err}");
+        }
+    }
+    verify_tool_replays(&mut v, &case, &cause, &effect, copied(OWNER, SECOND));
+    let text = format!("{text}\n\n补充说明。");
+    v.save_source_document(SECOND, &text, None, "editor-cm6")
+        .unwrap();
+    let result = v
+        .apply_organizer(
+            SECOND,
+            &text,
+            &states[SECOND],
+            plan(&["new", "alias"], &["保险丝熔断", "PLC 断电"]),
+        )
+        .unwrap();
+    assert_eq!(result.aliases["alias"], effect);
+    let replay = v
+        .apply_organizer(
+            SECOND,
+            &text,
+            &result.state,
+            plan(&["again", "copy"], &LABELS[1..]),
+        )
+        .unwrap();
+    assert_eq!(replay.aliases["copy"], effect);
+    assert!(replay.candidates.is_empty());
+    assert!(result.candidates.is_empty());
+    assert_eq!(v.organizer_projected_review_count().unwrap(), 0);
+    assert!(v.db().grounds_of("main", &effect).unwrap().is_empty());
+    v.rebuild().unwrap();
+    assert!(v.db().grounds_of("main", &effect).unwrap().is_empty());
+    let other = "sources/other.md";
+    v.create_source_document(other, &REPEAT.replace("甲厂事故125", "甲厂事故126"))
+        .unwrap();
+    keystave_core::mcp::dispatch_tool_call(&mut v, "keystave_upsert", copied(other, other))
+        .unwrap();
+}
+
+fn verify_tool_replays(
+    v: &mut Vault,
+    case: &str,
+    cause: &str,
+    effect: &str,
+    copy: serde_json::Value,
+) {
+    // A tool can write only one side per turn. The next call may omit
+    // the citations, but the final assertion still has both anchors.
+    use keystave_core::mcp::dispatch_tool_call;
+    use serde_json::json;
+    let mut separate = copy.clone();
+    separate["nodes"][1]["causes"] = json!([]);
+    dispatch_tool_call(v, "keystave_upsert", separate).unwrap();
+    let claim = |id: &str, target: &str| {
+        json!({"case_id":"other","nodes":[
+            {"kind":"fact","id":id,"content":if id=="new-b" { "PLC 断电" } else { LABELS[1] },"supports":[target]}
+        ]})
+    };
+    for args in [
+        claim("new-b", "new-a"),
+        claim("new-a", "new-b"),
+        claim("new-b", cause),
+        json!({"case_id":case,"nodes":[{"id":effect,"kind":"fact","content":LABELS[2],"causes":["new-a"]}]}),
+        json!({"case_id":case,"case_meta":{"tags":[]}}),
+        json!({"case_id":case,"promote_node_ids":[effect]}),
+    ] {
+        let err = dispatch_tool_call(v, "keystave_upsert", args.clone()).unwrap_err();
+        assert!(err.to_string().contains("causal review"), "{args} {err}");
+    }
+    for cite in [format!("{SECOND}#L1-L2"), SECOND.to_owned()] {
+        let mut copy = copy.clone();
+        copy["nodes"][1]["sources"] = json!([cite]);
+        copy["nodes"][1]["content"] = json!("**PLC 断电**。");
+        assert!(dispatch_tool_call(v, "keystave_upsert", copy).is_err());
+    }
+    v.rebuild().unwrap();
+    assert!(dispatch_tool_call(v, "keystave_upsert", claim("new-a", "new-b")).is_err());
+
+    // Reopen a projection from before the auxiliary index existed.
+    let root = v.root().to_owned();
+    let path = root.join(format!(".keystave/cases/{case}.md"));
+    let before = std::fs::read(&path).unwrap();
+    let recorded = || std::fs::read_to_string(root.join("second report.md")).unwrap();
+    let original = recorded();
+    v.db()
+        .connection()
+        .execute_batch("DROP TABLE cause_reservations")
+        .unwrap();
+    *v = Vault::open(&root).unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    for source in [None, Some(format!("{SECOND}#L2"))] {
+        if source.is_some() {
+            v.save_source_document(SECOND, &format!("说明。\n{original}"), None, "editor-cm6")
+                .unwrap();
+        }
+        let args = json!({"case_id":"other","nodes":[{"id":"fresh","kind":"fact","content":"PLC 断电",
+            "sources":source.into_iter().collect::<Vec<_>>(),"causes":[cause]}]});
+        let err = dispatch_tool_call(v, "keystave_upsert", args).unwrap_err();
+        assert!(err.to_string().contains("causal review"), "{err}");
+    }
+    v.save_source_document(OWNER, &format!("说明。\n{REDUCED}"), None, "editor-cm6")
+        .unwrap();
+    let mut moved = copy.clone();
+    for (n, src) in moved["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip([OWNER, SECOND])
+    {
+        n["sources"] = json!([format!("{src}#L2")]);
+    }
+    assert!(dispatch_tool_call(v, "keystave_upsert", moved).is_err());
+    v.save_source_document(OWNER, REDUCED, None, "editor-cm6")
+        .unwrap();
+    let other = REPEAT.replace("甲厂事故125", "甲厂事故126");
+    v.save_source_document(SECOND, &format!("{original}\n{other}"), None, "editor-cm6")
+        .unwrap();
+    let mut other = copy;
+    for n in other["nodes"].as_array_mut().unwrap() {
+        n["sources"] = json!([format!("{SECOND}#L3")]);
+    }
+    let saved = dispatch_tool_call(v, "keystave_upsert", other).unwrap();
+    v.undo_mutation(Some(saved["mutation_id"].as_str().unwrap()))
+        .unwrap();
+    v.save_source_document(SECOND, &original, None, "editor-cm6")
+        .unwrap();
+}
+
+#[test]
 fn replaying_a_report_cannot_clone_a_disputed_or_withdrawn_hop() {
     for withdraw in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
@@ -911,4 +1119,104 @@ fn a_revised_deferred_report_moves_to_the_case_only_when_authorized() {
     std::fs::remove_file(tmp.path().join("second report.md")).unwrap();
     v.sync_causal_sources(&[SECOND.to_owned()]).unwrap();
     assert!(!connected(&v, &ids));
+}
+
+#[test]
+fn undoing_a_separate_manual_case_cannot_republish_a_withdrawn_hop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (_, mut states) = accounts(&mut v, &[SECOND]);
+    let mut doc:keystave_core::vault::UpsertCaseRequest=serde_json::from_value(serde_json::json!({
+      "case_id":"archive","nodes":[
+        {"id":"copy-a","kind":"fact","content":LABELS[1],"sources":[format!("{OWNER}#L1")]},
+        {"id":"copy-b","kind":"fact","content":LABELS[2],"sources":[format!("{OWNER}#L1")],"causes":["copy-a"]}
+      ]
+    })).unwrap();
+    v.upsert(&doc, "editor").unwrap();
+    doc.nodes[1].causes.clear();
+    doc.allow_replace_edges = true;
+    let deletion = v.upsert(&doc, "editor").unwrap().mutation_id;
+    v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+        .unwrap();
+    report(&mut v, &mut states, SECOND, DENIAL);
+    decide(&mut v, &mut states, false);
+    let path = tmp.path().join(".keystave/cases/archive.md");
+    let before = std::fs::read(&path).unwrap();
+    let error = keystave_core::mcp::dispatch_tool_call(
+        &mut v,
+        "keystave_undo",
+        serde_json::json!({"mutation_id":deletion}),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("causal review"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    // Ordinary history on the same case still works.
+    doc.nodes[0].content = "独立记录".into();
+    let unrelated = v.upsert(&doc, "editor").unwrap().mutation_id;
+    v.undo_from_tool(&unrelated, "main").unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+#[test]
+fn generated_capture_cannot_restore_a_withdrawal_with_fresh_ids() {
+    use keystave_core::{RouterSection, StructurerRouter, StructuringContext};
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (_, mut states) = accounts(&mut v, &[SECOND]);
+    v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+        .unwrap();
+    report(&mut v, &mut states, SECOND, DENIAL);
+    decide(&mut v, &mut states, false);
+
+    // Return a locally consistent draft. Its final IDs and citation are host-assigned.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let router = StructurerRouter::new(RouterSection {
+        enabled: true,
+        provider: "ollama".into(),
+        base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+        ..Default::default()
+    });
+    let server = std::thread::spawn(move || {
+        let mut stream = BufReader::new(listener.accept().unwrap().0);
+        let mut len = 0;
+        for line in stream.by_ref().lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(size) = line.strip_prefix("Content-Length: ") {
+                len = size.parse().unwrap();
+            }
+        }
+        stream.read_exact(&mut vec![0; len]).unwrap();
+        let draft = serde_json::json!({"case_id":"copy","nodes":[
+            {"id":"a","kind":"fact","content":LABELS[1]},
+            {"id":"b","kind":"fact","content":LABELS[2],"causes":["a"]},
+        ]});
+        let body = serde_json::json!({"choices":[{"message":{"content":draft.to_string()}}]});
+        write!(
+            stream.get_mut(),
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}"
+        )
+        .unwrap();
+    });
+    let err = v
+        .append_checked_capture(
+            &router,
+            "main",
+            StructuringContext {
+                case_id: "copy".into(),
+                section_heading: None,
+                raw_text: FIRST.into(),
+            },
+            Some(&format!("{OWNER}#L1")),
+            "2026-01-01",
+            "agent",
+            Some((OWNER, FIRST)),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("causal review"), "{err}");
+    server.join().unwrap();
+    assert!(!tmp.path().join(".keystave/cases/copy.md").exists());
 }

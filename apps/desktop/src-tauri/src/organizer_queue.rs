@@ -416,7 +416,8 @@ impl Queue {
         // A review opened after a crash must not wait for a background
         // poll to release an abandoned lease.
         let expired = self.expire_claim(now_ms());
-        if self.progress.reviews.load(&mut self.progress.files) || expired {
+        let p = &mut self.progress;
+        if p.reviews.load(&mut p.files, &p.linking) || expired {
             self.persist()?;
         }
         Ok(())

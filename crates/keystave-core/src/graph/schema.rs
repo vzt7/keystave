@@ -18,6 +18,7 @@ pub(super) fn writable_version(conn: &Connection) -> Result<i32> {
 }
 
 const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
+    ("cause_reservations", &["effect", "cause"]),
     (
         "cause_sources",
         &[
@@ -26,7 +27,9 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
     ),
     (
         "cause_points",
-        &["id", "path", "case_id", "anchor", "identity", "moved_at"],
+        &[
+            "id", "path", "case_id", "anchor", "identity", "moved_at", "label",
+        ],
     ),
     (
         "cause_proofs",
@@ -425,12 +428,18 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
     let primary = "bound_lhs IS NULL AND (substr(lhs,17,1)<'f' OR substr(rhs,17,1)<'f')";
     let report = "binding IS NULL AND substr(stamp,17,1)<'f'";
     conn.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS cause_points (
+        "CREATE INDEX IF NOT EXISTS cases_to_sync ON cases(case_id) WHERE content_hash='';
+         CREATE TABLE IF NOT EXISTS cause_points (
            id TEXT PRIMARY KEY, path TEXT NOT NULL, case_id TEXT NOT NULL,
            anchor TEXT NOT NULL DEFAULT '', identity TEXT
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS cause_points_path ON cause_points(path);
          CREATE INDEX IF NOT EXISTS cause_points_case ON cause_points(case_id);
+         CREATE TABLE IF NOT EXISTS cause_reservations (
+           effect TEXT NOT NULL REFERENCES cause_points(id) ON DELETE CASCADE,
+           cause TEXT NOT NULL, PRIMARY KEY(effect,cause)
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS cause_reservations_cause ON cause_reservations(cause);
          CREATE TABLE IF NOT EXISTS cause_sources (
            cause TEXT NOT NULL,effect TEXT NOT NULL,path TEXT NOT NULL,
            anchor TEXT NOT NULL,stamp TEXT NOT NULL,status INTEGER NOT NULL DEFAULT 0,binding TEXT,
@@ -458,6 +467,10 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
            UNION ALL
            SELECT cause,effect,'main','positive','CAUSES' FROM cause_proofs WHERE blocked != 0;",
     ))?;
+    ensure_additive_column_in_tx(conn, "cause_points", "label", "TEXT NOT NULL DEFAULT ''")?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS cause_points_label ON cause_points(path,label);",
+    )?;
     ensure_additive_column_in_tx(conn, "cause_points", "moved_at", "INTEGER")?;
     conn.execute_batch("CREATE INDEX IF NOT EXISTS cause_points_moved ON cause_points(moved_at) WHERE moved_at IS NOT NULL;")?;
     Ok(())
@@ -490,6 +503,8 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         )?;
     }
     ensure_project_revision(conn)?;
+    let reservations = table_columns(conn, "cause_reservations")?.is_empty()
+        || table_missing_column(conn, "cause_points", "label")?;
     let migrate_anchors = legacy || table_missing_column(conn, "cause_points", "anchor")?;
     let split = table_missing_column(conn, "cause_proofs", "bound_lhs")?;
     let old_scope: bool = conn.query_row(
@@ -567,6 +582,14 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
              WHERE e.branch_id='main' AND e.relation='CAUSES';",
         )?;
     }
+    if reservations && tables_match(conn, true, true)? {
+        // Inactive causes exist only in Markdown on older projects.
+        // Re-index their topic files once. The empty hash survives a crash.
+        conn.execute(
+            "UPDATE cases SET content_hash='' WHERE case_id IN (SELECT case_id FROM cause_points)",
+            [],
+        )?;
+    }
     if migrate_anchors && tables_match(conn, true, true)? {
         conn.execute(
             "UPDATE cause_points SET anchor=coalesce((
@@ -587,7 +610,11 @@ fn tables_match(conn: &Connection, include_fts: bool, require_blocks: bool) -> R
         if !require_blocks
             && matches!(
                 table,
-                "mutation_blocks" | "cause_points" | "cause_proofs" | "cause_sources"
+                "mutation_blocks"
+                    | "cause_points"
+                    | "cause_proofs"
+                    | "cause_sources"
+                    | "cause_reservations"
             )
         {
             continue;
@@ -671,6 +698,7 @@ pub(super) fn reset_derived_schema(conn: &Connection) -> Result<()> {
             DROP VIEW IF EXISTS organizer_edges;
             DROP VIEW IF EXISTS unbound_causes;
             DROP TABLE IF EXISTS cause_sources;
+            DROP TABLE IF EXISTS cause_reservations;
             DROP TABLE IF EXISTS cause_proofs;
             DROP TABLE IF EXISTS cause_points;
             DROP TABLE IF EXISTS edges;

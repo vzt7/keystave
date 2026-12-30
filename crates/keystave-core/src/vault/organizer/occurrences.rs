@@ -6,11 +6,63 @@ use super::{
     evidence::Verified, normalize_kind, Cases, OrganizerContextNode, OrganizerNode,
     OrganizerProposal, OrganizerState, Result, Vault,
 };
+use crate::ast::summary_text;
 
 mod junctions;
 mod scope;
 pub use junctions::{OrganizerContinuation, OrganizerJunctions};
 pub(super) use scope::{Events, Scope};
+
+impl Cases {
+    // Restore an unambiguous label at its verified observation *before*
+    // resolving temporary keys, roles and cross-note handoffs. Keep the
+    // original label so formatting cannot change an evidence revision.
+    pub(super) fn restore_spelling(
+        &self,
+        proposal: &mut OrganizerProposal,
+        verified: &Verified,
+        path: &str,
+    ) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        let previous = std::cell::OnceCell::new();
+        for node in &mut proposal.nodes {
+            let old = if let Some((_, old)) = self.nodes.get(&node.key) {
+                if node.content == old.content {
+                    continue;
+                }
+                (old.kind == normalize_kind(&node.kind)
+                    && summary_text(&old.content) == summary_text(&node.content))
+                .then_some(old)
+            } else {
+                let labels = previous.get_or_init(|| {
+                    let mut labels = BTreeMap::new();
+                    for (id, at) in &verified.citations {
+                        let old = &self.nodes[id].1;
+                        let key = (at.as_str(), old.kind.as_str(), summary_text(&old.content));
+                        labels
+                            .entry(key)
+                            .and_modify(|p| *p = None)
+                            .or_insert(Some(old));
+                    }
+                    labels
+                });
+                let citation = node.citation(path);
+                let kind = normalize_kind(&node.kind);
+                let key = (
+                    citation.as_str(),
+                    kind.as_str(),
+                    summary_text(&node.content),
+                );
+                labels.get(&key).copied().flatten()
+            };
+            if let Some(old) = old.filter(|old| old.content != node.content) {
+                node.content.clone_from(&old.content);
+            }
+        }
+    }
+}
 
 type Label<'a> = (String, &'a str);
 type Role<'a> = Vec<(bool, &'a str)>;

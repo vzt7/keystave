@@ -181,7 +181,7 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
         if (!params.node_id) throw new Error("Pass node_id: the sandbox step to delete.");
         await deps.runCommand("delete_what_if_node", { branch_id: branch, node_id: cleanId(params.node_id) });
       } else if (params.action === "promote") {
-        await deps.runCommand("promote_what_if_branch", { branch_id: branch, case_id: params.case_id });
+        await deps.runCommand("promote_what_if_branch", { via_agent: true, branch_id: branch, case_id: params.case_id });
       } else if (params.action === "discard") {
         await deps.runCommand("discard_what_if_branch", { branch_id: branch });
       } else {
@@ -210,7 +210,7 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
     parameters: UndoParamsSchema,
     execute: async (_id, params) => {
       if (!params.mutation_id.trim()) throw new Error("Pass the mutation_id of the change to undo.");
-      await deps.runCommand("undo_last_mutation", { mutation_id: params.mutation_id.trim() });
+      await deps.runCommand("undo_last_mutation", { via_agent: true, mutation_id: params.mutation_id.trim() });
       return done(`Reverted ${params.mutation_id}.`, {
         kind: "undo",
         traceDetail: params.mutation_id,

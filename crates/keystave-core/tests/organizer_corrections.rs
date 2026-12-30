@@ -775,3 +775,144 @@ fn editing_a_report_checks_only_the_disputed_step_before_extraction() {
         check(format!("{text}\n{note}"), true, true);
     }
 }
+
+#[test]
+fn first_extraction_cannot_turn_a_reversal_or_hypothesis_into_an_active_hop() {
+    for text in [
+        "保护停机导致水压下降。",
+        "水压下降和保护停机仅同时发生。",
+        "假设：水压下降导致保护停机。",
+        "水压下降导致保护停机？",
+        "撤回：水压下降导致保护停机。",
+    ] {
+        let (_tmp, mut v) = fixture();
+        let first = start(
+            &mut v,
+            PATH,
+            text,
+            vec![n("a", "水压下降", 1, ""), n("b", "保护停机", 1, "a")],
+        );
+        assert!(
+            v.db()
+                .grounds_of("main", &first.aliases["b"])
+                .unwrap()
+                .is_empty(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn deleting_a_denial_cannot_supply_the_missing_cross_note_assertion() {
+    let (_tmp, mut v) = fixture();
+    let path = "sources/stop.md";
+    let a = start(&mut v, PATH, "水压下降。", vec![n("a", "水压下降", 1, "")]);
+    let b = start(
+        &mut v,
+        path,
+        "保护停机。\n更正：水压下降与保护停机无关。",
+        vec![n("b", "保护停机", 1, "")],
+    );
+    let link = OrganizerLink {
+        from: b.aliases["b"].clone(),
+        target: a.aliases["a"].clone(),
+        relation: "causes".into(),
+    };
+    let versions = v
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|p| (p.id.clone(), organizer_revision(p)))
+        .collect();
+    v.resolve_organizer_links_with_witnesses(
+        &[(PATH.into(), a.state), (path.into(), b.state)].into(),
+        &versions,
+        std::slice::from_ref(&link),
+        &[],
+        Default::default(),
+    )
+    .unwrap();
+    for text in [None, Some("保护停机。"), Some("保护停机。\n补充：已记录。")] {
+        if let Some(body) = text {
+            v.save_source_document(path, body, None, "editor-cm6")
+                .unwrap();
+        }
+        assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
+        let rows = v.organizer_projected_reviews().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].1.endpoints(),
+            (link.from.as_str(), link.target.as_str())
+        );
+        v.rebuild().unwrap();
+        assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn fresh_evidence_can_reopen_an_automatic_retirement_but_never_a_human_withdrawal() {
+    for keep in [false, true] {
+        let (_tmp, mut v) = fixture();
+        let initial = start(
+            &mut v,
+            PATH,
+            "水压下降导致保护停机。",
+            vec![n("a", "水压下降", 1, ""), n("b", "保护停机", 1, "a")],
+        );
+        let (a, b) = (&initial.aliases["a"], &initial.aliases["b"]);
+        let extract = |v: &mut Vault, state: &_, text: &str, cause: &str| {
+            v.save_source_document(PATH, text, None, "editor-cm6")
+                .unwrap();
+            v.apply_organizer(
+                PATH,
+                text,
+                state,
+                OrganizerProposal {
+                    nodes: vec![n(a, "水压下降", 1, ""), n(b, "保护停机", 1, cause)],
+                },
+            )
+            .unwrap()
+        };
+        let retired = extract(&mut v, &initial.state, "水压下降与保护停机无关。", "");
+        assert!(retired.cause_reviews.is_empty());
+        let unrelated = extract(
+            &mut v,
+            &retired.state,
+            "水压下降与保护停机无关。\n附录。",
+            a,
+        );
+        assert!(unrelated.cause_reviews.is_empty());
+        let renewed = extract(
+            &mut v,
+            &unrelated.state,
+            "复测最终确认水压下降导致保护停机。",
+            a,
+        );
+        assert!(v.db().grounds_of("main", b).unwrap().is_empty());
+        assert_eq!(renewed.cause_reviews.len(), 1);
+        let review = &renewed.cause_reviews[0];
+        assert!(review.suspended);
+        assert_eq!(review.endpoints(), (b.as_str(), a.as_str()));
+        let versions = v
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|p| (p.id.clone(), organizer_revision(p)))
+            .collect();
+        let next = v
+            .resolve_organizer_links(
+                &[(PATH.into(), renewed.state)].into(),
+                &versions,
+                &[],
+                &[],
+                &[(review.clone(), keep)],
+            )
+            .unwrap();
+        let again = extract(&mut v, &next[PATH], "保护停机由水压下降导致。", a);
+        assert!(again.cause_reviews.is_empty());
+        assert_eq!(
+            v.db().grounds_of("main", b).unwrap().len(),
+            usize::from(keep)
+        );
+    }
+}

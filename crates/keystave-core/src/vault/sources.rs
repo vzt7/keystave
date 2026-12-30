@@ -55,6 +55,19 @@ pub(super) struct CitationUpdate {
     updated: String,
 }
 
+pub(super) fn tool_citation(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('-')
+        .trim()
+        .trim_start_matches("@source:")
+        .trim()
+        .split(" \"")
+        .next()
+        .unwrap()
+        .trim()
+        .replace('\\', "/")
+}
+
 impl Vault {
     pub(crate) fn upsert_tool(
         &mut self,
@@ -67,27 +80,23 @@ impl Vault {
             if let Some(selection) = selected {
                 selection.verify(vault, req)?;
             }
-            vault.upsert_inner(req, channel, false, None)
+            if req.allow_replace_edges {
+                return Err(KeystaveError::InvalidInput(
+                    "Only an explicit editor action can replace existing edges".into(),
+                ));
+            }
+            vault.upsert_checked(req, channel, false, None, super::mutations::CaseWrite::Tool)
         })
     }
 
     pub(super) fn validate_tool_sources(&self, req: &super::UpsertCaseRequest) -> Result<()> {
         let mut counts = std::collections::HashMap::new();
         for source in req.nodes.iter().flat_map(|n| &n.sources) {
-            let clean = source
-                .trim()
-                .trim_start_matches('-')
-                .trim()
-                .trim_start_matches("@source:")
-                .trim()
-                .replace('\\', "/");
-            if !clean.starts_with("sources/") {
+            let spec = tool_citation(source);
+            if !spec.starts_with("sources/") {
                 continue;
             }
-            let spec = clean
-                .split_once(" \"")
-                .map_or(clean.as_str(), |(spec, _)| spec)
-                .trim();
+            let spec = spec.as_str();
             let (rel, anchor) = spec
                 .split_once('#')
                 .map_or((spec, None), |(path, a)| (path, Some(a)));

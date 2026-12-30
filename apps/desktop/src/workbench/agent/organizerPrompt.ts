@@ -9,7 +9,6 @@ export interface OrganizerJob {
   phase?: "extract" | "link";
   pairs?: [string, string][];
   continuations?: { from: string; target: string; local: [string, string] }[];
-  corrections?: { from: string; target: string; summary: string; source?: string; previous?: "causes" | "links" | "none" }[];
   path: string;
   token: string;
   content: string;
@@ -55,13 +54,6 @@ function linkRequest(job: OrganizerJob) {
         || a === b || (a === from) === (b === target)) throw new OrganizerFailure("invalid");
     return { from: labels.get(from), target: labels.get(target), local: [labels.get(a), labels.get(b)] };
   });
-  // Do not infer a prior causal judgment from a pair being reconsidered.
-  const corrections = job.corrections?.map(({ from, target, previous, summary, source }) => {
-    if (!leased.some(([a, b]) => (a === from && b === target) || (a === target && b === from)) ||
-        (previous !== undefined && !["causes", "links", "none"].includes(previous)) ||
-        !validSummary(summary)) throw new OrganizerFailure("invalid");
-    return { from: labels.get(from), target: labels.get(target), previous, summary, source: source || undefined };
-  });
   const parameters = {
     type: "object", additionalProperties: false, required: ["decisions"],
     properties: { decisions: { type: "array", items: {
@@ -75,7 +67,7 @@ function linkRequest(job: OrganizerJob) {
   return {
     messages: [
       { role: "system", content: system },
-      { role: "user", content: JSON.stringify({ pairs, points, corrections, continuations }) },
+      { role: "user", content: JSON.stringify({ pairs, points, continuations }) },
     ],
     tools: [{ type: "function", function: { name: ORGANIZE, description: "Decide only the listed pairs.", parameters } }],
   };

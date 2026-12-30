@@ -3,7 +3,7 @@
 //! edit. A review lease can never keep an unsupported assertion alive.
 use super::{
     digest, evidence::Verified, fingerprint, invalid, Assertions, Cases, OrganizerContextNode,
-    OrganizerMatches, OrganizerNode, OrganizerState, Result, UpsertNodeInput, Vault,
+    OrganizerMatches, OrganizerState, Result, UpsertNodeInput, Vault,
 };
 use crate::ast::{CauseStatus, EdgeRelation, InactiveCause};
 use serde::{Deserialize, Serialize};
@@ -67,7 +67,7 @@ struct Claim {
 pub(super) struct Changes {
     current: BTreeMap<Pair, Claim>,
     items: BTreeMap<Pair, OrganizerCauseReview>,
-    nominated: BTreeSet<Pair>,
+    pub(super) nominated: BTreeSet<Pair>,
     pub(super) assertions: Assertions,
     pub reviews: Vec<OrganizerCauseReview>,
     pub denials: BTreeSet<String>,
@@ -370,26 +370,82 @@ impl Changes {
         changes.assertions = assertions;
         Ok(changes)
     }
-    pub fn observe(
+    fn nominate(
         &mut self,
-        node: &OrganizerNode,
-        id: &str,
-        aliases: &BTreeMap<&str, String>,
-        by_id: &BTreeMap<&str, &OrganizerContextNode>,
+        sources: &BTreeMap<String, String>,
+        context: &BTreeMap<&str, &OrganizerContextNode>,
         verified: &Verified,
-        state: &OrganizerState,
+        cases: &Cases,
     ) {
-        for edge in node.edges.iter().filter(|e| e.relation == "causes") {
-            let cause = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
-            if by_id.get(cause.as_str()).is_some_and(|p| !p.owned)
-                && state.fingerprints.contains_key(id)
-                && !verified.same_note
-                && (!verified.citations.contains_key(id) || state.omitted.contains(id))
+        // A new assertion can be appended without invalidating the original
+        // observation. A positive correction and a directed candidate use the
+        // same gate. Neither a repeated vote nor an occupied pair can reopen it.
+        let mut candidates = std::mem::take(&mut self.nominated);
+        candidates.extend(
+            self.items
+                .iter()
+                .filter(|(_, r)| r.decision == CorrectionDecision::Confirm)
+                .map(|(pair, _)| pair.clone()),
+        );
+        if verified.same_note || cases.nodes.is_empty() || candidates.is_empty() {
+            return;
+        }
+        let occupied: BTreeSet<_> = context
+            .values()
+            .flat_map(|n| {
+                n.edges
+                    .iter()
+                    .filter(|edge| edge.relation != "links")
+                    .map(move |edge| (&n.id, &edge.target))
+            })
+            .collect();
+        for (effect, cause) in candidates {
+            let Some((e, c)) = context
+                .get(effect.as_str())
+                .zip(context.get(cause.as_str()))
+            else {
+                continue;
+            };
+            if c.owned
+                || !cases.nodes.contains_key(&effect)
+                || verified.uncertain.contains(&effect)
+                || occupied.contains(&(&effect, &cause))
+                || occupied.contains(&(&cause, &effect))
             {
-                self.nominated.insert((id.into(), cause.clone()));
+                continue;
             }
+            let pair = (effect, cause);
+            let old = verified.citations.get(&pair.0).and_then(|s| bounds(s));
+            if old.is_some_and(|(a, b)| self.assertions.supports(&c.content, &e.content, a, b)) {
+                continue;
+            }
+            let range = match self.items.get(&pair) {
+                Some(r) if r.decision == CorrectionDecision::Confirm => (r.line_start, r.line_end),
+                Some(_) => continue,
+                None => {
+                    let Some(span) = sources.get(&pair.0).and_then(|s| bounds(s)) else {
+                        continue;
+                    };
+                    span
+                }
+            };
+            let Some((start, end)) =
+                self.assertions
+                    .statement(&c.content, &e.content, old.unwrap_or(range).0, range)
+            else {
+                continue;
+            };
+            let r = self
+                .items
+                .entry(pair.clone())
+                .or_insert_with(|| OrganizerCauseReview::pending(&pair.0, &pair.1, start));
+            r.decision = CorrectionDecision::Confirm;
+            r.line_start = start;
+            r.line_end = end;
+            self.nominated.insert(pair);
         }
     }
+
     pub fn include_changed(
         &mut self,
         cross: &BTreeSet<Pair>,
@@ -419,17 +475,14 @@ impl Changes {
             }
             self.items.insert(pair, prior);
         }
+        self.nominate(sources, context, verified, cases);
         // Recognition is scoped to the cited range. A repeated nomination
         // without a positive source statement cannot reverse a withdrawal.
         let supported = |effect: &str, cause: &str, point: &str| {
             let Some((e, c)) = context.get(effect).zip(context.get(cause)) else {
                 return false;
             };
-            let Some((start, end)) = sources
-                .get(point)
-                .and_then(|src| src.rsplit_once('#'))
-                .and_then(|(_, anchor)| crate::vault::source_line_bounds(anchor, usize::MAX).ok())
-            else {
+            let Some((start, end)) = sources.get(point).and_then(|src| bounds(src)) else {
                 return false;
             };
             !verified.uncertain.contains(point)
@@ -437,7 +490,7 @@ impl Changes {
         };
         // Reuse the result of source synchronization. A label edit on the
         // upstream side need not restate the downstream conclusion.
-        for pair in cross.iter().chain(&self.nominated) {
+        for pair in cross {
             if self.current.get(pair).is_some_and(|p| !p.blocked) {
                 continue;
             }
@@ -457,6 +510,24 @@ impl Changes {
         }
         if !changed.is_empty() || !verified.uncertain.is_empty() {
             for (id, (_, node)) in &cases.nodes {
+                // Only a changed, directed observation may reopen an automatic
+                // retirement. Neither a model vote nor an unrelated edit may.
+                for record in &node.inactive_causes {
+                    let cause = &record.cause;
+                    if record.status != CauseStatus::Retired || !cases.nodes.contains_key(cause) {
+                        continue;
+                    }
+                    if let Some(line) = [id, cause]
+                        .into_iter()
+                        .find(|p| changed.contains(*p) && supported(id, cause, p))
+                        .and_then(|p| start_of(&sources[p]))
+                    {
+                        let pair = (id.clone(), cause.clone());
+                        self.nominated.insert(pair.clone());
+                        self.items
+                            .insert(pair, OrganizerCauseReview::pending(id, cause, line));
+                    }
+                }
                 for g in node
                     .edge_groups
                     .iter()
@@ -491,6 +562,10 @@ impl Changes {
             }
         }
     }
+}
+
+fn bounds(s: &str) -> Option<(usize, usize)> {
+    crate::vault::source_line_bounds(s.rsplit_once('#')?.1, usize::MAX).ok()
 }
 
 fn start_of(s: &str) -> Option<usize> {
@@ -685,12 +760,14 @@ impl Changes {
                         == parent.sources[0].rsplit_once("#L").map(|s| s.0)
                 });
                 let asserted = active.contains(cause);
-                if records.contains_key(cause) {
-                    // Re-proposing an inactive pair cannot replace a pending
-                    // ticket or reopen a withdrawal. Only a human can decide it.
-                    continue;
-                }
-                if !asserted {
+                if let Some(record) = records.get(cause) {
+                    if record.status != CauseStatus::Retired
+                        || !local
+                        || !self.nominated.contains(&(effect.clone(), cause.clone()))
+                    {
+                        continue;
+                    }
+                } else if !asserted {
                     if self.nominated.contains(&(effect.clone(), cause.clone())) {
                         // No case record for a previous none/links decision.
                         claim.suspended = false;
@@ -715,7 +792,7 @@ impl Changes {
                         cause: cause.clone(),
                         revision: claim.revision.clone(),
                         status: if resolved {
-                            CauseStatus::Withdrawn
+                            CauseStatus::Retired
                         } else {
                             CauseStatus::Pending
                         },

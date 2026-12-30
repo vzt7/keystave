@@ -33,7 +33,8 @@ pub(super) struct CauseRecords {
 
 pub(super) enum CaseWrite<'a> {
     Normal,
-    Promotion(Vec<AstNode>),
+    Tool,
+    Promotion(Vec<AstNode>, bool),
     /// The organizer inspected this exact case (or its absence) before
     /// deciding which nodes and edges were still safe to update.
     Organizer(Option<&'a str>, &'a CauseRecords),
@@ -154,6 +155,7 @@ impl Vault {
         write: CaseWrite<'_>,
     ) -> Result<WrittenUpsert> {
         let organizer = matches!(write, CaseWrite::Organizer(..));
+        let tool = matches!(write, CaseWrite::Tool | CaseWrite::Promotion(_, true));
         if req.case_id.trim().is_empty()
             && (req.principles.is_empty()
                 || !req.nodes.is_empty()
@@ -231,7 +233,7 @@ impl Vault {
                 }
             }
 
-            let ast_nodes: Vec<AstNode> = if let CaseWrite::Promotion(nodes) = write {
+            let ast_nodes: Vec<AstNode> = if let CaseWrite::Promotion(nodes, _) = write {
                 nodes
             } else {
                 req.nodes
@@ -372,6 +374,11 @@ impl Vault {
                 parsed_doc = parse_case_markdown(&updated_markdown)?;
             }
 
+            // Check the final, round-tripped identities and citations.
+            // Promotions can redirect edges even when no nodes were supplied.
+            if tool {
+                self.check_tool_claims(previous_doc.as_ref(), &parsed_doc, false)?;
+            }
             snapshots.push(MutationFileSnapshot {
                 rel_path: rel_path.clone(),
                 previous_markdown: previous_markdown.clone(),
@@ -601,6 +608,22 @@ impl Vault {
         generation_id: Option<&str>,
     ) -> Result<InvalidateResponse> {
         self.with_write_batch(|vault| vault.invalidate_inner(req, source_channel, generation_id))
+    }
+
+    pub(crate) fn invalidate_from_tool(
+        &mut self,
+        req: &InvalidateRequest,
+        channel: &str,
+        generation: Option<&str>,
+    ) -> Result<InvalidateResponse> {
+        self.with_write_batch(|vault| {
+            if matches!(req.branch_id.trim(), "" | "main") {
+                // The target and the author of FALSIFIES are both edited.
+                vault
+                    .check_tool_status(&req.target_node_id, req.falsified_by_node_id.as_deref())?;
+            }
+            vault.invalidate_inner(req, channel, generation)
+        })
     }
 
     fn invalidate_inner(
@@ -841,7 +864,7 @@ impl Vault {
     }
 
     pub fn undo_mutation(&mut self, mutation_id: Option<&str>) -> Result<UndoResponse> {
-        self.with_write_batch(|vault| vault.undo_mutation_inner(mutation_id, None))
+        self.with_write_batch(|vault| vault.undo_mutation_inner(mutation_id, None, false))
     }
 
     pub fn clear_mutation_log(&mut self) -> Result<usize> {
@@ -1006,7 +1029,7 @@ impl Vault {
             // Check provider-suggested local citations as well as the selected passage.
             vault.validate_tool_sources(&request)?;
             vault.assign_capture_ids(&mut request, &mode_schema, citation.map(str::trim))?;
-            vault.upsert_inner(&request, source_channel, true, None)
+            vault.upsert_checked(&request, source_channel, true, None, CaseWrite::Tool)
         })
     }
 }

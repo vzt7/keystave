@@ -76,6 +76,14 @@ fn rewriting_a_node_without_its_edges_is_refused() {
         json!({ "name": "keystave_upsert", "arguments": bare }),
     );
     assert_eq!(refused["result"]["isError"], true);
+    let mut replacement = bare;
+    replacement["allow_replace_edges"] = json!(true);
+    let untrusted = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_upsert", "arguments": replacement }),
+    );
+    assert_eq!(untrusted["result"]["isError"], true, "{untrusted}");
     assert!(refused["result"]["content"][0]["text"]
         .as_str()
         .unwrap()

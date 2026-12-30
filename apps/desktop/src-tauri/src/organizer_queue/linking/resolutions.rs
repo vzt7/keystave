@@ -2,6 +2,17 @@
 // the original evidence owner and the versions required for a safe decision.
 use super::*;
 
+impl LinkProgress {
+    // A direct statement can reopen an old search result, never a
+    // handoff verdict. Apply this to legacy recommendations as well.
+    fn actionable(&self, k: &str, claim: &OrganizerCauseReview) -> bool {
+        claim.suspended
+            || claim.decision == CorrectionDecision::Confirm
+                && self.decided.contains_key(k)
+                && !self.handoffs.contains_key(k)
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Reviews {
     pub(super) entries: BTreeMap<String, Finding>,
@@ -22,7 +33,11 @@ impl Reviews {
         }
     }
 
-    pub(crate) fn load(&mut self, files: &mut BTreeMap<String, Task>) -> bool {
+    pub(in crate::organizer_queue) fn load(
+        &mut self,
+        files: &mut BTreeMap<String, Task>,
+        linking: &LinkProgress,
+    ) -> bool {
         if std::mem::take(&mut self.migrate) {
             for (owner, t) in files {
                 for mut f in std::mem::take(&mut t.findings) {
@@ -31,7 +46,6 @@ impl Reviews {
                     // evidence. Keep it actionable only by the user.
                     if f.claim.suspended {
                         f.claim.decision = CorrectionDecision::Uncertain;
-                        f.offered = true;
                     }
                     self.insert(f);
                 }
@@ -42,7 +56,7 @@ impl Reviews {
         let obsolete: Vec<_> = self
             .entries
             .iter()
-            .filter(|(_, f)| f.claim.is_projected())
+            .filter(|(k, f)| f.claim.is_projected() || !linking.actionable(k, &f.claim))
             .map(|(k, _)| k.clone())
             .collect();
         for k in &obsolete {
@@ -64,15 +78,11 @@ impl Reviews {
             .collect();
         for k in moved {
             let f = self.remove(&k).unwrap();
-            if let Some(updated) = Finding::current(vault, remap(&f.owner), f.claim, f.offered)? {
+            if let Some(updated) = Finding::current(vault, remap(&f.owner), f.claim)? {
                 self.insert(updated);
             }
         }
         Ok(())
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     pub(super) fn remove(&mut self, k: &str) -> Option<Finding> {
@@ -125,7 +135,9 @@ impl Reviews {
             .map(|v| v.organizer_projected_subset(deferred))
             .transpose()?
             .unwrap_or_default();
-        for f in self.entries.values().filter(|f| f.claim.suspended) {
+        // A new directed statement after a previous non-causal decision
+        // is actionable even if no other provider batch runs.
+        for f in self.entries.values() {
             if f.claim.deferred
                 && projected.contains(&(f.claim.effect.clone(), f.claim.cause.clone()))
             {
@@ -157,15 +169,12 @@ pub(crate) struct Finding {
     // Only bounded extracted point labels and citations, never the note.
     endpoints: [Value; 2],
     versions: BTreeMap<String, String>,
-    #[serde(default)]
-    pub(super) offered: bool,
 }
 
 fn describe_point(
     vault: &Vault,
     id: &str,
     versions: &mut BTreeMap<String, String>,
-    primary_only: bool,
     historical: bool,
 ) -> Result<Option<(String, Value)>> {
     let Some(mut n) = vault.organizer_candidate(id)? else {
@@ -189,9 +198,7 @@ fn describe_point(
     }
     versions.insert(id.to_owned(), organizer_revision(&n));
     n.summarize();
-    if primary_only {
-        n.sources.truncate(1);
-    }
+    n.sources.truncate(1);
     Ok(Some((
         source,
         json!({"id":id,"sources":n.sources,"content":n.content}),
@@ -263,8 +270,14 @@ impl Finding {
     // Report availability can change without a new queue checkpoint.
     // Bind only live citations for the named pair, for both types of hold.
     pub(crate) fn with_reports(mut self, vault: &Vault) -> Result<Self> {
+        let statement = self.citation().filter(|_| !self.claim.suspended);
         if let Some(sources) = self.endpoints[0]["sources"].as_array_mut() {
             sources.truncate(1);
+            if let Some(src) =
+                statement.filter(|src| sources.first().and_then(Value::as_str) != Some(src))
+            {
+                sources.push(Value::String(src));
+            }
             for s in vault.organizer_supporting_sources(&self.claim.effect, &self.claim.cause)? {
                 sources.push(Value::String(s));
             }
@@ -272,7 +285,7 @@ impl Finding {
         Ok(self)
     }
 
-    pub(super) fn change(&self) -> Option<String> {
+    fn citation(&self) -> Option<String> {
         let path = &self.owner;
         let c = &self.claim;
         (c.line_start != 0).then(|| {
@@ -293,7 +306,7 @@ impl Finding {
         });
         let path = &self.owner;
         let c = &self.claim;
-        let change = self.change();
+        let change = self.citation().filter(|_| c.suspended);
         let evidence = if c.summary.is_empty() {
             (c.line_start != 0).then(|| format!("{path}#L{}", c.line_start))
         } else {
@@ -303,22 +316,10 @@ impl Finding {
                 "effect":self.endpoints[0],"cause":self.endpoints[1],"change":change,"evidence":evidence})
     }
 
-    fn current(
-        vault: &Vault,
-        owner: String,
-        claim: OrganizerCauseReview,
-        offered: bool,
-    ) -> Result<Option<Self>> {
+    fn current(vault: &Vault, owner: String, claim: OrganizerCauseReview) -> Result<Option<Self>> {
         let mut versions = BTreeMap::new();
-        let mut describe = |id: &str| {
-            describe_point(
-                vault,
-                id,
-                &mut versions,
-                claim.suspended,
-                claim.is_projected(),
-            )
-        };
+        let mut describe =
+            |id: &str| describe_point(vault, id, &mut versions, claim.is_projected());
         let (Some((a, effect)), Some((b, cause))) =
             (describe(&claim.effect)?, describe(&claim.cause)?)
         else {
@@ -335,7 +336,6 @@ impl Finding {
             paths: [a, b],
             endpoints: [effect, cause],
             versions,
-            offered,
         }))
     }
 }
@@ -450,7 +450,7 @@ impl Queue {
                 .filter(|f| f.claim.revision == claim.revision)
             {
                 reviews.insert(f);
-            } else if let Some(f) = Finding::current(vault, owner, claim, true)? {
+            } else if let Some(f) = Finding::current(vault, owner, claim)? {
                 changed = true;
                 reviews.insert(f);
             }
@@ -502,7 +502,7 @@ impl Queue {
         let mut incoming = BTreeMap::new();
         for claim in std::mem::take(&mut result.cause_reviews) {
             let k = key(&claim.effect, &claim.cause);
-            if !claim.suspended && !self.progress.linking.decided.contains_key(&k) {
+            if !self.progress.linking.actionable(&k, &claim) {
                 continue;
             }
             // A delayed application still cites the cause note, not the
@@ -516,7 +516,7 @@ impl Queue {
                         && claim.line_start == f.claim.line_start
                 })
                 .map_or(path, |f| &f.owner);
-            incoming.insert(k, (claim, false, owner.to_owned()));
+            incoming.insert(k, (claim, owner.to_owned()));
         }
         let mut obsolete = Vec::new();
         for f in reviews.affected(prior.path()) {
@@ -542,9 +542,10 @@ impl Queue {
                 continue;
             }
             let mut claim = f.claim.clone();
-            if revised
-                || (f.owner == prior.path()
-                    && prior.source_digest() != result.state.source_digest())
+            if claim.suspended
+                && (revised
+                    || (f.owner == prior.path()
+                        && prior.source_digest() != result.state.source_digest()))
             {
                 claim.summary.clear();
                 claim.line_start = 0;
@@ -556,14 +557,26 @@ impl Queue {
             } else {
                 &f.owner
             };
-            incoming.insert(k, (claim, f.offered, owner.to_owned()));
+            incoming.insert(k, (claim, owner.to_owned()));
         }
         for k in obsolete {
             reviews.remove(&k);
         }
-        for (claim, offered, owner) in incoming.into_values() {
+        // A correction can leave the original observation untouched. Check
+        // affected statements in one batch using the same gate as acceptance.
+        let mut valid = vault.organizer_nominations(incoming.values().map(|(r, _)| r))?;
+        for (k, (mut claim, owner)) in incoming {
+            reviews.remove(&k);
+            if !claim.suspended {
+                let Some([_, anchor]) = valid.remove(&(claim.effect.clone(), claim.cause.clone()))
+                else {
+                    continue;
+                };
+                (claim.line_start, claim.line_end) =
+                    keystave_core::vault::source_line_bounds(&anchor, usize::MAX)?;
+            }
             let fallback = claim.suspended.then(|| claim.effect.clone());
-            let Some(f) = Finding::current(vault, owner, claim, offered)? else {
+            let Some(f) = Finding::current(vault, owner, claim)? else {
                 result.review.extend(fallback);
                 continue;
             };
@@ -582,14 +595,14 @@ impl Queue {
             .reviews
             .entries
             .get(&key(effect, cause))
-            .filter(|f| f.claim.suspended)
+            .filter(|f| f.claim.effect == effect && f.claim.cause == cause)
         {
             return Ok(Some(f.clone().with_reports(vault)?));
         }
         let Some(claim) = vault.organizer_projected_review(effect, cause)? else {
             return Ok(None);
         };
-        Finding::current(vault, String::new(), claim, true)?
+        Finding::current(vault, String::new(), claim)?
             .map(|f| f.with_reports(vault))
             .transpose()
     }
@@ -611,7 +624,7 @@ impl Queue {
                 .filter(|f| f.claim.deferred)
             {
                 rows.push(f.clone().with_reports(vault)?.row(self, probes));
-            } else if let Some(f) = Finding::current(vault, owner, claim, true)? {
+            } else if let Some(f) = Finding::current(vault, owner, claim)? {
                 rows.push(f.with_reports(vault)?.row(self, probes));
             }
         }
@@ -658,7 +671,7 @@ impl Queue {
         let graph = vault.db().project_revision()?.graph;
         let mut expected = BTreeMap::new();
         let mut describe = |id: &str| {
-            describe_point(vault, id, &mut expected, true, false)?.context("Missing continuation")
+            describe_point(vault, id, &mut expected, false)?.context("Missing continuation")
         };
         let (path, mut effect) = describe(&pair.a)?;
         let (other, mut cause) = describe(&pair.b)?;
@@ -825,17 +838,32 @@ fn old_review_rows_recover_once_and_index_both_sources() -> Result<()> {
             "line_start":2,"line_end":2,"decision":"confirm","summary":""},
         "paths":["stop.md","pump.md"],"endpoints":[{},{}],"versions":{}
     }]);
+    let mut old_nomination = task["findings"][0].clone();
+    old_nomination["claim"]["effect"] = json!("other");
+    old_nomination["claim"]["suspended"] = json!(false);
+    task["findings"]
+        .as_array_mut()
+        .unwrap()
+        .push(old_nomination);
     prior["files"]["pump.md"] = task;
+    let rejected = key("pump", "other");
+    prior["linking"]["decided"][&rejected] = json!("same");
+    prior["linking"]["manual"][&rejected] = json!({"peer":"peer","evidence":"refused"});
     let mut migrated: Progress = serde_json::from_value(prior)?;
-    migrated.reviews.load(&mut migrated.files);
+    migrated
+        .reviews
+        .load(&mut migrated.files, &migrated.linking);
     let updated = serde_json::to_value(&migrated)?;
     assert!(updated["files"]["pump.md"].get("findings").is_none());
     let mut next: Progress = serde_json::from_value(updated)?;
-    next.reviews.load(&mut next.files);
+    next.reviews.load(&mut next.files, &next.linking);
     let r = &mut next.reviews;
     assert_eq!(r.entries.len(), 1);
     assert_eq!(r.affected("stop.md").next().unwrap().owner, "pump.md");
-    assert!(r.affected("pump.md").next().unwrap().offered);
+    assert_eq!(
+        r.affected("pump.md").next().unwrap().claim.decision,
+        CorrectionDecision::Uncertain
+    );
     assert!(r.affected("other.md").next().is_none());
     r.remove(&key("pump", "stop"));
     assert!(r.by_source.is_empty());

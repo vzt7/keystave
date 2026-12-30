@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Witnesses = BTreeMap<(String, String), String>;
 type States = BTreeMap<String, OrganizerState>;
+// Only a lone generic relation is eligible for an explicit upgrade.
+type Reservations = BTreeMap<(String, String), Option<OrganizerLink>>;
 type BatchResult = (States, BTreeSet<(String, String)>);
 
 // A provider lease never carries authority to settle a suspended cause.
@@ -100,78 +102,170 @@ impl Cases {
             .collect()
     }
 
-    // A search hit or a model vote is not directed evidence. Check each
-    // crossing against both citations under the write lock. A handoff
-    // already has two local hops, but a dispute still bars the crossing.
     fn unsupported_links(
         &self,
         vault: &Vault,
         links: &[OrganizerLink],
         current: &BTreeMap<String, String>,
+        allow_hold: bool,
     ) -> Result<BTreeSet<(String, String)>> {
-        let mut pending = BTreeSet::new();
-        let mut rejected = BTreeSet::new();
-        let mut scopes = BTreeMap::new();
-        let mut by_path = BTreeMap::<&str, Vec<_>>::new();
-        for edge in links.iter().filter(|e| e.relation == "causes") {
-            let (effect, cause) = (&edge.from, &edge.target);
-            let key = pair(effect, cause);
-            let witness = self.witnesses.get(&(effect.clone(), cause.clone()));
-            pending.insert(key);
-            let endpoint = |id: &String| {
+        let edges = || links.iter().filter(|e| e.relation == "causes");
+        let supported = vault.checked_crossings(
+            edges().map(|e| {
+                let cue = self
+                    .witnesses
+                    .get(&(e.from.clone(), e.target.clone()))
+                    .map_or(Crossing::Proposal(allow_hold), Crossing::Handoff);
+                (e.from.as_str(), e.target.as_str(), cue)
+            }),
+            current,
+            |id| {
                 let n = &self.nodes.get(id)?.1;
-                let (path, anchor) = n.sources.first()?.rsplit_once('#')?;
-                Some((path, anchor, &n.content))
-            };
+                Some((n.content.as_str(), n.sources.first()?.as_str()))
+            },
+        )?;
+        Ok(edges()
+            .filter(|e| !supported.contains_key(&(e.from.clone(), e.target.clone())))
+            .map(|e| pair(&e.from, &e.target))
+            .collect())
+    }
+}
+
+type Anchors = BTreeMap<(String, String), [String; 2]>;
+
+#[derive(Clone, Copy)]
+enum Crossing<'a> {
+    Proposal(bool),
+    Handoff(&'a [String; 2]),
+    Statement(&'a super::OrganizerCauseReview),
+}
+
+impl Vault {
+    /// Shortlist only the affected recommendations. A recommendation and
+    /// its acceptance must agree on both endpoints and the directed passage.
+    pub fn organizer_nominations<'a>(
+        &self,
+        claims: impl Iterator<Item = &'a super::OrganizerCauseReview>,
+    ) -> Result<Anchors> {
+        let claims: Vec<_> = claims.filter(|c| !c.suspended).collect();
+        let mut points = BTreeMap::new();
+        for claim in &claims {
+            for id in [&claim.effect, &claim.cause] {
+                if let std::collections::btree_map::Entry::Vacant(slot) = points.entry(id.as_str())
+                {
+                    slot.insert(self.organizer_candidate(id)?);
+                }
+            }
+        }
+        self.checked_crossings(
+            claims
+                .into_iter()
+                .map(|r| (r.effect.as_str(), r.cause.as_str(), Crossing::Statement(r))),
+            &BTreeMap::new(),
+            |id| {
+                let n = points.get(id)?.as_ref()?;
+                Some((n.content.as_str(), n.sources.first()?.as_str()))
+            },
+        )
+    }
+
+    // A search hit or model vote is not directed evidence. Parse each note
+    // once per batch. A handoff already has two signed local hops, but a
+    // dispute on either side still bars the crossing.
+    fn checked_crossings<'a>(
+        &self,
+        edges: impl Iterator<Item = (&'a str, &'a str, Crossing<'a>)>,
+        current: &BTreeMap<String, String>,
+        point: impl Fn(&str) -> Option<(&'a str, &'a str)>,
+    ) -> Result<Anchors> {
+        let mut checks = Vec::new();
+        let mut by_path = BTreeMap::<&str, Vec<_>>::new();
+        let endpoint = |id: &str| {
+            let (content, source) = point(id)?;
+            let (path, anchor) = source.rsplit_once('#')?;
+            Some((path, anchor, content))
+        };
+        for (effect, cause, cue) in edges {
             let Some((a, b)) = endpoint(cause).zip(endpoint(effect)) else {
                 continue;
             };
             if a.0 == b.0 {
                 continue;
             }
-            for (i, (path, anchor, _)) in [a, b].into_iter().enumerate() {
-                let anchor = witness.map_or(anchor, |span| span[i].as_str());
+            let ranges = match cue {
+                Crossing::Handoff(pair) => pair.clone(),
+                _ => [a.1.to_owned(), b.1.to_owned()],
+            };
+            for (i, path) in [a.0, b.0].into_iter().enumerate() {
                 by_path
                     .entry(path)
                     .or_default()
-                    .push((anchor, a.2, b.2, edge, witness.is_some()));
+                    .push((checks.len(), i, a.2, b.2, cue));
             }
+            checks.push(((effect, cause), ranges, [None; 2]));
         }
         for (path, refs) in by_path {
             let loaded;
             let raw = if let Some(s) = current.get(path) {
                 s
             } else {
-                loaded = std::fs::read_to_string(vault.mutation_path(path)?)?;
+                let Some(text) = read_optional(&self.mutation_path(path)?)? else {
+                    continue;
+                };
+                loaded = text;
                 &loaded
             };
             let index = super::freshness::PassageIndex::new(raw, path);
-            for (anchor, a, b, edge, witnessed) in refs {
-                let key = pair(&edge.from, &edge.target);
-                let (first, last) =
-                    crate::vault::source_line_bounds(anchor, index.lines.structure.prose.len())?;
-                // A standalone point may have had no local causes at
-                // extraction time, hence no cached occurrence identity.
-                let scope = index.lines.events.scope(first, last);
+            for (at, i, a, b, cue) in refs {
+                let (_, anchors, evidence) = &mut checks[at];
+                let Ok((first, last)) = crate::vault::source_line_bounds(
+                    &anchors[i],
+                    index.lines.structure.prose.len(),
+                ) else {
+                    continue;
+                };
                 let disputed = index.assertions.conflict(a, b, first).is_some();
-                if scopes
-                    .insert(key.clone(), scope)
-                    .is_some_and(|s| !s.compatible_report(scope))
-                    || witnessed && disputed
-                    || index.assertions.supports(b, a, first, last)
+                if (disputed && !matches!(cue, Crossing::Proposal(true)))
+                    || index.assertions.vetoes(a, b, first, last)
                 {
-                    rejected.insert(key);
-                } else if witnessed || disputed || index.assertions.supports(a, b, first, last) {
-                    pending.remove(&key);
+                    continue;
                 }
+                let mut scope = index.lines.events.scope(first, last);
+                let supported = match cue {
+                    Crossing::Handoff(_) => true,
+                    Crossing::Proposal(_) => {
+                        disputed || index.assertions.supports(a, b, first, last)
+                    }
+                    Crossing::Statement(_) if i == 0 => false,
+                    Crossing::Statement(r) => {
+                        // Bind the relation to the reviewed statement independently
+                        // of the line identifying the original observation.
+                        let Some((start, end)) =
+                            index
+                                .assertions
+                                .statement(a, b, first, (r.line_start, r.line_end))
+                        else {
+                            continue;
+                        };
+                        scope.include(index.lines.events.scope(start, end));
+                        anchors[i] = super::freshness::citation(start, end);
+                        true
+                    }
+                };
+                evidence[i] = Some((scope, supported));
             }
         }
-        rejected.extend(pending);
-        Ok(rejected)
+        Ok(checks
+            .into_iter()
+            .filter_map(|((effect, cause), anchors, [a, b])| {
+                let (left, p) = a?;
+                let (right, q) = b?;
+                ((p || q) && left.compatible_report(right))
+                    .then(|| ((effect.to_owned(), cause.to_owned()), anchors))
+            })
+            .collect())
     }
-}
 
-impl Vault {
     /// Reuse the signed local observations that made a handoff possible.
     /// Query only nominated points. A cross-note decision must never change
     /// its own evidence or inherit another incident's identical labels.
@@ -377,19 +471,26 @@ impl Vault {
 
     // Reserve both orientations, including links on read-only nodes. Even
     // two accepted proposals in the same batch may refer to the same pair.
-    fn linked_pairs(
-        &self,
-        expected: &BTreeMap<String, String>,
-    ) -> Result<BTreeSet<(String, String)>> {
+    fn linked_pairs(&self, expected: &BTreeMap<String, String>) -> Result<Reservations> {
         let mut stmt = self.db.connection().prepare_cached(
-            "SELECT source_id,target_id FROM organizer_edges WHERE branch_id='main' AND polarity='positive'
+            "SELECT source_id,target_id,relation FROM organizer_edges WHERE branch_id='main' AND polarity='positive'
              AND source_id IN (SELECT key FROM json_each(?1))
              AND target_id IN (SELECT key FROM json_each(?1))",
         )?;
         let mut rows = stmt.query([serde_json::to_string(expected)?])?;
-        let mut reserved = BTreeSet::new();
+        let mut reserved = Reservations::new();
         while let Some(row) = rows.next()? {
-            reserved.insert(pair(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?));
+            let (from, target): (String, String) = (row.get(0)?, row.get(1)?);
+            reserved
+                .entry(pair(&from, &target))
+                .and_modify(|link| *link = None)
+                .or_insert((row.get_ref(2)?.as_str().ok() == Some("LINKS")).then(|| {
+                    OrganizerLink {
+                        from,
+                        target,
+                        relation: "links".into(),
+                    }
+                }));
         }
         Ok(reserved)
     }
@@ -623,8 +724,34 @@ impl Vault {
                 }
             }
             let inactive = cases.inactive_pairs();
+            // A new observation after a negative search decision has no
+            // authored edge to restore. Recheck it like a fresh proposal.
+            let mut nominations = Vec::new();
+            for (claim, keep) in decisions.iter().filter(|(c, _)| !c.suspended) {
+                let (effect, cause) = claim.endpoints();
+                if claim.deferred
+                    || claim.decision != super::CorrectionDecision::Confirm
+                    || !managed.contains_key(effect)
+                    || !managed.contains_key(cause)
+                    || inactive.contains_key(&pair(effect, cause))
+                    || matches!(reserved.get(&pair(effect, cause)), Some(None))
+                {
+                    return Err(invalid("invalid causal nomination"));
+                }
+                if !keep {
+                    continue;
+                }
+                nominations.push(claim);
+            }
+            if !nominations.is_empty() {
+                let checked = vault.organizer_nominations(nominations.iter().copied())?;
+                if checked.len() != nominations.len() {
+                    return Err(invalid("missing directed evidence"));
+                }
+                cases.witnesses.extend(checked);
+            }
             let mut skipped = if automatic || !cases.witnesses.is_empty() {
-                cases.unsupported_links(vault, links, &current)?
+                cases.unsupported_links(vault, links, &current, automatic)?
             } else {
                 BTreeSet::new()
             };
@@ -645,7 +772,16 @@ impl Vault {
                     .witnesses
                     .retain(|(a, b), _| !skipped.contains(&pair(a, b)));
             }
-            for edge in retired {
+            // A verified manual connection can upgrade a generic link
+            // owned by either endpoint. A refusal never edits that link.
+            let upgrades: Vec<_> = cases
+                .witnesses
+                .keys()
+                .filter(|_| !automatic)
+                .map(|(a, b)| pair(a, b))
+                .filter_map(|key| reserved.get(&key)?.clone())
+                .collect();
+            for edge in retired.iter().chain(&upgrades) {
                 if skipped.contains(&pair(&edge.from, &edge.target)) {
                     continue;
                 }
@@ -703,31 +839,39 @@ impl Vault {
                     }
                     continue;
                 }
-                let pos = records
-                    .iter()
-                    .position(|r| {
-                        r.cause == *cause
-                            && r.revision == claim.revision
-                            && r.status == CauseStatus::Pending
-                    })
-                    .ok_or_else(|| invalid("causal decision expired"))?;
+                if claim.suspended {
+                    let pos = records
+                        .iter()
+                        .position(|r| {
+                            r.cause == *cause
+                                && r.revision == claim.revision
+                                && r.status == CauseStatus::Pending
+                        })
+                        .ok_or_else(|| invalid("causal decision expired"))?;
+                    records.remove(pos);
+                }
                 let input = updates
                     .entry(effect.clone())
                     .or_insert_with(|| old.to_upsert_node_input());
                 if *keep {
-                    if !reserved.insert(pair(effect, cause)) {
+                    if reserved.insert(pair(effect, cause), None).is_some() {
                         return Err(invalid("relationship already exists"));
                     }
                     input.causes.push(cause.clone());
-                    records.remove(pos);
                 } else {
-                    // No new citation is asserted by a withdrawal. Retain an
-                    // omitted point's historical anchor even after its line
-                    // was removed from the source.
+                    // A rejection does not assert or move a citation.
                     if states[paths[effect.as_str()]].omitted.contains(effect) {
                         input.sources.clear();
                     }
-                    records[pos].status = CauseStatus::Withdrawn;
+                    records.push(crate::ast::InactiveCause {
+                        cause: cause.clone(),
+                        revision: if claim.suspended {
+                            claim.revision.clone()
+                        } else {
+                            digest(&serde_json::to_vec(&claim)?)
+                        },
+                        status: CauseStatus::Withdrawn,
+                    });
                 }
             }
             for link in links {
@@ -735,7 +879,7 @@ impl Vault {
                 if skipped.contains(&key) {
                     continue;
                 }
-                if !reserved.insert(key) {
+                if reserved.insert(key, None).is_some() {
                     if cases
                         .witnesses
                         .contains_key(&(link.from.clone(), link.target.clone()))
@@ -754,6 +898,7 @@ impl Vault {
                 .iter()
                 .map(|(claim, _)| &claim.effect)
                 .chain(cases.witnesses.keys().map(|(effect, _)| effect))
+                .chain(upgrades.iter().map(|edge| &edge.from))
             {
                 let state = next.get_mut(paths[effect.as_str()]).unwrap();
                 state
@@ -773,7 +918,11 @@ impl Vault {
                 if !decisions.is_empty() {
                     cases.review_sources(vault, states, decisions)?;
                 }
-                cases.write(vault, grouped, !retired.is_empty() || !decisions.is_empty())?;
+                cases.write(
+                    vault,
+                    grouped,
+                    !retired.is_empty() || !upgrades.is_empty() || !decisions.is_empty(),
+                )?;
                 for (id, case) in touched {
                     let (_, node) = cases
                         .nodes

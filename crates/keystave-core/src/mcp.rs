@@ -1497,7 +1497,7 @@ fn execute_single_vault_tool(
             } else {
                 None
             };
-            let res = vault.invalidate_at_generation(&req, effective_channel, expected)?;
+            let res = vault.invalidate_from_tool(&req, effective_channel, expected)?;
             Ok(serde_json::to_value(res)?)
         }
         "keystave_branch_what_if" => {
@@ -1512,7 +1512,7 @@ fn execute_single_vault_tool(
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("keystave_undo requires a non-empty mutation_id"))?;
-            let res = vault.undo_mutation(Some(mutation_id))?;
+            let res = vault.undo_from_tool(mutation_id, "main")?;
             Ok(serde_json::to_value(res)?)
         }
         "keystave_overview" => {

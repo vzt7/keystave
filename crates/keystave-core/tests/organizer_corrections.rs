@@ -37,6 +37,53 @@ fn fixture() -> (tempfile::TempDir, Vault) {
     (root, v)
 }
 #[test]
+fn updated_times_need_the_new_directed_statement_to_renew_a_local_cause() {
+    let (_tmp, mut v) = fixture();
+    let mut state = Default::default();
+    let mut ids: Option<(String, String)> = None;
+    for (title, time, end) in [
+        ("", "21:00", "20:40"),
+        ("", "20:30", "20:10"),
+        ("# 交通更正\n", "19:30", "19:10"),
+    ] {
+        let (cause, effect) = (
+            format!("末班车在 {time} 发车。"),
+            format!("活动必须在 {end} 前结束"),
+        );
+        let text = format!("{title}{effect}，因为{cause}");
+        let line = text.lines().count();
+        if let Some((_, ref id)) = ids {
+            v.save_source_document(PATH, &text, None, "editor-cm6")
+                .unwrap();
+            assert!(v.db().grounds_of("main", id).unwrap().is_empty());
+        } else {
+            v.create_source_document(PATH, &text).unwrap();
+        }
+        let (a, b) = ids
+            .clone()
+            .unwrap_or_else(|| ("a".to_owned(), "b".to_owned()));
+        let result = v
+            .apply_organizer(
+                PATH,
+                &text,
+                &state,
+                OrganizerProposal {
+                    nodes: vec![n(&a, &cause, line, ""), n(&b, &effect, line, &a)],
+                },
+            )
+            .unwrap();
+        let endpoints = (result.aliases[&a].clone(), result.aliases[&b].clone());
+        assert_eq!(
+            v.db().grounds_of("main", &endpoints.1).unwrap().len(),
+            1,
+            "{text}"
+        );
+        assert_eq!(ids.get_or_insert(endpoints.clone()), &endpoints);
+        state = result.state;
+    }
+}
+
+#[test]
 fn an_unchanged_proposal_cannot_certify_a_denied_cause_in_an_edited_passage() {
     let (tmp, mut v) = fixture();
     let old = "甲厂\n阀门堵塞导致水压下降。\n乙厂\n阀门堵塞导致水压下降。";
@@ -673,6 +720,8 @@ fn editing_a_report_checks_only_the_disputed_step_before_extraction() {
         "## 错误码说明\n",
         "配置错误已排除。",
         "此前有人误报。",
+        "其他结论已撤回。",
+        "该结论已撤回。\n",
         "现场记录：",
     ] {
         check(format!("{intro}{text}"), true, true);
@@ -680,6 +729,9 @@ fn editing_a_report_checks_only_the_disputed_step_before_extraction() {
     for intro in [
         "已推翻：",
         "此前的结论不属实：",
+        "## 以下的记录已作废\n",
+        "## 该结论已撤回\n",
+        "这条结论已撤回：",
         "## 未经证实\n",
         "## 非真实案例\n",
         "演练场景：",

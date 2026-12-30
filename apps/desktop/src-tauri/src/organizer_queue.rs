@@ -23,6 +23,12 @@ mod linking;
 mod manual;
 use linking::{LinkClaim, LinkProgress};
 
+struct ReviewDetail {
+    passages: BTreeMap<String, String>,
+    changes: BTreeSet<String>,
+    complete: bool,
+}
+
 const SETTLE_MS: u64 = 1_000;
 // Active streams renew this lease. A closed workbench can only hold up
 // recovery for one lease, even when the model takes much longer to answer.
@@ -133,9 +139,6 @@ struct Task {
     // Accepted only while reading a pre-index checkpoint.
     #[serde(default, skip_serializing)]
     findings: Vec<linking::Finding>,
-    // Legacy already-scheduled reviews from older checkpoints.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    corrections: BTreeSet<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     junctions: BTreeSet<(String, String)>,
     // A pending continuation can share an ID with an independent finding.
@@ -368,6 +371,10 @@ impl Queue {
         if queue.grant_path.try_exists()? {
             queue.load()?;
         }
+        queue
+            .progress
+            .linking
+            .refresh_ranking(&mut queue.progress.claim);
         // An enabled embedding provider is already a user's choice. Never
         // override a saved local, plugin or keyword-only preference.
         if queue.grant.provider.is_empty() {
@@ -591,60 +598,164 @@ impl Queue {
         }))
     }
 
-    // Read just the requested lines when the user opens a review. Never attach
-    // source text to background status, the checkpoint or a provider request.
-    pub(crate) fn review_passages(&self, rows: &Value, requested: &[String]) -> Value {
+    // Read only the selected pair. Ordinary status, sidecars and link jobs
+    // must never contain raw passages. All paths come from this visible row.
+    fn review_detail(&self, vault: &Vault, row: &Value) -> Result<ReviewDetail> {
+        let cause = row["cause"]["id"].as_str().context("Missing cause")?;
+        let effect = row["effect"]["id"].as_str().context("Missing effect")?;
+        let refs = |key: &str| {
+            row[key]["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+        };
+        let citations: Vec<_> = ["cause", "via", "effect"]
+            .into_iter()
+            .flat_map(refs)
+            .collect();
+        let paths = citations
+            .iter()
+            .filter_map(|s| s.rsplit_once('#').map(|(p, _)| p))
+            .collect::<BTreeSet<_>>();
+        // A continuation can move before the next extraction. Use the
+        // same anchors and bytes for the dispute check and the excerpts.
+        let current = if row["via"].is_null() {
+            None
+        } else {
+            Some([
+                refs("cause").next().context("Missing cause citation")?,
+                refs("effect").next().context("Missing effect citation")?,
+            ])
+        };
+        let mut notes = BTreeMap::new();
+        let mut changes = vault.organizer_disputes(effect, cause, current, |path| {
+            if !path.starts_with("sources/") || !paths.contains(path) {
+                return None;
+            }
+            let mut raw = String::new();
+            let digest = read_note(&self.root, path, Some(&mut raw)).ok()?;
+            if row["via"].is_null()
+                && !row["id"].is_null()
+                && self.authorized_peer(path)?.source_digest() != digest
+            {
+                return None;
+            }
+            let raw: std::rc::Rc<str> = raw.into();
+            notes.insert(path.to_owned(), raw.clone());
+            Some(raw)
+        })?;
+        if let Some(change) = row["change"].as_str() {
+            ensure!(
+                change
+                    .rsplit_once('#')
+                    .is_some_and(|(p, _)| paths.contains(p)),
+                "Changed source"
+            );
+            changes.insert(change.to_owned());
+        }
+        let mut passages = BTreeMap::new();
+        let mut complete =
+            !citations.is_empty() && (current.is_none() || refs("via").next().is_some());
+        let mut seen = BTreeSet::new();
+        for s in changes.iter().map(String::as_str).chain(citations) {
+            if !seen.insert(s) {
+                continue;
+            }
+            let critical = changes.contains(s);
+            if seen.len() > 8 {
+                complete &= !critical;
+                continue;
+            }
+            match self.passage(s, critical, &notes) {
+                Some(text) => {
+                    passages.insert(s.to_owned(), text);
+                }
+                None => complete = false,
+            }
+        }
+        Ok(ReviewDetail {
+            changes,
+            passages,
+            complete,
+        })
+    }
+
+    pub(crate) fn review_passages(
+        &self,
+        vault: &Vault,
+        page: usize,
+        p: &super::ipc_payloads::OrganizerPayload,
+    ) -> Result<Value> {
+        let mut result = self.status_page(Some(vault), page)?;
+        let row = result["review"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| {
+                !r["cause"].is_null()
+                    && r["reason"].as_str() == p.reason.as_deref()
+                    && r["id"].as_str() == p.token.as_deref()
+            })
+            .context("Review has expired")?;
+        let detail = self.review_detail(vault, row)?;
+        result["changes"] = json!(detail.changes);
+        result["passages"] = json!(detail.passages);
+        result["complete"] = json!(detail.complete);
+        Ok(result)
+    }
+
+    fn passage(
+        &self,
+        citation: &str,
+        critical: bool,
+        notes: &BTreeMap<String, std::rc::Rc<str>>,
+    ) -> Option<String> {
         use std::io::{BufRead, BufReader};
-        let read = |citation: &str| -> Option<String> {
-            let (path, lines) = citation.rsplit_once("#L")?;
-            if !path.starts_with("sources/") {
-                return None;
-            }
-            let (a, b) = lines.split_once("-L").unwrap_or((lines, lines));
-            let (start, end) = (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?);
-            if start == 0 || end < start {
-                return None;
-            }
+        let (path, anchor) = citation.rsplit_once('#')?;
+        if !path.starts_with("sources/") {
+            return None;
+        }
+        let (start, end) = keystave_core::vault::source_line_bounds(anchor, usize::MAX).ok()?;
+        // Only additional reports not used by the dispute check need a
+        // separate bounded read. Never retain raw notes beyond this view.
+        let mut reader: Box<dyn BufRead + '_> = if let Some(note) = notes.get(path) {
+            Box::new(note.as_bytes())
+        } else {
             let file = File::open(source_path(&self.root, path).ok()?).ok()?;
             if !file.metadata().ok()?.is_file() {
                 return None;
             }
-            let mut reader = BufReader::new(file);
-            for _ in 1..start {
-                if reader.skip_until(b'\n').ok()? == 0 {
-                    return None;
-                }
-            }
-            let mut bytes = Vec::new();
-            let mut limited = reader.take(1024);
-            for _ in start..=end {
-                if limited.read_until(b'\n', &mut bytes).ok()? == 0 {
-                    break;
-                }
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            let mut excerpt: String = text.trim().chars().take(180).collect();
-            if text.trim().len() > excerpt.len() {
-                excerpt.push('…');
-            }
-            (!excerpt.is_empty()).then_some(excerpt)
+            Box::new(BufReader::new(file))
         };
-        let mut result = json!({});
-        for citation in requested.iter().take(8) {
-            let visible = rows.as_array().into_iter().flatten().any(|row| {
-                ["cause", "effect", "via"].iter().any(|field| {
-                    row[field]["sources"]
-                        .as_array()
-                        .is_some_and(|refs| refs.iter().any(|c| c == citation))
-                })
-            });
-            if visible {
-                if let Some(quote) = read(citation) {
-                    result[citation] = Value::String(quote);
-                }
+        for _ in 1..start {
+            if reader.skip_until(b'\n').ok()? == 0 {
+                return None;
             }
         }
-        result
+        let mut bytes = Vec::new();
+        let mut limited = reader.take(if critical { 16385 } else { 1024 });
+        for _ in start..=end {
+            if limited.read_until(b'\n', &mut bytes).ok()? == 0 {
+                if critical {
+                    return None;
+                }
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let mut excerpt: String = text
+            .trim()
+            .chars()
+            .take(if critical { 4096 } else { 180 })
+            .collect();
+        if critical && (limited.limit() == 0 || text.trim().len() > excerpt.len()) {
+            return None;
+        }
+        if text.trim().len() > excerpt.len() {
+            excerpt.push('…');
+        }
+        (!excerpt.is_empty()).then_some(excerpt)
     }
 
     // Acknowledge just the reviewed finding. This grants no graph ownership
@@ -862,7 +973,6 @@ impl Queue {
             target.concepts = previous.concepts;
             target.supported = previous.supported;
             target.candidates = previous.candidates;
-            target.corrections = previous.corrections;
             target.junctions = previous.junctions;
             target.completed = previous.completed;
             target.due = Some(now + SETTLE_MS);
@@ -895,10 +1005,7 @@ impl Queue {
         let path = self.claim_path(token)?;
         ensure!(
             (self.manual(path) || (self.automatic() && self.grant.eligible(path)))
-                && scan_source_tree(&self.root)?
-                    .files
-                    .iter()
-                    .any(|p| p == path),
+                && Vault::sources_visible(&self.root, [path])?,
             "Source left organizer scope"
         );
         let task = self.progress.files.get(path).context("Missing task")?;
@@ -985,11 +1092,6 @@ impl Queue {
         task.failures = 0;
         task.reviewed_at_ms = now_ms();
         task.review = review;
-        task.review.extend(
-            task.corrections
-                .iter()
-                .map(|(effect, cause)| format!("#{cause} → #{effect}")),
-        );
         self.finish_manual(&path);
         self.progress.claim = None;
         self.progress.last = Some(Last {
@@ -1627,12 +1729,14 @@ mod tests {
         );
         let a = "sources/Inbox/a b.md#L2";
         let b = "sources/Inbox/a b.md#L3";
-        let rows = json!([{"cause":{"sources":[a,b,"cases/a.md#L1"]}}]);
-        let sources = [a, b, "cases/a.md#L1", "sources/Inbox/a b.md#L1"].map(str::to_owned);
-        let quotes = p.open().review_passages(&rows, &sources);
-        assert_eq!(quotes[a], "示例");
-        assert_eq!(quotes[b], format!("{}…", "文".repeat(180)));
-        assert_eq!(quotes.as_object().unwrap().len(), 2);
+        let q = p.open();
+        let excerpt = |a, b| q.passage(a, b, &BTreeMap::new());
+        assert_eq!(excerpt(a, false).unwrap(), "示例");
+        assert_eq!(excerpt(b, false).unwrap(), format!("{}…", "文".repeat(180)));
+        assert_eq!(excerpt(b, true).unwrap(), "文".repeat(4096));
+        assert!(excerpt("cases/a.md#L1", true).is_none());
+        p.write("Inbox/a b.md", &"文".repeat(4097));
+        assert!(excerpt("sources/Inbox/a b.md#L1", true).is_none());
     }
 
     #[test]
@@ -1730,6 +1834,15 @@ mod tests {
         assert_eq!(q.status()["review"][0]["reason"], "unreadable");
         let job = start(&mut q);
         assert_eq!(job.path, "sources/sources/in.md");
+        let pair = [job.path.as_str(), "sources/outside.md"];
+        assert!(Vault::sources_visible(&p.root, pair).unwrap());
+        p.write("sources/.hidden.md", "hidden");
+        assert!(!Vault::sources_visible(&p.root, ["sources/sources/.hidden.md"]).unwrap());
+        p.write("sources/.gitignore", "in.md\n");
+        assert!(!Vault::sources_visible(&p.root, pair).unwrap());
+        assert!(Vault::sources_visible(&p.root, ["sources/outside.md"]).unwrap());
+        p.write("sources/.gitignore", "!in.md\n");
+        assert!(Vault::sources_visible(&p.root, pair).unwrap());
         p.write(".gitignore", "sources/\n");
         assert!(q.validate(&job.token).is_err());
         q.poll(true).unwrap();

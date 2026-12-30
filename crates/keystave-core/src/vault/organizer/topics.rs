@@ -135,7 +135,7 @@ pub(super) struct Cases {
     pub records: super::super::mutations::CauseRecords,
     pub nodes: BTreeMap<String, (String, AstNode)>,
     pub confirmed: BTreeSet<(String, String)>,
-    pub witnesses: BTreeMap<(String, String), String>,
+    pub witnesses: BTreeMap<(String, String), [String; 2]>,
 }
 
 impl Cases {

@@ -10,6 +10,17 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+type Witnesses = BTreeMap<(String, String), String>;
+type States = BTreeMap<String, OrganizerState>;
+type BatchResult = (States, BTreeSet<(String, String)>);
+
+// A provider lease never carries authority to settle a suspended cause.
+enum Review<'a> {
+    Decision(&'a [(super::OrganizerCauseReview, bool)]),
+    Continuation(Witnesses, Vec<String>),
+    Automatic(Witnesses),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrganizerLink {
@@ -75,6 +86,91 @@ pub(super) fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Re
         .is_some_and(|hash| state.fingerprints.get(&node.id) == Some(&hash)))
 }
 
+impl Cases {
+    // Reserve both orientations before resolving any proposal. Reversing
+    // the endpoints or changing the positive relation cannot bypass a hold.
+    pub(super) fn inactive_pairs(&self) -> BTreeMap<(String, String), crate::ast::CauseStatus> {
+        self.nodes
+            .values()
+            .flat_map(|(_, n)| {
+                n.inactive_causes
+                    .iter()
+                    .map(|r| (pair(&n.id, &r.cause), r.status))
+            })
+            .collect()
+    }
+
+    // A search hit or a model vote is not directed evidence. Check each
+    // crossing against both citations under the write lock. A handoff
+    // already has two local hops, but a dispute still bars the crossing.
+    fn unsupported_links(
+        &self,
+        vault: &Vault,
+        links: &[OrganizerLink],
+        current: &BTreeMap<String, String>,
+    ) -> Result<BTreeSet<(String, String)>> {
+        let mut pending = BTreeSet::new();
+        let mut rejected = BTreeSet::new();
+        let mut scopes = BTreeMap::new();
+        let mut by_path = BTreeMap::<&str, Vec<_>>::new();
+        for edge in links.iter().filter(|e| e.relation == "causes") {
+            let (effect, cause) = (&edge.from, &edge.target);
+            let key = pair(effect, cause);
+            let witness = self.witnesses.get(&(effect.clone(), cause.clone()));
+            pending.insert(key);
+            let endpoint = |id: &String| {
+                let n = &self.nodes.get(id)?.1;
+                let (path, anchor) = n.sources.first()?.rsplit_once('#')?;
+                Some((path, anchor, &n.content))
+            };
+            let Some((a, b)) = endpoint(cause).zip(endpoint(effect)) else {
+                continue;
+            };
+            if a.0 == b.0 {
+                continue;
+            }
+            for (i, (path, anchor, _)) in [a, b].into_iter().enumerate() {
+                let anchor = witness.map_or(anchor, |span| span[i].as_str());
+                by_path
+                    .entry(path)
+                    .or_default()
+                    .push((anchor, a.2, b.2, edge, witness.is_some()));
+            }
+        }
+        for (path, refs) in by_path {
+            let loaded;
+            let raw = if let Some(s) = current.get(path) {
+                s
+            } else {
+                loaded = std::fs::read_to_string(vault.mutation_path(path)?)?;
+                &loaded
+            };
+            let index = super::freshness::PassageIndex::new(raw, path);
+            for (anchor, a, b, edge, witnessed) in refs {
+                let key = pair(&edge.from, &edge.target);
+                let (first, last) =
+                    crate::vault::source_line_bounds(anchor, index.lines.structure.prose.len())?;
+                // A standalone point may have had no local causes at
+                // extraction time, hence no cached occurrence identity.
+                let scope = index.lines.events.scope(first, last);
+                let disputed = index.assertions.conflict(a, b, first).is_some();
+                if scopes
+                    .insert(key.clone(), scope)
+                    .is_some_and(|s| !s.compatible_report(scope))
+                    || witnessed && disputed
+                    || index.assertions.supports(b, a, first, last)
+                {
+                    rejected.insert(key);
+                } else if witnessed || disputed || index.assertions.supports(a, b, first, last) {
+                    pending.remove(&key);
+                }
+            }
+        }
+        rejected.extend(pending);
+        Ok(rejected)
+    }
+}
+
 impl Vault {
     /// Reuse the signed local observations that made a handoff possible.
     /// Query only nominated points. A cross-note decision must never change
@@ -87,7 +183,7 @@ impl Vault {
             return Ok(BTreeMap::new());
         }
         let mut query = self.db.connection().prepare_cached(
-            "SELECT p.cause,p.effect,coalesce(p.bound_lhs,p.lhs),coalesce(p.bound_rhs,p.rhs)
+            "SELECT p.cause,p.effect,p.lhs,p.rhs
              FROM cause_proofs p
              CROSS JOIN cause_points a ON a.id=p.cause
              CROSS JOIN cause_points b ON b.id=p.effect AND b.path=a.path
@@ -333,7 +429,14 @@ impl Vault {
         retired: &[OrganizerLink],
         decisions: &[(super::OrganizerCauseReview, bool)],
     ) -> Result<BTreeMap<String, OrganizerState>> {
-        self.resolve_batch(states, expected, links, retired, decisions, None)
+        self.resolve_batch(
+            states,
+            expected,
+            links,
+            retired,
+            Review::Decision(decisions),
+        )
+        .map(|(next, _)| next)
     }
 
     /// Only the host can bind a repeated event to a directed continuation.
@@ -344,10 +447,54 @@ impl Vault {
         expected: &BTreeMap<String, String>,
         links: &[OrganizerLink],
         retired: &[OrganizerLink],
-        decisions: &[(super::OrganizerCauseReview, bool)],
+        witnesses: Witnesses,
+    ) -> Result<BatchResult> {
+        self.resolve_batch(
+            states,
+            expected,
+            links,
+            retired,
+            Review::Automatic(witnesses),
+        )
+    }
+
+    /// A local review can follow a formatting edit while extraction is
+    /// paused. Bind only this write to the displayed files. Never mark the
+    /// rest of an edited note extracted or advance its checkpoint.
+    pub fn resolve_organizer_continuation(
+        &mut self,
+        mut states: BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        links: &[OrganizerLink],
         witnesses: BTreeMap<(String, String), String>,
+        mut versions: BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, OrganizerState>> {
-        self.resolve_batch(states, expected, links, retired, decisions, Some(witnesses))
+        let mut changed = Vec::new();
+        for (path, state) in &mut states {
+            let version = versions
+                .get_mut(path)
+                .ok_or_else(|| invalid("missing continuation version"))?;
+            if version != &state.source_digest {
+                changed.push(path.clone());
+                std::mem::swap(version, &mut state.source_digest);
+            }
+        }
+        // External editors can race the file watcher. If either local proof
+        // was lost, the host must rebuild the candidate before any decision.
+        if self.sync_causal_sources(&changed)? {
+            return Err(invalid("continuation evidence changed"));
+        }
+        let (mut next, _) = self.resolve_batch(
+            &states,
+            expected,
+            links,
+            &[],
+            Review::Continuation(witnesses, changed),
+        )?;
+        for (path, state) in &mut next {
+            state.source_digest = versions.remove(path).unwrap();
+        }
+        Ok(next)
     }
 
     fn resolve_batch(
@@ -356,10 +503,17 @@ impl Vault {
         expected: &BTreeMap<String, String>,
         links: &[OrganizerLink],
         retired: &[OrganizerLink],
-        decisions: &[(super::OrganizerCauseReview, bool)],
-        automatic: Option<BTreeMap<(String, String), String>>,
-    ) -> Result<BTreeMap<String, OrganizerState>> {
-        let manual = automatic.is_none();
+        review: Review<'_>,
+    ) -> Result<BatchResult> {
+        let automatic = matches!(review, Review::Automatic(_));
+        let (decisions, witnesses, changed) = match review {
+            Review::Decision(d) => (d, Witnesses::new(), vec![]),
+            Review::Continuation(w, changed) => (&[][..], w, changed),
+            Review::Automatic(w) => (&[][..], w, vec![]),
+        };
+        if automatic && retired.iter().any(|e| e.relation == "causes") {
+            return Err(invalid("a link lease cannot retire an authored cause"));
+        }
         use crate::ast::CauseStatus;
         let paths = owners(states)?;
         self.with_write_batch(|vault| {
@@ -408,8 +562,19 @@ impl Vault {
                 }
                 vault.sync_causal_sources(&sources)?;
             }
-            cases.bind_witnesses(automatic.unwrap_or_default(), states)?;
-            let managed = &cases.nodes;
+            let mut live = BTreeMap::new();
+            let mut current = BTreeMap::new();
+            let mut located = BTreeMap::new();
+            if !witnesses.is_empty() {
+                for path in changed {
+                    let text = std::fs::read_to_string(vault.mutation_path(&path)?)?;
+                    if digest(text.as_bytes()) != states[&path].source_digest {
+                        return Err(invalid("continuation changed during review"));
+                    }
+                    located.extend(vault.organizer_current_citations(&states[&path], &text)?);
+                    current.insert(path, text);
+                }
+            }
             for (id, revision) in expected {
                 let node = vault
                     .organizer_candidate(id)?
@@ -418,14 +583,30 @@ impl Vault {
                     return Err(invalid("related node changed during link review"));
                 }
                 if let Some(path) = paths.get(id.as_str()) {
-                    let (case, previous) = managed
+                    let (case, previous) = cases
+                        .nodes
                         .get(id)
                         .ok_or_else(|| invalid("missing managed node"))?;
                     if !verified(previous, &states[*path], case)? {
                         return Err(invalid("managed node changed during link review"));
                     }
+                    if !witnesses.is_empty() {
+                        let sources = if current.contains_key(*path) {
+                            vec![located
+                                .remove(id)
+                                .ok_or_else(|| invalid("unverified continuation citation"))?]
+                        } else {
+                            previous.sources.clone()
+                        };
+                        live.insert(id.as_str(), sources);
+                    }
                 }
             }
+            cases.bind_witnesses(vault, witnesses, states, &live, &current)?;
+            if !automatic {
+                cases.confirmed.extend(cases.witnesses.keys().cloned());
+            }
+            let managed = &cases.nodes;
             let mut reserved = vault.linked_pairs(expected)?;
             let mut updates = BTreeMap::<String, UpsertNodeInput>::new();
             for link in retired.iter().chain(links) {
@@ -441,7 +622,33 @@ impl Vault {
                     return Err(invalid("unauthorized link or relation"));
                 }
             }
+            let inactive = cases.inactive_pairs();
+            let mut skipped = if automatic || !cases.witnesses.is_empty() {
+                cases.unsupported_links(vault, links, &current)?
+            } else {
+                BTreeSet::new()
+            };
+            if !inactive.is_empty() {
+                skipped.extend(
+                    links
+                        .iter()
+                        .filter(|e| automatic || e.relation == "causes")
+                        .map(|e| pair(&e.from, &e.target))
+                        .filter(|k| inactive.contains_key(k)),
+                );
+            }
+            if !skipped.is_empty() {
+                if !automatic && !cases.witnesses.is_empty() {
+                    return Err(invalid("continuation disputed or already decided"));
+                }
+                cases
+                    .witnesses
+                    .retain(|(a, b), _| !skipped.contains(&pair(a, b)));
+            }
             for edge in retired {
+                if skipped.contains(&pair(&edge.from, &edge.target)) {
+                    continue;
+                }
                 if paths.get(edge.from.as_str()) == paths.get(edge.target.as_str()) {
                     return Err(invalid("review cannot remove a within-note edge"));
                 }
@@ -471,14 +678,11 @@ impl Vault {
                     .inactive
                     .entry(effect.clone())
                     .or_insert_with(|| old.inactive_causes.clone());
-                if manual && *keep {
+                if *keep {
                     cases.confirmed.insert((effect.clone(), cause.clone()));
                 }
                 if claim.is_projected() {
-                    if !manual
-                        || vault.projected_revision(effect, cause)?.as_ref()
-                            != Some(&claim.revision)
-                    {
+                    if vault.projected_revision(effect, cause)?.as_ref() != Some(&claim.revision) {
                         return Err(invalid("causal decision expired"));
                     }
                     let input = updates
@@ -527,16 +731,17 @@ impl Vault {
                 }
             }
             for link in links {
-                if link.relation == "causes"
-                    && managed[&link.from]
-                        .1
-                        .inactive_causes
-                        .iter()
-                        .any(|r| r.cause == link.target)
-                {
+                let key = pair(&link.from, &link.target);
+                if skipped.contains(&key) {
                     continue;
                 }
-                if !reserved.insert(pair(&link.from, &link.target)) {
+                if !reserved.insert(key) {
+                    if cases
+                        .witnesses
+                        .contains_key(&(link.from.clone(), link.target.clone()))
+                    {
+                        return Err(invalid("continuation already decided"));
+                    }
                     continue;
                 }
                 let input = updates
@@ -545,8 +750,11 @@ impl Vault {
                 positive_group(input, &link.relation)?.push(link.target.clone());
             }
             let mut next = states.clone();
-            for (claim, _) in decisions {
-                let effect = &claim.effect;
+            for effect in decisions
+                .iter()
+                .map(|(claim, _)| &claim.effect)
+                .chain(cases.witnesses.keys().map(|(effect, _)| effect))
+            {
                 let state = next.get_mut(paths[effect.as_str()]).unwrap();
                 state
                     .pending_undo
@@ -562,7 +770,7 @@ impl Vault {
                     touched.insert(id, case.clone());
                     grouped.entry(case.clone()).or_default().push(input);
                 }
-                if manual {
+                if !decisions.is_empty() {
                     cases.review_sources(vault, states, decisions)?;
                 }
                 cases.write(vault, grouped, !retired.is_empty() || !decisions.is_empty())?;
@@ -579,7 +787,7 @@ impl Vault {
                 }
             }
             vault.check_link_sources(states)?;
-            Ok(next)
+            Ok((next, skipped))
         })
     }
 }

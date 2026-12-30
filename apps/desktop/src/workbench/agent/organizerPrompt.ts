@@ -8,7 +8,8 @@ export interface OrganizerJob {
   manual?: boolean;
   phase?: "extract" | "link";
   pairs?: [string, string][];
-  corrections?: { from: string; target: string; summary: string; previous?: "causes" | "links" | "none" }[];
+  continuations?: { from: string; target: string; local: [string, string] }[];
+  corrections?: { from: string; target: string; summary: string; source?: string; previous?: "causes" | "links" | "none" }[];
   path: string;
   token: string;
   content: string;
@@ -33,6 +34,7 @@ function linkRequest(job: OrganizerJob) {
     "Choose none for a mere restatement with no new evidence or implications, topic overlap, shared numbers, names, templates, timing or speculation. A repeated phrase alone does not establish the same event. Do not borrow evidence from other pairs.",
     "Use stronger relations only when explicit. For causes, from is the result and target is the cause. For supports or depends_on, from is the conclusion and target is the evidence or prerequisite. For links prefer the observation pointing to the relevant rule. For none keep pair order. A read-only point can only be a target.",
     "Compare event identities including equipment, participants, dates and incident numbers. Topic names are hints. Never join independent events. For a corrected pair use only its current evidence. A previous decision is not evidence.",
+    ...(job.continuations?.length ? ["For continuations, local is an established [effect, cause] in one note. Check whether the other note describes the same occurrence. Use causes in the proposed direction only when the evidence supports that identity. Otherwise choose none. Never return a decision for local itself."] : []),
   ].join("\n");
   const labels = new Map<string, string>();
   const points = job.context.map((p, i) => {
@@ -48,12 +50,17 @@ function linkRequest(job: OrganizerJob) {
     if (!labels.has(a) || !labels.has(b) || a === b) throw new OrganizerFailure("invalid");
     return [labels.get(a), labels.get(b)];
   });
+  const continuations = job.continuations?.map(({ from, target, local: [a, b] }) => {
+    if (!leased.some(([x, y]) => x === from && y === target) || !labels.has(a) || !labels.has(b)
+        || a === b || (a === from) === (b === target)) throw new OrganizerFailure("invalid");
+    return { from: labels.get(from), target: labels.get(target), local: [labels.get(a), labels.get(b)] };
+  });
   // Do not infer a prior causal judgment from a pair being reconsidered.
-  const corrections = job.corrections?.map(({ from, target, previous, summary }) => {
+  const corrections = job.corrections?.map(({ from, target, previous, summary, source }) => {
     if (!leased.some(([a, b]) => (a === from && b === target) || (a === target && b === from)) ||
         (previous !== undefined && !["causes", "links", "none"].includes(previous)) ||
         !validSummary(summary)) throw new OrganizerFailure("invalid");
-    return { from: labels.get(from), target: labels.get(target), previous, summary };
+    return { from: labels.get(from), target: labels.get(target), previous, summary, source: source || undefined };
   });
   const parameters = {
     type: "object", additionalProperties: false, required: ["decisions"],
@@ -68,7 +75,7 @@ function linkRequest(job: OrganizerJob) {
   return {
     messages: [
       { role: "system", content: system },
-      { role: "user", content: JSON.stringify({ pairs, points, corrections }) },
+      { role: "user", content: JSON.stringify({ pairs, points, corrections, continuations }) },
     ],
     tools: [{ type: "function", function: { name: ORGANIZE, description: "Decide only the listed pairs.", parameters } }],
   };
@@ -89,7 +96,7 @@ export function organizerRequest(job: OrganizerJob, model: string, lang: string,
     "Target local keys or supplied ids without #. Put causes on the result pointing to its explicit cause, supports and depends_on on the conclusion pointing to evidence or prerequisite. Use links only for a specific connection that changes interpretation or action and lacks a more precise edge. Empty edges are fine.",
     "Cross-note edges only nominate pairs for separate review. Nominate specific observations testing decisions or constraints across languages. Shared names or numbers alone are insufficient. Never mirror or edit read-only edges.",
     "For new points, use one key for the same incident's intermediate event across lines. Keep independent incidents separate even on one line. Include identifying equipment, times or incident numbers when available.",
-    "In corrections report explicit changes to a specific cause involving an owned point, even if both point summaries are unchanged. Use from = effect and target = cause, by supplied id or local key. Cite only the new evidence and summarize it briefly in its original language. Use withdraw for a direct denial, confirm for explicit reaffirmation, uncertain for unresolved conflict. Never infer withdrawal from silence, a new cause, an unrelated change or a later event. Do not repeat ordinary edges here.",
+    "Read the whole note for corrections, including later lines. Report changes to a specific cause involving an owned point even if both summaries are unchanged. Distinguish the current conclusion from a quoted or retracted one. Use from = effect and target = cause, by supplied id or local key. Cite only the new evidence and summarize it briefly in its original language. Use withdraw for a direct denial, confirm for explicit reaffirmation, uncertain for unresolved conflict. Never infer withdrawal from silence, a new cause, an unrelated change or a later event. Do not repeat ordinary edges here.",
     "For other contradictions or changed constraints, link new evidence to the earlier decision and flag what needs reassessment. Distinguish corrections from later changes. Never invalidate a point or presume reversal. Flag affected incoming references or a note with no claims.",
     "Use an empty review string unless attention is needed. Only review follows the UI language: " + (lang === "zh" ? "Chinese." : "English."),
   ].join("\n");

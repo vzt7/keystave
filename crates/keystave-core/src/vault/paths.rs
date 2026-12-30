@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,10 @@ use crate::templates;
 use super::{SourceTreeScan, Vault};
 
 pub fn scan_source_tree(root: &Path) -> Result<SourceTreeScan> {
+    source_tree(root, None)
+}
+
+fn source_tree(root: &Path, selected: Option<HashSet<PathBuf>>) -> Result<SourceTreeScan> {
     if !root.exists() {
         return Ok(SourceTreeScan::default());
     }
@@ -19,9 +24,15 @@ pub fn scan_source_tree(root: &Path) -> Result<SourceTreeScan> {
         .git_exclude(true)
         .require_git(false)
         .follow_links(false)
-        .filter_entry(|entry| {
+        .filter_entry(move |entry| {
             if entry.depth() == 0 {
                 return true;
+            }
+            if selected
+                .as_ref()
+                .is_some_and(|paths| !paths.contains(entry.path()))
+            {
+                return false;
             }
             let name = entry.file_name().to_string_lossy();
             !name.starts_with('.')
@@ -70,6 +81,30 @@ pub fn scan_source_tree(root: &Path) -> Result<SourceTreeScan> {
 }
 
 impl Vault {
+    /// Recheck the same nested ignore rules as discovery, descending only
+    /// into the ancestors of the requested files. Compare exact logical
+    /// names as well, so a normalized path cannot expand a grant.
+    pub fn sources_visible<'a>(
+        root: &Path,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> Result<bool> {
+        let paths: HashSet<_> = paths.into_iter().collect();
+        let mut selected = HashSet::new();
+        for path in &paths {
+            let Some(rel) = path.strip_prefix("sources/") else {
+                return Ok(false);
+            };
+            let file = root.join(rel);
+            for p in file.ancestors().take_while(|p| *p != root) {
+                if !selected.insert(p.to_owned()) {
+                    break;
+                }
+            }
+        }
+        let found = source_tree(root, Some(selected))?.files;
+        Ok(found.len() == paths.len() && found.iter().all(|p| paths.contains(p.as_str())))
+    }
+
     pub fn is_supported_source_extension(path: &Path) -> bool {
         path.extension()
             .and_then(|e| e.to_str())

@@ -26,7 +26,7 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
     ),
     (
         "cause_points",
-        &["id", "path", "case_id", "anchor", "identity"],
+        &["id", "path", "case_id", "anchor", "identity", "moved_at"],
     ),
     (
         "cause_proofs",
@@ -422,8 +422,8 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
     // directed claim or reporting source, not inferred from its endpoints.
     // Current stamps bind the complete event at write time. A suspended
     // current claim does not need a historical migration on every poll.
-    let primary = "bound_lhs IS NULL AND (substr(lhs,17,1)<'c' OR substr(rhs,17,1)<'c')";
-    let report = "binding IS NULL AND substr(stamp,17,1)<'c'";
+    let primary = "bound_lhs IS NULL AND (substr(lhs,17,1)<'f' OR substr(rhs,17,1)<'f')";
+    let report = "binding IS NULL AND substr(stamp,17,1)<'f'";
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS cause_points (
            id TEXT PRIMARY KEY, path TEXT NOT NULL, case_id TEXT NOT NULL,
@@ -447,8 +447,8 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS cause_proofs_case ON cause_proofs(case_id);
          CREATE INDEX IF NOT EXISTS cause_proofs_blocked ON cause_proofs(effect,cause) WHERE blocked != 0;
          DROP INDEX IF EXISTS cause_proofs_unverified;
-         CREATE INDEX IF NOT EXISTS cause_proofs_legacy ON cause_proofs(effect,cause) WHERE {primary};
-         CREATE INDEX IF NOT EXISTS cause_sources_legacy ON cause_sources(effect,cause) WHERE {report};
+         CREATE INDEX IF NOT EXISTS cause_proofs_pending_v5 ON cause_proofs(effect,cause) WHERE {primary};
+         CREATE INDEX IF NOT EXISTS cause_sources_pending_v5 ON cause_sources(effect,cause) WHERE {report};
          CREATE VIEW IF NOT EXISTS unbound_causes AS
            SELECT cause,effect FROM cause_proofs WHERE {primary}
            UNION ALL SELECT s.cause,s.effect FROM cause_sources s WHERE {report}
@@ -458,6 +458,8 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
            UNION ALL
            SELECT cause,effect,'main','positive','CAUSES' FROM cause_proofs WHERE blocked != 0;",
     ))?;
+    ensure_additive_column_in_tx(conn, "cause_points", "moved_at", "INTEGER")?;
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS cause_points_moved ON cause_points(moved_at) WHERE moved_at IS NOT NULL;")?;
     Ok(())
 }
 
@@ -491,7 +493,7 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
     let migrate_anchors = legacy || table_missing_column(conn, "cause_points", "anchor")?;
     let split = table_missing_column(conn, "cause_proofs", "bound_lhs")?;
     let old_scope: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='cause_proofs_unbound')",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('cause_proofs_unbound','cause_proofs_legacy','cause_proofs_pending'))",
         [],
         |row| row.get(0),
     )?;
@@ -503,13 +505,17 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         conn.execute_batch(
             "DROP VIEW IF EXISTS unbound_causes;
             DROP INDEX IF EXISTS cause_proofs_unbound;
-            DROP INDEX IF EXISTS cause_sources_unbound;",
+            DROP INDEX IF EXISTS cause_sources_unbound;
+            DROP INDEX IF EXISTS cause_proofs_legacy;
+            DROP INDEX IF EXISTS cause_sources_legacy;
+            DROP INDEX IF EXISTS cause_proofs_pending;
+            DROP INDEX IF EXISTS cause_sources_pending;",
         )?;
         ensure_additive_column_in_tx(conn, "cause_proofs", "bound_lhs", "TEXT")?;
         ensure_additive_column_in_tx(conn, "cause_proofs", "bound_rhs", "TEXT")?;
         ensure_additive_column_in_tx(conn, "cause_sources", "binding", "TEXT")?;
         if old_scope {
-            // Invalidate only the derived V2 bindings once. The signed
+            // Invalidate only derived bindings from older parsers once. The signed
             // Markdown and its original SQLite stamps remain unchanged.
             conn.execute_batch(
                 "UPDATE cause_proofs SET bound_lhs=NULL,bound_rhs=NULL WHERE substr(bound_lhs,17,1)>='8';
@@ -617,7 +623,7 @@ pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
     Ok(has_source_index(conn)?
         && conn.query_row(
             "SELECT count(*)=3 FROM sqlite_schema
-             WHERE name IN ('unbound_causes','cause_proofs_legacy','cause_sources_legacy')",
+             WHERE name IN ('unbound_causes','cause_proofs_pending_v5','cause_sources_pending_v5')",
             [],
             |r| r.get::<_, bool>(0),
         )?

@@ -425,7 +425,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-88] Hidden corrections
 ### [PIT-91] Lost bindings
 ### [PIT-93] Unrepeatable upgrades
-- Check scope, prose and anchors per report on save and restore in `organizer_freshness.rs`.
+- Check each report in `organizer_freshness.rs`.
 
 ### [PIT-83] Mixed incidents
 - Bind both ends. See `organizer_occurrences.rs`.
@@ -436,7 +436,12 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-86] Stale corroboration
 ### [PIT-90] Lost decisions
 ### [PIT-95] Lost corroboration on failure
-- Test disputes, author changes and deferred reports in `organizer_attestations.rs`.
+- Cover disputes and recovery in `organizer_attestations.rs`.
+
+### [PIT-96] Hidden corrections
+### [PIT-97] Stale scene citations
+### [PIT-98] Bypassed decisions
+- Test moves and both crossings in `cause_review.rs`.
 
 ### [PIT-87] Review ownership
 - Page blocked endpoints. See `cause_review.rs`.
@@ -444,4 +449,4 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-85] Lost reviews on undo
 ### [PIT-92] Lost continuations
 ### [PIT-94] Lost decisions on pause
-- Test undo, pause and restore in `cause_review.rs`.
+- Test undo in `cause_review.rs`.

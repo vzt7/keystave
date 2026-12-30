@@ -21,7 +21,7 @@ vi.mock("../agent/organizer.ts", async importOriginal => ({
   acknowledgeReview: vi.fn(),
   resolveCause: vi.fn(),
   readReviewPage: vi.fn(),
-  readReviewPassages: vi.fn(async () => ({})),
+  readReviewPassages: vi.fn(async () => ({ quotes: {}, changes: [], complete: true })),
   saveCapture: vi.fn(),
   configureOrganizer: vi.fn(),
   enqueueManual: vi.fn(),
@@ -485,10 +485,33 @@ test.each([["保留因果", "keep"], ["撤回因果", "withdraw"]])("a pending c
   expect(detail.querySelector("b")).toBeNull();
   fireEvent.click(screen.getByText("稍后处理"));
   expect(resolveCause).not.toHaveBeenCalled();
-  fireEvent.click(element("organizer-review"));
+  await act(async () => fireEvent.click(element("organizer-review")));
   await act(async () => fireEvent.click(screen.getByText(label)));
   expect(resolveCause).toHaveBeenCalledExactlyOnceWith(review.id, decision);
   expect(acknowledgeReview).not.toHaveBeenCalled();
+});
+
+test("a correction beyond the first eight citations must load and be confirmed on its own version", async () => {
+  const change = "sources/z.md#L20";
+  const original = "sources/a.md#L1";
+  const cause = { id: "a", content: "断电", sources: [original] };
+  const effect = { id: "b", content: "报警", sources: Array.from({ length: 9 }, (_, i) => `sources/${i}.md#L1`) };
+  const item = { id: "v1", path: "sources/a.md", reason: "check", cause, effect };
+  const data = { quotes: { [change]: "断电与报警无关。" }, changes: [change], complete: true };
+  vi.mocked(readReviewPassages).mockResolvedValueOnce(data).mockResolvedValueOnce({ ...data, complete: false });
+  act(() => organizerStore.setState({ ready: true, review: [item] }));
+  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
+  expect(screen.getByText("保留因果").closest("button")!.disabled).toBe(true);
+  await screen.findByText("断电与报警无关。");
+  expect(document.querySelector(".ks-review-source")?.textContent).toContain(change);
+  fireEvent.click(screen.getByText("保留因果"));
+  expect(resolveCause).not.toHaveBeenCalled();
+  expect(screen.getByText("已核对，仍然保留")).toBeTruthy();
+  await act(async () => organizerStore.setState({ review: [{ ...item, id: "v2" }] }));
+  expect(screen.queryByText("已核对，仍然保留")).toBeNull();
+  expect(screen.getByText("保留因果").closest("button")!.disabled).toBe(true);
+  expect(resolveCause).not.toHaveBeenCalled();
 });
 
 test("reviewing a blocked link shows each saved passage once and explains the missing action", async () => {
@@ -496,7 +519,7 @@ test("reviewing a blocked link shows each saved passage once and explains the mi
   const cause = { id: "a", content: "断电", sources: [source] };
   const effect = { id: "b", content: "报警", sources: [source] };
   const finding = { path: "sources/现场 记录.md", reason: "check", cause, effect, id: null };
-  vi.mocked(readReviewPassages).mockResolvedValueOnce({ [source]: "<b>现场记录</b>断电引发报警" });
+  vi.mocked(readReviewPassages).mockResolvedValueOnce({ quotes: { [source]: "<b>现场记录</b>断电引发报警" }, changes: [], complete: true });
   act(() => organizerStore.setState({ ready: true, review: [{ ...finding, unavailable: "busy" }] }));
   fireEvent.click(element("organizer-settings"));
   await act(async () => fireEvent.click(element("organizer-review")));
@@ -506,7 +529,7 @@ test("reviewing a blocked link shows each saved passage once and explains the mi
   expect(screen.queryByText("保留因果")).toBeNull();
   act(() => organizerStore.setState({ review: [{ ...finding, unavailable: "unverified" }] }));
   expect(screen.getByText(/尚未核实最新原文/)).toBeTruthy();
-  expect(readReviewPassages).toHaveBeenCalledExactlyOnceWith([source], 0);
+  expect(readReviewPassages).toHaveBeenCalledExactlyOnceWith("check", null, 0);
   expect(resolveCause).not.toHaveBeenCalled();
 });
 
@@ -524,9 +547,27 @@ test.each([["确认接续", "connect"], ["不接续", "reject"]])("a suggested c
   expect(screen.queryByText("撤回因果")).toBeNull();
   fireEvent.click(screen.getByText("稍后处理"));
   expect(resolveCause).not.toHaveBeenCalled();
-  fireEvent.click(element("organizer-review"));
+  await act(async () => fireEvent.click(element("organizer-review")));
   await act(async () => fireEvent.click(screen.getByText(label)));
   expect(resolveCause).toHaveBeenCalledExactlyOnceWith("join", decision);
+});
+
+test("a disputed handoff can be declined but cannot be confirmed as an ordinary continuation", async () => {
+  const change = "sources/b.md#L3";
+  const review = {
+    id: "join", path: "sources/b.md", reason: "pending",
+    cause: { id: "a", content: "停机", sources: ["sources/a.md#L1"] },
+    effect: { id: "b", content: "报警", sources: ["sources/b.md#L2"] },
+    via: { id: "c", content: "停机", sources: ["sources/b.md#L1"] },
+  };
+  vi.mocked(readReviewPassages).mockResolvedValueOnce({ quotes: { [change]: "停机与报警无关。" }, changes: [change], complete: true });
+  act(() => organizerStore.setState({ ready: true, review: [review] }));
+  fireEvent.click(element("organizer-settings"));
+  await act(async () => fireEvent.click(element("organizer-review")));
+  expect(screen.getByText("停机与报警无关。")).toBeTruthy();
+  expect(screen.getByText("确认接续").closest("button")!.disabled).toBe(true);
+  await act(async () => fireEvent.click(screen.getByText("不接续")));
+  expect(resolveCause).toHaveBeenCalledExactlyOnceWith("join", "reject");
 });
 
 test("a one-row last page keeps the total, navigation and explicit selection", async () => {

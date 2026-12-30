@@ -279,7 +279,7 @@ impl Vault {
         // different incident can overlap more steps than the correct one.
         // A lone conflict remains eligible for manual review, never reuse.
         let scope::Comparison {
-            excluded,
+            mut excluded,
             confirmed,
         } = events.compare_reports(&label, &by_id, &matches, proposal, history);
         // Authorship survives suspension and withdrawal. Match a new account
@@ -298,8 +298,20 @@ impl Vault {
                     .flat_map(|g| &g.target_ids);
                 for cause in asserted.chain(effect.inactive_causes.iter().map(|r| &r.cause)) {
                     if owners.get(cause.as_str()) == Some(&owner) {
-                        let pair = (label[cause.as_str()], label[id]);
                         let ids = (by_id[cause.as_str()].id.as_str(), by_id[id].id.as_str());
+                        // An old checkpoint can still name the truncated ID
+                        // after its claim was rebound to a different event.
+                        // Only historical exact matches need this pair lookup.
+                        if effect.cause_proofs.get(cause).is_some_and(|pair| pair[1].as_bytes().get(16) < Some(&b'f'))
+                            && !self.db.connection().prepare_cached(
+                                "SELECT EXISTS(SELECT 1 FROM cause_proofs WHERE cause=?1 AND effect=?2
+                                  AND substr(bound_rhs,33,8)=substr(rhs,33,8))"
+                            )?.query_row([cause.as_str(), *id], |r| r.get::<_, bool>(0))?
+                        {
+                            excluded.extend([ids.0, ids.1]);
+                            continue;
+                        }
+                        let pair = (label[cause.as_str()], label[id]);
                         assigned
                             .entry(pair)
                             .and_modify(|p| {

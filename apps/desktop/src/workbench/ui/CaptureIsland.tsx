@@ -124,7 +124,8 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
             )}
             {!!state?.review.length && (
               <button type="button" className="ks-capture-review" onClick={() => open("review")}>
-                <Icon name="alertTriangle" />{tf("organizer.review", { n: state.review_total ?? state.review.length })}　{state.review[0].reason}
+                <Icon name="alertTriangle" />{tf("organizer.review", { n: state.review_total ?? state.review.length })}　{state.review[0].cause && state.review[0].effect
+                  ? state.review[0].cause.content + " → " + state.review[0].effect.content : state.review[0].reason}
               </button>
             )}
           </section>

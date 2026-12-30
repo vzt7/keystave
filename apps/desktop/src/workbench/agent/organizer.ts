@@ -154,8 +154,7 @@ export async function saveCapture(raw: string): Promise<string> {
 
 // Legacy ID-only findings share the current scene index across status polls.
 const reviewLabels = new WeakMap<object, Map<string, string>>();
-function reasonText({ reason: code, cause, effect }: Status["review"][number]) {
-  if (cause && effect) return cause.content + " → " + effect.content;
+function reasonText({ reason: code }: Status["review"][number]) {
   if (["changed", "missing", "ambiguous", "unreadable", "empty", "overlap", "localIndex", ...failureCodes].includes(code)) return t(`organize.${code}`);
   if (!/^#[\w-]+(?: → #[\w-]+)?$/.test(code)) return code;
   const nodes = wb.SNAP?.scene.nodes;
@@ -204,7 +203,7 @@ async function dispatch(s: Session, action: Action) {
       action.action === "enqueue" && old.busy && progress && old.progress
         ? { ...progress, phase: old.progress.phase } : progress,
     review_total, review_page, review_pages,
-    review: review.map(r => ({ ...r, reason: reasonText(r) })) });
+    review: review.map(r => r.cause ? r : { ...r, reason: reasonText(r) }) });
   if (action.action === "enqueue") {
     const counts = result.enqueue as Record<string, number>;
     const summary = ["queued", "reused", "skipped"].filter(k => counts?.[k] > 0)
@@ -417,11 +416,15 @@ export function configureOrganizer(selection: Selection, retrieval: Retrieval) {
 export const pauseOrganizer = () => change({ action: "pause" });
 
 export type LinkRow = { from: string; to: string; relation: string; topic: string | null };
-export async function readReviewPassages(sources: string[], page: number) {
+export async function readReviewPassages(reason: string, token: string | null | undefined, page: number) {
   const scope = projectScope(wb.SNAP);
-  const { result, error } = await callIpcResult("organizer", { action: "review_passages", sources, review_page: page }, scope);
-  if (error || !matchesScope(scope, wb.SNAP) || !result?.passages) return {};
-  return result.passages as Record<string, string>;
+  const { result, error } = await callIpcResult("organizer", { action: "review_passages", reason, token: token ?? undefined, review_page: page }, scope);
+  if (error || !matchesScope(scope, wb.SNAP) || !result?.passages) throw new Error(error || t("organize.failed"));
+  return {
+    quotes: result.passages as Record<string, string>,
+    changes: result.changes as string[],
+    complete: result.complete === true,
+  };
 }
 
 export async function readOrganizerLinks() {
@@ -465,7 +468,7 @@ export async function acknowledgeReview(token: string) {
   await command(session, { action: "acknowledge", token });
 }
 
-export async function resolveCause(token: string, decision: CauseDecision) {
+export async function resolveCause(token: string, decision: CauseDecision, confirmed = false) {
   if (!session || !active(session)) throw new Error(t("doc.saveScopeChanged"));
-  await command(session, { action: "resolve_cause", token, decision });
+  await command(session, { action: "resolve_cause", token, decision, confirmed });
 }

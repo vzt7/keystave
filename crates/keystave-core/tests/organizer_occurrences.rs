@@ -303,6 +303,20 @@ fn incident_evidence_survives_restarts_without_copying_prose_or_treating_topic_c
         ("事故 125Ａ", "事故 125Ｂ", true),
         ("事故 125 A", "事故 125 B", true),
         ("事故 125（上海）", "事故 125（深圳）", true),
+        ("事故编号 125-甲", "事故编号 125-乙", true),
+        ("事故 125甲", "事故 125乙", true),
+        ("事故 125#1", "事故 125#2", true),
+        ("事故 125[01]", "事故 125[02]", true),
+        ("事故 125 Alpha", "事故 125 Beta", true),
+        ("甲厂东区事故125", "甲厂西区事故125", true),
+        ("甲厂事故 125 东区", "甲厂事故 125 西区", true),
+        ("复核甲厂事故 125", "甲厂事故 125（情况说明）", false),
+        ("事故 125-甲", "事故 125-甲补录", false),
+        ("事故 125（上海 1）", "事故 125（深圳 2）", true),
+        ("事故 125（上海 1）", "事故 125（上海 2）", true),
+        ("事故 125（上海 1）", "事故 125 (上海1)（备注）", false),
+        ("事故 125（上海记录）", "事故 125（深圳记录）", true),
+        ("事故 125（备注）（上海）", "事故 125（备注）（深圳）", true),
         ("事故 2026/125.1", "事故 2026/125.1 补录", false),
         ("1 号水泵", "2 号水泵", true),
         ("03号泵", "泵3号", false),
@@ -317,6 +331,11 @@ fn incident_evidence_survives_restarts_without_copying_prose_or_treating_topic_c
         ("上海A厂事故125", "杭州A厂事故125", true),
         ("上海分店事故125", "杭州分店事故125", true),
         ("地点：上海，事故125", "地点：杭州，事故125", true),
+        (
+            "甲厂事故125（地点：上海）",
+            "甲厂事故125（地点：深圳）",
+            true,
+        ),
         ("本次甲厂事故125", "甲厂事故125", false),
         ("确认属于乙厂事故125", "乙厂事故125", false),
         ("上海仓库事故125", "上海仓库，事故125", false),
@@ -379,6 +398,102 @@ fn incident_evidence_survives_restarts_without_copying_prose_or_treating_topic_c
         assert!(!record.contains(initial));
         let prior: keystave_core::vault::OrganizerState = serde_json::from_str(&record).unwrap();
         assert_eq!(b.state.conflicts(effect, &prior, cause), conflict);
+    }
+}
+
+#[test]
+fn a_denial_without_a_separator_still_addresses_the_same_numbered_report() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let path = "sources/incident.md";
+    let note = "甲厂事故125保险丝熔断导致PLC断电。";
+    v.create_source_document(path, note).unwrap();
+    v.apply_organizer(path, note, &Default::default(), proposal(0, &[FUSE, AFTER]))
+        .unwrap();
+    assert_eq!(v.organizer_projected_review_count().unwrap(), 0);
+    v.save_source_document(
+        path,
+        &format!("{note}\n甲厂事故125保险丝熔断与PLC断电无关。"),
+        None,
+        "editor-cm6",
+    )
+    .unwrap();
+    assert_eq!(v.organizer_projected_review_count().unwrap(), 1);
+}
+
+#[test]
+fn a_report_caption_does_not_change_an_incident_or_attach_another_incidents_denial() {
+    use keystave_core::vault::OrganizerEvidence;
+    for (local, other) in [
+        ("125-甲", "125-乙"),
+        ("125（上海 1）", "125（深圳 2）"),
+        ("125 西区", "125 东区"),
+        ("125 A区", "125 B区"),
+        ("125 一车间", "125 二车间"),
+        ("125 Pump-1", "125 Pump-2"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let a = "sources/a.md";
+        let b = "sources/b.md";
+        let note = format!("甲厂事故编号 {local} 记录：{BEFORE}导致{FUSE}，{FUSE}导致{AFTER}。");
+        let report = format!("甲厂事故编号 {other} 补录：{FUSE}导致{AFTER}。");
+        v.create_source_document(a, &note).unwrap();
+        v.create_source_document(b, &report).unwrap();
+        let first = v
+            .apply_organizer(
+                a,
+                &note,
+                &Default::default(),
+                proposal(0, &[BEFORE, FUSE, AFTER]),
+            )
+            .unwrap();
+        let second = v
+            .apply_organizer_evidence(
+                b,
+                &report,
+                &Default::default(),
+                proposal(1, &[FUSE, AFTER]),
+                OrganizerEvidence {
+                    matches: &Default::default(),
+                    corrections: &[],
+                    peer: &|p| (p == a).then_some(&first.state),
+                },
+            )
+            .unwrap();
+        assert_eq!(second.node_ids.len(), 2);
+        assert_eq!(v.organizer_graph().unwrap().len(), 5);
+        let count = |v: &Vault| {
+            v.db()
+                .find_downstream_dependent_nodes("main", &first.aliases["n0"])
+                .unwrap()
+                .len()
+        };
+        v.save_source_document(
+            b,
+            &report.replace("导致PLC断电", "与PLC断电无关"),
+            None,
+            "editor-cm6",
+        )
+        .unwrap();
+        for caption in ["（详细说明）", "（备注）", "(原始记录)", "（补充报告）"]
+        {
+            v.save_source_document(a, &note.replace(" 记录", caption), None, "editor-cm6")
+                .unwrap();
+            assert_eq!(count(&v), 2, "{local} {caption}");
+        }
+        v.rebuild().unwrap();
+        assert_eq!(count(&v), 2);
+        v.save_source_document(b, &report, None, "editor-cm6")
+            .unwrap();
+        v.save_source_document(
+            a,
+            &note.replace("，保险丝熔断导致PLC断电", ""),
+            None,
+            "editor-cm6",
+        )
+        .unwrap();
+        assert_eq!(count(&v), 1);
     }
 }
 
@@ -671,18 +786,25 @@ fn a_third_report_competes_for_a_continuation_only_while_compatible() {
         for n in &mut nodes {
             n.owned = writable.contains(&n.id);
         }
-        let by_id = nodes.iter().map(|n| (&n.id, n)).collect::<BTreeMap<_, _>>();
-        let index = OrganizerJunctions::index(&nodes, &by_id, &owners, |name| states.get(name));
+        let by_id = nodes
+            .iter()
+            .map(|n| (n.id.as_str(), n))
+            .collect::<BTreeMap<_, _>>();
+        let index = OrganizerJunctions::index(&by_id, &owners, |name| states.get(name));
         let expected = if unique {
             OrganizerContinuation::Unique {
                 cause,
                 effect,
+                point: cause,
                 via: &next.aliases[via],
             }
         } else {
             OrganizerContinuation::Ambiguous
         };
-        assert_eq!(index.classify(by_id[cause], by_id[effect]), expected);
+        assert_eq!(
+            index.classify(by_id[cause.as_str()], by_id[effect.as_str()]),
+            expected
+        );
     }
 }
 
@@ -729,7 +851,6 @@ fn only_same_incident_blank_lines_can_extend_a_local_witness() {
                 target: cause.clone(),
                 relation: "causes".into(),
             }],
-            &[],
             &[],
             [((effect.clone(), cause.clone()), b.aliases["n0"].clone())].into(),
         );
@@ -832,7 +953,6 @@ fn changing_only_the_other_occurrence_pauses_the_handoff_without_extraction() {
                     target: cause.clone(),
                     relation: "causes".into(),
                 }],
-                &[],
                 &[],
                 [((effect.clone(), cause.clone()), via.clone())].into(),
             )

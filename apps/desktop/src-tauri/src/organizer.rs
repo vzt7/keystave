@@ -314,10 +314,9 @@ pub(super) fn dispatch(
         "pause" => queue.pause()?,
         "destination" => queue.destination(&p)?,
         "review_passages" => {
-            let mut result = queue.status_page(wb.vault.as_ref(), page)?;
-            result["passages"] =
-                queue.review_passages(&result["review"], p.sources.as_deref().unwrap_or_default());
-            return Ok(status(result));
+            let detail =
+                queue.review_passages(wb.vault.as_ref().context("No project")?, page, &p)?;
+            return Ok(status(detail));
         }
         "preview" => {
             let mut result = queue.status_page(wb.vault.as_ref(), page)?;
@@ -332,6 +331,7 @@ pub(super) fn dispatch(
                 wb.vault.as_mut().context("No project")?,
                 p.token.as_deref().context("Missing review ID")?,
                 p.decision.as_deref().context("Missing decision")?,
+                p.confirmed == Some(true),
             )?;
             return Ok(
                 json!({"result":queue.status_page(wb.vault.as_ref(),page)?,"snapshot":wb.snapshot_state_delta(known)?}),

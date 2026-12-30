@@ -292,6 +292,8 @@ fn a_checkpoint_must_verify_both_the_case_and_original_passage() {
     for hidden in [
         format!("<!--\n{SOURCE}\n-->"),
         format!("~~~\n{SOURCE}\n~~~"),
+        format!("作废。\n{SOURCE}"),
+        format!("已作废的旧说法如下。\n{SOURCE}"),
     ] {
         fs::write(tmp.path().join("test.md"), hidden).unwrap();
         v.rebuild().unwrap();
@@ -385,6 +387,8 @@ fn a_retracted_quote_or_replacement_assignment_cannot_renew_a_claim() {
         "错误说法：水压下降触发停机保护。",
         "并非水压下降触发停机保护。",
         "已作废的旧说法如下。\n水压下降触发停机保护。",
+        "水压下降触发停机保护。\n该结论已撤回。",
+        "水压下降触发停机保护。\n更正：这一说法不成立。",
         "水压下降触发停机保护。\n更正：停机保护的唯一触发源是手动按钮。",
         "水压下降触发停机保护。\n复核：停机保护由人工操作。",
         "水压下降触发停机保护。\n更正：停机保护触发水压下降。",
@@ -398,6 +402,54 @@ fn a_retracted_quote_or_replacement_assignment_cannot_renew_a_claim() {
     v.save_source_document(PATH, &positive, None, "editor-cm6")
         .unwrap();
     assert_eq!(hops(&v).len(), 3);
+}
+
+#[test]
+fn appended_disputes_are_directed_and_do_not_require_another_proposal() {
+    let (_tmp, mut vault) = fixture();
+    let mut check = |line: &str, expected: &[&str]| {
+        vault
+            .save_source_document(PATH, &format!("{SOURCE}\n{line}"), None, "editor-cm6")
+            .unwrap();
+        assert_eq!(hops(&vault), expected, "{line}");
+        assert_eq!(
+            vault.organizer_projected_review_count().unwrap(),
+            3 - expected.len(),
+            "{line}"
+        );
+    };
+    for line in [
+        "更正：停机保护的实际原因是手动按钮。",
+        "更正：停机保护是手动按钮造成的，前文归因有误。",
+        "更正：已排除水压下降触发停机保护的可能。",
+        "更正：“水压下降触发停机保护”这一结论已推翻。",
+        "更正：水压下降不是停机保护的原因。",
+        "停机保护与水压下降不存在因果关系。",
+        "水压下降和停机保护无因果关系。",
+        "复核结论：水压下降和停机保护仅同时发生，没有因果关系。",
+        "停机保护并不是因为水压下降。",
+        "水压下降并不影响停机保护。",
+        "水压下降引发停机保护的说法不成立。",
+        "不存在水压下降触发停机保护的情况。",
+    ] {
+        check(line, &["电机过热", "阀门堵塞"]);
+    }
+    for line in [
+        "更正：水压下降是因为管道泄漏，已排除阀门堵塞。",
+        "已排除阀门堵塞这一原因，水压下降系管道泄漏。",
+    ] {
+        check(line, &["水压下降", "电机过热"]);
+    }
+    for line in [
+        "停机保护不是水压下降的原因。",
+        "补录：水压下降触发停机保护的分析报告已归档。",
+        "曾误以为水压下降与停机保护无关，现已确认水压下降触发停机保护。",
+        "并非水压下降与停机保护无关。",
+        "“水压下降未触发停机保护”这一说法已推翻。",
+        "水压下降和停机保护无因果关系？",
+    ] {
+        check(line, &["水压下降", "电机过热", "阀门堵塞"]);
+    }
 }
 
 #[test]
@@ -592,12 +644,43 @@ fn a_scope_upgrade_replays_the_original_proof_and_preserves_a_shared_anchor() {
 }
 
 #[test]
+fn upgrading_a_v4_binding_never_changes_the_authored_handoff_identity() {
+    let (tmp, mut v, state) = with_state();
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let mut old = fs::read_to_string(&file).unwrap();
+    // The original format used a three-bit version and no ownership flags.
+    let proof = regex::Regex::new(r"\b([a-f0-9]{16})f[04]([a-f0-9]{46})\b").unwrap();
+    old = proof.replace_all(&old, "${1}e0${2}").into_owned();
+    let checkpoint = checkpoint_for(state, &old);
+    fs::write(&file, &old).unwrap();
+    v.rebuild().unwrap();
+    let ids = checkpoint.node_ids();
+    let points = ids.iter().map(String::as_str).collect();
+    let original = v.organizer_local_proofs(&points).unwrap();
+    assert_eq!(original.len(), 3);
+    assert!(v.needs_organizer_history().unwrap());
+    v.verify_organizer_history([&checkpoint].into_iter())
+        .unwrap();
+    assert!(!v.needs_organizer_history().unwrap());
+    assert_eq!(original, v.organizer_local_proofs(&points).unwrap());
+    v.save_source_document(
+        PATH,
+        &format!("{SOURCE}\n更正：水压下降与停机保护无关。"),
+        None,
+        "editor-cm6",
+    )
+    .unwrap();
+    assert_eq!(hops(&v).len(), 2);
+    assert_eq!(fs::read_to_string(file).unwrap(), old);
+}
+
+#[test]
 fn existing_directed_proofs_survive_an_open_without_host_checkpoints() {
     let (tmp, mut v, state) = with_state();
     let file = tmp.path().join(".keystave/cases/organized-notes.md");
     let old = fs::read_to_string(&file)
         .unwrap()
-        .replace("c0000000", "80000000");
+        .replace("f0000000", "80000000");
     let checkpoint = checkpoint_for(state, &old);
     fs::write(&file, &old).unwrap();
     v.rebuild().unwrap();
@@ -614,17 +697,20 @@ fn existing_directed_proofs_survive_an_open_without_host_checkpoints() {
     assert_eq!(fs::read_to_string(file).unwrap(), old);
 }
 
-#[test]
-fn migrated_reports_follow_the_owner_incident_even_without_their_own_nodes() {
-    // Historical reader stored the same site for 上海A厂 and A厂.
-    let primary = "上海A厂事故 125 记录：控制柜接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。";
-    let account = "上海A厂事故 125 补录：保险丝熔断导致PLC断电。";
+fn archived_reports(
+    primary: &str,
+    account: &str,
+    scope: [u64; 4],
+    proof: &str,
+    support: &str,
+) -> (tempfile::TempDir, Vault, OrganizerState, OrganizerState) {
     let extra = "sources/extra.md";
     let tmp = tempfile::tempdir().unwrap();
     let mut v = Vault::init_bare(tmp.path()).unwrap();
     v.create_source_document(PATH, primary).unwrap();
     v.create_source_document(extra, account).unwrap();
-    let old = r#"---
+    let old = format!(
+        r#"---
 case_id: "organized-notes"
 title: "旧记录"
 tags: ["keystave-organizer-v1"]
@@ -636,23 +722,135 @@ status: "active"
   - @source: sources/test.md#L1
 - [fact] #f-org-a5e2c63444a84bea @2026-12-29 PLC断电
   - <- causes: #f-org-90f4d69647794263
-  - @cause-proof: #f-org-90f4d69647794263 092b212823057b53800000000000000145c0fc525d6b7ef606df14acef7f352c 092b212823057b53800000000000000145c0fc525d6b7ef606df14acef7f352c
-  - @cause-source: #f-org-90f4d69647794263 62b23ca48934f351800000000000000145c0fc525eb31095b268b49687a15b89 sources/extra.md#L1
+  - @cause-proof: #f-org-90f4d69647794263 {proof} {proof}
+  - @cause-source: #f-org-90f4d69647794263 {support} sources/extra.md#L1
   - @source: sources/test.md#L1
-"#;
+"#
+    );
     let signed = |path: &str, text: &str| {
         serde_json::json!({
             "path": path,"source_digest":blake3::hash(text.as_bytes()).to_hex().to_string(),
             "fingerprints": {}
         })
     };
-    let scope = serde_json::json!([6827572582316475602u64, 4215381441538583583u64, 0, 0]);
     let mut data = signed(PATH, primary);
     data["events"] =
         serde_json::json!({"f-org-90f4d69647794263":scope,"f-org-a5e2c63444a84bea":scope});
-    let owner = checkpoint_for(serde_json::from_value(data).unwrap(), old);
+    let owner = checkpoint_for(serde_json::from_value(data).unwrap(), &old);
     let report = serde_json::from_value(signed(extra, account)).unwrap();
     fs::write(tmp.path().join(".keystave/cases/organized-notes.md"), old).unwrap();
+    (tmp, v, owner, report)
+}
+
+#[test]
+fn replaying_a_truncated_v3_id_does_not_renew_a_foreign_report() {
+    let primary =
+        "甲厂事故编号 125-甲 记录：控制柜接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。";
+    let account = "甲厂事故编号 125-乙 补录：保险丝熔断导致PLC断电。";
+    let (tmp, mut v, owner, report) = archived_reports(
+        primary,
+        account,
+        [4122629815211306988, 15197048977872202504, 0, 0],
+        "fd9179505b506a36c0000000000000017f7e3ced211b613dc3d4fa45fb8be4df",
+        "de1144696da75940c0000000000000017f7e3ced244878cb5a293b0731cf7a96",
+    );
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let original = fs::read(&file).unwrap();
+    v.rebuild().unwrap();
+    assert!(v.needs_organizer_history().unwrap());
+    v.verify_organizer_history([&owner, &report].into_iter())
+        .unwrap();
+    assert!(!v.needs_organizer_history().unwrap());
+    assert_eq!(hops(&v).len(), 1);
+    let extra = "sources/extra.md";
+    v.save_source_document(
+        extra,
+        &account.replace("导致PLC断电", "与PLC断电无关"),
+        None,
+        "editor-cm6",
+    )
+    .unwrap();
+    assert_eq!(hops(&v).len(), 1);
+    v.save_source_document(extra, account, None, "editor-cm6")
+        .unwrap();
+    v.save_source_document(PATH, "已归档。", None, "editor-cm6")
+        .unwrap();
+    assert!(hops(&v).is_empty());
+    v.rebuild().unwrap();
+    v.verify_organizer_history([&owner, &report].into_iter())
+        .unwrap();
+    assert!(hops(&v).is_empty());
+    assert_eq!(fs::read(file).unwrap(), original);
+}
+
+#[test]
+fn a_replayed_v3_checkpoint_cannot_adopt_a_new_report_of_the_bare_number() {
+    let primary =
+        "甲厂事故 125（上海 1） 记录：控制柜接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。";
+    let account = "甲厂事故 125（深圳 2） 补录：保险丝熔断导致PLC断电。";
+    let (_tmp, mut v, owner, report) = archived_reports(
+        primary,
+        account,
+        [4122629815211306988, 4215381441538583583, 0, 0],
+        "739e2b78425dc723c0000000000000013313d969fb629c715278d457f7f13c17",
+        "0cf978e47065d3fcc0000000000000013313d969c8b1d52e0a70fff6eea3bd6a",
+    );
+    v.rebuild().unwrap();
+    v.verify_organizer_history([&owner, &report].into_iter())
+        .unwrap();
+    assert_eq!(hops(&v).len(), 1);
+    let path = "sources/bare.md";
+    let bare = "甲厂事故 125 补录：保险丝熔断导致PLC断电。";
+    v.create_source_document(path, bare).unwrap();
+    let nodes = ["保险丝熔断", "PLC断电"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, label)| OrganizerNode {
+            key: format!("n{i}"),
+            kind: "fact".into(),
+            topic: String::new(),
+            content: label.into(),
+            line_start: 1,
+            line_end: 1,
+            edges: (i == 1)
+                .then(|| OrganizerEdge {
+                    relation: "causes".into(),
+                    target: "n0".into(),
+                })
+                .into_iter()
+                .collect(),
+        })
+        .collect();
+    let fresh = v
+        .apply_organizer_evidence(
+            path,
+            bare,
+            &Default::default(),
+            OrganizerProposal { nodes },
+            keystave_core::vault::OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[],
+                peer: &|p| (p == PATH).then_some(&owner),
+            },
+        )
+        .unwrap();
+    assert_eq!(fresh.node_ids.len(), 2);
+    assert_eq!(hops(&v).len(), 2);
+}
+
+#[test]
+fn migrated_reports_follow_the_owner_incident_even_without_their_own_nodes() {
+    // Historical reader stored the same site for 上海A厂 and A厂.
+    let primary = "上海A厂事故 125 记录：控制柜接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。";
+    let account = "上海A厂事故 125 补录：保险丝熔断导致PLC断电。";
+    let extra = "sources/extra.md";
+    let (tmp, mut v, owner, report) = archived_reports(
+        primary,
+        account,
+        [6827572582316475602, 4215381441538583583, 0, 0],
+        "092b212823057b53800000000000000145c0fc525d6b7ef606df14acef7f352c",
+        "62b23ca48934f351800000000000000145c0fc525eb31095b268b49687a15b89",
+    );
     let denied = account.replace("导致PLC断电", "与PLC断电无关");
     // Both files changed before the first upgrade. The abbreviated site
     // still matches the historical signature, but cannot authorize a claim.

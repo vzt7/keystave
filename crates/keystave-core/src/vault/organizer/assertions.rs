@@ -1,7 +1,11 @@
 //! Conservative, directed matches of explicit source clauses. Shared by
 //! the live projection and extraction. No matching based on word proximity.
 use super::{occurrences::Scope, CorrectionDecision, SourceLines};
-use std::collections::{BTreeSet, HashMap};
+use regex::Regex;
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::LazyLock,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
@@ -10,7 +14,6 @@ pub(in crate::vault) struct Assertions {
     rows: Vec<Row>,
     by_term: HashMap<(char, char), Vec<usize>>,
     disputes: HashMap<(char, char), Vec<usize>>,
-    abbreviations: HashMap<(char, char), Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -23,18 +26,26 @@ struct Row {
 
 struct Sentence {
     correction: bool,
-    restricted: bool,
+    quoted: bool,
     line: usize,
     text: String,
     clauses: Vec<Clause>,
 }
 
+// A contrary clause has exactly one scope. Only an exclusive reassignment
+// may challenge a predecessor that isn't named in the sentence.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Relation {
+    Affirm,
+    Deny,
+    Unrelated,
+    Replace,
+}
+
 struct Clause {
     cause: String,
     effect: String,
-    denial: bool,
-    symmetric: bool,
-    exclusive: bool,
+    relation: Relation,
 }
 
 fn plain(s: &str) -> String {
@@ -44,135 +55,256 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
-pub(super) const PREDICATES: [&str; 5] = ["导致", "触发", "引起", "caused", "cause"];
+pub(super) const PREDICATES: [&str; 7] =
+    ["导致", "触发", "引起", "引发", "造成", "caused", "cause"];
+
+// Split an assertion from its caption without cutting numbers in the
+// assertion itself (times, ratios and identifiers).
+pub(super) fn split_caption(text: &str) -> (&str, &str) {
+    for (i, separator) in text.rmatch_indices(['：', ':']) {
+        let (left, right) = (&text[..i], &text[i + separator.len()..]);
+        let digit = |ch: char| ch.is_ascii_digit();
+        if !left.ends_with(digit) || !right.starts_with(digit) {
+            return (left, right);
+        }
+    }
+    ("", text)
+}
+
+// Evaluate stance on the proposition, after separating any report captions.
+// Neither asking about a negation nor denying knowledge of it retracts a fact.
+fn hypothetical(text: &str) -> bool {
+    static MODAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:若|假[如设]|如果|倘若|怀疑|预测|不能(?:认为|断言|排除)|",
+            r"(?:无|没有)(?:证据|人)(?:表明|证明|声称)|if\b|suppose\b)"
+        ))
+        .unwrap()
+    });
+    MODAL.is_match(split_caption(text).1.trim_start())
+}
+
+static VERDICT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?:[”」’"](?:这[一条]?|的)?|这[一条]?|该|的)(?:说法|结论|表述|判断)?"#,
+        r"(?:已被|被|已|是)?(?:证伪|否定|推翻|撤回|作废|不成立|不属实|有误|错误)的?$"
+    ))
+    .unwrap()
+});
+
+// A standalone verdict belongs to the preceding proposition, including
+// across a soft wrap. A question or a named different claim is independent.
+fn standalone_verdict(text: &str) -> Option<&str> {
+    let text = text.trim_end_matches(['。', '！', '.', '!']);
+    let (label, body) = split_caption(text);
+    let body = body.trim_start();
+    if !label.is_empty() && !is_correction(label) {
+        return None;
+    }
+    VERDICT
+        .find(body)
+        .filter(|m| m.start() == 0)
+        .map(|m| m.as_str())
+}
 
 impl Clause {
-    fn parse(text: &str, previous: &str, correcting: bool) -> Option<Self> {
-        // Exclusive assignments dispute other predecessors of the named
-        // result. Do not require the replaced predecessor to be repeated.
-        let assignment = text
-            .split_once("唯一")
-            .and_then(|(e, r)| {
-                let (noun, c) = r.split_once(['是', '为'])?;
-                let e = if e.is_empty() {
-                    previous.split_once(['由', '系'])?.0
-                } else {
-                    e
-                };
-                matches!(noun, "原因" | "触发源" | "触发条件").then_some((e, c))
-            })
-            .or_else(|| {
-                let body =
-                    correcting.then_some(text.rsplit_once(['：', ':']).map_or(text, |p| p.1))?;
-                body.split_once('由').or_else(|| {
-                    body.split_once('系')
-                        .filter(|(head, _)| !head.ends_with('关'))
-                })
-            });
-        if let Some((effect, cause)) =
-            assignment.filter(|(e, c)| !e.is_empty() && !c.is_empty() && !e.ends_with(['非', '是']))
-        {
-            return Some(Self {
-                cause: cause.into(),
-                effect: effect.trim_end_matches(['的', '改']).into(),
-                denial: true,
-                symmetric: false,
-                exclusive: true,
-            });
-        }
-        let (left, right, denial, symmetric) = if let Some((a, b)) = text
-            .strip_suffix("无关")
-            .or_else(|| text.strip_suffix("没有因果关系"))
-            .or_else(|| {
-                text.strip_suffix("因果关系不成立")
-                    .map(|s| s.trim_end_matches('的'))
-            })
-            .and_then(|s| s.rsplit_once(['与', '和', '跟']))
-            .or_else(|| text.split_once("unrelatedto"))
-        {
-            (
-                if a.is_empty() {
-                    previous.rsplit_once("导致").map_or(previous, |p| p.1)
-                } else {
-                    a
-                },
-                b,
-                true,
-                true,
-            )
-        } else if let Some((effect, rest)) = ["并非由", "不是由", "notcausedby"]
-            .iter()
-            .find_map(|p| text.split_once(p))
-        {
-            // In a passive denial the same predicate follows the cause.
-            // Strip only a complete predicate, never part of the argument.
-            let body = rest.strip_suffix('的').unwrap_or(rest);
-            let cause = PREDICATES
-                .into_iter()
-                .filter(|p| !p.is_ascii())
-                .chain(["所致"])
-                .find_map(|p| body.strip_suffix(p))
-                .unwrap_or(rest);
-            (cause, effect, true, false)
-        } else if let Some((effect, cause)) = text
-            .strip_suffix("所致")
-            .and_then(|s| s.rsplit_once("并非"))
-        {
-            (cause, effect, true, false)
-        } else if let Some((a, b)) = text
-            .strip_suffix("的原因")
-            .and_then(|s| s.split_once("并非"))
-        {
-            (a, b, true, false)
+    fn parse(text: &str, previous: &str, next: &str, correcting: bool) -> Option<Self> {
+        use Relation::*;
+        // First isolate the proposition. A verdict on a negative statement
+        // neither disproves nor establishes the positive directed relationship.
+        static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(?:并非|并?不是|不再是|不存在)|误以为|已排除(?:了)?").unwrap()
+        });
+        let body = split_caption(text).1;
+        // “不存在因果关系” is the predicate of the preceding pair,
+        // unlike a negation attached to a complete proposition.
+        let prefix = PREFIX
+            .find(body)
+            .filter(|m| !body[m.end()..].ends_with("关系"));
+        let body = prefix
+            .map_or(body, |m| &body[m.end()..])
+            .trim_start_matches(['“', '「', '‘', '"']);
+        let verdict = VERDICT.find(body);
+        let rejected = verdict.is_some() || standalone_verdict(next).is_some();
+        let body = verdict.map_or(body, |m| body[..m.start()].trim_end_matches(['，', ',']));
+        let body = if prefix.is_some() {
+            body.strip_suffix("的可能")
+                .or_else(|| body.strip_suffix("的情况"))
+                .unwrap_or(body)
         } else {
-            let (a, b) = PREDICATES.iter().find_map(|p| text.split_once(p))?;
-            // Negation belongs to the predicate, including its modifiers.
-            static NEGATION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-                regex::Regex::new(r"(?:(?:实际上?)?(?:从来|从|并)?(?:不(?:可能|能|会|再|应)?|未|没有)(?:直接)?|didnot)$")
-                    .unwrap()
-            });
-            // A verdict can also take the whole quoted assertion as subject.
-            static VERDICT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-                regex::Regex::new(r#"(?:[”」’"](?:这[一条]?|的)?|这[一条]?|的)(?:说法|结论|表述|判断)?(?:已被|被|已)?(?:证伪|撤回|作废|不成立|不属实|有误|是错误的)$"#).unwrap()
-            });
-            let negative = NEGATION.find(a);
-            let verdict = VERDICT.find(b);
-            (
-                negative.map_or(a, |m| &a[..m.start()]),
-                verdict.map_or(b, |m| &b[..m.start()]),
-                negative.is_some() || verdict.is_some(),
-                false,
-            )
+            body
         };
-        // Preserve the assertion's status before removing the speaker or
-        // subject prefix. A retracted quotation is not fresh support.
-        let (_, argument) = left.rsplit_once(['：', ':']).unwrap_or(("", left));
-        let denial = denial
-            || ["并非", "不是", "不再是"]
-                .iter()
-                .any(|p| argument.starts_with(p));
-        let cause = argument.trim_start_matches('“').to_owned();
-        if cause.is_empty() || right.is_empty() {
+        let (cause, effect, mut relation) = Self::relationship(body, previous, next, correcting)?;
+        if cause.is_empty() || effect.is_empty() {
             return None;
         }
+        if prefix.is_some() || rejected {
+            if relation != Affirm || prefix.is_some() && rejected {
+                return None;
+            }
+            relation = Deny;
+        }
         Some(Self {
-            cause,
-            effect: right.to_owned(),
-            denial,
-            symmetric,
-            exclusive: false,
+            cause: cause.into(),
+            effect: effect.into(),
+            relation,
         })
     }
 
-    fn subject(&self) -> &str {
-        self.effect
-            .rsplit(['：', ':'])
-            .next()
-            .unwrap_or_default()
-            .trim_start_matches("本次")
+    fn relationship<'a>(
+        text: &'a str,
+        previous: &'a str,
+        next: &'a str,
+        correcting: bool,
+    ) -> Option<(&'a str, &'a str, Relation)> {
+        use Relation::*;
+        static UNRELATED: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?:之间)?(?:并?无关|并?(?:无|没有|不存在)(?:直接)?(?:因果)?关系|的?因果关系不成立)$").unwrap()
+        });
+        if let Some(m) = UNRELATED.find(text) {
+            // A comma may separate a pair of simultaneous events from the
+            // conclusion about that pair. Never guess a missing participant.
+            static TIMING: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"(?:仅|只是)?(?:同时|先后)发生$").unwrap());
+            let pair = if m.start() == 0 {
+                previous
+            } else {
+                &text[..m.start()]
+            };
+            let pair = TIMING.find(pair).map_or(pair, |m| &pair[..m.start()]);
+            let (a, b) = pair.rsplit_once(['与', '和', '跟'])?;
+            let a = if a.is_empty() {
+                previous.rsplit_once("导致").map_or(previous, |p| p.1)
+            } else {
+                a
+            };
+            return Some((a, b, Unrelated));
+        }
+        if let Some((a, b)) = text.split_once("unrelatedto") {
+            return Some((a.trim_end_matches("was"), b, Unrelated));
+        }
+
+        // Identify the direction before testing a replacement. A negative
+        // assignment rejects the named cause, never the other parents.
+        let passive = |arg: &'a str| {
+            let stem = arg.strip_suffix('的').unwrap_or(arg);
+            PREDICATES
+                .into_iter()
+                .filter(|p| !p.is_ascii())
+                .chain(["所致"])
+                .find_map(|p| stem.strip_suffix(p))
+        };
+        static NEGATIVE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"并非|并?不是|不再是|notcausedby").unwrap());
+        if let Some(m) = NEGATIVE.find(text) {
+            let (left, right) = (&text[..m.start()], &text[m.end()..]);
+            if let Some(effect) = right.strip_suffix("的原因") {
+                return Some((left, effect.trim_start_matches("导致"), Deny));
+            }
+            let cause = right
+                .strip_prefix('由')
+                .or_else(|| right.strip_prefix("因为"))
+                .or_else(|| right.strip_prefix('因'));
+            let subject = passive(cause.unwrap_or(right))
+                .or(cause)
+                .or_else(|| m.as_str().is_ascii().then_some(right))?;
+            return Some((subject, left, Deny));
+        }
+
+        // With a named exclusion, a new cause in the adjacent clause
+        // replaces that predecessor only. The order of the two is immaterial.
+        let excluded = [previous, next].into_iter().find_map(|part| {
+            let arg = part
+                .strip_prefix("而非")
+                .or_else(|| part.strip_prefix("并非"))
+                .or_else(|| part.split_once("已排除").map(|p| p.1))?;
+            let arg = arg.trim_start_matches('了').trim_end_matches("这一原因");
+            (!arg.is_empty()).then_some(arg)
+        });
+        let replacing = correcting
+            || excluded.is_some()
+            || text.contains("唯一")
+            || text.contains("实际原因")
+            || text.contains("改由");
+        if replacing
+            || text.contains("原因")
+            || text.contains("因为")
+            || text.contains('由')
+            || text.contains("causedby")
+        {
+            static ROLE: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"的?(?:唯一|实际|真正)?(?:根因|(?:触发)?原因|触发源|触发条件)[是为]")
+                    .unwrap()
+            });
+            let named = ROLE.find(text);
+            let exclusive = named.is_some_and(|r| r.as_str().contains("唯一"));
+            let assignment = named
+                .map(|m| (&text[..m.start()], &text[m.end()..]))
+                .or_else(|| text.split_once("是因为"))
+                .or_else(|| text.strip_prefix("因为").map(|cause| (previous, cause)))
+                .or_else(|| text.split_once("causedby"))
+                .or_else(|| {
+                    text.split_once(['是', '为'])
+                        .filter(|(_, s)| passive(s).is_some())
+                })
+                .or_else(|| {
+                    text.split_once('由')
+                        .filter(|(_, s)| replacing || passive(s).is_some())
+                })
+                .or_else(|| {
+                    text.split_once('系')
+                        .filter(|(e, _)| replacing && !e.ends_with('关'))
+                });
+            if let Some((effect, cause)) = assignment {
+                let effect = if effect.is_empty() && exclusive {
+                    previous.split_once(['由', '系'])?.0
+                } else {
+                    effect.trim_end_matches(['改', '实'])
+                };
+                if !exclusive {
+                    if let Some(old) = excluded {
+                        return Some((old, effect, Deny));
+                    }
+                }
+                if !effect.ends_with(['非', '是', '也', '还', '亦']) {
+                    let cause = passive(cause).unwrap_or(cause);
+                    return Some((cause, effect, if replacing { Replace } else { Affirm }));
+                }
+            }
+        }
+        // Negation modifies the causal predicate, not an argument.
+        static NEGATION: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?:(?:实际上?)?(?:从来|从|并)?(?:不(?:可能|能|会|再|应)?|未|没有)(?:直接)?|didnot)$").unwrap()
+        });
+        let (a, b) = PREDICATES
+            .iter()
+            .find_map(|p| text.split_once(p))
+            .or_else(|| {
+                text.split_once("影响")
+                    .filter(|(a, _)| NEGATION.is_match(a))
+            })?;
+        Some(match NEGATION.find(a) {
+            Some(m) => (&a[..m.start()], b, Deny),
+            None if excluded.is_some() => (excluded?, b, Deny),
+            None => (a, b.trim_start_matches('的'), Affirm),
+        })
     }
 
-    fn matches(&self, cause: &str, effect: &str, text: &str) -> bool {
+    // A replacement supports its named cause and excludes a different
+    // predecessor. Keep one clause for both lookups.
+    fn applies(&self, denial: bool) -> bool {
+        match self.relation {
+            Relation::Affirm => !denial,
+            Relation::Deny | Relation::Unrelated => denial,
+            Relation::Replace => true,
+        }
+    }
+
+    fn subject(&self) -> &str {
+        split_caption(&self.effect).1.trim_start_matches("本次")
+    }
+
+    fn matches(&self, cause: &str, effect: &str, text: &str, denial: bool) -> bool {
         // Restrict short names to complete arguments. “A 的时间与 B 的时间无关”
         // does not retract A -> B. A shared device can be named just once.
         let names = |arg: &str, event: &str| {
@@ -186,19 +318,24 @@ impl Clause {
                 .trim_start_matches('了');
             !name.is_empty()
                 && (name.ends_with(event)
-                    || (event.is_ascii() && event.len() >= 3 && name.starts_with(event))
+                    || (event.is_ascii()
+                        && event.len() >= 3
+                        && name
+                            .strip_prefix(event)
+                            .is_some_and(|rest| rest.starts_with(|c: char| !c.is_ascii())))
                     || (name.chars().count() >= 2
                         && event.starts_with(name)
                         && text.contains(event)))
         };
-        if self.exclusive {
-            let subject = self.subject();
-            return !self.cause.contains(cause)
-                && (names(subject, effect)
-                    || subject.chars().count() >= 2 && effect.starts_with(subject));
+        if denial && self.relation == Relation::Replace {
+            // A coordinated attribution can name further causes in a second
+            // clause. An explicit exclusion has its own directed Deny clause.
+            return names(self.subject(), effect) && !text.contains(cause);
         }
         (names(&self.cause, cause) && names(&self.effect, effect))
-            || (self.symmetric && names(&self.cause, effect) && names(&self.effect, cause))
+            || (self.relation == Relation::Unrelated
+                && names(&self.cause, effect)
+                && names(&self.effect, cause))
     }
 }
 
@@ -211,7 +348,8 @@ fn subject_scope(cause: &str, effect: &str) -> Scope {
 }
 
 fn events(cause: &str, effect: &str) -> (String, String) {
-    let (c, e) = (plain(cause), plain(effect));
+    let argument = |s: &str| plain(s.trim_end_matches(['。', '！', '.', '!']));
+    let (c, e) = (argument(cause), argument(effect));
     let common = c
         .chars()
         .zip(e.chars())
@@ -241,7 +379,7 @@ fn events(cause: &str, effect: &str) -> (String, String) {
 pub(super) fn is_statement(text: &str) -> bool {
     plain(text)
         .split(['，', ',', '。', '.', '！', '!', '？', '?', '；', ';'])
-        .any(|part| Clause::parse(part, "", true).is_some())
+        .any(|part| Clause::parse(part, "", "", true).is_some())
 }
 
 pub(super) fn is_correction(label: &str) -> bool {
@@ -250,15 +388,42 @@ pub(super) fn is_correction(label: &str) -> bool {
 
 // A disposition qualifies a claim or a report, not every noun in
 // a heading. Match it at a grammatical boundary ("错误记录" vs "错误码").
-pub(super) fn qualified(label: &str) -> bool {
-    static STATUS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(concat!(
-            r"(?:^|[：:，,（(]|已被?|被|前文|结论|说法|记录)(?:否定|失效|撤[回销]|作废|推翻|否认|误传|误报|非真实|不成立|不属实|错误|演练|假设|假如|如果|推测|疑似|待(?:确认|核实|复核)|未经?证实)[）)]?$",
-            r"|(?:作废|撤回|假设|错误|演练|误报|非真实|失效)的?旧?(?:说法|结论|记录|报告|情况|示例|场景|案例)(?:如下)?$",
-            r"|(?:假设|演练|误传)$",
+fn disposition(label: &str, caption: bool) -> bool {
+    let label = label
+        .trim()
+        .trim_end_matches(['。', '.', '！', '!', '：', ':']);
+    if label.is_empty() {
+        return false;
+    }
+    // A description names the report, regardless of modifiers. A verdict
+    // with its own subject in prose refers back to that subject.
+    static REPORT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:作废|撤回|假设|错误|演练|误报|非真实|失效)的?旧?(?:说法|结论|记录|报告|情况|示例|场景|案例)(?:如下)?$",
+            r"|(?:假设|演练|误传|反例)$",
         )).unwrap()
     });
-    STATUS.is_match(label.trim())
+    static STATUS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:^|[：:，,（(]|已被?|被|(?:前文|原?(?:结论|说法|记录))(?:已被?|被)?)",
+            r"(?:证伪|否定|失效|撤[回销]|作废|推翻|否认|误传|误报|非真实|不成立|不属实|错误|演练|假设|假如|如果|推测|疑似|待(?:确认|核实|复核)|未经?证实)[）)]?$",
+        )).unwrap()
+    });
+    STATUS
+        .find(label)
+        .is_some_and(|m| caption || m.start() == 0)
+        || REPORT.is_match(label)
+}
+
+pub(super) fn qualified(label: &str) -> bool {
+    disposition(label, true)
+}
+
+pub(super) fn report_marker(text: &str) -> bool {
+    if text.starts_with('#') || text.ends_with(['：', ':']) {
+        return qualified(text.trim_start_matches('#'));
+    }
+    disposition(split_caption(text).1, false)
 }
 
 // An inline caption may move into a heading. Its incident and stance
@@ -312,6 +477,12 @@ impl Assertions {
         while next < structure.prose.len() {
             let i = next;
             next += 1;
+            // An inherited disposition also rules out the literal row as
+            // evidence. Older proofs only know the bytes of that row.
+            paragraph &= structure.continues[i];
+            if paragraph || structure.restricted[i] {
+                continue;
+            }
             // A soft line break may wrap a sentence. Keep physical lines
             // for navigation and index the observation only once.
             let mut line = std::borrow::Cow::Borrowed(structure.prose[i].trim());
@@ -319,12 +490,19 @@ impl Assertions {
                 && structure.continues[next]
                 && !line.is_empty()
                 && !structure.prose[next].is_empty()
-                && !line.ends_with(['。', '！', '？', '.', '!', '?', '：', ':', '；', ';'])
                 && structure.quoted[next] == structure.quoted[i]
                 && structure.sections[next] == structure.sections[i]
                 && !structure.scopes[next].conflicts(structure.scopes[i])
             {
-                line.to_mut().push_str(structure.prose[next].trim());
+                let following = structure.prose[next].trim();
+                if line.ends_with(['。', '！', '.', '!']) {
+                    if standalone_verdict(following).is_none() {
+                        break;
+                    }
+                } else if line.ends_with(['？', '?', '：', ':', '；', ';']) {
+                    break;
+                }
+                line.to_mut().push_str(following);
                 next += 1;
             }
             // A citation can start on a continuation row (e.g. after a
@@ -345,48 +523,56 @@ impl Assertions {
                     super::evidence::passage_line(fact_text(&line), true).as_bytes(),
                 ));
             }
-            // A report label can qualify a whole paragraph, including
-            // subsequent lines witnessing the same incident.
-            paragraph &= structure.continues[i];
-
-            for raw in line
+            let mut sentences = line
                 .split_sentence_bounds()
                 .flat_map(|s| s.split(['；', ';']))
-            {
-                let raw = raw.trim();
-                let label = raw.rsplit_once(['：', ':']).map_or("", |p| p.0);
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .peekable();
+            while let Some(raw) = sentences.next() {
+                let label = split_caption(raw).0;
                 let correction = structure.corrections[i]
                     || is_correction(label)
                     || raw
                         .split_once(['，', ','])
                         .is_some_and(|p| is_correction(p.0));
                 let labeled = qualified(label);
-                let retracted = structure.restricted[i]
-                    || paragraph
-                    || raw.ends_with(['?', '？'])
-                    || labeled
-                    || ["假如", "假设", "如果"].iter().any(|s| raw.starts_with(s));
+                let retracted =
+                    paragraph || raw.ends_with(['?', '？']) || labeled || hypothetical(raw);
                 let raw = raw.trim_end_matches(['。', '！', '.', '!', '?', '？']);
                 if raw.is_empty() {
                     continue;
                 }
-                let text = plain(raw);
+                let mut text = plain(raw);
+                // A standalone verdict qualifies the immediately preceding
+                // proposition. It must not negate the other hops on the row.
+                if let Some(next) = sentences.peek().and_then(|s| standalone_verdict(s)) {
+                    text.push_str(next);
+                    sentences.next();
+                }
                 let fact = if retracted {
                     format!("?{text}")
                 } else {
                     plain(fact_text(raw))
                 };
                 out.rows[i].facts.push(fact);
+                if retracted {
+                    paragraph |= labeled;
+                    continue;
+                }
                 // An explicit subject qualifies every coordinated clause.
                 // Index the shared sentence once, including abbreviated names.
                 let mut previous = "";
                 let mut clauses: Vec<Clause> = Vec::new();
-                for part in text.split(['，', ',']) {
-                    if let Some(mut clause) =
-                        Clause::parse(part, previous, correction || label.contains("复核"))
-                    {
-                        clause.denial |= retracted;
-                        if !clause.denial {
+                let mut parts = text.split(['，', ',']).peekable();
+                while let Some(part) = parts.next() {
+                    if let Some(clause) = Clause::parse(
+                        part,
+                        previous,
+                        parts.peek().copied().unwrap_or_default(),
+                        correction || label.contains("复核"),
+                    ) {
+                        if clause.applies(false) {
                             if let Some(seen) = &mut directions {
                                 seen.insert((
                                     structure.scopes[i],
@@ -395,7 +581,7 @@ impl Assertions {
                                 ));
                             }
                         }
-                        if !clause.denial && correction {
+                        if clause.relation == Relation::Affirm && correction {
                             // A corrected assignment disputes a different cause
                             // of this result. An additional cause can coexist.
                             // A reversal targets the opposite directed edge only.
@@ -415,17 +601,13 @@ impl Assertions {
                                 clauses.push(Clause {
                                     cause: clause.cause.clone(),
                                     effect: clause.effect.trim_start_matches('了').to_owned(),
-                                    denial: true,
-                                    symmetric: false,
-                                    exclusive: true,
+                                    relation: Relation::Replace,
                                 });
                             }
                             clauses.push(Clause {
                                 cause: clause.effect.clone(),
                                 effect: clause.cause.clone(),
-                                denial: true,
-                                symmetric: false,
-                                exclusive: false,
+                                relation: Relation::Deny,
                             });
                         }
                         clauses.push(clause);
@@ -435,22 +617,13 @@ impl Assertions {
                 // A caption can be a complete sentence of its own. Apply
                 // its stance before considering the next statement.
                 if out.rows[i].facts.len() == 1 {
-                    paragraph |= labeled || clauses.is_empty() && qualified(raw);
+                    paragraph |= labeled || clauses.is_empty() && report_marker(raw);
                 }
                 if clauses.is_empty() {
                     continue;
                 }
-                for clause in clauses.iter().filter(|c| c.exclusive) {
-                    let mut chars = clause.subject().chars();
-                    if let (Some(a), Some(b)) = (chars.next(), chars.next()) {
-                        out.abbreviations
-                            .entry((a, b))
-                            .or_default()
-                            .push(out.sentences.len());
-                    }
-                }
                 for (denial, index) in [(false, &mut out.by_term), (true, &mut out.disputes)] {
-                    if !clauses.iter().any(|c| c.denial == denial) {
+                    if !clauses.iter().any(|c| c.applies(denial)) {
                         continue;
                     }
                     for term in text.chars().zip(text.chars().skip(1)) {
@@ -465,7 +638,7 @@ impl Assertions {
                         || text
                             .split(['，', ','])
                             .any(|part| part.starts_with("上述") || part.starts_with("以上")),
-                    restricted: retracted || structure.quoted[i],
+                    quoted: structure.quoted[i],
                     line: i + 1,
                     text,
                     clauses,
@@ -561,7 +734,7 @@ impl Assertions {
                 .iter()
                 .take_while(|s| s.line <= end)
                 .flat_map(|s| &s.clauses)
-                .any(|a| a.denial && !a.symmetric && a.cause.ends_with(&c));
+                .any(|a| a.relation == Relation::Deny && a.cause.ends_with(&c));
             return directed.then_some(Uncertain);
         }
         let affirmed = self.supports(cause, effect, start, end);
@@ -570,18 +743,33 @@ impl Assertions {
             .next()
             .is_some();
         match decision {
-            Confirm if !affirmed => Some(Uncertain),
-            Withdraw
-                if !denied
-                    && (affirmed
-                        || self
-                            .scan(effect, cause, true, start..=end, start)
-                            .next()
-                            .is_some()) =>
+            Confirm if affirmed => Some(Confirm),
+            Withdraw if denied => Some(Withdraw),
+            _ if denied => Some(Uncertain),
+            // An uncertain vote needs a challenged relation in one
+            // observation. A title or an index may name both events.
+            _ if !affirmed
+                && self.rows[start - 1..end]
+                    .iter()
+                    .flat_map(|r| &r.facts)
+                    .any(|fact| {
+                        static DISPUTE: LazyLock<Regex> = LazyLock::new(|| {
+                            Regex::new(r"未(?:确认|证实)|待(?:确认|核实|复核)|存疑|排除").unwrap()
+                        });
+                        !fact.starts_with('?')
+                            && (fact.contains("因果关系") || fact.contains("影响"))
+                            && fact.contains(&c)
+                            && fact.contains(&e)
+                            && DISPUTE.is_match(fact)
+                    })
+                && self
+                    .scan(effect, cause, true, start..=end, start)
+                    .next()
+                    .is_none() =>
             {
-                None
+                Some(Uncertain)
             }
-            _ => Some(decision),
+            _ => None,
         }
     }
 
@@ -608,14 +796,10 @@ impl Assertions {
         } else {
             events(cause, effect)
         };
-        // Every exact match contains the result. Only exclusive assignments
-        // can abbreviate it or omit the former cause.
+        // A dispute can omit the old cause. Its result still has to match.
         let ids = |t| terms.get(&t).map_or(&[][..], Vec::as_slice);
-        let mut pairs = e.chars().zip(e.chars().skip(1)).peekable();
+        let pairs = e.chars().zip(e.chars().skip(1));
         let extra = if denial { "" } else { &c };
-        let abbreviated = denial
-            .then(|| self.abbreviations.get(pairs.peek()?))
-            .flatten();
         let exact = if c.is_empty() || e.is_empty() {
             &[][..]
         } else {
@@ -625,32 +809,19 @@ impl Assertions {
                 .min_by_key(|v| v.len())
                 .unwrap_or_default()
         };
-        // A short exclusive assignment adds only its own postings. It
-        // cannot force every ordinary dispute into a common-prefix scan.
-        let within = |terms: &'a [usize]| {
-            let a = terms.partition_point(|&i| self.sentences[i].line < *range.start());
-            let b = terms.partition_point(|&i| self.sentences[i].line <= *range.end());
-            &terms[a..b]
-        };
-        let exact = within(exact);
-        let short = within(abbreviated.map_or(&[], Vec::as_slice));
+        let a = exact.partition_point(|&i| self.sentences[i].line < *range.start());
+        let b = exact.partition_point(|&i| self.sentences[i].line <= *range.end());
         let mut expected = scope;
-        if !exact.is_empty() || !short.is_empty() {
+        if a < b {
             expected.include(subject_scope(cause, effect));
         }
-        exact
+        exact[a..b]
             .iter()
             .rev()
-            .chain(
-                short
-                    .iter()
-                    .rev()
-                    .filter(move |id| exact.binary_search(id).is_err()),
-            )
             .map(move |&id| &self.sentences[id])
             .filter(move |s| {
                 let (other, heading) = self.rows[s.line - 1].context;
-                if (s.restricted && anchor != s.line)
+                if (s.quoted && anchor != s.line)
                     || (anchor > 0
                         && section != heading
                         && !s.correction
@@ -658,7 +829,7 @@ impl Assertions {
                     || !s
                         .clauses
                         .iter()
-                        .any(|a| a.denial == denial && a.matches(&c, &e, &s.text))
+                        .any(|a| a.applies(denial) && a.matches(&c, &e, &s.text, denial))
                 {
                     return false;
                 }
@@ -677,8 +848,17 @@ impl Assertions {
         cause: &str,
         effect: &str,
     ) -> impl Iterator<Item = usize> + 'a {
-        self.scan(cause, effect, true, 1..=usize::MAX, 0)
-            .map(|s| s.line)
+        self.dispute_lines(cause, effect, 0).map(|(line, _)| line)
+    }
+
+    pub(super) fn dispute_lines<'a>(
+        &'a self,
+        cause: &str,
+        effect: &str,
+        anchor: usize,
+    ) -> impl Iterator<Item = (usize, usize)> + 'a {
+        self.scan(cause, effect, true, 1..=usize::MAX, anchor)
+            .map(|s| (s.line, self.end(s.line)))
     }
 
     // The order of disputed statements cannot change a human decision.
@@ -716,6 +896,60 @@ impl Assertions {
 mod tests {
     use super::*;
     #[test]
+    fn a_dispute_requires_an_asserted_exclusion_in_the_same_incident() {
+        let note = "甲厂事故 125：保险丝熔断导致PLC断电。";
+        for (live, edits) in [
+            (
+                true,
+                &[
+                    "复核：PLC断电是因为电源故障，保险丝熔断也是原因之一。",
+                    "更正：PLC断电是电源故障导致的，保险丝熔断是另一个原因。",
+                    "更正：PLC断电的原因是电源故障和保险丝熔断。",
+                    "甲厂事故125：如果保险丝熔断不是PLC断电的原因，需检查主电源。",
+                    "更正：无证据表明保险丝熔断不是PLC断电的原因。",
+                    "复核：不能断言保险丝熔断不是PLC断电的原因。",
+                    "不能认为保险丝熔断与PLC断电无关。",
+                    "保险丝熔断并非PLC断电的唯一原因。",
+                    "甲厂事故 126：保险丝熔断和PLC断电之间没有因果关系。",
+                ][..],
+            ),
+            (
+                false,
+                &[
+                    "更正：保险丝熔断和PLC断电之间没有因果关系。",
+                    "更正：保险丝熔断与 PLC 断电并无因果关系。",
+                    "更正：保险丝熔断导致PLC断电，这一说法不成立。",
+                    "更正：保险丝熔断导致PLC断电。该结论已撤回。",
+                    "更正：PLC断电的根因是主电源故障。",
+                    "更正：PLC断电改由烟雾传感器触发。",
+                ][..],
+            ),
+        ] {
+            for edit in edits {
+                assert_eq!(
+                    Assertions::index(&[note, edit]).supports("保险丝熔断", "PLC断电", 1, 1),
+                    live,
+                    "{edit}"
+                );
+            }
+        }
+        for role in ["", " update", " correction", " (correction)"] {
+            for clause in [
+                "PLC shutdown was not caused by fuse failure",
+                "fuse failure did not cause PLC shutdown",
+            ] {
+                let line = format!("Incident 125{role}: {clause}.");
+                let index =
+                    Assertions::index(&["Incident 125: fuse failure caused PLC shutdown.", &line]);
+                assert!(
+                    !index.supports("fuse failure", "PLC shutdown", 1, 1),
+                    "{line}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_verdict_cannot_reverse_the_cited_statement() {
         use CorrectionDecision::*;
         let check = |text, decision, sole| {
@@ -727,10 +961,58 @@ mod tests {
         assert_eq!(check(partial, Withdraw, false), None);
         assert_eq!(check("水压下降导致停机保护。", Withdraw, true), None);
         assert_eq!(check("停机保护未导致水压下降。", Withdraw, true), None);
+        for text in [
+            "备注：表格收录水压下降与停机保护的发生时间。",
+            "说明：因果关系索引收录水压下降与停机保护的发生时间。",
+            "水压下降与停机保护见附表。排除其他影响。",
+            "如果水压下降与停机保护的因果关系存疑，请再复查。",
+        ] {
+            for vote in [Confirm, Withdraw, Uncertain] {
+                assert_eq!(check(text, vote, true), None, "{text}");
+            }
+        }
+        assert_eq!(
+            check(
+                "复测尚未确认水压下降与停机保护的因果关系。",
+                Uncertain,
+                true
+            ),
+            Some(Uncertain)
+        );
+        assert_eq!(check("水压下降导致停机保护。", Uncertain, true), None);
         assert_eq!(
             check("水压下降与停机保护无关。", Confirm, true),
             Some(Uncertain)
         );
+    }
+
+    #[test]
+    fn active_and_passive_statements_authorize_only_the_named_direction() {
+        for (a, b, text) in [
+            ("水压下降", "保护停机", "保护停机由水压下降导致。"),
+            ("水压下降", "保护停机", "保护停机是因为水压下降。"),
+            (
+                "末班车在 19:30 发车。",
+                "活动在 19:10 结束",
+                "活动在 19:10 结束，因为末班车在 19:30 发车。",
+            ),
+            (
+                "fuse failure",
+                "PLC shutdown",
+                "PLC shutdown was caused by fuse failure.",
+            ),
+        ] {
+            let index = Assertions::index(&[text]);
+            assert!(index.positive(a, b), "{text}");
+            assert!(!index.positive(b, a), "{text}");
+        }
+        let index = Assertions::index(&["Pump-10 caused shutdown."]);
+        assert!(!index.positive("Pump-1", "shutdown"));
+        let index =
+            Assertions::index(&["水压下降导致保护停机。", "更正：保护停机改由电机过热触发。"]);
+        assert!(index.positive("电机过热", "保护停机"));
+        assert!(!index.positive("水压下降", "保护停机"));
+        assert!(!index.positive("保护停机", "电机过热"));
     }
     #[test]
     fn a_paragraph_label_reaches_the_continuation_but_not_the_next_report() {
@@ -768,6 +1050,12 @@ mod tests {
                 "水压下降与停机保护没有因果关系。",
             ]);
             assert!(!denied.positive("水压下降", "停机保护"), "{caption}");
+        }
+        for intro in ["备注：下面是培训反例。\n", "下面这项已被证伪："] {
+            let example = format!("{intro}水压下降与停机保护无关。");
+            let note = format!("水压下降导致停机保护。\n{example}");
+            let lines: Vec<_> = note.lines().collect();
+            assert!(Assertions::index(&lines).positive("水压下降", "停机保护"));
         }
         for intro in [
             "待确认。",

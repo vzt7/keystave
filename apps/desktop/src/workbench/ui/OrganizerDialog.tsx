@@ -73,36 +73,64 @@ const findingKey = (item: Finding) => item.cause
   ? JSON.stringify([item.cause.id, item.effect?.id, item.via?.id])
   : item.id ?? JSON.stringify([item.path, item.reason]);
 
-function ReviewSources({ citations, page, files, saving, open }: {
-  citations: string[]; page: number; files: Set<string>; saving: boolean; open: (citation: string) => void;
+type Decide = (id: string, decision: CauseDecision, confirmed?: boolean) => void;
+
+function ReviewSources({ item, page, files, saving, open, resolve, later }: {
+  item: Finding; page: number; files: Set<string>; saving: boolean; open: (citation: string) => void;
+  resolve: Decide; later: () => void;
 }) {
-  // The parent keys this view by project, citations and file revision.
-  // Polling unchanged status should never re-read a long source.
-  const [sources] = useState(citations);
-  const [quotes, setQuotes] = useState<Record<string, string>>({});
+  const { id, reason, cause, effect, via } = item;
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof readReviewPassages>> | null>();
+  const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     let live = true;
-    void readReviewPassages(sources.slice(0, 8), page).then(data => {
-      if (live) setQuotes(data);
-    }).catch(() => {});
+    void readReviewPassages(reason, id, page).then(data => {
+      if (live) setDetail(data);
+    }).catch(() => { if (live) setDetail(null); });
     return () => { live = false; };
-  }, [sources, page]);
-  return <>{sources.map(citation => (
-    <div key={citation} className="grid min-w-0 gap-1">
-      <button type="button" className="ks-review-source" title={citation}
-        disabled={saving || !files.has(citation.replace(/#L\d+(?:-L\d+)?$/, ""))}
-        onClick={() => open(citation)}>
-        <Icon name="sourceNote" /><span>{t("organizer.source")}</span><span className="truncate">{citation}</span>
-      </button>
-      {quotes[citation] && <p className="select-text whitespace-pre-wrap break-words">{quotes[citation]}</p>}
+  }, [reason, id, page]);
+  const changes = new Set(detail?.changes);
+  const reports = new Set(effect?.sources.slice(1));
+  const sources = new Set([...changes, ...[cause, via, effect].flatMap(p => p?.sources ?? [])]);
+  const disputedJoin = !!via && changes.size > 0;
+  function accept() {
+    if (!id || !detail?.complete || disputedJoin) return;
+    if (changes.size && !confirm) setConfirm(true);
+    else if (confirm) resolve(id, "keep", true);
+    else resolve(id, via ? "connect" : "keep");
+  }
+  return <>
+    {[...sources].map(citation => (
+      <div key={citation} className="grid min-w-0 gap-1">
+        <button type="button" className="ks-review-source" title={citation}
+          disabled={saving || !files.has(citation.replace(/#L\d+(?:-L\d+)?$/, ""))}
+          onClick={() => open(citation)}>
+          <Icon name="sourceNote" /><span>{t(changes.has(citation) ? "organizer.change" : reports.has(citation) ? "organizer.report" : "organizer.source")}</span>
+          <span className="truncate">{citation}</span>
+        </button>
+        {detail?.quotes[citation] && <p className="select-text whitespace-pre-wrap break-words">{detail.quotes[citation]}</p>}
+      </div>
+    ))}
+    {!id && <p className="text-muted-foreground">{t(item.unavailable === "busy" ? "organizer.reviewBusy" : "organizer.reviewUnverified")}</p>}
+    {detail !== undefined && !detail?.complete && <p role="status">{t("organizer.incomplete")}</p>}
+    {disputedJoin && <p role="status">{t("organizer.disputedJoin")}</p>}
+    {confirm && <p role="status">{t("organizer.overrideWarning")}</p>}
+    <div className="flex flex-wrap items-center gap-2 pt-2">
+      <Button size="sm" variant="ghost" disabled={saving} onClick={later}>{t("organizer.causeLater")}</Button>
+      {id && <>
+        <Button size="sm" variant="outline" className="ml-auto" disabled={saving}
+          onClick={() => resolve(id, via ? "reject" : "withdraw")}>{t(via ? "organizer.connectReject" : "organizer.causeWithdraw")}</Button>
+        <Button size="sm" variant="outline" disabled={saving || !detail?.complete || disputedJoin}
+          onClick={accept}>{t(via ? "organizer.connectAccept" : confirm ? "organizer.override" : "organizer.causeKeep")}</Button>
+      </>}
     </div>
-  ))}</>;
+  </>;
 }
 
 function Reviews({ state, snapshot, close, openSource, saving, acknowledge, resolve, later, selected, choose, navigate }: Pick<Props, "state" | "snapshot" | "close" | "openSource"> & {
   saving: boolean;
   acknowledge: (id: string) => void;
-  resolve: (id: string, decision: CauseDecision) => void;
+  resolve: Decide;
   later: () => void;
   selected?: Finding;
   choose: (key: string) => void;
@@ -130,7 +158,6 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, reso
   </>;
   const { path, reason, id, cause, effect, via, evidence } = selected;
   if (cause && effect) {
-    const citations = [...new Set([cause, via, effect].flatMap(p => p?.sources ?? []))];
     const endpoint = (point: typeof cause, label: string) => (
       <div className="grid min-w-0 gap-1">
         <small>{label}</small>
@@ -143,23 +170,13 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, reso
         {endpoint(cause, t("organizer.reviewCause"))}
         {endpoint(effect, t("organizer.reviewEffect"))}
         {via && endpoint(via, t("organizer.connectVia"))}
-        {citations.length > 0 && <ReviewSources key={JSON.stringify([scope, snapshot.revisions?.files, citations])}
-          citations={citations} page={state.review_page ?? 0} files={files} saving={saving}
-          open={citation => { close(); openSource(citation); }} />}
         {evidence && <div className="grid gap-1">
           <small>{t("organizer.causeEvidence")}</small>
           <p className="whitespace-pre-wrap select-text">{evidence}</p>
         </div>}
-        {!id && <p className="text-muted-foreground">{t(selected.unavailable === "busy" ? "organizer.reviewBusy" : "organizer.reviewUnverified")}</p>}
-        <div className="flex flex-wrap items-center gap-2 pt-2">
-          <Button size="sm" variant="ghost" disabled={saving} onClick={later}>{t("organizer.causeLater")}</Button>
-          {id && <>
-            <Button size="sm" variant="outline" className="ml-auto" disabled={saving}
-              onClick={() => resolve(id, via ? "reject" : "withdraw")}>{t(via ? "organizer.connectReject" : "organizer.causeWithdraw")}</Button>
-            <Button size="sm" variant="outline" disabled={saving}
-              onClick={() => resolve(id, via ? "connect" : "keep")}>{t(via ? "organizer.connectAccept" : "organizer.causeKeep")}</Button>
-          </>}
-        </div>
+        <ReviewSources key={JSON.stringify([scope, state.review_page, snapshot.revisions?.files, id, reason, via?.id, cause.sources, effect.sources])}
+          item={selected} page={state.review_page ?? 0} files={files} saving={saving} resolve={resolve} later={later}
+          open={citation => { close(); openSource(citation); }} />
       </section>
     );
   }
@@ -401,7 +418,7 @@ export function OrganizerDialog(props: Props) {
             <OrganizerLinks {...props} total={state.progress?.links ?? 0} browse={browse} navigate={setBrowse} />}
           {screen === "review" && <Reviews {...props} saving={saving} selected={selected} choose={choose} later={back}
             navigate={page => void submit(() => readReviewPage(page), false)}
-            resolve={(id, decision) => void submit(() => resolveCause(id, decision), reviews === 1)}
+            resolve={(id, decision, confirmed) => void submit(() => confirmed ? resolveCause(id, decision, true) : resolveCause(id, decision), reviews === 1)}
             acknowledge={id => void submit(() => acknowledgeReview(id), reviews === 1)} />}
         </div>
         {settings && <DialogFooter className="ks-org-setup-footer flex-row flex-wrap items-center">

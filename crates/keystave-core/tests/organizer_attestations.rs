@@ -155,6 +155,34 @@ fn report(v: &mut Vault, states: &mut States, path: &str, text: &str) -> usize {
 }
 
 #[test]
+fn a_local_replay_cannot_reverse_or_retype_a_withdrawn_pair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (ids, mut states) = accounts(&mut v, &[SECOND]);
+    v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+        .unwrap();
+    report(&mut v, &mut states, SECOND, DENIAL);
+    decide(&mut v, &mut states, false);
+    for relation in ["causes", "links", "supports", "depends_on"] {
+        let mut proposal = plan(&ids.each_ref().map(String::as_str), &LABELS);
+        proposal.nodes[1].edges.push(OrganizerEdge {
+            relation: relation.into(),
+            target: ids[2].clone(),
+        });
+        let result = v
+            .apply_organizer(OWNER, FIRST, &states[OWNER], proposal)
+            .unwrap();
+        assert!(result.mutation_id.is_none(), "{relation}");
+        assert!(!connected(&v, &ids));
+        assert!(!v
+            .db()
+            .find_downstream_dependent_nodes("main", &ids[2])
+            .unwrap()
+            .contains(&ids[1]));
+    }
+}
+
+#[test]
 fn replaying_a_report_cannot_clone_a_disputed_or_withdrawn_hop() {
     for withdraw in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
@@ -797,6 +825,44 @@ fn a_failed_author_does_not_lose_a_report_or_grant_a_write() {
         .unwrap();
     v.verify_organizer_history(states.values()).unwrap();
     assert!(!connected(&v, &ids));
+}
+
+#[test]
+fn node_and_review_follow_the_same_report_across_moves_and_rebuild() {
+    for deferred in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let (ids, mut states) = accounts(&mut v, if deferred { &[] } else { &[SECOND] });
+        if deferred {
+            v.save_source_document(OWNER, DENIAL, None, "editor-cm6")
+                .unwrap();
+            v.create_source_document(SECOND, REPEAT).unwrap();
+            defer_report(&mut v, &mut states, REPEAT);
+        }
+        for (text, line) in [
+            (format!("说明。\n\n{REPEAT}"), 3),
+            (format!("补充。\n{DENIAL}"), 2),
+            (REPEAT.to_owned(), 1),
+        ] {
+            v.save_source_document(SECOND, &text, None, "editor-cm6")
+                .unwrap();
+            let current = format!("{SECOND}#L{line}");
+            for rebuild in [false, true] {
+                if rebuild {
+                    v.rebuild().unwrap();
+                    v.verify_organizer_history(states.values()).unwrap();
+                }
+                assert_eq!(
+                    v.organizer_supporting_sources(&ids[2], &ids[1]).unwrap(),
+                    [current.as_str()]
+                );
+                assert_eq!(
+                    v.organizer_candidate(&ids[2]).unwrap().unwrap().sources,
+                    [format!("{OWNER}#L1"), current.clone()]
+                );
+            }
+        }
+    }
 }
 
 #[test]

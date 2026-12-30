@@ -252,7 +252,21 @@ impl WorkbenchController {
             self.current_scene = next;
             self.revisions.scene += 1;
         } else {
-            // A source edit or history clear leaves the scene valid.
+            // A source edit can relocate citations without changing layout.
+            let mut moved = vault.db().moved_citations(seen.generation)?;
+            if !moved.is_empty() {
+                for n in &mut self.current_scene.nodes {
+                    if n.branch_id == "main" {
+                        if let Some(refs) = moved.remove(&n.node_id) {
+                            n.sources = refs;
+                            if moved.is_empty() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                self.revisions.scene += 1;
+            }
             self.current_scene.project_revision = current;
         }
         if self.current_scene.project_revision.mode_hash != seen.mode_hash {

@@ -84,17 +84,6 @@ fn normalized_digest(lines: &[&str], punctuation: bool) -> String {
 }
 
 impl OrganizerState {
-    // Only a unique, unheaded, one-line checkpoint can be compared to
-    // a visible row without reconstructing historical Markdown.
-    pub(super) fn unique_observation(&self, id: &str) -> Option<Hash> {
-        let evidence = self.evidence.as_ref()?;
-        let passage = evidence.passages.get(evidence.ranges.get(id)?)?;
-        if passage.unique != Some(true) || passage.rest.is_some() || passage.section.is_some() {
-            return None;
-        }
-        Hash::from_hex(&passage.first).ok()
-    }
-
     /// Digest of the cited evidence, independent of its physical line numbers.
     /// Missing for an omitted point or a pre-index checkpoint.
     pub fn passage_revision(&self, id: &str) -> Option<&str> {
@@ -105,6 +94,29 @@ impl OrganizerState {
 }
 
 type Hash = blake3::Hash;
+
+fn observation(mut prose: &str) -> &str {
+    loop {
+        let body = super::assertions::fact_text(prose);
+        if body == prose {
+            return body;
+        }
+        prose = body;
+    }
+}
+
+fn visible_observation(text: &str) -> Hash {
+    let body = observation(text);
+    let spaced;
+    let value = if body.contains(char::is_whitespace) {
+        spaced = compact_spacing(body);
+        &spaced
+    } else {
+        body
+    };
+    blake3::hash(passage_line(value, true).as_bytes())
+}
+
 type Span = std::ops::Range<usize>;
 
 // Single inverted index for all cited lengths. In a log with repeated
@@ -315,6 +327,103 @@ impl<'a> SourceLines<'a> {
         0
     }
 
+    fn locations<'s>(
+        &self,
+        ev: Option<&'s Evidence>,
+    ) -> Result<(BTreeMap<&'s str, String>, BTreeSet<&'s str>)> {
+        let mut ambiguous = BTreeSet::new();
+        let visible = std::cell::OnceCell::new();
+        let mut matched = BTreeMap::new();
+        if let Some(ev) = ev {
+            for (range, stamp) in &ev.passages {
+                let span = ev.ordinals(range)?;
+                let Some(len) = span.end.checked_sub(span.start).filter(|n| *n > 0) else {
+                    continue;
+                };
+                let location = if self
+                    .text
+                    .get(span.clone())
+                    .is_some_and(|lines| stamp.matches(lines))
+                    && self.positions.compatible(stamp, span.start)
+                {
+                    span
+                } else {
+                    match self.positions.locate(&self.text, stamp, len, None) {
+                        Match::Found(at) if stamp.unique == Some(true) => at..at + len,
+                        Match::Missing => {
+                            // A new caption or Markdown formatting can move an
+                            // exact, unique observation. Callers still check its
+                            // inherited incident, restrictions and signed scope.
+                            if stamp.unique == Some(true) && len == 1 && stamp.section.is_none() {
+                                let key = stamp.revision.as_ref().unwrap_or(&stamp.first);
+                                if let Ok(hash) = Hash::from_hex(key) {
+                                    if let Some(Some(line)) =
+                                        visible.get_or_init(|| self.visible_rows()).get(&hash)
+                                    {
+                                        matched.insert(range.as_str(), format!("L{line}"));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        _ => {
+                            ambiguous.insert(range.as_str());
+                            continue;
+                        }
+                    }
+                };
+                matched.insert(range.as_str(), self.physical(location)?);
+            }
+        }
+        Ok((matched, ambiguous))
+    }
+
+    // One lookup for all unresolved points, including a repeated event
+    // whose direct proof lives on the other endpoint. A caption is allowed
+    // to change only if scope and visible observation still agree.
+    fn visible_rows(&self) -> HashMap<Hash, Option<usize>> {
+        let mut rows = HashMap::new();
+        for (i, prose) in self.structure.prose.iter().enumerate() {
+            let full = prose.trim();
+            if full.is_empty() {
+                continue;
+            }
+            // A literal fingerprint from an older checkpoint may include
+            // its report caption. Index old and current forms together.
+            let literal = blake3::hash(passage_line(full, true).as_bytes());
+            for key in [literal, visible_observation(full)] {
+                let at = rows.entry(key).or_insert(Some(i + 1));
+                if *at != Some(i + 1) {
+                    *at = None;
+                }
+            }
+        }
+        rows
+    }
+
+    pub(super) fn current_citations(
+        &self,
+        old: &OrganizerState,
+    ) -> Result<BTreeMap<String, String>> {
+        let mut found = BTreeMap::new();
+        let Some(ev) = &old.evidence else {
+            return Ok(found);
+        };
+        let (matched, _) = self.locations(Some(ev))?;
+        for (id, range) in &ev.ranges {
+            if let Some(location) = matched.get(range.as_str()) {
+                let (first, last) = source_line_bounds(location, self.structure.prose.len())?;
+                if !self.structure.restricted[first - 1]
+                    && old.events.get(id).copied().unwrap_or_default()
+                        == self.events.scope(first, last)
+                {
+                    found.insert(id.clone(), format!("{}#{location}", old.path()));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     pub(super) fn verify(
         &self,
         old: &OrganizerState,
@@ -334,38 +443,7 @@ impl<'a> SourceLines<'a> {
                 });
         let mut citations = BTreeMap::new();
         let mut uncertain = BTreeSet::new();
-        let mut ambiguous = BTreeSet::new();
-        let mut matched = BTreeMap::new();
-        if let Some(ev) = old
-            .evidence
-            .as_ref()
-            .filter(|ev| !same_note && !ev.passages.is_empty())
-        {
-            for (range, stamp) in &ev.passages {
-                let span = ev.ordinals(range)?;
-                let Some(len) = span.end.checked_sub(span.start).filter(|n| *n > 0) else {
-                    continue;
-                };
-                let location = if self
-                    .text
-                    .get(span.clone())
-                    .is_some_and(|lines| stamp.matches(lines))
-                    && self.positions.compatible(stamp, span.start)
-                {
-                    span
-                } else {
-                    match self.positions.locate(&self.text, stamp, len, None) {
-                        Match::Found(at) if stamp.unique == Some(true) => at..at + len,
-                        Match::Missing => continue,
-                        _ => {
-                            ambiguous.insert(range.as_str());
-                            continue;
-                        }
-                    }
-                };
-                matched.insert(range.as_str(), self.physical(location)?);
-            }
-        }
+        let (matched, ambiguous) = self.locations(old.evidence.as_ref().filter(|_| !same_note))?;
         for id in old.fingerprints.keys() {
             let Some((_, node)) = cases.nodes.get(id) else {
                 continue;
@@ -426,6 +504,7 @@ impl<'a> SourceLines<'a> {
         let mut counts = BTreeMap::new();
         let mut passages = BTreeMap::new();
         let mut ranges = BTreeMap::new();
+        let rows = std::cell::OnceCell::new();
         for (id, (_, node)) in &cases.nodes {
             if omitted.contains(id) {
                 continue;
@@ -441,7 +520,21 @@ impl<'a> SourceLines<'a> {
             if before >= through {
                 return Err(invalid("unverified passage"));
             }
-            let stamp = self.positions.stamp(&self.text, before..through);
+            let mut stamp = self.positions.stamp(&self.text, before..through);
+            // The raw fingerprint remains authoritative for the exact
+            // position. Store a separate revision only when the visible
+            // observation actually differs from the raw row.
+            if stamp.revision.is_none() && stamp.unique == Some(true) {
+                let line = self.nonblank[before];
+                let prose = self.structure.prose[line - 1].trim();
+                let key = visible_observation(prose);
+                if !prose.is_empty()
+                    && key != self.positions.hashes[before]
+                    && rows.get_or_init(|| self.visible_rows()).get(&key) == Some(&Some(line))
+                {
+                    stamp.revision = Some(key.to_hex().to_string());
+                }
+            }
             passages.insert(range.to_owned(), stamp);
             for (line, count) in [(start - 1, before), (end, through)] {
                 if line != count {
@@ -474,10 +567,8 @@ impl<'a> SourceLines<'a> {
 
 impl Evidence {
     // Sparse counts are authoritative only at the checkpoint's own boundaries.
-    pub(super) fn adjacent(&self, a: (&str, &str), b: (&str, &str)) -> bool {
-        let span = |(id, range): (&str, &str)| {
-            (self.ranges.get(id)? == range).then(|| self.ordinals(range).ok())?
-        };
+    pub(super) fn adjacent(&self, a: &str, b: &str) -> bool {
+        let span = |id: &str| self.ordinals(self.ranges.get(id)?).ok();
         matches!((span(a), span(b)), (Some(x), Some(y)) if x.end == y.start || y.end == x.start)
     }
 
@@ -576,8 +667,12 @@ impl OrganizerResult {
 }
 
 pub(super) fn summary_text(text: &str) -> String {
+    compact_spacing(text.trim_end_matches(['。', '.']))
+}
+
+fn compact_spacing(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
-    for part in text.trim_end_matches(['。', '.']).split_whitespace() {
+    for part in text.split_whitespace() {
         // "1 号" and "1号" are interchangeable, "1 2" and "12" are not.
         if !result.is_empty() && !result.ends_with(is_han) && !part.starts_with(is_han) {
             result.push(' ');
@@ -892,13 +987,16 @@ impl SourceLines<'_> {
                 hash.update(b"confirmed\0").update(text.as_bytes());
             }
         }
-        // The high bits of the bounded row offset distinguish raw Markdown,
-        // the first scoped stamps, and stamps with complete incident IDs.
+        // V5 signs the full event. The next two bits are reserved for the
+        // issuer and the endpoint owning the passage (see PassageIndex::issue).
         let offset = pivot - span.start;
+        if offset >= 1 << 26 {
+            return None;
+        }
         Some(format!(
             "{:016x}{:08x}{:08x}{}{}",
             self.locator(pivot, landmark),
-            if legacy { offset } else { offset | 0xc000_0000 },
+            if legacy { offset } else { offset | 0xf000_0000 },
             span.len(),
             &identity.to_hex()[..8],
             &hash.finalize().to_hex()[..24]

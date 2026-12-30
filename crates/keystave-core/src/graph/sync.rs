@@ -29,21 +29,69 @@ pub(super) fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
 }
 
 impl GraphDb {
-    // Keep the primary citation first, with one deterministic list of
-    // supplemental sources from the case and any verified checkpoints.
-    pub(crate) fn node_sources(node: &AstNode, deferred: &[String]) -> Result<String> {
-        if node.cause_sources.is_empty() && deferred.is_empty() {
-            return Ok(serde_json::to_string(&node.sources)?);
+    // Both checkpoint and case reports have one live location in
+    // cause_sources. Rebuild only this effect's derived citations, once per
+    // change, without replacing the author's relocated primary citation.
+    pub(crate) fn publish_reports(conn: &Connection, effect: &str) -> Result<()> {
+        let mut refs =
+            conn.prepare_cached("SELECT path,anchor FROM cause_sources WHERE effect=?1")?;
+        let mut paths = HashSet::new();
+        let mut reports = std::collections::BTreeSet::new();
+        let mut rows = refs.query([effect])?;
+        while let Some(row) = rows.next()? {
+            let (path, anchor): (String, String) = (row.get(0)?, row.get(1)?);
+            reports.insert(format!("{path}#{anchor}"));
+            paths.insert(path);
         }
-        let extra = node
-            .cause_sources
-            .values()
-            .flat_map(|s| s.keys())
-            .chain(deferred)
-            .collect::<std::collections::BTreeSet<_>>();
-        Ok(serde_json::to_string(
-            &node.sources.iter().chain(extra).collect::<Vec<_>>(),
-        )?)
+        let current: String = conn
+            .prepare_cached("SELECT sources_json FROM nodes WHERE id=?1 AND branch_id='main'")?
+            .query_row([effect], |r| r.get(0))?;
+        let mut citations: Vec<String> = serde_json::from_str(&current)?;
+        // The first source belongs to the node, even when a second
+        // observation happens to cite the same file.
+        let mut primary = true;
+        citations.retain(|s| {
+            std::mem::take(&mut primary)
+                || !s.rsplit_once('#').is_some_and(|(p, _)| paths.contains(p))
+        });
+        citations.extend(reports);
+        let updated = serde_json::to_string(&citations)?;
+        if updated != current {
+            conn.prepare_cached(
+                "UPDATE nodes SET sources_json=?2 WHERE id=?1 AND branch_id='main'",
+            )?
+            .execute(params![effect, updated])?;
+            Self::mark_citation_move(conn, effect)?;
+        }
+        Ok(())
+    }
+
+    // Both writes share the index transaction and its next generation.
+    // Moving a citation never invalidates layout or requests model work.
+    pub(crate) fn mark_citation_move(conn: &Connection, id: &str) -> Result<()> {
+        conn.prepare_cached(
+            "UPDATE cause_points SET moved_at=(SELECT generation+1 FROM project_revision WHERE id=1)
+             WHERE id=?1",
+        )?
+        .execute([id])?;
+        Ok(())
+    }
+
+    /// Return only the citations relocated since the reader's scene snapshot.
+    pub fn moved_citations(&self, since: u64) -> Result<HashMap<String, Vec<String>>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.id,n.sources_json FROM cause_points p CROSS JOIN nodes n
+             ON n.branch_id='main' AND n.id=p.id WHERE p.moved_at>?1",
+        )?;
+        let mut rows = stmt.query([since])?;
+        let mut moved = HashMap::new();
+        while let Some(row) = rows.next()? {
+            moved.insert(
+                row.get(0)?,
+                serde_json::from_str(&row.get::<_, String>(1)?)?,
+            );
+        }
+        Ok(moved)
     }
 
     // A historical grant is valid only for the same authored node. Ignore
@@ -333,6 +381,15 @@ impl GraphDb {
             )?
             .execute([a, b, path])?;
         }
+        if organized {
+            for n in doc
+                .nodes
+                .iter()
+                .filter(|n| !n.cause_sources.is_empty() && n.id.contains("-org-"))
+            {
+                Self::publish_reports(&tx, &n.id)?;
+            }
+        }
         for (a, b) in prior {
             tx.prepare_cached("DELETE FROM cause_proofs WHERE cause=?1 AND effect=?2")?
                 .execute([a, b])?;
@@ -400,7 +457,18 @@ impl GraphDb {
         let layout_x = idx as f64 * 10.0;
         let layout_y = resolved.rank as f64 * 5.0;
         let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
-        let sources_json = Self::node_sources(node, &[])?;
+        // Preserve authored reports on every branch. Only managed mainline
+        // nodes can have newer locations in the evidence index.
+        let sources_json = if node.cause_sources.is_empty() {
+            serde_json::to_string(&node.sources)?
+        } else {
+            let reports = node
+                .cause_sources
+                .values()
+                .flat_map(|s| s.keys())
+                .collect::<std::collections::BTreeSet<_>>();
+            serde_json::to_string(&node.sources.iter().chain(reports).collect::<Vec<_>>())?
+        };
 
         // Only an overlay may shadow its own copy of a baseline node.
         if branch_id != MAIN_BRANCH {

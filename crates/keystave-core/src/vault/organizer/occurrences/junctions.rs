@@ -140,6 +140,9 @@ pub enum OrganizerContinuation<'a> {
     Unique {
         effect: &'a str,
         cause: &'a str,
+        // These two occurrence IDs identify the same boundary regardless
+        // of which side of the overlap nominated the physical crossing.
+        point: &'a str,
         // The second occurrence of the shared event, not a write target.
         via: &'a str,
     },
@@ -147,18 +150,17 @@ pub enum OrganizerContinuation<'a> {
 
 impl<'a> OrganizerJunctions<'a> {
     pub fn index<'s>(
-        nodes: &'a [OrganizerContextNode],
-        by_id: &BTreeMap<&String, &'a OrganizerContextNode>,
+        by_id: &BTreeMap<&str, &'a OrganizerContextNode>,
         owners: &'a BTreeMap<String, String>,
         state: impl Fn(&str) -> Option<&'s OrganizerState>,
     ) -> Self {
         let mut index = Self::default();
-        for effect in nodes.iter().filter(|n| n.owned) {
+        for &effect in by_id.values().filter(|n| n.owned) {
             let Some(path) = owners.get(&effect.id) else {
                 continue;
             };
             for edge in effect.edges.iter().filter(|e| e.relation == "causes") {
-                let Some(&cause) = by_id.get(&edge.target) else {
+                let Some(&cause) = by_id.get(edge.target.as_str()) else {
                     continue;
                 };
                 if cause.owned && owners.get(&cause.id) == Some(path) {
@@ -167,6 +169,7 @@ impl<'a> OrganizerJunctions<'a> {
                         (&effect.id, &effect.sources),
                         (&cause.id, &cause.sources),
                         owner,
+                        None,
                     )
                     .is_some();
                     index.causes.add(effect, cause, path, owner, adjacent);
@@ -216,6 +219,7 @@ impl<'a> OrganizerJunctions<'a> {
                 found = OrganizerContinuation::Unique {
                     effect: &effect.id,
                     cause: &cause.id,
+                    point: &point.id,
                     via: &via.id,
                 };
             }
@@ -230,6 +234,7 @@ fn local_span(
     (a, sources): (&str, &[String]),
     (b, others): (&str, &[String]),
     state: Option<&OrganizerState>,
+    current: Option<&str>,
 ) -> Option<(usize, usize)> {
     let (path, range) = sources.first()?.rsplit_once('#')?;
     let (peer, other) = others.first()?.rsplit_once('#')?;
@@ -242,7 +247,14 @@ fn local_span(
         let state = state?;
         if state.path() != path
             || !state.events.get(a)?.same_incident(*state.events.get(b)?)
-            || !state.evidence.as_ref()?.adjacent((a, range), (b, other))
+            || !match current {
+                Some(raw) => raw
+                    .lines()
+                    .skip(y.min(v))
+                    .take(x.max(u) - y.min(v) - 1)
+                    .all(|s| s.trim().is_empty()),
+                None => state.evidence.as_ref()?.adjacent(a, b),
+            }
         {
             return None;
         }
@@ -251,25 +263,48 @@ fn local_span(
 }
 
 impl Cases {
-    // Validate the host's witness against the leased source, then store
-    // only its combined citation. Endpoint citations remain unchanged.
+    // Validate the original author and witness, then sign the current
+    // positions of both passages. Endpoint citations stay unchanged.
     pub(in crate::vault::organizer) fn bind_witnesses(
         &mut self,
-        mut witnesses: BTreeMap<(String, String), String>,
+        vault: &super::Vault,
+        witnesses: BTreeMap<(String, String), String>,
         states: &BTreeMap<String, OrganizerState>,
+        live: &BTreeMap<&str, Vec<String>>,
+        current: &BTreeMap<String, String>,
     ) -> Result<()> {
-        use crate::ast::EdgeRelation::Causes;
+        if witnesses.is_empty() {
+            return Ok(());
+        }
+        // Recheck both local roles after refreshing the sources. An
+        // authored edge may still be present while its proof is suspended.
+        let proofs = vault.organizer_local_proofs(
+            &witnesses
+                .iter()
+                .flat_map(|((a, b), via)| [a.as_str(), b.as_str(), via.as_str()])
+                .collect(),
+        )?;
+        let incoming: std::collections::BTreeSet<_> = proofs.keys().map(|(_, b)| b).collect();
+        let outgoing: std::collections::BTreeSet<_> = proofs.keys().map(|(a, _)| a).collect();
         let node = |id: &str| {
             self.nodes
                 .get(id)
                 .map(|(_, n)| n)
                 .ok_or_else(|| invalid("missing continuation evidence"))
         };
-        for ((effect, cause), via) in &mut witnesses {
-            let (a, b, other) = (node(effect)?, node(cause)?, node(via)?);
-            let (end, point) = if a.has_edge(Causes, via) {
+        let sources = |id: &str| {
+            live.get(id)
+                .ok_or_else(|| invalid("missing current citation"))
+        };
+        for ((effect, cause), via) in witnesses {
+            let (a, b, other) = (node(&effect)?, node(&cause)?, node(&via)?);
+            let (end, point) = if incoming.contains(&cause)
+                && proofs.contains_key(&(via.clone(), effect.clone()))
+            {
                 (a, b)
-            } else if other.has_edge(Causes, cause) {
+            } else if outgoing.contains(&effect)
+                && proofs.contains_key(&(cause.clone(), via.clone()))
+            {
                 (b, a)
             } else {
                 return Err(invalid("missing local continuation"));
@@ -293,36 +328,27 @@ impl Cases {
             )
             .ok_or_else(|| invalid("incompatible continuation evidence"))?;
             let (first, last) = local_span(
-                (&end.id, &end.sources),
-                (via, &other.sources),
+                (&end.id, sources(&end.id)?),
+                (&via, sources(&via)?),
                 states.get(path),
+                current.get(path).map(String::as_str),
             )
             .ok_or_else(|| invalid("nonlocal continuation"))?;
-            *via = format!("{path}#L{first}-L{last}");
-        }
-        self.witnesses = witnesses;
-        Ok(())
-    }
-
-    pub(in crate::vault::organizer) fn evidence_range(
-        &self,
-        effect: &str,
-        cause: &str,
-        src: &str,
-    ) -> Result<String> {
-        let (path, range) = src
-            .rsplit_once('#')
-            .ok_or_else(|| invalid("missing causal citation"))?;
-        if !self.witnesses.is_empty() {
-            if let Some((_, span)) = self
-                .witnesses
-                .get(&(effect.into(), cause.into()))
+            let joined = super::super::freshness::citation(first, last);
+            let single = sources(&point.id)?
+                .first()
                 .and_then(|s| s.rsplit_once('#'))
-                .filter(|(p, _)| *p == path)
-            {
-                return Ok(span.into());
-            }
+                .filter(|(owner, _)| *owner != path)
+                .ok_or_else(|| invalid("missing other source"))?
+                .1
+                .to_owned();
+            let anchors = if end.id == effect {
+                [single, joined]
+            } else {
+                [joined, single]
+            };
+            self.witnesses.insert((effect, cause), anchors);
         }
-        Ok(range.into())
+        Ok(())
     }
 }

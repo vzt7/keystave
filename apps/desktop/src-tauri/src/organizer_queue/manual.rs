@@ -63,9 +63,8 @@ impl Queue {
             !self.untrusted_progress,
             "Extraction checkpoints need review"
         );
-        let files = scan_source_tree(&self.root)?.files;
         ensure!(
-            paths.iter().all(|path| files.binary_search(path).is_ok()),
+            Vault::sources_visible(&self.root, paths.iter().map(String::as_str))?,
             "Invalid or missing source"
         );
         // Retire stale tokens before a new grant could validate the old path.

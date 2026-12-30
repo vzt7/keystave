@@ -198,6 +198,14 @@ fn describe_point(
     )))
 }
 
+// Transient page cache. Never persist note text or promote a failed
+// extraction to a completed one just because a passage can be located.
+#[derive(Default)]
+pub(crate) struct Probe {
+    version: Option<String>,
+    citations: Option<BTreeMap<String, String>>,
+}
+
 impl Finding {
     pub(super) fn key(&self) -> String {
         key(&self.claim.effect, &self.claim.cause)
@@ -264,21 +272,35 @@ impl Finding {
         Ok(self)
     }
 
-    pub(crate) fn row(&self, q: &Queue, probes: &mut BTreeMap<String, bool>) -> Value {
-        // An editor save may precede the next scan. The writer independently
-        // verifies actual bytes before accepting any decision.
-        let token = self
-            .token(q)
-            .filter(|_| self.evidence_paths().all(|p| q.current_source(p, probes)));
+    pub(super) fn change(&self) -> Option<String> {
         let path = &self.owner;
         let c = &self.claim;
+        (c.line_start != 0).then(|| {
+            if c.line_end > c.line_start {
+                format!("{path}#L{}-L{}", c.line_start, c.line_end)
+            } else {
+                format!("{path}#L{}", c.line_start)
+            }
+        })
+    }
+
+    pub(crate) fn row(&self, q: &Queue, probes: &mut BTreeMap<String, Probe>) -> Value {
+        // An editor save may precede the next scan. The writer independently
+        // verifies actual bytes before accepting any decision.
+        let token = self.token(q).filter(|_| {
+            self.evidence_paths()
+                .all(|p| q.source_version(p, probes) == Some(q.progress.files[p].digest.as_str()))
+        });
+        let path = &self.owner;
+        let c = &self.claim;
+        let change = self.change();
         let evidence = if c.summary.is_empty() {
             (c.line_start != 0).then(|| format!("{path}#L{}", c.line_start))
         } else {
             Some(format!("{path}#L{}  {}", c.line_start, c.summary))
         };
         json!({"id":token,"path":path,"reason":format!("#{} → #{}",c.cause,c.effect),
-                "effect":self.endpoints[0],"cause":self.endpoints[1],"evidence":evidence})
+                "effect":self.endpoints[0],"cause":self.endpoints[1],"change":change,"evidence":evidence})
     }
 
     fn current(
@@ -384,10 +406,12 @@ impl Queue {
             .filter(|f| f.claim.suspended && !f.claim.deferred)
             .map(|f| (f.key(), f.claim.effect.clone()))
             .collect();
+        let mut undone = BTreeMap::new();
         let changes = vault.changed_organizer_reviews(
             self.progress.files.values_mut().map(|t| &mut t.state),
             pending.iter().map(|(_, id)| id.clone()).collect(),
             &mut reviews.observed,
+            &mut undone,
         )?;
         if changes.is_empty() {
             return Ok(false);
@@ -397,7 +421,28 @@ impl Queue {
             .filter(|(_, id)| changes.contains_key(id))
             .filter_map(|(k, _)| Some((k.clone(), reviews.remove(&k)?)))
             .collect();
-        let mut changed = false;
+        // Re-nominate only after a byte-identical managed author is back.
+        // The ordinary graph pass verifies both hops and skips existing edges.
+        if !undone.is_empty() {
+            self.progress.linking.handoffs.retain(|key, choice| {
+                if !matches!(choice, HandoffDecision::Connected { .. }) {
+                    return true;
+                }
+                let Some((a, b)) = key.split_once('\0') else {
+                    return true;
+                };
+                let mut restored = false;
+                for (id, other) in [(a, b), (b, a)] {
+                    if let Some(task) = undone.get(id).and_then(|p| self.progress.files.get_mut(p))
+                    {
+                        task.junctions.insert((id.into(), other.into()));
+                        restored = true;
+                    }
+                }
+                !restored
+            });
+        }
+        let mut changed = !undone.is_empty();
         for (owner, claim) in changes.into_values().flatten() {
             let k = key(&claim.effect, &claim.cause);
             if let Some(f) = old
@@ -525,17 +570,6 @@ impl Queue {
             if f.claim.suspended {
                 dedicated.extend([f.claim.effect.clone(), f.claim.cause.clone()]);
             }
-            for p in &f.paths {
-                if let Some(task) = self.progress.files.get_mut(p) {
-                    if task
-                        .corrections
-                        .remove(&(f.claim.effect.clone(), f.claim.cause.clone()))
-                    {
-                        let label = format!("#{} → #{}", f.claim.cause, f.claim.effect);
-                        task.review.retain(|r| *r != label);
-                    }
-                }
-            }
             reviews.insert(f);
         }
         result.review.retain(|id| !dedicated.contains(id));
@@ -565,7 +599,7 @@ impl Queue {
         vault: &Vault,
         offset: usize,
         limit: usize,
-        probes: &mut BTreeMap<String, bool>,
+        probes: &mut BTreeMap<String, Probe>,
     ) -> Result<Vec<Value>> {
         let mut rows = Vec::new();
         for (owner, claim) in vault.organizer_projected_review_page(offset, limit)? {
@@ -584,15 +618,33 @@ impl Queue {
         Ok(rows)
     }
 
-    fn current_source(&self, path: &str, probes: &mut BTreeMap<String, bool>) -> bool {
-        *probes.entry(path.to_owned()).or_insert_with(|| {
-            let t = &self.progress.files[path];
-            source_stamp(&self.root, path).is_ok_and(|stamp| {
-                t.stamp.as_ref() == Some(&stamp)
-                    || t.stamp.as_ref().is_none_or(|old| old.bytes == stamp.bytes)
-                        && read_note(&self.root, path, None).is_ok_and(|hash| hash == t.digest)
+    // Reuse one digest per file on the visible page. Ordinary corrections
+    // still require a completed extraction of these exact bytes.
+    fn source_version<'a>(
+        &self,
+        path: &str,
+        probes: &'a mut BTreeMap<String, Probe>,
+    ) -> Option<&'a str> {
+        probes
+            .entry(path.to_owned())
+            .or_insert_with(|| {
+                let t = &self.progress.files[path];
+                let version = if t
+                    .stamp
+                    .as_ref()
+                    .is_some_and(|s| source_stamp(&self.root, path).ok().as_ref() == Some(s))
+                {
+                    Some(t.digest.clone())
+                } else {
+                    read_note(&self.root, path, None).ok()
+                };
+                Probe {
+                    version,
+                    citations: None,
+                }
             })
-        })
+            .version
+            .as_deref()
     }
 
     // Materialize only the visible page. A local verdict and an automatic
@@ -601,27 +653,53 @@ impl Queue {
         &self,
         vault: &Vault,
         pair: &Pair,
-        probes: &mut BTreeMap<String, bool>,
+        probes: &mut BTreeMap<String, Probe>,
     ) -> Result<(Value, LinkClaim)> {
         let graph = vault.db().project_revision()?.graph;
         let mut expected = BTreeMap::new();
         let mut describe = |id: &str| {
             describe_point(vault, id, &mut expected, true, false)?.context("Missing continuation")
         };
-        let (path, effect) = describe(&pair.a)?;
-        let (other, cause) = describe(&pair.b)?;
-        let (witness, via) = describe(pair.via.as_deref().context("Missing witness")?)?;
-        let paths = BTreeSet::from([path.clone(), other, witness]);
-        let versions = paths
-            .iter()
-            .map(|p| {
-                let state = self.authorized_peer(p)?;
-                self.current_source(p, probes)
-                    .then_some(state.source_digest())
-            })
-            .collect::<Option<Vec<_>>>();
-        let id = if let Some(versions) = versions {
-            let stamp = digest(&serde_json::to_vec(&(graph, &expected, versions))?);
+        let (path, mut effect) = describe(&pair.a)?;
+        let (other, mut cause) = describe(&pair.b)?;
+        let (witness, mut via) = describe(pair.via.as_deref().context("Missing witness")?)?;
+        let paths = BTreeSet::from([path.clone(), other.clone(), witness.clone()]);
+        let mut versions = BTreeMap::new();
+        let mut ready = true;
+        for (p, point) in [
+            (&path, &mut effect),
+            (&other, &mut cause),
+            (&witness, &mut via),
+        ] {
+            let Some(task) = self.peer_task(p).filter(|t| t.can_join()) else {
+                ready = false;
+                continue;
+            };
+            let Some(version) = self.source_version(p, probes).map(str::to_owned) else {
+                ready = false;
+                continue;
+            };
+            if version != task.state.source_digest() {
+                let current = probes.get_mut(p).unwrap().citations.get_or_insert_with(|| {
+                    let mut text = String::new();
+                    if read_note(&self.root, p, Some(&mut text)).as_ref() != Ok(&version) {
+                        return BTreeMap::new();
+                    }
+                    vault
+                        .organizer_current_citations(&task.state, &text)
+                        .unwrap_or_default()
+                });
+                let citation = point["id"].as_str().and_then(|id| current.get(id));
+                ready &= citation.is_some();
+                point["sources"] = json!(citation.into_iter().collect::<Vec<_>>());
+            }
+            versions.insert(p.clone(), version);
+        }
+        let versions = ready.then_some(versions);
+        let id = if let Some(versions) = &versions {
+            let stamp = digest(&serde_json::to_vec(&(
+                graph, &expected, versions, &effect, &cause, &via,
+            ))?);
             Some(serde_json::to_string(&(&pair.a, &pair.b, stamp))?)
         } else {
             None
@@ -635,6 +713,7 @@ impl Queue {
                 expected,
                 pairs: vec![pair.clone()],
                 extra: 1,
+                local: versions,
             },
         ))
     }
@@ -644,6 +723,7 @@ impl Queue {
         vault: &mut Vault,
         token: &str,
         decision: &str,
+        confirmed: bool,
     ) -> Result<()> {
         ensure!(
             self.progress.claim.is_none(),
@@ -666,6 +746,11 @@ impl Queue {
                 let (row, batch) = self.join_review(vault, pair, &mut BTreeMap::new())?;
                 ensure!(row["id"] == token, "Continuation has expired");
                 let relation = if decision == "connect" {
+                    let detail = self.review_detail(vault, &row)?;
+                    ensure!(
+                        detail.complete && detail.changes.is_empty(),
+                        "Incomplete or disputed continuation"
+                    );
                     "causes"
                 } else {
                     "none"
@@ -678,7 +763,6 @@ impl Queue {
                         target: cause,
                         relation: relation.into(),
                     }],
-                    true,
                 );
             }
             _ => bail!("Unknown decision"),
@@ -687,6 +771,18 @@ impl Queue {
             .review_finding(vault, &effect, &cause)?
             .filter(|f| f.token(self).as_deref() == Some(token))
             .context("Review has expired")?;
+        if keep {
+            let row = f.row(self, &mut BTreeMap::new());
+            let detail = self.review_detail(vault, &row)?;
+            ensure!(
+                row["id"] == token && detail.complete,
+                "Review the current passages first"
+            );
+            ensure!(
+                confirmed || detail.changes.is_empty(),
+                "Confirm the disputed passages first"
+            );
+        }
         let states = f
             .evidence_paths()
             .map(|p| {

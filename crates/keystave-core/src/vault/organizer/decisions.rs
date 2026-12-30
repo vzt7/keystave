@@ -60,6 +60,7 @@ type States = BTreeMap<String, OrganizerState>;
 struct Claim {
     blocked: bool,
     reported: bool,
+    protected: bool,
 }
 
 #[derive(Default)]
@@ -125,7 +126,8 @@ impl Changes {
             let mut sql = vault.db.connection().prepare_cached(
                 "WITH owned(id) AS MATERIALIZED (SELECT value FROM json_each(?1))
                  SELECT p.effect,p.cause,p.blocked,EXISTS(
-                   SELECT 1 FROM cause_sources s WHERE s.cause=p.cause AND s.effect=p.effect AND s.status!=0)
+                   SELECT 1 FROM cause_sources s WHERE s.cause=p.cause AND s.effect=p.effect AND s.status!=0),
+                   p.rhs
                  FROM cause_proofs p WHERE p.effect IN owned OR p.cause IN owned",
             )?;
             let mut rows = sql.query([serde_json::to_string(
@@ -137,6 +139,9 @@ impl Changes {
                     Claim {
                         blocked: row.get(2)?,
                         reported: row.get(3)?,
+                        protected: !super::freshness::automatic(
+                            row.get_ref(4)?.as_str().unwrap_or_default(),
+                        ),
                     },
                 );
             }
@@ -242,8 +247,10 @@ impl Changes {
             {
                 return Err(invalid("invalid correction"));
             }
-            if !(state.fingerprints.contains_key(effect) && context.contains_key(cause.as_str())
-                || incoming.contains(&pair))
+            if changes.current.get(&pair).is_some_and(|p| p.protected)
+                || !(state.fingerprints.contains_key(effect)
+                    && context.contains_key(cause.as_str())
+                    || incoming.contains(&pair))
                 || lines[c.line_start - 1..c.line_end]
                     .iter()
                     .all(|l| l.trim().is_empty())
@@ -318,6 +325,9 @@ impl Changes {
                     return;
                 };
                 let pair = (e.id.clone(), c.id.clone());
+                if changes.current.get(&pair).is_some_and(|p| p.protected) {
+                    return;
+                }
                 // Only a denial still unresolved in this very note may
                 // accompany a later omission. Another report cannot revive it.
                 let unresolved = c.owned
@@ -359,39 +369,6 @@ impl Changes {
         }
         changes.assertions = assertions;
         Ok(changes)
-    }
-    // Filter before comparing the input with its baseline. A stale replay
-    // that tries to recreate an inactive hop must not write an empty undo.
-    pub fn filter_inactive(
-        &mut self,
-        old: &super::AstNode,
-        input: &mut UpsertNodeInput,
-        targets: &mut BTreeSet<Pair>,
-        review: &mut BTreeSet<String>,
-        verified: &Verified,
-    ) {
-        if old.inactive_causes.is_empty() || input.causes.is_empty() {
-            return;
-        }
-        for record in &old.inactive_causes {
-            if !targets.remove(&("causes".into(), record.cause.clone())) {
-                continue;
-            }
-            if record.status == CauseStatus::Pending {
-                review.extend([old.id.clone(), record.cause.clone()]);
-            }
-            if !verified.same_note
-                && (!verified.citations.contains_key(&old.id)
-                    || !verified.citations.contains_key(&record.cause))
-            {
-                self.items
-                    .entry((old.id.clone(), record.cause.clone()))
-                    .or_insert_with(|| OrganizerCauseReview::pending(&old.id, &record.cause, 0));
-            }
-        }
-        input
-            .causes
-            .retain(|id| targets.contains(&("causes".into(), id.clone())));
     }
     pub fn observe(
         &mut self,
@@ -620,17 +597,25 @@ impl Changes {
         review: &mut BTreeSet<String>,
         source_digest: &str,
     ) -> Result<States> {
+        // Manual claims stay authored. Source projection independently
+        // suspends a broken proof even if no extraction ever runs.
+        self.items
+            .retain(|pair, _| !self.current.get(pair).is_some_and(|p| p.protected));
         // An omission in this account does not retire a separately
         // attested hop. A real correction still opens a dispute.
         for ((id, parent), proof) in &self.current {
-            if !proof.reported || !cases.nodes.contains_key(id) {
+            if !(proof.reported || proof.protected) || !cases.nodes.contains_key(id) {
                 continue;
             }
             let r = self
                 .items
                 .entry((id.clone(), parent.clone()))
                 .or_insert_with(|| OrganizerCauseReview::pending(id, parent, 0));
-            if !proof.blocked && r.line_start == 0 && r.decision == CorrectionDecision::Uncertain {
+            if proof.protected
+                || !proof.blocked
+                    && r.line_start == 0
+                    && r.decision == CorrectionDecision::Uncertain
+            {
                 r.decision = CorrectionDecision::Confirm;
             } else if proof.blocked
                 && r.decision == CorrectionDecision::Withdraw
@@ -700,7 +685,12 @@ impl Changes {
                         == parent.sources[0].rsplit_once("#L").map(|s| s.0)
                 });
                 let asserted = active.contains(cause);
-                if !asserted && !records.contains_key(cause) {
+                if records.contains_key(cause) {
+                    // Re-proposing an inactive pair cannot replace a pending
+                    // ticket or reopen a withdrawal. Only a human can decide it.
+                    continue;
+                }
+                if !asserted {
                     if self.nominated.contains(&(effect.clone(), cause.clone())) {
                         // No case record for a previous none/links decision.
                         claim.suspended = false;

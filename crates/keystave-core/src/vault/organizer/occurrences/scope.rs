@@ -21,6 +21,62 @@ pub(super) struct Comparison<'a> {
     pub(super) excluded: BTreeSet<&'a str>,
 }
 
+// A report title can follow a local ID, or occupy its own parentheses.
+// Strip only the document noun and its modifier. Keep any unfamiliar
+// qualifier, including the site in e.g. “上海记录”.
+fn compact(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn incident_id(value: &str) -> String {
+    static ROLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:(?:原始|详细|补充|情况)?(?:记录|报告|说明|补录|备注|附注|复核|更正|修正|勘误)",
+            r"|(?:^|\s+)(?:report|notes?|summary|findings|update[d]?|correction))$"
+        ))
+        .unwrap()
+    });
+    if value.is_ascii() && !value.contains(['(', '[', ' ', '\t']) {
+        return value.to_ascii_lowercase();
+    }
+    let mut parts = value.split(['（', '(', '[', '【']);
+    let id = parts.next().unwrap().trim();
+    // A document noun may follow an ID, but must never erase an entire
+    // explicitly separated component.
+    let mut key = ROLE
+        .find(id)
+        .map_or(id, |m| {
+            let head = &id[..m.start()];
+            if head.ends_with(char::is_alphanumeric) {
+                head
+            } else {
+                id
+            }
+        })
+        .to_owned();
+    for part in parts {
+        let label = part.trim_end_matches(['）', ')', ']', '】']).trim();
+        if assertions::qualified(label) {
+            continue;
+        }
+        let qualifier = ROLE.replace(label, "");
+        if !qualifier.is_empty() {
+            let (open, close) = if part.ends_with([']', '】']) {
+                ('[', ']')
+            } else {
+                ('（', '）')
+            };
+            key.push(open);
+            key.push_str(&qualifier);
+            key.push(close);
+        }
+    }
+    compact(&key)
+}
+
 impl Scope {
     fn record(&mut self, slot: usize, value: &str) {
         let key = u64::from_le_bytes(
@@ -41,11 +97,12 @@ impl Scope {
         static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
             r"(?i)(?:地点\s*[:：]\s*([\p{L}\d-]+)|(厂|仓库|公司|分店|\b(?:plant|factory|site)\s+[a-z0-9-]+\b))",
-            // A separator belongs to the ID only between components. Keep the
-            // entire token (including full-width Latin suffixes) as one key.
+            // A separator introduces a local component in any script.
+            // Parentheses can contain spaces and successive qualifiers.
             r"|(?:事故|事件|\bincident\b|\bticket\b)\s*(?:编号|id)?\s*[#：:]?\s*",
-            r"([\p{Latin}_-]*\d[\p{Latin}\d_-]*(?:[./．／][\p{Latin}\d_-]+)*",
-            r"(?:\s+\p{Latin}\b)?(?:\s*[（(][\p{L}\d_-]+[）)])?)",
+            r"([\p{Latin}_-]*\d[\p{L}\d]*(?:[./．／_#＃\p{Pd}]+[\p{L}\d]+)*",
+            r"(?:\s+(?:[\p{L}\d]+(?:区|车间)|\p{Latin}+(?:[-_]?\d+)?)\b)?",
+            r"(?:\s*[（(\[【][\p{L}\d_./．／#＃:：\p{Pd}\s]+[）)\]】])*)",
             r"|(\d+\s*号\s*(?:柜|机组?|泵|水泵|设备|产线|车间)",
             r"|(?:柜|机组?|泵|水泵|设备|产线|车间)\s*(?:\d+\s*号|[a-z]+-?\d+))",
             r"|([0-9]{4}[-/.年][0-9]{1,2}[-/.月][0-9]{1,2}日?|[0-9]{1,2}月[0-9]{1,2}日)",
@@ -54,7 +111,7 @@ impl Scope {
         // Introductory particles do not name a place. Keep an unfamiliar
         // local identifier only when anchored to a numbered incident.
         static INTRO: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"^(?:(?:确认)?属于|关于|据|[本此这该同](?:次|起|件))+").unwrap()
+            Regex::new(r"^(?:(?:确认)?属于|关于|复核|据|[本此这该同](?:次|起|件))+").unwrap()
         });
         let mut result = Self::default();
         let mut end = 0;
@@ -90,23 +147,21 @@ impl Scope {
                     };
                     prefix = INTRO.find(name).map_or(name, |m| &name[m.end()..]);
                 }
-                let compact = |s: &str| {
-                    s.chars()
-                        .filter(|c| !c.is_whitespace())
-                        .map(|c| c.to_ascii_lowercase())
-                        .collect::<String>()
+                let mut value = if i == 1 {
+                    incident_id(value.as_str())
+                } else {
+                    compact(value.as_str())
                 };
-                let mut value = compact(value.as_str());
-                // Parentheses can qualify an ID or label the report. A
-                // document role changes the account, never the incident.
                 if i == 1 {
-                    if let Some((id, note)) = value.split_once(['（', '(']) {
-                        let role = note.trim_end_matches(['）', ')']);
-                        if assertions::is_correction(role)
-                            || assertions::qualified(role)
-                            || matches!(role, "记录" | "报告" | "补录" | "说明")
-                        {
-                            value.truncate(id.len());
+                    // A proposition can immediately follow the number.
+                    // Keep only its explicit code so the next line can
+                    // still challenge the same incident.
+                    if !value.is_ascii() && assertions::is_statement(&value) {
+                        static CODE: LazyLock<Regex> = LazyLock::new(|| {
+                            Regex::new(r"^[\p{Latin}_-]*\d+(?:[./．／#＃_\p{Pd}]+\d+)*").unwrap()
+                        });
+                        if let Some(code) = CODE.find(&value) {
+                            value.truncate(code.end());
                         }
                     }
                 }
@@ -120,6 +175,9 @@ impl Scope {
                         result.record(0, &compact(prefix));
                     } else if prefix.contains(|c: char| c.is_numeric() || c == '号') {
                         result.record(2, &compact(prefix));
+                    } else {
+                        // A subsite can qualify the same numbered event.
+                        value.insert_str(0, &compact(prefix));
                     }
                 } else if i == 2 {
                     // The same numbered device can be written as 03号泵 or 泵3号.
@@ -209,7 +267,7 @@ impl Scope {
 
     // A compatible pair may be reviewed. Reusing a numbered report as
     // evidence needs a positive identity on both sides, including its date.
-    pub(super) fn compatible_report(self, other: Self) -> bool {
+    pub(in super::super) fn compatible_report(self, other: Self) -> bool {
         !self.conflicts(other)
             && (!self.numbered()
                 || !other.numbered()
@@ -479,8 +537,19 @@ fn a_replayed_handoff_preserves_unnumbered_evidence_and_document_roles() {
     assert!(!scope("甲厂").same_handoff(scope("乙厂")));
     let event = scope("甲厂事故125");
     assert!(!event.same_handoff(scope("甲厂")));
-    for heading in ["甲厂事故125（更正）", "甲厂事故125 （补录）"] {
+    for heading in [
+        "甲厂事故125（更正）",
+        "甲厂事故125 （补录）",
+        "甲厂事故125 记录",
+        "甲厂事故125 已排除",
+        "甲厂事故125（说明）",
+        "甲厂事故125保险丝熔断导致PLC断电。",
+        "甲厂事故125保险丝熔断与PLC断电无关。",
+    ] {
         assert!(event.same_handoff(scope(heading)));
     }
+    let site = scope("甲厂事故125（地点：上海）");
+    assert!(site.same_handoff(site));
+    assert!(!site.same_handoff(scope("甲厂事故125（地点：深圳）")));
     assert!(!scope("事故125（上海）").same_handoff(scope("事故125 （深圳）")));
 }

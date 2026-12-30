@@ -171,9 +171,6 @@ pub struct OrganizerResult {
     /// Prior revisions of reworded points with unchanged source evidence.
     #[serde(skip)]
     pub unchanged_evidence: BTreeMap<String, String>,
-    /// The old point IDs still supported by the same source passage.
-    #[serde(skip)]
-    pub verified_endpoints: BTreeSet<String>,
     #[serde(skip)]
     pub cause_reviews: Vec<OrganizerCauseReview>,
     #[serde(skip)]
@@ -199,7 +196,6 @@ impl OrganizerResult {
             review: review.into_iter().collect(),
             preserve_evidence: true,
             unchanged_evidence: BTreeMap::new(),
-            verified_endpoints: BTreeSet::new(),
             cause_reviews: Vec::new(),
             related_states: BTreeMap::new(),
             retained: BTreeSet::new(),
@@ -785,7 +781,6 @@ impl Vault {
         let mut destinations = BTreeMap::new();
         let mut node_ids = Vec::new();
         let mut unchanged_evidence = BTreeMap::new();
-        let mut verified_endpoints = BTreeSet::new();
         let mut changed = BTreeSet::new();
         let mut changes = Changes::collect(
             self,
@@ -841,7 +836,20 @@ impl Vault {
             .into_iter()
             .flat_map(|(a, b)| [a, b])
             .collect();
-        for (node, id, old) in managed {
+        let inactive = baseline.cases.inactive_pairs();
+        for (mut node, id, old) in managed {
+            if !inactive.is_empty() && !node.edges.is_empty() {
+                node.to_mut().edges.retain(|edge| {
+                    let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
+                    let Some(status) = inactive.get(&links::pair(&id, target)) else {
+                        return true;
+                    };
+                    if *status == crate::ast::CauseStatus::Pending {
+                        baseline.review.extend([id.clone(), target.clone()]);
+                    }
+                    false
+                });
+            }
             let case = baseline.cases.destination(self, &id, &node.topic)?;
             node_ids.push(id.clone());
             destinations.insert(id.clone(), case.clone());
@@ -888,7 +896,6 @@ impl Vault {
                 if previous.kind == input.kind
                     && verified.citations.get(&id) == input.sources.first()
                 {
-                    verified_endpoints.insert(id.clone());
                     if previous.content != input.content {
                         // A different author owns the other half of a cross-
                         // note proof. Do not re-sign it from this one source.
@@ -904,15 +911,6 @@ impl Vault {
                 } else if !verified.same_note || state.omitted.contains(&id) {
                     changed.insert(id.clone());
                 }
-            }
-            if let Some((_, before)) = baseline.cases.nodes.get(&id) {
-                changes.filter_inactive(
-                    before,
-                    &mut input,
-                    &mut targets,
-                    &mut baseline.review,
-                    &verified,
-                );
             }
             changes.observe(&node, &id, &aliases, &by_id, &verified, state);
             if let Some(previous) = prior_causes.get_mut(id.as_str()) {
@@ -1024,7 +1022,6 @@ impl Vault {
                 if omitted.remove(id) {
                     node_ids.push(id.clone());
                 }
-                verified_endpoints.insert(id.clone());
                 let (case, original) = &baseline.cases.nodes[id];
                 let citation = &verified.citations[id];
                 if !restored.contains(id) && citation != &original.sources[0] {
@@ -1144,7 +1141,6 @@ impl Vault {
             review: baseline.review.into_iter().collect(),
             preserve_evidence: false,
             unchanged_evidence,
-            verified_endpoints,
             cause_reviews,
             related_states,
             retained,

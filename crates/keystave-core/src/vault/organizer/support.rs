@@ -191,7 +191,11 @@ impl Vault {
         Ok(available)
     }
 
-    fn supporting_sources(&self, effect: &str, cause: &str) -> Result<Vec<(String, String, bool)>> {
+    pub(super) fn supporting_sources(
+        &self,
+        effect: &str,
+        cause: &str,
+    ) -> Result<Vec<(String, String, bool)>> {
         let mut q = self.db.connection().prepare_cached(
             "SELECT path,anchor,status FROM cause_sources
              WHERE cause=?1 AND effect=?2 AND status != 0 ORDER BY path",
@@ -210,11 +214,12 @@ impl Vault {
         &self,
         path: &str,
         affected: &mut BTreeSet<String>,
+        moved: &mut BTreeSet<String>,
     ) -> Result<()> {
         let db = self.db.connection();
         let mut stmt = db.prepare_cached(
             "SELECT s.cause,s.effect,s.anchor,
-                    coalesce(s.binding,CASE WHEN p.identity IS NULL OR substr(s.stamp,17,1)>='c' THEN s.stamp ELSE '' END),
+                    coalesce(s.binding,CASE WHEN p.identity IS NULL OR substr(s.stamp,17,1)>='f' THEN s.stamp ELSE '' END),
                     s.status,a.content,b.content,p.path,
                     CASE WHEN s.binding IS NULL AND substr(s.stamp,17,1)>='8' THEN
                       (SELECT bound_rhs FROM cause_proofs WHERE cause=s.cause AND effect=s.effect) END
@@ -242,6 +247,9 @@ impl Vault {
                 index.review(&anchor, &cause, &effect, &stamp, migrated.as_deref());
             if row.get::<_, i32>(4)? != status || current != anchor {
                 affected.insert(row.get(7)?);
+                if anchor != current {
+                    moved.insert(row.get(1)?);
+                }
                 changed.push((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,

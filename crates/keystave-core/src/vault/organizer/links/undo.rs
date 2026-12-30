@@ -151,6 +151,7 @@ impl Vault {
         states: impl Iterator<Item = &'a mut OrganizerState>,
         mut effects: BTreeSet<String>,
         observed: &mut BTreeMap<String, String>,
+        undone: &mut BTreeMap<String, String>,
     ) -> Result<ChangedReviews> {
         let mut by_source = BTreeMap::new();
         let pending = !effects.is_empty();
@@ -218,6 +219,7 @@ impl Vault {
                     undo.remove(&effect);
                 }
                 *current = hash;
+                undone.insert(effect.clone(), path.to_owned());
             }
             for item in node
                 .inactive_causes

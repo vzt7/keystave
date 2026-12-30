@@ -4,7 +4,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use std::collections::HashMap;
 
 use super::{
-    assertions::{is_correction, qualified},
+    assertions::{is_correction, report_marker, split_caption},
     evidence::passage_line,
     occurrences::Scope,
 };
@@ -42,7 +42,7 @@ impl Title {
                 .finalize()
         };
         let label = text.trim_start_matches('#').trim();
-        let restricted = qualified(label) || parent.is_some_and(|t| t.restricted);
+        let restricted = report_marker(text) || parent.is_some_and(|t| t.restricted);
         let correction = is_correction(label) || parent.is_some_and(|t| t.correction);
         if let Some(parent) = parent {
             scope.include(parent.scope);
@@ -224,10 +224,14 @@ impl Structure {
                     } else {
                         text.trim_end_matches([':', '：'])
                     };
-                let marker = qualified(label) || is_correction(label);
-                let mut is_caption = label
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c.is_whitespace());
+                // A disposition is part of the report context even when
+                // written as a sentence. Include it in historical checks too.
+                let restricted = report_marker(text);
+                let marker = restricted || is_correction(label);
+                let mut is_caption = restricted
+                    || label
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c.is_whitespace());
                 if self.continues.get(i + 1) == Some(&true)
                     && !marker
                     && !scope.numbered()
@@ -242,10 +246,9 @@ impl Structure {
                         is_caption = false;
                     }
                 }
-                let starts_report = scope.numbered()
-                    && text
-                        .split_once(['：', ':'])
-                        .is_some_and(|(_, body)| !body.trim().is_empty());
+                let (label, body) = split_caption(text);
+                let starts_report =
+                    scope.numbered() && !label.is_empty() && !body.trim().is_empty();
                 if starts_report && self.continues[i] && (report || !self.scopes[i - 1].numbered())
                 {
                     self.continues[i] = false;

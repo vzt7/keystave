@@ -389,6 +389,26 @@ test("link review sees scoped topics and the new claim, without raw passages, lo
   assert.throws(() => organizerRequest({ ...job, corrections: [{ ...correction, target: "other" }] }, "model", "zh"), { code: "invalid" });
 });
 
+test("the local causal hop supports one leased continuation without becoming a new pair", () => {
+  const job = {
+    token: "lease", phase: "link" as const, path: "sources/b.md", content: "private note", kinds: ["fact"],
+    pairs: [["alarm", "loss"]] as [string, string][],
+    context: [{ id: "alarm", content: "声光报警" }, { id: "loss", content: "PLC断电" }, { id: "other", content: "PLC断电", sources: ["sources/b.md#L3"] }],
+    continuations: [{ from: "alarm", target: "loss", local: ["alarm", "other"] as [string, string] }],
+  };
+  const payload = JSON.parse(organizerRequest(job, "model", "zh").messages[1].content);
+  assert.deepEqual(payload.pairs, [["p1", "p2"]]);
+  assert.deepEqual(payload.continuations, [{ from: "p1", target: "p2", local: ["p1", "p3"] }]);
+  assert.deepEqual(payload.points[2].sources, ["sources/b.md#L3"]);
+  assert.ok(!JSON.stringify(payload).includes("private note"));
+  const change = { from: "alarm", target: "loss", summary: "排除旧归因", source: "sources/b.md#L4" };
+  const revised = organizerRequest({ ...job, continuations: undefined, corrections: [change] }, "model", "zh");
+  assert.equal(JSON.parse(revised.messages[1].content).corrections[0].source, change.source);
+  for (const local of [["loss", "other"], ["alarm", "absent"], ["alarm", "loss"]]) {
+    assert.throws(() => organizerRequest({ ...job, continuations: [{ ...job.continuations[0], local: local as [string, string] }] }, "model", "zh"), { code: "invalid" });
+  }
+});
+
 test("the provider sees the entire note and can return a large complete proposal", () => {
   const text = "长笔记".repeat(30_000);
   const request = organizerRequest({

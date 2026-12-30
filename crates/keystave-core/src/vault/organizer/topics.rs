@@ -134,7 +134,7 @@ pub(super) struct Cases {
     files: BTreeMap<String, TopicFile>,
     pub records: super::super::mutations::CauseRecords,
     pub nodes: BTreeMap<String, (String, AstNode)>,
-    pub confirmed: BTreeSet<(String, String)>,
+    pub adjudicated: BTreeSet<(String, String)>,
     pub witnesses: BTreeMap<(String, String), [String; 2]>,
 }
 

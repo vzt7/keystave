@@ -69,6 +69,17 @@ enum Block {
 }
 
 impl Structure {
+    pub(super) fn for_path(lines: &[&str], path: &str) -> Self {
+        if path
+            .rsplit_once('.')
+            .is_some_and(|(_, e)| e.eq_ignore_ascii_case("txt"))
+        {
+            Self::new_plain(lines)
+        } else {
+            Self::new(lines)
+        }
+    }
+
     fn empty(n: usize) -> Self {
         Self {
             prose: vec![String::new(); n],

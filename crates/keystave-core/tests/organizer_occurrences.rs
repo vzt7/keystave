@@ -46,6 +46,114 @@ fn proposal(number: usize, labels: &[&str]) -> OrganizerProposal {
 }
 
 #[test]
+fn a_cross_note_claim_has_one_owner_even_when_repeated_as_part_of_a_longer_chain() {
+    use keystave_core::vault::{organizer_revision, OrganizerLink};
+    use std::collections::BTreeMap;
+
+    let statement = "甲厂事故125：保险丝熔断导致PLC断电。";
+    for state in ["live", "suspended", "withdrawn"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let mut states = BTreeMap::new();
+        let mut ids = Vec::new();
+        let disputed = format!("{statement}\n甲厂事故125：保险丝熔断与PLC断电无关。");
+        for (path, text, label) in [
+            ("sources/a.md", "甲厂事故125：保险丝熔断。", FUSE),
+            (
+                "sources/b.md",
+                if state == "live" {
+                    statement
+                } else {
+                    &disputed
+                },
+                AFTER,
+            ),
+        ] {
+            v.create_source_document(path, text).unwrap();
+            let r = v
+                .apply_organizer(path, text, &Default::default(), proposal(0, &[label]))
+                .unwrap();
+            ids.extend(r.node_ids);
+            states.insert(path.to_owned(), r.state);
+        }
+        let versions = v
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|n| (n.id.clone(), organizer_revision(n)))
+            .collect();
+        let claim = OrganizerLink {
+            from: ids[1].clone(),
+            target: ids[0].clone(),
+            relation: "causes".into(),
+        };
+        let (states, _) = v
+            .resolve_organizer_links_with_witnesses(
+                &states,
+                &versions,
+                &[claim],
+                &[],
+                BTreeMap::new(),
+            )
+            .unwrap();
+        if state != "live" {
+            assert_eq!(v.organizer_projected_review_count().unwrap(), 1);
+        }
+        if state == "withdrawn" {
+            let review = v.organizer_projected_reviews().unwrap().pop().unwrap().1;
+            v.resolve_organizer_links(&states, &versions, &[], &[], &[(review, false)])
+                .unwrap();
+        }
+        v.rebuild().unwrap();
+        // No peer checkpoint or permission to attach a supplemental report.
+        // The registered step must still be protected independently of recall.
+        let repeat = "sources/third.md";
+        let extended = format!("{statement}PLC断电导致声光报警。");
+        v.create_source_document(repeat, &extended).unwrap();
+        let r = v
+            .apply_organizer(
+                repeat,
+                &extended,
+                &Default::default(),
+                proposal(1, &[FUSE, AFTER, ALARM]),
+            )
+            .unwrap();
+        assert_eq!((r.node_ids.len(), r.edges), (2, 1), "{state}");
+        assert!(v
+            .db()
+            .find_downstream_dependent_nodes("main", &r.aliases["n1"])
+            .unwrap()
+            .contains(&r.aliases["n2"]));
+        let other = "sources/other.md";
+        let text = statement.replace("125", "126");
+        v.create_source_document(other, &text).unwrap();
+        let r = v
+            .apply_organizer(
+                other,
+                &text,
+                &Default::default(),
+                proposal(0, &[FUSE, AFTER]),
+            )
+            .unwrap();
+        assert_eq!((r.node_ids.len(), r.edges), (2, 1), "{state}");
+        v.rebuild().unwrap();
+        assert_eq!(
+            v.organizer_graph()
+                .unwrap()
+                .iter()
+                .flat_map(|n| &n.edges)
+                .count(),
+            2 + usize::from(state == "live"),
+            "{state}"
+        );
+        assert_eq!(
+            v.organizer_projected_review_count().unwrap(),
+            usize::from(state == "suspended")
+        );
+    }
+}
+
+#[test]
 fn local_keys_at_either_end_of_a_split_chain_surface_the_crossing_for_review() {
     for reverse in [false, true] {
         let tmp = tempfile::tempdir().unwrap();

@@ -1577,12 +1577,13 @@ impl Queue {
                 versions,
             )?
         } else {
-            let (next, skipped) = vault.resolve_organizer_links_with_witnesses(
+            let (next, skipped) = vault.resolve_organizer_link_batch(
                 &states,
                 &batch.expected,
                 &links,
                 &retired,
                 witnesses,
+                &|path| self.pending_for(path),
             )?;
             if !skipped.is_empty() {
                 unsettled.extend(skipped.iter().map(|(a, b)| key(a, b)));

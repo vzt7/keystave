@@ -96,18 +96,15 @@ impl OrganizerState {
 
 type Hash = blake3::Hash;
 
-fn observation(mut prose: &str) -> &str {
-    loop {
-        let body = super::assertions::fact_text(prose);
-        if body == prose {
-            return body;
-        }
-        prose = body;
-    }
+#[derive(Clone, Copy)]
+pub(super) enum ProofText<'a> {
+    Literal(&'a str),
+    Historical(super::assertions::Captions),
+    Visible(Option<&'a str>),
 }
 
 fn visible_observation(text: &str) -> Hash {
-    let body = observation(text);
+    let body = super::assertions::fact_text(text);
     let spaced;
     let value = if body.contains(char::is_whitespace) {
         spaced = compact_spacing(body);
@@ -274,14 +271,7 @@ impl<'a> SourceLines<'a> {
                 text.push(trimmed);
             }
         }
-        let structure = if path
-            .rsplit_once('.')
-            .is_some_and(|(_, e)| e.eq_ignore_ascii_case("txt"))
-        {
-            super::structure::Structure::new_plain(lines)
-        } else {
-            super::structure::Structure::new(lines)
-        };
+        let structure = super::structure::Structure::for_path(lines, path);
         let sections = nonblank
             .iter()
             .map(|n| structure.sections[*n - 1])
@@ -887,7 +877,7 @@ impl SourceLines<'_> {
         Self::claim_identity(self.events.scope(first, last), cause, effect)
     }
 
-    fn claim_identity(
+    pub(super) fn claim_identity(
         scope: super::occurrences::Scope,
         cause: &str,
         effect: &str,
@@ -904,7 +894,7 @@ impl SourceLines<'_> {
         assertions: &super::Assertions,
         pair: (&str, &str),
         adjudicated: bool,
-        legacy: Option<&str>,
+        format: ProofText,
         checkpoint: Option<super::occurrences::Scope>,
     ) -> Option<String> {
         let lines = self.positions.hashes.get(span.clone())?;
@@ -923,7 +913,7 @@ impl SourceLines<'_> {
         let mut hash = blake3::Hasher::new();
         // V1 signed the literal section and inline identifiers. Verify this
         // representation only, without inventing a missing inherited event.
-        if let Some(old) = legacy {
+        if let ProofText::Literal(old) = format {
             let section = self.positions.sections[span.start]
                 .filter(|_| old[32..40] != hash.finalize().to_hex()[..8]);
             let mut inner = None;
@@ -965,48 +955,77 @@ impl SourceLines<'_> {
             hash = self.identity(first, last, cause, effect);
         }
         let identity = hash.finalize();
-        let legacy = legacy.is_some();
-        let (pivot, landmark) = if legacy {
+        let legacy = matches!(format, ProofText::Literal(_));
+        let mode = match format {
+            ProofText::Historical(mode) => mode,
+            ProofText::Literal(_) => super::assertions::Captions::Single,
+            ProofText::Visible(_) => super::assertions::Captions::Current,
+        };
+        let (pivot, landmark, qualified) = if legacy {
             if self.structure.restricted[first - 1] {
                 return None;
             }
             for line in lines {
                 hash.update(line.as_bytes());
             }
-            (pivot, self.positions.hashes[pivot])
+            (pivot, self.positions.hashes[pivot], false)
         } else {
-            let (line, fact) =
-                assertions.write_facts(&mut hash, first, last, pair, self.nonblank[pivot])?;
+            let (line, fact, qualified) =
+                assertions.write_facts(&mut hash, first, last, pair, self.nonblank[pivot], mode)?;
             let pivot = if line == self.nonblank[pivot] {
                 pivot
             } else {
                 self.nonblank.binary_search(&line).ok()?
             };
-            (pivot, blake3::hash(fact.as_bytes()))
+            (pivot, blake3::hash(fact.as_bytes()), qualified)
         };
         // Bind disputed proposals to their actual contrary evidence. A
         // provider cannot sign a human acceptance, and deleting the denial
         // cannot make an unrelated endpoint match the original proposal.
-        let disputes = assertions.disputes(cause, effect, first);
+        let disputes = assertions.disputes(cause, effect, first, mode);
         for text in disputes {
             let stance = if adjudicated { "confirmed" } else { "disputed" };
             hash.update(stance.as_bytes())
                 .update(&[0])
                 .update(text.as_bytes());
         }
-        // V5 signs the full event. The next two bits are reserved for the
-        // issuer and the endpoint owning the passage (see PassageIndex::issue).
         let offset = pivot - span.start;
-        if offset >= 1 << 26 {
-            return None;
-        }
-        Some(format!(
+        let proof = format!(
             "{:016x}{:08x}{:08x}{}{}",
             self.locator(pivot, landmark),
-            if legacy { offset } else { offset | 0xf000_0000 },
+            if legacy {
+                offset
+            } else {
+                super::freshness::proof_offset(offset, span.len(), qualified)?
+            },
             span.len(),
             &identity.to_hex()[..8],
             &hash.finalize().to_hex()[..24]
-        ))
+        );
+        // Reuse an old receipt only when its entire signed payload verifies.
+        // The locator may have moved. Issuance always uses the current text.
+        if let ProofText::Visible(Some(expected)) = format {
+            if expected.get(32..) != proof.get(32..)
+                && (assertions.has_denials() || assertions.has_previous(first, last))
+                && !super::freshness::signed_qualifier(expected)
+            {
+                for mode in super::assertions::Captions::LEGACY {
+                    if let Some(old) = self
+                        .proof_digest(
+                            span.clone(),
+                            assertions,
+                            pair,
+                            adjudicated,
+                            ProofText::Historical(mode),
+                            checkpoint,
+                        )
+                        .filter(|old| old.get(32..) == expected.get(32..))
+                    {
+                        return Some(old);
+                    }
+                }
+            }
+        }
+        Some(proof)
     }
 }

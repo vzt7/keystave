@@ -23,6 +23,7 @@ mod claims;
 mod decisions;
 mod evidence;
 mod freshness;
+pub use freshness::OrganizerReviewEvidence;
 mod links;
 use decisions::Changes;
 pub use decisions::{
@@ -257,11 +258,16 @@ fn source_path_guard(path: &str) -> Result<()> {
     Ok(())
 }
 
+pub type PendingClaims<'a> = &'a dyn Fn(&str) -> Vec<&'a OrganizerCauseReview>;
+
 /// Historical checkpoints can identify a previously authored claim even
 /// when its author cannot currently accept a correction or citation.
 pub struct OrganizerHistory<'a> {
     pub recorded: &'a dyn Fn(&str) -> Option<&'a OrganizerState>,
     pub deferred: &'a [OrganizerCauseReview],
+    /// Unresolved nominations, indexed by either endpoint's source.
+    /// They reserve a decision but have no authority to establish a link.
+    pub pending: PendingClaims<'a>,
 }
 
 struct Baseline {
@@ -564,6 +570,7 @@ impl Vault {
             OrganizerHistory {
                 recorded: &|path| peer(path),
                 deferred,
+                pending: &|_| Vec::new(),
             },
         )
     }
@@ -999,7 +1006,7 @@ impl Vault {
             return Ok(held);
         }
 
-        local_causes.review(&aliases, &mut baseline.review);
+        local_causes.review(&aliases, reused, &mut baseline.review);
         let mut junctions = local_causes.bridges(&aliases);
         if !retained.is_empty() {
             // On a partial edit retain disputed endpoints including omitted
@@ -1071,7 +1078,7 @@ impl Vault {
             &source_digest,
         )?;
         let mut next = state.clone();
-        let supported = baseline.cases.corroborate(
+        baseline.cases.corroborate(
             self,
             (&scope, &history),
             &mut related_states,
@@ -1084,10 +1091,6 @@ impl Vault {
                 &mut next.deferred_reports,
             ),
         )?;
-        // Suppress only generic reuse notices, never a separate identity dispute.
-        baseline
-            .review
-            .extend(reused.difference(&supported).cloned());
         let cause_reviews = changes.reviews;
 
         let mutation_id = baseline.cases.write(self, updates, true)?;

@@ -463,7 +463,36 @@ fn a_new_source_cannot_bypass_a_held_or_withdrawn_claim() {
                 result.junctions.len(),
                 usize::from(extend && status != "withdrawn")
             );
+            if extend {
+                // The new report owns C -> D, but B -> C still belongs to
+                // the original decision. Check both new IDs and the real C.
+                use keystave_core::mcp::dispatch_tool_call;
+                use serde_json::json;
+                let citation = format!("{third}#L1");
+                for nodes in [
+                    json!([
+                        {"kind":"fact","id":"x","content":LABELS[1],"sources":[citation]},
+                        {"kind":"fact","id":"y","content":LABELS[2],"sources":[citation],"causes":["x"]}
+                    ]),
+                    json!([{"kind":"fact","id":"x","content":LABELS[1],"causes":[result.aliases["c"]]}]),
+                ] {
+                    let err = dispatch_tool_call(
+                        &mut v,
+                        "keystave_upsert",
+                        json!({"case_id":"copy","nodes":nodes}),
+                    )
+                    .unwrap_err();
+                    assert!(err.to_string().contains("causal review"), "{status}: {err}");
+                }
+                assert!(!tmp.path().join(".keystave/cases/copy.md").exists());
+            }
             v.rebuild().unwrap();
+            if status == "withdrawn" {
+                assert!(v
+                    .organizer_supporting_sources(&ids[2], &ids[1])
+                    .unwrap()
+                    .is_empty());
+            }
             assert_eq!(connected(&v, &ids), status == "active");
             assert_eq!(
                 v.organizer_graph()
@@ -976,6 +1005,7 @@ fn defer_report(v: &mut Vault, states: &mut States, text: &str) {
             keystave_core::vault::OrganizerHistory {
                 recorded: &|p| states.get(p),
                 deferred: &[],
+                pending: &|_| Vec::new(),
             },
         )
         .unwrap();
@@ -1219,4 +1249,116 @@ fn generated_capture_cannot_restore_a_withdrawal_with_fresh_ids() {
     assert!(err.to_string().contains("causal review"), "{err}");
     server.join().unwrap();
     assert!(!tmp.path().join(".keystave/cases/copy.md").exists());
+}
+#[test]
+fn a_tool_cannot_detach_a_claim_from_its_author_or_a_numbered_report() {
+    use keystave_core::mcp::dispatch_tool_call;
+    use serde_json::json;
+
+    for verdict in ["active", "disputed", "kept", "withdrawn"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let (ids, mut states) = accounts(&mut v, &[SECOND]);
+        if verdict != "active" {
+            let disputed = format!("{REPEAT}\n{DENIAL}");
+            v.save_source_document(SECOND, &disputed, None, "editor-cm6")
+                .unwrap();
+            report(&mut v, &mut states, SECOND, &disputed);
+            if verdict != "disputed" {
+                decide(&mut v, &mut states, verdict == "kept");
+            }
+        }
+        let copy = |a: &str, b: &str, head: &str, tail: &str| {
+            json!({"case_id":"copy","nodes":[
+                {"id":"x","kind":"fact","content":head,"sources":[format!("{a}#L1")]},
+                {"id":"y","kind":"fact","content":tail,"sources":[format!("{b}#L1")],"causes":["x"]}
+            ]})
+        };
+        for (a, b) in [
+            (OWNER, OWNER),
+            (SECOND, SECOND),
+            (OWNER, SECOND),
+            (SECOND, OWNER),
+        ] {
+            for (x, y) in [(LABELS[1], LABELS[2]), (LABELS[2], LABELS[1])] {
+                let err =
+                    dispatch_tool_call(&mut v, "keystave_upsert", copy(a, b, x, y)).unwrap_err();
+                assert!(
+                    err.to_string().contains("causal review"),
+                    "{verdict} {a} {b}: {err}"
+                );
+            }
+        }
+        // Replacing the entire primary note also removes its incident number.
+        // A rebuild may still use the signed identity, never as an active edge.
+        v.save_source_document(OWNER, "更正后不再包含旧的事故编号。", None, "editor-cm6")
+            .unwrap();
+        v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+            .unwrap();
+        v.rebuild().unwrap();
+        assert!(!connected(&v, &ids));
+        let err = dispatch_tool_call(
+            &mut v,
+            "keystave_upsert",
+            copy(SECOND, SECOND, LABELS[1], LABELS[2]),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("causal review"),
+            "{verdict}: {err}"
+        );
+        assert!(!tmp.path().join(".keystave/cases/copy.md").exists());
+
+        let other = "sources/other.md";
+        v.create_source_document(other, &REPEAT.replace("125", "126"))
+            .unwrap();
+        dispatch_tool_call(
+            &mut v,
+            "keystave_upsert",
+            copy(other, other, LABELS[1], LABELS[2]),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn one_withdrawn_report_rejects_the_whole_tool_batch() {
+    use keystave_core::mcp::dispatch_tool_call;
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (ids, mut states) = accounts(&mut v, &[SECOND]);
+    v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+        .unwrap();
+    assert_eq!(report(&mut v, &mut states, SECOND, DENIAL), 0);
+    decide(&mut v, &mut states, false);
+
+    let path = "sources/reports.md";
+    let mut records = Vec::new();
+    let mut nodes = Vec::new();
+    for k in (1200..1232).chain([125]) {
+        records.push(REPEAT.replace("125", &k.to_string()));
+        let cite = format!("{path}#L{}", records.len());
+        nodes.push(
+            json!({"id":format!("a-{k}"), "kind":"fact", "content":LABELS[1], "sources":[cite]}),
+        );
+        nodes.push(json!({"id":format!("b-{k}"), "kind":"fact", "content":LABELS[2], "sources":[cite], "causes":[format!("a-{k}")]}));
+    }
+    v.create_source_document(path, &records.join("\n")).unwrap();
+    let call = |v: &mut Vault, nodes: &[_]| {
+        dispatch_tool_call(
+            v,
+            "keystave_upsert",
+            json!({"case_id":"batch", "nodes":nodes}),
+        )
+    };
+    let error = call(&mut v, &nodes).unwrap_err();
+    assert!(error.to_string().contains("causal review"), "{error}");
+    assert!(!tmp.path().join(".keystave/cases/batch.md").exists());
+    assert!(!connected(&v, &ids));
+    // Same labels, same site, different incident numbers.
+    nodes.truncate(nodes.len() - 2);
+    call(&mut v, &nodes).unwrap();
+    assert!(!connected(&v, &ids));
 }

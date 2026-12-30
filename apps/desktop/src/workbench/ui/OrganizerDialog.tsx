@@ -83,15 +83,18 @@ function ReviewSources({ item, page, files, saving, open, resolve, later }: {
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof readReviewPassages>> | null>();
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
+    if (saving) return;
     let live = true;
     void readReviewPassages(reason, id, page).then(data => {
       if (live) setDetail(data);
     }).catch(() => { if (live) setDetail(null); });
     return () => { live = false; };
-  }, [reason, id, page]);
+  }, [reason, id, page, saving]);
   const changes = new Set(detail?.changes);
-  const reports = new Set(effect?.sources.slice(1));
-  const sources = new Set([...changes, ...[cause, via, effect].flatMap(p => p?.sources ?? [])]);
+  const points = [cause, via, effect];
+  const observations = new Set(points.map(p => p?.sources[0]));
+  // A signed statement may have moved separately from its observation.
+  const sources = new Set([...changes, ...points.flatMap(p => p?.sources ?? []), ...Object.keys(detail?.quotes ?? {})]);
   const disputedJoin = !!via && changes.size > 0;
   function accept() {
     if (!id || !detail?.complete || disputedJoin) return;
@@ -105,7 +108,7 @@ function ReviewSources({ item, page, files, saving, open, resolve, later }: {
         <button type="button" className="ks-review-source" title={citation}
           disabled={saving || !files.has(citation.replace(/#L\d+(?:-L\d+)?$/, ""))}
           onClick={() => open(citation)}>
-          <Icon name="sourceNote" /><span>{t(changes.has(citation) ? "organizer.change" : reports.has(citation) ? "organizer.report" : "organizer.source")}</span>
+          <Icon name="sourceNote" /><span>{t(changes.has(citation) ? "organizer.change" : observations.has(citation) ? "organizer.source" : "organizer.report")}</span>
           <span className="truncate">{citation}</span>
         </button>
         {detail?.quotes[citation] && <p className="select-text whitespace-pre-wrap break-words">{detail.quotes[citation]}</p>}

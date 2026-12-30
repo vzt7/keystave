@@ -514,6 +514,22 @@ test("a correction beyond the first eight citations must load and be confirmed o
   expect(resolveCause).not.toHaveBeenCalled();
 });
 
+test("a separately located supporting statement stays visible beside both observations", async () => {
+  const cause = { id: "a", content: "断电", sources: ["sources/a.md#L1"] };
+  const effect = { id: "b", content: "报警", sources: ["sources/b.md#L1"] };
+  const statement = "sources/b.md#L4";
+  const quotes = { [statement]: "巡检记录。".repeat(45) + "断电导致报警。" };
+  vi.mocked(readReviewPassages).mockResolvedValueOnce({ quotes, changes: [], complete: true });
+  act(() => organizerStore.setState({ ready: true, review: [{ id: "v1", path: "sources/b.md", reason: "check", cause, effect }] }));
+  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
+  await screen.findByText(quotes[statement]);
+  expect(screen.getByText(statement)).toBeTruthy();
+  expect(screen.getByText("补录")).toBeTruthy();
+  expect(document.querySelectorAll(".ks-review-source")).toHaveLength(3);
+  expect(screen.getByText("保留因果").closest("button")!.disabled).toBe(false);
+});
+
 test("reviewing a blocked link shows each saved passage once and explains the missing action", async () => {
   const source = "sources/现场 记录.md#L81";
   const cause = { id: "a", content: "断电", sources: [source] };

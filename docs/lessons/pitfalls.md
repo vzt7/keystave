@@ -412,7 +412,9 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - Store only selections. See `firstRunOnboarding.test.tsx` and `local_setup_never_invents_a_chat_model`.
 
 ### [PIT-80] Lost causal steps
-- Verify hops in `organizer_passages.rs` and `organizer_occurrences.rs`.
+### [PIT-83] Mixed incidents
+### [PIT-108] Cross-note duplicates
+- Bind endpoints. See `organizer_passages.rs`, `organizer_occurrences.rs`.
 
 ### [PIT-81] Stale causes
 ### [PIT-89] Sticky disputes
@@ -422,37 +424,33 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-88] Hidden corrections
 ### [PIT-91] Lost bindings
 ### [PIT-93] Unrepeatable upgrades
-- Check reports in `organizer_freshness.rs`.
-
-### [PIT-83] Mixed incidents
-- Bind both ends. See `organizer_occurrences.rs`.
-
 ### [PIT-84] Unverified causes
-- Check proof. See `organizer_freshness.rs` and `organizer_cascade.rs`.
+### [PIT-106] Nested captions
+### [PIT-109] Lost qualifiers
+- Verify facts in `freshness.rs`, `organizer_freshness.rs`, `organizer_corrections.rs`.
 
 ### [PIT-86] Stale corroboration
 ### [PIT-90] Lost decisions
 ### [PIT-95] Lost corroboration on failure
 ### [PIT-99] Aliased decisions
-- Test tool writes, aliases and disputes in `organizer_attestations.rs`.
+- Test aliases in `organizer_attestations.rs`.
 
 ### [PIT-96] Hidden corrections
 ### [PIT-97] Stale scene citations
 ### [PIT-98] Bypassed decisions
 ### [PIT-100] Hidden nominations
-- Test moves, links and crossings in `cause_review.rs`.
-
 ### [PIT-87] Review ownership
-- Page holds in `cause_review.rs`.
-
 ### [PIT-85] Lost reviews on undo
 ### [PIT-92] Lost continuations
 ### [PIT-94] Lost decisions on pause
-- Test undo in `cause_review.rs`.
+### [PIT-110] Wrong review excerpts
+- Rebuild and undo in `cause_review.rs`.
 
-### [PIT-101] Split writes bypass decisions
-### [PIT-103] Indirect writes bypass decisions
-- Check the final case, incoming edges, undo and promotion. See `upsert_guards.rs`, `organizer_attestations.rs` and `cause_review.rs`.
+### [PIT-101] Split writes
+### [PIT-103] Indirect writes
+### [PIT-104] Detached copies
+### [PIT-105] Reusing a continuation
+- Test tool copies, undo and promotion in `upsert_guards.rs`, `organizer_attestations.rs` and `cause_review.rs`.
 
 ### [PIT-102] Stale recommendations
 - Recheck the statement and both notes. See `cause_review.rs`.

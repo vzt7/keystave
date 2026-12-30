@@ -188,11 +188,15 @@ impl<'a> Reports<'a> {
 }
 
 type Hop<'a> = (&'a str, &'a str);
+type Report<'a> = (&'a OrganizerNode, Hop<'a>);
 
 #[derive(Default)]
 pub(super) struct Occurrences<'a> {
     local: BTreeSet<&'a str>,
-    pub(super) reported: BTreeMap<Hop<'a>, (&'a OrganizerNode, Hop<'a>)>,
+    // Every repeat stays out of the local edge set. Only a unique
+    // authenticated author can also receive the supplemental citation.
+    reported: super::claims::Repeats<'a>,
+    pub(super) citations: Vec<Report<'a>>,
     pub(super) peers: Cases,
     joins: Vec<Junction<'a>>,
 }
@@ -212,10 +216,9 @@ impl Occurrences<'_> {
         node: &'a OrganizerNode,
     ) -> std::borrow::Cow<'a, OrganizerNode> {
         let local = |e: &super::OrganizerEdge| {
-            e.relation != "causes"
-                || !self
-                    .reported
-                    .contains_key(&(e.target.as_str(), node.key.as_str()))
+            !self
+                .reported
+                .contains_key(&(e.target.as_str(), node.key.as_str()))
         };
         let mut input = std::borrow::Cow::Borrowed(node);
         if !self.reported.is_empty() && !node.edges.iter().all(local) {
@@ -228,7 +231,19 @@ impl Occurrences<'_> {
         self.local.contains(id)
     }
 
-    pub(super) fn review(&self, aliases: &BTreeMap<&str, String>, review: &mut BTreeSet<String>) {
+    pub(super) fn review(
+        &self,
+        aliases: &BTreeMap<&str, String>,
+        mut reused: BTreeSet<String>,
+        review: &mut BTreeSet<String>,
+    ) {
+        // A unique prior claim already identifies its own endpoints. Drop
+        // only generic reuse notices, never a separate identity dispute.
+        for (effect, cause) in self.reported.values().flatten() {
+            reused.remove(effect);
+            reused.remove(cause);
+        }
+        review.extend(reused);
         for j in &self.joins {
             review.extend(j.keys.iter().filter_map(|key| aliases.get(key).cloned()));
             review.extend(j.prior.iter().map(|&old| old.to_owned()));
@@ -296,11 +311,7 @@ impl Vault {
         history: &super::OrganizerHistory<'_>,
     ) -> Result<Occurrences<'a>> {
         let mut result = Occurrences::default();
-        if !proposal
-            .nodes
-            .iter()
-            .any(|n| n.edges.iter().any(|e| e.relation == "causes"))
-        {
+        if proposal.nodes.iter().all(|n| n.edges.is_empty()) {
             return Ok(result);
         }
         let mut matches: BTreeMap<_, _> = proposal
@@ -311,6 +322,8 @@ impl Vault {
                 Some((n.key.as_str(), item.id.as_str()))
             })
             .collect();
+        let by_id: BTreeMap<_, _> = context.iter().map(|n| (n.id.as_str(), n)).collect();
+        result.reported = self.repeated_claims(proposal, events, state, &by_id, history)?;
         if matches.is_empty() {
             return Ok(result);
         }
@@ -318,7 +331,6 @@ impl Vault {
         // Only load edges touching exact matches in this lease. Query each
         // direction by its index, never pair up all equal-text candidates.
         let labels: BTreeSet<_> = matches.values().copied().collect();
-        let by_id: BTreeMap<_, _> = context.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut label = BTreeMap::new();
         for n in context.iter().filter(|n| !n.owned) {
             if let Some(first) = by_text.get(&(n.kind.clone(), &n.content)) {
@@ -337,60 +349,40 @@ impl Vault {
         // Authorship survives suspension and withdrawal. Match a new account
         // just like a repeat, before selecting local endpoints for extensions.
         let mut replacements = BTreeMap::new();
-        if !confirmed.is_empty() {
-            result.peers = Cases::load(self, confirmed.iter().copied())?;
+        if !result.reported.is_empty() {
+            let recipients = result.reported.values().flatten().flat_map(|(e, c)| {
+                [e.as_str(), c.as_str()]
+                    .into_iter()
+                    .filter(|id| confirmed.contains(id))
+            });
+            result.peers = Cases::load(self, recipients)?;
             let owners = result.peers.verified_owners(history)?;
-            let mut assigned = BTreeMap::new();
-            for (id, &owner) in &owners {
-                let effect = &result.peers.nodes[*id].1;
-                let asserted = effect
-                    .edge_groups
-                    .iter()
-                    .filter(|g| g.relation == crate::ast::EdgeRelation::Causes)
-                    .flat_map(|g| &g.target_ids);
-                for cause in asserted.chain(effect.inactive_causes.iter().map(|r| &r.cause)) {
-                    if owners.get(cause.as_str()) == Some(&owner) {
-                        let ids = (by_id[cause.as_str()].id.as_str(), by_id[id].id.as_str());
-                        // An old checkpoint can still name the truncated ID
-                        // after its claim was rebound to a different event.
-                        // Only historical exact matches need this pair lookup.
-                        if effect.cause_proofs.get(cause).is_some_and(|pair| pair[1].as_bytes().get(16) < Some(&b'f'))
-                            && !self.db.connection().prepare_cached(
-                                "SELECT EXISTS(SELECT 1 FROM cause_proofs WHERE cause=?1 AND effect=?2
-                                  AND substr(bound_rhs,33,8)=substr(rhs,33,8))"
-                            )?.query_row([cause.as_str(), *id], |r| r.get::<_, bool>(0))?
-                        {
-                            excluded.extend([ids.0, ids.1]);
-                            continue;
-                        }
-                        let pair = (label[cause.as_str()], label[id]);
-                        assigned
-                            .entry(pair)
-                            .and_modify(|p| {
-                                if *p != Some(ids) {
-                                    *p = None;
-                                }
-                            })
-                            .or_insert(Some(ids));
-                    }
-                }
-            }
             for n in &proposal.nodes {
-                let Some(&y) = matches.get(n.key.as_str()) else {
-                    continue;
-                };
-                for e in n.edges.iter().filter(|e| e.relation == "causes") {
-                    let Some(&x) = matches.get(e.target.as_str()) else {
+                for edge in n.edges.iter().filter(|e| e.relation == "causes") {
+                    let hop = (edge.target.as_str(), n.key.as_str());
+                    let Some(Some((effect, cause))) = result.reported.get(&hop) else {
                         continue;
                     };
-                    if let Some(&Some((a, b))) = assigned.get(&(x, y)) {
-                        if by_id[&y].owned && by_id[&x].owned {
-                            continue;
-                        }
-                        replacements.extend([(x, a), (y, b)]);
-                        result
-                            .reported
-                            .insert((e.target.as_str(), n.key.as_str()), (n, (a, b)));
+                    let Some((&x, &y)) = matches.get(hop.0).zip(matches.get(hop.1)) else {
+                        continue;
+                    };
+                    // Reuse only eligible exact matches, never an unseen ID
+                    // or a different kind carrying the same visible label.
+                    if label.get(cause.as_str()) != Some(&x)
+                        || label.get(effect.as_str()) != Some(&y)
+                    {
+                        continue;
+                    }
+                    let ids = (
+                        by_id[cause.as_str()].id.as_str(),
+                        by_id[effect.as_str()].id.as_str(),
+                    );
+                    replacements.extend([(x, ids.0), (y, ids.1)]);
+                    if owners
+                        .get(ids.0)
+                        .is_some_and(|p| owners.get(ids.1) == Some(p))
+                    {
+                        result.citations.push((n, ids));
                     }
                 }
             }
@@ -411,6 +403,10 @@ impl Vault {
             .filter_map(|(id, &key)| (!excluded.contains(id)).then_some(key))
             .collect();
         label.retain(|id, key| !compatible.contains(key) || !excluded.contains(id));
+        // Numbered accounts were resolved against their directed claims
+        // above. Matching point checkpoints alone (e.g. a shortened legacy
+        // identifier) must not resurrect them through whole-path reuse.
+        excluded.extend(confirmed);
         let mut sql = self.db.connection().prepare_cached(
             "SELECT e.source_id,e.target_id FROM organizer_edges e
              WHERE e.branch_id='main' AND e.polarity='positive' AND e.relation='CAUSES'

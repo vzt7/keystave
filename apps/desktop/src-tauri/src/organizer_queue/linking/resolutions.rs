@@ -118,6 +118,31 @@ impl Reviews {
             .filter_map(|k| self.entries.get(k))
     }
 
+    // A restored author establishes ownership, not the truth of a proposed
+    // link. Use the same two-note check after extraction and after undo.
+    fn checked_claims(
+        vault: &Vault,
+        incoming: impl Iterator<Item = (String, OrganizerCauseReview)>,
+    ) -> Result<Vec<(String, OrganizerCauseReview)>> {
+        let claims: Vec<_> = incoming.collect();
+        let mut valid = vault.organizer_nominations(claims.iter().map(|(_, r)| r))?;
+        let mut checked = Vec::with_capacity(claims.len());
+        for (owner, mut claim) in claims {
+            if !claim.suspended {
+                let Some(([_, anchor], incident)) =
+                    valid.remove(&(claim.effect.clone(), claim.cause.clone()))
+                else {
+                    continue;
+                };
+                claim.incident = incident;
+                (claim.line_start, claim.line_end) =
+                    keystave_core::vault::source_line_bounds(&anchor, usize::MAX)?;
+            }
+            checked.push((owner, claim));
+        }
+        Ok(checked)
+    }
+
     pub(in crate::organizer_queue) fn rows<'a>(
         &'a self,
         q: &'a Queue,
@@ -306,14 +331,18 @@ impl Finding {
         });
         let path = &self.owner;
         let c = &self.claim;
-        let change = self.citation().filter(|_| c.suspended);
+        let (change, statement) = if c.suspended {
+            (self.citation(), None)
+        } else {
+            (None, self.citation())
+        };
         let evidence = if c.summary.is_empty() {
             (c.line_start != 0).then(|| format!("{path}#L{}", c.line_start))
         } else {
             Some(format!("{path}#L{}  {}", c.line_start, c.summary))
         };
         json!({"id":token,"path":path,"reason":format!("#{} → #{}",c.cause,c.effect),
-                "effect":self.endpoints[0],"cause":self.endpoints[1],"change":change,"evidence":evidence})
+                "effect":self.endpoints[0],"cause":self.endpoints[1],"change":change,"statement":statement,"evidence":evidence})
     }
 
     fn current(vault: &Vault, owner: String, claim: OrganizerCauseReview) -> Result<Option<Self>> {
@@ -379,6 +408,20 @@ impl Queue {
     pub(crate) fn authorized_peer(&self, path: &str) -> Option<&OrganizerState> {
         let t = self.peer_task(path)?;
         t.can_link().then_some(&t.state)
+    }
+
+    // Unlike a suspended cause, a suggestion awaiting its first decision
+    // has no claim in Markdown. A recorded peer can identify it even when
+    // a failed extraction currently prevents that peer from accepting writes.
+    pub(crate) fn pending_for(&self, path: &str) -> Vec<&OrganizerCauseReview> {
+        self.progress
+            .reviews
+            .affected(path)
+            .filter(|f| {
+                !f.claim.suspended && f.paths.iter().all(|p| self.recorded_peer(p).is_some())
+            })
+            .map(|f| &f.claim)
+            .collect()
     }
 
     // The effect was itself awaiting extraction when the cause was corrected.
@@ -516,7 +559,7 @@ impl Queue {
                         && claim.line_start == f.claim.line_start
                 })
                 .map_or(path, |f| &f.owner);
-            incoming.insert(k, (claim, owner.to_owned()));
+            incoming.insert(k, (owner.to_owned(), claim));
         }
         let mut obsolete = Vec::new();
         for f in reviews.affected(prior.path()) {
@@ -557,24 +600,12 @@ impl Queue {
             } else {
                 &f.owner
             };
-            incoming.insert(k, (claim, owner.to_owned()));
+            incoming.insert(k, (owner.to_owned(), claim));
         }
-        for k in obsolete {
-            reviews.remove(&k);
+        for k in obsolete.iter().chain(incoming.keys()) {
+            reviews.remove(k);
         }
-        // A correction can leave the original observation untouched. Check
-        // affected statements in one batch using the same gate as acceptance.
-        let mut valid = vault.organizer_nominations(incoming.values().map(|(r, _)| r))?;
-        for (k, (mut claim, owner)) in incoming {
-            reviews.remove(&k);
-            if !claim.suspended {
-                let Some([_, anchor]) = valid.remove(&(claim.effect.clone(), claim.cause.clone()))
-                else {
-                    continue;
-                };
-                (claim.line_start, claim.line_end) =
-                    keystave_core::vault::source_line_bounds(&anchor, usize::MAX)?;
-            }
+        for (owner, claim) in Reviews::checked_claims(vault, incoming.into_values())? {
             let fallback = claim.suspended.then(|| claim.effect.clone());
             let Some(f) = Finding::current(vault, owner, claim)? else {
                 result.review.extend(fallback);

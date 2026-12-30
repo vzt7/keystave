@@ -803,6 +803,145 @@ fn first_extraction_cannot_turn_a_reversal_or_hypothesis_into_an_active_hop() {
 }
 
 #[test]
+fn a_nested_subject_binds_both_the_observation_and_the_direct_statement() {
+    let end = "sources/stop.md";
+    for (title, subject, other) in [
+        ("巡检记录", "北区供水站", "南区供水站"),
+        ("现场记录", "生产环境", "测试环境"),
+        ("说明", "一号泵", "二号泵"),
+        ("记录", "A线", "B线"),
+        ("巡检记录", "甲班", "乙班"),
+    ] {
+        let (_tmp, mut v) = fixture();
+        let left = format!("{title}：{subject}：水压下降。");
+        let right = left.replace('。', "导致保护停机。");
+        let a = start(&mut v, PATH, &left, vec![n("a", "水压下降", 1, "")]);
+        let b = start(&mut v, end, &right, vec![n("b", "保护停机", 1, "")]);
+        let versions = v
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|p| (p.id.clone(), organizer_revision(p)))
+            .collect();
+        let link = OrganizerLink {
+            from: b.aliases["b"].clone(),
+            target: a.aliases["a"].clone(),
+            relation: "causes".into(),
+        };
+        v.resolve_organizer_links_with_witnesses(
+            &[(PATH.into(), a.state), (end.into(), b.state)].into(),
+            &versions,
+            std::slice::from_ref(&link),
+            &[],
+            Default::default(),
+        )
+        .unwrap();
+        for (path, raw) in [(PATH, &left), (end, &right)] {
+            for (text, live) in [
+                (format!("说明：{raw}"), true),
+                (raw.replace(subject, other), false),
+                (raw.replace(&format!("{subject}："), ""), false),
+                (raw.clone(), true),
+            ] {
+                v.save_source_document(path, &text, None, "editor-cm6")
+                    .unwrap();
+                for rebuilt in [false, true] {
+                    if rebuilt {
+                        v.rebuild().unwrap();
+                    }
+                    assert_eq!(
+                        v.db().grounds_of("main", &link.from).unwrap().len(),
+                        usize::from(live),
+                        "{path} {text}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reviewed_statement_moves_independently_of_its_observation() {
+    use keystave_core::vault::{CorrectionDecision, OrganizerCauseReview};
+
+    let (_tmp, mut v) = fixture();
+    let path = "sources/stop.md";
+    let first = "甲厂事故 125：水压下降。";
+    let last = "甲厂事故 125：保护停机。";
+    let support = "甲厂事故 125：水压下降导致保护停机。";
+    let source = format!("{last}\n{support}");
+    let a = start(&mut v, PATH, first, vec![n("a", "水压下降", 1, "")]);
+    let b = start(&mut v, path, &source, vec![n("b", "保护停机", 1, "")]);
+    let (cause, effect) = (&a.aliases["a"], &b.aliases["b"]);
+    let claim = OrganizerCauseReview {
+        cause: cause.clone(),
+        effect: effect.clone(),
+        suspended: false,
+        deferred: false,
+        decision: CorrectionDecision::Confirm,
+        line_start: 2,
+        line_end: 2,
+        revision: String::new(),
+        incident: None,
+        summary: String::new(),
+    };
+    let versions = v
+        .organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|p| (p.id.clone(), organizer_revision(p)))
+        .collect();
+    v.resolve_organizer_links(
+        &[(PATH.into(), a.state), (path.into(), b.state)].into(),
+        &versions,
+        &[],
+        &[],
+        &[(claim, true)],
+    )
+    .unwrap();
+    let denial = "甲厂事故 125：水压下降与保护停机无关。";
+    let changed = format!("{last}\n{}", support.replace("125", "126"));
+    for (text, statement, live) in [
+        (source.clone(), Some(2), true),
+        (format!("{last}\n其他说明。\n{support}"), Some(3), true),
+        (format!("{source}\n{denial}"), Some(2), false),
+        (format!("{changed}\n{denial}"), None, false),
+        (changed, None, false),
+        (
+            format!("{}\n{support}", last.replace("125", "126")),
+            None,
+            false,
+        ),
+        (last.to_owned(), None, false),
+        (source, Some(2), true),
+    ] {
+        v.save_source_document(path, &text, None, "editor-cm6")
+            .unwrap();
+        for rebuilt in [false, true] {
+            if rebuilt {
+                v.rebuild().unwrap();
+            }
+            let node = v.organizer_candidate(effect).unwrap().unwrap();
+            assert_eq!(node.sources, [format!("{path}#L1")], "{text}");
+            let proof = v
+                .organizer_review_evidence(effect, cause, None, |p| {
+                    Some(if p == PATH { first } else { text.as_str() })
+                })
+                .unwrap();
+            assert_eq!(proof.complete, statement.is_some(), "{text}");
+            if let Some(i) = statement {
+                assert_eq!(proof.statements, [format!("{path}#L{i}")].into());
+            }
+            assert_eq!(
+                v.db().grounds_of("main", effect).unwrap().len(),
+                usize::from(live),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn deleting_a_denial_cannot_supply_the_missing_cross_note_assertion() {
     let (_tmp, mut v) = fixture();
     let path = "sources/stop.md";

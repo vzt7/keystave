@@ -20,7 +20,7 @@ type BatchResult = (States, BTreeSet<(String, String)>);
 enum Review<'a> {
     Decision(&'a [(super::OrganizerCauseReview, bool)]),
     Continuation(Witnesses, Vec<String>),
-    Automatic(Witnesses),
+    Automatic(Witnesses, super::PendingClaims<'a>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,25 +89,13 @@ pub(super) fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Re
 }
 
 impl Cases {
-    // Reserve both orientations before resolving any proposal. Reversing
-    // the endpoints or changing the positive relation cannot bypass a hold.
-    pub(super) fn inactive_pairs(&self) -> BTreeMap<(String, String), crate::ast::CauseStatus> {
-        self.nodes
-            .values()
-            .flat_map(|(_, n)| {
-                n.inactive_causes
-                    .iter()
-                    .map(|r| (pair(&n.id, &r.cause), r.status))
-            })
-            .collect()
-    }
-
     fn unsupported_links(
         &self,
         vault: &Vault,
         links: &[OrganizerLink],
         current: &BTreeMap<String, String>,
         allow_hold: bool,
+        pending: Option<super::PendingClaims<'_>>,
     ) -> Result<BTreeSet<(String, String)>> {
         let edges = || links.iter().filter(|e| e.relation == "causes");
         let supported = vault.checked_crossings(
@@ -119,6 +107,7 @@ impl Cases {
                 (e.from.as_str(), e.target.as_str(), cue)
             }),
             current,
+            pending,
             |id| {
                 let n = &self.nodes.get(id)?.1;
                 Some((n.content.as_str(), n.sources.first()?.as_str()))
@@ -131,7 +120,7 @@ impl Cases {
     }
 }
 
-type Anchors = BTreeMap<(String, String), [String; 2]>;
+type Anchors = BTreeMap<(String, String), ([String; 2], Option<String>)>;
 
 #[derive(Clone, Copy)]
 enum Crossing<'a> {
@@ -162,6 +151,7 @@ impl Vault {
                 .into_iter()
                 .map(|r| (r.effect.as_str(), r.cause.as_str(), Crossing::Statement(r))),
             &BTreeMap::new(),
+            None,
             |id| {
                 let n = points.get(id)?.as_ref()?;
                 Some((n.content.as_str(), n.sources.first()?.as_str()))
@@ -176,6 +166,7 @@ impl Vault {
         &self,
         edges: impl Iterator<Item = (&'a str, &'a str, Crossing<'a>)>,
         current: &BTreeMap<String, String>,
+        pending: Option<super::PendingClaims<'_>>,
         point: impl Fn(&str) -> Option<(&'a str, &'a str)>,
     ) -> Result<Anchors> {
         let mut checks = Vec::new();
@@ -197,12 +188,9 @@ impl Vault {
                 _ => [a.1.to_owned(), b.1.to_owned()],
             };
             for (i, path) in [a.0, b.0].into_iter().enumerate() {
-                by_path
-                    .entry(path)
-                    .or_default()
-                    .push((checks.len(), i, a.2, b.2, cue));
+                by_path.entry(path).or_default().push((checks.len(), i));
             }
-            checks.push(((effect, cause), ranges, [None; 2]));
+            checks.push(((effect, cause), ranges, [None; 2], cue, (a.2, b.2)));
         }
         for (path, refs) in by_path {
             let loaded;
@@ -216,8 +204,10 @@ impl Vault {
                 &loaded
             };
             let index = super::freshness::PassageIndex::new(raw, path);
-            for (at, i, a, b, cue) in refs {
-                let (_, anchors, evidence) = &mut checks[at];
+            for (at, i) in refs {
+                let (_, anchors, evidence, cue, labels) = &mut checks[at];
+                let (a, b) = *labels;
+                let cue = *cue;
                 let Ok((first, last)) = crate::vault::source_line_bounds(
                     &anchors[i],
                     index.lines.structure.prose.len(),
@@ -247,7 +237,11 @@ impl Vault {
                         else {
                             continue;
                         };
-                        scope.include(index.lines.events.scope(start, end));
+                        let Some(verified) = index.statement_scope((first, last), (start, end))
+                        else {
+                            continue;
+                        };
+                        scope = verified;
                         anchors[i] = super::freshness::citation(start, end);
                         true
                     }
@@ -255,15 +249,37 @@ impl Vault {
                 evidence[i] = Some((scope, supported));
             }
         }
-        Ok(checks
+        // Search can join an observation to an old ID even when extraction
+        // proposed no edges. Apply the same authorship check to those joins.
+        let mut batch = super::claims::ReportBatch::default();
+        let mut supported: Anchors = checks
             .into_iter()
-            .filter_map(|((effect, cause), anchors, [a, b])| {
+            .filter_map(|((effect, cause), anchors, [a, b], cue, labels)| {
                 let (left, p) = a?;
                 let (right, q) = b?;
-                ((p || q) && left.compatible_report(right))
-                    .then(|| ((effect.to_owned(), cause.to_owned()), anchors))
+                if !(p || q) || !left.compatible_report(right) {
+                    return None;
+                }
+                let incident = left.same_incident(right).then_some(left);
+                if let (Crossing::Proposal(_), Some(scope)) = (cue, incident) {
+                    batch.insert((cause, effect), labels, scope);
+                }
+                let key = if let Crossing::Statement(claim) = cue {
+                    let key = incident.map(|s| super::claims::incident_key(s, labels.0, labels.1));
+                    if claim.incident.is_some() && claim.incident != key {
+                        return None;
+                    }
+                    key
+                } else {
+                    None
+                };
+                Some(((effect.to_owned(), cause.to_owned()), (anchors, key)))
             })
-            .collect())
+            .collect();
+        for (cause, effect) in batch.crossings(self, pending)?.into_keys() {
+            supported.remove(&(effect.to_owned(), cause.to_owned()));
+        }
+        Ok(supported)
     }
 
     /// Reuse the signed local observations that made a handoff possible.
@@ -550,12 +566,28 @@ impl Vault {
         retired: &[OrganizerLink],
         witnesses: Witnesses,
     ) -> Result<BatchResult> {
+        self.resolve_organizer_link_batch(states, expected, links, retired, witnesses, &|_| {
+            Vec::new()
+        })
+    }
+
+    /// Apply automatic link decisions while respecting first-time reviews
+    /// that the host has queued but not yet written to Markdown.
+    pub fn resolve_organizer_link_batch(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        links: &[OrganizerLink],
+        retired: &[OrganizerLink],
+        witnesses: Witnesses,
+        pending: super::PendingClaims<'_>,
+    ) -> Result<BatchResult> {
         self.resolve_batch(
             states,
             expected,
             links,
             retired,
-            Review::Automatic(witnesses),
+            Review::Automatic(witnesses, pending),
         )
     }
 
@@ -606,11 +638,11 @@ impl Vault {
         retired: &[OrganizerLink],
         review: Review<'_>,
     ) -> Result<BatchResult> {
-        let automatic = matches!(review, Review::Automatic(_));
-        let (decisions, witnesses, changed) = match review {
-            Review::Decision(d) => (d, Witnesses::new(), vec![]),
-            Review::Continuation(w, changed) => (&[][..], w, changed),
-            Review::Automatic(w) => (&[][..], w, vec![]),
+        let automatic = matches!(review, Review::Automatic(..));
+        let (decisions, witnesses, changed, pending) = match review {
+            Review::Decision(d) => (d, Witnesses::new(), vec![], None),
+            Review::Continuation(w, changed) => (&[][..], w, changed, None),
+            Review::Automatic(w, pending) => (&[][..], w, vec![], Some(pending)),
         };
         if automatic && retired.iter().any(|e| e.relation == "causes") {
             return Err(invalid("a link lease cannot retire an authored cause"));
@@ -705,7 +737,7 @@ impl Vault {
             }
             cases.bind_witnesses(vault, witnesses, states, &live, &current)?;
             if !automatic {
-                cases.confirmed.extend(cases.witnesses.keys().cloned());
+                cases.adjudicated.extend(cases.witnesses.keys().cloned());
             }
             let managed = &cases.nodes;
             let mut reserved = vault.linked_pairs(expected)?;
@@ -723,7 +755,10 @@ impl Vault {
                     return Err(invalid("unauthorized link or relation"));
                 }
             }
-            let inactive = cases.inactive_pairs();
+            let inactive: BTreeSet<_> = cases
+                .inactive_claims()
+                .map(|(e, c, _)| pair(e, c))
+                .collect();
             // A new observation after a negative search decision has no
             // authored edge to restore. Recheck it like a fresh proposal.
             let mut nominations = Vec::new();
@@ -733,7 +768,7 @@ impl Vault {
                     || claim.decision != super::CorrectionDecision::Confirm
                     || !managed.contains_key(effect)
                     || !managed.contains_key(cause)
-                    || inactive.contains_key(&pair(effect, cause))
+                    || inactive.contains(&pair(effect, cause))
                     || matches!(reserved.get(&pair(effect, cause)), Some(None))
                 {
                     return Err(invalid("invalid causal nomination"));
@@ -748,10 +783,14 @@ impl Vault {
                 if checked.len() != nominations.len() {
                     return Err(invalid("missing directed evidence"));
                 }
-                cases.witnesses.extend(checked);
+                cases.witnesses.extend(
+                    checked
+                        .into_iter()
+                        .map(|(pair, (anchors, _))| (pair, anchors)),
+                );
             }
             let mut skipped = if automatic || !cases.witnesses.is_empty() {
-                cases.unsupported_links(vault, links, &current, automatic)?
+                cases.unsupported_links(vault, links, &current, automatic, pending)?
             } else {
                 BTreeSet::new()
             };
@@ -761,7 +800,7 @@ impl Vault {
                         .iter()
                         .filter(|e| automatic || e.relation == "causes")
                         .map(|e| pair(&e.from, &e.target))
-                        .filter(|k| inactive.contains_key(k)),
+                        .filter(|k| inactive.contains(k)),
                 );
             }
             if !skipped.is_empty() {
@@ -814,8 +853,24 @@ impl Vault {
                     .inactive
                     .entry(effect.clone())
                     .or_insert_with(|| old.inactive_causes.clone());
-                if *keep {
-                    cases.confirmed.insert((effect.clone(), cause.clone()));
+                // The first decision on a nomination has no prior proof.
+                // Even a refusal needs a durable identity for the two
+                // observations. Only acceptance can establish a live edge.
+                if *keep || !claim.suspended {
+                    let key = (effect.clone(), cause.clone());
+                    if claim.suspended && paths[effect.as_str()] != paths[cause.as_str()] {
+                        let evidence =
+                            vault.organizer_review_evidence(effect, cause, None, |path| {
+                                states.get(path)?;
+                                std::fs::read_to_string(vault.mutation_path(path).ok()?).ok()
+                            })?;
+                        if !evidence.complete {
+                            return Err(invalid("missing or incompatible causal evidence"));
+                        }
+                        // Retain the separate statement when only its peer was disputed.
+                        cases.witnesses.insert(key.clone(), evidence.anchors);
+                    }
+                    cases.adjudicated.insert(key);
                 }
                 if claim.is_projected() {
                     if vault.projected_revision(effect, cause)?.as_ref() != Some(&claim.revision) {

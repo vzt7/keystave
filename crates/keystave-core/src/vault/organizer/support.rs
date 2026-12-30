@@ -1,6 +1,6 @@
 //! Additional evidence is a citation on an existing directed claim. It
 //! cannot create a relationship, change its direction or grant ownership.
-use super::freshness::PassageIndex;
+use super::{evidence::ProofText, freshness::PassageIndex};
 use super::{
     invalid, links, occurrences::Occurrences, Assertions, Cases, OrganizerCauseReview,
     OrganizerEvidence, OrganizerState, Result, SourceLines, UpsertNodeInput, Vault,
@@ -46,19 +46,18 @@ impl Cases {
         updates: &mut BTreeMap<String, Vec<UpsertNodeInput>>,
         claims: Occurrences<'_>,
         (path, source, assertions, prior): (&str, &SourceLines, &Assertions, &mut Vec<Report>),
-    ) -> Result<BTreeSet<String>> {
+    ) -> Result<()> {
         // Occurrence matching already authenticated the common author and
         // both endpoints. Reuse that exact case snapshot for the write.
-        if claims.reported.is_empty() {
-            return Ok(Default::default());
+        if claims.citations.is_empty() {
+            return Ok(());
         }
         let mut deferred = Vec::new();
         let mut peers = claims.peers;
-        let mut supported = BTreeSet::new();
         let mut staged: BTreeSet<_> = updates.values().flatten().map(|n| n.id.clone()).collect();
         let mut touched = BTreeSet::new();
         let mut witnessed = BTreeSet::new();
-        for &(n, (cause, effect)) in claims.reported.values() {
+        for (n, (cause, effect)) in claims.citations {
             let (case, e) = &peers.nodes[effect];
             let c = &peers.nodes[cause].1;
             let Some((owner, _)) = e.sources.first().and_then(|s| s.rsplit_once('#')) else {
@@ -72,7 +71,7 @@ impl Cases {
                 continue;
             };
             let event = source.events.scope(n.line_start, n.line_end);
-            if !e.cause_proofs.contains_key(cause)
+            if !e.can_attest(cause)
                 || !recorded
                     .events
                     .get(effect)
@@ -83,15 +82,20 @@ impl Cases {
                 continue;
             }
             let span = source.proof_span(n.line_start, n.line_end);
-            let Some(stamp) =
-                PassageIndex::sign(source, assertions, span, &c.content, &e.content, false)
-            else {
+            let citation = n.citation(path);
+            let previous = e.cause_sources.get(cause).and_then(|s| s.get(&citation));
+            let Some(stamp) = source.proof_digest(
+                span,
+                assertions,
+                (&c.content, &e.content),
+                false,
+                ProofText::Visible(previous.map(String::as_str)),
+                None,
+            ) else {
                 continue;
             };
-            let citation = n.citation(path);
             let (effect, cause) = (&e.id, &c.id);
-            supported.extend([effect.clone(), cause.clone()]);
-            if e.cause_sources.get(cause).and_then(|s| s.get(&citation)) == Some(&stamp) {
+            if previous == Some(&stamp) {
                 continue;
             }
             let Some(peer) = authorized else {
@@ -124,12 +128,12 @@ impl Cases {
         prior.retain(|r| !witnessed.contains(&(r.effect.as_str(), r.cause.as_str())));
         prior.extend(deferred);
         if touched.is_empty() {
-            return Ok(supported);
+            return Ok(());
         }
         peers.nodes.retain(|id, _| touched.contains(id));
         self.include(peers)?;
         vault.check_link_sources(states)?;
-        Ok(supported)
+        Ok(())
     }
 
     /// Keeping a disputed hop acknowledges only the current conflict. Keep
@@ -162,6 +166,7 @@ impl Cases {
                 let stamp = index
                     .issue(
                         Some(&anchor),
+                        None,
                         None,
                         &self.nodes[cause].1.content,
                         &self.nodes[effect].1.content,

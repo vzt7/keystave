@@ -36,7 +36,7 @@ pub use organizer::{
     organizer_revision, CorrectionDecision, OrganizerCauseReview, OrganizerContextNode,
     OrganizerContinuation, OrganizerCorrection, OrganizerEdge, OrganizerEvidence, OrganizerHistory,
     OrganizerJunctions, OrganizerLink, OrganizerMatches, OrganizerNode, OrganizerProposal,
-    OrganizerResult, OrganizerState,
+    OrganizerResult, OrganizerReviewEvidence, OrganizerState,
 };
 pub use paths::scan_source_tree;
 pub(crate) use paths::{atomic_write_string, ensure_private_dir, write_private_file_atomic};

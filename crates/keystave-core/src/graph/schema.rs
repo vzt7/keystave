@@ -18,7 +18,7 @@ pub(super) fn writable_version(conn: &Connection) -> Result<i32> {
 }
 
 const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
-    ("cause_reservations", &["effect", "cause"]),
+    ("cause_reservations", &["effect", "cause", "rhs"]),
     (
         "cause_sources",
         &[
@@ -437,7 +437,7 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS cause_points_case ON cause_points(case_id);
          CREATE TABLE IF NOT EXISTS cause_reservations (
            effect TEXT NOT NULL REFERENCES cause_points(id) ON DELETE CASCADE,
-           cause TEXT NOT NULL, PRIMARY KEY(effect,cause)
+           cause TEXT NOT NULL, rhs TEXT, PRIMARY KEY(effect,cause)
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS cause_reservations_cause ON cause_reservations(cause);
          CREATE TABLE IF NOT EXISTS cause_sources (
@@ -467,9 +467,11 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
            UNION ALL
            SELECT cause,effect,'main','positive','CAUSES' FROM cause_proofs WHERE blocked != 0;",
     ))?;
+    ensure_additive_column_in_tx(conn, "cause_reservations", "rhs", "TEXT")?;
     ensure_additive_column_in_tx(conn, "cause_points", "label", "TEXT NOT NULL DEFAULT ''")?;
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS cause_points_label ON cause_points(path,label);",
+        "DROP INDEX IF EXISTS cause_points_label;
+         CREATE INDEX IF NOT EXISTS cause_points_by_label ON cause_points(label,path);",
     )?;
     ensure_additive_column_in_tx(conn, "cause_points", "moved_at", "INTEGER")?;
     conn.execute_batch("CREATE INDEX IF NOT EXISTS cause_points_moved ON cause_points(moved_at) WHERE moved_at IS NOT NULL;")?;
@@ -649,8 +651,8 @@ fn has_source_index(conn: &Connection) -> Result<bool> {
 pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
     Ok(has_source_index(conn)?
         && conn.query_row(
-            "SELECT count(*)=3 FROM sqlite_schema
-             WHERE name IN ('unbound_causes','cause_proofs_pending_v5','cause_sources_pending_v5')",
+            "SELECT count(*)=4 FROM sqlite_schema
+             WHERE name IN ('cause_points_by_label','unbound_causes','cause_proofs_pending_v5','cause_sources_pending_v5')",
             [],
             |r| r.get::<_, bool>(0),
         )?

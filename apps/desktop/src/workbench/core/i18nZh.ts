@@ -142,7 +142,7 @@ export const I18N_ZH: Record<string, string> = {
   "organizer.change": "更正原文",
   "organizer.report": "补录",
   "organizer.disputedJoin": "原文明确否定了这条因果，无法接续。请核对更正原文。",
-  "organizer.incomplete": "原文缺失或超出显示范围，暂时无法确认。请打开来源核对。",
+  "organizer.incomplete": "部分原文缺失、超出显示范围，或指向不同事件。请打开来源核对。",
   "organizer.overrideWarning": "保留后，这条因果将重新用于推导。请确认你已读过更正原文。",
   "organizer.override": "已核对，仍然保留",
   "organizer.causeKeep": "保留因果",

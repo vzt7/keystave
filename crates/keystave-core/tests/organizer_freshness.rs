@@ -555,16 +555,18 @@ fn a_moved_observation_publishes_its_current_lines_without_moving_the_authored_a
     let file = tmp.path().join(".keystave/cases/organized-notes.md");
     let original = fs::read(&file).unwrap();
     let last = SOURCE.lines().last().unwrap();
-    for (observation, range) in [
-        ("## 周报\n已记录。**水压下降** 触发 停机保护！", "L4"),
-        ("## 周报\n水压下降触发\n停机保护。", "L4-L5"),
-        (last, "L3"),
+    for (observation, range, count) in [
+        ("## 周报\n已记录。**水压下降** 触发 停机保护！", "L4", 3),
+        ("## 周报\n水压下降触发\n停机保护。", "L4-L5", 3),
+        // A failed relocation must not keep publishing the last live line.
+        ("停机保护由其他设备触发。", "L3", 2),
+        (last, "L3", 3),
     ] {
         vault
             .save_source_document(PATH, &SOURCE.replace(last, observation), None, "editor-cm6")
             .unwrap();
         for _ in 0..2 {
-            assert_eq!(hops(&vault).len(), 3);
+            assert_eq!(hops(&vault).len(), count);
             let stop = vault
                 .organizer_graph()
                 .unwrap()

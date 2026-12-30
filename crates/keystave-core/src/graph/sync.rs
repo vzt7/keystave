@@ -337,10 +337,11 @@ impl GraphDb {
             )?
             .execute(params![node.id, path, case_id, anchor, identity, crate::ast::summary_text(&node.content)])?;
             for item in &node.inactive_causes {
+                let rhs = node.cause_proofs.get(&item.cause).map(|s| &s[1]);
                 tx.prepare_cached(
-                    "INSERT OR IGNORE INTO cause_reservations(effect,cause) VALUES (?1,?2)",
+                    "INSERT OR IGNORE INTO cause_reservations(effect,cause,rhs) VALUES (?1,?2,?3)",
                 )?
-                .execute(params![node.id, item.cause])?;
+                .execute(params![node.id, item.cause, rhs])?;
             }
             // A pending assertion keeps all its reporting sources.
             for (cause, sources) in &node.cause_sources {

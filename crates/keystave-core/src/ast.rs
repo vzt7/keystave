@@ -555,13 +555,22 @@ impl AstNode {
     fn inherit_cause_evidence(&mut self, old: &Self) {
         self.cause_proofs.clear();
         self.cause_sources.clear();
+        let inactive: std::collections::HashSet<_> = old
+            .inactive_causes
+            .iter()
+            .map(|r| r.cause.as_str())
+            .collect();
         for id in self
             .edge_groups
             .iter()
             .filter(|g| g.relation == EdgeRelation::Causes)
             .flat_map(|g| &g.target_ids)
         {
-            if let Some(proof) = old.cause_proofs.get(id) {
+            if let Some(proof) = old
+                .cause_proofs
+                .get(id)
+                .filter(|_| !inactive.contains(id.as_str()))
+            {
                 self.cause_proofs.insert(id.clone(), proof.clone());
             }
             if let Some(citations) = old.cause_sources.get(id) {
@@ -571,6 +580,11 @@ impl AstNode {
         // Keep independent accounts through suspension. An explicit
         // withdrawal or removing the edge retires them as well.
         for item in &self.inactive_causes {
+            // Preserve the original event identity, never a live edge. A
+            // later confirmation must issue its own evidence.
+            if let Some(proof) = old.cause_proofs.get(&item.cause) {
+                self.cause_proofs.insert(item.cause.clone(), proof.clone());
+            }
             if item.status == CauseStatus::Pending {
                 if let Some(citations) = old.cause_sources.get(&item.cause) {
                     self.cause_sources
@@ -591,6 +605,11 @@ impl AstNode {
                 .values()
                 .map(BTreeMap::len)
                 .sum::<usize>()
+    }
+
+    // A reserved identity is not an assertion another note can attest.
+    pub(crate) fn can_attest(&self, cause: &str) -> bool {
+        self.cause_proofs.contains_key(cause) && self.has_edge(EdgeRelation::Causes, cause)
     }
 
     pub(crate) fn has_edge(&self, relation: EdgeRelation, id: &str) -> bool {

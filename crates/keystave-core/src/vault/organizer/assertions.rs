@@ -27,9 +27,87 @@ enum Search {
 #[derive(Default)]
 struct Row {
     context: (Scope, Option<blake3::Hash>),
-    facts: Vec<String>,
+    facts: Vec<Fact>,
     end: usize,
     visible: Option<blake3::Hash>,
+}
+
+// Keep one normalized string. Earlier receipts signed either the suffix
+// after one caption or the suffix after all of them, even for qualifiers
+// that did not contribute to the separate event index.
+struct Fact {
+    text: String,
+    start: [usize; 3],
+    qualified: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Captions {
+    Current,
+    Single,
+    Bare,
+}
+
+impl Captions {
+    pub(super) const LEGACY: [Self; 2] = [Self::Single, Self::Bare];
+
+    fn parse(text: &str) -> ([&str; 3], bool) {
+        let mut visible = text;
+        let mut single = text;
+        let mut bare = text;
+        let mut qualified = false;
+        let mut rest = text;
+        while let Some((label, body)) = caption(rest) {
+            // Remove report labels and subjects already checked in the
+            // event signature. Other labels are part of the observation.
+            if !qualified {
+                let name = label.trim();
+                qualified = REPORT_ROLE.find(name).is_none_or(|m| m.start() != 0)
+                    && !Scope::parse(name).is_qualified();
+            }
+            // A numeric caption stayed in both historical signatures. Its
+            // inner qualifiers still matter when checking a paraphrase.
+            if bare.len() == rest.len() && !label.ends_with(|c: char| c.is_ascii_digit()) {
+                bare = body;
+                if text.len() == rest.len() {
+                    single = body;
+                }
+                if !qualified {
+                    visible = body;
+                }
+            }
+            rest = body;
+        }
+        ([visible, single, bare], qualified)
+    }
+
+    pub(super) fn body(self, text: &str) -> &str {
+        Self::parse(text).0[self as usize]
+    }
+}
+
+impl Fact {
+    fn read(&self, mode: Captions) -> &str {
+        &self.text[self.start[mode as usize]..]
+    }
+}
+
+impl Row {
+    fn record(&mut self, text: &str) {
+        let (parts, qualified) = Captions::parse(text);
+        let start = parts.map(|rest| {
+            text[..text.len() - rest.len()]
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(char::len_utf8)
+                .sum()
+        });
+        self.facts.push(Fact {
+            text: plain(text),
+            start,
+            qualified,
+        });
+    }
 }
 
 struct Sentence {
@@ -521,7 +599,9 @@ fn disposition(label: &str, caption: bool) -> bool {
     static STATUS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?:^|[：:，,（(]|已被?|被|(?:前文|原?(?:结论|说法|记录))(?:已被?|被)?)",
-            r"(?:证伪|否定|失效|撤[回销]|作废|推翻|否认|误传|误报|非真实|不成立|不属实|错误|演练|假设|假如|如果|推测|疑似|待(?:确认|核实|复核)|未经?证实)[）)]?$",
+            r"(?:证伪|否定|失效|撤[回销]|作废|推翻|否认|误传|误报|不成立|不属实|错误",
+            r"|(?:并|绝)?(?:非|不是)(?:事实|真实|实情)",
+            r"|(?:仅|只)?(?:是|为)?(?:演练|假设|猜想|猜测|推测)|假如|如果|疑似|待(?:确认|核实|复核)|未经?证实)[）)]?$",
         )).unwrap()
     });
     STATUS
@@ -541,9 +621,20 @@ pub(super) fn report_marker(text: &str) -> bool {
     disposition(split_caption(text).1, false)
 }
 
-// An inline caption may move into a heading. Its incident and stance
-// are checked separately from the visible observation.
+pub(super) static REPORT_ROLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:(?:原始|详细|补充|情况)?(?:记录|报告|说明|补录|备注|附注|复核|更正|修正|勘误)",
+        r"|(?:^|\s+)(?:report|notes?|summary|findings|update[d]?|correction))$"
+    ))
+    .unwrap()
+});
+
 pub(super) fn fact_text(text: &str) -> &str {
+    Captions::Current.body(text)
+}
+
+fn caption(text: &str) -> Option<(&str, &str)> {
+    let report = text.strip_prefix("记录 ").map(|body| ("记录", body));
     if let Some((label, body)) = text.split_once(['：', ':']) {
         if !body.trim().is_empty()
             && !qualified(label)
@@ -551,12 +642,18 @@ pub(super) fn fact_text(text: &str) -> &str {
             && label
                 .chars()
                 .all(|c| c.is_alphanumeric() || c.is_whitespace())
-            && !label.ends_with(|c: char| c.is_ascii_digit())
         {
-            return body.trim_start();
+            // Times do not introduce captions. A standalone report prefix
+            // before a number was stripped even by the oldest reader.
+            if label.ends_with(|c: char| c.is_ascii_digit())
+                && (report.is_some() || body.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                return report;
+            }
+            return Some((label, body.trim_start()));
         }
     }
-    text.strip_prefix("记录 ").unwrap_or(text)
+    report
 }
 
 impl Assertions {
@@ -636,16 +733,15 @@ impl Assertions {
             // A citation can start on a continuation row (e.g. after a
             // one-line report label). Keep its physical text addressable.
             for j in i + 1..next {
-                let text = fact_text(structure.prose[j].trim());
+                let raw = structure.prose[j].trim();
+                let text = fact_text(raw);
                 if text.is_empty() {
                     continue;
                 }
                 out.rows[j].visible = Some(blake3::hash(
                     super::evidence::passage_line(text, true).as_bytes(),
                 ));
-                out.rows[j]
-                    .facts
-                    .push(plain(text.trim_end_matches(['。', '！', '.', '!'])));
+                out.rows[j].record(raw.trim_end_matches(['。', '！', '.', '!']));
             }
             let row = &mut out.rows[i];
             row.end = next;
@@ -680,16 +776,12 @@ impl Assertions {
                 if let Some(next) = sentences.peek().and_then(|s| standalone_verdict(s)) {
                     text.push_str(next);
                 }
-                let fact = if retracted {
-                    format!("?{text}")
-                } else {
-                    plain(fact_text(raw))
-                };
-                out.rows[i].facts.push(fact);
                 if retracted {
+                    out.rows[i].record(&format!("?{text}"));
                     paragraph |= labeled;
                     continue;
                 }
+                out.rows[i].record(raw);
                 let clauses = Clause::statements(
                     &text,
                     correction,
@@ -736,10 +828,21 @@ impl Assertions {
     }
 
     pub(super) fn observations(&self, line: usize) -> impl Iterator<Item = blake3::Hash> + '_ {
-        self.rows[line - 1]
-            .facts
+        let row = &self.rows[line - 1];
+        row.facts.iter().flat_map(|fact| {
+            fact.start
+                .into_iter()
+                .enumerate()
+                .filter(|(i, pos)| !fact.start[..*i].contains(pos))
+                .map(|(_, pos)| blake3::hash(&fact.text.as_bytes()[pos..]))
+        })
+    }
+
+    pub(super) fn has_previous(&self, start: usize, end: usize) -> bool {
+        self.rows[start - 1..end]
             .iter()
-            .map(|fact| blake3::hash(fact.as_bytes()))
+            .flat_map(|r| &r.facts)
+            .any(|fact| fact.start != [fact.start[0]; 3])
     }
 
     pub(super) fn visible(&self, line: usize) -> Option<blake3::Hash> {
@@ -759,25 +862,28 @@ impl Assertions {
         end: usize,
         pair: (&str, &str),
         pivot: usize,
-    ) -> Option<(usize, &str)> {
+        mode: Captions,
+    ) -> Option<(usize, &str, bool)> {
         let (a, b, _) = events(pair.0, pair.1);
         let mut landmark = None;
+        let mut qualified = false;
         let mut at = start - 1;
         while at < end {
             let line = at + 1;
             let row = &self.rows[at];
             at = row.end.max(at + 1);
-            let row = &row.facts;
-            let relevant = |s: &String| s.contains(&a) || s.contains(&b);
-            let filter = row.len() > 1 && row.iter().any(relevant);
-            for fact in row.iter().filter(|s| !filter || relevant(s)) {
+            let relevant = |s: &Fact| s.read(mode).contains(&a) || s.read(mode).contains(&b);
+            let filter = row.facts.len() > 1 && row.facts.iter().any(relevant);
+            for item in row.facts.iter().filter(|s| !filter || relevant(s)) {
+                let fact = item.read(mode);
+                qualified |= mode == Captions::Current && item.qualified;
                 hash.update(fact.as_bytes()).update(&[0]);
                 if landmark.is_none() || line == pivot {
-                    landmark = Some((line, fact.as_str()));
+                    landmark = Some((line, fact));
                 }
             }
         }
-        landmark
+        landmark.map(|(line, fact)| (line, fact, qualified))
     }
 
     pub(super) fn has_denials(&self) -> bool {
@@ -839,6 +945,7 @@ impl Assertions {
                 && self.rows[start - 1..end]
                     .iter()
                     .flat_map(|r| &r.facts)
+                    .map(|fact| fact.read(Captions::Current))
                     .any(|fact| {
                         static DISPUTE: LazyLock<Regex> = LazyLock::new(|| {
                             Regex::new(r"未(?:确认|证实)|待(?:确认|核实|复核)|存疑|排除").unwrap()
@@ -971,9 +1078,15 @@ impl Assertions {
     }
 
     // The order of disputed statements cannot change a human decision.
-    pub(super) fn disputes(&self, cause: &str, effect: &str, anchor: usize) -> BTreeSet<&str> {
+    pub(super) fn disputes(
+        &self,
+        cause: &str,
+        effect: &str,
+        anchor: usize,
+        mode: Captions,
+    ) -> BTreeSet<&str> {
         self.scan(cause, effect, Search::Dispute, 1..=usize::MAX, anchor)
-            .map(|s| fact_text(&s.text))
+            .map(|s| mode.body(&s.text))
             .collect()
     }
 
@@ -985,7 +1098,7 @@ impl Assertions {
     ) -> Option<(usize, &str)> {
         self.scan(cause, effect, Search::Dispute, 1..=usize::MAX, anchor)
             .next()
-            .map(|s| (s.line, fact_text(&s.text)))
+            .map(|s| (s.line, s.text.as_str()))
     }
 
     // A directed statement may be a separate observation from the
@@ -995,10 +1108,25 @@ impl Assertions {
         cause: &str,
         effect: &str,
         anchor: usize,
+        span: (usize, usize),
+    ) -> Option<(usize, usize)> {
+        if self.conflict(cause, effect, anchor).is_some() {
+            return None;
+        }
+        self.locate_statement(cause, effect, anchor, span)
+    }
+
+    // A dispute prevents inference but cannot hide the original assertion
+    // when the user compares the two passages.
+    pub(super) fn locate_statement(
+        &self,
+        cause: &str,
+        effect: &str,
+        anchor: usize,
         (first, last): (usize, usize),
     ) -> Option<(usize, usize)> {
         let scope = self.rows.get(anchor.checked_sub(1)?)?.context.0;
-        if first == 0 || last < first || self.conflict(cause, effect, anchor).is_some() {
+        if first == 0 || last < first {
             return None;
         }
         let at = |s: &Sentence| self.rows[s.line - 1].context.0;
@@ -1034,7 +1162,10 @@ impl Assertions {
         let Some(rows) = start.checked_sub(1).and_then(|a| self.rows.get(a..end)) else {
             return true;
         };
-        let mut facts = rows.iter().flat_map(|row| &row.facts);
+        let mut facts = rows
+            .iter()
+            .flat_map(|row| &row.facts)
+            .map(|fact| fact.read(Captions::Current));
         if facts.clone().any(|s| s.starts_with('?')) {
             let (a, b, _) = events(cause, effect);
             if facts

@@ -621,22 +621,20 @@ impl Queue {
             .collect::<BTreeSet<_>>();
         // A continuation can move before the next extraction. Use the
         // same anchors and bytes for the dispute check and the excerpts.
-        let current = if row["via"].is_null() {
-            None
-        } else {
-            Some([
-                refs("cause").next().context("Missing cause citation")?,
-                refs("effect").next().context("Missing effect citation")?,
-            ])
-        };
+        let endpoints = [
+            refs("cause").next().context("Missing cause citation")?,
+            refs("effect").next().context("Missing effect citation")?,
+        ];
+        let via = refs("via").next();
+        let current = (!row["via"].is_null()).then_some(endpoints);
         let mut notes = BTreeMap::new();
-        let mut changes = vault.organizer_disputes(effect, cause, current, |path| {
+        let evidence = vault.organizer_review_evidence(effect, cause, current, |path| {
             if !path.starts_with("sources/") || !paths.contains(path) {
                 return None;
             }
             let mut raw = String::new();
             let digest = read_note(&self.root, path, Some(&mut raw)).ok()?;
-            if row["via"].is_null()
+            if current.is_none()
                 && !row["id"].is_null()
                 && self.authorized_peer(path)?.source_digest() != digest
             {
@@ -646,26 +644,35 @@ impl Queue {
             notes.insert(path.to_owned(), raw.clone());
             Some(raw)
         })?;
+        let mut changes = evidence.changes;
         if let Some(change) = row["change"].as_str() {
-            ensure!(
-                change
-                    .rsplit_once('#')
-                    .is_some_and(|(p, _)| paths.contains(p)),
-                "Changed source"
-            );
             changes.insert(change.to_owned());
         }
+        // Show the evidence used to decide this pair before optional reports.
+        // The same completeness check also runs immediately before a write.
+        let required = changes
+            .iter()
+            .chain(&evidence.statements)
+            .map(String::as_str)
+            .chain(row["statement"].as_str())
+            .chain(endpoints)
+            .chain(via);
+        let mut complete = evidence.complete && (current.is_none() || via.is_some());
         let mut passages = BTreeMap::new();
-        let mut complete =
-            !citations.is_empty() && (current.is_none() || refs("via").next().is_some());
         let mut seen = BTreeSet::new();
-        for s in changes.iter().map(String::as_str).chain(citations) {
+        for (s, critical) in required
+            .map(|s| (s, true))
+            .chain(citations.into_iter().map(|s| (s, false)))
+        {
             if !seen.insert(s) {
                 continue;
             }
-            let critical = changes.contains(s);
             if seen.len() > 8 {
                 complete &= !critical;
+                continue;
+            }
+            if !s.rsplit_once('#').is_some_and(|(p, _)| paths.contains(p)) {
+                complete = false;
                 continue;
             }
             match self.passage(s, critical, &notes) {

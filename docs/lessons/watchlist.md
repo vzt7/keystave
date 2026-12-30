@@ -10,7 +10,7 @@ While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never rec
 ## Auto-extract on large projects
 
 - Profile both cold indexing and reuse on each target, including low-memory machines. CPU runtime binaries, allocator behavior and retained file-backed pages vary by OS. Measure resident memory independently of the compressed model size.
-- The [local causal check](../arch/storage-and-bitemporal.md#31-automatic-extraction) compares visible evidence and explicit claims. Ambiguous referents, indirect corrections and sarcasm may require review. Legacy stamps alone cannot identify both endpoints. Keep the original extraction checkpoint. Check both replay and rebuild. An old checkpoint may lack the distinction between a model verdict and human approval. Such a disputed pair requires review.
+- The [local causal check](../arch/storage-and-bitemporal.md#31-automatic-extraction) compares visible evidence and explicit claims. Ambiguous references, indirect corrections and sarcasm may require review. Keep extraction checkpoints. Legacy stamps can lack the original qualifier, the distinction between an observation and a separate statement, or proof of human approval. Test replay and rebuild.
 - [Organizer history](../arch/storage-and-bitemporal.md) shares unchanged blocks for new snapshots. Existing inline history keeps its original size. Older builds cannot undo the compact entries. Profile both the mutation log and its block store, separately from vectors. Previewing recent history still requires reconstructing previous versions in memory.
 
 ## Native window release

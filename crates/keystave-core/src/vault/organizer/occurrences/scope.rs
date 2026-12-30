@@ -40,13 +40,6 @@ fn compact(s: &str) -> String {
 }
 
 fn incident_id(value: &str) -> String {
-    static ROLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"(?i)(?:(?:原始|详细|补充|情况)?(?:记录|报告|说明|补录|备注|附注|复核|更正|修正|勘误)",
-            r"|(?:^|\s+)(?:report|notes?|summary|findings|update[d]?|correction))$"
-        ))
-        .unwrap()
-    });
     if value.is_ascii() && !value.contains(['(', '[', ' ', '\t']) {
         return value.to_ascii_lowercase();
     }
@@ -54,7 +47,7 @@ fn incident_id(value: &str) -> String {
     let id = parts.next().unwrap().trim();
     // A document noun may follow an ID, but must never erase an entire
     // explicitly separated component.
-    let mut key = ROLE
+    let mut key = assertions::REPORT_ROLE
         .find(id)
         .map_or(id, |m| {
             let head = &id[..m.start()];
@@ -70,7 +63,7 @@ fn incident_id(value: &str) -> String {
         if assertions::qualified(label) {
             continue;
         }
-        let qualifier = ROLE.replace(label, "");
+        let qualifier = assertions::REPORT_ROLE.replace(label, "");
         if !qualifier.is_empty() {
             let (open, close) = if part.ends_with([']', '】']) {
                 ('[', ']')
@@ -321,7 +314,7 @@ impl Scope {
         self.ambiguous()
     }
 
-    pub(super) fn ambiguous(self) -> bool {
+    pub(in super::super) fn ambiguous(self) -> bool {
         self.0.contains(&u64::MAX)
     }
 }

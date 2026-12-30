@@ -402,6 +402,7 @@ pub(super) fn dispatch(
                 keystave_core::vault::OrganizerHistory {
                     recorded: &|p| queue.recorded_peer(p),
                     deferred: &queue.deferred_for(&job.path),
+                    pending: &|p| queue.pending_for(p),
                 },
             )?;
             queue.record_evidence(vault, token, &mut committed, concepts)?;

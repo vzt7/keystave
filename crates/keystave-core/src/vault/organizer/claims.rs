@@ -1,22 +1,29 @@
 //! Index original directed assertions independently of the live edge set.
-//! Only a new ID may stand for a cited observation. Matching both ends of
-//! one claim here limits writes, never merges points or authorizes a link.
+//! Match local occurrences by ID and citation, and numbered reports by
+//! incident. Extraction and tools share this check without merging observations.
 use super::super::sources::tool_citation;
 use super::{
     invalid,
     links::pair,
     occurrences::{Events, Scope},
-    Cases, Result, SourceLines, Vault, MARKER,
+    Cases, OrganizerContextNode, OrganizerHistory, OrganizerProposal, OrganizerState,
+    PendingClaims, Result, SourceLines, Vault, MARKER,
 };
 use crate::ast::{source_line_bounds, summary_text, CauseStatus, EdgePolarity, ParsedCaseDoc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 type Pair = (String, String);
 type Holds = BTreeMap<Pair, CauseStatus>;
+type Authored = BTreeMap<Pair, Option<String>>;
 type Points = BTreeMap<String, Point>;
+// Indexed by proposed (cause, effect) keys. An ambiguous prior decision
+// still prevents a copy, but cannot identify a unique recipient of evidence.
+pub(super) type Repeats<'a> = BTreeMap<(&'a str, &'a str), Option<Pair>>;
+type Incidents = BTreeMap<(Pair, Scope), Vec<Pair>>;
 
 #[derive(Default)]
 struct Point {
+    content: String,
     label: String,
     sources: Vec<String>,
 }
@@ -24,6 +31,7 @@ struct Point {
 impl Point {
     fn new(text: &str, sources: &[String]) -> Self {
         Self {
+            content: text.into(),
             label: summary_text(text),
             sources: sources.iter().map(|s| tool_citation(s)).collect(),
         }
@@ -39,12 +47,12 @@ enum Key<'a> {
 // Index by each endpoint's stable ID or summary. Verify the actual
 // citation on a hit only. A common label alone never reserves a pair.
 struct Claims<'a> {
-    index: BTreeMap<(Key<'a>, Key<'a>), Vec<(&'a Pair, CauseStatus)>>,
+    index: BTreeMap<(Key<'a>, Key<'a>), Vec<&'a Pair>>,
     original: &'a Points,
 }
 
 impl<'a> Claims<'a> {
-    fn new(holds: &'a Holds, original: &'a Points) -> Self {
+    fn new(pairs: impl Iterator<Item = &'a Pair>, original: &'a Points) -> Self {
         let mut claims = Self {
             index: BTreeMap::new(),
             original,
@@ -52,27 +60,35 @@ impl<'a> Claims<'a> {
         let keys = |id: &'a str| {
             std::iter::once(Key::Id(id)).chain(original.get(id).map(|p| Key::Label(&p.label)))
         };
-        for (pair, &status) in holds {
+        for pair in pairs {
             for effect in keys(&pair.0) {
                 for cause in keys(&pair.1) {
-                    claims
-                        .index
-                        .entry((effect, cause))
-                        .or_default()
-                        .push((pair, status));
+                    claims.index.entry((effect, cause)).or_default().push(pair);
                 }
             }
         }
         claims
     }
 
-    fn status(
+    // Resolve identity once, independently of the policy for that pair.
+    fn find(
+        &self,
+        a: &str,
+        b: &str,
+        inputs: &Points,
+        mut notes: Option<&mut Reports>,
+    ) -> Option<&'a Pair> {
+        self.directed(a, b, inputs, notes.as_deref_mut())
+            .or_else(|| self.directed(b, a, inputs, notes))
+    }
+
+    fn directed(
         &self,
         effect: &str,
         cause: &str,
         inputs: &Points,
         mut notes: Option<&mut Reports>,
-    ) -> Option<CauseStatus> {
+    ) -> Option<&'a Pair> {
         let alias = |id: &str| inputs.get(id).map(|p| Key::Label(&p.label));
         let e = if self.original.contains_key(effect) {
             Key::Id(effect)
@@ -81,9 +97,10 @@ impl<'a> Claims<'a> {
         };
         let keys = std::iter::once(Key::Id(cause)).chain(alias(cause));
         for c in keys {
-            for &((a, b), status) in self.index.get(&(e, c)).into_iter().flatten() {
+            for &key in self.index.get(&(e, c)).into_iter().flatten() {
+                let (a, b) = key;
                 if a == effect && b == cause {
-                    return Some(status);
+                    return Some(key);
                 }
                 let Some((left, right)) = self.original.get(a).zip(self.original.get(b)) else {
                     continue;
@@ -105,18 +122,18 @@ impl<'a> Claims<'a> {
                     || (!self.original.contains_key(cause)
                         && right.sources.first().is_some_and(|s| cited(cause, s)));
                 if same_effect && (same_cause || missing(cause)) || same_cause && missing(effect) {
-                    return Some(status);
+                    return Some(key);
                 }
-                // A withdrawn observation no longer has a live proof to
-                // relocate it. Require a shared explicit incident when the
-                // other end matches but this citation has moved.
+                // A moved passage or a separate account needs an
+                // unambiguous incident, even for a withdrawn claim.
                 if let Some(notes) = notes.as_deref_mut() {
                     if notes.same_incident(
+                        key,
                         [inputs.get(effect), inputs.get(cause)],
                         [left, right],
                         [same_effect, same_cause],
                     ) {
-                        return Some(status);
+                        return Some(key);
                     }
                 }
             }
@@ -126,6 +143,14 @@ impl<'a> Claims<'a> {
 }
 
 impl Cases {
+    pub(super) fn inactive_claims(&self) -> impl Iterator<Item = (&str, &str, CauseStatus)> {
+        self.nodes.values().flat_map(|(_, n)| {
+            n.inactive_causes
+                .iter()
+                .map(|r| (n.id.as_str(), r.cause.as_str(), r.status))
+        })
+    }
+
     pub(super) fn reserved_pairs<'a>(
         &self,
         vault: &Vault,
@@ -145,13 +170,8 @@ impl Cases {
             .query_map([ids], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<BTreeSet<Pair>>>()?;
         let holds: Holds = self
-            .nodes
-            .values()
-            .flat_map(|(_, n)| {
-                n.inactive_causes
-                    .iter()
-                    .map(|r| ((n.id.clone(), r.cause.clone()), r.status))
-            })
+            .inactive_claims()
+            .map(|(e, c, status)| ((e.to_owned(), c.to_owned()), status))
             .chain(suspended.iter().cloned().map(|k| (k, CauseStatus::Pending)))
             .collect();
         if holds.is_empty() {
@@ -162,6 +182,7 @@ impl Cases {
                 (
                     id.to_owned(),
                     Point {
+                        content: text.into(),
                         label: summary_text(text),
                         sources: vec![at.into()],
                     },
@@ -178,18 +199,15 @@ impl Cases {
                     .clone_from(&p.sources);
             }
         }
-        let held = Claims::new(&holds, &original);
+        let held = Claims::new(holds.keys(), &original);
         let mut blocked = Holds::new();
         for (a, b) in pairs {
             // Only extraction may reconcile the original directed proof.
             if suspended.contains(&(a.to_owned(), b.to_owned())) {
                 continue;
             }
-            if let Some(status) = held
-                .status(a, b, &points, None)
-                .or_else(|| held.status(b, a, &points, None))
-            {
-                blocked.insert(pair(a, b), status);
+            if let Some(key) = held.find(a, b, &points, None) {
+                blocked.insert(pair(a, b), holds[key]);
             }
         }
         Ok(blocked)
@@ -206,6 +224,9 @@ impl Vault {
     // transfer ownership of a managed observation.
     fn claim_points<'a>(&self, pairs: impl Iterator<Item = &'a Pair>) -> Result<Points> {
         let ids: BTreeSet<_> = pairs.flat_map(|(a, b)| [a, b]).collect();
+        if ids.is_empty() {
+            return Ok(Points::new());
+        }
         let mut q = self.db.connection().prepare_cached(
             "SELECT n.id,n.content,n.sources_json,p.label FROM json_each(?1) j
              CROSS JOIN nodes n ON n.branch_id='main' AND n.id=j.value
@@ -217,7 +238,11 @@ impl Vault {
             let mut sources: Vec<String> = serde_json::from_str(&row.get::<_, String>(2)?)?;
             let point = if let Some(label) = row.get(3)? {
                 sources.truncate(1);
-                Point { label, sources }
+                Point {
+                    content: row.get(1)?,
+                    label,
+                    sources,
+                }
             } else {
                 Point::new(&row.get::<_, String>(1)?, &sources)
             };
@@ -372,29 +397,21 @@ impl Vault {
         for n in after.nodes.iter().filter(|n| ids.contains(&n.id)) {
             points.insert(n.id.clone(), Point::new(&n.content, &n.sources));
         }
-        let holds = self.tool_holds(&points, &pairs)?;
-        if holds.is_empty() {
-            return Ok(());
+        let ids = self.claim_locations(&points, &pairs)?;
+        let authored = self.authored_claims(&ids)?;
+        let original = self.claim_points(authored.keys())?;
+        let mut notes = Reports::new(self, &authored);
+        let claims = Claims::new(authored.keys(), &original);
+        if pairs
+            .iter()
+            .any(|(a, b)| claims.find(a, b, &points, Some(&mut notes)).is_some())
+        {
+            return Err(protected());
         }
-        let original = self.claim_points(holds.keys())?;
-        let claims = Claims::new(&holds, &original);
-        let mut notes = Reports {
-            vault: self,
-            events: BTreeMap::new(),
-        };
-        for (a, b) in &pairs {
-            if claims
-                .status(a, b, &points, Some(&mut notes))
-                .or_else(|| claims.status(b, a, &points, Some(&mut notes)))
-                .is_some()
-            {
-                return Err(protected());
-            }
-        }
-        Ok(())
+        notes.check_reports(&points, &pairs)
     }
 
-    fn tool_holds(&self, points: &Points, pairs: &BTreeSet<Pair>) -> Result<Holds> {
+    fn claim_locations(&self, points: &Points, pairs: &BTreeSet<Pair>) -> Result<Vec<String>> {
         let mut locations = BTreeMap::<_, Vec<_>>::new();
         for (id, point) in points {
             for source in point.sources.iter().filter(|s| s.starts_with("sources/")) {
@@ -461,20 +478,183 @@ impl Vault {
         }) {
             return Err(protected());
         }
+        Ok(candidates)
+    }
+
+    fn authored_claims(&self, candidates: &[String]) -> Result<Authored> {
+        // Include live claims too. A detached copy would remain effective
+        // after a correction invalidates the original.
         let mut q = self.db.connection().prepare_cached(
-            "WITH candidates(id) AS MATERIALIZED (
-               SELECT value FROM json_each(?1))
-             SELECT effect,cause FROM candidates c CROSS JOIN cause_reservations r ON r.effect=c.id OR r.cause=c.id
+            "WITH candidates(id) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?1))
+             SELECT effect,cause,r.rhs FROM candidates c CROSS JOIN cause_reservations r ON r.effect=c.id OR r.cause=c.id
              UNION ALL
-             SELECT effect,cause FROM candidates c CROSS JOIN cause_proofs h ON h.effect=c.id WHERE h.blocked!=0
+             SELECT effect,cause,coalesce(h.bound_rhs,h.rhs) FROM candidates c CROSS JOIN cause_proofs h ON h.effect=c.id
              UNION ALL
-             SELECT effect,cause FROM candidates c CROSS JOIN cause_proofs h ON h.cause=c.id WHERE h.blocked!=0")?;
-        let holds = q
-            .query_map([serde_json::to_string(&candidates)?], |r| {
-                Ok(((r.get(0)?, r.get(1)?), CauseStatus::Pending))
+             SELECT effect,cause,coalesce(h.bound_rhs,h.rhs) FROM candidates c CROSS JOIN cause_proofs h ON h.cause=c.id")?;
+        let claims = q
+            .query_map([serde_json::to_string(candidates)?], |r| {
+                let proof: Option<String> = r.get(2)?;
+                Ok((
+                    (r.get(0)?, r.get(1)?),
+                    recorded(proof.as_deref()).map(str::to_owned),
+                ))
             })?
-            .collect::<rusqlite::Result<Holds>>()?;
-        Ok(holds)
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(claims)
+    }
+
+    // Use the indexed observations, not model recall or writable ownership,
+    // to find claims involving the proposed labels. Query one endpoint and
+    // its actual neighbors rather than pairing every occurrence of two labels.
+    fn report_candidates(
+        &self,
+        labels: &[&Pair],
+        pending: Option<PendingClaims<'_>>,
+    ) -> Result<Authored> {
+        let mut q = self.db.connection().prepare_cached(
+            "WITH labels(label) AS MATERIALIZED (
+               SELECT DISTINCT json_extract(j.value,'$[0]') FROM json_each(?1) j
+               WHERE EXISTS (SELECT 1 FROM cause_points WHERE label=json_extract(j.value,'$[1]')))
+             SELECT p.id,p.path FROM labels j CROSS JOIN cause_points p ON p.label=j.label",
+        )?;
+        let mut rows = q.query([serde_json::to_string(labels)?])?;
+        let mut ids = Vec::new();
+        let mut paths = BTreeSet::<String>::new();
+        while let Some(row) = rows.next()? {
+            ids.push(row.get(0)?);
+            if pending.is_some() {
+                paths.insert(row.get(1)?);
+            }
+        }
+        let mut claims = self.authored_claims(&ids)?;
+        if let Some(pending) = pending {
+            for path in paths {
+                for claim in pending(&path) {
+                    claims
+                        .entry((claim.effect.clone(), claim.cause.clone()))
+                        .or_insert_with(|| claim.incident.clone());
+                }
+            }
+        }
+        Ok(claims)
+    }
+
+    pub(super) fn repeated_claims<'a>(
+        &self,
+        proposal: &'a OrganizerProposal,
+        events: &Events,
+        state: &OrganizerState,
+        context: &BTreeMap<&str, &OrganizerContextNode>,
+        history: &OrganizerHistory,
+    ) -> Result<Repeats<'a>> {
+        let authored = Authored::new();
+        let mut notes = Reports::new(self, &authored);
+        let points: HashMap<_, _> = proposal
+            .nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.key.as_str(),
+                    (events.scope(n.line_start, n.line_end), n.content.as_str()),
+                )
+            })
+            .collect();
+        let mut batch = ReportBatch::default();
+        for n in &proposal.nodes {
+            let (scope, effect) = points[n.key.as_str()];
+            if !scope.numbered() {
+                continue;
+            }
+            for edge in &n.edges {
+                let target = edge.target.as_str();
+                let (other, cause) = if let Some(&point) = points.get(target) {
+                    point
+                } else {
+                    // Direct references carry the published observation, not
+                    // the proposed effect's location. Use eligible peers only.
+                    let Some(old) = context.get(target) else {
+                        continue;
+                    };
+                    let Some(src) = old.sources.first() else {
+                        continue;
+                    };
+                    if (history.recorded)(bounds(src).0).is_none() {
+                        continue;
+                    }
+                    (notes.scope(src), old.content.as_str())
+                };
+                if scope.same_incident(other) {
+                    batch.insert((target, n.key.as_str()), (cause, effect), scope);
+                }
+            }
+        }
+        batch.find(&mut notes, Some(state), Some(history.pending))
+    }
+}
+
+type Hop<'a> = (&'a str, &'a str);
+
+/// Capture matches before allocating local IDs or publishing a link batch.
+/// A request uses proposal keys or stable IDs in source → result order.
+#[derive(Default)]
+pub(super) struct ReportBatch<'a> {
+    scopes: HashMap<Pair, BTreeSet<Scope>>,
+    hops: Vec<(Hop<'a>, Pair, Scope)>,
+}
+
+impl<'a> ReportBatch<'a> {
+    pub(super) fn insert(&mut self, ids: Hop<'a>, (cause, effect): Hop<'_>, scope: Scope) {
+        let labels = (summary_text(effect), summary_text(cause));
+        self.scopes
+            .entry(pair(&labels.0, &labels.1))
+            .or_default()
+            .insert(scope);
+        self.hops.push((ids, labels, scope));
+    }
+
+    pub(super) fn crossings(
+        self,
+        vault: &Vault,
+        pending: Option<PendingClaims>,
+    ) -> Result<Repeats<'a>> {
+        self.find(&mut Reports::new(vault, &Authored::new()), None, pending)
+    }
+
+    fn find(
+        self,
+        notes: &mut Reports,
+        state: Option<&OrganizerState>,
+        pending: Option<PendingClaims>,
+    ) -> Result<Repeats<'a>> {
+        if self.hops.is_empty() {
+            return Ok(Repeats::new());
+        }
+        let claims = notes.numbered(
+            &self.scopes.keys().collect::<Vec<_>>(),
+            pending,
+            |_, key| self.scopes.get(key).cloned().unwrap_or_default(),
+        )?;
+        let mut repeated = Repeats::new();
+        for (keys, labels, scope) in self.hops {
+            let requested = (labels, scope);
+            if let Some(prior) = claims.get(&requested) {
+                // A crossing and the author's local step can have the same
+                // labels. Only the author may reconcile that original step.
+                if !state.is_some_and(|s| {
+                    prior.iter().any(|(e, c)| {
+                        s.fingerprints.contains_key(e) && s.fingerprints.contains_key(c)
+                    })
+                }) {
+                    repeated.insert(keys, (prior.len() == 1).then(|| prior[0].clone()));
+                }
+            } else {
+                let ((e, c), scope) = requested;
+                if claims.contains_key(&((c, e), scope)) {
+                    repeated.insert(keys, None);
+                }
+            }
+        }
+        Ok(repeated)
     }
 }
 
@@ -511,11 +691,138 @@ fn overlap(a: &str, b: &str) -> bool {
 // Load each referenced note at most once, and only after a two-label
 // match to a specific decision has failed the cheap citation check.
 struct Reports<'a> {
+    authored: &'a Authored,
     vault: &'a Vault,
     events: BTreeMap<String, Option<Events>>,
 }
 
-impl Reports<'_> {
+fn recorded(stamp: Option<&str>) -> Option<&str> {
+    stamp
+        .filter(|s| s.as_bytes().get(16) == Some(&b'f'))
+        .and_then(|s| s.get(32..40))
+}
+
+pub(super) fn incident_key(scope: Scope, cause: &str, effect: &str) -> String {
+    SourceLines::claim_identity(scope, cause, effect)
+        .finalize()
+        .to_hex()[..8]
+        .to_owned()
+}
+
+impl<'a> Reports<'a> {
+    fn new(vault: &'a Vault, authored: &'a Authored) -> Self {
+        Self {
+            vault,
+            authored,
+            events: BTreeMap::new(),
+        }
+    }
+
+    // An observation in a second report may already own a continuation.
+    // Its ID neither authorizes the preceding hop nor rules out a duplicate.
+    // All cited endpoints must share an incident. As with local copies,
+    // omitting a citation cannot remove the other endpoint's identity.
+    fn check_reports(&mut self, inputs: &Points, pairs: &BTreeSet<Pair>) -> Result<()> {
+        let mut reports = HashMap::<_, Vec<_>>::new();
+        for (a, b) in pairs {
+            let Some((x, y)) = inputs.get(a).zip(inputs.get(b)) else {
+                continue;
+            };
+            let (first, other) = if x.sources.is_empty() { (y, x) } else { (x, y) };
+            if !first.sources.is_empty() {
+                reports
+                    .entry(pair(&x.label, &y.label))
+                    .or_default()
+                    .push((first, other));
+            }
+        }
+        if reports.is_empty() {
+            return Ok(());
+        }
+        let prior = self.numbered(
+            &reports.keys().collect::<Vec<_>>(),
+            None,
+            |notes, labels| {
+                let mut seen = BTreeSet::new();
+                for (x, y) in reports.get(labels).into_iter().flatten() {
+                    let first = x
+                        .sources
+                        .iter()
+                        .map(|s| notes.scope(s))
+                        .filter(|s| s.numbered())
+                        .collect::<BTreeSet<_>>();
+                    if y.sources.is_empty() {
+                        seen.extend(first);
+                    } else {
+                        seen.extend(
+                            y.sources
+                                .iter()
+                                .map(|s| notes.scope(s))
+                                .filter(|s| first.contains(s)),
+                        );
+                    }
+                }
+                seen
+            },
+        )?;
+        if prior.is_empty() {
+            Ok(())
+        } else {
+            Err(protected())
+        }
+    }
+
+    // A signature binds the original ordered labels and incident even when
+    // one of the reports has since been replaced. For unstamped claims both
+    // original observations must still refer to the same numbered incident.
+    fn numbered(
+        &mut self,
+        labels: &[&Pair],
+        pending: Option<PendingClaims<'_>>,
+        mut requested: impl FnMut(&mut Self, &Pair) -> BTreeSet<Scope>,
+    ) -> Result<Incidents> {
+        let claims = self.vault.report_candidates(labels, pending)?;
+        let points = self.vault.claim_points(claims.keys())?;
+        let mut incidents = HashMap::new();
+        let mut keys = HashMap::new();
+        let mut matched = Incidents::new();
+        for ((e, c), incident) in claims {
+            let Some((effect, cause)) = points.get(&e).zip(points.get(&c)) else {
+                continue;
+            };
+            let labels = pair(&cause.label, &effect.label);
+            let scopes = incidents
+                .entry(labels)
+                .or_insert_with_key(|labels| requested(self, labels));
+            if scopes.is_empty() {
+                continue;
+            }
+            let event = if let Some(expected) = incident.as_deref() {
+                let signed = keys
+                    .entry((&cause.content, &effect.content))
+                    .or_insert_with(|| {
+                        scopes
+                            .iter()
+                            .map(|&s| (incident_key(s, &cause.content, &effect.content), s))
+                            .collect::<HashMap<_, _>>()
+                    });
+                signed.get(expected).copied()
+            } else if let Some((x, y)) = effect.sources.first().zip(cause.sources.first()) {
+                let old = self.scope(x);
+                (scopes.contains(&old) && old.same_incident(self.scope(y))).then_some(old)
+            } else {
+                None
+            };
+            if let Some(event) = event {
+                matched
+                    .entry(((effect.label.clone(), cause.label.clone()), event))
+                    .or_default()
+                    .push((e, c));
+            }
+        }
+        Ok(matched)
+    }
+
     fn scope(&mut self, src: &str) -> Scope {
         let (path, first, last) = bounds(src);
         if !path.starts_with("sources/") || last == usize::MAX {
@@ -523,7 +830,10 @@ impl Reports<'_> {
         }
         let events = self.events.entry(path.into()).or_insert_with(|| {
             let data = std::fs::read_to_string(self.vault.mutation_path(path).ok()?).ok()?;
-            Some(SourceLines::for_path(&data.lines().collect::<Vec<_>>(), path).events)
+            let lines: Vec<_> = data.trim_start_matches('\u{feff}').lines().collect();
+            Some(Events::index(&super::structure::Structure::for_path(
+                &lines, path,
+            )))
         });
         events
             .as_ref()
@@ -533,10 +843,23 @@ impl Reports<'_> {
 
     fn same_incident(
         &mut self,
+        pair: &Pair,
         inputs: [Option<&Point>; 2],
         prior: [&Point; 2],
         matched: [bool; 2],
     ) -> bool {
+        // Prefer the recorded incident. The author can now describe a
+        // different event or have removed that passage entirely.
+        if let Some(expected) = self.authored[pair].as_deref() {
+            let mut signed = |src: &String| {
+                let scope = self.scope(src);
+                scope.numbered()
+                    && incident_key(scope, &prior[1].content, &prior[0].content) == expected
+            };
+            return (0..2).all(|i| {
+                matched[i] || inputs[i].is_some_and(|n| n.sources.iter().any(&mut signed))
+            });
+        }
         let mut scope = |i: usize| {
             let old = prior[i].sources.first()?;
             let original = self.scope(old);
@@ -545,8 +868,10 @@ impl Reports<'_> {
             }
             let mut current = Scope::default();
             for src in &inputs[i]?.sources {
-                if matched[1 - i] || bounds(src).0 == bounds(old).0 {
-                    current.include(self.scope(src));
+                let cited = self.scope(src);
+                if matched[1 - i] || bounds(src).0 == bounds(old).0 || original.same_incident(cited)
+                {
+                    current.include(cited);
                 }
             }
             (!original.conflicts(current)).then_some(current)

@@ -1300,6 +1300,308 @@ fn a_denial_in_the_other_note_blocks_only_the_new_continuation() -> Result<()> {
     Ok(())
 }
 
+const OBSERVATION: &str = "甲厂事故 125：保护停机。";
+const PRESSURE: &str = "甲厂事故 125：水压下降。";
+const STATEMENT: &str = "甲厂事故 125：水压下降导致保护停机。";
+
+fn propose_statement(desk: &Desktop, cause: &str, effect: &str, text: &str) -> Result<Value> {
+    let job = select(desk, "stop.md", text)?;
+    let mut node = point(effect, EFFECT);
+    node["edges"] = json!([{"relation":"causes","target":cause}]);
+    let result =
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[node]}}))?;
+    let row = &result["result"]["review"][0];
+    assert_eq!(row["cause"]["id"], cause, "{result}");
+    assert_eq!(row["effect"]["id"], effect);
+    Ok(row.clone())
+}
+
+fn passages(desk: &Desktop, row: &Value) -> Result<Value> {
+    Ok(
+        desk.send(json!({"action":"review_passages","reason":row["reason"],"token":row["id"]}))?
+            ["result"]
+            .take(),
+    )
+}
+
+#[test]
+fn review_requires_the_entire_statement_even_when_it_shares_the_observation_line() -> Result<()> {
+    for (prefix, line, repeats) in [
+        ("", 1, 30),
+        ("甲厂事故 125：保护停机。\n", 2, 30),
+        ("甲厂事故 125：保护停机。\n", 2, 500),
+    ] {
+        let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+        let statement = format!(
+            "甲厂事故 125：{}水压下降导致保护停机。",
+            "现场记录已经归档。".repeat(repeats)
+        );
+        let row = propose_statement(&desk, &cause, &effect, &format!("{prefix}{statement}"))?;
+        assert!(!row.to_string().contains("已经归档"));
+        let detail = passages(&desk, &row)?;
+        assert_eq!(detail["changes"], json!([]));
+        let visible = statement.chars().count() <= 4096;
+        assert_eq!(detail["complete"], visible);
+        let quote = &detail["passages"][format!("sources/Inbox/stop.md#L{line}")];
+        if visible {
+            assert_eq!(quote, &statement);
+        } else {
+            assert!(quote.is_null());
+        }
+        let result = desk.send(
+            json!({"action":"resolve_cause","token":row["id"],"decision":"keep","confirmed":true}),
+        );
+        assert_eq!(result.is_ok(), visible);
+    }
+    Ok(())
+}
+
+fn kept_statement() -> Result<(Desktop, String, String)> {
+    let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+    let row = propose_statement(
+        &desk,
+        &cause,
+        &effect,
+        &format!("{OBSERVATION}\n{STATEMENT}"),
+    )?;
+    desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"keep"}))?;
+    Ok((desk, cause, effect))
+}
+
+fn refresh_point(desk: &Desktop, file: &str, text: &str, node: Value) -> Result<()> {
+    let job = select(desk, file, text)?;
+    desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[node]}}))?;
+    Ok(())
+}
+
+#[test]
+fn a_missing_statement_does_not_move_an_observation_or_authorize_another_incident() -> Result<()> {
+    for replacement in [
+        OBSERVATION.to_owned(),
+        format!("{OBSERVATION}\n{}", STATEMENT.replace("125", "126")),
+        OBSERVATION.replace("125", "126"),
+        format!("{}\n{STATEMENT}", OBSERVATION.replace("125", "126")),
+    ] {
+        let (desk, _, effect) = kept_statement()?;
+        refresh_point(&desk, "stop.md", &replacement, point(&effect, EFFECT))?;
+        for rebuild in [false, true] {
+            if rebuild {
+                desk.bridge
+                    .dispatch_current("rebuild_active_vault_index", json!({}))?;
+            }
+            let row = desk.send(json!({"action":"status"}))?["result"]["review"][0].take();
+            assert_eq!(
+                row["effect"]["sources"],
+                json!(["sources/Inbox/stop.md#L1"])
+            );
+            let detail = passages(&desk, &row)?;
+            let quotes = &detail["passages"];
+            assert_eq!(quotes["sources/Inbox/pressure.md#L1"], PRESSURE);
+            assert_eq!(
+                quotes["sources/Inbox/stop.md#L1"],
+                replacement.lines().next().unwrap()
+            );
+            assert_eq!(
+                quotes["sources/Inbox/stop.md#L2"],
+                json!(replacement.lines().nth(1).filter(|s| *s == STATEMENT))
+            );
+            assert_eq!(detail["complete"], false, "{replacement}");
+            assert!(row["id"].is_string());
+            assert!(desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"keep","confirmed":true})).is_err());
+            assert_eq!(
+                desk.send(json!({"action":"preview"}))?["result"]["links"],
+                json!([])
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn keeping_a_disputed_crossing_still_requires_its_moved_statement() -> Result<()> {
+    let denial = "甲厂事故 125：水压下降与保护停机无关。";
+    let moved = format!("{OBSERVATION}\n说明。\n{STATEMENT}");
+    for (file, change) in [
+        ("pressure.md", "sources/Inbox/pressure.md#L2"),
+        ("stop.md", "sources/Inbox/stop.md#L4"),
+    ] {
+        let (desk, cause, effect) = kept_statement()?;
+        refresh_point(&desk, "stop.md", &moved, point(&effect, EFFECT))?;
+        let (base, node, removed) = if file == "stop.md" {
+            (
+                moved.as_str(),
+                point(&effect, EFFECT),
+                format!("{OBSERVATION}\n{denial}"),
+            )
+        } else {
+            (PRESSURE, point(&cause, CAUSE), OBSERVATION.to_owned())
+        };
+        refresh_point(&desk, file, &format!("{base}\n{denial}"), node)?;
+        let row = desk.send(json!({"action":"status"}))?["result"]["review"][0].take();
+        let detail = passages(&desk, &row)?;
+        assert_eq!(detail["complete"], true);
+        assert_eq!(detail["changes"], json!([change]));
+        assert_eq!(detail["passages"][change], denial);
+        assert_eq!(detail["passages"]["sources/Inbox/stop.md#L1"], OBSERVATION);
+        assert_eq!(detail["passages"]["sources/Inbox/stop.md#L3"], STATEMENT);
+        let mut keep = json!({"action":"resolve_cause","token":row["id"],"decision":"keep"});
+        assert!(desk.send(keep.clone()).is_err());
+        keep["confirmed"] = json!(true);
+        desk.send(keep)?;
+        let links = || -> Result<Value> {
+            Ok(desk.send(json!({"action":"preview"}))?["result"]["links"].take())
+        };
+        assert_eq!(links()?[0]["relation"], "causes");
+        desk.bridge.with_controller(|wb| {
+            Ok(wb.vault.as_mut().unwrap().save_source_document(
+                "sources/Inbox/stop.md",
+                &removed,
+                None,
+                "editor-cm6",
+            )?)
+        })?;
+        assert_eq!(links()?, json!([]));
+        refresh_point(&desk, "stop.md", &removed, point(&effect, EFFECT))?;
+        let row = desk.send(json!({"action":"status"}))?["result"]["review"][0].take();
+        assert_eq!(passages(&desk, &row)?["complete"], false);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_third_account_cannot_publish_a_cross_note_claim_awaiting_or_after_review() -> Result<()> {
+    for decision in ["pending", "failed", "moved", "keep", "withdraw"] {
+        let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+        let row = propose_statement(
+            &desk,
+            &cause,
+            &effect,
+            &format!("{OBSERVATION}\n{STATEMENT}"),
+        )?;
+        if decision == "failed" {
+            let job = select(&desk, "pressure.md", &format!("{PRESSURE}\n补充说明。"))?;
+            desk.send(json!({"action":"fail","token":job["token"],"reason":"invalid"}))?;
+        } else if decision == "moved" {
+            desk.bridge.with_controller(|wb| {
+                Ok(wb.vault.as_mut().unwrap().save_source_document(
+                    "sources/Inbox/pressure.md",
+                    &format!("说明。\n{PRESSURE}"),
+                    None,
+                    "editor-cm6",
+                )?)
+            })?;
+        } else if decision != "pending" {
+            desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":decision}))?;
+        }
+        if decision == "withdraw" {
+            // This statement was never an active edge. Its first decision
+            // must still identify the incident after both notes are edited.
+            desk.bridge.with_controller(|wb| {
+                let v = wb.vault.as_mut().unwrap();
+                for file in ["pressure.md", "stop.md"] {
+                    let path = format!("sources/Inbox/{file}");
+                    v.save_source_document(&path, "原文已归档。", None, "editor-cm6")?;
+                }
+                v.rebuild()?;
+                Ok(())
+            })?;
+        }
+        let job = select(&desk, "again.md", STATEMENT)?;
+        let nodes = chain(&[CAUSE, EFFECT]);
+        let r =
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":nodes}}))?;
+        let review = r["result"]["review"].as_array().unwrap();
+        if matches!(decision, "failed" | "moved") {
+            let held = review.iter().find(|r| r["cause"]["id"] == cause).unwrap();
+            assert_eq!(held["effect"]["id"], effect);
+            assert!(held["id"].is_null());
+        } else if decision == "pending" {
+            assert_eq!(review.len(), 1);
+            assert_eq!(review[0], row);
+        } else {
+            assert!(review.is_empty(), "{decision} {review:?}");
+        }
+        desk.bridge.with_controller(|wb| {
+            let v = wb.vault.as_ref().unwrap();
+            let nodes = v.organizer_graph()?;
+            assert_eq!(
+                nodes
+                    .iter()
+                    .filter(|n| n.content == CAUSE || n.content == EFFECT)
+                    .count(),
+                2,
+                "{decision}"
+            );
+            assert_eq!(
+                v.db()
+                    .find_downstream_dependent_nodes("main", &cause)?
+                    .contains(&effect),
+                decision == "keep"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn an_old_cause_id_or_a_new_search_hit_cannot_bypass_a_cross_note_decision() -> Result<()> {
+    for decision in ["pending", "keep", "withdraw"] {
+        let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+        let row = propose_statement(
+            &desk,
+            &cause,
+            &effect,
+            &format!("{OBSERVATION}\n{STATEMENT}"),
+        )?;
+        if decision != "pending" {
+            desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":decision}))?;
+        }
+        let job = select(&desk, "direct.md", STATEMENT)?;
+        let mut n = point("copy", EFFECT);
+        n["edges"] = json!([{"relation":"causes","target":cause}]);
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[n]}}))?;
+        assert!(
+            desk.send(json!({"action":"poll"}))?["result"]["job"].is_null(),
+            "{decision}"
+        );
+
+        // A second extraction supplies only a new observation. The search
+        // phase can still propose the old step with a different result ID.
+        let job = select(&desk, "indexed.md", STATEMENT)?;
+        let mut n = point("result", "保护 停机");
+        n["concepts"] = json!([CAUSE]);
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[n]}}))?;
+        let link = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+        assert_eq!(link["phase"], "link");
+        let duplicate = point_id(&link, "保护 停机");
+        let mut requested = false;
+        let votes: Vec<_> = link["pairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pair| {
+                if pair == &json!([cause, duplicate]) || pair == &json!([duplicate, cause]) {
+                    requested = true;
+                    json!({"from":duplicate,"target":cause,"relation":"causes"})
+                } else {
+                    json!({"from":pair[0],"target":pair[1],"relation":"none"})
+                }
+            })
+            .collect();
+        assert!(requested);
+        desk.send(json!({"action":"apply","token":link["token"],"proposal":{"decisions":votes}}))?;
+        desk.bridge.with_controller(|wb| {
+            let v = wb.vault.as_ref().unwrap();
+            let active = v.db().find_downstream_dependent_nodes("main", &cause)?;
+            assert_eq!(active.contains(&effect), decision == "keep");
+            assert!(!active.iter().any(|id| id == duplicate), "{decision}");
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_new_direct_statement_can_be_decided_without_another_model_batch() -> Result<()> {
     for (old, decision) in [

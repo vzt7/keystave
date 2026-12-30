@@ -171,7 +171,7 @@ export const I18N_EN: Record<string, string> = {
   "organizer.change": "Disputed passage",
   "organizer.report": "Additional report",
   "organizer.disputedJoin": "The source disputes this causal link. Check the correction before connecting.",
-  "organizer.incomplete": "A passage is missing or too long to show. Open the source to check it before confirming.",
+  "organizer.incomplete": "A passage is missing, is too long to show, or refers to a different event. Open the sources to check.",
   "organizer.overrideWarning": "Keeping this link restores it for inference. Confirm that you have read the disputed passages.",
   "organizer.override": "Keep despite correction",
   "organizer.causeKeep": "Keep causal link",

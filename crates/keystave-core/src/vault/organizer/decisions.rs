@@ -45,6 +45,10 @@ pub struct OrganizerCauseReview {
     #[serde(default)]
     pub deferred: bool,
     pub revision: String,
+    /// Shared numbered event at verification, even if the citations later move.
+    /// This identifies a pending question and grants no authority to answer it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident: Option<String>,
     pub line_start: usize,
     pub line_end: usize,
     pub decision: CorrectionDecision,
@@ -85,6 +89,7 @@ impl OrganizerCauseReview {
             effect: effect.into(),
             cause: cause.into(),
             revision: String::new(),
+            incident: None,
             line_start: line,
             line_end: line,
             decision: CorrectionDecision::Uncertain,
@@ -195,26 +200,38 @@ impl Changes {
                             last,
                             denial: Option<(usize, &str)>| {
             let (first, last) = denial.map_or((first, last), |(line, _)| (line, line));
-            let mut hash = sections.identity(first, last, &cause.id, &effect.id);
-            if let Some((_, sentence)) = denial {
-                hash.update(sentence.as_bytes());
-            } else if assertions
-                .write_facts(
-                    &mut hash,
-                    first,
-                    last,
-                    (&cause.content, &effect.content),
-                    first,
-                )
-                .is_none()
-            {
+            use super::assertions::Captions;
+            let receipt = |mode: Captions| {
+                let mut hash = sections.identity(first, last, &cause.id, &effect.id);
+                if let Some((_, sentence)) = denial {
+                    hash.update(mode.body(sentence).as_bytes());
+                } else {
+                    assertions.write_facts(
+                        &mut hash,
+                        first,
+                        last,
+                        (&cause.content, &effect.content),
+                        first,
+                        mode,
+                    )?;
+                }
+                Some(hash.finalize().to_hex().to_string())
+            };
+            let Some(key) = receipt(Captions::Current) else {
                 return true;
-            }
-            let key = hash.finalize().to_hex().to_string();
+            };
             let seen = state.denials.contains(&key);
             changes.denials.insert(key);
             if seen || state.denials.is_empty() {
                 return seen;
+            }
+            if (denial.is_some() || assertions.has_previous(first, last))
+                && Captions::LEGACY
+                    .into_iter()
+                    .filter_map(receipt)
+                    .any(|key| state.denials.contains(&key))
+            {
+                return true;
             }
             // Older checkpoints stored either a normalized sentence or a
             // hash of the original citation. Match literal and visible rows
@@ -229,10 +246,13 @@ impl Changes {
                 raw.update(line.trim().as_bytes());
                 prose.update(visible.trim().as_bytes());
             }
-            denial.is_some_and(|(_, s)| state.denials.contains(&digest(s.as_bytes())))
-                || [raw, prose]
-                    .iter()
-                    .any(|h| state.denials.contains(h.finalize().to_hex().as_str()))
+            denial.is_some_and(|(_, s)| {
+                state
+                    .denials
+                    .contains(&digest(Captions::Single.body(s).as_bytes()))
+            }) || [raw, prose]
+                .iter()
+                .any(|h| state.denials.contains(h.finalize().to_hex().as_str()))
         };
         for c in scope.corrections {
             let pair = (resolve(&c.from), resolve(&c.target));

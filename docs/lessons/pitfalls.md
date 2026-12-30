@@ -444,6 +444,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-92] Lost continuations
 ### [PIT-94] Lost decisions on pause
 ### [PIT-110] Wrong review excerpts
+### [PIT-111] Lost proposals
 - Rebuild and undo in `cause_review.rs`.
 
 ### [PIT-101] Split writes

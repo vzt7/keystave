@@ -2,7 +2,7 @@
 //! projected hold nor a hand-written marker grants ownership of a point.
 use super::super::OrganizerCauseReview;
 use super::{fingerprint, Cases, OrganizerState, Result, Vault};
-use crate::ast::CauseStatus;
+use crate::ast::{CauseStatus, EdgeRelation};
 use std::collections::{BTreeMap, BTreeSet};
 
 const PROJECTION: &str = "projection:";
@@ -160,7 +160,11 @@ impl Vault {
                 effects.extend(state.pending_undo.keys().cloned());
                 by_source.insert(
                     state.path.as_str(),
-                    (&mut state.fingerprints, &mut state.pending_undo),
+                    (
+                        &mut state.fingerprints,
+                        &mut state.pending_undo,
+                        &mut state.undo_nominations,
+                    ),
                 );
             }
         }
@@ -180,7 +184,7 @@ impl Vault {
             let case: String = row.get(2)?;
             let Some(hash) = by_source
                 .get(path.as_str())
-                .and_then(|(known, _)| known.get(&id))
+                .and_then(|(known, ..)| known.get(&id))
             else {
                 continue;
             };
@@ -199,7 +203,7 @@ impl Vault {
             let Some((path, _)) = node.sources.first().and_then(|s| s.rsplit_once("#L")) else {
                 continue;
             };
-            let Some((fingerprints, undo)) = by_source.get_mut(path) else {
+            let Some((fingerprints, undo, nominations)) = by_source.get_mut(path) else {
                 continue;
             };
             let Some(current) = fingerprints.get_mut(&effect) else {
@@ -208,6 +212,7 @@ impl Vault {
             let Some(hash) = fingerprint(&node, path, &case)? else {
                 continue;
             };
+            let reviews = restored.get_mut(&effect).unwrap();
             if *current != hash {
                 let Some(known) = undo.get_mut(&effect) else {
                     continue;
@@ -217,6 +222,18 @@ impl Vault {
                 }
                 if known.is_empty() {
                     undo.remove(&effect);
+                }
+                // Several decisions on this effect can be undone between
+                // observations. The restored author tells us which remain.
+                if let Some(claims) = nominations.get_mut(&effect) {
+                    let reopened = claims.extract_if(.., |claim| {
+                        !node.has_edge(EdgeRelation::Causes, &claim.cause)
+                            && !node.inactive_causes.iter().any(|r| r.cause == claim.cause)
+                    });
+                    reviews.extend(reopened.map(|claim| (path.to_owned(), claim)));
+                    if claims.is_empty() {
+                        nominations.remove(&effect);
+                    }
                 }
                 *current = hash;
                 undone.insert(effect.clone(), path.to_owned());
@@ -228,10 +245,7 @@ impl Vault {
             {
                 let mut claim = OrganizerCauseReview::pending(&effect, &item.cause, 0);
                 claim.revision = item.revision;
-                restored
-                    .get_mut(&effect)
-                    .unwrap()
-                    .push((path.to_owned(), claim));
+                reviews.push((path.to_owned(), claim));
             }
         }
         Ok(restored)

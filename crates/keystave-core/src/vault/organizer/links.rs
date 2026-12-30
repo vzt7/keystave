@@ -962,6 +962,14 @@ impl Vault {
                     .or_default()
                     .insert(state.fingerprints[effect].clone());
             }
+            for (claim, _) in decisions.iter().filter(|(c, _)| !c.suspended) {
+                let state = next.get_mut(paths[claim.effect.as_str()]).unwrap();
+                state
+                    .undo_nominations
+                    .entry(claim.effect.clone())
+                    .or_default()
+                    .push(claim.clone());
+            }
             if !updates.is_empty() {
                 let mut grouped = BTreeMap::<String, Vec<_>>::new();
                 let mut touched = BTreeMap::new();

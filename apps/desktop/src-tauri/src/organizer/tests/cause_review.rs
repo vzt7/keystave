@@ -1855,6 +1855,119 @@ fn a_pending_statement_moves_with_its_report_but_cannot_borrow_another_incident(
 }
 
 #[test]
+fn undo_restores_a_direct_statement_only_while_both_notes_support_it() -> Result<()> {
+    for (prior, reverse) in [("none", false), ("links", false), ("links", true)] {
+        for text in [STATEMENT.to_owned(), format!("{OBSERVATION}\n{STATEMENT}")] {
+            let (mut desk, cause, effect) =
+                proposed_relation(PRESSURE, OBSERVATION, reverse, prior)?;
+            let mut row = propose_statement(&desk, &cause, &effect, &text)?;
+            let before = fs::read(desk.root.join(GRAPH))?;
+            for decision in ["keep", "withdraw"] {
+                let request =
+                    json!({"action":"resolve_cause","token":row["id"],"decision":decision});
+                assert_eq!(desk.send(request.clone())?["result"]["review"], json!([]));
+                // No desktop undo callback and no in-memory queue to replay.
+                Vault::open(&desk.root)?.undo()?;
+                desk.bridge = TauriHostBridge::open_workspace(
+                    desk.temp.path().join("home"),
+                    Some(&desk.root),
+                    900,
+                    600,
+                )?;
+                assert_eq!(fs::read(desk.root.join(GRAPH))?, before);
+                let restored = desk.send(json!({"action":"status"}))?["result"]["review"].take();
+                assert_eq!(
+                    restored.as_array().unwrap().len(),
+                    1,
+                    "{prior} {decision} {text}"
+                );
+                assert!(restored[0]["id"].is_string());
+                assert_ne!(row["id"], restored[0]["id"]);
+                row["id"] = restored[0]["id"].clone();
+                assert_eq!(row, restored[0]);
+                assert!(desk.send(request).is_err());
+                assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+            }
+            desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"keep"}))?;
+            fs::write(
+                desk.root.join("Inbox/pressure.md"),
+                format!("{PRESSURE}\n甲厂事故 125 更正：水压下降与保护停机无关。"),
+            )?;
+            Vault::open(&desk.root)?.undo()?;
+            assert_eq!(
+                desk.send(json!({"action":"status"}))?["result"]["review"],
+                json!([])
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn consecutive_undos_restore_all_proposals_for_one_effect_without_polling() -> Result<()> {
+    for poll_between in [false, true] {
+        let desk = Desktop::new();
+        fs::create_dir_all(desk.root.join("Inbox"))?;
+        desk.bridge
+            .dispatch_current("configure_byok_provider", provider())?;
+        desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+        refresh_point(&desk, "pressure.md", PRESSURE, point("a", CAUSE))?;
+        refresh_point(
+            &desk,
+            "voltage.md",
+            "甲厂事故 125：电压下降。",
+            point("b", "电压下降"),
+        )?;
+        let job = select(&desk, "stop.md", OBSERVATION)?;
+        let edges = [CAUSE, "电压下降"]
+            .map(|name| json!({"target":point_id(&job, name),"relation":"causes"}));
+        let mut node = point("effect", EFFECT);
+        node["edges"] = json!(edges);
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[node]}}))?;
+        let link = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+        let votes: Vec<_> = link["pairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| json!({"from":p[0],"target":p[1],"relation":"none"}))
+            .collect();
+        desk.send(json!({"action":"apply","token":link["token"],"proposal":{"decisions":votes}}))?;
+        node["key"] = json!(point_id(&link, EFFECT));
+        let text = format!("{OBSERVATION}\n{STATEMENT}\n甲厂事故 125：电压下降导致保护停机。");
+        refresh_point(&desk, "stop.md", &text, node)?;
+        let rows = || -> Result<Vec<Value>> {
+            let status = desk.send(json!({"action":"status"}))?;
+            Ok(status["result"]["review"].as_array().unwrap().clone())
+        };
+        let before = rows()?;
+        assert_eq!(before.len(), 2);
+        for decision in ["keep", "withdraw"] {
+            desk.send(
+                json!({"action":"resolve_cause","token":rows()?[0]["id"],"decision":decision}),
+            )?;
+        }
+        Vault::open(&desk.root)?.undo()?;
+        if poll_between {
+            let restored = rows()?;
+            assert_eq!(restored.len(), 1);
+            assert_eq!(restored[0]["cause"], before[1]["cause"]);
+        }
+        Vault::open(&desk.root)?.undo()?;
+        let restored = rows()?;
+        assert_eq!(restored.len(), 2);
+        for prior in before {
+            let current = restored
+                .iter()
+                .find(|r| r["cause"] == prior["cause"])
+                .unwrap();
+            assert!(current["id"].is_string());
+            assert_ne!(current["id"], prior["id"]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_sandbox_cannot_launder_a_withdrawal_during_tool_promotion() -> Result<()> {
     for conclusion in [EFFECT, "启用备用泵"] {
         let (desk, cause, _) = proposed("水压下降与保护停机无关。")?;

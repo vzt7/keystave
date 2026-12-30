@@ -35,7 +35,7 @@ pub struct OrganizerEvidence<'a> {
     pub peer: &'a dyn Fn(&str) -> Option<&'a OrganizerState>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrganizerCauseReview {
     pub effect: String,
     pub cause: String,

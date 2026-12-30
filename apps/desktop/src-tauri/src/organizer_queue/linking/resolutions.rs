@@ -486,8 +486,11 @@ impl Queue {
             });
         }
         let mut changed = !undone.is_empty();
-        for (owner, claim) in changes.into_values().flatten() {
+        for (owner, claim) in Reviews::checked_claims(vault, changes.into_values().flatten())? {
             let k = key(&claim.effect, &claim.cause);
+            if !self.progress.linking.actionable(&k, &claim) {
+                continue;
+            }
             if let Some(f) = old
                 .remove(&k)
                 .filter(|f| f.claim.revision == claim.revision)

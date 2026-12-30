@@ -121,6 +121,10 @@ pub struct OrganizerState {
     // recover ownership after undo. A new extraction retires these hashes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pending_undo: BTreeMap<String, BTreeSet<String>>,
+    // New directed statements have no pending marker in the prior Markdown.
+    // Keep them by effect. Only pending_undo can authenticate a restored author.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    undo_nominations: BTreeMap<String, Vec<OrganizerCauseReview>>,
 }
 
 impl OrganizerState {
@@ -1110,6 +1114,7 @@ impl Vault {
         }
         if next.source_digest != source_digest {
             next.pending_undo.clear();
+            next.undo_nominations.clear();
         }
         next.denials = changes.denials;
         next.omitted = omitted;

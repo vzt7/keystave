@@ -21,6 +21,11 @@ pub(super) struct Evidence {
     passages: BTreeMap<String, Passage>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ranges: BTreeMap<String, String>,
+    // A new extraction can change a point without replacing its old
+    // cross-note claim. Keep just the original revision while it differs.
+    // None records a missing original, never an invitation to sign new text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    prior_observations: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -88,9 +93,15 @@ impl OrganizerState {
     /// Digest of the cited evidence, independent of its physical line numbers.
     /// Missing for an omitted point or a pre-index checkpoint.
     pub fn passage_revision(&self, id: &str) -> Option<&str> {
+        self.evidence.as_ref()?.revision(id)
+    }
+
+    fn original_observation(&self, id: &str) -> Option<&str> {
         let evidence = self.evidence.as_ref()?;
-        let passage = evidence.passages.get(evidence.ranges.get(id)?)?;
-        Some(passage.revision.as_deref().unwrap_or(&passage.first))
+        evidence
+            .prior_observations
+            .get(id)
+            .map_or_else(|| evidence.revision(id), Option::as_deref)
     }
 }
 
@@ -101,6 +112,9 @@ pub(super) enum ProofText<'a> {
     Literal(&'a str),
     Historical(super::assertions::Captions),
     Visible(Option<&'a str>),
+    /// A point is still the same observation when another line disputes
+    /// the relationship. Only the claim stamp records the dispute.
+    Observation,
 }
 
 fn visible_observation(text: &str) -> Hash {
@@ -491,13 +505,18 @@ impl<'a> SourceLines<'a> {
         })
     }
 
-    pub(super) fn checkpoint(self, cases: &Cases, omitted: &BTreeSet<String>) -> Result<Evidence> {
+    pub(super) fn checkpoint(
+        self,
+        cases: &Cases,
+        state: &OrganizerState,
+        vault: &Vault,
+    ) -> Result<Evidence> {
         let mut counts = BTreeMap::new();
         let mut passages = BTreeMap::new();
         let mut ranges = BTreeMap::new();
         let rows = std::cell::OnceCell::new();
         for (id, (_, node)) in &cases.nodes {
-            if omitted.contains(id) {
+            if state.omitted.contains(id) {
                 continue;
             }
             let range = anchor(&node.sources[0])?;
@@ -533,12 +552,21 @@ impl<'a> SourceLines<'a> {
                 }
             }
         }
-        Ok(Evidence {
+        let mut next = Evidence {
             digest: self.digest,
             counts,
             passages,
             ranges,
-        })
+            prior_observations: BTreeMap::new(),
+        };
+        for id in vault.legacy_observations(state.path())? {
+            let original = state.original_observation(&id);
+            if original != next.revision(&id) {
+                next.prior_observations
+                    .insert(id, original.map(str::to_owned));
+            }
+        }
+        Ok(next)
     }
 
     fn physical(&self, span: std::ops::Range<usize>) -> Result<String> {
@@ -557,6 +585,11 @@ impl<'a> SourceLines<'a> {
 }
 
 impl Evidence {
+    fn revision(&self, id: &str) -> Option<&str> {
+        let passage = self.passages.get(self.ranges.get(id)?)?;
+        Some(passage.revision.as_deref().unwrap_or(&passage.first))
+    }
+
     // Sparse counts are authoritative only at the checkpoint's own boundaries.
     pub(super) fn adjacent(&self, a: &str, b: &str) -> bool {
         let span = |id: &str| self.ordinals(self.ranges.get(id)?).ok();
@@ -652,7 +685,7 @@ impl OrganizerResult {
         }
         self.state.path = path.to_owned();
         self.state.source_digest = source_digest;
-        self.state.evidence = Some(lines.checkpoint(cases, &self.state.omitted)?);
+        self.state.evidence = Some(lines.checkpoint(cases, &self.state, vault)?);
         Ok(())
     }
 }
@@ -712,6 +745,15 @@ fn changed_event(before: &str, after: &str) -> bool {
 }
 
 impl Verified {
+    // A historical observation needs both a verified current location and
+    // the same passage that was present before any re-extraction.
+    pub(super) fn original_anchor(&self, state: &OrganizerState, id: &str) -> Option<&str> {
+        if state.passage_revision(id)? != state.original_observation(id)? {
+            return None;
+        }
+        anchor(self.citations.get(id)?).ok()
+    }
+
     // IDs and an unchanged edge are insufficient if its labels trade
     // places, collapse or change to other events in the same passage.
     // Restrict literal substitution checks to extractive labels. A normal
@@ -959,7 +1001,7 @@ impl SourceLines<'_> {
         let mode = match format {
             ProofText::Historical(mode) => mode,
             ProofText::Literal(_) => super::assertions::Captions::Single,
-            ProofText::Visible(_) => super::assertions::Captions::Current,
+            ProofText::Visible(_) | ProofText::Observation => super::assertions::Captions::Current,
         };
         let (pivot, landmark, qualified) = if legacy {
             if self.structure.restricted[first - 1] {
@@ -982,12 +1024,13 @@ impl SourceLines<'_> {
         // Bind disputed proposals to their actual contrary evidence. A
         // provider cannot sign a human acceptance, and deleting the denial
         // cannot make an unrelated endpoint match the original proposal.
-        let disputes = assertions.disputes(cause, effect, first, mode);
-        for text in disputes {
-            let stance = if adjudicated { "confirmed" } else { "disputed" };
-            hash.update(stance.as_bytes())
-                .update(&[0])
-                .update(text.as_bytes());
+        if !matches!(format, ProofText::Observation) {
+            for text in assertions.disputes(cause, effect, first, mode) {
+                let stance = if adjudicated { "confirmed" } else { "disputed" };
+                hash.update(stance.as_bytes())
+                    .update(&[0])
+                    .update(text.as_bytes());
+            }
         }
         let offset = pivot - span.start;
         let proof = format!(

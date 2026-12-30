@@ -28,7 +28,14 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
     (
         "cause_points",
         &[
-            "id", "path", "case_id", "anchor", "identity", "moved_at", "label",
+            "id",
+            "path",
+            "case_id",
+            "anchor",
+            "identity",
+            "moved_at",
+            "label",
+            "proof_version",
         ],
     ),
     (
@@ -426,6 +433,11 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
     // Current stamps bind the complete event at write time. A suspended
     // current claim does not need a historical migration on every poll.
     let primary = "bound_lhs IS NULL AND (substr(lhs,17,1)<'f' OR substr(rhs,17,1)<'f')";
+    // Early V5 signed a borrowed claim (bit 26) without signing its
+    // observation. Only cross-note pairs need a checkpoint for that point.
+    let observation = "blocked!=0 AND bound_lhs IS NULL AND (
+        (length(lhs)=64 AND substr(lhs,17,2) GLOB 'f[4-7c-f]') OR
+        (length(rhs)=64 AND substr(rhs,17,2) GLOB 'f[4-7c-f]'))";
     let report = "binding IS NULL AND substr(stamp,17,1)<'f'";
     conn.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS cases_to_sync ON cases(case_id) WHERE content_hash='';
@@ -439,7 +451,6 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
            effect TEXT NOT NULL REFERENCES cause_points(id) ON DELETE CASCADE,
            cause TEXT NOT NULL, rhs TEXT, PRIMARY KEY(effect,cause)
          ) WITHOUT ROWID;
-         CREATE INDEX IF NOT EXISTS cause_reservations_cause ON cause_reservations(cause);
          CREATE TABLE IF NOT EXISTS cause_sources (
            cause TEXT NOT NULL,effect TEXT NOT NULL,path TEXT NOT NULL,
            anchor TEXT NOT NULL,stamp TEXT NOT NULL,status INTEGER NOT NULL DEFAULT 0,binding TEXT,
@@ -457,9 +468,14 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS cause_proofs_blocked ON cause_proofs(effect,cause) WHERE blocked != 0;
          DROP INDEX IF EXISTS cause_proofs_unverified;
          CREATE INDEX IF NOT EXISTS cause_proofs_pending_v5 ON cause_proofs(effect,cause) WHERE {primary};
+         CREATE INDEX IF NOT EXISTS cause_proofs_pending_observation ON cause_proofs(effect,cause) WHERE {observation};
          CREATE INDEX IF NOT EXISTS cause_sources_pending_v5 ON cause_sources(effect,cause) WHERE {report};
-         CREATE VIEW IF NOT EXISTS unbound_causes AS
+         DROP VIEW IF EXISTS unbound_causes;
+         CREATE VIEW unbound_causes AS
            SELECT cause,effect FROM cause_proofs WHERE {primary}
+           UNION ALL SELECT p.cause,p.effect FROM cause_proofs p
+             CROSS JOIN cause_points a ON a.id=p.cause CROSS JOIN cause_points b ON b.id=p.effect
+             WHERE {observation} AND a.path!=b.path
            UNION ALL SELECT s.cause,s.effect FROM cause_sources s WHERE {report}
              AND EXISTS (SELECT 1 FROM cause_proofs p WHERE p.cause=s.cause AND p.effect=s.effect);
          CREATE VIEW IF NOT EXISTS organizer_edges AS
@@ -469,8 +485,19 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
     ))?;
     ensure_additive_column_in_tx(conn, "cause_reservations", "rhs", "TEXT")?;
     ensure_additive_column_in_tx(conn, "cause_points", "label", "TEXT NOT NULL DEFAULT ''")?;
+    // Older writers replace the endpoints but cannot say which proofs
+    // they understood. Only a current parser can mark a case as read.
+    ensure_additive_column_in_tx(
+        conn,
+        "cause_points",
+        "proof_version",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     conn.execute_batch(
         "DROP INDEX IF EXISTS cause_points_label;
+         DROP INDEX IF EXISTS cause_reservations_cause;
+         CREATE INDEX IF NOT EXISTS cause_reservations_by_cause ON cause_reservations(cause);
+         CREATE INDEX IF NOT EXISTS cause_points_unread ON cause_points(case_id) WHERE proof_version=0;
          CREATE INDEX IF NOT EXISTS cause_points_by_label ON cause_points(label,path);",
     )?;
     ensure_additive_column_in_tx(conn, "cause_points", "moved_at", "INTEGER")?;
@@ -505,8 +532,11 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         )?;
     }
     ensure_project_revision(conn)?;
-    let reservations = table_columns(conn, "cause_reservations")?.is_empty()
-        || table_missing_column(conn, "cause_points", "label")?;
+    let missing_claims = !table_columns(conn, "cause_reservations")?.contains("rhs")
+        || table_missing_column(conn, "cause_points", "label")?
+        || !conn
+            .prepare("SELECT 1 FROM sqlite_schema WHERE name='cause_reservations_by_cause'")?
+            .exists([])?;
     let migrate_anchors = legacy || table_missing_column(conn, "cause_points", "anchor")?;
     let split = table_missing_column(conn, "cause_proofs", "bound_lhs")?;
     let old_scope: bool = conn.query_row(
@@ -584,11 +614,11 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
              WHERE e.branch_id='main' AND e.relation='CAUSES';",
         )?;
     }
-    if reservations && tables_match(conn, true, true)? {
-        // Inactive causes exist only in Markdown on older projects.
-        // Re-index their topic files once. The empty hash survives a crash.
+    if missing_claims && tables_match(conn, true, true)? {
+        // If only part of the projection was replaced, the endpoint
+        // version may have survived even though its claims did not.
         conn.execute(
-            "UPDATE cases SET content_hash='' WHERE case_id IN (SELECT case_id FROM cause_points)",
+            "UPDATE cause_points SET proof_version=0 WHERE proof_version!=0",
             [],
         )?;
     }
@@ -651,8 +681,10 @@ fn has_source_index(conn: &Connection) -> Result<bool> {
 pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
     Ok(has_source_index(conn)?
         && conn.query_row(
-            "SELECT count(*)=4 FROM sqlite_schema
-             WHERE name IN ('cause_points_by_label','unbound_causes','cause_proofs_pending_v5','cause_sources_pending_v5')",
+            "SELECT count(*)=7 FROM sqlite_schema
+             WHERE name IN ('cause_points_unread','cause_reservations_by_cause','cause_points_by_label',
+                            'unbound_causes','cause_proofs_pending_v5','cause_sources_pending_v5',
+                            'cause_proofs_pending_observation')",
             [],
             |r| r.get::<_, bool>(0),
         )?
@@ -679,6 +711,24 @@ impl GraphDb {
     pub(crate) fn check_index_version(&self) -> Result<()> {
         writable_version(&self.conn)?;
         Ok(())
+    }
+
+    /// Called under the writer lock. A full rebuild by an older client
+    /// can replace the schema while this connection is still open.
+    pub(crate) fn unread_proof_cases(&self) -> Result<Vec<String>> {
+        if !self
+            .conn
+            .prepare_cached("SELECT 1 FROM sqlite_schema WHERE name='cause_points_unread'")?
+            .exists([])?
+        {
+            apply_additive_column_upgrades(&self.conn)?;
+        }
+        let mut query = self.conn.prepare_cached(
+            "SELECT DISTINCT c.file_path FROM cause_points p CROSS JOIN cases c
+                ON c.case_id=p.case_id WHERE p.proof_version=0",
+        )?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub(crate) fn reset_derived_schema(&self, mode: &crate::mode::ModeSchema) -> Result<()> {

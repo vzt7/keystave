@@ -215,19 +215,28 @@ impl GraphDb {
         mode_schema: &ModeSchema,
     ) -> Result<bool> {
         let case_id = &doc.frontmatter.case_id;
-        let existing: Option<(String, String)> = self
+        // A file hash identifies the bytes, not the parser that read them.
+        let existing: Option<(String, String, bool)> = self
             .conn
-            .prepare_cached("SELECT file_path, content_hash FROM cases WHERE case_id = ?1")?
-            .query_row(params![case_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .prepare_cached(
+                "SELECT file_path, content_hash,
+                    EXISTS(SELECT 1 FROM cause_points WHERE case_id=?1 AND proof_version=0)
+                 FROM cases WHERE case_id=?1",
+            )?
+            .query_row(params![case_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .optional()?;
 
-        if let Some((owner, hash)) = &existing {
+        if let Some((owner, hash, unread)) = &existing {
             if owner != rel_file_path {
                 return Err(KeystaveError::InvalidInput(format!(
                     "Duplicate case_id {case_id} in {rel_file_path} and {owner}"
                 )));
             }
-            if hash == content_hash && self.indexed_node_count(case_id, "case")? == doc.nodes.len()
+            if !unread
+                && hash == content_hash
+                && self.indexed_node_count(case_id, "case")? == doc.nodes.len()
             {
                 return Ok(false);
             }
@@ -333,9 +342,17 @@ impl GraphDb {
             let identity = retained.get(&node.id);
             let (path, anchor) = citation.rsplit_once('#').unwrap_or((citation, ""));
             tx.prepare_cached(
-                "INSERT INTO cause_points(id,path,case_id,anchor,identity,label) VALUES (?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO cause_points(id,path,case_id,anchor,identity,label,proof_version)
+                 VALUES (?1,?2,?3,?4,?5,?6,1)",
             )?
-            .execute(params![node.id, path, case_id, anchor, identity, crate::ast::summary_text(&node.content)])?;
+            .execute(params![
+                node.id,
+                path,
+                case_id,
+                anchor,
+                identity,
+                crate::ast::summary_text(&node.content)
+            ])?;
             for item in &node.inactive_causes {
                 let rhs = node.cause_proofs.get(&item.cause).map(|s| &s[1]);
                 tx.prepare_cached(

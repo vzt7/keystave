@@ -136,6 +136,8 @@ pub(super) struct Cases {
     pub nodes: BTreeMap<String, (String, AstNode)>,
     pub adjudicated: BTreeSet<(String, String)>,
     pub witnesses: BTreeMap<(String, String), [String; 2]>,
+    /// Verified live citations that differ from the authored locations.
+    pub(super) observations: BTreeMap<String, String>,
 }
 
 impl Cases {

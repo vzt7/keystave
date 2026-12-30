@@ -6,8 +6,8 @@ use super::{
     invalid,
     links::pair,
     occurrences::{Events, Scope},
-    Cases, OrganizerContextNode, OrganizerHistory, OrganizerProposal, OrganizerState,
-    PendingClaims, Result, SourceLines, Vault, MARKER,
+    Cases, OrganizerContextNode, OrganizerHistory, OrganizerProposal, PendingClaims, Result,
+    SourceLines, Vault, MARKER,
 };
 use crate::ast::{source_line_bounds, summary_text, CauseStatus, EdgePolarity, ParsedCaseDoc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -543,7 +543,7 @@ impl Vault {
         &self,
         proposal: &'a OrganizerProposal,
         events: &Events,
-        state: &OrganizerState,
+        owns: impl Fn(&str, &str) -> bool,
         context: &BTreeMap<&str, &OrganizerContextNode>,
         history: &OrganizerHistory,
     ) -> Result<Repeats<'a>> {
@@ -562,9 +562,6 @@ impl Vault {
         let mut batch = ReportBatch::default();
         for n in &proposal.nodes {
             let (scope, effect) = points[n.key.as_str()];
-            if !scope.numbered() {
-                continue;
-            }
             for edge in &n.edges {
                 let target = edge.target.as_str();
                 let (other, cause) = if let Some(&point) = points.get(target) {
@@ -583,12 +580,10 @@ impl Vault {
                     }
                     (notes.scope(src), old.content.as_str())
                 };
-                if scope.same_incident(other) {
-                    batch.insert((target, n.key.as_str()), (cause, effect), scope);
-                }
+                batch.insert((target, n.key.as_str()), (cause, effect), [other, scope]);
             }
         }
-        batch.find(&mut notes, Some(state), Some(history.pending))
+        batch.find(&mut notes, owns, Some(history.pending))
     }
 }
 
@@ -599,17 +594,35 @@ type Hop<'a> = (&'a str, &'a str);
 #[derive(Default)]
 pub(super) struct ReportBatch<'a> {
     scopes: HashMap<Pair, BTreeSet<Scope>>,
-    hops: Vec<(Hop<'a>, Pair, Scope)>,
+    hops: Vec<(Hop<'a>, Pair, Scope, bool)>,
 }
 
 impl<'a> ReportBatch<'a> {
-    pub(super) fn insert(&mut self, ids: Hop<'a>, (cause, effect): Hop<'_>, scope: Scope) {
+    /// Keep all occurrences for extraction. A link batch can nominate
+    /// only the first crossing of a given incident and endpoint pair.
+    pub(super) fn insert(
+        &mut self,
+        ids: Hop<'a>,
+        (cause, effect): Hop<'_>,
+        [left, right]: [Scope; 2],
+    ) -> bool {
+        // Either endpoint can still identify a prior decision after the other
+        // note loses its number. Only two matching reports can add evidence.
+        let Some(scope) = [left, right].into_iter().find(|s| s.numbered()) else {
+            return true;
+        };
+        if !left.compatible_report(right) {
+            return true;
+        }
         let labels = (summary_text(effect), summary_text(cause));
-        self.scopes
+        let first = self
+            .scopes
             .entry(pair(&labels.0, &labels.1))
             .or_default()
             .insert(scope);
-        self.hops.push((ids, labels, scope));
+        self.hops
+            .push((ids, labels, scope, left.same_incident(right)));
+        first
     }
 
     pub(super) fn crossings(
@@ -617,13 +630,17 @@ impl<'a> ReportBatch<'a> {
         vault: &Vault,
         pending: Option<PendingClaims>,
     ) -> Result<Repeats<'a>> {
-        self.find(&mut Reports::new(vault, &Authored::new()), None, pending)
+        self.find(
+            &mut Reports::new(vault, &Authored::new()),
+            |_, _| false,
+            pending,
+        )
     }
 
     fn find(
         self,
         notes: &mut Reports,
-        state: Option<&OrganizerState>,
+        owns: impl Fn(&str, &str) -> bool,
         pending: Option<PendingClaims>,
     ) -> Result<Repeats<'a>> {
         if self.hops.is_empty() {
@@ -635,17 +652,19 @@ impl<'a> ReportBatch<'a> {
             |_, key| self.scopes.get(key).cloned().unwrap_or_default(),
         )?;
         let mut repeated = Repeats::new();
-        for (keys, labels, scope) in self.hops {
+        for (keys, labels, scope, confirmed) in self.hops {
             let requested = (labels, scope);
             if let Some(prior) = claims.get(&requested) {
                 // A crossing and the author's local step can have the same
                 // labels. Only the author may reconcile that original step.
-                if !state.is_some_and(|s| {
-                    prior.iter().any(|(e, c)| {
-                        s.fingerprints.contains_key(e) && s.fingerprints.contains_key(c)
-                    })
-                }) {
-                    repeated.insert(keys, (prior.len() == 1).then(|| prior[0].clone()));
+                if !prior
+                    .iter()
+                    .any(|(e, c)| owns(keys.0, c) && owns(keys.1, e))
+                {
+                    repeated.insert(
+                        keys,
+                        (confirmed && prior.len() == 1).then(|| prior[0].clone()),
+                    );
                 }
             } else {
                 let ((e, c), scope) = requested;

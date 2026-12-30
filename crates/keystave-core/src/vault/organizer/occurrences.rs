@@ -179,11 +179,19 @@ impl<'a> Reports<'a> {
         reports
     }
 
-    pub(super) fn lookup(
+    // Decide ownership and allocate IDs with the same precedence. A
+    // distinct occurrence with no prior ID cannot fall back to another
+    // incident just because its summary matches.
+    pub(super) fn resolve(
         &self,
-        n: &OrganizerNode,
-    ) -> Option<(usize, Option<&'a OrganizerContextNode>)> {
-        self.occurrences.get(n.key.as_str()).copied()
+        node: &OrganizerNode,
+        explicit: Option<&'a OrganizerContextNode>,
+        by_text: Option<&'a OrganizerContextNode>,
+    ) -> (Option<usize>, Option<&'a OrganizerContextNode>) {
+        match self.occurrences.get(node.key.as_str()) {
+            Some(&(group, prior)) => (Some(group), explicit.or(prior)),
+            None => (None, explicit.or(by_text)),
+        }
     }
 }
 
@@ -305,8 +313,8 @@ impl Vault {
         &self,
         proposal: &'a OrganizerProposal,
         by_text: &mut BTreeMap<(String, &str), &'a OrganizerContextNode>,
-        context: &'a [OrganizerContextNode],
-        state: &OrganizerState,
+        by_id: &BTreeMap<&'a str, &'a OrganizerContextNode>,
+        reports: &Reports<'a>,
         events: &Events,
         history: &super::OrganizerHistory<'_>,
     ) -> Result<Occurrences<'a>> {
@@ -318,12 +326,16 @@ impl Vault {
             .nodes
             .iter()
             .filter_map(|n| {
-                let item = by_text.get(&(normalize_kind(&n.kind), n.content.trim()))?;
-                Some((n.key.as_str(), item.id.as_str()))
+                let known = by_id.get(n.key.as_str()).copied();
+                let same = by_text
+                    .get(&(normalize_kind(&n.kind), n.content.trim()))
+                    .copied();
+                let (_, matched) = reports.resolve(n, known, same);
+                Some((n.key.as_str(), matched?.id.as_str()))
             })
             .collect();
-        let by_id: BTreeMap<_, _> = context.iter().map(|n| (n.id.as_str(), n)).collect();
-        result.reported = self.repeated_claims(proposal, events, state, &by_id, history)?;
+        let owns = |key: &str, id: &str| matches.get(key) == Some(&id) && by_id[id].owned;
+        result.reported = self.repeated_claims(proposal, events, owns, by_id, history)?;
         if matches.is_empty() {
             return Ok(result);
         }
@@ -332,7 +344,7 @@ impl Vault {
         // direction by its index, never pair up all equal-text candidates.
         let labels: BTreeSet<_> = matches.values().copied().collect();
         let mut label = BTreeMap::new();
-        for n in context.iter().filter(|n| !n.owned) {
+        for n in by_id.values().copied().filter(|n| !n.owned) {
             if let Some(first) = by_text.get(&(n.kind.clone(), &n.content)) {
                 if labels.contains(first.id.as_str()) {
                     label.insert(n.id.as_str(), first.id.as_str());
@@ -345,7 +357,7 @@ impl Vault {
         let scope::Comparison {
             mut excluded,
             confirmed,
-        } = events.compare_reports(&label, &by_id, &matches, proposal, history);
+        } = events.compare_reports(&label, by_id, &matches, proposal, history);
         // Authorship survives suspension and withdrawal. Match a new account
         // just like a repeat, before selecting local endpoints for extensions.
         let mut replacements = BTreeMap::new();
@@ -391,9 +403,7 @@ impl Vault {
         // available for nomination even while its proof is on hold. The
         // active graph is checked separately when the handoff is approved.
         let boundary = |id: &str| replacements.contains_key(id);
-        matches.retain(|key, id| {
-            boundary(id) || !by_id[id].owned && !state.fingerprints.contains_key(*key)
-        });
+        matches.retain(|_, id| boundary(id) || !by_id[id].owned);
         if matches.is_empty() {
             return Ok(result);
         }
@@ -571,7 +581,7 @@ impl Vault {
                 }) {
                     continue;
                 }
-                if let Some(ids) = existing_path(&hops, &choices, &known, &by_id, &excluded) {
+                if let Some(ids) = existing_path(&hops, &choices, &known, by_id, &excluded) {
                     replacements.extend(ids);
                     continue;
                 }

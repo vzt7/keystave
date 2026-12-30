@@ -326,20 +326,14 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-34] Sandbox writes reach main or lose edges
 - Keep branch routing and [edge checks](../arch/storage-and-bitemporal.md) inside Core. Guarded by `upsert_guards.rs`.
 
-### [PIT-35] A falsification, capture or new case dated a day unrelated to it
-- **Cause**: Hardcoded fallback dates backdated undated writes and corrupted `as_of_time` history.
-- **Rule**: Stamp undated writes with `keystave_core::local_today()` (and `localDateString()` in the HUD, never UTC `toISOString()`) ([storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
-- **Guard**: `write_dates.rs` (core & renderer) and `workbench.test.ts` PIT-35 tests.
+### [PIT-35] Backdated writes
+- Hardcoded defaults corrupt `as_of_time`. Use `keystave_core::local_today()` and HUD `localDateString()`. UTC `toISOString()` can shift the day. See `write_dates.rs` in Core and renderer and `workbench.test.ts`.
 
-### [PIT-36] The time scrubber shows what had happened, not what was known
-- Missing transaction times and live statuses in past slices distorted history.
-- Stamp `recorded_at` with `resolve_recorded_at`. Use [Core calendar days and transitions](../arch/storage-and-bitemporal.md#4-bi-temporal-queries--non-destructive-stale-cascade) for visibility and status.
-- Guards include `write_dates.rs`, `scene_view.rs`, `history_slices.rs` and `workbench.test.ts`.
+### [PIT-36] Past slices use live status
+- Set `recorded_at` with `resolve_recorded_at`. Use [calendar days and transitions](../arch/storage-and-bitemporal.md#4-bi-temporal-queries--non-destructive-stale-cascade) for visibility and status. See `write_dates.rs`, `scene_view.rs`, `history_slices.rs` and `workbench.test.ts`.
 
-### [PIT-37] A write with no target lands in the starter sample
-- **Cause**: Untargeted writes fell back to sample IDs (`2025-w-partnership`, `#f-101`, `#prin-001`).
-- **Rule**: Use `WorkbenchController::implicit_target_case` (open case → first case → inbox) for cases only; leave missing pivots/citations/derivations empty and refuse branchless what-if commands ([storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
-- **Guard**: `implicit_targets.rs`, `lib.rs`, and `workbench.test.ts` PIT-37 tests.
+### [PIT-37] Untargeted writes reach the starter sample
+- `WorkbenchController::implicit_target_case` picks open case → first case → inbox for cases only. Leave missing pivots, citations and derivations empty. Reject branchless What-If commands. See `implicit_targets.rs`, `lib.rs` and `workbench.test.ts`.
 
 ### [PIT-38] A file saved in another editor never reaches the canvas
 - A second process can index a file before its watcher event arrives. A zero sync count says nothing about the displayed scene.
@@ -451,7 +445,18 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-103] Indirect writes
 ### [PIT-104] Detached copies
 ### [PIT-105] Reusing a continuation
-- Test tool copies, undo and promotion in `upsert_guards.rs`, `organizer_attestations.rs` and `cause_review.rs`.
+- Test copies, undo and promotion in `upsert_guards.rs`, `organizer_attestations.rs` and `cause_review.rs`.
+
+### [PIT-107] Missing proof on upgrade
+- Replay legacy indexes before extraction. See `organizer_attestations.rs` and `organizer_causality.rs`.
 
 ### [PIT-102] Stale recommendations
 - Recheck the statement and both notes. See `cause_review.rs`.
+
+### [PIT-112] Reworded endpoints escape decisions
+- Resolve IDs before granting local ownership. See `organizer_occurrences.rs`.
+
+### [PIT-113] A statement masks a changed observation
+### [PIT-114] Corrections duplicate a reviewed claim
+### [PIT-115] Deleting same-line support allows approval
+- Verify each observation, the statement and prior decisions in `organizer_corrections.rs` and `cause_review.rs`.

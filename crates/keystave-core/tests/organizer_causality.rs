@@ -2,7 +2,10 @@
 use std::fs;
 
 use keystave_core::{
-    vault::{OrganizerEdge, OrganizerNode, OrganizerProposal},
+    vault::{
+        organizer_revision, CorrectionDecision, OrganizerCauseReview, OrganizerEdge, OrganizerNode,
+        OrganizerProposal, OrganizerState,
+    },
     Vault,
 };
 
@@ -334,6 +337,188 @@ fn formatting_never_authorizes_a_downgrade_or_weakens_freshness_checks() {
             .relation,
         "links"
     );
+}
+
+fn decide(
+    v: &mut Vault,
+    states: impl IntoIterator<Item = OrganizerState>,
+    review: OrganizerCauseReview,
+    keep: bool,
+) -> keystave_core::Result<()> {
+    let states = states
+        .into_iter()
+        .map(|s| (s.path().to_owned(), s))
+        .collect();
+    let versions = v
+        .organizer_graph()?
+        .iter()
+        .map(|n| (n.id.clone(), organizer_revision(n)))
+        .collect();
+    v.resolve_organizer_links(&states, &versions, &[], &[], &[(review, keep)])?;
+    Ok(())
+}
+
+#[test]
+fn an_old_writer_cannot_erase_a_separate_statement() -> keystave_core::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut v = Vault::init_bare(tmp.path())?;
+    let other = "sources/valve.md";
+    let source = "甲厂事故125：阀门堵塞。";
+    let result = "甲厂事故125：水压下降。\n甲厂事故125：阀门堵塞导致水压下降。";
+    v.create_source_document(other, source)?;
+    v.create_source_document(PATH, result)?;
+    let a = v.apply_organizer(other, source, &Default::default(), chain(&["valve"]))?;
+    let b = v.apply_organizer(PATH, result, &Default::default(), chain(&["pressure"]))?;
+    let ids = [a.aliases["valve"].as_str(), b.aliases["pressure"].as_str()];
+    let claim = OrganizerCauseReview {
+        cause: ids[0].into(),
+        effect: ids[1].into(),
+        suspended: false,
+        deferred: false,
+        decision: CorrectionDecision::Confirm,
+        line_start: 2,
+        line_end: 2,
+        revision: String::new(),
+        incident: None,
+        summary: String::new(),
+    };
+    decide(&mut v, [a.state, b.state], claim, true)?;
+    let proof = |v: &Vault| {
+        v.db()
+            .connection()
+            .query_row("SELECT lhs,rhs FROM cause_proofs", [], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+    };
+    let signed = proof(&v)?;
+    assert!(signed.1.contains('+'));
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let original = fs::read(&file)?;
+    // The old parser drops the compound proof, yet the case hash still matches.
+    // A rebuild also drops the version column even if the vault remains open.
+    for (rebuild, reopen) in [(true, true), (true, false), (false, false)] {
+        v.db().connection().execute_batch(
+            "DELETE FROM edges WHERE relation='CAUSES';
+             UPDATE cause_proofs SET lhs='', rhs='', blocked=1;
+             UPDATE cause_points SET proof_version=0;",
+        )?;
+        if rebuild {
+            v.db().connection().execute_batch(
+                "DROP INDEX cause_points_unread;
+                 ALTER TABLE cause_points DROP COLUMN proof_version;",
+            )?;
+        }
+        if reopen {
+            v = Vault::open(tmp.path())?;
+        } else {
+            // An unrelated write must see the same baseline as a fresh opener.
+            let path = format!("sources/unrelated-{rebuild}.md");
+            v.create_source_document(&path, "交接班")?;
+        }
+        assert_eq!(proof(&v)?, signed);
+        assert_path(&v, &ids);
+        assert_eq!(fs::read(&file)?, original);
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_replay_recovers_withdrawals_before_extraction() -> keystave_core::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut v = Vault::init_bare(tmp.path())?;
+    let note = "甲厂事故125：阀门堵塞导致水压下降。";
+    let disputed = format!("{note}\n甲厂事故125：阀门堵塞与水压下降无关。");
+    let proposal = || chain(&["valve", "pressure"]);
+    v.create_source_document(PATH, &disputed)?;
+    let held = v.apply_organizer(PATH, &disputed, &Default::default(), proposal())?;
+    let review = v.organizer_projected_reviews()?.pop().unwrap().1;
+    decide(&mut v, [held.state], review, false)?;
+    // Only the signed withdrawal in the case still identifies this incident.
+    v.save_source_document(PATH, "原始记录已归档。", None, "editor-cm6")?;
+    v.rebuild()?;
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let before = fs::read_to_string(&file)?;
+
+    let receipt = |vault: &Vault| {
+        vault
+            .db()
+            .connection()
+            .query_row("SELECT rhs FROM cause_reservations", [], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+    };
+    let legacy_write = |vault: &Vault| {
+        vault.db().connection().execute_batch(
+            "UPDATE cause_points SET proof_version=0;
+             INSERT OR REPLACE INTO cause_reservations(effect,cause)
+             SELECT effect,cause FROM cause_reservations;",
+        )
+    };
+    let signed = receipt(&v)?;
+    assert!(signed.as_ref().is_some_and(|s| !s.is_empty()));
+
+    // An earlier upgrade added the column without replaying the Markdown.
+    v.db().connection().execute_batch(
+        "DROP INDEX IF EXISTS cause_reservations_by_cause;
+         DROP INDEX IF EXISTS cause_reservations_cause;
+         UPDATE cause_reservations SET rhs='';",
+    )?;
+    fs::write(&file, [0xff])?;
+    assert!(Vault::open(tmp.path()).is_err());
+    assert_ne!(receipt(&v)?, signed);
+    fs::write(&file, &before)?;
+
+    v = Vault::open(tmp.path())?;
+    assert_eq!(receipt(&v)?, signed);
+    // An unfamiliar proof can also stop an earlier parser before it
+    // sees the source and withdrawal. There is no reservation to inspect.
+    v.db().connection().execute_batch(
+        "DROP INDEX cause_points_unread;
+         ALTER TABLE cause_points DROP COLUMN proof_version;
+         UPDATE cause_points SET path='' WHERE id IN (SELECT effect FROM cause_reservations);
+         DELETE FROM cause_reservations;",
+    )?;
+    // A parser upgrade should not touch unrelated Markdown.
+    let unrelated = file.with_file_name("manual.md");
+    fs::write(&unrelated, [0xff])?;
+    v = Vault::open(tmp.path())?;
+    assert_eq!(receipt(&v)?, signed);
+    fs::remove_file(unrelated)?;
+    for (path, reopen) in [("sources/second.md", true), ("sources/third.md", false)] {
+        v.create_source_document(path, note)?;
+        // An older writer can re-index this case using only its two IDs
+        // even after the schema upgrade. Test both open and live sync.
+        legacy_write(&v)?;
+        assert_eq!(receipt(&v)?, None);
+        if reopen {
+            v = Vault::open(tmp.path())?;
+            assert_eq!(receipt(&v)?, signed);
+        }
+        let result = v.apply_organizer(path, note, &Default::default(), proposal())?;
+        assert_eq!((result.node_ids.len(), result.edges), (0, 0));
+        assert_eq!(receipt(&v)?, signed);
+        v.rebuild()?;
+        v = Vault::open(tmp.path())?;
+        assert_eq!(fs::read_to_string(&file)?, before);
+        assert_eq!(v.organizer_graph()?.len(), 2);
+    }
+
+    // No evidence can be recovered if it was never written.
+    let unsigned = before
+        .lines()
+        .filter(|l| !l.contains("@cause-proof"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&file, &unsigned)?;
+    v.sync_all()?;
+    legacy_write(&v)?;
+    v = Vault::open(tmp.path())?;
+    let revision = v.db().project_revision()?;
+    v = Vault::open(tmp.path())?;
+    assert_eq!(v.db().project_revision()?, revision);
+    assert_eq!(receipt(&v)?, None);
+    assert_eq!(fs::read_to_string(&file)?, unsigned);
+    Ok(())
 }
 
 #[test]

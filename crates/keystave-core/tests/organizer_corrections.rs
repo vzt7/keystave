@@ -860,18 +860,19 @@ fn a_nested_subject_binds_both_the_observation_and_the_direct_statement() {
     }
 }
 
-#[test]
-fn a_reviewed_statement_moves_independently_of_its_observation() {
+type States = std::collections::BTreeMap<String, keystave_core::vault::OrganizerState>;
+
+fn accept_statement(
+    v: &mut Vault,
+    first: &str,
+    source: &str,
+    line: usize,
+) -> (String, String, States) {
     use keystave_core::vault::{CorrectionDecision, OrganizerCauseReview};
 
-    let (_tmp, mut v) = fixture();
     let path = "sources/stop.md";
-    let first = "甲厂事故 125：水压下降。";
-    let last = "甲厂事故 125：保护停机。";
-    let support = "甲厂事故 125：水压下降导致保护停机。";
-    let source = format!("{last}\n{support}");
-    let a = start(&mut v, PATH, first, vec![n("a", "水压下降", 1, "")]);
-    let b = start(&mut v, path, &source, vec![n("b", "保护停机", 1, "")]);
+    let a = start(v, PATH, first, vec![n("a", "水压下降", 1, "")]);
+    let b = start(v, path, source, vec![n("b", "保护停机", 1, "")]);
     let (cause, effect) = (&a.aliases["a"], &b.aliases["b"]);
     let claim = OrganizerCauseReview {
         cause: cause.clone(),
@@ -879,8 +880,8 @@ fn a_reviewed_statement_moves_independently_of_its_observation() {
         suspended: false,
         deferred: false,
         decision: CorrectionDecision::Confirm,
-        line_start: 2,
-        line_end: 2,
+        line_start: line,
+        line_end: line,
         revision: String::new(),
         incident: None,
         summary: String::new(),
@@ -891,14 +892,158 @@ fn a_reviewed_statement_moves_independently_of_its_observation() {
         .iter()
         .map(|p| (p.id.clone(), organizer_revision(p)))
         .collect();
-    v.resolve_organizer_links(
-        &[(PATH.into(), a.state), (path.into(), b.state)].into(),
-        &versions,
-        &[],
-        &[],
-        &[(claim, true)],
-    )
-    .unwrap();
+    let states = v
+        .resolve_organizer_links(
+            &[(PATH.into(), a.state), (path.into(), b.state)].into(),
+            &versions,
+            &[],
+            &[],
+            &[(claim, true)],
+        )
+        .unwrap();
+    (cause.clone(), effect.clone(), states)
+}
+
+#[test]
+fn early_v5_needs_the_archived_observation_and_original_claim_to_bind() {
+    let (tmp, mut v) = fixture();
+    let path = "sources/stop.md";
+    let first = "甲厂事故 125：北区供水站：水压下降。";
+    let observation = "甲厂事故 125：北区供水站：保护停机。";
+    let claim = "甲厂事故 125：北区供水站：水压下降导致保护停机。";
+    let source = format!("{observation}\n{claim}");
+    let (cause, effect, mut states) = accept_statement(&mut v, first, &source, 2);
+    // Recreate the old single-stamp case and its matching host checkpoint.
+    let case: String = v
+        .db()
+        .connection()
+        .query_row(
+            "SELECT case_id FROM cause_points WHERE id=?1",
+            [&effect],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let file = tmp.path().join(format!(".keystave/cases/{case}.md"));
+    let raw = fs::read_to_string(&file).unwrap();
+    let mut node = keystave_core::parse_case_markdown(&raw)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .find(|n| n.id == effect)
+        .unwrap();
+    let full = node.cause_proofs[&cause][1].clone();
+    let (old, _) = full.split_once('+').unwrap();
+    let legacy = raw.replace(&full, old);
+    fs::write(&file, &legacy).unwrap();
+    v.rebuild().unwrap();
+    assert!(v.needs_organizer_history().unwrap());
+    assert!(v.db().grounds_of("main", &effect).unwrap().is_empty());
+    assert!(
+        !v.organizer_review_evidence(&effect, &cause, None, |p| {
+            Some(if p == PATH { first } else { &source })
+        })
+        .unwrap()
+        .complete
+    );
+    // A checkpoint for a different case revision must never authorize it.
+    assert!(!v.verify_organizer_history(states.values()).unwrap());
+    node.cause_proofs.get_mut(&cause).unwrap()[1] = old.to_owned();
+    node.line_number = 0;
+    node.sources[0] = "#L1".into();
+    let mut checkpoint = serde_json::to_value(&states[path]).unwrap();
+    checkpoint["fingerprints"][&effect] = blake3::hash(&serde_json::to_vec(&(case, node)).unwrap())
+        .to_hex()
+        .to_string()
+        .into();
+    states.insert(
+        path.to_owned(),
+        serde_json::from_value(checkpoint.clone()).unwrap(),
+    );
+    let reextract = |v: &mut Vault, states: &mut States, text: &str| {
+        let updated = v
+            .apply_organizer(
+                path,
+                text,
+                &states[path],
+                OrganizerProposal {
+                    nodes: vec![n(&effect, "保护停机", 1, "")],
+                },
+            )
+            .unwrap();
+        let persisted = serde_json::to_vec(&updated.state).unwrap();
+        states.insert(path.into(), serde_json::from_slice(&persisted).unwrap());
+        v.rebuild().unwrap();
+        v.verify_organizer_history(states.values()).unwrap()
+    };
+    // A new extraction cannot manufacture the missing original.
+    let mut missing = states.clone();
+    checkpoint["evidence"] = serde_json::Value::Null;
+    missing.insert(path.into(), serde_json::from_value(checkpoint).unwrap());
+    assert!(!reextract(&mut v, &mut missing, &source));
+    for altered in [
+        source.replacen("保护停机", "没有发生保护停机", 1),
+        source.replacen("保护停机", "水泵异响", 1),
+        source.replace("水压下降导致", "温度升高导致"),
+    ] {
+        v.save_source_document(path, &altered, None, "editor-cm6")
+            .unwrap();
+        assert!(
+            !v.verify_organizer_history(states.values()).unwrap(),
+            "{altered}"
+        );
+        assert!(v.needs_organizer_history().unwrap());
+        assert!(v.db().grounds_of("main", &effect).unwrap().is_empty());
+        assert!(
+            !reextract(&mut v, &mut states.clone(), &altered),
+            "{altered}"
+        );
+    }
+    let moved = format!("附注。\n{claim}\n{observation}");
+    v.save_source_document(path, &moved, None, "editor-cm6")
+        .unwrap();
+    assert!(v.verify_organizer_history(states.values()).unwrap());
+    assert!(!v.needs_organizer_history().unwrap());
+    assert_eq!(v.db().grounds_of("main", &effect).unwrap().len(), 1);
+    assert_eq!(
+        v.organizer_candidate(&effect).unwrap().unwrap().sources,
+        [format!("{path}#L3")]
+    );
+    let binding: String = v
+        .db()
+        .connection()
+        .query_row(
+            "SELECT bound_rhs FROM cause_proofs WHERE effect=?1",
+            [&effect],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(binding.split_once(':').unwrap().0, full);
+    let altered = source.replacen("保护停机", "水泵异响", 1);
+    v.save_source_document(path, &altered, None, "editor-cm6")
+        .unwrap();
+    assert!(v.db().grounds_of("main", &effect).unwrap().is_empty());
+    v.rebuild().unwrap();
+    for (text, restored) in [(&altered, false), (&altered, false), (&source, true)] {
+        v.save_source_document(path, text, None, "editor-cm6")
+            .unwrap();
+        assert_eq!(reextract(&mut v, &mut states, text), restored, "{text}");
+        assert_eq!(
+            v.db().grounds_of("main", &effect).unwrap().len(),
+            usize::from(restored)
+        );
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), legacy);
+}
+
+#[test]
+fn a_reviewed_statement_moves_independently_of_its_observation() {
+    let (_tmp, mut v) = fixture();
+    let path = "sources/stop.md";
+    let first = "甲厂事故 125：水压下降。";
+    let last = "甲厂事故 125：保护停机。";
+    let support = "甲厂事故 125：水压下降导致保护停机。";
+    let source = format!("{last}\n{support}");
+    let (cause, effect, _) = &accept_statement(&mut v, first, &source, 2);
     let denial = "甲厂事故 125：水压下降与保护停机无关。";
     let changed = format!("{last}\n{}", support.replace("125", "126"));
     for (text, statement, live) in [
@@ -942,6 +1087,154 @@ fn a_reviewed_statement_moves_independently_of_its_observation() {
 }
 
 #[test]
+fn a_separate_statement_cannot_certify_a_different_observation_in_the_same_incident() {
+    let path = "sources/stop.md";
+    for (old, new) in [
+        ("北区供水站", "南区供水站"),
+        ("生产环境", "测试环境"),
+        ("早班", "夜班"),
+        ("A线", "B线"),
+        ("1号泵", "2号泵"),
+    ] {
+        let (tmp, mut v) = fixture();
+        let first = format!("甲厂事故 125：{old}：水压下降。");
+        let last = format!("甲厂事故 125：{old}：保护停机。");
+        let statement = format!("甲厂事故 125：{old}：水压下降导致保护停机。");
+        let source = format!("{last}\n{statement}");
+        let (cause, effect, _) = &accept_statement(&mut v, &first, &source, 2);
+        for (text, observation, valid) in [
+            (format!("{statement}\n附注。\n{last}"), 3, true),
+            (format!("{}\n{statement}", last.replace(old, new)), 1, false),
+            (format!("{last}\n{}", statement.replace(old, new)), 1, false),
+            (source.replace(old, new), 1, false),
+            (source, 1, true),
+        ] {
+            v.save_source_document(path, &text, None, "editor-cm6")
+                .unwrap();
+            let check = |v: &Vault| {
+                let proof = v
+                    .organizer_review_evidence(effect, cause, None, |p| {
+                        Some(if p == PATH { &first } else { &text })
+                    })
+                    .unwrap();
+                assert_eq!(proof.complete, valid, "{text}");
+                assert_eq!(
+                    v.db().grounds_of("main", effect).unwrap().len(),
+                    usize::from(valid),
+                    "{text}"
+                );
+                let node = v.organizer_candidate(effect).unwrap().unwrap();
+                assert_eq!(node.sources, [format!("{path}#L{observation}")], "{text}");
+            };
+            check(&v);
+            drop(v);
+            v = Vault::open(tmp.path()).unwrap();
+            check(&v);
+            v.rebuild().unwrap();
+            check(&v);
+        }
+    }
+}
+
+#[test]
+fn a_lost_claim_cannot_be_confirmed_from_the_observations_alone() {
+    let path = "sources/stop.md";
+    let first = "甲厂事故 125：水压下降。";
+    let last = "甲厂事故 125：保护停机。";
+    let statement = "甲厂事故 125：水压下降导致保护停机。";
+    for prefix in [String::new(), format!("{last}\n")] {
+        let (_tmp, mut v) = fixture();
+        let source = format!("{prefix}{statement}");
+        let (cause, effect, _) = &accept_statement(&mut v, first, &source, source.lines().count());
+        for (text, complete, live) in [
+            (last.to_owned(), false, false),
+            (
+                format!("{last}\n甲厂事故 125：水压下降与保护停机无关。"),
+                false,
+                false,
+            ),
+            (source.replace("导致", "早于"), false, false),
+            (source.replace("导致", "触发"), true, true),
+            (
+                format!("{source}\n甲厂事故 125：水压下降与保护停机无关。"),
+                true,
+                false,
+            ),
+            (source, true, true),
+        ] {
+            v.save_source_document(path, &text, None, "editor-cm6")
+                .unwrap();
+            for rebuilt in [false, true] {
+                if rebuilt {
+                    v.rebuild().unwrap();
+                }
+                let proof = v
+                    .organizer_review_evidence(effect, cause, None, |p| {
+                        Some(if p == PATH { first } else { text.as_str() })
+                    })
+                    .unwrap();
+                assert_eq!(proof.complete, complete, "{text}");
+                assert_eq!(
+                    v.db().grounds_of("main", effect).unwrap().len(),
+                    usize::from(live),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_denial_at_the_original_line_cannot_replace_the_signed_claim() {
+    let path = "sources/stop.md";
+    let first = "甲厂事故 125：北区供水站：水压下降。";
+    let support = "甲厂事故 125：北区供水站：水压下降导致保护停机。";
+    let denial = "甲厂事故 125：北区供水站：水压下降与保护停机无关。";
+    for (text, can_confirm) in [
+        (denial.replace("北区", "南区"), false),
+        (denial.to_owned(), false),
+        (format!("{support}\n{denial}"), true),
+    ] {
+        let (_tmp, mut v) = fixture();
+        let (cause, effect, mut states) = accept_statement(&mut v, first, support, 1);
+        v.save_source_document(path, &text, None, "editor-cm6")
+            .unwrap();
+        let updated = v
+            .apply_organizer(
+                path,
+                &text,
+                &states[path],
+                OrganizerProposal {
+                    nodes: vec![n(&effect, "保护停机", 1, "")],
+                },
+            )
+            .unwrap();
+        states.insert(path.into(), updated.state);
+        let review = v.organizer_projected_reviews().unwrap().pop().unwrap().1;
+        let proof = v
+            .organizer_review_evidence(&effect, &cause, None, |p| {
+                Some(if p == PATH { first } else { text.as_str() })
+            })
+            .unwrap();
+        assert_eq!(proof.complete, can_confirm, "{text}");
+        assert!(!proof.changes.is_empty(), "{text}");
+        let versions = v
+            .organizer_graph()
+            .unwrap()
+            .iter()
+            .map(|p| (p.id.clone(), organizer_revision(p)))
+            .collect();
+        let verdict = v.resolve_organizer_review(&states, &versions, (review, true), &|_| vec![]);
+        assert_eq!(verdict.is_ok(), can_confirm, "{text} {verdict:?}");
+        v.rebuild().unwrap();
+        assert_eq!(
+            v.db().grounds_of("main", &effect).unwrap().len(),
+            usize::from(can_confirm)
+        );
+    }
+}
+
+#[test]
 fn deleting_a_denial_cannot_supply_the_missing_cross_note_assertion() {
     let (_tmp, mut v) = fixture();
     let path = "sources/stop.md";
@@ -979,6 +1272,16 @@ fn deleting_a_denial_cannot_supply_the_missing_cross_note_assertion() {
         assert!(v.db().grounds_of("main", &link.from).unwrap().is_empty());
         let rows = v.organizer_projected_reviews().unwrap();
         assert_eq!(rows.len(), 1);
+        let proof = v
+            .organizer_review_evidence(&link.from, &link.target, None, |p| {
+                Some(if p == PATH {
+                    "水压下降。"
+                } else {
+                    text.unwrap_or("保护停机。\n更正：水压下降与保护停机无关。")
+                })
+            })
+            .unwrap();
+        assert_eq!(proof.complete, text.is_none());
         assert_eq!(
             rows[0].1.endpoints(),
             (link.from.as_str(), link.target.as_str())

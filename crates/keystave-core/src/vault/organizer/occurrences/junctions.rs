@@ -166,8 +166,8 @@ impl<'a> OrganizerJunctions<'a> {
                 if cause.owned && owners.get(&cause.id) == Some(path) {
                     let owner = state(path);
                     let adjacent = local_span(
-                        (&effect.id, &effect.sources),
-                        (&cause.id, &cause.sources),
+                        (&effect.id, effect.sources.first()),
+                        (&cause.id, cause.sources.first()),
                         owner,
                         None,
                     )
@@ -231,13 +231,13 @@ impl<'a> OrganizerJunctions<'a> {
 // A gap is safe only when both anchors explicitly identify the same
 // incident and their checkpoint proves that it contains no other text.
 fn local_span(
-    (a, sources): (&str, &[String]),
-    (b, others): (&str, &[String]),
+    (a, source): (&str, Option<&String>),
+    (b, peer): (&str, Option<&String>),
     state: Option<&OrganizerState>,
     current: Option<&str>,
 ) -> Option<(usize, usize)> {
-    let (path, range) = sources.first()?.rsplit_once('#')?;
-    let (peer, other) = others.first()?.rsplit_once('#')?;
+    let (path, range) = source?.rsplit_once('#')?;
+    let (peer, other) = peer?.rsplit_once('#')?;
     let (x, y) = crate::vault::source_line_bounds(range, usize::MAX).ok()?;
     let (u, v) = crate::vault::source_line_bounds(other, usize::MAX).ok()?;
     if path != peer {
@@ -270,7 +270,6 @@ impl Cases {
         vault: &super::Vault,
         witnesses: BTreeMap<(String, String), String>,
         states: &BTreeMap<String, OrganizerState>,
-        live: &BTreeMap<&str, Vec<String>>,
         current: &BTreeMap<String, String>,
     ) -> Result<()> {
         if witnesses.is_empty() {
@@ -291,10 +290,6 @@ impl Cases {
                 .get(id)
                 .map(|(_, n)| n)
                 .ok_or_else(|| invalid("missing continuation evidence"))
-        };
-        let sources = |id: &str| {
-            live.get(id)
-                .ok_or_else(|| invalid("missing current citation"))
         };
         for ((effect, cause), via) in witnesses {
             let (a, b, other) = (node(&effect)?, node(&cause)?, node(&via)?);
@@ -328,15 +323,15 @@ impl Cases {
             )
             .ok_or_else(|| invalid("incompatible continuation evidence"))?;
             let (first, last) = local_span(
-                (&end.id, sources(&end.id)?),
-                (&via, sources(&via)?),
+                (&end.id, self.observation(&end.id)),
+                (&via, self.observation(&via)),
                 states.get(path),
                 current.get(path).map(String::as_str),
             )
             .ok_or_else(|| invalid("nonlocal continuation"))?;
             let joined = super::super::freshness::citation(first, last);
-            let single = sources(&point.id)?
-                .first()
+            let single = self
+                .observation(&point.id)
                 .and_then(|s| s.rsplit_once('#'))
                 .filter(|(owner, _)| *owner != path)
                 .ok_or_else(|| invalid("missing other source"))?

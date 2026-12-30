@@ -118,31 +118,6 @@ impl Reviews {
             .filter_map(|k| self.entries.get(k))
     }
 
-    // A restored author establishes ownership, not the truth of a proposed
-    // link. Use the same two-note check after extraction and after undo.
-    fn checked_claims(
-        vault: &Vault,
-        incoming: impl Iterator<Item = (String, OrganizerCauseReview)>,
-    ) -> Result<Vec<(String, OrganizerCauseReview)>> {
-        let claims: Vec<_> = incoming.collect();
-        let mut valid = vault.organizer_nominations(claims.iter().map(|(_, r)| r))?;
-        let mut checked = Vec::with_capacity(claims.len());
-        for (owner, mut claim) in claims {
-            if !claim.suspended {
-                let Some(([_, anchor], incident)) =
-                    valid.remove(&(claim.effect.clone(), claim.cause.clone()))
-                else {
-                    continue;
-                };
-                claim.incident = incident;
-                (claim.line_start, claim.line_end) =
-                    keystave_core::vault::source_line_bounds(&anchor, usize::MAX)?;
-            }
-            checked.push((owner, claim));
-        }
-        Ok(checked)
-    }
-
     pub(in crate::organizer_queue) fn rows<'a>(
         &'a self,
         q: &'a Queue,
@@ -439,6 +414,35 @@ impl Queue {
             .collect()
     }
 
+    // A restored author establishes ownership, not the truth of a proposed
+    // link. Use the same two-note check after extraction and after undo.
+    fn checked_claims(
+        &self,
+        vault: &Vault,
+        incoming: impl Iterator<Item = (String, OrganizerCauseReview)>,
+    ) -> Result<Vec<(String, OrganizerCauseReview)>> {
+        let claims: Vec<_> = incoming.collect();
+        let mut valid = vault.organizer_nominations(
+            claims.iter().map(|(_, r)| r),
+            Some(&|path| self.pending_for(path)),
+        )?;
+        let mut checked = Vec::with_capacity(claims.len());
+        for (owner, mut claim) in claims {
+            if !claim.suspended {
+                let Some(([_, anchor], incident)) =
+                    valid.remove(&(claim.effect.clone(), claim.cause.clone()))
+                else {
+                    continue;
+                };
+                claim.incident = incident;
+                (claim.line_start, claim.line_end) =
+                    keystave_core::vault::source_line_bounds(&anchor, usize::MAX)?;
+            }
+            checked.push((owner, claim));
+        }
+        Ok(checked)
+    }
+
     // CLI, MCP and desktop undo all advance the same graph. Reconcile the
     // affected markers before a token can be offered or consumed.
     fn reconcile_reviews(&mut self, vault: &Vault) -> Result<bool> {
@@ -486,7 +490,7 @@ impl Queue {
             });
         }
         let mut changed = !undone.is_empty();
-        for (owner, claim) in Reviews::checked_claims(vault, changes.into_values().flatten())? {
+        for (owner, claim) in self.checked_claims(vault, changes.into_values().flatten())? {
             let k = key(&claim.effect, &claim.cause);
             if !self.progress.linking.actionable(&k, &claim) {
                 continue;
@@ -495,10 +499,10 @@ impl Queue {
                 .remove(&k)
                 .filter(|f| f.claim.revision == claim.revision)
             {
-                reviews.insert(f);
+                self.progress.reviews.insert(f);
             } else if let Some(f) = Finding::current(vault, owner, claim)? {
                 changed = true;
-                reviews.insert(f);
+                self.progress.reviews.insert(f);
             }
         }
         if changed || !old.is_empty() {
@@ -570,20 +574,27 @@ impl Queue {
             if incoming.contains_key(&k) {
                 continue;
             }
-            let revised = [&f.claim.effect, &f.claim.cause]
-                .iter()
-                .enumerate()
-                .any(|(i, id)| {
-                    f.paths[i] == prior.path()
-                        && prior.passage_revision(id) != result.state.passage_revision(id)
-                });
+            let affected = || {
+                [&f.claim.effect, &f.claim.cause]
+                    .into_iter()
+                    .zip(&f.paths)
+                    .filter_map(|(id, p)| (p == prior.path()).then_some(id))
+            };
+            let revised = affected()
+                .any(|id| prior.passage_revision(id) != result.state.passage_revision(id));
             if !revised
                 && prior.path() == path
                 && prior.source_digest() == result.state.source_digest()
             {
                 continue;
             }
-            if !f.claim.suspended && revised {
+            // With changed text, only a recorded incident can identify the
+            // original question. Core rechecks both points and the statement.
+            if !f.claim.suspended
+                && revised
+                && (f.claim.incident.is_none()
+                    || affected().any(|id| result.state.passage_revision(id).is_none()))
+            {
                 obsolete.push(k);
                 continue;
             }
@@ -605,10 +616,21 @@ impl Queue {
             };
             incoming.insert(k, (owner.to_owned(), claim));
         }
-        for k in obsolete.iter().chain(incoming.keys()) {
-            reviews.remove(k);
+        for k in obsolete {
+            reviews.remove(&k);
         }
-        for (owner, claim) in Reviews::checked_claims(vault, incoming.into_values())? {
+        // Recheck an existing question before any new copy, regardless of ID
+        // ordering. Neither may see its old self as a competing decision.
+        let mut renewed = Vec::new();
+        let mut new = Vec::new();
+        for (k, claim) in incoming {
+            if reviews.remove(&k).is_some() {
+                renewed.push(claim);
+            } else {
+                new.push(claim);
+            }
+        }
+        for (owner, claim) in self.checked_claims(vault, renewed.into_iter().chain(new))? {
             let fallback = claim.suspended.then(|| claim.effect.clone());
             let Some(f) = Finding::current(vault, owner, claim)? else {
                 result.review.extend(fallback);
@@ -617,7 +639,7 @@ impl Queue {
             if f.claim.suspended {
                 dedicated.extend([f.claim.effect.clone(), f.claim.cause.clone()]);
             }
-            reviews.insert(f);
+            self.progress.reviews.insert(f);
         }
         result.review.retain(|id| !dedicated.contains(id));
         Ok(())
@@ -840,13 +862,10 @@ impl Queue {
             })
             .collect::<Result<_>>()?;
         let pair = Pair::new(f.claim.effect.clone(), f.claim.cause.clone(), &f.versions);
-        let next = vault.resolve_organizer_links(
-            &states,
-            &f.versions,
-            &[],
-            &[],
-            &[(f.claim.clone(), keep)],
-        )?;
+        let next =
+            vault.resolve_organizer_review(&states, &f.versions, (f.claim, keep), &|path| {
+                self.pending_for(path)
+            })?;
         let k = pair.key();
         for (path, state) in next {
             self.progress

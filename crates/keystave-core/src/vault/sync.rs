@@ -75,6 +75,15 @@ impl Vault {
         apply: impl FnOnce(&mut Self) -> Result<T>,
         graph_changed: impl FnOnce(&T) -> bool,
     ) -> Result<T> {
+        self.index_transaction(Self::replay_unread_proofs, apply, graph_changed)
+    }
+
+    fn index_transaction<T>(
+        &mut self,
+        prepare: impl FnOnce(&mut Self) -> Result<bool>,
+        apply: impl FnOnce(&mut Self) -> Result<T>,
+        graph_changed: impl FnOnce(&T) -> bool,
+    ) -> Result<T> {
         if !self.db.connection().is_autocommit() {
             return apply(self);
         }
@@ -95,6 +104,7 @@ impl Vault {
         let tx = IndexTransaction(self);
         tx.0.db.check_index_version()?;
         let before = tx.0.db.connection().total_changes();
+        let replayed = prepare(tx.0)?;
         let result = apply(tx.0)?;
         let mut projection_changed = false;
         if let Some(batch) = &tx.0.pending_files {
@@ -114,10 +124,31 @@ impl Vault {
                     .map(|batch| (batch.affects_graph(), batch.affects_files()))
                     .unwrap_or_else(|| (graph_changed(&result), true));
             tx.0.db
-                .advance_project_revision(graph || projection_changed, files)?;
+                .advance_project_revision(graph || projection_changed || replayed, files)?;
         }
         tx.0.db.connection().execute_batch("COMMIT")?;
         Ok(result)
+    }
+
+    // A legacy writer may have used this project since it was opened.
+    // Restore its affected cases before the caller checks or writes a claim.
+    fn replay_unread_proofs(&mut self) -> Result<bool> {
+        let paths = self.db.unread_proof_cases()?;
+        if paths.is_empty() {
+            return Ok(false);
+        }
+        let mode = self.active_mode_schema()?;
+        for rel in paths {
+            let path = Self::resolve_rel_path_in_root(&self.root, &rel)?;
+            if path.try_exists()? {
+                self.sync_file_with_mode(&path, false, &mode)?;
+            } else {
+                self.db.forget_document(&rel)?;
+            }
+        }
+        self.refresh_all_causes(true)?;
+        self.sync_what_if_branches_inner(&mode)?;
+        Ok(true)
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
@@ -127,11 +158,22 @@ impl Vault {
         })
     }
 
-    pub(super) fn reset_and_sync_index(&mut self) -> Result<(usize, usize)> {
-        self.invalidate_mode_cache();
-        let mode = self.active_mode_schema()?;
-        self.db.reset_derived_schema(&mode)?;
-        self.sync_all_inner(&mode, true)
+    // A replacement must not inspect or replay the previous projection.
+    pub(super) fn reset_and_sync_index<T>(
+        &mut self,
+        inspect: impl FnOnce(&Self, (usize, usize)) -> Result<T>,
+    ) -> Result<T> {
+        self.index_transaction(
+            |_| Ok(false),
+            |vault| {
+                vault.invalidate_mode_cache();
+                let mode = vault.active_mode_schema()?;
+                vault.db.reset_derived_schema(&mode)?;
+                let counts = vault.sync_all_inner(&mode, true)?;
+                inspect(vault, counts)
+            },
+            |_| true,
+        )
     }
 
     pub(super) fn sync_for_extraction(&mut self, path: &str) -> Result<()> {
@@ -324,10 +366,7 @@ impl Vault {
         let start = Instant::now();
         self.check_writable()?;
         let ((cases_synced, principles_synced), snapshot_hash) =
-            self.with_index_transaction(|vault| {
-                let counts = vault.reset_and_sync_index()?;
-                Ok((counts, vault.db.snapshot_hash()?))
-            })?;
+            self.reset_and_sync_index(|vault, counts| Ok((counts, vault.db.snapshot_hash()?)))?;
 
         Ok(RebuildStats {
             cases_synced,

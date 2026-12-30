@@ -286,13 +286,38 @@ impl InactiveCause {
 /// Markdown and tool input have no implicit ownership or write authority.
 pub(crate) type CauseProofs = BTreeMap<String, [String; 2]>;
 
+/// One endpoint of a directed proof. The first stamp identifies the claim.
+/// If it cites a different passage, a second stamp can bind the observation.
+pub(crate) struct EndpointProof<'a> {
+    pub claim: &'a str,
+    pub observation: Option<&'a str>,
+}
+
+impl<'a> EndpointProof<'a> {
+    pub fn parse(raw: &'a str) -> Option<Self> {
+        let (claim, observation) = match raw.split_once('+') {
+            Some((claim, observation)) => (claim, Some(observation)),
+            None => (raw, None),
+        };
+        blake3::Hash::from_hex(claim).ok()?;
+        if let Some(stamp) = observation {
+            blake3::Hash::from_hex(stamp).ok()?;
+        }
+        Some(Self { claim, observation })
+    }
+
+    pub fn with_observation(claim: &str, observation: &str) -> String {
+        format!("{claim}+{observation}")
+    }
+}
+
 fn parse_cause_proof(line: &str) -> Option<(String, [String; 2])> {
     let mut parts = line.strip_prefix("- @cause-proof: ")?.split_whitespace();
     let id = parts.next()?.strip_prefix('#')?;
     let hashes = [parts.next()?, parts.next()?];
     (is_valid_node_id(id)
         && parts.next().is_none()
-        && hashes.iter().all(|s| blake3::Hash::from_hex(s).is_ok()))
+        && hashes.iter().all(|s| EndpointProof::parse(s).is_some()))
     .then(|| (id.to_owned(), hashes.map(str::to_owned)))
 }
 
@@ -2320,6 +2345,21 @@ fn find_section_insert_index(lines: &[String], section_title: &str) -> Option<us
 #[cfg(test)]
 mod batch_case_tests {
     use super::*;
+
+    #[test]
+    fn an_endpoint_proof_accepts_one_optional_observation() {
+        let claim = "a".repeat(64);
+        let point = "b".repeat(64);
+        let separate = EndpointProof::with_observation(&claim, &point);
+        let line = format!("- @cause-proof: #a {claim} {separate}");
+        let (_, [left, right]) = parse_cause_proof(&line).unwrap();
+        assert_eq!(EndpointProof::parse(&left).unwrap().observation, None);
+        let endpoint = EndpointProof::parse(&right).unwrap();
+        assert_eq!(endpoint.claim, claim);
+        assert_eq!(endpoint.observation, Some(point.as_str()));
+        assert!(parse_cause_proof(&format!("{line}+{point}")).is_none());
+        assert!(parse_cause_proof(&line[..line.len() - 1]).is_none());
+    }
 
     #[test]
     fn cause_sources_follow_only_their_original_directed_edge() {

@@ -1357,13 +1357,12 @@ fn review_requires_the_entire_statement_even_when_it_shares_the_observation_line
 }
 
 fn kept_statement() -> Result<(Desktop, String, String)> {
+    accept_statement(&format!("{OBSERVATION}\n{STATEMENT}"))
+}
+
+fn accept_statement(text: &str) -> Result<(Desktop, String, String)> {
     let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
-    let row = propose_statement(
-        &desk,
-        &cause,
-        &effect,
-        &format!("{OBSERVATION}\n{STATEMENT}"),
-    )?;
+    let row = propose_statement(&desk, &cause, &effect, text)?;
     desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"keep"}))?;
     Ok((desk, cause, effect))
 }
@@ -1376,13 +1375,21 @@ fn refresh_point(desk: &Desktop, file: &str, text: &str, node: Value) -> Result<
 
 #[test]
 fn a_missing_statement_does_not_move_an_observation_or_authorize_another_incident() -> Result<()> {
-    for replacement in [
-        OBSERVATION.to_owned(),
-        format!("{OBSERVATION}\n{}", STATEMENT.replace("125", "126")),
-        OBSERVATION.replace("125", "126"),
-        format!("{}\n{STATEMENT}", OBSERVATION.replace("125", "126")),
+    let separate = format!("{OBSERVATION}\n{STATEMENT}");
+    for (original, replacement) in [
+        (STATEMENT, OBSERVATION.to_owned()),
+        (&separate, OBSERVATION.to_owned()),
+        (
+            &separate,
+            format!("{OBSERVATION}\n{}", STATEMENT.replace("125", "126")),
+        ),
+        (&separate, OBSERVATION.replace("125", "126")),
+        (
+            &separate,
+            format!("{}\n{STATEMENT}", OBSERVATION.replace("125", "126")),
+        ),
     ] {
-        let (desk, _, effect) = kept_statement()?;
+        let (desk, _, effect) = accept_statement(original)?;
         refresh_point(&desk, "stop.md", &replacement, point(&effect, EFFECT))?;
         for rebuild in [false, true] {
             if rebuild {
@@ -1414,6 +1421,43 @@ fn a_missing_statement_does_not_move_an_observation_or_authorize_another_inciden
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_changed_observation_suspends_a_separate_statement_before_extraction() -> Result<()> {
+    let north = |s: &str| s.replace('：', "：北区供水站：");
+    let (desk, cause, effect) =
+        proposed_relation(&north(PRESSURE), &north(OBSERVATION), false, "none")?;
+    let original = north(&format!("{OBSERVATION}\n{STATEMENT}"));
+    let row = propose_statement(&desk, &cause, &effect, &original)?;
+    desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"keep"}))?;
+    let links = || -> Result<Value> {
+        Ok(desk.send(json!({"action":"preview"}))?["result"]["links"].take())
+    };
+    assert_eq!(links()?[0]["relation"], "causes");
+    let changed = original.replacen("北区", "南区", 1);
+    desk.bridge.with_controller(|wb| {
+        Ok(wb.vault.as_mut().unwrap().save_source_document(
+            "sources/Inbox/stop.md",
+            &changed,
+            None,
+            "editor-cm6",
+        )?)
+    })?;
+    assert_eq!(links()?, json!([]));
+    desk.bridge
+        .dispatch_current("rebuild_active_vault_index", json!({}))?;
+    assert_eq!(links()?, json!([]));
+    refresh_point(&desk, "stop.md", &changed, point(&effect, EFFECT))?;
+    let row = desk.send(json!({"action":"status"}))?["result"]["review"][0].take();
+    assert_eq!(passages(&desk, &row)?["complete"], false);
+    assert!(desk
+        .send(
+            json!({"action":"resolve_cause","token":row["id"],"decision":"keep","confirmed":true})
+        )
+        .is_err());
+    assert_eq!(links()?, json!([]));
     Ok(())
 }
 
@@ -1545,6 +1589,49 @@ fn a_third_account_cannot_publish_a_cross_note_claim_awaiting_or_after_review() 
 }
 
 #[test]
+fn rewording_an_observation_cannot_release_a_pending_numbered_claim() -> Result<()> {
+    let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+    let first = propose_statement(
+        &desk,
+        &cause,
+        &effect,
+        &format!("{OBSERVATION}\n{STATEMENT}"),
+    )?;
+    let expanded = "供水水压下降";
+    refresh_point(
+        &desk,
+        "pressure.md",
+        &PRESSURE.replace(CAUSE, expanded),
+        point(&cause, expanded),
+    )?;
+    let job = select(&desk, "again.md", STATEMENT)?;
+    let result = desk.send(
+        json!({"action":"apply","token":job["token"],"proposal":{"nodes":chain(&[CAUSE, EFFECT])}}),
+    )?;
+    let pending = result["result"]["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["effect"]["id"] == effect && r["cause"]["id"] == cause)
+        .expect("the original directed question must still own the incident");
+    assert_ne!(pending["id"], first["id"]);
+    assert!(desk
+        .send(json!({"action":"resolve_cause","token":first["id"],"decision":"keep"}))
+        .is_err());
+    assert_eq!(
+        desk.send(json!({"action":"preview"}))?["result"]["links"],
+        json!([])
+    );
+    desk.send(json!({"action":"resolve_cause","token":pending["id"],"decision":"withdraw"}))?;
+    desk.bridge.with_controller(|wb| {
+        let graph = wb.vault.as_ref().unwrap().organizer_graph()?;
+        assert_eq!(graph.iter().filter(|n| n.id.contains("-org-")).count(), 2);
+        assert!(graph.iter().any(|n| n.id == cause && n.content == CAUSE));
+        Ok(())
+    })
+}
+
+#[test]
 fn an_old_cause_id_or_a_new_search_hit_cannot_bypass_a_cross_note_decision() -> Result<()> {
     for decision in ["pending", "keep", "withdraw"] {
         let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
@@ -1568,34 +1655,84 @@ fn an_old_cause_id_or_a_new_search_hit_cannot_bypass_a_cross_note_decision() -> 
 
         // A second extraction supplies only a new observation. The search
         // phase can still propose the old step with a different result ID.
-        let job = select(&desk, "indexed.md", STATEMENT)?;
-        let mut n = point("result", "保护 停机");
-        n["concepts"] = json!([CAUSE]);
-        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[n]}}))?;
-        let link = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
-        assert_eq!(link["phase"], "link");
-        let duplicate = point_id(&link, "保护 停机");
-        let mut requested = false;
-        let votes: Vec<_> = link["pairs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|pair| {
-                if pair == &json!([cause, duplicate]) || pair == &json!([duplicate, cause]) {
-                    requested = true;
-                    json!({"from":duplicate,"target":cause,"relation":"causes"})
-                } else {
-                    json!({"from":pair[0],"target":pair[1],"relation":"none"})
-                }
-            })
-            .collect();
-        assert!(requested);
-        desk.send(json!({"action":"apply","token":link["token"],"proposal":{"decisions":votes}}))?;
+        let duplicate = indexed_result(&desk, &cause, STATEMENT, "causes")?;
         desk.bridge.with_controller(|wb| {
             let v = wb.vault.as_ref().unwrap();
             let active = v.db().find_downstream_dependent_nodes("main", &cause)?;
             assert_eq!(active.contains(&effect), decision == "keep");
-            assert!(!active.iter().any(|id| id == duplicate), "{decision}");
+            assert!(!active.contains(&duplicate), "{decision}");
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+fn indexed_result(desk: &Desktop, cause: &str, text: &str, relation: &str) -> Result<String> {
+    let job = select(desk, "indexed.md", text)?;
+    let mut n = point("result", "保护 停机");
+    n["concepts"] = json!([CAUSE]);
+    desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[n]}}))?;
+    let link = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+    assert_eq!(link["phase"], "link");
+    let duplicate = point_id(&link, "保护 停机");
+    let mut requested = false;
+    let votes: Vec<_> = link["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pair| {
+            if pair == &json!([cause, duplicate]) || pair == &json!([duplicate, cause]) {
+                requested = true;
+                json!({"from":duplicate,"target":cause,"relation":relation})
+            } else {
+                json!({"from":pair[0],"target":pair[1],"relation":"none"})
+            }
+        })
+        .collect();
+    assert!(requested);
+    desk.send(json!({"action":"apply","token":link["token"],"proposal":{"decisions":votes}}))?;
+    Ok(duplicate.to_owned())
+}
+
+#[test]
+fn a_positive_correction_cannot_reassign_a_numbered_claim_to_a_search_hit() -> Result<()> {
+    for decision in ["pending", "keep", "withdraw"] {
+        let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+        let text = format!("{OBSERVATION}\n{STATEMENT}");
+        let row = propose_statement(&desk, &cause, &effect, &text)?;
+        if decision != "pending" {
+            desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":decision}))?;
+        }
+        let duplicate = indexed_result(&desk, &cause, OBSERVATION, "none")?;
+        let job = select(&desk, "indexed.md", &text)?;
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{
+            "nodes":[point(&duplicate,"保护 停机")],
+            "corrections":[{"from":duplicate,"target":cause,"decision":"confirm",
+                "line_start":2,"line_end":2,"summary":"确认关系"}]
+        }}))?;
+        desk.bridge
+            .dispatch_current("rebuild_active_vault_index", json!({}))?;
+        let rows = desk.send(json!({"action":"status"}))?["result"]["review"].take();
+        assert_eq!(
+            rows,
+            if decision == "pending" {
+                json!([row])
+            } else {
+                json!([])
+            }
+        );
+        if decision == "pending" {
+            desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"keep"}))?;
+        }
+        desk.bridge.with_controller(|wb| {
+            let active = wb
+                .vault
+                .as_ref()
+                .unwrap()
+                .db()
+                .find_downstream_dependent_nodes("main", &cause)?;
+            assert_eq!(active.contains(&effect), decision != "withdraw");
+            assert!(!active.contains(&duplicate));
             Ok(())
         })?;
     }

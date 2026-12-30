@@ -18,7 +18,10 @@ type BatchResult = (States, BTreeSet<(String, String)>);
 
 // A provider lease never carries authority to settle a suspended cause.
 enum Review<'a> {
-    Decision(&'a [(super::OrganizerCauseReview, bool)]),
+    Decision(
+        &'a [(super::OrganizerCauseReview, bool)],
+        Option<super::PendingClaims<'a>>,
+    ),
     Continuation(Witnesses, Vec<String>),
     Automatic(Witnesses, super::PendingClaims<'a>),
 }
@@ -89,6 +92,12 @@ pub(super) fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Re
 }
 
 impl Cases {
+    pub(super) fn observation(&self, id: &str) -> Option<&String> {
+        self.observations
+            .get(id)
+            .or_else(|| self.nodes.get(id)?.1.sources.first())
+    }
+
     fn unsupported_links(
         &self,
         vault: &Vault,
@@ -110,7 +119,8 @@ impl Cases {
             pending,
             |id| {
                 let n = &self.nodes.get(id)?.1;
-                Some((n.content.as_str(), n.sources.first()?.as_str()))
+                let citation = self.observation(id)?;
+                Some((n.content.as_str(), citation.as_str()))
             },
         )?;
         Ok(edges()
@@ -135,6 +145,7 @@ impl Vault {
     pub fn organizer_nominations<'a>(
         &self,
         claims: impl Iterator<Item = &'a super::OrganizerCauseReview>,
+        pending: Option<super::PendingClaims<'_>>,
     ) -> Result<Anchors> {
         let claims: Vec<_> = claims.filter(|c| !c.suspended).collect();
         let mut points = BTreeMap::new();
@@ -151,7 +162,7 @@ impl Vault {
                 .into_iter()
                 .map(|r| (r.effect.as_str(), r.cause.as_str(), Crossing::Statement(r))),
             &BTreeMap::new(),
-            None,
+            pending,
             |id| {
                 let n = points.get(id)?.as_ref()?;
                 Some((n.content.as_str(), n.sources.first()?.as_str()))
@@ -249,8 +260,8 @@ impl Vault {
                 evidence[i] = Some((scope, supported));
             }
         }
-        // Search can join an observation to an old ID even when extraction
-        // proposed no edges. Apply the same authorship check to those joins.
+        // A search hit and a direct correction can name different IDs for
+        // the same step. Both must respect the existing author's decision.
         let mut batch = super::claims::ReportBatch::default();
         let mut supported: Anchors = checks
             .into_iter()
@@ -261,9 +272,6 @@ impl Vault {
                     return None;
                 }
                 let incident = left.same_incident(right).then_some(left);
-                if let (Crossing::Proposal(_), Some(scope)) = (cue, incident) {
-                    batch.insert((cause, effect), labels, scope);
-                }
                 let key = if let Crossing::Statement(claim) = cue {
                     let key = incident.map(|s| super::claims::incident_key(s, labels.0, labels.1));
                     if claim.incident.is_some() && claim.incident != key {
@@ -273,6 +281,13 @@ impl Vault {
                 } else {
                     None
                 };
+                // A handoff deliberately spans two occurrences of the same
+                // local claim. Its two verified witnesses identify the join.
+                if !matches!(cue, Crossing::Handoff(_))
+                    && !batch.insert((cause, effect), labels, [left, right])
+                {
+                    return None;
+                }
                 Some(((effect.to_owned(), cause.to_owned()), (anchors, key)))
             })
             .collect();
@@ -551,7 +566,31 @@ impl Vault {
             expected,
             links,
             retired,
-            Review::Decision(decisions),
+            Review::Decision(decisions, None),
+        )
+        .map(|(next, _)| next)
+    }
+
+    /// Recheck a selected nomination under the writer lock. Only the
+    /// selected revision itself can be excluded from the pending set.
+    pub fn resolve_organizer_review(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        decision: (super::OrganizerCauseReview, bool),
+        pending: super::PendingClaims<'_>,
+    ) -> Result<BTreeMap<String, OrganizerState>> {
+        let others = |path: &str| {
+            let mut entries = pending(path);
+            entries.retain(|r| **r != decision.0);
+            entries
+        };
+        self.resolve_batch(
+            states,
+            expected,
+            &[],
+            &[],
+            Review::Decision(std::slice::from_ref(&decision), Some(&others)),
         )
         .map(|(next, _)| next)
     }
@@ -640,7 +679,7 @@ impl Vault {
     ) -> Result<BatchResult> {
         let automatic = matches!(review, Review::Automatic(..));
         let (decisions, witnesses, changed, pending) = match review {
-            Review::Decision(d) => (d, Witnesses::new(), vec![], None),
+            Review::Decision(d, pending) => (d, Witnesses::new(), vec![], pending),
             Review::Continuation(w, changed) => (&[][..], w, changed, None),
             Review::Automatic(w, pending) => (&[][..], w, vec![], Some(pending)),
         };
@@ -695,7 +734,6 @@ impl Vault {
                 }
                 vault.sync_causal_sources(&sources)?;
             }
-            let mut live = BTreeMap::new();
             let mut current = BTreeMap::new();
             let mut located = BTreeMap::new();
             if !witnesses.is_empty() {
@@ -723,19 +761,25 @@ impl Vault {
                     if !verified(previous, &states[*path], case)? {
                         return Err(invalid("managed node changed during link review"));
                     }
-                    if !witnesses.is_empty() {
-                        let sources = if current.contains_key(*path) {
-                            vec![located
+                    // Share the verified observation with the crossing check
+                    // and proof writer without moving the authored citation.
+                    let observation = if current.contains_key(*path) {
+                        Some(
+                            located
                                 .remove(id)
-                                .ok_or_else(|| invalid("unverified continuation citation"))?]
-                        } else {
-                            previous.sources.clone()
-                        };
-                        live.insert(id.as_str(), sources);
+                                .ok_or_else(|| invalid("unverified continuation citation"))?,
+                        )
+                    } else {
+                        node.sources.into_iter().next()
+                    };
+                    if let Some(src) =
+                        observation.filter(|src| previous.sources.first() != Some(src))
+                    {
+                        cases.observations.insert(id.clone(), src);
                     }
                 }
             }
-            cases.bind_witnesses(vault, witnesses, states, &live, &current)?;
+            cases.bind_witnesses(vault, witnesses, states, &current)?;
             if !automatic {
                 cases.adjudicated.extend(cases.witnesses.keys().cloned());
             }
@@ -779,7 +823,7 @@ impl Vault {
                 nominations.push(claim);
             }
             if !nominations.is_empty() {
-                let checked = vault.organizer_nominations(nominations.iter().copied())?;
+                let checked = vault.organizer_nominations(nominations.iter().copied(), pending)?;
                 if checked.len() != nominations.len() {
                     return Err(invalid("missing directed evidence"));
                 }

@@ -700,11 +700,18 @@ impl Vault {
         });
         let events = &evidence.events;
         let deferred = history.deferred;
+        let reports = occurrences::Reports::new(
+            &proposal,
+            &baseline.context,
+            &baseline.cases,
+            &verified,
+            &evidence,
+        );
         let local_causes = self.new_causal_occurrences(
             &proposal,
             &mut by_text,
-            &baseline.context,
-            state,
+            &by_id,
+            &reports,
             events,
             &history,
         )?;
@@ -713,13 +720,6 @@ impl Vault {
         let mut ids = BTreeSet::new();
         let mut managed: Vec<(Cow<OrganizerNode>, String, Option<&OrganizerContextNode>)> =
             Vec::new();
-        let reports = occurrences::Reports::new(
-            &proposal,
-            &baseline.context,
-            &baseline.cases,
-            &verified,
-            &evidence,
-        );
         let mut seen_text = BTreeMap::<_, usize>::new();
         let mut reused = BTreeSet::new();
 
@@ -740,17 +740,10 @@ impl Vault {
             let text = (normalize_kind(&node.kind), node.content.trim());
             // Reuse an exact match without handing another document to the
             // model for editing. Temporary keys never become real node IDs.
-            let occurrence = reports.lookup(node);
-            let matched = existing.or_else(|| {
-                if let Some((_, prior)) = occurrence {
-                    return prior;
-                }
-                by_text
-                    .get(&text)
-                    .copied()
-                    .filter(|item| item.owned || !local_causes.contains(item.id.as_str()))
-            });
-            let identity = (text, occurrence.map(|(group, _)| group));
+            let (group, matched) = reports.resolve(node, existing, by_text.get(&text).copied());
+            let matched =
+                matched.filter(|item| item.owned || !local_causes.contains(item.id.as_str()));
+            let identity = (text, group);
             if let Some(&index) = seen_text
                 .get(&identity)
                 .filter(|&&i| matched.is_none_or(|previous| previous.id == managed[i].1))
@@ -845,14 +838,11 @@ impl Vault {
         // was rewritten. Revisit only proposed dependents of changed labels.
         let relabeled: BTreeSet<_> = managed
             .iter()
-            .filter(|(node, _, old)| old.is_some_and(|p| p.content != node.content))
+            .filter(|(node, _, old)| old.is_some_and(|p| p.content != node.content.trim()))
             .map(|(_, id, _)| id.clone())
             .collect();
-        let cross: BTreeSet<_> = self
-            .changed_cross_causes(state, &relabeled)?
-            .into_iter()
-            .flat_map(|(a, b)| [a, b])
-            .collect();
+        let protected =
+            changes.protected_labels(self, state, history.pending, &verified, &relabeled)?;
         let proposed = managed.iter().flat_map(|(n, id, _)| {
             n.edges.iter().map(|e| {
                 let target = aliases.get(e.target.as_str()).unwrap_or(&e.target);
@@ -914,23 +904,24 @@ impl Vault {
                 &mut changes.nominated,
             )?;
             if let Some(previous) = old {
-                if previous.kind == input.kind
-                    && verified.citations.get(&id) == input.sources.first()
-                {
-                    if previous.content != input.content {
-                        // A different author owns the other half of a cross-
-                        // note proof. Do not re-sign it from this one source.
-                        if cross.contains(&id) {
-                            if evidence::disputed_summary(&previous.content, &input.content) {
-                                retained.insert(id.clone());
-                            } else {
-                                input.content.clone_from(&previous.content);
-                            }
-                        }
-                        unchanged_evidence.insert(id.clone(), organizer_revision(previous));
-                    }
-                } else if !verified.same_note || state.omitted.contains(&id) {
+                // Passage changes can invalidate evidence on either side.
+                // They never authorize a rewrite of the reviewed identity.
+                let same_evidence = previous.kind == input.kind
+                    && verified.citations.get(&id) == input.sources.first();
+                if same_evidence && relabeled.contains(&id) {
+                    unchanged_evidence.insert(id.clone(), organizer_revision(previous));
+                }
+                if !same_evidence && (!verified.same_note || state.omitted.contains(&id)) {
                     changed.insert(id.clone());
+                }
+                if protected.contains(&id) {
+                    if !same_evidence {
+                        baseline.review.insert(id.clone());
+                    } else if evidence::disputed_summary(&previous.content, &input.content) {
+                        retained.insert(id.clone());
+                    }
+                    input.content.clone_from(&previous.content);
+                    input.kind.clone_from(&previous.kind);
                 }
             }
             if let Some(previous) = prior_causes.get_mut(id.as_str()) {
@@ -1124,7 +1115,7 @@ impl Vault {
         next.evidence = if baseline.cases.nodes.is_empty() {
             None
         } else {
-            Some(evidence.checkpoint(&baseline.cases, &next.omitted)?)
+            Some(evidence.checkpoint(&baseline.cases, &next, self)?)
         };
         let mut edges = 0;
         for (id, case) in destinations {

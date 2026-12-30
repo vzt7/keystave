@@ -172,7 +172,7 @@ impl Vault {
         vault.recover_interrupted_write()?;
         let _ = ensure_managed_keystave_gitignore(&vault.root.join(".keystave").join(".gitignore"));
         if vault.db.needs_index_rebuild()? {
-            vault.with_index_transaction(Self::reset_and_sync_index)?;
+            vault.reset_and_sync_index(|_, _| Ok(()))?;
         } else if vault.db.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM branches WHERE branch_id != 'main' AND generation_id = '')
                  OR EXISTS (SELECT 1 FROM cases WHERE content_hash='')",
@@ -183,7 +183,8 @@ impl Vault {
             // and replay of the affected branches or cases.
             vault.sync_all()?;
         } else if vault.db.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM cause_proofs)",
+            "SELECT EXISTS(SELECT 1 FROM cause_proofs)
+                 OR EXISTS(SELECT 1 FROM cause_points WHERE proof_version=0)",
             [],
             |row| row.get::<_, bool>(0),
         )? {

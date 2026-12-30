@@ -38,7 +38,7 @@ struct Row {
 struct Fact {
     text: String,
     start: [usize; 3],
-    qualified: bool,
+    qualifier_len: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub(super) enum Captions {
 impl Captions {
     pub(super) const LEGACY: [Self; 2] = [Self::Single, Self::Bare];
 
-    fn parse(text: &str) -> ([&str; 3], bool) {
+    fn parse(text: &str) -> ([&str; 3], &str) {
         let mut visible = text;
         let mut single = text;
         let mut bare = text;
@@ -78,7 +78,12 @@ impl Captions {
             }
             rest = body;
         }
-        ([visible, single, bare], qualified)
+        let qualifier = if qualified {
+            &visible[..visible.len() - rest.len()]
+        } else {
+            ""
+        };
+        ([visible, single, bare], qualifier)
     }
 
     pub(super) fn body(self, text: &str) -> &str {
@@ -94,18 +99,17 @@ impl Fact {
 
 impl Row {
     fn record(&mut self, text: &str) {
-        let (parts, qualified) = Captions::parse(text);
-        let start = parts.map(|rest| {
-            text[..text.len() - rest.len()]
-                .chars()
+        let (parts, qualifier) = Captions::parse(text);
+        let bytes = |s: &str| {
+            s.chars()
                 .filter(|c| !c.is_whitespace())
                 .map(char::len_utf8)
                 .sum()
-        });
+        };
         self.facts.push(Fact {
             text: plain(text),
-            start,
-            qualified,
+            start: parts.map(|rest| bytes(&text[..text.len() - rest.len()])),
+            qualifier_len: bytes(qualifier),
         });
     }
 }
@@ -845,6 +849,20 @@ impl Assertions {
             .any(|fact| fact.start != [fact.start[0]; 3])
     }
 
+    // Reuse the same normalized prefixes used for signing. A legacy
+    // statement may identify a subject that the event index does not.
+    pub(super) fn qualifier(&self, first: usize, last: usize) -> Option<&str> {
+        let mut subjects = self
+            .rows
+            .get(first.checked_sub(1)?..last)?
+            .iter()
+            .flat_map(|row| &row.facts)
+            .filter(|fact| fact.qualifier_len > 0)
+            .map(|fact| &fact.read(Captions::Current)[..fact.qualifier_len]);
+        let subject = subjects.next().unwrap_or_default();
+        subjects.all(|s| s == subject).then_some(subject)
+    }
+
     pub(super) fn visible(&self, line: usize) -> Option<blake3::Hash> {
         self.rows.get(line - 1)?.visible
     }
@@ -876,7 +894,7 @@ impl Assertions {
             let filter = row.facts.len() > 1 && row.facts.iter().any(relevant);
             for item in row.facts.iter().filter(|s| !filter || relevant(s)) {
                 let fact = item.read(mode);
-                qualified |= mode == Captions::Current && item.qualified;
+                qualified |= mode == Captions::Current && item.qualifier_len > 0;
                 hash.update(fact.as_bytes()).update(&[0]);
                 if landmark.is_none() || line == pivot {
                     landmark = Some((line, fact));
@@ -1150,10 +1168,20 @@ impl Assertions {
     }
 
     pub(super) fn supports(&self, cause: &str, effect: &str, start: usize, end: usize) -> bool {
+        self.positive_statement(cause, effect, start, end)
+            && self.conflict(cause, effect, start).is_none()
+    }
+
+    pub(super) fn positive_statement(
+        &self,
+        cause: &str,
+        effect: &str,
+        start: usize,
+        end: usize,
+    ) -> bool {
         self.scan(cause, effect, Search::Support, start..=end, start)
             .next()
             .is_some()
-            && self.conflict(cause, effect, start).is_none()
     }
 
     /// An implicit observation may still be usable. A non-assertion or

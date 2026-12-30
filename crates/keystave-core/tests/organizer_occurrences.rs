@@ -1,8 +1,13 @@
 //! Reconcile repeated causes and possible handoffs across separate sources.
 use keystave_core::{
-    vault::{OrganizerEdge, OrganizerNode, OrganizerProposal, OrganizerResult},
+    vault::{
+        organizer_revision, CorrectionDecision, OrganizerCauseReview, OrganizerEdge,
+        OrganizerEvidence, OrganizerHistory, OrganizerLink, OrganizerNode, OrganizerProposal,
+        OrganizerResult, OrganizerState,
+    },
     Vault,
 };
+use std::collections::BTreeMap;
 
 const BEFORE: &str = "接触器焊死";
 const FUSE: &str = "保险丝熔断";
@@ -47,9 +52,6 @@ fn proposal(number: usize, labels: &[&str]) -> OrganizerProposal {
 
 #[test]
 fn a_cross_note_claim_has_one_owner_even_when_repeated_as_part_of_a_longer_chain() {
-    use keystave_core::vault::{organizer_revision, OrganizerLink};
-    use std::collections::BTreeMap;
-
     let statement = "甲厂事故125：保险丝熔断导致PLC断电。";
     for state in ["live", "suspended", "withdrawn"] {
         let tmp = tempfile::tempdir().unwrap();
@@ -150,6 +152,293 @@ fn a_cross_note_claim_has_one_owner_even_when_repeated_as_part_of_a_longer_chain
             v.organizer_projected_review_count().unwrap(),
             usize::from(state == "suspended")
         );
+    }
+}
+
+const OWNERS: [&str; 2] = ["sources/a.md", "sources/b.md"];
+const STEP: [&str; 2] = [FUSE, AFTER];
+const EXCERPTS: [&str; 2] = ["主保险丝熔断", "控制柜PLC断电"];
+const STATEMENT: &str = "甲厂事故125：保险丝熔断导致PLC断电。";
+
+fn observation(side: usize) -> String {
+    let mut note = format!("甲厂事故125：{}。", EXCERPTS[side]);
+    if side == 1 {
+        note.push('\n');
+        note.push_str(STATEMENT);
+    }
+    note
+}
+
+fn cross_note_review(
+    v: &mut Vault,
+    decision: &str,
+) -> (BTreeMap<String, OrganizerState>, OrganizerCauseReview) {
+    let mut states = BTreeMap::new();
+    let [cause, effect] = [0, 1].map(|side| {
+        let text = observation(side);
+        let owner = OWNERS[side];
+        v.create_source_document(owner, &text).unwrap();
+        let r = v
+            .apply_organizer(
+                owner,
+                &text,
+                &Default::default(),
+                proposal(0, &[STEP[side]]),
+            )
+            .unwrap();
+        states.insert(owner.to_owned(), r.state);
+        r.aliases["n0"].clone()
+    });
+    let claim = OrganizerCauseReview {
+        cause,
+        effect,
+        suspended: false,
+        deferred: false,
+        decision: CorrectionDecision::Confirm,
+        line_start: 2,
+        line_end: 2,
+        revision: String::new(),
+        incident: None,
+        summary: String::new(),
+    };
+    if decision != "pending" {
+        states = v
+            .resolve_organizer_links(
+                &states,
+                &versions(v),
+                &[],
+                &[],
+                &[(claim.clone(), decision == "keep")],
+            )
+            .unwrap();
+    }
+    (states, claim)
+}
+
+fn versions(v: &Vault) -> BTreeMap<String, String> {
+    v.organizer_graph()
+        .unwrap()
+        .iter()
+        .map(|n| (n.id.clone(), organizer_revision(n)))
+        .collect()
+}
+
+#[test]
+fn a_stale_review_cannot_compete_with_the_original_pending_or_saved_claim() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (mut states, first) = cross_note_review(&mut v, "pending");
+    let path = "sources/copy.md";
+    v.create_source_document(path, STATEMENT).unwrap();
+    let other = v
+        .apply_organizer(
+            path,
+            STATEMENT,
+            &Default::default(),
+            proposal(0, &["PLC 断电"]),
+        )
+        .unwrap();
+    states.insert(path.into(), other.state);
+    let copy = OrganizerCauseReview {
+        effect: other.node_ids[0].clone(),
+        line_start: 1,
+        line_end: 1,
+        ..first.clone()
+    };
+    assert_ne!(first.effect, copy.effect);
+    // Each statement is valid alone. Only the original can win a batch or
+    // consume its own pending question, even if a stale client offers both.
+    let check = |claims: Vec<_>| v.organizer_nominations(claims.into_iter(), None).unwrap();
+    assert_eq!(check(vec![&copy]).len(), 1);
+    let batch = check(vec![&first, &copy]);
+    assert_eq!(batch.len(), 1);
+    assert!(batch.contains_key(&(first.effect.clone(), first.cause.clone())));
+    let pending = |p: &str| {
+        if OWNERS.contains(&p) {
+            vec![&first]
+        } else {
+            vec![]
+        }
+    };
+    assert!(v
+        .resolve_organizer_review(&states, &versions(&v), (copy.clone(), true), &pending)
+        .is_err());
+    let mut stale = first.clone();
+    stale.revision.push_str("prior");
+    assert!(v
+        .resolve_organizer_review(&states, &versions(&v), (stale, true), &pending)
+        .is_err());
+    states = v
+        .resolve_organizer_review(&states, &versions(&v), (first.clone(), true), &pending)
+        .unwrap();
+    v.rebuild().unwrap();
+    assert!(v
+        .resolve_organizer_review(&states, &versions(&v), (copy, true), &|_| vec![])
+        .is_err());
+    let live = v
+        .db()
+        .find_downstream_dependent_nodes("main", &first.cause)
+        .unwrap();
+    assert_eq!(live, vec![first.effect]);
+}
+
+#[test]
+fn reextracting_either_endpoint_cannot_discard_a_cross_note_decision() {
+    for (side, path) in OWNERS.into_iter().enumerate() {
+        let edit = observation(side);
+        for decision in ["pending", "withdraw", "keep"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut v = Vault::init_bare(tmp.path()).unwrap();
+            let (mut states, claim) = cross_note_review(&mut v, decision);
+            let id = [&claim.cause, &claim.effect][side];
+            let apply =
+                |v: &mut Vault, name: &str, text: &str, states: &BTreeMap<String, _>, plan| {
+                    v.apply_organizer_with_history(
+                        name,
+                        text,
+                        states.get(name).unwrap_or(&Default::default()),
+                        plan,
+                        OrganizerEvidence {
+                            matches: &Default::default(),
+                            corrections: &[],
+                            peer: &|p| states.get(p),
+                        },
+                        OrganizerHistory {
+                            recorded: &|p| states.get(p),
+                            deferred: &[],
+                            pending: &|p| {
+                                if decision == "pending" && OWNERS.contains(&p) {
+                                    vec![&claim]
+                                } else {
+                                    vec![]
+                                }
+                            },
+                        },
+                    )
+                    .unwrap()
+                };
+            for (index, text) in [
+                format!("{edit}\n\n交接记录已补齐。"),
+                format!("\n{edit}"),
+                format!(
+                    "\n{}",
+                    edit.replacen(EXCERPTS[side], &format!("现场{}", EXCERPTS[side]), 1)
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                v.save_source_document(path, &text, None, "editor-cm6")
+                    .unwrap();
+                let mut plan = proposal(0, &[EXCERPTS[side]]);
+                let point = &mut plan.nodes[0];
+                point.key = id.clone();
+                point.line_start = 1 + usize::from(index > 0);
+                point.line_end = point.line_start;
+                if index == 2 {
+                    point.content.insert_str(0, "现场");
+                }
+                let result = apply(&mut v, path, &text, &states, plan);
+                states.insert(path.to_owned(), result.state);
+                let old = v.organizer_candidate(id).unwrap().unwrap();
+                assert_eq!(old.content, STEP[side], "{decision} {path} {index}");
+                if index == 1 {
+                    assert_eq!(old.sources, [format!("{path}#L2")]);
+                }
+                v.rebuild().unwrap();
+                let copy = format!("sources/again-{index}.md");
+                v.create_source_document(&copy, STATEMENT).unwrap();
+                let r = apply(&mut v, &copy, STATEMENT, &states, proposal(0, &STEP));
+                assert!(r.node_ids.is_empty(), "{decision} {path} {index}");
+                assert_eq!(r.edges, 0);
+            }
+            let other = "sources/other.md";
+            let independent = STATEMENT.replace("125", "126");
+            v.create_source_document(other, &independent).unwrap();
+            let r = apply(&mut v, other, &independent, &states, proposal(0, &STEP));
+            assert_eq!((r.node_ids.len(), r.edges), (2, 1));
+        }
+    }
+}
+
+#[test]
+fn a_missing_incident_number_cannot_release_a_withdrawn_endpoint() {
+    for (side, owner) in OWNERS.into_iter().enumerate() {
+        for independent in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut v = Vault::init_bare(tmp.path()).unwrap();
+            let (mut states, claim) = cross_note_review(&mut v, "withdraw");
+            let mut ids = [claim.cause, claim.effect];
+            let alternate = ["保险丝 熔断", "PLC 断电"];
+            // One numbered statement supplies both labels. The other note
+            // has either a new observation of incident 126 or an original ID
+            // whose note stopped naming the withdrawn incident 125.
+            let mut apply = |path: &str, text: &str, side: usize| {
+                let mut p = proposal(0, &[alternate[side]]);
+                if states.contains_key(path) {
+                    v.save_source_document(path, text, None, "editor-cm6")
+                        .unwrap();
+                    p.nodes[0].key.clone_from(&ids[side]);
+                    p.nodes[0].content = STEP[side].into();
+                } else {
+                    v.create_source_document(path, text).unwrap();
+                }
+                let r = v
+                    .apply_organizer(
+                        path,
+                        text,
+                        states.get(path).unwrap_or(&Default::default()),
+                        p,
+                    )
+                    .unwrap();
+                ids[side] = r.node_ids[0].clone();
+                states.insert(path.into(), r.state);
+            };
+            if independent {
+                apply(
+                    "sources/new.md",
+                    &format!("甲厂事故126：{}。", STEP[side]),
+                    side,
+                );
+                apply(
+                    "sources/third.md",
+                    &STATEMENT.replace("125", "126"),
+                    1 - side,
+                );
+            } else {
+                apply(owner, STEP[side], side);
+                apply("sources/third.md", STATEMENT, 1 - side);
+            }
+            let [cause, effect] = ids;
+            v.rebuild().unwrap();
+            let link = OrganizerLink {
+                from: effect.clone(),
+                target: cause.clone(),
+                relation: "causes".into(),
+            };
+            let (_, skipped) = v
+                .resolve_organizer_links_with_witnesses(
+                    &states,
+                    &versions(&v),
+                    &[link],
+                    &[],
+                    BTreeMap::new(),
+                )
+                .unwrap();
+            assert_eq!(
+                skipped.is_empty(),
+                independent,
+                "{owner} independent={independent}"
+            );
+            v.rebuild().unwrap();
+            assert_eq!(
+                v.db()
+                    .find_downstream_dependent_nodes("main", &cause)
+                    .unwrap()
+                    .contains(&effect),
+                independent
+            );
+        }
     }
 }
 

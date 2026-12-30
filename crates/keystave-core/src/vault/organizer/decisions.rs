@@ -99,6 +99,50 @@ impl OrganizerCauseReview {
 }
 
 impl Changes {
+    // A model can reword its own live local steps. It cannot replace the
+    // labels of another author's proof or of an existing review. The proof
+    // set is already in memory. Only inactive claims need an index lookup.
+    pub(super) fn protected_labels(
+        &self,
+        vault: &Vault,
+        state: &OrganizerState,
+        pending: super::PendingClaims<'_>,
+        verified: &Verified,
+        relabeled: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>> {
+        if relabeled.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut query = vault.db.connection().prepare_cached(
+            "SELECT value FROM json_each(?1) j
+             WHERE EXISTS (SELECT 1 FROM cause_reservations WHERE effect=j.value)
+                OR EXISTS (SELECT 1 FROM cause_reservations WHERE cause=j.value)",
+        )?;
+        let mut ids = query
+            .query_map([serde_json::to_string(relabeled)?], |r| r.get(0))?
+            .collect::<rusqlite::Result<BTreeSet<String>>>()?;
+        let claims = self.current.iter().flat_map(|((e, c), p)| {
+            let shared = p.protected
+                || !state.fingerprints.contains_key(e)
+                || !state.fingerprints.contains_key(c);
+            // A source edit can temporarily suspend an automatic local hop.
+            // A new local statement may still replace the changed observation.
+            [e, c]
+                .into_iter()
+                .filter(move |id| shared || p.blocked && verified.citations.contains_key(*id))
+        });
+        let waiting = pending(state.path())
+            .into_iter()
+            .flat_map(|r| [&r.effect, &r.cause]);
+        ids.extend(
+            claims
+                .chain(waiting)
+                .filter(|id| relabeled.contains(*id))
+                .cloned(),
+        );
+        Ok(ids)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

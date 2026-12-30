@@ -94,6 +94,51 @@ fn decide_claim(
 }
 
 #[test]
+fn local_decisions_keep_their_labels_without_freezing_an_independent_point() {
+    for decision in ["pending", "withdraw", "keep"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let text = format!("{REPEAT}\n{DENIAL}\n交接记录已补齐。");
+        v.create_source_document(OWNER, &text).unwrap();
+        let points = |keys: &[&str], labels: &[&str]| {
+            let mut p = plan(keys, labels);
+            p.nodes[2].edges.clear();
+            p.nodes[2].line_start = 3;
+            p.nodes[2].line_end = 3;
+            p
+        };
+        let keys = ["a", "b", "c"];
+        let original = points(&keys, &[LABELS[1], LABELS[2], "记录已补齐"]);
+        let old = v
+            .apply_organizer(OWNER, &text, &Default::default(), original)
+            .unwrap();
+        let ids = keys.map(|key| old.aliases[key].as_str());
+        let mut states = States::from([(OWNER.into(), old.state)]);
+        assert_eq!(v.organizer_projected_review_count().unwrap(), 1);
+        if decision != "pending" {
+            decide(&mut v, &mut states, decision == "keep");
+        }
+        let edited = format!("{text}\n归档完成。");
+        v.save_source_document(OWNER, &edited, None, "editor-cm6")
+            .unwrap();
+        let fresh = points(&ids, &["保险丝出现熔断", "PLC出现断电", "交接记录已补齐"]);
+        let result = v
+            .apply_organizer(OWNER, &edited, &states[OWNER], fresh)
+            .unwrap();
+        states.insert(OWNER.into(), result.state);
+        let labels = ids.map(|id| v.organizer_candidate(id).unwrap().unwrap().content);
+        assert_eq!(
+            labels,
+            [LABELS[1], LABELS[2], "交接记录已补齐"],
+            "{decision}"
+        );
+        v.rebuild().unwrap();
+        v.create_source_document(SECOND, REPEAT).unwrap();
+        assert_eq!(report(&mut v, &mut states, SECOND, REPEAT), 0, "{decision}");
+    }
+}
+
+#[test]
 fn a_report_cannot_reopen_the_owners_adjudicated_denial() {
     let tmp = tempfile::tempdir().unwrap();
     let mut v = Vault::init_bare(tmp.path()).unwrap();
@@ -180,6 +225,29 @@ fn a_local_replay_cannot_reverse_or_retype_a_withdrawn_pair() {
             .unwrap()
             .contains(&ids[1]));
     }
+    // Reusing the same author does not authorize a second pair of IDs
+    // when a new passage repeats the withdrawn step with temporary keys.
+    let note = format!("{FIRST}\n\n{REPEAT}");
+    v.save_source_document(OWNER, &note, None, "editor-cm6")
+        .unwrap();
+    let mut original = plan(&ids.each_ref().map(String::as_str), &LABELS);
+    original.nodes[2].edges.clear();
+    let mut copy = plan(&["x", "y"], &["保险丝 熔断", "PLC 断电"]);
+    for node in &mut copy.nodes {
+        node.line_start = 3;
+        node.line_end = 3;
+    }
+    original.nodes.extend(copy.nodes);
+    v.apply_organizer(OWNER, &note, &states[OWNER], original)
+        .unwrap();
+    v.rebuild().unwrap();
+    let graph = v.organizer_graph().unwrap();
+    let effects: Vec<_> = graph
+        .iter()
+        .filter(|n| !n.edges.is_empty())
+        .map(|n| &n.id)
+        .collect();
+    assert_eq!(effects, [&ids[1]]);
 }
 
 #[test]
@@ -1296,6 +1364,34 @@ fn a_tool_cannot_detach_a_claim_from_its_author_or_a_numbered_report() {
         v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
             .unwrap();
         v.rebuild().unwrap();
+        if verdict == "withdrawn" {
+            // An older index stored the two IDs but no evidence. Some
+            // installations added the column without replaying the case.
+            for add_column in [false, true] {
+                v.db().connection().execute_batch(
+                    "DROP INDEX IF EXISTS cause_reservations_by_cause;
+                     ALTER TABLE cause_reservations DROP COLUMN rhs;
+                     CREATE INDEX IF NOT EXISTS cause_reservations_cause ON cause_reservations(cause);",
+                ).unwrap();
+                if add_column {
+                    v.db()
+                        .connection()
+                        .execute_batch("ALTER TABLE cause_reservations ADD COLUMN rhs TEXT")
+                        .unwrap();
+                }
+                v = Vault::open(tmp.path()).unwrap();
+                let receipts: i64 = v
+                    .db()
+                    .connection()
+                    .query_row(
+                        "SELECT count(rhs) FROM cause_reservations WHERE effect=?1 AND cause=?2",
+                        [&ids[2], &ids[1]],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(receipts, 1);
+            }
+        }
         assert!(!connected(&v, &ids));
         let err = dispatch_tool_call(
             &mut v,

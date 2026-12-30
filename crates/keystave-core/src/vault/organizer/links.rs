@@ -76,6 +76,38 @@ pub(super) fn verified(node: &AstNode, state: &OrganizerState, case: &str) -> Re
 }
 
 impl Vault {
+    /// Reuse the signed local observations that made a handoff possible.
+    /// Query only nominated points. A cross-note decision must never change
+    /// its own evidence or inherit another incident's identical labels.
+    pub fn organizer_local_proofs(
+        &self,
+        points: &BTreeSet<&str>,
+    ) -> Result<BTreeMap<(String, String), String>> {
+        if points.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut query = self.db.connection().prepare_cached(
+            "SELECT p.cause,p.effect,coalesce(p.bound_lhs,p.lhs),coalesce(p.bound_rhs,p.rhs)
+             FROM cause_proofs p
+             CROSS JOIN cause_points a ON a.id=p.cause
+             CROSS JOIN cause_points b ON b.id=p.effect AND b.path=a.path
+             WHERE (p.cause IN (SELECT value FROM json_each(?1))
+                    OR p.effect IN (SELECT value FROM json_each(?1)))
+               AND p.blocked=0",
+        )?;
+        let mut rows = query.query([serde_json::to_string(points)?])?;
+        let mut out = BTreeMap::new();
+        while let Some(r) = rows.next()? {
+            let cause: String = r.get(0)?;
+            let effect: String = r.get(1)?;
+            let left: String = r.get(2)?;
+            let right: String = r.get(3)?;
+            let stamp = digest(&serde_json::to_vec(&(&cause, &effect, left, right))?);
+            out.insert((cause, effect), stamp);
+        }
+        Ok(out)
+    }
+
     // A changed passage can be on either side of an existing cross-note
     // cause. The other author need not be in this note's recall window.
     pub(super) fn changed_cross_causes(

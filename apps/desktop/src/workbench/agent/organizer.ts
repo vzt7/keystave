@@ -38,7 +38,7 @@ export function extractionTotal(progress: OrganizerProgress) {
 export type Retrieval = "local" | "plugin" | "off";
 
 type CauseEndpoint = { id: string; content: string; sources: string[] };
-export type CauseDecision = "keep" | "withdraw";
+export type CauseDecision = "keep" | "withdraw" | "connect" | "reject";
 
 type Activity = { started: number; pairs?: number; lastData?: number; applying?: boolean; awaitingApproval?: boolean };
 
@@ -57,7 +57,8 @@ interface Status {
   review_pages?: number;
   review: {
     path: string; reason: string; id?: string | null;
-    cause?: CauseEndpoint; effect?: CauseEndpoint; evidence?: string;
+    unavailable?: "busy" | "unverified";
+    cause?: CauseEndpoint; effect?: CauseEndpoint; via?: CauseEndpoint; evidence?: string;
   }[];
   retryable: boolean;
   last: { path: string; nodes: number; edges: number; topics?: string[] } | null;
@@ -151,9 +152,22 @@ export async function saveCapture(raw: string): Promise<string> {
   return result.file_path;
 }
 
-function reasonText(code: string) {
-  if (["changed", "missing", "ambiguous", "unreadable", "empty", "localIndex", ...failureCodes].includes(code)) return t(`organize.${code}`);
-  return /^#[\w-]+$/.test(code) ? tf("organize.node", { id: code }) : code;
+// Legacy ID-only findings share the current scene index across status polls.
+const reviewLabels = new WeakMap<object, Map<string, string>>();
+function reasonText({ reason: code, cause, effect }: Status["review"][number]) {
+  if (cause && effect) return cause.content + " → " + effect.content;
+  if (["changed", "missing", "ambiguous", "unreadable", "empty", "overlap", "localIndex", ...failureCodes].includes(code)) return t(`organize.${code}`);
+  if (!/^#[\w-]+(?: → #[\w-]+)?$/.test(code)) return code;
+  const nodes = wb.SNAP?.scene.nodes;
+  if (!nodes) return t("organize.checkNote");
+  let labels = reviewLabels.get(nodes);
+  if (!labels) {
+    labels = new Map();
+    for (const n of nodes) if (n.branch_id === "main") labels.set(n.node_id, n.content);
+    reviewLabels.set(nodes, labels);
+  }
+  const parts = code.split(" → ").map(id => labels.get(id.slice(1)));
+  return parts.every(Boolean) ? tf("organize.node", { id: parts.join(" → ") }) : t("organize.checkNote");
 }
 
 function active(s: Session) {
@@ -190,7 +204,7 @@ async function dispatch(s: Session, action: Action) {
       action.action === "enqueue" && old.busy && progress && old.progress
         ? { ...progress, phase: old.progress.phase } : progress,
     review_total, review_page, review_pages,
-    review: review.map(r => ({ ...r, reason: reasonText(r.reason) })) });
+    review: review.map(r => ({ ...r, reason: reasonText(r) })) });
   if (action.action === "enqueue") {
     const counts = result.enqueue as Record<string, number>;
     const summary = ["queued", "reused", "skipped"].filter(k => counts?.[k] > 0)
@@ -403,6 +417,13 @@ export function configureOrganizer(selection: Selection, retrieval: Retrieval) {
 export const pauseOrganizer = () => change({ action: "pause" });
 
 export type LinkRow = { from: string; to: string; relation: string; topic: string | null };
+export async function readReviewPassages(sources: string[], page: number) {
+  const scope = projectScope(wb.SNAP);
+  const { result, error } = await callIpcResult("organizer", { action: "review_passages", sources, review_page: page }, scope);
+  if (error || !matchesScope(scope, wb.SNAP) || !result?.passages) return {};
+  return result.passages as Record<string, string>;
+}
+
 export async function readOrganizerLinks() {
   const scope = projectScope(wb.SNAP);
   const { result, error } = await callIpcResult("organizer", { action: "preview" }, scope);

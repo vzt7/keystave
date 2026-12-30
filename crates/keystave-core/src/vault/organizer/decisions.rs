@@ -153,7 +153,6 @@ impl Changes {
             return Ok(changes);
         }
         let assertions = Assertions::new(sections);
-        changes.denials = assertions.denials().map(|s| digest(s.as_bytes())).collect();
         if verified.same_note {
             changes.denials.extend(state.denials.iter().cloned());
         }
@@ -164,7 +163,7 @@ impl Changes {
         // The set of existing relationships is independent of search ranking.
         // This index can authorize a challenge, never a new edge or alias.
         let mut incoming = BTreeSet::new();
-        if !verified.same_note && !changes.denials.is_empty() || !scope.corrections.is_empty() {
+        if !verified.same_note && assertions.has_denials() || !scope.corrections.is_empty() {
             let owned = state.fingerprints.keys().cloned().collect();
             incoming = vault.changed_cross_causes(state, &owned)?;
         }
@@ -182,6 +181,54 @@ impl Changes {
             }
         }
         let resolve = |k: &str| aliases.get(k).cloned().unwrap_or_else(|| k.into());
+        // Model citations and local disputes share one identity. Only the
+        // directed pair, event and relevant visible facts enter it. An edit
+        // elsewhere cannot make a previously adjudicated dispute new.
+        let mut recorded = |cause: &OrganizerContextNode,
+                            effect: &OrganizerContextNode,
+                            first,
+                            last,
+                            denial: Option<(usize, &str)>| {
+            let (first, last) = denial.map_or((first, last), |(line, _)| (line, line));
+            let mut hash = sections.identity(first, last, &cause.id, &effect.id);
+            if let Some((_, sentence)) = denial {
+                hash.update(sentence.as_bytes());
+            } else if assertions
+                .write_facts(
+                    &mut hash,
+                    first,
+                    last,
+                    (&cause.content, &effect.content),
+                    first,
+                )
+                .is_none()
+            {
+                return true;
+            }
+            let key = hash.finalize().to_hex().to_string();
+            let seen = state.denials.contains(&key);
+            changes.denials.insert(key);
+            if seen || state.denials.is_empty() {
+                return seen;
+            }
+            // Older checkpoints stored either a normalized sentence or a
+            // hash of the original citation. Match literal and visible rows
+            // so adding Markdown formatting cannot revive a handled denial.
+            let mut raw = blake3::Hasher::new();
+            raw.update(effect.id.as_bytes()).update(cause.id.as_bytes());
+            let mut prose = raw.clone();
+            for (line, visible) in lines[first - 1..last]
+                .iter()
+                .zip(&sections.structure.prose[first - 1..last])
+            {
+                raw.update(line.trim().as_bytes());
+                prose.update(visible.trim().as_bytes());
+            }
+            denial.is_some_and(|(_, s)| state.denials.contains(&digest(s.as_bytes())))
+                || [raw, prose]
+                    .iter()
+                    .any(|h| state.denials.contains(h.finalize().to_hex().as_str()))
+        };
         for c in scope.corrections {
             let pair = (resolve(&c.from), resolve(&c.target));
             let (effect, cause) = &pair;
@@ -235,16 +282,11 @@ impl Changes {
             if verified.same_note && decision == CorrectionDecision::Confirm {
                 continue;
             }
-            // An unchanged note can contain a previously missed correction,
-            // but re-submitting an already handled one cannot overturn a verdict.
-            let mut hash = blake3::Hasher::new();
-            hash.update(effect.as_bytes()).update(cause.as_bytes());
-            for l in &lines[c.line_start - 1..c.line_end] {
-                hash.update(l.trim().as_bytes());
-            }
-            let key = hash.finalize().to_hex().to_string();
-            changes.denials.insert(key.clone());
-            if state.denials.contains(&key) && verified.same_note {
+            // Citation boundaries can move without introducing a new dispute.
+            let denial = assertions
+                .conflict(&a.content, &e.content, c.line_start)
+                .filter(|(at, _)| (c.line_start..=c.line_end).contains(at));
+            if recorded(a, e, c.line_start, c.line_end, denial) {
                 continue;
             }
             let claim = OrganizerCauseReview {
@@ -259,7 +301,7 @@ impl Changes {
         }
         // Direct denials are a safety signal. They can suspend a specified
         // hop, never authorize a permanent withdrawal by themselves.
-        if assertions.denials().next().is_some() {
+        if assertions.has_denials() {
             let mut check = |e: &OrganizerContextNode, c: &OrganizerContextNode| {
                 let anchor = [&e.id, &c.id]
                     .into_iter()
@@ -284,13 +326,7 @@ impl Changes {
                         .current
                         .get(&pair)
                         .is_some_and(|p| p.blocked && !p.reported);
-                if state.denials.contains(&digest(sentence.as_bytes()))
-                    && !unresolved
-                    && [&c.id, &e.id].iter().all(|id| {
-                        !state.fingerprints.contains_key(*id)
-                            || verified.citations.contains_key(*id)
-                    })
-                {
+                if recorded(c, e, line, line, Some((line, sentence))) && !unresolved {
                     return;
                 }
                 changes

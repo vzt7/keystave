@@ -6,7 +6,7 @@ import { discussNodesWithAgent, onAgentFeedClick } from "../agent/agentFeedActio
 import { renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { buildFeedFromTranscript } from "../agent/agentTranscriptFeed.ts";
 import { captureScope, captureStore, modelIdentity } from "../agent/captureStore.ts";
-import { acknowledgeReview, configureOrganizer, enqueueManual, setCaptureFolder, pauseOrganizer, organizerStore, readReviewPage, resolveCause, retryOrganizer, saveCapture } from "../agent/organizer.ts";
+import { acknowledgeReview, configureOrganizer, enqueueManual, setCaptureFolder, pauseOrganizer, organizerStore, readReviewPage, readReviewPassages, resolveCause, retryOrganizer, saveCapture } from "../agent/organizer.ts";
 import { embeddingSetupStore } from "../agent/embeddingSetup.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
@@ -21,6 +21,7 @@ vi.mock("../agent/organizer.ts", async importOriginal => ({
   acknowledgeReview: vi.fn(),
   resolveCause: vi.fn(),
   readReviewPage: vi.fn(),
+  readReviewPassages: vi.fn(async () => ({})),
   saveCapture: vi.fn(),
   configureOrganizer: vi.fn(),
   enqueueManual: vi.fn(),
@@ -488,6 +489,44 @@ test.each([["保留因果", "keep"], ["撤回因果", "withdraw"]])("a pending c
   await act(async () => fireEvent.click(screen.getByText(label)));
   expect(resolveCause).toHaveBeenCalledExactlyOnceWith(review.id, decision);
   expect(acknowledgeReview).not.toHaveBeenCalled();
+});
+
+test("reviewing a blocked link shows each saved passage once and explains the missing action", async () => {
+  const source = "sources/现场 记录.md#L81";
+  const cause = { id: "a", content: "断电", sources: [source] };
+  const effect = { id: "b", content: "报警", sources: [source] };
+  const finding = { path: "sources/现场 记录.md", reason: "check", cause, effect, id: null };
+  vi.mocked(readReviewPassages).mockResolvedValueOnce({ [source]: "<b>现场记录</b>断电引发报警" });
+  act(() => organizerStore.setState({ ready: true, review: [{ ...finding, unavailable: "busy" }] }));
+  fireEvent.click(element("organizer-settings"));
+  await act(async () => fireEvent.click(element("organizer-review")));
+  expect(screen.getByText(/等当前任务结束/)).toBeTruthy();
+  expect(screen.getByText("<b>现场记录</b>断电引发报警")).toBeTruthy();
+  expect(document.querySelectorAll(".ks-review-source")).toHaveLength(1);
+  expect(screen.queryByText("保留因果")).toBeNull();
+  act(() => organizerStore.setState({ review: [{ ...finding, unavailable: "unverified" }] }));
+  expect(screen.getByText(/尚未核实最新原文/)).toBeTruthy();
+  expect(readReviewPassages).toHaveBeenCalledExactlyOnceWith([source], 0);
+  expect(resolveCause).not.toHaveBeenCalled();
+});
+
+test.each([["确认接续", "connect"], ["不接续", "reject"]])("a suggested connection shows the shared event before %s", async (label, decision) => {
+  const review = {
+    id: "join", path: "sources/b.md", reason: "#pressure → #stop",
+    cause: { id: "pressure", content: "水压下降", sources: ["sources/a.md#L4"] },
+    effect: { id: "stop", content: "停机保护", sources: ["sources/b.md#L2"] },
+    via: { id: "other", content: "水压下降", sources: ["sources/b.md#L1"] },
+  };
+  act(() => organizerStore.setState({ enabled: true, ready: true, review: [review] }));
+  fireEvent.click(element("organizer-settings"));
+  fireEvent.click(element("organizer-review"));
+  expect(screen.getByText("sources/b.md#L1")).toBeTruthy();
+  expect(screen.queryByText("撤回因果")).toBeNull();
+  fireEvent.click(screen.getByText("稍后处理"));
+  expect(resolveCause).not.toHaveBeenCalled();
+  fireEvent.click(element("organizer-review"));
+  await act(async () => fireEvent.click(screen.getByText(label)));
+  expect(resolveCause).toHaveBeenCalledExactlyOnceWith("join", decision);
 });
 
 test("a one-row last page keeps the total, navigation and explicit selection", async () => {

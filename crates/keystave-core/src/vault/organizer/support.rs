@@ -2,24 +2,24 @@
 //! cannot create a relationship, change its direction or grant ownership.
 use super::freshness::PassageIndex;
 use super::{
-    invalid, links, Assertions, Cases, OrganizerCauseReview, OrganizerContextNode,
-    OrganizerEvidence, OrganizerProposal, OrganizerState, Result, SourceLines, UpsertNodeInput,
-    Vault,
+    invalid, links, occurrences::Occurrences, Assertions, Cases, OrganizerCauseReview,
+    OrganizerEvidence, OrganizerState, Result, SourceLines, UpsertNodeInput, Vault,
 };
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
-type ProposalContext<'a> = (
-    &'a OrganizerProposal,
-    &'a BTreeMap<&'a str, String>,
-    &'a BTreeMap<&'a str, &'a OrganizerContextNode>,
-    &'a super::occurrences::Occurrences<'a>,
-);
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Report {
+    pub cause: String,
+    pub effect: String,
+    pub anchor: String,
+    pub stamp: String,
+}
 
 impl Cases {
     pub(super) fn verified_owners(
         &self,
-        scope: &OrganizerEvidence<'_>,
+        history: &super::OrganizerHistory<'_>,
     ) -> Result<BTreeMap<&str, &str>> {
         // Authenticate each participating point once, even for high-degree effects.
         let mut verified = BTreeMap::new();
@@ -27,7 +27,7 @@ impl Cases {
             let Some((owner, _)) = node.sources.first().and_then(|s| s.rsplit_once('#')) else {
                 continue;
             };
-            if let Some(peer) = (scope.peer)(owner) {
+            if let Some(peer) = (history.recorded)(owner) {
                 if peer.path() == owner && links::verified(node, peer, case)? {
                     verified.insert(id.as_str(), owner);
                 }
@@ -41,87 +41,70 @@ impl Cases {
     pub(super) fn corroborate(
         &mut self,
         vault: &Vault,
-        scope: &OrganizerEvidence<'_>,
+        (scope, history): (&OrganizerEvidence<'_>, &super::OrganizerHistory<'_>),
         states: &mut BTreeMap<String, OrganizerState>,
         updates: &mut BTreeMap<String, Vec<UpsertNodeInput>>,
-        (proposal, aliases, context, claims): ProposalContext<'_>,
-        (path, source, assertions): (&str, &SourceLines, &Assertions),
+        claims: Occurrences<'_>,
+        (path, source, assertions, prior): (&str, &SourceLines, &Assertions, &mut Vec<Report>),
     ) -> Result<BTreeSet<String>> {
-        let mut refs = BTreeMap::new();
-        for n in &proposal.nodes {
-            for edge in n.edges.iter().filter(|e| e.relation == "causes") {
-                let pair = (edge.target.as_str(), n.key.as_str());
-                // An extended report can have its own local copy of a
-                // boundary point. Its citation still belongs to the author.
-                let Some((cause, effect)) =
-                    claims.reported.get(&pair).copied().or_else(|| {
-                        Some((aliases.get(pair.0)?.as_str(), aliases[pair.1].as_str()))
-                    })
-                else {
-                    continue;
-                };
-                let Some(e) = context.get(effect).filter(|e| !e.owned) else {
-                    continue;
-                };
-                let Some((owner, _)) = e.sources.first().and_then(|s| s.rsplit_once('#')) else {
-                    continue;
-                };
-                let Some(peer) = (scope.peer)(owner).filter(|p| p.path() == owner && owner != path)
-                else {
-                    continue;
-                };
-                let event = source.events.scope(n.line_start, n.line_end);
-                if !peer
-                    .events
-                    .get(effect)
-                    .is_some_and(|s| s.same_incident(event))
-                {
-                    continue;
-                }
-                let Some(c) = context.get(cause).filter(|c| !c.owned) else {
-                    continue;
-                };
-                if !peer.fingerprints.contains_key(cause)
-                    || !assertions.supports(&c.content, &e.content, n.line_start, n.line_end)
-                {
-                    continue;
-                }
-                let span = source.proof_span(n.line_start, n.line_end);
-                if let Some(stamp) =
-                    PassageIndex::sign(source, assertions, span, &c.content, &e.content, false)
-                {
-                    refs.insert((&e.id, &c.id), (owner, n.citation(path), stamp));
-                }
-            }
+        // Occurrence matching already authenticated the common author and
+        // both endpoints. Reuse that exact case snapshot for the write.
+        if claims.reported.is_empty() {
+            return Ok(Default::default());
         }
-        if refs.is_empty() {
-            return Ok(BTreeSet::new());
-        }
-        let mut peers = Cases::load(
-            vault,
-            refs.keys().flat_map(|(a, b)| [a.as_str(), b.as_str()]),
-        )?;
-        let verified = peers.verified_owners(scope)?;
+        let mut deferred = Vec::new();
+        let mut peers = claims.peers;
         let mut supported = BTreeSet::new();
         let mut staged: BTreeSet<_> = updates.values().flatten().map(|n| n.id.clone()).collect();
         let mut touched = BTreeSet::new();
-        for ((effect, cause), (owner, citation, stamp)) in refs {
-            let Some(peer) = (scope.peer)(owner) else {
+        let mut witnessed = BTreeSet::new();
+        for &(n, (cause, effect)) in claims.reported.values() {
+            let (case, e) = &peers.nodes[effect];
+            let c = &peers.nodes[cause].1;
+            let Some((owner, _)) = e.sources.first().and_then(|s| s.rsplit_once('#')) else {
                 continue;
             };
-            if verified.get(effect.as_str()) != Some(&owner)
-                || verified.get(cause.as_str()) != Some(&owner)
+            let authorized = (scope.peer)(owner);
+            let Some(recorded) = authorized
+                .or_else(|| (history.recorded)(owner))
+                .filter(|p| p.path() == owner && owner != path)
+            else {
+                continue;
+            };
+            let event = source.events.scope(n.line_start, n.line_end);
+            if !e.cause_proofs.contains_key(cause)
+                || !recorded
+                    .events
+                    .get(effect)
+                    .is_some_and(|s| s.same_incident(event))
+                || !assertions.supports(&c.content, &e.content, n.line_start, n.line_end)
+                || !witnessed.insert((effect, cause))
             {
                 continue;
             }
-            let (case, e) = &peers.nodes[effect];
-            if !e.cause_proofs.contains_key(cause) {
+            let span = source.proof_span(n.line_start, n.line_end);
+            let Some(stamp) =
+                PassageIndex::sign(source, assertions, span, &c.content, &e.content, false)
+            else {
                 continue;
-            }
+            };
+            let citation = n.citation(path);
+            let (effect, cause) = (&e.id, &c.id);
             supported.extend([effect.clone(), cause.clone()]);
             if e.cause_sources.get(cause).and_then(|s| s.get(&citation)) == Some(&stamp) {
                 continue;
             }
+            let Some(peer) = authorized else {
+                // Keep the report with its own authenticated checkpoint.
+                // The claim's Markdown and its author's state stay untouched.
+                deferred.push(Report {
+                    cause: cause.clone(),
+                    effect: effect.clone(),
+                    anchor: super::freshness::citation(n.line_start, n.line_end),
+                    stamp,
+                });
+                continue;
+            };
             states
                 .entry(owner.to_string())
                 .or_insert_with(|| peer.clone());
@@ -135,6 +118,13 @@ impl Cases {
                 .entry(effect.clone())
                 .or_default()
                 .push((cause.clone(), citation, stamp));
+        }
+        // As with persisted citations, omission in a subsequent proposal
+        // cannot erase an account. The live source still has to verify.
+        prior.retain(|r| !witnessed.contains(&(r.effect.as_str(), r.cause.as_str())));
+        prior.extend(deferred);
+        if touched.is_empty() {
+            return Ok(supported);
         }
         peers.nodes.retain(|id, _| touched.contains(id));
         self.include(peers)?;
@@ -223,7 +213,11 @@ impl Vault {
     ) -> Result<()> {
         let db = self.db.connection();
         let mut stmt = db.prepare_cached(
-            "SELECT s.cause,s.effect,s.anchor,s.stamp,s.status,a.content,b.content,p.path
+            "SELECT s.cause,s.effect,s.anchor,
+                    coalesce(s.binding,CASE WHEN p.identity IS NULL OR substr(s.stamp,17,1)>='c' THEN s.stamp ELSE '' END),
+                    s.status,a.content,b.content,p.path,
+                    CASE WHEN s.binding IS NULL AND substr(s.stamp,17,1)>='8' THEN
+                      (SELECT bound_rhs FROM cause_proofs WHERE cause=s.cause AND effect=s.effect) END
              FROM cause_sources s CROSS JOIN cause_points p ON p.id=s.effect
              CROSS JOIN nodes a ON a.id=s.cause AND a.branch_id='main'
              CROSS JOIN nodes b ON b.id=s.effect AND b.branch_id='main' WHERE s.path=?1",
@@ -243,7 +237,9 @@ impl Vault {
         loop {
             let (anchor, stamp, cause, effect): (String, String, String, String) =
                 (row.get(2)?, row.get(3)?, row.get(5)?, row.get(6)?);
-            let (status, current) = index.review(&anchor, &cause, &effect, &stamp);
+            let migrated: Option<String> = row.get(8)?;
+            let (status, current) =
+                index.review(&anchor, &cause, &effect, &stamp, migrated.as_deref());
             if row.get::<_, i32>(4)? != status || current != anchor {
                 affected.insert(row.get(7)?);
                 changed.push((

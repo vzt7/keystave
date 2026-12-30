@@ -1,7 +1,7 @@
 //! Explicit event qualifiers are negative evidence for a proposed handoff.
 //! Store only hashes of identifiers in cited text, never the underlying prose.
 //! Neither equal qualifiers nor a shared subject prove a relationship.
-use super::super::{structure::Structure, OrganizerEvidence};
+use super::super::{assertions, structure::Structure, OrganizerHistory};
 use super::{Cases, OrganizerContextNode, OrganizerNode, OrganizerProposal, OrganizerState};
 use chrono::NaiveDate;
 use regex::Regex;
@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Scope([u64; 4]);
@@ -39,8 +40,12 @@ impl Scope {
         // topic names, these can rule out a same-event match unambiguously.
         static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
-            r"(?i)([甲乙丙丁戊己庚辛壬癸]厂|工厂|厂|仓库|公司|\b(?:plant|factory|site)\s+[a-z0-9-]{1,20}\b)",
-            r"|(?:事故|事件|\bincident\b|\bticket\b)\s*(?:编号|id)?\s*[#：:]?\s*([a-z_-]{0,10}[0-9][a-z0-9_-]{0,15})",
+            r"(?i)(?:地点\s*[:：]\s*([\p{L}\d-]+)|(厂|仓库|公司|分店|\b(?:plant|factory|site)\s+[a-z0-9-]+\b))",
+            // A separator belongs to the ID only between components. Keep the
+            // entire token (including full-width Latin suffixes) as one key.
+            r"|(?:事故|事件|\bincident\b|\bticket\b)\s*(?:编号|id)?\s*[#：:]?\s*",
+            r"([\p{Latin}_-]*\d[\p{Latin}\d_-]*(?:[./．／][\p{Latin}\d_-]+)*",
+            r"(?:\s+\p{Latin}\b)?(?:\s*[（(][\p{L}\d_-]+[）)])?)",
             r"|(\d+\s*号\s*(?:柜|机组?|泵|水泵|设备|产线|车间)",
             r"|(?:柜|机组?|泵|水泵|设备|产线|车间)\s*(?:\d+\s*号|[a-z]+-?\d+))",
             r"|([0-9]{4}[-/.年][0-9]{1,2}[-/.月][0-9]{1,2}日?|[0-9]{1,2}月[0-9]{1,2}日)",
@@ -49,42 +54,72 @@ impl Scope {
         // Introductory particles do not name a place. Keep an unfamiliar
         // local identifier only when anchored to a numbered incident.
         static INTRO: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"^(?:(?:确认)?属于|关于|[本此这该同](?:次|起|件))+").unwrap()
+            Regex::new(r"^(?:(?:确认)?属于|关于|据|[本此这该同](?:次|起|件))+").unwrap()
         });
         let mut result = Self::default();
         let mut end = 0;
         let mut prefix = "";
         for m in MARKERS.captures_iter(line) {
             let marker = m.get(0).unwrap();
-            let before = line[end..marker.start()]
-                .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '，' | ','));
+            let before = line[end..marker.start()].trim_end();
             end = marker.end();
-            if let Some((i, Some(value))) = m.iter().skip(1).enumerate().find(|(_, v)| v.is_some())
+            if let Some(site) = m.get(1) {
+                result.record(0, &site.as_str().to_ascii_lowercase());
+                prefix = "";
+                continue;
+            }
+            if let Some((i, Some(value))) = m.iter().skip(2).enumerate().find(|(_, v)| v.is_some())
             {
-                // A date or device can intervene between a local label
-                // and its incident number. Never scan a segment twice.
+                // Only contiguous labels qualify a marker. Punctuation
+                // separates an introduction from the next identifier.
                 if !before.is_empty() || i == 0 {
                     let name = before
-                        .rsplit(|c: char| !(c.is_alphanumeric() || c == '-'))
+                        .rsplit(|c: char| !(c.is_alphanumeric() || c == '-' || c.is_whitespace()))
                         .next()
-                        .unwrap_or_default();
+                        .unwrap_or_default()
+                        .trim();
+                    // Repeated subjects can sit on either side of a
+                    // predicate. Only its final argument names the site.
+                    let name = if result.0[0] == 0 || i != 0 {
+                        name
+                    } else {
+                        assertions::PREDICATES.iter().fold(
+                            name.rsplit(['与', '和', '跟']).next().unwrap_or_default(),
+                            |s, p| s.rsplit_once(p).map_or(s, |(_, term)| term),
+                        )
+                    };
                     prefix = INTRO.find(name).map_or(name, |m| &name[m.end()..]);
                 }
-                let mut value = value
-                    .as_str()
-                    .split_whitespace()
-                    .collect::<String>()
-                    .to_ascii_lowercase();
-                if i == 0 && matches!(value.as_str(), "工厂" | "厂" | "仓库" | "公司") {
+                let compact = |s: &str| {
+                    s.chars()
+                        .filter(|c| !c.is_whitespace())
+                        .map(|c| c.to_ascii_lowercase())
+                        .collect::<String>()
+                };
+                let mut value = compact(value.as_str());
+                // Parentheses can qualify an ID or label the report. A
+                // document role changes the account, never the incident.
+                if i == 1 {
+                    if let Some((id, note)) = value.split_once(['（', '(']) {
+                        let role = note.trim_end_matches(['）', ')']);
+                        if assertions::is_correction(role)
+                            || assertions::qualified(role)
+                            || matches!(role, "记录" | "报告" | "补录" | "说明")
+                        {
+                            value.truncate(id.len());
+                        }
+                    }
+                }
+                if i == 0 && !value.is_ascii() {
                     if prefix.is_empty() {
                         continue;
                     }
-                    value.insert_str(0, &prefix.to_ascii_lowercase());
+                    value.insert_str(0, &compact(prefix));
                 } else if i == 1 && prefix.chars().nth(1).is_some() {
                     if result.0[0] == 0 {
-                        result.record(0, &prefix.to_ascii_lowercase());
+                        result.record(0, &compact(prefix));
                     } else if prefix.contains(|c: char| c.is_numeric() || c == '号') {
-                        result.record(2, &prefix.to_ascii_lowercase());
+                        result.record(2, &compact(prefix));
                     }
                 } else if i == 2 {
                     // The same numbered device can be written as 03号泵 or 泵3号.
@@ -134,9 +169,35 @@ impl Scope {
         static SEPARATE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)另一(?:起|件事)|(?:另[一次]|独立|不同|(?:非|不是)同一)(?:的)?(?:事故|事件|故障)|\b(?:separate|different|unrelated|another|not\s+(?:the\s+)?same)\s+(?:incident|event|fault)\b").unwrap()
         });
+        // A report caption qualifies the following observation. Once an
+        // assertion is complete, unrelated commentary on the same physical
+        // line cannot change the identity of that observation.
         let mut scope = Self::parse(text);
-        // An explicit disavowal overrides even a repeated incident number.
-        if SEPARATE.is_match(text) {
+        if scope.is_qualified() {
+            let mut parts = text.split_sentence_bounds();
+            if let Some(head) = parts.next().filter(|s| s.len() < text.len()) {
+                let mut observed = assertions::is_statement(head);
+                scope = Self::parse(head);
+                for part in parts {
+                    let qualifier = Self::parse(part);
+                    let claim = assertions::is_statement(part);
+                    if !observed || claim || qualifier.numbered() {
+                        scope.include(qualifier);
+                    }
+                    observed |= claim;
+                }
+            }
+        }
+        // Only an asserted distinction overrides a matching ID. A negated
+        // distinction supplies no positive identity and cannot cancel a
+        // different clause that actually separates the events.
+        static NEGATED: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)(?:并非|不是|(?:^|[\p{P}\s])非|\bnot\s+(?:an?\s+)?)\s*$").unwrap()
+        });
+        if SEPARATE
+            .find_iter(text)
+            .any(|m| !NEGATED.is_match(&text[..m.start()]))
+        {
             scope.0[1] = u64::MAX;
         }
         scope
@@ -157,6 +218,14 @@ impl Scope {
 
     pub(in super::super) fn same_incident(self, other: Self) -> bool {
         self == other && self.numbered() && !self.ambiguous()
+    }
+
+    pub(in super::super) fn same_handoff(self, other: Self) -> bool {
+        if self.numbered() || other.numbered() {
+            self.same_incident(other)
+        } else {
+            !self.conflicts(other)
+        }
     }
 
     pub(in super::super) fn standalone_site(self) -> bool {
@@ -299,7 +368,7 @@ impl Events {
         by_id: &BTreeMap<&str, &OrganizerContextNode>,
         matches: &BTreeMap<&str, &str>,
         proposal: &OrganizerProposal,
-        evidence: &OrganizerEvidence<'_>,
+        history: &OrganizerHistory<'_>,
     ) -> Comparison<'b> {
         let mut current = BTreeMap::new();
         for n in &proposal.nodes {
@@ -319,7 +388,7 @@ impl Events {
                 .sources
                 .first()
                 .and_then(|s| s.rsplit_once('#'))
-                .and_then(|(path, _)| (evidence.peer)(path))
+                .and_then(|(path, _)| (history.recorded)(path))
                 .and_then(|state| state.events.get(id))
                 .copied()
                 .unwrap_or_default();
@@ -400,4 +469,18 @@ impl Events {
                 .and_then(|s| s.split_once(text))
                 .is_some_and(|(prefix, _)| REFERENCE.is_match(prefix))
     }
+}
+
+#[test]
+fn a_replayed_handoff_preserves_unnumbered_evidence_and_document_roles() {
+    let scope = Scope::parse;
+    assert!(scope("甲厂").same_handoff(scope("甲厂")));
+    assert!(scope("").same_handoff(scope("")));
+    assert!(!scope("甲厂").same_handoff(scope("乙厂")));
+    let event = scope("甲厂事故125");
+    assert!(!event.same_handoff(scope("甲厂")));
+    for heading in ["甲厂事故125（更正）", "甲厂事故125 （补录）"] {
+        assert!(event.same_handoff(scope(heading)));
+    }
+    assert!(!scope("事故125（上海）").same_handoff(scope("事故125 （深圳）")));
 }

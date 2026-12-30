@@ -19,7 +19,7 @@ pub(super) enum EvidenceState {
     Missing,
 }
 
-fn citation(first: usize, last: usize) -> String {
+pub(super) fn citation(first: usize, last: usize) -> String {
     if first == last {
         format!("L{first}")
     } else {
@@ -100,6 +100,10 @@ impl<'a> PassageIndex<'a> {
         if let Some((first, last)) = self.verify(anchor, cause, effect, expected) {
             return EvidenceState::Verified(first, last);
         }
+        self.conflict(anchor, cause, effect, expected)
+    }
+
+    fn conflict(&self, anchor: &str, cause: &str, effect: &str, expected: &str) -> EvidenceState {
         let Some((_, offset, _)) = decode(expected) else {
             return EvidenceState::Missing;
         };
@@ -132,8 +136,17 @@ impl<'a> PassageIndex<'a> {
         cause: &str,
         effect: &str,
         stamp: &str,
+        migrated: Option<&str>,
     ) -> (i32, String) {
-        let (status, first, last) = match self.assess(anchor, cause, effect, stamp) {
+        // A changed account cannot certify its own migration. Its current
+        // conflicts still count in the authenticated owner's incident.
+        let verdict = match migrated.and_then(|s| bound_stamp(s, cause, effect)) {
+            Some(owner) if stamp.get(32..40) != Some(&owner[32..40]) => {
+                self.conflict(anchor, cause, effect, owner)
+            }
+            _ => self.assess(anchor, cause, effect, stamp),
+        };
+        let (status, first, last) = match verdict {
             EvidenceState::Verified(first, last) => (
                 i32::from(self.assertions.supports(cause, effect, first, last)),
                 first,
@@ -143,6 +156,23 @@ impl<'a> PassageIndex<'a> {
             EvidenceState::Missing => return (0, anchor.to_owned()),
         };
         (status, citation(first, last))
+    }
+
+    // Reproduce a V2 assertion in its signed scope before indexing the same
+    // passage under the current parser. Includes any past manual verdict.
+    fn replay<'s>(
+        &self,
+        mut anchors: impl Iterator<Item = &'s str>,
+        cause: &str,
+        effect: &str,
+        old: &str,
+        scope: Scope,
+    ) -> Option<(String, Scope)> {
+        let (start, end) =
+            anchors.find_map(|r| self.verify_scope(r, cause, effect, old, Some(scope)))?;
+        let span = self.lines.proof_span(start, end);
+        let stamp = Self::sign(&self.lines, &self.assertions, span, cause, effect, true)?;
+        Some((stamp, self.lines.events.scope(start, end)))
     }
 
     fn verify(
@@ -166,7 +196,7 @@ impl<'a> PassageIndex<'a> {
         let (a, b) = source_line_bounds(anchor, usize::MAX).ok()?;
         let (key, offset, count) = decode(expected)?;
         let legacy = offset & 0x8000_0000 == 0;
-        let offset = offset & 0x7fff_ffff;
+        let offset = offset & 0x3fff_ffff;
         let span = self.lines.proof_span(a, b);
         // Most saves leave every cited passage in place. Only build the
         // relocation index after an anchor fails its full proof.
@@ -344,9 +374,8 @@ impl Cases {
     }
 }
 
-// A V1 stamp already covers the original passage and any adjudication, but
-// not its endpoints. Preserve it even when today's text is disputed. Only
-// the authenticated historical checkpoint may bind it to a directed claim.
+// V1 did not cover endpoints. V2 could cover a truncated incident number
+// or site. Neither can authenticate a changed account by itself.
 fn claim_key(cause: &str, effect: &str) -> blake3::Hash {
     blake3::Hasher::new()
         .update(&(cause.len() as u64).to_le_bytes())
@@ -379,7 +408,7 @@ impl Vault {
         states: impl Iterator<Item = &'a OrganizerState>,
     ) -> Result<bool> {
         let states: HashMap<_, _> = states
-            .filter(|s| !s.path.is_empty() && !s.fingerprints.is_empty())
+            .filter(|s| !s.path.is_empty())
             .map(|s| (s.path(), s))
             .collect();
         if states.is_empty() {
@@ -407,9 +436,33 @@ impl Vault {
         }
         drop(rows);
         drop(query);
+        // A deferred account has only a checkpoint binding. A stamp in
+        // the case may include a newer adjudication and always takes precedence.
+        let mut deferred = Vec::new();
+        for state in states.values().filter(|s| s.has_deferred_reports()) {
+            let mut missing = db.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM cause_proofs WHERE cause=?1 AND effect=?2)
+                 AND NOT EXISTS(SELECT 1 FROM cause_sources WHERE cause=?1 AND effect=?2 AND path=?3
+                                AND (stamp!='' OR binding=?4))",
+            )?;
+            for r in &state.deferred_reports {
+                if missing.query_row([&r.cause, &r.effect, &state.path, &r.stamp], |row| {
+                    row.get::<_, bool>(0)
+                })? {
+                    deferred.push((state.path(), r));
+                }
+            }
+        }
         let cases = Cases::load(
             self,
-            pairs.iter().flat_map(|(c, e)| [c.as_str(), e.as_str()]),
+            pairs
+                .iter()
+                .flat_map(|(c, e)| [c.as_str(), e.as_str()])
+                .chain(
+                    deferred
+                        .iter()
+                        .flat_map(|(_, r)| [r.cause.as_str(), r.effect.as_str()]),
+                ),
         )?;
         let mut verified = BTreeMap::new();
         for (id, (case, node)) in &cases.nodes {
@@ -430,6 +483,10 @@ impl Vault {
                 verified.insert(id, (path, node));
             }
         }
+        enum Origin<'a> {
+            Point(usize),
+            Account(&'a str, &'a str),
+        }
         let mut groups = BTreeMap::<&str, Vec<_>>::new();
         let mut refresh = BTreeSet::new();
         for (cause, effect) in &pairs {
@@ -446,7 +503,10 @@ impl Vault {
             // checkpoint. Keep historical and current events separate.
             if proofs.is_none_or(|pair| pair.iter().all(|s| s.as_bytes()[16] >= b'8')) {
                 for (side, path) in [left, right].into_iter().enumerate() {
-                    groups.entry(path).or_default().push((cause, effect, side));
+                    groups
+                        .entry(path)
+                        .or_default()
+                        .push((cause, effect, Origin::Point(side)));
                 }
             }
             let Some([lhs, rhs]) = proofs else { continue };
@@ -459,7 +519,7 @@ impl Vault {
                 }
             };
             if lhs.as_bytes()[16] < b'8' || rhs.as_bytes()[16] < b'8' {
-                db.prepare_cached("UPDATE cause_proofs SET lhs=?3,rhs=?4 WHERE cause=?1 AND effect=?2 AND lhs=?5 AND rhs=?6")?
+                db.prepare_cached("UPDATE cause_proofs SET bound_lhs=?3,bound_rhs=?4 WHERE cause=?1 AND effect=?2 AND lhs=?5 AND rhs=?6 AND bound_lhs IS NULL")?
                     .execute(params![cause,effect,bind(lhs),bind(rhs),lhs,rhs])?;
             }
             if let Some(accounts) = b.cause_sources.get(cause) {
@@ -467,14 +527,20 @@ impl Vault {
                     let Some((path, anchor)) = citation.rsplit_once('#') else {
                         continue;
                     };
-                    if db.prepare_cached("UPDATE cause_sources SET stamp=?6 WHERE cause=?1 AND effect=?2 AND path=?3 AND anchor=?4 AND stamp=?5 AND stamp!=?6")?
-                        .execute(params![cause,effect,path,anchor,stamp,bind(stamp)])? > 0 {
+                    if stamp.as_bytes()[16] >= b'8' {
+                        refresh.insert(path.to_owned());
+                        if states.contains_key(path) {
+                            groups.entry(path).or_default().push((cause, effect, Origin::Account(anchor, stamp)));
+                        }
+                    } else if db.prepare_cached("UPDATE cause_sources SET binding=?5 WHERE cause=?1 AND effect=?2 AND path=?3 AND stamp=?4 AND binding IS NULL")?
+                        .execute(params![cause,effect,path,stamp,bind(stamp)])? > 0 {
                         refresh.insert(path.to_owned());
                     }
                 }
             }
         }
         let mut stamps = BTreeMap::<_, [(String, Scope); 2]>::new();
+        let mut reports = Vec::new();
         for (path, refs) in &groups {
             let state = states[path];
             let Ok(raw) = std::fs::read_to_string(self.mutation_path(path)?) else {
@@ -484,6 +550,12 @@ impl Vault {
             let lines: Vec<_> = raw.trim_start_matches('\u{feff}').lines().collect();
             let mut index = PassageIndex::new(&raw, path);
             let mut evidence = index.lines.verify(state, &cases, path, &hash, &lines)?;
+            let original_end = if evidence.same_note {
+                lines.len()
+            } else {
+                index.lines.original_prefix(state, &lines)
+            };
+            let covered = |anchor: &str| source_line_bounds(anchor, original_end).is_ok();
             // A formatted row can still prove the exact original wording.
             // Build this map only for a changed pre-stamp note. Repeated
             // rows and ambiguous historical ranges remain unverified.
@@ -517,13 +589,37 @@ impl Vault {
                     }
                 }
             }
-            for &(cause, effect, i) in refs {
+            for &(cause, effect, ref origin) in refs {
                 let (a, b) = (verified[cause].1, verified[effect].1);
+                let i = match *origin {
+                    Origin::Point(i) => i,
+                    Origin::Account(anchor, old) => {
+                        // An account may own no nodes. Its old scope comes from the
+                        // authenticated effect to which it was explicitly attached.
+                        let before = states[verified[effect].0].events.get(effect);
+                        if let Some(&scope) = before.filter(|_| covered(anchor)) {
+                            if let Some((stamp, _)) = index.replay(
+                                [anchor].into_iter(),
+                                &a.content,
+                                &b.content,
+                                old,
+                                scope,
+                            ) {
+                                reports.push((cause, effect, *path, old, stamp));
+                            }
+                        }
+                        continue;
+                    }
+                };
                 let range = |id: &String| {
+                    let authored = verified[id].1.sources.first()?.rsplit_once('#')?.1;
+                    if !evidence.same_note && covered(authored) {
+                        return Some(authored);
+                    }
                     let anchor = evidence.citations.get(id)?.rsplit_once('#')?.1;
                     let (start, end) = source_line_bounds(anchor, lines.len()).ok()?;
                     let before = state.events.get(id).copied().unwrap_or_default();
-                    (hash == state.source_digest || before == index.lines.events.scope(start, end))
+                    (evidence.same_note || before == index.lines.events.scope(start, end))
                         .then_some(anchor)
                 };
                 // A changed multi-line citation may have included another
@@ -542,33 +638,16 @@ impl Vault {
                 });
 
                 if let Some(old) = b.cause_proofs.get(cause) {
-                    // Never use a changed note to repair its own proof. The
-                    // original stamp must reproduce every fact and decision
-                    // under the event recorded at extraction.
-                    let Some(anchor) = anchor.filter(|_| hash == state.source_digest) else {
-                        continue;
-                    };
                     let before = state.events.get(owner).copied().unwrap_or_default();
-                    let Some((start, end)) = [Some(anchor), other.filter(|_| old[0] == old[1])]
-                        .into_iter()
-                        .flatten()
-                        .find_map(|r| {
-                            index.verify_scope(r, &a.content, &b.content, &old[i], Some(before))
-                        })
-                    else {
-                        continue;
-                    };
-                    let now = index.lines.events.scope(start, end);
-                    let span = index.lines.proof_span(start, end);
-                    if let Some(stamp) = PassageIndex::sign(
-                        &index.lines,
-                        &index.assertions,
-                        span,
+                    let anchors = [anchor, other.filter(|_| old[0] == old[1])];
+                    if let Some(proof) = index.replay(
+                        anchors.into_iter().flatten(),
                         &a.content,
                         &b.content,
-                        true,
+                        &old[i],
+                        before,
                     ) {
-                        stamps.entry((cause, effect)).or_default()[i] = (stamp, now);
+                        stamps.entry((cause, effect)).or_default()[i] = proof;
                     }
                     continue;
                 }
@@ -587,16 +666,63 @@ impl Vault {
             let previous = verified[effect].1.cause_proofs.get(cause);
             if previous.is_some()
                 && verified[cause].0 != verified[effect].0
-                && !left.same_incident(right)
+                && !left.same_handoff(right)
             {
                 continue;
             }
             if !lhs.is_empty() && !rhs.is_empty() {
                 let key =
                     claim_key(&verified[cause].1.content, &verified[effect].1.content).to_hex();
-                db.prepare_cached("UPDATE cause_proofs SET lhs=?3||':'||?5,rhs=?4||':'||?5 WHERE cause=?1 AND effect=?2 AND lhs=?6 AND rhs=?7")?
+                db.prepare_cached("UPDATE cause_proofs SET bound_lhs=?3||':'||?5,bound_rhs=?4||':'||?5 WHERE cause=?1 AND effect=?2 AND lhs=?6 AND rhs=?7 AND bound_lhs IS NULL")?
                         .execute(params![cause,effect,lhs,rhs,key.as_str(),previous.map_or("",|p|p[0].as_str()),previous.map_or("",|p|p[1].as_str())])?;
             }
+        }
+        // Require the same directed identity after migration as well. Never
+        // renew the old citation simply because the current text supports it.
+        for (cause, effect, path, old, stamp) in reports {
+            db.prepare_cached(
+                "UPDATE cause_sources SET binding=?5 WHERE cause=?1 AND effect=?2 AND path=?3
+                 AND stamp=?4 AND binding IS NULL AND EXISTS (
+                    SELECT 1 FROM cause_proofs WHERE cause=?1 AND effect=?2
+                      AND substr(bound_rhs,33,8)=substr(?5,33,8))",
+            )?
+            .execute(params![cause, effect, path, old, stamp])?;
+        }
+        let mut supplemented = BTreeSet::new();
+        for (path, r) in deferred {
+            let Some((&(left, _), &(right, node))) =
+                verified.get(&r.cause).zip(verified.get(&r.effect))
+            else {
+                continue;
+            };
+            if left != right || left == path || !node.cause_proofs.contains_key(&r.cause) {
+                continue;
+            }
+            if db.prepare_cached(
+                "INSERT INTO cause_sources(cause,effect,path,anchor,stamp,binding)
+                 SELECT cause,effect,?3,?4,'',?5 FROM cause_proofs
+                 WHERE cause=?1 AND effect=?2
+                   AND substr(coalesce(bound_rhs,CASE WHEN substr(rhs,17,1)>='c' THEN rhs END),33,8)=substr(?5,33,8)
+                 ON CONFLICT(cause,effect,path) DO UPDATE SET anchor=excluded.anchor,binding=excluded.binding
+                 WHERE cause_sources.stamp=''",
+            )?.execute(params![r.cause,r.effect,path,r.anchor,r.stamp])? > 0 {
+                refresh.insert(path.to_owned());
+                supplemented.insert(&r.effect);
+            }
+        }
+        // Publish each effect once, preserving the relocated primary anchor.
+        for id in supplemented {
+            let sources = db
+                .prepare_cached(
+                    "SELECT path||'#'||anchor FROM cause_sources WHERE effect=?1 AND stamp=''",
+                )?
+                .query_map([id], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            let json = crate::graph::GraphDb::node_sources(verified[id].1, &sources)?;
+            db.prepare_cached(
+                "UPDATE nodes SET sources_json=json_set(?2,'$[0]',json_extract(sources_json,'$[0]'))
+                 WHERE branch_id='main' AND id=?1",
+            )?.execute(params![id,json])?;
         }
         self.sync_causal_sources(&refresh.into_iter().collect::<Vec<_>>())
     }
@@ -659,10 +785,12 @@ impl Vault {
         let db = self.db.connection();
         let mut stmt = db.prepare_cached(
             "WITH endpoints AS (
-                SELECT p.cause,p.effect,p.case_id,p.blocked,p.lhs stamp,1 bit,i.anchor
+                SELECT p.cause,p.effect,p.case_id,p.blocked,
+                       coalesce(p.bound_lhs,CASE WHEN i.identity IS NULL OR substr(p.lhs,17,1)>='c' THEN p.lhs ELSE '' END) stamp,1 bit,i.anchor
                 FROM cause_points i CROSS JOIN cause_proofs p ON p.cause=i.id WHERE i.path=?1
                 UNION ALL
-                SELECT p.cause,p.effect,p.case_id,p.blocked,p.rhs,2,i.anchor
+                SELECT p.cause,p.effect,p.case_id,p.blocked,
+                       coalesce(p.bound_rhs,CASE WHEN i.identity IS NULL OR substr(p.rhs,17,1)>='c' THEN p.rhs ELSE '' END),2,i.anchor
                 FROM cause_points i CROSS JOIN cause_proofs p ON p.effect=i.id WHERE i.path=?1
              )
              SELECT p.cause,p.effect,p.case_id,p.blocked,p.stamp,p.bit,a.content,b.content,

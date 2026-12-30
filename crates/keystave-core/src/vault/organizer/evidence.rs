@@ -287,6 +287,34 @@ impl<'a> SourceLines<'a> {
         self.nonblank.get(index).copied()
     }
 
+    // An older report may have been plain text before inline markup or
+    // trailing commentary was added. Authenticate the whole original body,
+    // including its incident caption, once per changed historical file.
+    pub(super) fn original_prefix(&self, old: &OrganizerState, lines: &[&str]) -> usize {
+        let mut hash = blake3::Hasher::new();
+        for (i, &raw) in lines.iter().enumerate() {
+            let prose = &self.structure.prose[i];
+            let row = if prose.is_empty() { raw } else { prose };
+            if let Some(ev) = &old.evidence {
+                if row.trim().is_empty() {
+                    continue;
+                }
+                hash.update(row.trim().as_bytes()).update(b"\n");
+                if hash.finalize().to_hex().as_str() == ev.digest {
+                    return i + 1;
+                }
+            } else {
+                // Reports owning no points have only the raw file digest.
+                hash.update(row.as_bytes());
+                if hash.finalize().to_hex().as_str() == old.source_digest {
+                    return i + 1;
+                }
+                hash.update(b"\n");
+            }
+        }
+        0
+    }
+
     pub(super) fn verify(
         &self,
         old: &OrganizerState,
@@ -297,7 +325,9 @@ impl<'a> SourceLines<'a> {
     ) -> Result<Verified> {
         let exact = raw_digest == old.source_digest;
         let same_note = exact
-            || (!old.fingerprints.is_empty()
+            // A supplemental account may have signed source bytes without
+            // owning a node. The digest, not ownership, authenticates EOF.
+            || (!old.source_digest.is_empty()
                 && match &old.evidence {
                     Some(ev) => ev.digest == self.digest,
                     None => legacy_line_endings(lines, &old.source_digest),
@@ -545,21 +575,22 @@ impl OrganizerResult {
     }
 }
 
+pub(super) fn summary_text(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for part in text.trim_end_matches(['。', '.']).split_whitespace() {
+        // "1 号" and "1号" are interchangeable, "1 2" and "12" are not.
+        if !result.is_empty() && !result.ends_with(is_han) && !part.starts_with(is_han) {
+            result.push(' ');
+        }
+        result.push_str(part);
+    }
+    result
+}
+
 // A reviewed cross-note cause has no new support when a re-extraction
 // merely rephrases its endpoint. Allow formatting and narrowly reversible
 // grammatical changes. Character overlap cannot validate a new event.
 pub(super) fn disputed_summary(before: &str, after: &str) -> bool {
-    fn normalized(text: &str) -> String {
-        let mut result = String::with_capacity(text.len());
-        for part in text.trim_end_matches(['。', '.']).split_whitespace() {
-            // "1 号" and "1号" are interchangeable, "1 2" and "12" are not.
-            if !result.is_empty() && !result.ends_with(is_han) && !part.starts_with(is_han) {
-                result.push(' ');
-            }
-            result.push_str(part);
-        }
-        result
-    }
     fn rephrased(short: &str, long: &str) -> bool {
         // Preserve the entire subject and object, including numbers. Chinese
         // aspect marking can move the predicate from after to before its object.
@@ -587,7 +618,7 @@ pub(super) fn disputed_summary(before: &str, after: &str) -> bool {
                 && short.strip_prefix(left) == Some(right)
         })
     }
-    let (before, after) = (normalized(before), normalized(after));
+    let (before, after) = (summary_text(before), summary_text(after));
     before != after && !rephrased(&before, &after) && !rephrased(&after, &before)
 }
 
@@ -861,12 +892,13 @@ impl SourceLines<'_> {
                 hash.update(b"confirmed\0").update(text.as_bytes());
             }
         }
-        // Version lives in the high bit of the (bounded) locator offset.
+        // The high bits of the bounded row offset distinguish raw Markdown,
+        // the first scoped stamps, and stamps with complete incident IDs.
         let offset = pivot - span.start;
         Some(format!(
             "{:016x}{:08x}{:08x}{}{}",
             self.locator(pivot, landmark),
-            if legacy { offset } else { offset | 0x8000_0000 },
+            if legacy { offset } else { offset | 0xc000_0000 },
             span.len(),
             &identity.to_hex()[..8],
             &hash.finalize().to_hex()[..24]

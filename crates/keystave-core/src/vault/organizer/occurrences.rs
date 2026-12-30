@@ -140,7 +140,8 @@ type Hop<'a> = (&'a str, &'a str);
 #[derive(Default)]
 pub(super) struct Occurrences<'a> {
     local: BTreeSet<&'a str>,
-    pub(super) reported: BTreeMap<Hop<'a>, Hop<'a>>,
+    pub(super) reported: BTreeMap<Hop<'a>, (&'a OrganizerNode, Hop<'a>)>,
+    pub(super) peers: Cases,
     joins: Vec<Junction<'a>>,
 }
 
@@ -240,7 +241,7 @@ impl Vault {
         context: &'a [OrganizerContextNode],
         state: &OrganizerState,
         events: &Events,
-        evidence: &super::OrganizerEvidence<'_>,
+        history: &super::OrganizerHistory<'_>,
     ) -> Result<Occurrences<'a>> {
         let mut result = Occurrences::default();
         if !proposal
@@ -280,24 +281,22 @@ impl Vault {
         let scope::Comparison {
             excluded,
             confirmed,
-        } = events.compare_reports(&label, &by_id, &matches, proposal, evidence);
-        // A registered account keeps its original directed identity even
-        // when the edge is suspended, withdrawn or no longer in inference.
-        // Require an exact incident and a verified common author.
+        } = events.compare_reports(&label, &by_id, &matches, proposal, history);
+        // Authorship survives suspension and withdrawal. Match a new account
+        // just like a repeat, before selecting local endpoints for extensions.
         let mut replacements = BTreeMap::new();
-        if !confirmed.is_empty() && !state.path().is_empty() {
-            let peers = Cases::load(self, confirmed.iter().copied())?;
-            let owners = peers.verified_owners(evidence)?;
+        if !confirmed.is_empty() {
+            result.peers = Cases::load(self, confirmed.iter().copied())?;
+            let owners = result.peers.verified_owners(history)?;
             let mut assigned = BTreeMap::new();
             for (id, &owner) in &owners {
-                let effect = &peers.nodes[*id].1;
-                let witnessed = effect.cause_sources.iter().filter_map(|(cause, sources)| {
-                    sources
-                        .keys()
-                        .any(|s| s.rsplit_once('#').is_some_and(|(p, _)| p == state.path()))
-                        .then_some(cause)
-                });
-                for cause in witnessed.chain(effect.inactive_causes.iter().map(|r| &r.cause)) {
+                let effect = &result.peers.nodes[*id].1;
+                let asserted = effect
+                    .edge_groups
+                    .iter()
+                    .filter(|g| g.relation == crate::ast::EdgeRelation::Causes)
+                    .flat_map(|g| &g.target_ids);
+                for cause in asserted.chain(effect.inactive_causes.iter().map(|r| &r.cause)) {
                     if owners.get(cause.as_str()) == Some(&owner) {
                         let pair = (label[cause.as_str()], label[id]);
                         let ids = (by_id[cause.as_str()].id.as_str(), by_id[id].id.as_str());
@@ -327,13 +326,14 @@ impl Vault {
                         replacements.extend([(x, a), (y, b)]);
                         result
                             .reported
-                            .insert((e.target.as_str(), n.key.as_str()), (a, b));
+                            .insert((e.target.as_str(), n.key.as_str()), (n, (a, b)));
                     }
                 }
             }
         }
         // A local boundary can also refer to a registered point. Keep it
-        // available for nomination. Only live neighbors can supply a join.
+        // available for nomination even while its proof is on hold. The
+        // active graph is checked separately when the handoff is approved.
         let boundary = |id: &str| replacements.contains_key(id);
         matches.retain(|key, id| {
             boundary(id) || !by_id[id].owned && !state.fingerprints.contains_key(*key)
@@ -348,13 +348,13 @@ impl Vault {
             .collect();
         label.retain(|id, key| !compatible.contains(key) || !excluded.contains(id));
         let mut sql = self.db.connection().prepare_cached(
-            "SELECT e.source_id,e.target_id FROM edges e
+            "SELECT e.source_id,e.target_id FROM organizer_edges e
              WHERE e.branch_id='main' AND e.polarity='positive' AND e.relation='CAUSES'
                AND e.source_id IN (SELECT value FROM json_each(?1))
                AND EXISTS (SELECT 1 FROM nodes n WHERE n.id=e.target_id AND n.branch_id=e.branch_id
                            AND n.tier='case' AND n.status='active' AND n.is_folded=0)
              UNION ALL
-             SELECT e.source_id,e.target_id FROM edges e
+             SELECT e.source_id,e.target_id FROM organizer_edges e
              WHERE e.branch_id='main' AND e.polarity='positive' AND e.relation='CAUSES'
                AND e.target_id IN (SELECT value FROM json_each(?1))
                AND EXISTS (SELECT 1 FROM nodes n WHERE n.id=e.source_id AND n.branch_id=e.branch_id

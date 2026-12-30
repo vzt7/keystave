@@ -7,7 +7,7 @@ pub(crate) struct Reviews {
     pub(super) entries: BTreeMap<String, Finding>,
     by_source: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
-    graph: Option<u64>,
+    pub(in crate::organizer_queue) checked: Option<(u64, u64)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     observed: BTreeMap<String, String>,
     #[serde(skip)]
@@ -161,6 +161,43 @@ pub(crate) struct Finding {
     pub(super) offered: bool,
 }
 
+fn describe_point(
+    vault: &Vault,
+    id: &str,
+    versions: &mut BTreeMap<String, String>,
+    primary_only: bool,
+    historical: bool,
+) -> Result<Option<(String, Value)>> {
+    let Some(mut n) = vault.organizer_candidate(id)? else {
+        return Ok(historical.then(|| {
+            (
+                String::new(),
+                json!({"id":id,"sources":[],"content":format!("#{id}")}),
+            )
+        }));
+    };
+    // A historical point can lack a line anchor. It remains
+    // inspectable, but its absent path cannot authorize a write.
+    let source = n
+        .sources
+        .first()
+        .and_then(|s| s.rsplit_once("#L"))
+        .map_or("", |(p, _)| p)
+        .to_owned();
+    if source.is_empty() && !historical {
+        return Ok(None);
+    }
+    versions.insert(id.to_owned(), organizer_revision(&n));
+    n.summarize();
+    if primary_only {
+        n.sources.truncate(1);
+    }
+    Ok(Some((
+        source,
+        json!({"id":id,"sources":n.sources,"content":n.content}),
+    )))
+}
+
 impl Finding {
     pub(super) fn key(&self) -> String {
         key(&self.claim.effect, &self.claim.cause)
@@ -230,22 +267,9 @@ impl Finding {
     pub(crate) fn row(&self, q: &Queue, probes: &mut BTreeMap<String, bool>) -> Value {
         // An editor save may precede the next scan. The writer independently
         // verifies actual bytes before accepting any decision.
-        let token = self.token(q).filter(|_| {
-            self.evidence_paths().all(|p| {
-                *probes.entry(p.to_owned()).or_insert_with(|| {
-                    let t = &q.progress.files[p];
-                    source_stamp(&q.root, p).is_ok_and(|stamp| {
-                        if t.stamp.as_ref() == Some(&stamp) {
-                            return true;
-                        }
-                        // Undo may have restored the bytes with a different
-                        // mtime. Probe at most once per visible source.
-                        t.stamp.as_ref().is_none_or(|old| old.bytes == stamp.bytes)
-                            && read_note(&q.root, p, None).is_ok_and(|hash| hash == t.digest)
-                    })
-                })
-            })
-        });
+        let token = self
+            .token(q)
+            .filter(|_| self.evidence_paths().all(|p| q.current_source(p, probes)));
         let path = &self.owner;
         let c = &self.claim;
         let evidence = if c.summary.is_empty() {
@@ -264,35 +288,14 @@ impl Finding {
         offered: bool,
     ) -> Result<Option<Self>> {
         let mut versions = BTreeMap::new();
-        let mut describe = |id: &str| -> Result<Option<_>> {
-            let Some(mut n) = vault.organizer_candidate(id)? else {
-                return Ok(claim.is_projected().then(|| {
-                    (
-                        String::new(),
-                        json!({"id":id,"sources":[],"content":format!("#{id}")}),
-                    )
-                }));
-            };
-            // A historical point can lack a line anchor. It remains
-            // inspectable, but its absent path cannot authorize a write.
-            let source = n
-                .sources
-                .first()
-                .and_then(|s| s.rsplit_once("#L"))
-                .map_or("", |(p, _)| p)
-                .to_owned();
-            if source.is_empty() && !claim.is_projected() {
-                return Ok(None);
-            }
-            versions.insert(id.to_owned(), organizer_revision(&n));
-            n.summarize();
-            if claim.suspended {
-                n.sources.truncate(1);
-            }
-            Ok(Some((
-                source,
-                json!({"id":id,"sources":n.sources,"content":n.content}),
-            )))
+        let mut describe = |id: &str| {
+            describe_point(
+                vault,
+                id,
+                &mut versions,
+                claim.suspended,
+                claim.is_projected(),
+            )
         };
         let (Some((a, effect)), Some((b, cause))) =
             (describe(&claim.effect)?, describe(&claim.cause)?)
@@ -317,28 +320,43 @@ impl Finding {
 
 impl Queue {
     pub(crate) fn refresh_reviews(&mut self, vault: &mut Vault) -> Result<()> {
-        let mut graph = vault.db().project_revision()?.graph;
-        if self.progress.reviews.graph == Some(graph) {
+        let mut revision = vault.db().project_revision()?;
+        let checked = self.progress.reviews.checked;
+        if checked == Some((revision.graph, revision.files)) {
             return Ok(());
         }
-        let reopened = self.reconcile_reviews(vault)?;
-        if !self.untrusted_progress
+        let reopened = checked.is_none_or(|(graph, _)| graph != revision.graph)
+            && self.reconcile_reviews(vault)?;
+        // Restoring source bytes can recover a suspended proof without a
+        // graph change. Cache unsuccessful checks as well as successful ones.
+        let verify = !self.untrusted_progress
             && !self.progress.files.is_empty()
-            && vault.needs_organizer_history()?
-            && self.progress.verify_history(vault)?
-        {
-            graph = vault.db().project_revision()?.graph;
+            && (vault.needs_organizer_history()? || self.grant.deferred_reports);
+        if verify {
+            self.progress.verify_history(vault)?;
+            revision = vault.db().project_revision()?;
         }
-        self.progress.reviews.graph = Some(graph);
-        if reopened {
+        self.progress.reviews.checked = Some((revision.graph, revision.files));
+        if reopened || verify {
             self.persist()?;
         }
         Ok(())
     }
 
-    pub(crate) fn authorized_peer(&self, path: &str) -> Option<&OrganizerState> {
+    fn peer_task(&self, path: &str) -> Option<&super::Task> {
         let t = self.progress.files.get(path)?;
-        (self.grant.eligible(path) && t.can_link() && t.state.path() == path).then_some(&t.state)
+        (!self.untrusted_progress && self.grant.eligible(path) && t.state.path() == path)
+            .then_some(t)
+    }
+
+    pub(crate) fn recorded_peer(&self, path: &str) -> Option<&OrganizerState> {
+        let t = self.peer_task(path)?;
+        (t.blocked.as_deref() != Some("missing")).then_some(&t.state)
+    }
+
+    pub(crate) fn authorized_peer(&self, path: &str) -> Option<&OrganizerState> {
+        let t = self.peer_task(path)?;
+        t.can_link().then_some(&t.state)
     }
 
     // The effect was itself awaiting extraction when the cause was corrected.
@@ -566,6 +584,61 @@ impl Queue {
         Ok(rows)
     }
 
+    fn current_source(&self, path: &str, probes: &mut BTreeMap<String, bool>) -> bool {
+        *probes.entry(path.to_owned()).or_insert_with(|| {
+            let t = &self.progress.files[path];
+            source_stamp(&self.root, path).is_ok_and(|stamp| {
+                t.stamp.as_ref() == Some(&stamp)
+                    || t.stamp.as_ref().is_none_or(|old| old.bytes == stamp.bytes)
+                        && read_note(&self.root, path, None).is_ok_and(|hash| hash == t.digest)
+            })
+        })
+    }
+
+    // Materialize only the visible page. A local verdict and an automatic
+    // review both lease the two original authors and the shared occurrence.
+    pub(in crate::organizer_queue) fn join_review(
+        &self,
+        vault: &Vault,
+        pair: &Pair,
+        probes: &mut BTreeMap<String, bool>,
+    ) -> Result<(Value, LinkClaim)> {
+        let graph = vault.db().project_revision()?.graph;
+        let mut expected = BTreeMap::new();
+        let mut describe = |id: &str| {
+            describe_point(vault, id, &mut expected, true, false)?.context("Missing continuation")
+        };
+        let (path, effect) = describe(&pair.a)?;
+        let (other, cause) = describe(&pair.b)?;
+        let (witness, via) = describe(pair.via.as_deref().context("Missing witness")?)?;
+        let paths = BTreeSet::from([path.clone(), other, witness]);
+        let versions = paths
+            .iter()
+            .map(|p| {
+                let state = self.authorized_peer(p)?;
+                self.current_source(p, probes)
+                    .then_some(state.source_digest())
+            })
+            .collect::<Option<Vec<_>>>();
+        let id = if let Some(versions) = versions {
+            let stamp = digest(&serde_json::to_vec(&(graph, &expected, versions))?);
+            Some(serde_json::to_string(&(&pair.a, &pair.b, stamp))?)
+        } else {
+            None
+        };
+        let row = json!({"id":id,"path":path,"reason":format!("#{} → #{}",pair.b,pair.a),
+            "cause":cause,"effect":effect,"via":via});
+        Ok((
+            row,
+            LinkClaim {
+                paths,
+                expected,
+                pairs: vec![pair.clone()],
+                extra: 1,
+            },
+        ))
+    }
+
     pub(crate) fn resolve_cause(
         &mut self,
         vault: &mut Vault,
@@ -576,13 +649,40 @@ impl Queue {
             self.progress.claim.is_none(),
             "Wait for the current extraction"
         );
+        let (effect, cause, _): (String, String, String) =
+            serde_json::from_str(token).context("Review has expired")?;
         let keep = match decision {
             "keep" => true,
             "withdraw" => false,
+            "connect" | "reject" => {
+                self.refresh_joins(vault)?;
+                let pair = self
+                    .progress
+                    .linking
+                    .joins(vault.db().project_revision()?.graph)
+                    .iter()
+                    .find(|j| j.a == effect && j.b == cause)
+                    .context("Continuation has expired")?;
+                let (row, batch) = self.join_review(vault, pair, &mut BTreeMap::new())?;
+                ensure!(row["id"] == token, "Continuation has expired");
+                let relation = if decision == "connect" {
+                    "causes"
+                } else {
+                    "none"
+                };
+                return self.commit_links(
+                    vault,
+                    batch,
+                    vec![OrganizerLink {
+                        from: effect,
+                        target: cause,
+                        relation: relation.into(),
+                    }],
+                    true,
+                );
+            }
             _ => bail!("Unknown decision"),
         };
-        let (effect, cause, _): (String, String, String) =
-            serde_json::from_str(token).context("Review has expired")?;
         let f = self
             .review_finding(vault, &effect, &cause)?
             .filter(|f| f.token(self).as_deref() == Some(token))

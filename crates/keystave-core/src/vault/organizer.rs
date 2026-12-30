@@ -102,9 +102,13 @@ pub struct OrganizerState {
     evidence: Option<Evidence>,
     fingerprints: BTreeMap<String, String>,
     // Previously observed denials cannot challenge a human decision again
-    // on an unrelated edit. Keep only their normalized sentence digests.
+    // on an unrelated edit. Keep only their scoped, directed evidence digests.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     denials: BTreeSet<String>,
+    // Verified accounts waiting for an unavailable author. These never
+    // grant write access to the reported claim.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deferred_reports: Vec<support::Report>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     events: BTreeMap<String, occurrences::Scope>,
     // A retired point remains in Markdown and keeps its ownership check.
@@ -118,6 +122,10 @@ pub struct OrganizerState {
 }
 
 impl OrganizerState {
+    pub fn has_deferred_reports(&self) -> bool {
+        !self.deferred_reports.is_empty()
+    }
+
     pub fn node_ids(&self) -> Vec<String> {
         self.fingerprints.keys().cloned().collect()
     }
@@ -250,6 +258,13 @@ fn source_path_guard(path: &str) -> Result<()> {
         return Err(invalid("expected an unambiguous local source path"));
     }
     Ok(())
+}
+
+/// Historical checkpoints can identify a previously authored claim even
+/// when its author cannot currently accept a correction or citation.
+pub struct OrganizerHistory<'a> {
+    pub recorded: &'a dyn Fn(&str) -> Option<&'a OrganizerState>,
+    pub deferred: &'a [OrganizerCauseReview],
 }
 
 struct Baseline {
@@ -542,6 +557,30 @@ impl Vault {
         scope: OrganizerEvidence<'_>,
         deferred: &[OrganizerCauseReview],
     ) -> Result<OrganizerResult> {
+        let peer = scope.peer;
+        self.apply_organizer_with_history(
+            path,
+            expected_source,
+            state,
+            proposal,
+            scope,
+            OrganizerHistory {
+                recorded: &|path| peer(path),
+                deferred,
+            },
+        )
+    }
+
+    /// The queue may know more authors than it can currently update.
+    pub fn apply_organizer_with_history(
+        &mut self,
+        path: &str,
+        expected_source: &str,
+        state: &OrganizerState,
+        proposal: OrganizerProposal,
+        scope: OrganizerEvidence<'_>,
+        history: OrganizerHistory<'_>,
+    ) -> Result<OrganizerResult> {
         source_path_guard(path)?;
         self.with_write_batch(|vault| {
             let verify = |vault: &Vault| -> Result<()> {
@@ -578,7 +617,7 @@ impl Vault {
                 state,
                 proposal,
                 baseline,
-                (scope, deferred),
+                (scope, history),
             )?;
             verify(vault)?;
             Ok(result)
@@ -592,7 +631,7 @@ impl Vault {
         state: &OrganizerState,
         proposal: OrganizerProposal,
         mut baseline: Baseline,
-        (scope, deferred): (OrganizerEvidence<'_>, &[OrganizerCauseReview]),
+        (scope, history): (OrganizerEvidence<'_>, OrganizerHistory<'_>),
     ) -> Result<OrganizerResult> {
         if baseline.blocked {
             return Ok(OrganizerResult::held(state, baseline.review));
@@ -646,13 +685,14 @@ impl Vault {
             !causes.is_empty() && verified.citations.contains_key(*effect)
         });
         let events = &evidence.events;
+        let deferred = history.deferred;
         let local_causes = self.new_causal_occurrences(
             &proposal,
             &mut by_text,
             &baseline.context,
             state,
             events,
-            &scope,
+            &history,
         )?;
         let mut aliases = BTreeMap::new();
         let mut sources = BTreeMap::new();
@@ -747,7 +787,6 @@ impl Vault {
         let mut unchanged_evidence = BTreeMap::new();
         let mut verified_endpoints = BTreeSet::new();
         let mut changed = BTreeSet::new();
-        let mut disputed = BTreeSet::new();
         let mut changes = Changes::collect(
             self,
             &scope,
@@ -797,6 +836,11 @@ impl Vault {
             .filter(|(node, _, old)| old.is_some_and(|p| p.content != node.content))
             .map(|(_, id, _)| id.clone())
             .collect();
+        let cross: BTreeSet<_> = self
+            .changed_cross_causes(state, &relabeled)?
+            .into_iter()
+            .flat_map(|(a, b)| [a, b])
+            .collect();
         for (node, id, old) in managed {
             let case = baseline.cases.destination(self, &id, &node.topic)?;
             node_ids.push(id.clone());
@@ -832,13 +876,28 @@ impl Vault {
                 &mut candidates,
             )?;
             if let Some(previous) = old {
+                // Display whitespace cannot revise a signed label. The
+                // current source and incident still need independent checks.
+                if previous.kind == input.kind
+                    && previous.content != input.content
+                    && evidence::summary_text(&previous.content)
+                        == evidence::summary_text(&input.content)
+                {
+                    input.content.clone_from(&previous.content);
+                }
                 if previous.kind == input.kind
                     && verified.citations.get(&id) == input.sources.first()
                 {
                     verified_endpoints.insert(id.clone());
                     if previous.content != input.content {
-                        if evidence::disputed_summary(&previous.content, &input.content) {
-                            disputed.insert(id.clone());
+                        // A different author owns the other half of a cross-
+                        // note proof. Do not re-sign it from this one source.
+                        if cross.contains(&id) {
+                            if evidence::disputed_summary(&previous.content, &input.content) {
+                                retained.insert(id.clone());
+                            } else {
+                                input.content.clone_from(&previous.content);
+                            }
                         }
                         unchanged_evidence.insert(id.clone(), organizer_revision(previous));
                     }
@@ -892,15 +951,6 @@ impl Vault {
         }
 
         verified.protect_identities(&baseline.cases, &updates, &lines, &mut retained)?;
-        if !disputed.is_empty() {
-            for (effect, cause) in self.changed_cross_causes(state, &disputed)? {
-                for id in [effect, cause] {
-                    if disputed.contains(&id) {
-                        retained.insert(id);
-                    }
-                }
-            }
-        }
 
         // Missing nodes may still be referenced elsewhere. Keep their text
         // and IDs, and flag the ambiguous evidence for human review.
@@ -1014,13 +1064,19 @@ impl Vault {
             &mut baseline.review,
             &source_digest,
         )?;
+        let mut next = state.clone();
         let supported = baseline.cases.corroborate(
             self,
-            &scope,
+            (&scope, &history),
             &mut related_states,
             &mut updates,
-            (&proposal, &aliases, &by_id, &local_causes),
-            (path, &evidence, &changes.assertions),
+            local_causes,
+            (
+                path,
+                &evidence,
+                &changes.assertions,
+                &mut next.deferred_reports,
+            ),
         )?;
         // Suppress only generic reuse notices, never a separate identity dispute.
         baseline
@@ -1032,7 +1088,6 @@ impl Vault {
         let topics = baseline.cases.titles(&destinations);
         decisions::finish_peers(self, &mut baseline.cases, &mut related_states, state)?;
 
-        let mut next = state.clone();
         for id in &omitted {
             if let Some((case, node)) = baseline.cases.nodes.get(id) {
                 if baseline.cases.records.inactive.contains_key(id) {
@@ -1217,12 +1272,7 @@ impl OrganizerNode {
     }
 
     fn citation(&self, path: &str) -> String {
-        let (start, end) = (self.line_start, self.line_end);
-        let range = if start == end {
-            format!("L{start}")
-        } else {
-            format!("L{start}-L{end}")
-        };
+        let range = freshness::citation(self.line_start, self.line_end);
         format!("{path}#{range}")
     }
 

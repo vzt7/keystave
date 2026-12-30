@@ -44,7 +44,7 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
-const PREDICATES: [&str; 4] = ["导致", "触发", "caused", "cause"];
+pub(super) const PREDICATES: [&str; 5] = ["导致", "触发", "引起", "caused", "cause"];
 
 impl Clause {
     fn parse(text: &str, previous: &str, correcting: bool) -> Option<Self> {
@@ -100,11 +100,20 @@ impl Clause {
                 true,
                 true,
             )
-        } else if let Some((a, b)) = ["并非由", "不是由", "notcausedby"]
+        } else if let Some((effect, rest)) = ["并非由", "不是由", "notcausedby"]
             .iter()
             .find_map(|p| text.split_once(p))
         {
-            (b.trim_end_matches("引起"), a, true, false)
+            // In a passive denial the same predicate follows the cause.
+            // Strip only a complete predicate, never part of the argument.
+            let body = rest.strip_suffix('的').unwrap_or(rest);
+            let cause = PREDICATES
+                .into_iter()
+                .filter(|p| !p.is_ascii())
+                .chain(["所致"])
+                .find_map(|p| body.strip_suffix(p))
+                .unwrap_or(rest);
+            (cause, effect, true, false)
         } else if let Some((effect, cause)) = text
             .strip_suffix("所致")
             .and_then(|s| s.rsplit_once("并非"))
@@ -191,6 +200,14 @@ impl Clause {
         (names(&self.cause, cause) && names(&self.effect, effect))
             || (self.symmetric && names(&self.cause, effect) && names(&self.effect, cause))
     }
+}
+
+// A label on one endpoint cannot supply the prefix of a site or
+// identifier on the other endpoint.
+fn subject_scope(cause: &str, effect: &str) -> Scope {
+    let mut scope = Scope::parse(cause);
+    scope.include(Scope::parse(effect));
+    scope
 }
 
 fn events(cause: &str, effect: &str) -> (String, String) {
@@ -503,11 +520,8 @@ impl Assertions {
         landmark
     }
 
-    pub(super) fn denials(&self) -> impl Iterator<Item = &str> {
-        self.sentences
-            .iter()
-            .filter(|s| s.clauses.iter().any(|c| c.denial))
-            .map(|s| fact_text(&s.text))
+    pub(super) fn has_denials(&self) -> bool {
+        !self.disputes.is_empty()
     }
 
     /// Check a provider's verdict against the cited *directed* assertion.
@@ -529,7 +543,7 @@ impl Assertions {
         for row in self.rows.get(start - 1..start - 1 + cited.len())? {
             scope.include(row.context.0);
         }
-        let subject = Scope::parse(&format!("{cause} {effect}"));
+        let subject = subject_scope(cause, effect);
         if c.is_empty() || e.is_empty() || scope.conflicts(subject) {
             return None;
         }
@@ -622,7 +636,7 @@ impl Assertions {
         let short = within(abbreviated.map_or(&[], Vec::as_slice));
         let mut expected = scope;
         if !exact.is_empty() || !short.is_empty() {
-            expected.include(Scope::parse(&format!("{cause} {effect}")));
+            expected.include(subject_scope(cause, effect));
         }
         exact
             .iter()

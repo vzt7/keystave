@@ -418,10 +418,14 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - Verify each hop in `organizer_passages.rs` and `organizer_occurrences.rs`.
 
 ### [PIT-81] Stale causes
-- See `organizer_corrections.rs`.
+### [PIT-89] Sticky disputes
+- Keep holds transient. See `organizer_corrections.rs`.
 
 ### [PIT-82] Stale before extraction
-- Check on save. See `organizer_freshness.rs`.
+### [PIT-88] Hidden corrections
+### [PIT-91] Lost bindings
+### [PIT-93] Unrepeatable upgrades
+- Check scope, prose and anchors per report on save and restore in `organizer_freshness.rs`.
 
 ### [PIT-83] Mixed incidents
 - Bind both ends. See `organizer_occurrences.rs`.
@@ -429,23 +433,15 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-84] Unverified causes
 - Check proof. See `organizer_freshness.rs` and `organizer_cascade.rs`.
 
-### [PIT-85] Lost reviews on undo
-- Recheck sources. See `cause_review.rs`.
-
 ### [PIT-86] Stale corroboration
-- Check disputes. See `organizer_attestations.rs`.
+### [PIT-90] Lost decisions
+### [PIT-95] Lost corroboration on failure
+- Test disputes, author changes and deferred reports in `organizer_attestations.rs`.
 
 ### [PIT-87] Review ownership
 - Page blocked endpoints. See `cause_review.rs`.
 
-### [PIT-88] Hidden corrections
-- Check outer scope and visible prose. See `organizer_freshness.rs` and `organizer_occurrences.rs`.
-
-### [PIT-89] Sticky disputes
-- Keep holds transient. See `organizer_corrections.rs` and `cause_review.rs`.
-
-### [PIT-90] Lost decisions
-- Verify repeats against their owner. See `organizer_attestations.rs`.
-
-### [PIT-91] Lost bindings
-- Preserve verified anchors on reindex. See `organizer_freshness.rs`.
+### [PIT-85] Lost reviews on undo
+### [PIT-92] Lost continuations
+### [PIT-94] Lost decisions on pause
+- Test undo, pause and restore in `cause_review.rs`.

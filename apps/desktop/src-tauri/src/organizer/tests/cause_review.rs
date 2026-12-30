@@ -495,3 +495,171 @@ fn withdrawing_a_retired_point_keeps_its_historical_anchor() -> Result<()> {
     assert!(!after.contains(&format!("<- causes: #{stop}")));
     Ok(())
 }
+
+fn chain(names: &[&str]) -> Vec<Value> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut n = point(&format!("n{i}"), name);
+            n["topic"] = json!("故障报告");
+            if i > 0 {
+                n["edges"] = json!([{"relation":"causes","target":format!("n{}",i-1)}]);
+            }
+            n
+        })
+        .collect::<Vec<_>>()
+}
+
+#[test]
+fn a_failed_extraction_cannot_grant_writes_or_erase_an_incident_identity() -> Result<()> {
+    let desk = Desktop::new();
+    fs::create_dir_all(desk.root.join("Inbox"))?;
+    desk.bridge
+        .dispatch_current("configure_byok_provider", provider())?;
+    desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+    let original = "甲厂事故 125 记录：保险丝熔断导致PLC断电。";
+    let proposal = chain(&["保险丝熔断", "PLC断电"]);
+    let apply = |file, text| -> Result<()> {
+        let job = select(&desk, file, text)?;
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":proposal}}))?;
+        Ok(())
+    };
+    apply("first.md", original)?;
+    let case = fs::read_dir(desk.root.join(".keystave/cases"))?
+        .next()
+        .expect("original topic")?
+        .path();
+    let before = fs::read(&case)?;
+    let corrected = format!("{original}\n甲厂事故 125：保险丝熔断与PLC断电无关。");
+    let job = select(&desk, "first.md", &corrected)?;
+    desk.send(json!({"action":"fail","token":job["token"],"reason":"invalid"}))?;
+    apply("same.md", "甲厂事故 125 复核：保险丝熔断导致PLC断电。")?;
+    // Reuse must neither add a duplicate assertion nor write a citation on
+    // behalf of an author whose current source has not been extracted.
+    assert_eq!(fs::read(&case)?, before);
+    let active = || {
+        desk.bridge.with_controller(|wb| {
+            Ok(wb.vault.as_ref().unwrap().db().connection().query_row(
+                "SELECT count(*) FROM edges WHERE relation='CAUSES'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+    };
+    assert_eq!(active()?, 0);
+    apply("other.md", "乙厂事故 999 复核：保险丝熔断导致PLC断电。")?;
+    assert_eq!(active()?, 1);
+    Ok(())
+}
+
+#[test]
+fn an_idle_continuation_can_be_decided_once_without_a_model_batch() -> Result<()> {
+    let names = ["控制柜接触器焊死", "保险丝熔断", "PLC断电", "声光报警"];
+    for decision in ["connect", "reject"] {
+        let desk = Desktop::new();
+        fs::create_dir_all(desk.root.join("Inbox"))?;
+        desk.bridge
+            .dispatch_current("configure_byok_provider", provider())?;
+        desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+        for (file, text, points) in [
+            (
+                "first.md",
+                "甲厂事故 125 记录：控制柜接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。",
+                &names[..3],
+            ),
+            (
+                "next.md",
+                "甲厂事故 125 补录：保险丝熔断导致PLC断电。",
+                &names[1..3],
+            ),
+            (
+                "next.md",
+                "甲厂事故 125 补录：保险丝熔断导致PLC断电，PLC断电导致声光报警。",
+                &names[1..],
+            ),
+        ] {
+            let job = select(&desk, file, text)?;
+            desk.send(
+                json!({"action":"apply","token":job["token"],"proposal":{"nodes":chain(points)}}),
+            )?;
+        }
+        // Pause before the first ranking pass. Neither discovery nor
+        // reactivation of a nominated pair may need another poll.
+        let paused = desk.send(json!({"action":"pause"}))?["result"].take();
+        let first_token = paused["review"][0]["id"].as_str().expect("local join");
+        let edit = |text: &str| {
+            desk.bridge.with_controller(|wb| {
+                wb.vault.as_mut().unwrap().save_source_document(
+                    "sources/Inbox/first.md",
+                    text,
+                    None,
+                    "editor-cm6",
+                )?;
+                Ok(())
+            })
+        };
+        let first = fs::read_to_string(desk.root.join("Inbox/first.md"))?;
+        edit(&format!("{first}\n甲厂事故 125：保险丝熔断与PLC断电无关。"))?;
+        assert!(desk
+            .send(json!({"action":"resolve_cause","token":first_token,"decision":decision}))
+            .is_err());
+        edit(&first)?;
+        let status = desk.send(json!({"action":"status"}))?["result"].take();
+        assert_eq!(status["review_total"], 1);
+        assert_ne!(status["review"][0]["id"], first_token);
+        assert!(status["job"].is_null());
+        assert_eq!(status["pending"], 0);
+        let row = &status["review"][0];
+        assert_eq!(row["cause"]["content"], names[2], "{status}");
+        assert_eq!(row["effect"]["content"], names[3]);
+        assert_eq!(row["via"]["content"], names[2]);
+        assert_ne!(row["via"]["id"], row["cause"]["id"]);
+        assert!(desk
+            .send(json!({"action":"acknowledge","token":row["id"]}))
+            .is_err());
+        let action = json!({"action":"resolve_cause","token":row["id"],"decision":decision});
+        let done = desk.send(action.clone())?;
+        assert_eq!(done["result"]["review"], json!([]));
+        assert!(desk.send(action).is_err());
+        let links = desk.send(json!({"action":"preview"}))?["result"]["links"].take();
+        assert_eq!(
+            links.as_array().unwrap().len(),
+            usize::from(decision == "connect")
+        );
+        assert!(desk.send(json!({"action":"poll"}))?["result"]["job"].is_null());
+
+        // Neither summary whitespace nor a formatting edit can reopen the
+        // two point hints. A later ordinary review has room for this pair,
+        // but must never ask a provider to replace the user's decision.
+        let next = fs::read_to_string(desk.root.join("Inbox/next.md"))?;
+        for text in [
+            format!("{next}\n\n整理说明。"),
+            next.replace(names[3], "**声光报警**"),
+        ] {
+            let job = select(&desk, "next.md", &text)?;
+            let mut points = chain(&names[1..]);
+            points[2]["key"] = row["effect"]["id"].clone();
+            points[2]["content"] = json!("声光 报警");
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":points}}))?;
+            let after = desk.send(json!({"action":"status"}))?;
+            assert_eq!(after["result"]["review"], json!([]), "{decision} {text}");
+            assert_eq!(
+                desk.send(json!({"action":"preview"}))?["result"]["links"],
+                links
+            );
+        }
+        desk.send(json!({"action":"configure","folder":"Inbox","enabled":true,"retrieval":"off"}))?;
+        let job = select(&desk, "third.md", "安全会议保存了控制柜接触器焊死照片。")?;
+        let mut p = point("photo", "故障照片");
+        p["edges"] = json!([{"relation":"links","target":point_id(&job, names[0])}]);
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":[p]}}))?;
+        let ordinary = desk.send(json!({"action":"poll"}))?["result"]["job"].take();
+        assert_eq!(ordinary["phase"], "link");
+        assert!(ordinary["pairs"].as_array().unwrap().iter().all(|pair| {
+            let ids = pair.as_array().unwrap();
+            !ids.contains(&row["cause"]["id"]) || !ids.contains(&row["effect"]["id"])
+        }));
+    }
+    Ok(())
+}

@@ -82,6 +82,9 @@ struct Grant {
     // against substitution. During atomic replacement either crash image may exist.
     digest: Option<String>,
     preparing: Option<String>,
+    // Mount can avoid loading a large sidecar when all accounts are in the cases.
+    #[serde(default)]
+    deferred_reports: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -156,6 +159,29 @@ impl Task {
         digest(format!("{path}\0{}\0{}\0{reason}", self.digest, self.reviewed_at_ms).as_bytes())
     }
 
+    // One notice per note for uncertain continuations. Dismissing it
+    // leaves nominations and any independent node findings intact.
+    fn overlap_ids(&self) -> BTreeSet<&str> {
+        self.junctions
+            .iter()
+            .flat_map(|(a, b)| [a.as_str(), b.as_str()])
+            .filter(|id| !self.independent_reviews.contains(*id))
+            .collect()
+    }
+
+    fn overlap_id(&self, path: &str) -> String {
+        self.review_id(
+            path,
+            &format!(
+                "overlap\0{}",
+                self.overlap_ids()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join("\0")
+            ),
+        )
+    }
+
     fn block(&mut self, reason: &str) {
         if self.failures > 0 {
             self.review.clear();
@@ -202,7 +228,9 @@ pub(crate) struct Job {
 // Defer JSON, file probes and revision tokens until a row is visible.
 enum ReviewRow<'a> {
     Note(&'a str, &'a str, Option<&'a Task>),
+    Overlap(&'a str, &'a Task),
     Cause(&'a linking::Finding),
+    Join(&'a linking::Pair),
 }
 
 pub(crate) struct Queue {
@@ -378,7 +406,10 @@ impl Queue {
             return Ok(());
         };
         self.progress = progress;
-        if self.progress.reviews.load(&mut self.progress.files) {
+        // A review opened after a crash must not wait for a background
+        // poll to release an abandoned lease.
+        let expired = self.expire_claim(now_ms());
+        if self.progress.reviews.load(&mut self.progress.files) || expired {
             self.persist()?;
         }
         Ok(())
@@ -386,7 +417,7 @@ impl Queue {
 
     // A mount must not create a queue, change its settings or lease a job.
     pub(crate) fn restore_history(home: &Path, project: &str, vault: &mut Vault) -> Result<bool> {
-        if vault.is_read_only_newer_format() || !vault.needs_organizer_history()? {
+        if vault.is_read_only_newer_format() {
             return Ok(false);
         }
         let Some(mut grant) = Self::read_grant(home, vault.root(), project)?
@@ -394,6 +425,9 @@ impl Queue {
         else {
             return Ok(false);
         };
+        if !grant.deferred_reports && !vault.needs_organizer_history()? {
+            return Ok(false);
+        }
         let Some(progress) = grant.read_progress(&vault.root().canonicalize()?)? else {
             return Ok(false);
         };
@@ -413,6 +447,11 @@ impl Queue {
         if self.grant.digest.as_ref() == Some(&next) {
             return Ok(());
         }
+        self.grant.deferred_reports = self
+            .progress
+            .files
+            .values()
+            .any(|t| t.state.has_deferred_reports());
         self.grant.preparing = Some(next.clone());
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)?;
         write_private(&sidecar(&self.root)?, &data)?;
@@ -502,10 +541,17 @@ impl Queue {
             .take(PAGE)
             .map(|(_, entry)| {
                 Ok(match entry {
+                    ReviewRow::Join(pair) => {
+                        self.join_review(vault.context("No project")?, pair, &mut probes)?
+                            .0
+                    }
                     ReviewRow::Cause(f) => f
                         .clone()
                         .with_reports(vault.context("No project")?)?
                         .row(self, &mut probes),
+                    ReviewRow::Overlap(path, task) => {
+                        json!({"path":path,"reason":"overlap","id":task.overlap_id(path)})
+                    }
                     ReviewRow::Note(path, reason, t) => {
                         json!({"path":path,"reason":reason,"id":t.map(|t|t.review_id(path,reason))})
                     }
@@ -519,6 +565,16 @@ impl Queue {
                 PAGE - review.len(),
                 &mut probes,
             )?);
+        }
+        for row in &mut review {
+            if row.get("cause").is_some() {
+                if self.progress.claim.is_some() {
+                    row["unavailable"] = json!("busy");
+                    row["id"] = Value::Null;
+                } else if row["id"].is_null() {
+                    row["unavailable"] = json!("unverified");
+                }
+            }
         }
         Ok(json!({
             "review_page":page, "review_pages":pages, "review_total":total,
@@ -535,6 +591,62 @@ impl Queue {
         }))
     }
 
+    // Read just the requested lines when the user opens a review. Never attach
+    // source text to background status, the checkpoint or a provider request.
+    pub(crate) fn review_passages(&self, rows: &Value, requested: &[String]) -> Value {
+        use std::io::{BufRead, BufReader};
+        let read = |citation: &str| -> Option<String> {
+            let (path, lines) = citation.rsplit_once("#L")?;
+            if !path.starts_with("sources/") {
+                return None;
+            }
+            let (a, b) = lines.split_once("-L").unwrap_or((lines, lines));
+            let (start, end) = (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?);
+            if start == 0 || end < start {
+                return None;
+            }
+            let file = File::open(source_path(&self.root, path).ok()?).ok()?;
+            if !file.metadata().ok()?.is_file() {
+                return None;
+            }
+            let mut reader = BufReader::new(file);
+            for _ in 1..start {
+                if reader.skip_until(b'\n').ok()? == 0 {
+                    return None;
+                }
+            }
+            let mut bytes = Vec::new();
+            let mut limited = reader.take(1024);
+            for _ in start..=end {
+                if limited.read_until(b'\n', &mut bytes).ok()? == 0 {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let mut excerpt: String = text.trim().chars().take(180).collect();
+            if text.trim().len() > excerpt.len() {
+                excerpt.push('…');
+            }
+            (!excerpt.is_empty()).then_some(excerpt)
+        };
+        let mut result = json!({});
+        for citation in requested.iter().take(8) {
+            let visible = rows.as_array().into_iter().flatten().any(|row| {
+                ["cause", "effect", "via"].iter().any(|field| {
+                    row[field]["sources"]
+                        .as_array()
+                        .is_some_and(|refs| refs.iter().any(|c| c == citation))
+                })
+            });
+            if visible {
+                if let Some(quote) = read(citation) {
+                    result[citation] = Value::String(quote);
+                }
+            }
+        }
+        result
+    }
+
     // Acknowledge just the reviewed finding. This grants no graph ownership
     // and cannot clear a failure, a missing source or a newer revision.
     pub(crate) fn acknowledge(&mut self, id: &str) -> Result<()> {
@@ -543,21 +655,32 @@ impl Queue {
             .files
             .iter()
             .filter(|(path, task)| {
-                self.visible(path) && task.blocked.is_none() && task.failures == 0
+                !task.review.is_empty()
+                    && self.visible(path)
+                    && task.blocked.is_none()
+                    && task.failures == 0
             })
             .find_map(|(path, task)| {
+                if !task.junctions.is_empty() && task.overlap_id(path) == id {
+                    return Some((path.clone(), None));
+                }
                 task.review
                     .iter()
                     .position(|reason| task.review_id(path, reason) == id)
-                    .map(|index| (path.clone(), index))
+                    .map(|index| (path.clone(), Some(index)))
             })
             .context("Review is no longer current")?;
-        self.progress
-            .files
-            .get_mut(&path)
-            .unwrap()
-            .review
-            .remove(index);
+        let task = self.progress.files.get_mut(&path).unwrap();
+        if let Some(i) = index {
+            task.review.remove(i);
+        } else {
+            let mut remaining = std::mem::take(&mut task.review);
+            let before = remaining.len();
+            let hints = task.overlap_ids();
+            remaining.retain(|s| s.strip_prefix('#').is_none_or(|id| !hints.contains(id)));
+            task.review = remaining;
+            ensure!(task.review.len() < before, "Review is no longer current");
+        }
         self.persist()
     }
 
@@ -585,6 +708,18 @@ impl Queue {
         self.persist()
     }
 
+    fn expire_claim(&mut self, now: u64) -> bool {
+        let expired = self
+            .progress
+            .claim
+            .as_ref()
+            .is_some_and(|c| c.until > now + LEASE_MS || self.claim_path(&c.token).is_err());
+        if expired {
+            self.progress.claim = None;
+        }
+        expired
+    }
+
     pub(crate) fn poll(&mut self, scan: bool) -> Result<Option<Job>> {
         if !self.automatic() && self.manual_pending() == 0 {
             return Ok(None);
@@ -594,14 +729,7 @@ impl Queue {
         if scan {
             self.scan(now)?;
         }
-        let expired = self
-            .progress
-            .claim
-            .as_ref()
-            .is_some_and(|c| c.until > now + LEASE_MS || self.claim_path(&c.token).is_err());
-        if expired {
-            self.progress.claim = None;
-        }
+        let expired = self.expire_claim(now);
         let mut job = None;
         let mut dirty = scan || expired;
         if self.progress.claim.is_none() {
@@ -848,6 +976,10 @@ impl Queue {
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
         self.progress.linking.reset_plan();
         task.completed.clone_from(&task.digest);
+        // A corroboration can finish without a graph or file mutation.
+        if state.has_deferred_reports() {
+            self.progress.reviews.checked = None;
+        }
         task.state = state;
         task.due = None;
         task.failures = 0;
@@ -1310,6 +1442,7 @@ mod tests {
         q.persist().unwrap();
         drop(q);
         let mut q = p.open();
+        assert!(q.progress.claim.is_none());
         let new = q.poll(false).unwrap().unwrap();
         assert!(q.validate(&retry.token).is_err());
         drop(q);
@@ -1453,6 +1586,53 @@ mod tests {
         q.renew(&next.token).unwrap();
         q.configure(false, "Inbox").unwrap();
         assert!(q.renew(&next.token).is_err());
+    }
+
+    #[test]
+    fn overlap_notice_dismisses_only_the_hints_and_keeps_the_nomination() {
+        let p = Project::new();
+        p.write("Inbox/a.md", "first");
+        let mut q = p.enabled();
+        q.poll(true).unwrap();
+        let job = start(&mut q);
+        let task = q.progress.files.get_mut(&job.path).unwrap();
+        task.junctions.insert(("a".into(), "b".into()));
+        task.junctions.insert(("a".into(), "c".into()));
+        task.independent_reviews.insert("c".into());
+        q.complete(
+            &job.token,
+            job.state,
+            vec!["#a".into(), "#b".into(), "#c".into()],
+            1,
+            0,
+            vec![],
+        )
+        .unwrap();
+        let page = q.status();
+        assert_eq!(page["review_total"], 2);
+        assert_eq!(page["review"][0]["reason"], "overlap");
+        let token = page["review"][0]["id"].as_str().unwrap();
+        q.acknowledge(token).unwrap();
+        assert!(q.acknowledge(token).is_err());
+        assert_eq!(q.status()["review"][0]["reason"], "#c");
+        assert_eq!(q.progress.files[&job.path].junctions.len(), 2);
+    }
+
+    #[test]
+    fn excerpts_only_use_visible_note_citations_and_bound_long_lines() {
+        let p = Project::new();
+        p.write(
+            "Inbox/a b.md",
+            &format!("hidden\r\n示例\r\n{}", "文".repeat(4096)),
+        );
+        let a = "sources/Inbox/a b.md#L2";
+        let b = "sources/Inbox/a b.md#L3";
+        let rows = json!([{"cause":{"sources":[a,b,"cases/a.md#L1"]}}]);
+        let sources = [a, b, "cases/a.md#L1", "sources/Inbox/a b.md#L1"].map(str::to_owned);
+        let quotes = p.open().review_passages(&rows, &sources);
+        assert_eq!(quotes[a], "示例");
+        assert_eq!(quotes[b], format!("{}…", "文".repeat(180)));
+        assert_eq!(quotes.as_object().unwrap().len(), 2);
     }
 
     #[test]

@@ -313,6 +313,12 @@ pub(super) fn dispatch(
         "configure" => queue.configure_request(&p)?,
         "pause" => queue.pause()?,
         "destination" => queue.destination(&p)?,
+        "review_passages" => {
+            let mut result = queue.status_page(wb.vault.as_ref(), page)?;
+            result["passages"] =
+                queue.review_passages(&result["review"], p.sources.as_deref().unwrap_or_default());
+            return Ok(status(result));
+        }
         "preview" => {
             let mut result = queue.status_page(wb.vault.as_ref(), page)?;
             result["links"] = queue.preview(wb.vault.as_ref().context("No project")?)?;
@@ -383,7 +389,7 @@ pub(super) fn dispatch(
                 .unwrap_or_default();
             let proposal = serde_json::from_value(input)?;
             let vault = wb.vault.as_mut().context("No project")?;
-            let mut committed = vault.apply_organizer_with_deferred(
+            let mut committed = vault.apply_organizer_with_history(
                 &job.path,
                 &job.content,
                 &job.state,
@@ -393,7 +399,10 @@ pub(super) fn dispatch(
                     corrections: &corrections,
                     peer: &|p| queue.authorized_peer(p),
                 },
-                &queue.deferred_for(&job.path),
+                keystave_core::vault::OrganizerHistory {
+                    recorded: &|p| queue.recorded_peer(p),
+                    deferred: &queue.deferred_for(&job.path),
+                },
             )?;
             queue.record_evidence(vault, token, &mut committed, concepts)?;
             let mut notes: Vec<_> = committed
@@ -418,12 +427,14 @@ pub(super) fn dispatch(
                 committed.topics,
             )?;
             queue.refresh_reviews(vault)?;
+            queue.refresh_joins(vault)?;
             return Ok(
                 json!({"result":queue.status_page(wb.vault.as_ref(),page)?,"snapshot":wb.snapshot_state_delta(known)?}),
             );
         }
         _ => bail!("Unknown organizer action"),
     }
+    queue.refresh_joins(wb.vault.as_ref().context("No project")?)?;
     Ok(status(queue.status_page(wb.vault.as_ref(), page)?))
 }
 

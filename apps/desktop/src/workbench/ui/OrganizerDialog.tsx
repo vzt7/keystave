@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectTrigger } from "#components/ui/select";
@@ -18,7 +18,7 @@ import { effortOptions, effortStore, getEffort, setEffort } from "../../reasonin
 import { EmbeddingModelActions } from "./EmbeddingModelActions.tsx";
 import { currentEmbeddingChoice } from "../agent/embeddingSetup.ts";
 import { captureScope, modelIdentity } from "../agent/captureStore.ts";
-import { acknowledgeReview, canRunExtraction, configureOrganizer, enqueueManual, organizerRequirements, pauseOrganizer, organizerStore, readReviewPage, resolveCause, retryOrganizer, type CauseDecision, type Retrieval } from "../agent/organizer.ts";
+import { acknowledgeReview, canRunExtraction, configureOrganizer, enqueueManual, organizerRequirements, pauseOrganizer, organizerStore, readReviewPage, readReviewPassages, resolveCause, retryOrganizer, type CauseDecision, type Retrieval } from "../agent/organizer.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
 import { t, tf } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -69,7 +69,35 @@ interface Props {
 }
 
 type Finding = Props["state"]["review"][number];
-const findingKey = (item: Finding) => item.id ?? JSON.stringify([item.path, item.reason]);
+const findingKey = (item: Finding) => item.cause
+  ? JSON.stringify([item.cause.id, item.effect?.id, item.via?.id])
+  : item.id ?? JSON.stringify([item.path, item.reason]);
+
+function ReviewSources({ citations, page, files, saving, open }: {
+  citations: string[]; page: number; files: Set<string>; saving: boolean; open: (citation: string) => void;
+}) {
+  // The parent keys this view by project, citations and file revision.
+  // Polling unchanged status should never re-read a long source.
+  const [sources] = useState(citations);
+  const [quotes, setQuotes] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    void readReviewPassages(sources.slice(0, 8), page).then(data => {
+      if (live) setQuotes(data);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [sources, page]);
+  return <>{sources.map(citation => (
+    <div key={citation} className="grid min-w-0 gap-1">
+      <button type="button" className="ks-review-source" title={citation}
+        disabled={saving || !files.has(citation.replace(/#L\d+(?:-L\d+)?$/, ""))}
+        onClick={() => open(citation)}>
+        <Icon name="sourceNote" /><span>{t("organizer.source")}</span><span className="truncate">{citation}</span>
+      </button>
+      {quotes[citation] && <p className="select-text whitespace-pre-wrap break-words">{quotes[citation]}</p>}
+    </div>
+  ))}</>;
+}
 
 function Reviews({ state, snapshot, close, openSource, saving, acknowledge, resolve, later, selected, choose, navigate }: Pick<Props, "state" | "snapshot" | "close" | "openSource"> & {
   saving: boolean;
@@ -87,7 +115,12 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, reso
       {state.review.map((row, i) =>
         <button type="button" key={row.id ?? i} className="ks-review-row" title={row.path} disabled={saving}
           onClick={() => choose(findingKey(row))}>
-          <span><strong>{row.cause && row.effect ? `${row.cause.content} → ${row.effect.content}` : row.reason}</strong><small>{row.path}</small></span>
+          <span>
+            <strong>{row.cause && row.effect ? `${row.cause.content} → ${row.effect.content}` : row.reason}</strong>
+            <small>{row.cause && row.effect
+              ? [...new Set([row.cause.sources[0], row.effect.sources[0]].filter(Boolean))].join(" → ") || row.path
+              : row.path}</small>
+          </span>
           <Icon name="chevronDown" className="-rotate-90" />
         </button>)}
     </div>
@@ -95,37 +128,36 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, reso
       <Pager pages disabled={saving} index={state.review_page ?? 0} length={state.review_pages} go={navigate} />
     )}
   </>;
-  const { path, reason, id, cause, effect, evidence } = selected;
+  const { path, reason, id, cause, effect, via, evidence } = selected;
   if (cause && effect) {
+    const citations = [...new Set([cause, via, effect].flatMap(p => p?.sources ?? []))];
     const endpoint = (point: typeof cause, label: string) => (
       <div className="grid min-w-0 gap-1">
         <small>{label}</small>
-        <strong className="select-text" title={point.id}>{point.content}</strong>
-        {point.sources.map(citation => {
-          const file = citation.replace(/#L\d+(?:-L\d+)?$/, "");
-          return <button type="button" key={citation} className="ks-review-source" title={citation}
-            disabled={saving || !files.has(file)} onClick={() => { close(); openSource(file); }}>
-            <Icon name="sourceNote" /><span>{t("organizer.source")}</span><span className="truncate">{citation}</span>
-          </button>;
-        })}
+        <strong className="select-text">{point.content}</strong>
       </div>
     );
     return (
       <section className="ks-review-item">
-        <p>{t("organizer.causePending")}</p>
+        <p>{t(via ? "organizer.connectPending" : "organizer.causePending")}</p>
         {endpoint(cause, t("organizer.reviewCause"))}
         {endpoint(effect, t("organizer.reviewEffect"))}
+        {via && endpoint(via, t("organizer.connectVia"))}
+        {citations.length > 0 && <ReviewSources key={JSON.stringify([scope, snapshot.revisions?.files, citations])}
+          citations={citations} page={state.review_page ?? 0} files={files} saving={saving}
+          open={citation => { close(); openSource(citation); }} />}
         {evidence && <div className="grid gap-1">
           <small>{t("organizer.causeEvidence")}</small>
           <p className="whitespace-pre-wrap select-text">{evidence}</p>
         </div>}
+        {!id && <p className="text-muted-foreground">{t(selected.unavailable === "busy" ? "organizer.reviewBusy" : "organizer.reviewUnverified")}</p>}
         <div className="flex flex-wrap items-center gap-2 pt-2">
           <Button size="sm" variant="ghost" disabled={saving} onClick={later}>{t("organizer.causeLater")}</Button>
           {id && <>
             <Button size="sm" variant="outline" className="ml-auto" disabled={saving}
-              onClick={() => resolve(id, "withdraw")}>{t("organizer.causeWithdraw")}</Button>
+              onClick={() => resolve(id, via ? "reject" : "withdraw")}>{t(via ? "organizer.connectReject" : "organizer.causeWithdraw")}</Button>
             <Button size="sm" variant="outline" disabled={saving}
-              onClick={() => resolve(id, "keep")}>{t("organizer.causeKeep")}</Button>
+              onClick={() => resolve(id, via ? "connect" : "keep")}>{t(via ? "organizer.connectAccept" : "organizer.causeKeep")}</Button>
           </>}
         </div>
       </section>
@@ -151,6 +183,7 @@ function Reviews({ state, snapshot, close, openSource, saving, acknowledge, reso
   return (
     <section className="ks-review-item">
       <p>{reason}</p>
+      {id && <small>{t("organizer.reviewHint")}</small>}
       {path && <button type="button" className="ks-review-source" title={path} disabled={!available || saving}
         onClick={() => { close(); openSource(path); }}>
         <Icon name="sourceNote" />

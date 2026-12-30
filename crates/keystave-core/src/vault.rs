@@ -34,7 +34,7 @@ pub use config::{
 pub(crate) use organizer::ORGANIZER_SUMMARY_CHARS;
 pub use organizer::{
     organizer_revision, CorrectionDecision, OrganizerCauseReview, OrganizerContextNode,
-    OrganizerContinuation, OrganizerCorrection, OrganizerEdge, OrganizerEvidence,
+    OrganizerContinuation, OrganizerCorrection, OrganizerEdge, OrganizerEvidence, OrganizerHistory,
     OrganizerJunctions, OrganizerLink, OrganizerMatches, OrganizerNode, OrganizerProposal,
     OrganizerResult, OrganizerState,
 };

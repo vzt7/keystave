@@ -105,6 +105,7 @@ impl Structure {
         }
         let mut blocks = Vec::new();
         let mut skip = 0;
+        let mut prose = vec![false; lines.len()];
         let mut row = 0;
         for (event, span) in
             Parser::new_ext(&source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
@@ -136,16 +137,23 @@ impl Structure {
                     while row + 1 < lines.len() && starts[row + 1] <= span.start {
                         row += 1;
                     }
-                    // Inline identifiers are prose. A line consisting
-                    // solely of a code sample cannot assert a correction.
-                    if !code || source[span.clone()].trim() != lines[row].trim() {
-                        result.prose[row].push_str(&text);
+                    // Inline identifiers can name an argument. A complete
+                    // statement inside code is an example, even in a list.
+                    if code && super::assertions::is_statement(&text) {
+                        continue;
                     }
+                    prose[row] |= !code && !text.trim().is_empty();
+                    result.prose[row].push_str(&text);
                 }
                 Event::SoftBreak | Event::HardBreak if row + 1 < lines.len() => {
                     result.continues[row + 1] = true;
                 }
                 _ => (),
+            }
+        }
+        for (text, visible) in result.prose.iter_mut().zip(prose) {
+            if !visible {
+                text.clear();
             }
         }
         result.resolve(lines, blocks);
@@ -281,6 +289,44 @@ impl Structure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_identity_uses_whole_identifiers_and_the_relevant_statement() {
+        let same = |a: &str, b: &str| Scope::event(a).same_incident(Scope::event(b));
+        for (a, b) in [
+            ("上海A厂事故125", "上海 A厂事故125"),
+            ("事故125", "据现场记录，事故125"),
+            ("补充说明，事故125", "事故125"),
+            ("上海仓库，事故125", "上海仓库事故125"),
+            (
+                "事故125：电压下降导致停机。",
+                "事故125：电压下降导致停机。 已将设备送回厂家。",
+            ),
+        ] {
+            assert!(same(a, b), "{a} / {b}");
+        }
+        for (a, b) in [
+            ("事故编号 20261229000000001", "事故编号 20261229000000002"),
+            ("上海甲厂事故125", "杭州甲厂事故125"),
+            ("事故125（上海分店）", "事故125（杭州分店）"),
+            ("地点：上海，事故125", "地点：杭州，事故125"),
+        ] {
+            assert!(Scope::event(a).conflicts(Scope::event(b)), "{a} / {b}");
+        }
+    }
+
+    #[test]
+    fn inline_identifiers_are_prose_but_code_samples_are_not_assertions() {
+        let md = Structure::new(&[
+            "- `更正：水压下降与停机保护无关。`",
+            "1. `更正：水压下降与停机保护无关。`",
+            "**`更正：水压下降与停机保护无关。`**",
+            "- `甲厂事故125`",
+            "- `水压下降`与`停机保护`无关。",
+        ]);
+        assert!(md.prose[..4].iter().all(String::is_empty));
+        assert_eq!(md.prose[4], "水压下降与停机保护无关。");
+    }
 
     #[test]
     fn nested_reports_inherit_only_their_own_containers() {

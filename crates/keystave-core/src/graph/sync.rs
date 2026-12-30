@@ -29,6 +29,23 @@ pub(super) fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
 }
 
 impl GraphDb {
+    // Keep the primary citation first, with one deterministic list of
+    // supplemental sources from the case and any verified checkpoints.
+    pub(crate) fn node_sources(node: &AstNode, deferred: &[String]) -> Result<String> {
+        if node.cause_sources.is_empty() && deferred.is_empty() {
+            return Ok(serde_json::to_string(&node.sources)?);
+        }
+        let extra = node
+            .cause_sources
+            .values()
+            .flat_map(|s| s.keys())
+            .chain(deferred)
+            .collect::<std::collections::BTreeSet<_>>();
+        Ok(serde_json::to_string(
+            &node.sources.iter().chain(extra).collect::<Vec<_>>(),
+        )?)
+    }
+
     // A historical grant is valid only for the same authored node. Ignore
     // physical displacement, but include its owner, anchors and witness list.
     pub(crate) fn historical_identity(node: &AstNode) -> Result<String> {
@@ -63,17 +80,15 @@ impl GraphDb {
                 }
             }
         }
-        // Other cases may own the effects. Revoke their cached bindings as
-        // well. A derived V2 stamp had no original stamp to fall back to.
+        // Revoke only derived bindings, including those in other cases.
         for id in prior.keys() {
             conn.prepare_cached(
-                "UPDATE cause_proofs SET
-                 lhs=CASE WHEN length(lhs)>64 AND substr(lhs,17,1)>='8' THEN '' ELSE substr(lhs,1,64) END,
-                 rhs=CASE WHEN length(rhs)>64 AND substr(rhs,17,1)>='8' THEN '' ELSE substr(rhs,1,64) END
-                 WHERE cause=?1 AND (length(lhs)>64 OR length(rhs)>64)",
-            )?.execute([id])?;
+                "UPDATE cause_proofs SET bound_lhs=NULL,bound_rhs=NULL
+                 WHERE cause=?1 AND bound_lhs IS NOT NULL",
+            )?
+            .execute([id])?;
             conn.prepare_cached(
-                "UPDATE cause_sources SET stamp=substr(stamp,1,64),status=0 WHERE cause=?1 AND length(stamp)>64",
+                "UPDATE cause_sources SET binding=NULL,status=0 WHERE cause=?1 AND binding IS NOT NULL",
             )?.execute([id])?;
         }
         Ok(retained)
@@ -284,10 +299,10 @@ impl GraphDb {
                     {
                         continue;
                     }
-                    // The current verified line can differ from the one in
-                    // Markdown. Reindexing another point must not erase it.
+                    // The same signed account stays attached during an owner
+                    // dispute. Do not erase its live line or its binding.
                     tx.prepare_cached("INSERT INTO cause_sources(cause,effect,path,anchor,stamp) VALUES (?1,?2,?3,?4,?5)
-                        ON CONFLICT(cause,effect,path) DO UPDATE SET anchor=excluded.anchor, stamp=excluded.stamp,status=0
+                        ON CONFLICT(cause,effect,path) DO UPDATE SET anchor=excluded.anchor, stamp=excluded.stamp,status=0,binding=NULL
                         WHERE stamp!=excluded.stamp")?
                         .execute(params![cause,node.id,path,anchor,stamp])?;
                 }
@@ -306,9 +321,9 @@ impl GraphDb {
                 if prior.remove(&(cause.clone(), node.id.clone())) && identity.is_some() {
                     continue;
                 }
-                tx.prepare_cached("INSERT INTO cause_proofs VALUES (?1,?2,?3,?4,?5,0)
-                    ON CONFLICT(cause,effect) DO UPDATE SET lhs=excluded.lhs,rhs=excluded.rhs,blocked=0
-                    WHERE lhs!=excluded.lhs OR rhs!=excluded.rhs")?
+                tx.prepare_cached("INSERT INTO cause_proofs(cause,effect,case_id,lhs,rhs,blocked) VALUES (?1,?2,?3,?4,?5,0)
+                    ON CONFLICT(cause,effect) DO UPDATE SET lhs=excluded.lhs,rhs=excluded.rhs,blocked=0,bound_lhs=NULL,bound_rhs=NULL
+                    WHERE lhs!=excluded.lhs OR rhs!=excluded.rhs OR bound_lhs IS NOT NULL")?
                     .execute(params![cause,node.id,case_id,lhs,rhs])?;
             }
         }
@@ -385,16 +400,7 @@ impl GraphDb {
         let layout_x = idx as f64 * 10.0;
         let layout_y = resolved.rank as f64 * 5.0;
         let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
-        let sources_json = if node.cause_sources.is_empty() {
-            serde_json::to_string(&node.sources)?
-        } else {
-            let extra = node
-                .cause_sources
-                .values()
-                .flat_map(|s| s.keys())
-                .collect::<std::collections::BTreeSet<_>>();
-            serde_json::to_string(&node.sources.iter().chain(extra).collect::<Vec<_>>())?
-        };
+        let sources_json = Self::node_sources(node, &[])?;
 
         // Only an overlay may shadow its own copy of a baseline node.
         if branch_id != MAIN_BRANCH {

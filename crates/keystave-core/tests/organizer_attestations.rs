@@ -73,6 +73,15 @@ fn connected(v: &Vault, ids: &[String; 3]) -> bool {
 fn decide(v: &mut Vault, states: &mut States, keep: bool) {
     let mut rows = v.organizer_projected_reviews().unwrap();
     assert_eq!(rows.len(), 1);
+    decide_claim(v, states, keep, rows.pop().unwrap().1);
+}
+
+fn decide_claim(
+    v: &mut Vault,
+    states: &mut States,
+    keep: bool,
+    claim: keystave_core::vault::OrganizerCauseReview,
+) {
     let expected = v
         .organizer_graph()
         .unwrap()
@@ -80,13 +89,7 @@ fn decide(v: &mut Vault, states: &mut States, keep: bool) {
         .map(|n| (n.id.clone(), organizer_revision(n)))
         .collect();
     *states = v
-        .resolve_organizer_links(
-            states,
-            &expected,
-            &[],
-            &[],
-            &[(rows.pop().unwrap().1, keep)],
-        )
+        .resolve_organizer_links(states, &expected, &[], &[], &[(claim, keep)])
         .unwrap();
 }
 
@@ -182,6 +185,143 @@ fn replaying_a_report_cannot_clone_a_disputed_or_withdrawn_hop() {
 }
 
 #[test]
+fn a_new_source_cannot_bypass_a_held_or_withdrawn_claim() {
+    let third = "sources/third.md";
+    for status in ["active", "held", "withdrawn"] {
+        for extend in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut v = Vault::init_bare(tmp.path()).unwrap();
+            let (ids, mut states) = accounts(&mut v, &[SECOND]);
+            if status != "active" {
+                v.save_source_document(SECOND, DENIAL, None, "editor-cm6")
+                    .unwrap();
+                assert_eq!(report(&mut v, &mut states, SECOND, DENIAL), 0);
+                if status == "withdrawn" {
+                    decide(&mut v, &mut states, false);
+                }
+            }
+            let (note, proposal) = if extend {
+                (
+                    REPEAT.replace("。", "，PLC断电导致声光报警。"),
+                    plan(&["b", "c", "d"], &["保险丝熔断", "PLC断电", "声光报警"]),
+                )
+            } else {
+                (FIRST.to_owned(), plan(&["a", "b", "c"], &LABELS))
+            };
+            v.create_source_document(third, &note).unwrap();
+            let result = v
+                .apply_organizer_evidence(
+                    third,
+                    &note,
+                    &Default::default(),
+                    proposal,
+                    OrganizerEvidence {
+                        matches: &Default::default(),
+                        corrections: &[],
+                        peer: &|p| states.get(p),
+                    },
+                )
+                .unwrap();
+            assert_eq!(result.node_ids.len(), if extend { 2 } else { 0 });
+            assert_eq!(
+                result.junctions.len(),
+                usize::from(extend && status != "withdrawn")
+            );
+            v.rebuild().unwrap();
+            assert_eq!(connected(&v, &ids), status == "active");
+            assert_eq!(
+                v.organizer_graph()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|n| &n.edges)
+                    .count(),
+                1 + usize::from(extend) + usize::from(status == "active")
+            );
+        }
+    }
+}
+
+#[test]
+fn replaying_a_scoped_correction_cannot_override_a_manual_keep() {
+    for (explicit, legacy) in [(false, false), (true, false), (false, true), (true, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let (ids, mut states) = accounts(&mut v, &[SECOND]);
+        let mut p = plan(&ids.each_ref().map(String::as_str), &LABELS);
+        let correction = |first| {
+            [serde_json::from_value(serde_json::json!({
+                "from": ids[2], "target": ids[1], "line_start":first, "line_end":2,
+                "decision":"withdraw", "summary":"保险丝熔断与PLC断电无关"
+            }))
+            .unwrap()]
+        };
+        for (i, note) in [
+            format!("{FIRST}\n{DENIAL}"),
+            format!("{FIRST}\n**{DENIAL}**\n\n整理说明。"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            v.save_source_document(OWNER, note, None, "editor-cm6")
+                .unwrap();
+            if i == 1 {
+                p.nodes[2].edges.clear();
+            }
+            let correction = correction(if i == 0 { 2 } else { 1 });
+            let r = v
+                .apply_organizer_evidence(
+                    OWNER,
+                    note,
+                    &states[OWNER],
+                    p.clone(),
+                    OrganizerEvidence {
+                        matches: &Default::default(),
+                        corrections: if explicit || i == 1 { &correction } else { &[] },
+                        peer: &|p| states.get(p),
+                    },
+                )
+                .unwrap();
+            states.insert(OWNER.to_owned(), r.state);
+            if i == 0 {
+                if let Some(claim) = r.cause_reviews.into_iter().next() {
+                    decide_claim(&mut v, &mut states, true, claim);
+                } else {
+                    decide(&mut v, &mut states, true);
+                }
+                if legacy {
+                    let mut old = serde_json::to_value(&states[OWNER]).unwrap();
+                    let text = if explicit {
+                        format!("{}{}{DENIAL}", ids[2], ids[1])
+                    } else {
+                        DENIAL.trim_end_matches('。').to_ascii_lowercase()
+                    };
+                    old["denials"] =
+                        serde_json::json!([blake3::hash(text.as_bytes()).to_hex().as_str()]);
+                    states.insert(OWNER.to_owned(), serde_json::from_value(old).unwrap());
+                }
+            } else {
+                assert!(
+                    r.mutation_id.is_none() && r.cause_reviews.is_empty(),
+                    "explicit={explicit} legacy={legacy}, got {:?}, {:?}",
+                    r.mutation_id,
+                    r.cause_reviews
+                );
+                v.rebuild().unwrap();
+            }
+            assert!(connected(&v, &ids));
+        }
+        v.save_source_document(
+            OWNER,
+            &format!("{FIRST}\n{DENIAL}\n甲厂事故125：保险丝熔断并未导致PLC断电。"),
+            None,
+            "editor-cm6",
+        )
+        .unwrap();
+        assert!(!connected(&v, &ids));
+    }
+}
+
+#[test]
 fn an_extended_report_keeps_its_local_tail_without_copying_the_registered_hop() {
     for withdraw in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
@@ -216,8 +356,8 @@ fn an_extended_report_keeps_its_local_tail_without_copying_the_registered_hop() 
             assert_eq!(
                 r.junctions
                     .contains(&(r.aliases["d"].clone(), ids[2].clone())),
-                !withdraw && text == &extended,
-                "only a live owner can nominate the continuation"
+                !withdraw,
+                "a hold preserves the candidate, a withdrawal cannot nominate it"
             );
             assert_eq!(r.node_ids.len(), 2);
             assert!(v
@@ -578,4 +718,131 @@ proptest::proptest! {
             proptest::prop_assert_eq!(connected(&vault, &ids), (primary || supplied) && !disputed);
         }
     }
+}
+
+fn defer_report(v: &mut Vault, states: &mut States, text: &str) {
+    let mut proposal = plan(&["b", "c"], &LABELS[1..]);
+    for n in &mut proposal.nodes {
+        n.line_start = text.lines().count();
+        n.line_end = n.line_start;
+    }
+    let result = v
+        .apply_organizer_with_history(
+            SECOND,
+            text,
+            &states.get(SECOND).cloned().unwrap_or_default(),
+            proposal,
+            OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[],
+                peer: &|_| None,
+            },
+            keystave_core::vault::OrganizerHistory {
+                recorded: &|p| states.get(p),
+                deferred: &[],
+            },
+        )
+        .unwrap();
+    assert!(result.state.has_deferred_reports());
+    assert!(result.mutation_id.is_none() && result.related_states.is_empty());
+    states.insert(SECOND.into(), result.state);
+    v.verify_organizer_history(states.values()).unwrap();
+}
+
+#[test]
+fn a_failed_author_does_not_lose_a_report_or_grant_a_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (ids, mut states) = accounts(&mut v, &[]);
+    let blocked = format!("{FIRST}\n{DENIAL}");
+    v.save_source_document(OWNER, &blocked, None, "editor-cm6")
+        .unwrap();
+    v.create_source_document(SECOND, REPEAT).unwrap();
+    defer_report(&mut v, &mut states, REPEAT);
+    assert!(!connected(&v, &ids));
+
+    // No further extraction. The second account stands on its own.
+    v.save_source_document(OWNER, FIRST, None, "editor-cm6")
+        .unwrap();
+    v.save_source_document(OWNER, REDUCED, None, "editor-cm6")
+        .unwrap();
+    assert!(connected(&v, &ids));
+    v.rebuild().unwrap();
+    v.verify_organizer_history([&states[SECOND]].into_iter())
+        .unwrap();
+    assert!(!connected(&v, &ids));
+    v.verify_organizer_history(states.values()).unwrap();
+    assert!(connected(&v, &ids));
+    for (text, live) in [
+        (DENIAL, false),
+        ("乙厂事故125：保险丝熔断导致PLC断电。", false),
+        (REPEAT, true),
+    ] {
+        v.save_source_document(SECOND, text, None, "editor-cm6")
+            .unwrap();
+        assert_eq!(connected(&v, &ids), live);
+    }
+
+    // Replaying the reporter's checkpoint cannot undo a withdrawal.
+    v.save_source_document(OWNER, &blocked, None, "editor-cm6")
+        .unwrap();
+    let proposal = plan(&ids.each_ref().map(String::as_str), &LABELS);
+    let owner = v
+        .apply_organizer(OWNER, &blocked, &states[OWNER], proposal)
+        .unwrap();
+    states.insert(OWNER.into(), owner.state);
+    v.verify_organizer_history(states.values()).unwrap();
+    decide(&mut v, &mut states, false);
+    v.save_source_document(OWNER, FIRST, None, "editor-cm6")
+        .unwrap();
+    v.verify_organizer_history(states.values()).unwrap();
+    assert!(!connected(&v, &ids));
+}
+
+#[test]
+fn a_revised_deferred_report_moves_to_the_case_only_when_authorized() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (ids, mut states) = accounts(&mut v, &[]);
+    v.save_source_document(OWNER, DENIAL, None, "editor-cm6")
+        .unwrap();
+    v.create_source_document(SECOND, REPEAT).unwrap();
+    defer_report(&mut v, &mut states, REPEAT);
+    let moved = "归档说明。\n甲厂事故125复核：保险丝熔断触发PLC断电。";
+    v.save_source_document(SECOND, moved, None, "editor-cm6")
+        .unwrap();
+    defer_report(&mut v, &mut states, moved);
+    assert!(!connected(&v, &ids));
+    let effect = v.organizer_candidate(&ids[2]).unwrap().unwrap();
+    assert_eq!(
+        effect.sources,
+        [format!("{OWNER}#L1"), format!("{SECOND}#L2")]
+    );
+
+    let restored = format!("{FIRST}\n说明。");
+    v.save_source_document(OWNER, &restored, None, "editor-cm6")
+        .unwrap();
+    let proposal = plan(&ids.each_ref().map(String::as_str), &LABELS);
+    let owner = v
+        .apply_organizer(OWNER, &restored, &states[OWNER], proposal)
+        .unwrap();
+    states.insert(OWNER.into(), owner.state);
+    v.verify_organizer_history(states.values()).unwrap();
+    v.save_source_document(OWNER, REDUCED, None, "editor-cm6")
+        .unwrap();
+    assert!(connected(&v, &ids));
+
+    v.save_source_document(OWNER, &restored, None, "editor-cm6")
+        .unwrap();
+    v.save_source_document(SECOND, REPEAT, None, "editor-cm6")
+        .unwrap();
+    assert_eq!(report(&mut v, &mut states, SECOND, REPEAT), 0);
+    assert!(!states[SECOND].has_deferred_reports());
+    v.rebuild().unwrap();
+    v.save_source_document(OWNER, REDUCED, None, "editor-cm6")
+        .unwrap();
+    assert!(connected(&v, &ids));
+    std::fs::remove_file(tmp.path().join("second report.md")).unwrap();
+    v.sync_causal_sources(&[SECOND.to_owned()]).unwrap();
+    assert!(!connected(&v, &ids));
 }

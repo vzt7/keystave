@@ -571,5 +571,155 @@ fn a_scope_upgrade_replays_the_original_proof_and_preserves_a_shared_anchor() {
     v.verify_organizer_history([&checkpoint].into_iter())
         .unwrap();
     assert!(hops(&v).is_empty());
+    // A failed binding cannot mark the pair complete. Restoring the note
+    // with a trailing newline must work without another rebuild.
+    assert!(v.needs_organizer_history().unwrap());
+    v.save_source_document(PATH, &format!("{source}\n"), None, "editor-cm6")
+        .unwrap();
+    assert!(v
+        .verify_organizer_history([&checkpoint].into_iter())
+        .unwrap());
+    assert_eq!(hops(&v).len(), 3);
+    fs::write(&file, old.replace("阀门堵塞", "新阀门堵塞")).unwrap();
+    v.sync_all().unwrap();
+    assert_eq!(hops(&v).len(), 2);
+    fs::write(&file, &old).unwrap();
+    v.sync_all().unwrap();
+    v.verify_organizer_history([&checkpoint].into_iter())
+        .unwrap();
+    assert_eq!(hops(&v).len(), 3);
     assert_eq!(fs::read_to_string(file).unwrap(), old);
+}
+
+#[test]
+fn existing_directed_proofs_survive_an_open_without_host_checkpoints() {
+    let (tmp, mut v, state) = with_state();
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let old = fs::read_to_string(&file)
+        .unwrap()
+        .replace("c0000000", "80000000");
+    let checkpoint = checkpoint_for(state, &old);
+    fs::write(&file, &old).unwrap();
+    v.rebuild().unwrap();
+    assert_eq!(hops(&v).len(), 3);
+    v.save_source_document(PATH, &format!("{SOURCE}\n\n整理说明。"), None, "editor-cm6")
+        .unwrap();
+    drop(v);
+    let mut v = Vault::open(tmp.path()).unwrap();
+    assert_eq!(hops(&v).len(), 3);
+    v.verify_organizer_history([&checkpoint].into_iter())
+        .unwrap();
+    assert_eq!(hops(&v).len(), 3);
+    assert!(!v.needs_organizer_history().unwrap());
+    assert_eq!(fs::read_to_string(file).unwrap(), old);
+}
+
+#[test]
+fn migrated_reports_follow_the_owner_incident_even_without_their_own_nodes() {
+    // Historical reader stored the same site for 上海A厂 and A厂.
+    let primary = "上海A厂事故 125 记录：控制柜接触器焊死导致保险丝熔断，保险丝熔断导致PLC断电。";
+    let account = "上海A厂事故 125 补录：保险丝熔断导致PLC断电。";
+    let extra = "sources/extra.md";
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    v.create_source_document(PATH, primary).unwrap();
+    v.create_source_document(extra, account).unwrap();
+    let old = r#"---
+case_id: "organized-notes"
+title: "旧记录"
+tags: ["keystave-organizer-v1"]
+status: "active"
+---
+
+## Notes
+- [fact] #f-org-90f4d69647794263 @2026-12-29 保险丝熔断
+  - @source: sources/test.md#L1
+- [fact] #f-org-a5e2c63444a84bea @2026-12-29 PLC断电
+  - <- causes: #f-org-90f4d69647794263
+  - @cause-proof: #f-org-90f4d69647794263 092b212823057b53800000000000000145c0fc525d6b7ef606df14acef7f352c 092b212823057b53800000000000000145c0fc525d6b7ef606df14acef7f352c
+  - @cause-source: #f-org-90f4d69647794263 62b23ca48934f351800000000000000145c0fc525eb31095b268b49687a15b89 sources/extra.md#L1
+  - @source: sources/test.md#L1
+"#;
+    let signed = |path: &str, text: &str| {
+        serde_json::json!({
+            "path": path,"source_digest":blake3::hash(text.as_bytes()).to_hex().to_string(),
+            "fingerprints": {}
+        })
+    };
+    let scope = serde_json::json!([6827572582316475602u64, 4215381441538583583u64, 0, 0]);
+    let mut data = signed(PATH, primary);
+    data["events"] =
+        serde_json::json!({"f-org-90f4d69647794263":scope,"f-org-a5e2c63444a84bea":scope});
+    let owner = checkpoint_for(serde_json::from_value(data).unwrap(), old);
+    let report = serde_json::from_value(signed(extra, account)).unwrap();
+    fs::write(tmp.path().join(".keystave/cases/organized-notes.md"), old).unwrap();
+    let denied = account.replace("导致PLC断电", "与PLC断电无关");
+    // Both files changed before the first upgrade. The abbreviated site
+    // still matches the historical signature, but cannot authorize a claim.
+    for (owner_text, report_text) in [
+        (
+            primary.replace("导致PLC断电", "与PLC断电无关"),
+            account.replace("上海", ""),
+        ),
+        (primary.replace("上海", ""), denied.clone()),
+    ] {
+        fs::write(tmp.path().join("test.md"), owner_text).unwrap();
+        fs::write(tmp.path().join("extra.md"), report_text).unwrap();
+        v.rebuild().unwrap();
+        v.verify_organizer_history([&owner, &report].into_iter())
+            .unwrap();
+        v.sync_all().unwrap();
+        assert!(hops(&v).is_empty());
+        assert!(v.needs_organizer_history().unwrap());
+    }
+    for text in [
+        format!("{account}\n"),
+        account.replace("保险丝熔断", "**保险丝熔断**"),
+    ] {
+        fs::write(tmp.path().join("test.md"), primary).unwrap();
+        fs::write(tmp.path().join("extra.md"), text).unwrap();
+        v.rebuild().unwrap();
+        v.verify_organizer_history([&owner, &report].into_iter())
+            .unwrap();
+        assert!(!v.needs_organizer_history().unwrap());
+        v.save_source_document(PATH, "已归档。", None, "editor-cm6")
+            .unwrap();
+        assert_eq!(hops(&v).len(), 1);
+    }
+    fs::write(tmp.path().join("test.md"), primary).unwrap();
+    for (text, active) in [
+        (denied.as_str(), false),
+        (&denied.replace("上海", ""), true),
+        (&account.replace("上海", ""), true),
+    ] {
+        fs::write(tmp.path().join("extra.md"), text).unwrap();
+        v.rebuild().unwrap();
+        v.verify_organizer_history([&owner, &report].into_iter())
+            .unwrap();
+        assert_eq!(
+            hops(&v).len(),
+            usize::from(active),
+            "before migration: {text}"
+        );
+    }
+    fs::write(tmp.path().join("extra.md"), account).unwrap();
+    v.rebuild().unwrap();
+    v.verify_organizer_history([&owner, &report].into_iter())
+        .unwrap();
+    assert!(!v.needs_organizer_history().unwrap());
+    for (text, active) in [
+        (denied.as_str(), false),
+        (&denied.replace("上海", ""), true),
+        (account, true),
+    ] {
+        v.save_source_document(extra, text, None, "editor-cm6")
+            .unwrap();
+        assert_eq!(hops(&v).len(), usize::from(active), "{text}");
+    }
+    v.save_source_document(PATH, "已归档。", None, "editor-cm6")
+        .unwrap();
+    assert_eq!(hops(&v).len(), 1);
+    v.save_source_document(extra, &account.replace("上海", ""), None, "editor-cm6")
+        .unwrap();
+    assert!(hops(&v).is_empty());
 }

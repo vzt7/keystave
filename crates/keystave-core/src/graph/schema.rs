@@ -20,7 +20,9 @@ pub(super) fn writable_version(conn: &Connection) -> Result<i32> {
 const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
     (
         "cause_sources",
-        &["cause", "effect", "path", "anchor", "stamp", "status"],
+        &[
+            "cause", "effect", "path", "anchor", "stamp", "status", "binding",
+        ],
     ),
     (
         "cause_points",
@@ -28,7 +30,16 @@ const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
     ),
     (
         "cause_proofs",
-        &["cause", "effect", "case_id", "lhs", "rhs", "blocked"],
+        &[
+            "cause",
+            "effect",
+            "case_id",
+            "lhs",
+            "rhs",
+            "blocked",
+            "bound_lhs",
+            "bound_rhs",
+        ],
     ),
     ("project_revision", &["id", "generation", "graph", "files"]),
     (
@@ -407,12 +418,12 @@ fn upgrade_history_columns(conn: &Connection) -> Result<()> {
 // The public graph contains only usable links. The organizer also needs
 // access to the original directed pair when processing a correction.
 fn ensure_cause_index(conn: &Connection) -> Result<()> {
-    // Empty stamps and bare V1 stamps lack a claim binding. The high bit
-    // of the offset (hex digit 17) marks V2. A verified V1 stamp carries
-    // its binding after the original 64 digits in the derived cache only.
-    let primary =
-        "(length(lhs)<=64 AND substr(lhs,17,1)<'8') OR (length(rhs)<=64 AND substr(rhs,17,1)<'8')";
-    let report = "length(stamp)=64 AND substr(stamp,17,1)<'8'";
+    // The original stamps never change. A binding is cached for a specific
+    // directed claim or reporting source, not inferred from its endpoints.
+    // Current stamps bind the complete event at write time. A suspended
+    // current claim does not need a historical migration on every poll.
+    let primary = "bound_lhs IS NULL AND (substr(lhs,17,1)<'c' OR substr(rhs,17,1)<'c')";
+    let report = "binding IS NULL AND substr(stamp,17,1)<'c'";
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS cause_points (
            id TEXT PRIMARY KEY, path TEXT NOT NULL, case_id TEXT NOT NULL,
@@ -422,30 +433,26 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS cause_points_case ON cause_points(case_id);
          CREATE TABLE IF NOT EXISTS cause_sources (
            cause TEXT NOT NULL,effect TEXT NOT NULL,path TEXT NOT NULL,
-           anchor TEXT NOT NULL,stamp TEXT NOT NULL,status INTEGER NOT NULL DEFAULT 0,
+           anchor TEXT NOT NULL,stamp TEXT NOT NULL,status INTEGER NOT NULL DEFAULT 0,binding TEXT,
            PRIMARY KEY(cause,effect,path)
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS cause_sources_path ON cause_sources(path);
          CREATE INDEX IF NOT EXISTS cause_sources_effect ON cause_sources(effect);
          CREATE TABLE IF NOT EXISTS cause_proofs (
            cause TEXT NOT NULL, effect TEXT NOT NULL, case_id TEXT NOT NULL,
-           lhs TEXT NOT NULL, rhs TEXT NOT NULL, blocked INTEGER NOT NULL,
+           lhs TEXT NOT NULL, rhs TEXT NOT NULL, blocked INTEGER NOT NULL, bound_lhs TEXT, bound_rhs TEXT,
            PRIMARY KEY(cause,effect)
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS cause_proofs_effect ON cause_proofs(effect);
          CREATE INDEX IF NOT EXISTS cause_proofs_case ON cause_proofs(case_id);
          CREATE INDEX IF NOT EXISTS cause_proofs_blocked ON cause_proofs(effect,cause) WHERE blocked != 0;
          DROP INDEX IF EXISTS cause_proofs_unverified;
-         CREATE INDEX IF NOT EXISTS cause_proofs_unbound ON cause_proofs(effect,cause) WHERE {primary};
-         CREATE INDEX IF NOT EXISTS cause_sources_unbound ON cause_sources(effect,cause) WHERE {report};
+         CREATE INDEX IF NOT EXISTS cause_proofs_legacy ON cause_proofs(effect,cause) WHERE {primary};
+         CREATE INDEX IF NOT EXISTS cause_sources_legacy ON cause_sources(effect,cause) WHERE {report};
          CREATE VIEW IF NOT EXISTS unbound_causes AS
            SELECT cause,effect FROM cause_proofs WHERE {primary}
            UNION ALL SELECT s.cause,s.effect FROM cause_sources s WHERE {report}
-             AND EXISTS (SELECT 1 FROM cause_proofs p WHERE p.cause=s.cause AND p.effect=s.effect)
-           UNION ALL SELECT p.cause,p.effect FROM cause_proofs p
-             CROSS JOIN cause_points a ON p.cause=a.id CROSS JOIN cause_points b ON p.effect=b.id
-             WHERE p.blocked!=0 AND length(p.lhs)=64 AND substr(p.lhs,17,1)>='8'
-               AND (a.identity IS NULL OR b.identity IS NULL);
+             AND EXISTS (SELECT 1 FROM cause_proofs p WHERE p.cause=s.cause AND p.effect=s.effect);
          CREATE VIEW IF NOT EXISTS organizer_edges AS
            SELECT source_id,target_id,branch_id,polarity,relation FROM edges
            UNION ALL
@@ -482,12 +489,48 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
     }
     ensure_project_revision(conn)?;
     let migrate_anchors = legacy || table_missing_column(conn, "cause_points", "anchor")?;
-    if migrate_anchors {
-        conn.execute_batch("DROP VIEW IF EXISTS unbound_causes")?;
+    let split = table_missing_column(conn, "cause_proofs", "bound_lhs")?;
+    let old_scope: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='cause_proofs_unbound')",
+        [],
+        |row| row.get(0),
+    )?;
+    if migrate_anchors
+        || split
+        || old_scope
+        || table_missing_column(conn, "cause_sources", "binding")?
+    {
+        conn.execute_batch(
+            "DROP VIEW IF EXISTS unbound_causes;
+            DROP INDEX IF EXISTS cause_proofs_unbound;
+            DROP INDEX IF EXISTS cause_sources_unbound;",
+        )?;
+        ensure_additive_column_in_tx(conn, "cause_proofs", "bound_lhs", "TEXT")?;
+        ensure_additive_column_in_tx(conn, "cause_proofs", "bound_rhs", "TEXT")?;
+        ensure_additive_column_in_tx(conn, "cause_sources", "binding", "TEXT")?;
+        if old_scope {
+            // Invalidate only the derived V2 bindings once. The signed
+            // Markdown and its original SQLite stamps remain unchanged.
+            conn.execute_batch(
+                "UPDATE cause_proofs SET bound_lhs=NULL,bound_rhs=NULL WHERE substr(bound_lhs,17,1)>='8';
+                 UPDATE cause_sources SET binding=NULL WHERE substr(binding,17,1)>='8';",
+            )?;
+        }
     }
     ensure_cause_index(conn)?;
     ensure_additive_column_in_tx(conn, "cause_points", "anchor", "TEXT NOT NULL DEFAULT ''")?;
     ensure_additive_column_in_tx(conn, "cause_points", "identity", "TEXT")?;
+    if split && tables_match(conn, true, true)? {
+        // Older caches replaced (and sometimes cleared) the original stamp.
+        // Reload just those cases from Markdown during the next sync.
+        conn.execute_batch(
+            "UPDATE cases SET content_hash='' WHERE case_id IN (
+               SELECT case_id FROM cause_proofs WHERE length(lhs)!=64 OR length(rhs)!=64
+               UNION SELECT p.case_id FROM cause_sources s JOIN cause_points p ON p.id=s.effect
+                    WHERE length(s.stamp)!=64);
+             UPDATE cause_points SET identity=NULL WHERE case_id IN (SELECT case_id FROM cases WHERE content_hash='');",
+        )?;
+    }
     upgrade_history_columns(conn)?;
     if fts_tables_need_upgrade(conn)? && tables_match(conn, false, true)? {
         rebuild_fts_tables_in_active_tx(conn)?;
@@ -512,7 +555,7 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
              FROM nodes n JOIN cases c ON n.case_id=c.case_id
              WHERE n.branch_id='main' AND n.id LIKE '%-org-%'
              AND EXISTS(SELECT 1 FROM json_each(c.tags_json) WHERE value='keystave-organizer-v1');
-             INSERT OR IGNORE INTO cause_proofs
+             INSERT OR IGNORE INTO cause_proofs(cause,effect,case_id,lhs,rhs,blocked)
              SELECT e.source_id,e.target_id,e.case_id,'','',0 FROM edges e
              JOIN cause_points p ON p.id=e.target_id JOIN cause_points q ON q.id=e.source_id
              WHERE e.branch_id='main' AND e.relation='CAUSES';",
@@ -573,7 +616,8 @@ fn has_source_index(conn: &Connection) -> Result<bool> {
 pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
     Ok(has_source_index(conn)?
         && conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='unbound_causes')",
+            "SELECT count(*)=3 FROM sqlite_schema
+             WHERE name IN ('unbound_causes','cause_proofs_legacy','cause_sources_legacy')",
             [],
             |r| r.get::<_, bool>(0),
         )?

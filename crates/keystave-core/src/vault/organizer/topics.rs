@@ -284,14 +284,14 @@ impl Cases {
             (req, doc.before.as_deref())
         });
         let mutation_id = vault.write_organizer_cases(requests, &self.records)?;
-        // An explicit new citation can choose a different occurrence of
-        // identical text. Seed verification there, even with the same stamp.
+        // A freshly signed account already has its current event binding.
+        // Seed verification at the explicitly chosen occurrence.
         for (effect, citations) in &self.records.citations {
             for (cause, citation, _) in citations {
                 if let Some((path, anchor)) = citation.rsplit_once('#') {
                     moved.insert(path.to_owned());
                     vault.db.connection().prepare_cached(
-                        "UPDATE cause_sources SET anchor=?4 WHERE cause=?1 AND effect=?2 AND path=?3 AND anchor!=?4",
+                        "UPDATE cause_sources SET anchor=?4,binding=stamp WHERE cause=?1 AND effect=?2 AND path=?3",
                     )?.execute([cause.as_str(), effect.as_str(), path, anchor])?;
                 }
             }

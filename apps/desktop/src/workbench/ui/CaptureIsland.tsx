@@ -16,6 +16,7 @@ import { isImeKey } from "../core/keyboard.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { expandRightDrawer, setStageMode } from "../drawer/rightDrawer.ts";
+import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import { OrganizerDialog } from "./OrganizerDialog.tsx";
 import { organizerBadge, OrganizerRibbonButton, organizerStatus } from "./OrganizerStatus.tsx";
@@ -23,9 +24,11 @@ import { useHudStore } from "./useHudStore.ts";
 
 async function openSource(key: string, path: string) {
   if (key !== captureScope(wb.SNAP)) return;
-  const opened = await navigateDocument(path, "reload", () => {
+  const anchor = /#L(\d+)(?:-L\d+)?$/.exec(path);
+  const opened = await navigateDocument(anchor ? path.slice(0, anchor.index) : path, "reload", () => {
     if (key !== captureScope(wb.SNAP)) return;
     expandRightDrawer({ view: "doc" });
+    if (anchor) jumpToEditorLine(Number(anchor[1]));
     return true;
   });
   if (!opened && key === captureScope(wb.SNAP)) showToast(t("agent.guideOpenFailed"), "ERROR");

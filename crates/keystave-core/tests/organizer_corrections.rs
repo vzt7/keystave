@@ -691,6 +691,9 @@ fn editing_a_report_checks_only_the_disputed_step_before_extraction() {
     for change in [
         "水压下降实际未导致停机保护触发",
         "停机保护并非由水压下降引起",
+        "停机保护并非由水压下降导致",
+        "停机保护不是由水压下降所致",
+        "停机保护不是由水压下降触发的",
         "停机保护改由人工急停触发",
         "人工急停触发了停机保护",
         "“水压下降导致停机保护触发”是错误的",
@@ -713,6 +716,8 @@ fn editing_a_report_checks_only_the_disputed_step_before_extraction() {
         "## 另一件事\n更正：水压下降与停机保护无关。",
         "更正：人工急停也会触发停机保护。",
         "更正：停机保护由水压下降触发。",
+        "水压下降并非由停机保护导致。",
+        "停机保护并非由水压下降的时间导致。",
         "`水压下降与停机保护无关。`  ",
     ] {
         check(format!("{text}\n{note}"), true, true);

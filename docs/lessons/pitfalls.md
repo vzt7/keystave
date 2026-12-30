@@ -85,14 +85,10 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - Assert the actual shell or migrated component. Share snapshot models with the [runtime](../standards/frontend-and-canvas.md). Guarded by `workbench.test.ts`.
 
 ### [PIT-03] Dropdown menus clipped inside the top bar
-- **Cause**: `.ks-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping absolutely positioned child menus.
-- **Rule**: Render topbar menus outside `.ks-topbar`—legacy selects in fixed `#ks-custom-select-portal` on `document.body` (`customSelect.ts`), and React menus such as `#ks-open-target-portal` (`OpenTargetMenuIsland.tsx`) in `#ks-react-portal`, placed from the trigger's `getBoundingClientRect()` ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
-- **Guard**: None.
+- `.ks-topbar` overflow clips menus. Use the fixed `#ks-custom-select-portal` on `document.body` for legacy selects and `#ks-react-portal` for React menus. Anchor to the trigger’s `getBoundingClientRect()` ([workbench](../modules/workbench-and-editor.md)). No automated guard.
 
 ### [PIT-04] Native `<select>` chevron cramped against the border or under the text
-- **Cause**: The OS select appearance puts the arrow flush against the border or under long labels.
-- **Rule**: Use `appearance: none`, an SVG chevron background inset about `10px` from the right and `padding-right` of `28px`–`34px`, then enhance with `.ks-custom-select` ([DESIGN.md](../../DESIGN.md)).
-- **Guard**: None.
+- OS arrows ignore padding. Use `appearance: none`, an SVG chevron inset 10px and 28–34px right padding. Enhance with `.ks-custom-select` ([DESIGN.md](../../DESIGN.md)). No automated guard.
 
 ### [PIT-05] A path shown without its project, or IPC given a project-prefixed path
 - **Cause**: Each project is an isolated vault: a bare `cases/<slug>.md` is ambiguous to the user, while IPC resolves `rel_path` against the active project root.
@@ -100,12 +96,12 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - **Guard**: `workbench.test.ts` "Sidebar local directory filter pills and zero-indent flat file list (Option C)".
 
 ### [PIT-07] A shadow jumps instead of fading
-- **Cause**: CSS cannot interpolate between `box-shadow: none` and a list with `inset` entries, or between lists of different shape.
+- **Cause**: CSS cannot interpolate incompatible shadow lists.
 - **Rule**: Declare the same shadow list (count, order, `inset` positions) in both states, with alpha `0` at rest ([DESIGN.md › Shadow transitions](../../DESIGN.md#shadow-transitions)).
 - **Guard**: None.
 
 ### [PIT-13] The menu hover pill stops moving after a menu re-renders
-- **Cause**: A handler that captured the pill once keeps a detached node after the portal's `innerHTML` is replaced.
+- **Cause**: Replacing the portal content detaches the cached pill.
 - **Rule**: Resolve the pill on every move (`ensureMenuHoverPill`) and snap it to the selected item without a transition on open (`snapMenuHoverPillToItem`, `customSelect.ts`) ([DESIGN.md › Selects and menus](../../DESIGN.md#selects-and-menus)).
 - **Guard**: None.
 
@@ -459,4 +455,12 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-113] A statement masks a changed observation
 ### [PIT-114] Corrections duplicate a reviewed claim
 ### [PIT-115] Deleting same-line support allows approval
-- Verify each observation, the statement and prior decisions in `organizer_corrections.rs` and `cause_review.rs`.
+### [PIT-116] Duplicate claims after upgrade
+- Check both stamps and prior decisions in `organizer_corrections.rs`, `organizer_occurrences.rs` and `cause_review.rs`.
+
+### [PIT-117] Final aliases and missing dates bypass review
+### [PIT-118] A duplicate hides a denial
+### [PIT-119] Rebuild changes the subject or direction
+### [PIT-120] Pausing hides grouped reviews or rebuild loses disputed support
+### [PIT-121] A replaced line revives a foreign report
+- Test aliases, dates, paused selections and legacy evidence in `organizer_occurrences.rs`, `organizer_attestations.rs`, `organizer_corrections.rs` and `cause_review.rs`.

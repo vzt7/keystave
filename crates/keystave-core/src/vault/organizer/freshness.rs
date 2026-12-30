@@ -21,6 +21,33 @@ pub struct OrganizerReviewEvidence {
     pub(super) anchors: [String; 2],
 }
 
+// Signed observations in an older crossing can each still be intact
+// but name different subjects. Retain this hold across single-note edits
+// until both authenticated endpoints can be compared again.
+const INCOMPATIBLE: i32 = 16;
+// A missing passage can be covered by another copy. An explicit denial
+// must remain visible even if a different author still supports the hop.
+pub(super) const DISPUTES: i32 = (1 | 2) << 5;
+
+#[derive(Default)]
+struct Crossings {
+    first: HashMap<(String, String), (Account, bool, bool)>,
+    continuation: Vec<(String, String)>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Account {
+    pub(super) scope: Scope,
+    subject: Option<blake3::Hash>,
+}
+
+impl Account {
+    pub(super) fn compatible(self, other: Self) -> bool {
+        self.scope.compatible_report(other.scope)
+            && self.subject.zip(other.subject).is_none_or(|(a, b)| a == b)
+    }
+}
+
 pub(super) struct PassageIndex<'a> {
     pub(super) lines: SourceLines<'a>,
     pub(super) assertions: Assertions,
@@ -232,24 +259,26 @@ impl<'a> PassageIndex<'a> {
         &self,
         (start, end): (usize, usize),
         (first, last): (usize, usize),
-    ) -> Option<Scope> {
+        pair: (&str, &str),
+    ) -> Option<Account> {
         if end.max(last) > self.lines.structure.prose.len() {
             return None;
         }
         let statement = self.lines.events.scope(first, last);
-        // A joined citation already includes the observation. Its incident
-        // may be stated on just one line of the range.
-        if first <= start && end <= last {
-            return (!statement.ambiguous()).then_some(statement);
-        }
+        let subject = self.assertions.qualifier(first, last, pair)?;
         let mut observation = self.lines.events.scope(start, end);
-        if !observation.same_handoff(statement)
-            || self.assertions.qualifier(start, end)? != self.assertions.qualifier(first, last)?
+        // Even a single physical line can contain several distinct subjects.
+        // A shared range relaxes location only, never subject agreement.
+        if self.assertions.qualifier(start, end, pair)? != subject
+            || (!(first <= start && end <= last) && !observation.same_handoff(statement))
         {
             return None;
         }
         observation.include(statement);
-        Some(observation)
+        (!observation.ambiguous()).then(|| Account {
+            scope: observation,
+            subject: (!subject.is_empty()).then(|| blake3::hash(subject.as_bytes())),
+        })
     }
 
     // A reporting note may move from one incident to another. Never
@@ -414,6 +443,22 @@ impl<'a> PassageIndex<'a> {
         let replay = Verification::Replay((!current).then_some(scope));
         let (anchor, (start, end)) = anchors.find_map(|anchor| {
             self.verify_scope(anchor, cause, effect, proof.claim, replay)
+                .or_else(|| {
+                    // A later denial changes the live claim digest. Recover
+                    // only the exact original text and scope for review. We
+                    // keep the old stamp, so the denial still blocks inference.
+                    if !current || !crossing || !self.assertions.has_denials() {
+                        return None;
+                    }
+                    self.verify_scope(
+                        anchor,
+                        cause,
+                        effect,
+                        proof.claim,
+                        Verification::Observation,
+                    )
+                    .filter(|&(first, _)| self.assertions.conflict(cause, effect, first).is_some())
+                })
                 .map(|range| (anchor, range))
         })?;
         if current {
@@ -427,7 +472,9 @@ impl<'a> PassageIndex<'a> {
                     }
                     None => source_line_bounds(anchor, self.lines.structure.prose.len()).ok()?,
                 };
-                let scope = self.statement_scope(observed, (start, end))?;
+                let scope = self
+                    .statement_scope(observed, (start, end), (cause, effect))?
+                    .scope;
                 let stamp = match proof.observation {
                     Some(_) => old.to_owned(),
                     None => self.with_observation(proof.claim, observed, (cause, effect))?,
@@ -587,7 +634,7 @@ impl Cases {
     /// Bind new claims and decisions to both original passages. Editing another
     /// edge on the same node never renews the evidence of an older one.
     pub(super) fn proofs(
-        &self,
+        &mut self,
         vault: &Vault,
         updates: &BTreeMap<String, Vec<UpsertNodeInput>>,
         paths: &mut BTreeSet<String>,
@@ -706,6 +753,16 @@ impl Cases {
                     }
                     continue;
                 };
+                // First decisions can precede any local edge checkpoint.
+                // Preserve the dated scope actually covered by this stamp.
+                if decided && other.is_none() {
+                    let (first, last) = source_line_bounds(witness.unwrap_or(anchor), usize::MAX)?;
+                    let event = index.lines.events.scope(first, last);
+                    if event.numbered() && event != event.without_date() && !event.ambiguous() {
+                        self.dated_events
+                            .insert(if i == 0 { id.to_owned() } else { n.id.clone() }, event);
+                    }
+                }
                 proofs
                     .entry(n.id.clone())
                     .or_default()
@@ -738,20 +795,19 @@ pub(super) fn bound_stamp<'a>(stamp: &'a str, cause: &str, effect: &str) -> Opti
 }
 
 impl Vault {
-    // In early V5 either side of a handoff could have borrowed its
-    // proof. Follow only incident edges of the note being checkpointed.
-    pub(super) fn legacy_observations(&self, path: &str) -> Result<BTreeSet<String>> {
+    // An early V5 nomination kept the statement on the effect only.
+    pub(super) fn legacy_observations(&self, path: &str) -> Result<Vec<(String, String, String)>> {
         let mut query = self.db.connection().prepare_cached(
-            "SELECT i.id, CASE WHEN p.cause=i.id THEN p.lhs ELSE p.rhs END AS stamp
-             FROM cause_points i CROSS JOIN cause_proofs p ON p.cause=i.id OR p.effect=i.id
-             CROSS JOIN cause_points peer ON peer.id=CASE WHEN p.cause=i.id THEN p.effect ELSE p.cause END
-             WHERE i.path=?1 AND peer.path!=i.path AND length(stamp)=64",
+            "SELECT p.effect,p.cause,p.rhs
+             FROM cause_points i CROSS JOIN cause_proofs p ON p.effect=i.id
+             CROSS JOIN cause_points peer ON peer.id=p.cause
+             WHERE i.path=?1 AND peer.path!=i.path AND length(p.rhs)=64",
         )?;
         let mut rows = query.query([path])?;
-        let mut ids = BTreeSet::new();
+        let mut ids = Vec::new();
         while let Some(row) = rows.next()? {
-            if detached(row.get_ref(1)?.as_str().unwrap_or_default()) {
-                ids.insert(row.get(0)?);
+            if detached(row.get_ref(2)?.as_str().unwrap_or_default()) {
+                ids.push((row.get(0)?, row.get(1)?, row.get(2)?));
             }
         }
         Ok(ids)
@@ -821,21 +877,38 @@ impl Vault {
         effect: &str,
         cause: &str,
         current: Option<[&str; 2]>,
+        read: impl FnMut(&str) -> Option<T>,
+    ) -> Result<OrganizerReviewEvidence> {
+        self.organizer_review_evidence_at(effect, cause, current, None, read)
+    }
+
+    /// An unsigned first nomination can cite a specific statement outside
+    /// the observation. Use the same range as the locked crossing check.
+    pub fn organizer_review_evidence_at<T: AsRef<str>>(
+        &self,
+        effect: &str,
+        cause: &str,
+        current: Option<[&str; 2]>,
+        statement: Option<&str>,
         mut read: impl FnMut(&str) -> Option<T>,
     ) -> Result<OrganizerReviewEvidence> {
         let mut evidence = OrganizerReviewEvidence::default();
         let mut sources = BTreeMap::<String, Vec<_>>::new();
         let mut stmt = self.db.connection().prepare_cached(
             "SELECT i.path,i.anchor,a.content,b.content,
-             CASE WHEN i.id=?1 THEN coalesce(p.bound_lhs,p.lhs) ELSE coalesce(p.bound_rhs,p.rhs) END,
-             i.id=?2, json_extract(CASE WHEN i.id=?1 THEN a.sources_json ELSE b.sources_json END,'$[0]')
+             CASE WHEN i.id=?1 THEN coalesce(p.bound_lhs,p.lhs,r.lhs) ELSE coalesce(p.bound_rhs,p.rhs,r.rhs) END,
+             i.id=?2, json_extract(CASE WHEN i.id=?1 THEN a.sources_json ELSE b.sources_json END,'$[0]'),
+             coalesce(p.blocked,0) & 28 != 0
              FROM cause_points i CROSS JOIN nodes a ON a.id=?1 AND a.branch_id='main'
              CROSS JOIN nodes b ON b.id=?2 AND b.branch_id='main'
-             LEFT JOIN cause_proofs p ON p.cause=?1 AND p.effect=?2 WHERE i.id IN (?1,?2)",
+             LEFT JOIN cause_proofs p ON p.cause=?1 AND p.effect=?2
+             LEFT JOIN cause_reservations r ON r.cause=?1 AND r.effect=?2 WHERE i.id IN (?1,?2)",
         )?;
         let mut rows = stmt.query([cause, effect])?;
         let mut names = None;
+        let mut duplicate = false;
         while let Some(row) = rows.next()? {
+            duplicate |= row.get::<_, bool>(7)?;
             names = Some((row.get::<_, String>(2)?, row.get::<_, String>(3)?));
             let path: String = row.get(0)?;
             let side = row.get::<_, usize>(5)?;
@@ -857,7 +930,7 @@ impl Vault {
                 .push((anchor, stamp, Some(side)));
         }
         let crossing = sources.len() == 2;
-        evidence.complete = evidence.anchors.iter().all(|s| !s.is_empty());
+        evidence.complete = !duplicate && evidence.anchors.iter().all(|s| !s.is_empty());
         for (path, anchor, conflict) in self.supporting_sources(effect, cause)? {
             if conflict {
                 evidence.changes.insert(format!("{path}#{anchor}"));
@@ -869,7 +942,8 @@ impl Vault {
             }
         }
         let (a, b) = names.ok_or_else(|| invalid("missing review endpoints"))?;
-        let mut scopes = [Scope::default(); 2];
+        let mut accounts = [Account::default(); 2];
+        let mut directed = false;
         for (path, anchors) in sources {
             let raw = read(&path).ok_or_else(|| invalid("unavailable review source"))?;
             let index = PassageIndex::new(raw.as_ref(), &path);
@@ -878,16 +952,15 @@ impl Vault {
                 let (start, end) = source_line_bounds(&anchor, usize::MAX)?;
                 if let Some(i) = side.filter(|_| crossing) {
                     evidence.complete &= end <= index.lines.structure.prose.len();
-                    scopes[i] = index.lines.events.scope(start, end);
-                    if let Some(stamp) = stamp.as_deref() {
+                    let observed = (start, end);
+                    let span = if let Some(stamp) = stamp.as_deref() {
                         let checked = index.check_endpoint(&anchor, None, &a, &b, stamp);
                         signed = Some(checked.claim);
                         evidence.complete &= checked.observation == Some((start, end));
-                        let separate = detached(checked.claim);
                         // A new denial is reviewable. Losing the signed
                         // passage is not, including when it shared a line
                         // with the point and only the point survived.
-                        let span = match checked.verdict {
+                        match checked.verdict {
                             EvidenceState::Verified(first, last) => Some((first, last)),
                             EvidenceState::Conflict(_) => index.verify_scope(
                                 &anchor,
@@ -897,16 +970,33 @@ impl Vault {
                                 Verification::DisputedClaim,
                             ),
                             EvidenceState::Missing => None,
-                        };
-                        if let Some((first, last)) = span.filter(|_| separate) {
+                        }
+                    } else if current.is_none() && i == 1 {
+                        let cited =
+                            match statement {
+                                Some(s) => s.rsplit_once('#').filter(|(p, _)| *p == path).and_then(
+                                    |(_, r)| {
+                                        source_line_bounds(r, index.lines.structure.prose.len())
+                                            .ok()
+                                    },
+                                ),
+                                None => Some(observed),
+                            };
+                        cited.and_then(|r| index.assertions.locate_statement(&a, &b, start, r))
+                    } else {
+                        Some(observed)
+                    };
+                    match span.and_then(|r| index.statement_scope(observed, r, (&a, &b))) {
+                        Some(account) => accounts[i] = account,
+                        None => evidence.complete = false,
+                    }
+                    if let Some((first, last)) = span {
+                        directed |= index.assertions.review_statement(&a, &b, first, last);
+                        if (first, last) != observed {
                             evidence.anchors[i] = citation(first, last);
                             evidence
                                 .statements
                                 .insert(format!("{path}#{}", evidence.anchors[i]));
-                        }
-                        match span.and_then(|r| index.statement_scope((start, end), r)) {
-                            Some(scope) => scopes[i] = scope,
-                            None => evidence.complete = false,
                         }
                     }
                 }
@@ -932,7 +1022,10 @@ impl Vault {
                 }
             }
         }
-        evidence.complete &= scopes[0].compatible_report(scopes[1]);
+        // Continuations have separate verified local witnesses. Neither a
+        // denial nor a pair of observations supplies a direct crossing.
+        evidence.complete &=
+            accounts[0].compatible(accounts[1]) && (!crossing || current.is_some() || directed);
         Ok(evidence)
     }
 
@@ -1152,7 +1245,7 @@ impl Vault {
                 if let Some(old) = b.cause_proofs.get(cause) {
                     let crossing = verified[peer].0 != *path;
                     let anchor = if crossing && old[i].len() == 64 && detached(&old[i]) {
-                        evidence.original_anchor(state, owner)
+                        evidence.original_anchor(state, owner, cause, &old[i])
                     } else {
                         anchor
                     };
@@ -1266,7 +1359,7 @@ impl Vault {
         }
         self.index_change(
             |v| {
-                let changed = v.refresh_paths(paths.iter().cloned().collect(), false)?;
+                let changed = v.refresh_paths(paths.iter().cloned().collect(), false, false)?;
                 if changed {
                     v.sync_what_if_branches()?;
                 }
@@ -1285,15 +1378,35 @@ impl Vault {
         let paths = stmt
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        self.refresh_paths(paths, cases_changed)
+        self.refresh_paths(paths, cases_changed, true)
     }
 
     pub(in crate::vault) fn refresh_causes(&self, path: &str) -> Result<bool> {
-        self.refresh_paths([path.to_owned()].into(), false)
+        self.refresh_paths([path.to_owned()].into(), false, false)
     }
 
-    fn refresh_paths(&self, mut paths: BTreeSet<String>, mut changed: bool) -> Result<bool> {
+    fn refresh_paths(
+        &self,
+        mut paths: BTreeSet<String>,
+        mut changed: bool,
+        full: bool,
+    ) -> Result<bool> {
         // Update independent observations before deciding a primary account.
+        if !full {
+            // Changing the primary subject can invalidate a previously
+            // eligible supplement even when that report did not change.
+            let mut q = self.db.connection().prepare_cached(
+                "SELECT DISTINCT s.path FROM json_each(?1) j
+                 CROSS JOIN cause_points p ON p.path=j.value
+                 CROSS JOIN cause_sources s ON s.effect=p.id",
+            )?;
+            let reports = q.query_map([serde_json::to_string(&paths)?], |row| {
+                row.get::<_, String>(0)
+            })?;
+            for report in reports {
+                paths.insert(report?);
+            }
+        }
         let mut owners = BTreeSet::new();
         let mut moved = BTreeSet::new();
         for path in &paths {
@@ -1303,8 +1416,71 @@ impl Vault {
             crate::graph::GraphDb::publish_reports(self.db.connection(), &id)?;
         }
         paths.append(&mut owners);
-        for path in paths {
-            changed |= self.project_causes(&path)?;
+        let mut crossings = Crossings::default();
+        for path in &paths {
+            changed |= self.project_causes(path, &mut crossings, false)?;
+        }
+        // A single-note restore must check the opposite signed observation
+        // too. Stop at the other end of each affected pair.
+        if !full && !crossings.first.is_empty() {
+            let mut peers = BTreeSet::new();
+            let mut stmt = self
+                .db
+                .connection()
+                .prepare_cached("SELECT path FROM cause_points WHERE id IN (?1,?2)")?;
+            for (cause, effect) in crossings.first.keys() {
+                for path in stmt.query_map([cause, effect], |row| row.get::<_, String>(0))? {
+                    let path = path?;
+                    if !paths.contains(&path) {
+                        peers.insert(path);
+                    }
+                }
+            }
+            for path in peers {
+                changed |= self.project_causes(&path, &mut crossings, true)?;
+            }
+        }
+        // Only a genuine join of two local chains can substitute for an
+        // explicit direction in a reviewed crossing. Check after both sets
+        // of local proofs have been refreshed, independent of path order.
+        for (cause, effect) in crossings.continuation {
+            let db = self.db.connection();
+            let old: i32 = db
+                .prepare_cached("SELECT blocked FROM cause_proofs WHERE cause=?1 AND effect=?2")?
+                .query_row([&cause, &effect], |r| r.get(0))?;
+            let joined = db
+                .prepare_cached(
+                    "WITH local AS (
+                    SELECT p.cause,p.effect,a.path FROM cause_proofs p
+                    JOIN cause_points a ON a.id=p.cause
+                    JOIN cause_points b ON b.id=p.effect AND a.path=b.path
+                    WHERE p.blocked=0 AND (p.cause IN (?1,?2) OR p.effect IN (?1,?2)))
+                 SELECT 1 FROM local l JOIN local r ON l.path!=r.path
+                 JOIN nodes a ON a.id=l.effect AND a.branch_id='main'
+                 JOIN nodes b ON b.id=r.cause AND b.branch_id='main'
+                 WHERE ((l.effect=?1 AND r.effect=?2) OR (l.cause=?1 AND r.cause=?2))
+                   AND a.kind=b.kind AND a.content=b.content LIMIT 1",
+                )?
+                .exists([&cause, &effect])?;
+            let next = if joined {
+                old & !INCOMPATIBLE
+            } else {
+                old | INCOMPATIBLE
+            };
+            if next != old {
+                changed |= self.set_cause_status(&cause, &effect, old, next)?;
+            }
+        }
+        if full
+            || self
+                .db
+                .connection()
+                .prepare_cached(
+                    "SELECT 1 FROM cause_proofs WHERE blocked!=0 AND blocked & 12 != 0 LIMIT 1",
+                )?
+                .exists([])?
+        {
+            changed |= self.project_duplicate_causes()?;
         }
         if changed {
             self.db.recompute_falsification_cascades("main")?;
@@ -1315,20 +1491,25 @@ impl Vault {
     /// Each bit corresponds to one endpoint. Updating one source can
     /// never silently clear a dispute on the other. Read one document and
     /// visit just its indexed neighbors, regardless of the library size.
-    fn project_causes(&self, path: &str) -> Result<bool> {
+    fn project_causes(
+        &self,
+        path: &str,
+        crossings: &mut Crossings,
+        peer_only: bool,
+    ) -> Result<bool> {
         use rusqlite::params;
         let db = self.db.connection();
         let mut stmt = db.prepare_cached(
             "WITH endpoints AS (
-                SELECT p.cause,p.effect,p.case_id,p.blocked,
+                SELECT p.cause,p.effect,p.blocked,
                        coalesce(p.bound_lhs,CASE WHEN i.identity IS NULL OR substr(p.lhs,17,1)>='f' THEN p.lhs ELSE '' END) stamp,1 bit,i.anchor
                 FROM cause_points i CROSS JOIN cause_proofs p ON p.cause=i.id WHERE i.path=?1
                 UNION ALL
-                SELECT p.cause,p.effect,p.case_id,p.blocked,
+                SELECT p.cause,p.effect,p.blocked,
                        coalesce(p.bound_rhs,CASE WHEN i.identity IS NULL OR substr(p.rhs,17,1)>='f' THEN p.rhs ELSE '' END),2,i.anchor
                 FROM cause_points i CROSS JOIN cause_proofs p ON p.effect=i.id WHERE i.path=?1
              )
-             SELECT p.cause,p.effect,p.case_id,p.blocked,p.stamp,p.bit,a.content,b.content,
+             SELECT p.cause,p.effect,p.blocked,p.stamp,p.bit,a.content,b.content,
                     p.anchor,(SELECT anchor FROM cause_points WHERE path=?1
                               AND id=CASE p.bit WHEN 1 THEN p.effect ELSE p.cause END),
                     json_extract(CASE p.bit WHEN 1 THEN a.sources_json ELSE b.sources_json END,'$[0]'),
@@ -1353,15 +1534,21 @@ impl Vault {
         let mut moves = HashMap::new();
         let mut row = first;
         loop {
-            let old = row.get::<_, i32>(3)?;
-            let bit = row.get::<_, i32>(5)?;
-            let stamp: String = row.get(4)?;
-            let cause: String = row.get(6)?;
-            let effect: String = row.get(7)?;
-            let own: String = row.get(8)?;
-            let peer: Option<String> = row.get(9)?;
-            let current: Option<String> = row.get(10)?;
-            let support = row.get::<_, Option<i32>>(11)?.unwrap_or(0);
+            let key = (row.get::<_, String>(0)?, row.get::<_, String>(1)?);
+            if peer_only && !crossings.first.contains_key(&key) {
+                let Some(next) = rows.next()? else { break };
+                row = next;
+                continue;
+            }
+            let old = row.get::<_, i32>(2)?;
+            let bit = row.get::<_, i32>(4)?;
+            let stamp: String = row.get(3)?;
+            let cause: String = row.get(5)?;
+            let effect: String = row.get(6)?;
+            let own: String = row.get(7)?;
+            let peer: Option<String> = row.get(8)?;
+            let current: Option<String> = row.get(9)?;
+            let support = row.get::<_, Option<i32>>(10)?.unwrap_or_default();
             let bounds = source_line_bounds(&own, usize::MAX).ok();
             let checked = index.check_endpoint(&own, peer.as_deref(), &cause, &effect, &stamp);
             // Recompute navigation from authored observations on every pass,
@@ -1385,26 +1572,50 @@ impl Vault {
                     }
                 }
             }
-            let valid = support >= 0
-                && checked
-                    .observation
-                    .is_some_and(|observed| match checked.verdict {
-                        EvidenceState::Verified(a, b) => {
-                            peer.is_some()
-                                || !detached(checked.claim)
-                                || index.statement_scope(observed, (a, b)).is_some()
+            let mut next = old;
+            let disputed = matches!(checked.verdict, EvidenceState::Conflict(_)) || support < 0;
+            if disputed != (old & (bit << 5) != 0) {
+                next ^= bit << 5;
+            }
+            let valid = match (checked.observation, checked.verdict) {
+                (Some(observed), EvidenceState::Verified(a, b)) if peer.is_none() => {
+                    if let Some(account) =
+                        index.statement_scope(observed, (a, b), (&cause, &effect))
+                    {
+                        let manual = matches!(
+                            checked.claim.as_bytes().get(16..18),
+                            Some([b'f', b'8'..=b'f'])
+                        );
+                        let directed =
+                            manual && index.assertions.review_statement(&cause, &effect, a, b);
+                        if let Some((other, reviewed, forward)) = crossings.first.remove(&key) {
+                            if !account.compatible(other) {
+                                next |= INCOMPATIBLE;
+                            } else if (manual || reviewed) && !(directed || forward) {
+                                crossings.continuation.push(key.clone());
+                            } else {
+                                next &= !INCOMPATIBLE;
+                            }
+                        } else {
+                            crossings
+                                .first
+                                .insert(key.clone(), (account, manual, directed));
                         }
-                        EvidenceState::Conflict(_) => false,
-                        EvidenceState::Missing => support > 0,
-                    });
-            if valid != (old & bit == 0) {
-                let key = (
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                );
-                let (_, next) = changed.entry(key).or_insert((old, old));
-                *next ^= bit;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                (Some(_), EvidenceState::Verified(..)) => true,
+                (Some(_), EvidenceState::Missing) => support > 0,
+                _ => false,
+            };
+            if (valid && support >= 0) != (old & bit == 0) {
+                next ^= bit;
+            }
+            if next != old {
+                let (_, bits) = changed.entry(key).or_insert((old, old));
+                *bits ^= old ^ next;
             }
             let Some(next) = rows.next()? else { break };
             row = next;
@@ -1425,18 +1636,8 @@ impl Vault {
             }
         }
         let mut graph_changed = false;
-        for ((cause, effect, case), (old, blocked)) in changed {
-            db.prepare_cached("UPDATE cause_proofs SET blocked=?3 WHERE cause=?1 AND effect=?2")?
-                .execute(params![cause, effect, blocked])?;
-            if blocked == 0 {
-                db.prepare_cached("INSERT OR IGNORE INTO edges (source_id,target_id,branch_id,case_id,polarity,relation)
-                    VALUES(?1,?2,'main',?3,'positive','CAUSES')")?.execute(params![cause,effect,case])?;
-                graph_changed = true;
-            } else if old == 0 {
-                db.prepare_cached("DELETE FROM edges WHERE source_id=?1 AND target_id=?2 AND branch_id='main' AND relation='CAUSES'")?
-                  .execute(params![cause,effect])?;
-                graph_changed = true;
-            }
+        for ((cause, effect), (old, blocked)) in changed {
+            graph_changed |= self.set_cause_status(&cause, &effect, old, blocked)?;
         }
         Ok(graph_changed)
     }

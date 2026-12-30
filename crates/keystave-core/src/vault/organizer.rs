@@ -113,6 +113,10 @@ pub struct OrganizerState {
     deferred_reports: Vec<support::Report>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     events: BTreeMap<String, occurrences::Scope>,
+    // Only for matching a still-signed incident after a date is erased.
+    // Never used for attestation or point ownership.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    dated_events: BTreeMap<String, occurrences::Scope>,
     // A retired point remains in Markdown and keeps its ownership check.
     // Its old edges no longer describe the latest source revision.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -656,6 +660,80 @@ impl Vault {
         baseline
             .cases
             .restore_spelling(&mut proposal, &verified, path);
+        // Settle the authored labels before matching occurrences, claims or
+        // aliases. A proposed wording can require review, but must never
+        // identify a different hop from the one that will be written.
+        let changes = Changes::load(self, state)?;
+        let revisions = proposal
+            .nodes
+            .iter()
+            .filter_map(|n| {
+                let old = &baseline.cases.nodes.get(&n.key)?.1;
+                (old.content != n.content.trim() || old.kind != normalize_kind(&n.kind))
+                    .then(|| n.key.clone())
+            })
+            .collect();
+        let protected =
+            changes.protected_labels(self, state, history.pending, &verified, &revisions)?;
+        let mut disputed = BTreeSet::new();
+        for n in proposal
+            .nodes
+            .iter_mut()
+            .filter(|n| protected.contains(&n.key))
+        {
+            let old = &baseline.cases.nodes[&n.key].1;
+            if evidence::disputed_summary(&old.content, &n.content) {
+                disputed.insert(n.key.clone());
+            }
+            n.content.clone_from(&old.content);
+            n.kind.clone_from(&old.kind);
+        }
+        // A temporary key can resolve to an owned point by text. Only
+        // pre-bind a unique match. Repeated labels need the occurrence
+        // index below, and explicit corrections can cite new evidence.
+        let corrected: BTreeSet<_> = scope.corrections.iter().map(|c| c.from.as_str()).collect();
+        let mut unique = BTreeMap::new();
+        for (id, at) in &verified.citations {
+            let old = &baseline.cases.nodes[id].1;
+            unique
+                .entry((old.kind.as_str(), old.content.as_str()))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some((id, at)));
+        }
+        let mut repeated = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        if !unique.is_empty() {
+            for n in &proposal.nodes {
+                let label = (
+                    normalize_kind(&n.kind),
+                    occurrences::batch_label(&n.content),
+                );
+                if !seen.insert(label.clone()) {
+                    repeated.insert(label);
+                }
+            }
+        }
+        for n in &mut proposal.nodes {
+            if corrected.contains(n.key.as_str()) {
+                continue;
+            }
+            let at = verified.citations.get(&n.key).or_else(|| {
+                if unique.is_empty() || state.fingerprints.contains_key(&n.key) {
+                    return None;
+                }
+                let kind = normalize_kind(&n.kind);
+                let (id, at) = (*unique.get(&(kind.as_str(), n.content.trim()))?)?;
+                if !repeated.is_empty()
+                    && repeated.contains(&(kind, occurrences::batch_label(&n.content)))
+                {
+                    return None;
+                }
+                (!corrected.contains(id.as_str())).then_some(at)
+            });
+            if let Some(at) = at {
+                n.restore_anchor(at, &lines, verified.same_note)?;
+            }
+        }
         // A long note may have many points and links. Index the full baseline
         // once, preserving the first (highest priority) match for each text.
         let mut by_id = BTreeMap::new();
@@ -722,6 +800,7 @@ impl Vault {
             Vec::new();
         let mut seen_text = BTreeMap::<_, usize>::new();
         let mut reused = BTreeSet::new();
+        let mut recheck = BTreeSet::new();
 
         for node in &proposal.nodes {
             let resolved = mode.resolve_kind(&node.kind);
@@ -743,7 +822,7 @@ impl Vault {
             let (group, matched) = reports.resolve(node, existing, by_text.get(&text).copied());
             let matched =
                 matched.filter(|item| item.owned || !local_causes.contains(item.id.as_str()));
-            let identity = (text, group);
+            let identity = (text.0, occurrences::batch_label(text.1), group);
             if let Some(&index) = seen_text
                 .get(&identity)
                 .filter(|&&i| matched.is_none_or(|previous| previous.id == managed[i].1))
@@ -752,6 +831,7 @@ impl Vault {
                 // Keep one anchor covering both and resolve all edges after aliasing.
                 let (first, id, _) = &mut managed[index];
                 let first = first.to_mut();
+                recheck.insert(id.clone());
                 first.line_start = first.line_start.min(node.line_start);
                 first.line_end = first.line_end.max(node.line_end);
                 first
@@ -793,14 +873,64 @@ impl Vault {
         let mut unchanged_evidence = BTreeMap::new();
         let mut changed = BTreeSet::new();
         let mut changes = Changes::collect(
+            changes,
             self,
             &scope,
             &by_id,
             &aliases,
-            &verified,
-            state,
+            (&verified, state),
             (&lines, &evidence),
         )?;
+        // A merged range or a late alias can still change the incident.
+        // Resolve that range before the final reservation and link checks.
+        for (node, id, _) in &mut managed {
+            if let Some(at) = verified
+                .citations
+                .get(id)
+                .filter(|at| sources[id] != **at && !changes.has_correction(id))
+            {
+                node.to_mut()
+                    .restore_anchor(at, &lines, verified.same_note)?;
+                let final_source = node.citation(path);
+                if sources[id] != final_source {
+                    sources.insert(id.clone(), final_source);
+                    recheck.insert(id.clone());
+                }
+            }
+        }
+        if !recheck.is_empty() {
+            let points: BTreeMap<_, _> = managed
+                .iter()
+                .map(|(n, id, _)| {
+                    (
+                        id.as_str(),
+                        (n.content.trim(), events.scope(n.line_start, n.line_end)),
+                    )
+                })
+                .collect();
+            let mut batch = claims::ReportBatch::default();
+            for (n, id, _) in &managed {
+                for edge in &n.edges {
+                    let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
+                    if !recheck.contains(id) && !recheck.contains(target) {
+                        continue;
+                    }
+                    if let Some(&(cause, left)) = points.get(target.as_str()) {
+                        let (effect, right) = points[id.as_str()];
+                        batch.insert((target, id), (cause, effect), [left, right]);
+                    }
+                }
+            }
+            let repeats = batch.reserved(self, history.pending)?;
+            if !repeats.is_empty() {
+                for (node, id, _) in &mut managed {
+                    node.to_mut().edges.retain(|edge| {
+                        let target = aliases.get(edge.target.as_str()).unwrap_or(&edge.target);
+                        !repeats.contains(&(target.clone(), id.clone()))
+                    });
+                }
+            }
+        }
         for (effect, cause) in changes.challenged() {
             if let Some(parents) = prior_causes.get_mut(effect) {
                 parents.remove(cause);
@@ -841,8 +971,6 @@ impl Vault {
             .filter(|(node, _, old)| old.is_some_and(|p| p.content != node.content.trim()))
             .map(|(_, id, _)| id.clone())
             .collect();
-        let protected =
-            changes.protected_labels(self, state, history.pending, &verified, &relabeled)?;
         let proposed = managed.iter().flat_map(|(n, id, _)| {
             n.edges.iter().map(|e| {
                 let target = aliases.get(e.target.as_str()).unwrap_or(&e.target);
@@ -872,19 +1000,6 @@ impl Vault {
             let case = baseline.cases.destination(self, &id, &node.topic)?;
             node_ids.push(id.clone());
             destinations.insert(id.clone(), case.clone());
-            // A provider can repeat an old line number that still happens to
-            // point to a valid but unrelated line after a shift.
-            if let Some(verified_source) = verified.citations.get(&id) {
-                if sources.get(&id) != Some(verified_source) {
-                    let cited = &lines[node.line_start - 1..node.line_end];
-                    if !changes.has_correction(&id)
-                        && (verified.same_note
-                            || !cited.iter().any(|s| s.contains(node.content.trim())))
-                    {
-                        sources.insert(id.clone(), verified_source.clone());
-                    }
-                }
-            }
             // A correction cites the relationship. It does not silently
             // change the source or identity of either endpoint.
             let mut input = UpsertNodeInput {
@@ -908,7 +1023,7 @@ impl Vault {
                 // They never authorize a rewrite of the reviewed identity.
                 let same_evidence = previous.kind == input.kind
                     && verified.citations.get(&id) == input.sources.first();
-                if same_evidence && relabeled.contains(&id) {
+                if same_evidence && (relabeled.contains(&id) || protected.contains(&id)) {
                     unchanged_evidence.insert(id.clone(), organizer_revision(previous));
                 }
                 if !same_evidence && (!verified.same_note || state.omitted.contains(&id)) {
@@ -917,11 +1032,9 @@ impl Vault {
                 if protected.contains(&id) {
                     if !same_evidence {
                         baseline.review.insert(id.clone());
-                    } else if evidence::disputed_summary(&previous.content, &input.content) {
+                    } else if disputed.contains(&id) {
                         retained.insert(id.clone());
                     }
-                    input.content.clone_from(&previous.content);
-                    input.kind.clone_from(&previous.kind);
                 }
             }
             if let Some(previous) = prior_causes.get_mut(id.as_str()) {
@@ -1103,13 +1216,20 @@ impl Vault {
                 }
             }
         }
-        if next.source_digest != source_digest {
-            next.pending_undo.clear();
-            next.undo_nominations.clear();
-        }
         next.denials = changes.denials;
         next.omitted = omitted;
         next.events = events.checkpoint(&baseline.cases, &next.omitted, path);
+        for (id, &event) in &state.events {
+            if event.numbered()
+                && event != event.without_date()
+                && next.events.get(id) != Some(&event)
+                && baseline.cases.nodes.get(id).is_some_and(|(_, n)| {
+                    !n.cause_proofs.is_empty() || !n.inactive_causes.is_empty()
+                })
+            {
+                next.dated_events.entry(id.clone()).or_insert(event);
+            }
+        }
         next.path = path.to_owned();
         next.source_digest = source_digest;
         next.evidence = if baseline.cases.nodes.is_empty() {
@@ -1117,6 +1237,10 @@ impl Vault {
         } else {
             Some(evidence.checkpoint(&baseline.cases, &next, self)?)
         };
+        if state.source_digest != next.source_digest {
+            next.pending_undo.clear();
+            next.undo_nominations.clear();
+        }
         let mut edges = 0;
         for (id, case) in destinations {
             let (_, node) = baseline
@@ -1271,6 +1395,20 @@ impl OrganizerNode {
             || lines[start - 1..end].iter().all(|s| s.trim().is_empty())
         {
             return Err(invalid("invalid source lines"));
+        }
+        Ok(())
+    }
+
+    fn restore_anchor(&mut self, verified: &str, lines: &[&str], same_note: bool) -> Result<()> {
+        if same_note
+            || !lines[self.line_start - 1..self.line_end]
+                .iter()
+                .any(|s| s.contains(self.content.trim()))
+        {
+            if let Some((_, range)) = verified.rsplit_once('#') {
+                (self.line_start, self.line_end) =
+                    crate::vault::source_line_bounds(range, lines.len())?;
+            }
         }
         Ok(())
     }

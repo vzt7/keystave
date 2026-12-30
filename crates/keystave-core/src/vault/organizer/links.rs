@@ -21,6 +21,7 @@ enum Review<'a> {
     Decision(
         &'a [(super::OrganizerCauseReview, bool)],
         Option<super::PendingClaims<'a>>,
+        &'a [String],
     ),
     Continuation(Witnesses, Vec<String>),
     Automatic(Witnesses, super::PendingClaims<'a>),
@@ -170,6 +171,53 @@ impl Vault {
         )
     }
 
+    /// An older queue can contain multiple nominations for one event.
+    /// Re-extraction may retire a missing statement, but cannot silently
+    /// discard a denial attached to an otherwise live duplicate.
+    pub fn organizer_nomination_dispute(
+        &self,
+        claim: &super::OrganizerCauseReview,
+    ) -> Result<Option<String>> {
+        let Some(old) = claim.incident.as_deref() else {
+            return Ok(None);
+        };
+        let (Some(a), Some(b)) = (
+            self.organizer_candidate(&claim.cause)?,
+            self.organizer_candidate(&claim.effect)?,
+        ) else {
+            return Ok(None);
+        };
+        let labels = (a.content.as_str(), b.content.as_str());
+        let mut scopes = [super::occurrences::Scope::default(); 2];
+        let mut dispute = None;
+        for (i, point) in [&a, &b].iter().enumerate() {
+            let Some((path, anchor)) = point.sources.first().and_then(|s| s.rsplit_once('#'))
+            else {
+                return Ok(None);
+            };
+            let Some(text) = read_optional(&self.mutation_path(path)?)? else {
+                return Ok(None);
+            };
+            let index = super::freshness::PassageIndex::new(&text, path);
+            let Ok((first, last)) =
+                crate::vault::source_line_bounds(anchor, index.lines.structure.prose.len())
+            else {
+                return Ok(None);
+            };
+            let Some(account) = index.statement_scope((first, last), (first, last), labels) else {
+                return Ok(None);
+            };
+            scopes[i] = account.scope;
+            if let Some((line, _)) = index.assertions.conflict(labels.0, labels.1, first) {
+                dispute = Some(format!("{path}#L{line}"));
+            }
+        }
+        Ok(dispute.filter(|_| {
+            super::claims::nomination_key(scopes, labels)
+                .is_some_and(|new| super::claims::renew_nomination(old, &new).is_some())
+        }))
+    }
+
     // A search hit or model vote is not directed evidence. Parse each note
     // once per batch. A handoff already has two signed local hops, but a
     // dispute on either side still bars the crossing.
@@ -231,7 +279,8 @@ impl Vault {
                 {
                     continue;
                 }
-                let mut scope = index.lines.events.scope(first, last);
+                let observed = (first, last);
+                let mut statement = observed;
                 let supported = match cue {
                     Crossing::Handoff(_) => true,
                     Crossing::Proposal(_) => {
@@ -248,16 +297,14 @@ impl Vault {
                         else {
                             continue;
                         };
-                        let Some(verified) = index.statement_scope((first, last), (start, end))
-                        else {
-                            continue;
-                        };
-                        scope = verified;
+                        statement = (start, end);
                         anchors[i] = super::freshness::citation(start, end);
                         true
                     }
                 };
-                evidence[i] = Some((scope, supported));
+                evidence[i] = index
+                    .statement_scope(observed, statement, (a, b))
+                    .map(|account| (account, supported));
             }
         }
         // A search hit and a direct correction can name different IDs for
@@ -268,16 +315,41 @@ impl Vault {
             .filter_map(|((effect, cause), anchors, [a, b], cue, labels)| {
                 let (left, p) = a?;
                 let (right, q) = b?;
-                if !(p || q) || !left.compatible_report(right) {
+                if !(p || q) || !left.compatible(right) {
                     return None;
                 }
-                let incident = left.same_incident(right).then_some(left);
+                let (left, right) = (left.scope, right.scope);
                 let key = if let Crossing::Statement(claim) = cue {
-                    let key = incident.map(|s| super::claims::incident_key(s, labels.0, labels.1));
-                    if claim.incident.is_some() && claim.incident != key {
-                        return None;
+                    let key = super::claims::nomination_key([left, right], labels);
+                    if let Some(old) = claim.incident.as_deref() {
+                        let new = key.as_deref()?;
+                        let restored = super::claims::renew_nomination(old, new).or_else(|| {
+                            if old.contains('+') || new.contains('+') {
+                                return None;
+                            }
+                            // A single legacy signature has no date-free
+                            // lookup. Both hashes must name this very edit.
+                            [cause, effect].into_iter().find_map(|id| {
+                                let (_, src) = point(id)?;
+                                let (path, r) = src.rsplit_once('#')?;
+                                let (first, last) =
+                                    crate::vault::source_line_bounds(r, usize::MAX).ok()?;
+                                let scope = self.previous_events(path, None)?.scope(first, last);
+                                (scope != scope.without_date()
+                                    && super::claims::incident_key(scope, labels.0, labels.1)
+                                        == old
+                                    && super::claims::incident_key(
+                                        scope.without_date(),
+                                        labels.0,
+                                        labels.1,
+                                    ) == new)
+                                    .then(|| format!("{old}+~{new}"))
+                            })
+                        })?;
+                        Some(restored)
+                    } else {
+                        key
                     }
-                    key
                 } else {
                     None
                 };
@@ -566,7 +638,7 @@ impl Vault {
             expected,
             links,
             retired,
-            Review::Decision(decisions, None),
+            Review::Decision(decisions, None, &[]),
         )
         .map(|(next, _)| next)
     }
@@ -580,6 +652,19 @@ impl Vault {
         decision: (super::OrganizerCauseReview, bool),
         pending: super::PendingClaims<'_>,
     ) -> Result<BTreeMap<String, OrganizerState>> {
+        self.resolve_organizer_review_with_reports(states, expected, decision, pending, &[])
+    }
+
+    /// Older pending copies are shown together. Verify their additional
+    /// statements under the same write lock before signing the primary.
+    pub fn resolve_organizer_review_with_reports(
+        &mut self,
+        states: &BTreeMap<String, OrganizerState>,
+        expected: &BTreeMap<String, String>,
+        decision: (super::OrganizerCauseReview, bool),
+        pending: super::PendingClaims<'_>,
+        reports: &[String],
+    ) -> Result<BTreeMap<String, OrganizerState>> {
         let others = |path: &str| {
             let mut entries = pending(path);
             entries.retain(|r| **r != decision.0);
@@ -590,7 +675,7 @@ impl Vault {
             expected,
             &[],
             &[],
-            Review::Decision(std::slice::from_ref(&decision), Some(&others)),
+            Review::Decision(std::slice::from_ref(&decision), Some(&others), reports),
         )
         .map(|(next, _)| next)
     }
@@ -678,10 +763,12 @@ impl Vault {
         review: Review<'_>,
     ) -> Result<BatchResult> {
         let automatic = matches!(review, Review::Automatic(..));
-        let (decisions, witnesses, changed, pending) = match review {
-            Review::Decision(d, pending) => (d, Witnesses::new(), vec![], pending),
-            Review::Continuation(w, changed) => (&[][..], w, changed, None),
-            Review::Automatic(w, pending) => (&[][..], w, vec![], Some(pending)),
+        let (decisions, witnesses, changed, pending, reports) = match review {
+            Review::Decision(d, pending, reports) => {
+                (d, Witnesses::new(), vec![], pending, reports)
+            }
+            Review::Continuation(w, changed) => (&[][..], w, changed, None, &[][..]),
+            Review::Automatic(w, pending) => (&[][..], w, vec![], Some(pending), &[][..]),
         };
         if automatic && retired.iter().any(|e| e.relation == "causes") {
             return Err(invalid("a link lease cannot retire an authored cause"));
@@ -1024,12 +1111,23 @@ impl Vault {
                 }
                 if !decisions.is_empty() {
                     cases.review_sources(vault, states, decisions)?;
+                    if let [(claim, true)] = decisions {
+                        if !claim.suspended && !reports.is_empty() {
+                            cases.attest_nominations(vault, states, claim, reports)?;
+                        }
+                    }
                 }
                 cases.write(
                     vault,
                     grouped,
                     !retired.is_empty() || !upgrades.is_empty() || !decisions.is_empty(),
                 )?;
+                for (id, event) in cases.dated_events {
+                    next.get_mut(paths[id.as_str()])
+                        .unwrap()
+                        .dated_events
+                        .insert(id, event);
+                }
                 for (id, case) in touched {
                     let (_, node) = cases
                         .nodes

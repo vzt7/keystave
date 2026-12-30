@@ -8,6 +8,16 @@ use super::{
 };
 use crate::ast::summary_text;
 
+// Visible Markdown labels shortlist related claims. A batch alias must
+// also preserve link destinations, images and inline HTML.
+pub(super) fn batch_label(text: &str) -> String {
+    if text.contains(['[', '<']) {
+        text.trim().to_owned()
+    } else {
+        summary_text(text)
+    }
+}
+
 mod junctions;
 mod scope;
 pub use junctions::{OrganizerContinuation, OrganizerJunctions};
@@ -33,14 +43,14 @@ impl Cases {
                     continue;
                 }
                 (old.kind == normalize_kind(&node.kind)
-                    && summary_text(&old.content) == summary_text(&node.content))
+                    && batch_label(&old.content) == batch_label(&node.content))
                 .then_some(old)
             } else {
                 let labels = previous.get_or_init(|| {
                     let mut labels = BTreeMap::new();
                     for (id, at) in &verified.citations {
                         let old = &self.nodes[id].1;
-                        let key = (at.as_str(), old.kind.as_str(), summary_text(&old.content));
+                        let key = (at.as_str(), old.kind.as_str(), batch_label(&old.content));
                         labels
                             .entry(key)
                             .and_modify(|p| *p = None)
@@ -50,11 +60,7 @@ impl Cases {
                 });
                 let citation = node.citation(path);
                 let kind = normalize_kind(&node.kind);
-                let key = (
-                    citation.as_str(),
-                    kind.as_str(),
-                    summary_text(&node.content),
-                );
+                let key = (citation.as_str(), kind.as_str(), batch_label(&node.content));
                 labels.get(&key).copied().flatten()
             };
             if let Some(old) = old.filter(|old| old.content != node.content) {
@@ -64,27 +70,27 @@ impl Cases {
     }
 }
 
-type Label<'a> = (String, &'a str);
-type Role<'a> = Vec<(bool, &'a str)>;
+type Label = (String, String);
+type Role = Vec<(bool, String)>;
 // Local neighbors distinguish repeated occurrences even when the same
 // generic label occurs twice as an effect (or twice as a cause) on one
 // line. Proposal keys and input order may both change on a replay.
 fn roles<'a>(
     nodes: impl Iterator<Item = (&'a str, &'a str, &'a [super::OrganizerEdge])> + Clone,
-) -> BTreeMap<&'a str, Role<'a>> {
+) -> BTreeMap<&'a str, Role> {
     let labels: BTreeMap<_, _> = nodes
         .clone()
-        .map(|(id, text, _)| (id, text.trim()))
+        .map(|(id, text, _)| (id, batch_label(text)))
         .collect();
     let mut roles = BTreeMap::<&str, Role>::new();
     for (id, text, edges) in nodes {
         for e in edges.iter().filter(|e| e.relation == "causes") {
-            if let Some(&cause) = labels.get(e.target.as_str()) {
-                roles.entry(id).or_default().push((true, cause));
+            if let Some(cause) = labels.get(e.target.as_str()) {
+                roles.entry(id).or_default().push((true, cause.clone()));
                 roles
                     .entry(&e.target)
                     .or_default()
-                    .push((false, text.trim()));
+                    .push((false, batch_label(text)));
             }
         }
     }
@@ -112,7 +118,7 @@ impl<'a> Reports<'a> {
         let mut labels = BTreeMap::<Label, Vec<_>>::new();
         for n in &proposal.nodes {
             labels
-                .entry((normalize_kind(&n.kind), n.content.trim()))
+                .entry((normalize_kind(&n.kind), batch_label(&n.content)))
                 .or_default()
                 .push(n);
         }
@@ -133,19 +139,33 @@ impl<'a> Reports<'a> {
                 .map(|n| (n.id.as_str(), n.content.as_str(), n.edges.as_slice())),
         );
         let mut prior = BTreeMap::new();
+        let mut unique = BTreeMap::new();
         for p in context.iter().filter(|p| p.owned) {
-            let label = (p.kind.clone(), p.content.as_str());
+            let label = (p.kind.clone(), batch_label(&p.content));
             if labels.contains_key(&label) {
                 if let Some(range) = verified.citations.get(&p.id).and_then(|s| {
                     crate::vault::source_line_bounds(s.rsplit_once('#')?.1, usize::MAX).ok()
                 }) {
                     let role = previous.remove(p.id.as_str()).unwrap_or_default();
-                    prior.insert((label, cases.topic_of(&p.id), range, role), p);
+                    let key = (label, cases.topic_of(&p.id), range);
+                    unique
+                        .entry(key.clone())
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some(p));
+                    prior.insert((key, role), p);
                 }
             }
         }
         for (label, mut points) in labels {
-            if !points.iter().any(|n| current.contains_key(n.key.as_str())) {
+            // Preserve the existing combined citation for identical plain
+            // mentions. Even unlinked points need occurrence resolution when
+            // their event, topic or wording can distinguish them.
+            if points.iter().all(|n| {
+                !current.contains_key(n.key.as_str())
+                    && n.content.trim() == points[0].content.trim()
+                    && n.topic.trim() == points[0].topic.trim()
+                    && !source.events.scope(n.line_start, n.line_end).is_qualified()
+            }) {
                 continue;
             }
             let groups = source.events.groups(&source.structure, &mut points);
@@ -167,9 +187,14 @@ impl<'a> Reports<'a> {
                 // Match the same combined citation and neighbors the writer
                 // committed, even if the proposal keys have changed.
                 let range = (first.line_start, last);
-                let existing = prior
-                    .get(&(label.clone(), first.topic.trim(), range, role))
-                    .copied();
+                // Suppressed copies have no stored adjacency. A unique,
+                // verified occurrence still owns this passage on replay.
+                let key = (label.clone(), first.topic.trim(), range);
+                let existing = unique
+                    .get(&key)
+                    .copied()
+                    .flatten()
+                    .or_else(|| prior.get(&(key, role)).copied());
                 let index = reports.occurrences.len();
                 for n in group {
                     reports.occurrences.insert(&n.key, (index, existing));

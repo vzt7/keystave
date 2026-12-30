@@ -18,7 +18,7 @@ pub(super) fn writable_version(conn: &Connection) -> Result<i32> {
 }
 
 const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
-    ("cause_reservations", &["effect", "cause", "rhs"]),
+    ("cause_reservations", &["effect", "cause", "lhs", "rhs"]),
     (
         "cause_sources",
         &[
@@ -483,6 +483,7 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
            UNION ALL
            SELECT cause,effect,'main','positive','CAUSES' FROM cause_proofs WHERE blocked != 0;",
     ))?;
+    ensure_additive_column_in_tx(conn, "cause_reservations", "lhs", "TEXT")?;
     ensure_additive_column_in_tx(conn, "cause_reservations", "rhs", "TEXT")?;
     ensure_additive_column_in_tx(conn, "cause_points", "label", "TEXT NOT NULL DEFAULT ''")?;
     // Older writers replace the endpoints but cannot say which proofs
@@ -497,7 +498,8 @@ fn ensure_cause_index(conn: &Connection) -> Result<()> {
         "DROP INDEX IF EXISTS cause_points_label;
          DROP INDEX IF EXISTS cause_reservations_cause;
          CREATE INDEX IF NOT EXISTS cause_reservations_by_cause ON cause_reservations(cause);
-         CREATE INDEX IF NOT EXISTS cause_points_unread ON cause_points(case_id) WHERE proof_version=0;
+         DROP INDEX IF EXISTS cause_points_unread;
+         CREATE INDEX IF NOT EXISTS cause_points_unread_v2 ON cause_points(case_id) WHERE proof_version<2;
          CREATE INDEX IF NOT EXISTS cause_points_by_label ON cause_points(label,path);",
     )?;
     ensure_additive_column_in_tx(conn, "cause_points", "moved_at", "INTEGER")?;
@@ -532,7 +534,9 @@ pub(super) fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
         )?;
     }
     ensure_project_revision(conn)?;
-    let missing_claims = !table_columns(conn, "cause_reservations")?.contains("rhs")
+    let columns = table_columns(conn, "cause_reservations")?;
+    let missing_claims = !columns.contains("lhs")
+        || !columns.contains("rhs")
         || table_missing_column(conn, "cause_points", "label")?
         || !conn
             .prepare("SELECT 1 FROM sqlite_schema WHERE name='cause_reservations_by_cause'")?
@@ -682,7 +686,7 @@ pub(super) fn sqlite_schema_matches_current(conn: &Connection) -> Result<bool> {
     Ok(has_source_index(conn)?
         && conn.query_row(
             "SELECT count(*)=7 FROM sqlite_schema
-             WHERE name IN ('cause_points_unread','cause_reservations_by_cause','cause_points_by_label',
+             WHERE name IN ('cause_points_unread_v2','cause_reservations_by_cause','cause_points_by_label',
                             'unbound_causes','cause_proofs_pending_v5','cause_sources_pending_v5',
                             'cause_proofs_pending_observation')",
             [],
@@ -718,14 +722,14 @@ impl GraphDb {
     pub(crate) fn unread_proof_cases(&self) -> Result<Vec<String>> {
         if !self
             .conn
-            .prepare_cached("SELECT 1 FROM sqlite_schema WHERE name='cause_points_unread'")?
+            .prepare_cached("SELECT 1 FROM sqlite_schema WHERE name='cause_points_unread_v2'")?
             .exists([])?
         {
             apply_additive_column_upgrades(&self.conn)?;
         }
         let mut query = self.conn.prepare_cached(
             "SELECT DISTINCT c.file_path FROM cause_points p CROSS JOIN cases c
-                ON c.case_id=p.case_id WHERE p.proof_version=0",
+                ON c.case_id=p.case_id WHERE p.proof_version<2",
         )?;
         let rows = query.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

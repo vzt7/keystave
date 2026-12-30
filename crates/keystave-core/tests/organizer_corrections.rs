@@ -975,6 +975,19 @@ fn early_v5_needs_the_archived_observation_and_original_claim_to_bind() {
         v.rebuild().unwrap();
         v.verify_organizer_history(states.values()).unwrap()
     };
+    // Old hosts discarded the decision checkpoint on the next extraction.
+    // A matching current observation or the last cached digest alone does
+    // not establish which passage the reviewer saw.
+    let mut recent = states.clone();
+    let mut latest = checkpoint.clone();
+    latest["pending_undo"] = serde_json::json!({});
+    latest["undo_nominations"] = serde_json::json!({});
+    recent.insert(path.into(), serde_json::from_value(latest).unwrap());
+    assert!(!v.verify_organizer_history(recent.values()).unwrap());
+    for _ in 0..2 {
+        assert!(!reextract(&mut v, &mut recent, &source));
+        assert!(v.db().grounds_of("main", &effect).unwrap().is_empty());
+    }
     // A new extraction cannot manufacture the missing original.
     let mut missing = states.clone();
     checkpoint["evidence"] = serde_json::Value::Null;
@@ -1018,6 +1031,32 @@ fn early_v5_needs_the_archived_observation_and_original_claim_to_bind() {
         )
         .unwrap();
     assert_eq!(binding.split_once(':').unwrap().0, full);
+    // Rebuilding with a new denial must preserve the reviewable original
+    // without treating that denial as part of the earlier approval.
+    let denial = "甲厂事故 125：北区供水站：水压下降与保护停机无关。";
+    for (file, text) in [(path, source.as_str()), (PATH, first)] {
+        let corrected = format!("{text}\n{denial}");
+        v.save_source_document(file, &corrected, None, "editor-cm6")
+            .unwrap();
+        v.rebuild().unwrap();
+        v.verify_organizer_history(states.values()).unwrap();
+        let detail = v
+            .organizer_review_evidence(&effect, &cause, None, |p| {
+                Some(if p == file {
+                    corrected.as_str()
+                } else if p == PATH {
+                    first
+                } else {
+                    source.as_str()
+                })
+            })
+            .unwrap();
+        assert!(detail.complete, "{file}");
+        assert!(!detail.changes.is_empty());
+        assert!(v.db().grounds_of("main", &effect).unwrap().is_empty());
+        v.save_source_document(file, text, None, "editor-cm6")
+            .unwrap();
+    }
     let altered = source.replacen("保护停机", "水泵异响", 1);
     v.save_source_document(path, &altered, None, "editor-cm6")
         .unwrap();
@@ -1281,7 +1320,7 @@ fn deleting_a_denial_cannot_supply_the_missing_cross_note_assertion() {
                 })
             })
             .unwrap();
-        assert_eq!(proof.complete, text.is_none());
+        assert!(!proof.complete, "a denial is never positive support");
         assert_eq!(
             rows[0].1.endpoints(),
             (link.from.as_str(), link.target.as_str())

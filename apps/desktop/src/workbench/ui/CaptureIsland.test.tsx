@@ -510,6 +510,7 @@ test("a correction beyond the first eight citations must load and be confirmed o
   expect(screen.getByText("已核对，仍然保留")).toBeTruthy();
   await act(async () => organizerStore.setState({ review: [{ ...item, id: "v2" }] }));
   expect(screen.queryByText("已核对，仍然保留")).toBeNull();
+  expect(await screen.findByText(/请对照更正和原始记录/)).toBeTruthy();
   expect(screen.getByText("保留因果").closest("button")!.disabled).toBe(true);
   expect(resolveCause).not.toHaveBeenCalled();
 });

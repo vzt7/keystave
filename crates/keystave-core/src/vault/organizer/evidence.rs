@@ -21,11 +21,10 @@ pub(super) struct Evidence {
     passages: BTreeMap<String, Passage>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ranges: BTreeMap<String, String>,
-    // A new extraction can change a point without replacing its old
-    // cross-note claim. Keep just the original revision while it differs.
-    // None records a missing original, never an invitation to sign new text.
+    // Only an authenticated decision can seed a missing observation.
+    // Keep it across re-extractions, keyed by the original pair and stamp.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    prior_observations: BTreeMap<String, Option<String>>,
+    reviewed_observations: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -96,13 +95,27 @@ impl OrganizerState {
         self.evidence.as_ref()?.revision(id)
     }
 
-    fn original_observation(&self, id: &str) -> Option<&str> {
+    fn original_observation(&self, effect: &str, cause: &str, stamp: &str) -> Option<&str> {
         let evidence = self.evidence.as_ref()?;
-        evidence
-            .prior_observations
-            .get(id)
-            .map_or_else(|| evidence.revision(id), Option::as_deref)
+        if let Some(revision) = evidence
+            .reviewed_observations
+            .get(&observation_key(effect, cause, stamp))
+        {
+            return revision.as_deref();
+        }
+        // Old writers discarded the undo nomination on a changed extraction.
+        // Without it the latest passage could already be a replacement.
+        let original = self
+            .undo_nominations
+            .get(effect)?
+            .iter()
+            .any(|r| r.effect == effect && r.cause == cause && !r.suspended);
+        (original && self.pending_undo.contains_key(effect)).then(|| evidence.revision(effect))?
     }
+}
+
+fn observation_key(effect: &str, cause: &str, stamp: &str) -> String {
+    format!("{effect}:{cause}:{stamp}")
 }
 
 type Hash = blake3::Hash;
@@ -557,14 +570,14 @@ impl<'a> SourceLines<'a> {
             counts,
             passages,
             ranges,
-            prior_observations: BTreeMap::new(),
+            reviewed_observations: BTreeMap::new(),
         };
-        for id in vault.legacy_observations(state.path())? {
-            let original = state.original_observation(&id);
-            if original != next.revision(&id) {
-                next.prior_observations
-                    .insert(id, original.map(str::to_owned));
-            }
+        for (effect, cause, stamp) in vault.legacy_observations(state.path())? {
+            let original = state.original_observation(&effect, &cause, &stamp);
+            next.reviewed_observations.insert(
+                observation_key(&effect, &cause, &stamp),
+                original.map(str::to_owned),
+            );
         }
         Ok(next)
     }
@@ -747,8 +760,14 @@ fn changed_event(before: &str, after: &str) -> bool {
 impl Verified {
     // A historical observation needs both a verified current location and
     // the same passage that was present before any re-extraction.
-    pub(super) fn original_anchor(&self, state: &OrganizerState, id: &str) -> Option<&str> {
-        if state.passage_revision(id)? != state.original_observation(id)? {
+    pub(super) fn original_anchor(
+        &self,
+        state: &OrganizerState,
+        id: &str,
+        cause: &str,
+        stamp: &str,
+    ) -> Option<&str> {
+        if state.passage_revision(id)? != state.original_observation(id, cause, stamp)? {
             return None;
         }
         anchor(self.citations.get(id)?).ok()

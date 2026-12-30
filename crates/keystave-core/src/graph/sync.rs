@@ -220,7 +220,7 @@ impl GraphDb {
             .conn
             .prepare_cached(
                 "SELECT file_path, content_hash,
-                    EXISTS(SELECT 1 FROM cause_points WHERE case_id=?1 AND proof_version=0)
+                    EXISTS(SELECT 1 FROM cause_points WHERE case_id=?1 AND proof_version<2)
                  FROM cases WHERE case_id=?1",
             )?
             .query_row(params![case_id], |row| {
@@ -310,8 +310,11 @@ impl GraphDb {
             .tags
             .iter()
             .any(|s| s == "keystave-organizer-v1");
+        // Parser v1 did not always understand compound stamps, and its
+        // cached historical bindings may predate observation verification.
+        let reuse = organized && !existing.is_some_and(|(_, _, unread)| unread);
         let retained =
-            Self::retained_identities(&tx, case_id, if organized { &doc.nodes } else { &[] })?;
+            Self::retained_identities(&tx, case_id, if reuse { &doc.nodes } else { &[] })?;
         tx.execute("DELETE FROM cause_points WHERE case_id=?1", [case_id])?;
         let mut prior = HashSet::new();
         {
@@ -343,7 +346,7 @@ impl GraphDb {
             let (path, anchor) = citation.rsplit_once('#').unwrap_or((citation, ""));
             tx.prepare_cached(
                 "INSERT INTO cause_points(id,path,case_id,anchor,identity,label,proof_version)
-                 VALUES (?1,?2,?3,?4,?5,?6,1)",
+                 VALUES (?1,?2,?3,?4,?5,?6,2)",
             )?
             .execute(params![
                 node.id,
@@ -354,11 +357,17 @@ impl GraphDb {
                 crate::ast::summary_text(&node.content)
             ])?;
             for item in &node.inactive_causes {
-                let rhs = node.cause_proofs.get(&item.cause).map(|s| &s[1]);
+                let stamps = node.cause_proofs.get(&item.cause);
                 tx.prepare_cached(
-                    "INSERT OR IGNORE INTO cause_reservations(effect,cause,rhs) VALUES (?1,?2,?3)",
+                    "INSERT OR IGNORE INTO cause_reservations(effect,cause,lhs,rhs)
+                     VALUES (?1,?2,?3,?4)",
                 )?
-                .execute(params![node.id, item.cause, rhs])?;
+                .execute(params![
+                    node.id,
+                    item.cause,
+                    stamps.map(|s| &s[0]),
+                    stamps.map(|s| &s[1])
+                ])?;
             }
             // A pending assertion keeps all its reporting sources.
             for (cause, sources) in &node.cause_sources {

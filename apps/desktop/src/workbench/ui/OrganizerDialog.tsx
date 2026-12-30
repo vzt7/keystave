@@ -115,7 +115,9 @@ function ReviewSources({ item, page, files, saving, open, resolve, later }: {
       </div>
     ))}
     {!id && <p className="text-muted-foreground">{t(item.unavailable === "busy" ? "organizer.reviewBusy" : "organizer.reviewUnverified")}</p>}
-    {detail !== undefined && !detail?.complete && <p role="status">{t("organizer.incomplete")}</p>}
+    {detail !== undefined && !detail?.complete && !disputedJoin && (
+      <p role="status">{t(changes.size ? "organizer.disputedEvidence" : "organizer.incomplete")}</p>
+    )}
     {disputedJoin && <p role="status">{t("organizer.disputedJoin")}</p>}
     {confirm && <p role="status">{t("organizer.overrideWarning")}</p>}
     <div className="flex flex-wrap items-center gap-2 pt-2">

@@ -275,6 +275,28 @@ impl Scope {
                 || self.0[0] == other.0[0] && self.0[2] == other.0[2])
     }
 
+    // One numbered endpoint can reserve a claim. Attesting it still
+    // requires two matching observations (same_incident).
+    pub(in super::super) fn reservations(self, other: Self) -> impl Iterator<Item = Self> {
+        let compatible = self.compatible_report(other);
+        std::iter::once(self)
+            .chain((self != other).then_some(other))
+            .filter(move |s| {
+                compatible
+                    && s.numbered()
+                    && (s.0[3] != 0
+                        || !(self.numbered() && other.numbered())
+                        || self.0[3] == other.0[3])
+            })
+    }
+
+    // Dropping a missing calendar field is useful for reservations only.
+    // A partial report never attests a point or a local continuation.
+    pub(in super::super) fn without_date(mut self) -> Self {
+        self.0[3] = 0;
+        self
+    }
+
     pub(in super::super) fn same_incident(self, other: Self) -> bool {
         self == other && self.numbered() && !self.ambiguous()
     }

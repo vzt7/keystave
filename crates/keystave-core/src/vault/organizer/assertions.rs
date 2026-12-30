@@ -851,13 +851,17 @@ impl Assertions {
 
     // Reuse the same normalized prefixes used for signing. A legacy
     // statement may identify a subject that the event index does not.
-    pub(super) fn qualifier(&self, first: usize, last: usize) -> Option<&str> {
+    pub(super) fn qualifier(&self, first: usize, last: usize, pair: (&str, &str)) -> Option<&str> {
+        let (cause, effect, _) = events(pair.0, pair.1);
         let mut subjects = self
             .rows
             .get(first.checked_sub(1)?..last)?
             .iter()
             .flat_map(|row| &row.facts)
-            .filter(|fact| fact.qualifier_len > 0)
+            .filter(|fact| {
+                let text = fact.read(Captions::Current);
+                fact.qualifier_len > 0 && (text.contains(&cause) || text.contains(&effect))
+            })
             .map(|fact| &fact.read(Captions::Current)[..fact.qualifier_len]);
         let subject = subjects.next().unwrap_or_default();
         subjects.all(|s| s == subject).then_some(subject)
@@ -1182,6 +1186,40 @@ impl Assertions {
         self.scan(cause, effect, Search::Support, start..=end, start)
             .next()
             .is_some()
+    }
+
+    // A standalone retraction qualifies the preceding assertion for
+    // inference. When reviewing that signed assertion, the original clause
+    // and its separate verdict must both remain visible. A denial by
+    // itself (including a negated verb) has no affirmative clause.
+    pub(super) fn review_statement(
+        &self,
+        cause: &str,
+        effect: &str,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        if self.positive_statement(cause, effect, start, end) {
+            return true;
+        }
+        let (c, e, subject) = events(cause, effect);
+        self.rows
+            .get(start.saturating_sub(1)..end)
+            .unwrap_or_default()
+            .iter()
+            .any(|row| {
+                row.facts.windows(2).any(|facts| {
+                    let text = &facts[0].text;
+                    !text.starts_with('?')
+                        && standalone_verdict(&facts[1].text).is_some()
+                        && Clause::statements(text, false, false, row.context.0, &mut None)
+                            .iter()
+                            .any(|clause| {
+                                clause.applies(false)
+                                    && clause.matches(&c, &e, &subject, text, false)
+                            })
+                })
+            })
     }
 
     /// An implicit observation may still be usable. A non-assertion or

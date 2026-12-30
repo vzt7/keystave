@@ -125,7 +125,7 @@ Ranking changes expire both candidate lists and open link jobs. Decisions and ex
 
 The [decoder](../../apps/desktop/src/workbench/agent/organizerPrompt.ts) accepts multiple argument fragments of the same active tool call in one SSE event. It rejects different call IDs, parallel calls, truncated output and provider errors. [Relay tests](../../apps/desktop/src/workbench/agent/agentRelay.test.ts) exercise these conditions.
 
-The [Extraction dialog](workbench-and-editor.md#31-quick-notes-and-extraction) shows progress and review items. Review text is displayed literally. Ranking is selective, the model can miss or misclassify links, and review does not automatically resolve old contradictions. [T1.7](../../tests/agentic-e2e/deterministic.test.ts) exercises cold import without vectors, changed evidence, duplicate decisions and restart.
+The [Extraction dialog](workbench-and-editor.md#31-quick-notes-and-extraction) shows progress and literal review text. Historical nominations for one verified incident share a decision. A conflicting copy blocks approval. Ranking can miss links. [T1.7](../../tests/agentic-e2e/deterministic.test.ts) covers cold import without vectors, changed evidence, duplicate decisions and restart.
 
 **Local matching** works independently of Semantic Recall. New projects honor a keywords-only preference or suggest the enabled external provider. Existing grants keep their choice. E5 requires a cache, offline import or [download permission](../arch/system-and-host.md). All modes retain keywords, aliases, references and nominations. While E5 is unavailable, extraction and review can continue whenever the agent provider is reachable. Recording works offline.
 

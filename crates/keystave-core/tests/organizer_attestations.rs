@@ -1458,3 +1458,122 @@ fn one_withdrawn_report_rejects_the_whole_tool_batch() {
     call(&mut v, &nodes).unwrap();
     assert!(!connected(&v, &ids));
 }
+
+#[test]
+fn supplemental_reports_cannot_claim_a_different_station_in_one_incident() {
+    for same in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let north = "甲厂事故125：北区供水站：保险丝熔断导致PLC断电。";
+        let other = if same { "北区" } else { "南区" };
+        let note = north.replace("北区", other);
+        v.create_source_document(OWNER, north).unwrap();
+        let saved = v
+            .apply_organizer(
+                OWNER,
+                north,
+                &Default::default(),
+                plan(&["b", "c"], &LABELS[1..]),
+            )
+            .unwrap();
+        let (cause, effect) = (&saved.aliases["b"], &saved.aliases["c"]);
+        let mut states = States::from([(OWNER.into(), saved.state)]);
+        v.create_source_document(SECOND, &note).unwrap();
+        report(&mut v, &mut states, SECOND, &note);
+        assert_eq!(
+            v.organizer_supporting_sources(effect, cause).unwrap().len(),
+            usize::from(same)
+        );
+        let live = |v: &Vault| {
+            v.db()
+                .find_downstream_dependent_nodes("main", cause)
+                .unwrap()
+                .contains(effect)
+        };
+        v.save_source_document(
+            OWNER,
+            "甲厂事故125：北区供水站：保险丝熔断。",
+            None,
+            "editor-cm6",
+        )
+        .unwrap();
+        v.rebuild().unwrap();
+        assert_eq!(live(&v), same);
+        v.save_source_document(OWNER, north, None, "editor-cm6")
+            .unwrap();
+        v.save_source_document(
+            SECOND,
+            "甲厂事故125：南区供水站：保险丝熔断与PLC断电无关。",
+            None,
+            "editor-cm6",
+        )
+        .unwrap();
+        v.rebuild().unwrap();
+        assert!(live(&v));
+        if same {
+            v.save_source_document(OWNER, &format!("说明。\n{north}"), None, "editor-cm6")
+                .unwrap();
+            v.save_source_document(
+                SECOND,
+                "甲厂事故125：北区供水站：保险丝熔断与PLC断电无关。",
+                None,
+                "editor-cm6",
+            )
+            .unwrap();
+            assert!(!live(&v));
+            v.rebuild().unwrap();
+            assert!(!live(&v));
+        }
+    }
+}
+
+#[test]
+fn a_foreign_legacy_report_cannot_take_over_a_replaced_primary_line() {
+    let pair = |text: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        v.create_source_document(OWNER, text).unwrap();
+        let mut states = States::new();
+        assert_eq!(report(&mut v, &mut states, OWNER, text), 2);
+        v.create_source_document(SECOND, text).unwrap();
+        assert_eq!(report(&mut v, &mut states, SECOND, text), 0);
+        let (case, stamp): (String, String) = v.db().connection().query_row(
+            "SELECT p.case_id,s.stamp FROM cause_sources s JOIN cause_points p ON p.id=s.effect",
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        let file = tmp.path().join(format!(".keystave/cases/{case}.md"));
+        (tmp, v, file, stamp)
+    };
+    let north = "甲厂事故125：北区供水站：保险丝熔断导致PLC断电。";
+    let south = north.replace("北区", "南区");
+    let (_tmp, mut v, file, stamp) = pair(north);
+    let other = pair(&south).3;
+    // Recreate a real older writer's combination of a northern primary
+    // and a separately signed southern citation for the same incident.
+    let case = std::fs::read_to_string(&file).unwrap();
+    let old = case.replace(&format!("{stamp} {SECOND}#"), &format!("{other} {SECOND}#"));
+    assert_ne!(case, old);
+    std::fs::write(&file, old).unwrap();
+    v.save_source_document(SECOND, &south, None, "editor-cm6")
+        .unwrap();
+    v.rebuild().unwrap();
+    for (line, live) in [
+        (north, true),
+        (south.as_str(), false),
+        ("甲厂事故125：南区供水站：保险丝熔断。", false),
+        (north, true),
+    ] {
+        v.save_source_document(OWNER, line, None, "editor-cm6")
+            .unwrap();
+        for rebuild in [false, true] {
+            if rebuild {
+                v.rebuild().unwrap();
+            }
+            let (status, active): (i32, bool) = v.db().connection().query_row(
+                "SELECT s.status,p.blocked=0 FROM cause_sources s JOIN cause_proofs p USING(cause,effect)",
+                [], |r| Ok((r.get(0)?, r.get(1)?)),
+            ).unwrap();
+            assert_eq!((status, active), (0, live), "{line} rebuild={rebuild}");
+        }
+    }
+}

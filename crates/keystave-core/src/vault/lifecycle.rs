@@ -184,7 +184,7 @@ impl Vault {
             vault.sync_all()?;
         } else if vault.db.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM cause_proofs)
-                 OR EXISTS(SELECT 1 FROM cause_points WHERE proof_version=0)",
+                 OR EXISTS(SELECT 1 FROM cause_points WHERE proof_version<2)",
             [],
             |row| row.get::<_, bool>(0),
         )? {

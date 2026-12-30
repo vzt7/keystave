@@ -396,15 +396,24 @@ fn an_old_writer_cannot_erase_a_separate_statement() -> keystave_core::Result<()
     let original = fs::read(&file)?;
     // The old parser drops the compound proof, yet the case hash still matches.
     // A rebuild also drops the version column even if the vault remains open.
-    for (rebuild, reopen) in [(true, true), (true, false), (false, false)] {
+    for (version, rebuild, reopen) in [
+        (0, false, false),
+        (0, false, true),
+        (1, true, true),
+        (1, true, false),
+        (1, false, false),
+        (1, false, true),
+    ] {
         v.db().connection().execute_batch(
             "DELETE FROM edges WHERE relation='CAUSES';
-             UPDATE cause_proofs SET lhs='', rhs='', blocked=1;
-             UPDATE cause_points SET proof_version=0;",
+             UPDATE cause_proofs SET lhs='', rhs='', blocked=1;",
         )?;
+        v.db()
+            .connection()
+            .execute("UPDATE cause_points SET proof_version=?1", [version])?;
         if rebuild {
             v.db().connection().execute_batch(
-                "DROP INDEX cause_points_unread;
+                "DROP INDEX cause_points_unread_v2;
                  ALTER TABLE cause_points DROP COLUMN proof_version;",
             )?;
         }
@@ -412,7 +421,7 @@ fn an_old_writer_cannot_erase_a_separate_statement() -> keystave_core::Result<()
             v = Vault::open(tmp.path())?;
         } else {
             // An unrelated write must see the same baseline as a fresh opener.
-            let path = format!("sources/unrelated-{rebuild}.md");
+            let path = format!("sources/unrelated-{version}-{rebuild}.md");
             v.create_source_document(&path, "交接班")?;
         }
         assert_eq!(proof(&v)?, signed);
@@ -473,7 +482,7 @@ fn interrupted_replay_recovers_withdrawals_before_extraction() -> keystave_core:
     // An unfamiliar proof can also stop an earlier parser before it
     // sees the source and withdrawal. There is no reservation to inspect.
     v.db().connection().execute_batch(
-        "DROP INDEX cause_points_unread;
+        "DROP INDEX cause_points_unread_v2;
          ALTER TABLE cause_points DROP COLUMN proof_version;
          UPDATE cause_points SET path='' WHERE id IN (SELECT effect FROM cause_reservations);
          DELETE FROM cause_reservations;",

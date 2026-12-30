@@ -253,6 +253,18 @@ fn a_stale_review_cannot_compete_with_the_original_pending_or_saved_claim() {
     let batch = check(vec![&first, &copy]);
     assert_eq!(batch.len(), 1);
     assert!(batch.contains_key(&(first.effect.clone(), first.cause.clone())));
+    // Older hosts could persist both nominations. Keep the authorized
+    // original and expose the other report as an alias, never as a rival.
+    let nominees = [&first, &copy].map(|r| {
+        let mut n = r.clone();
+        n.incident = check(vec![r]).into_values().next().unwrap().1;
+        n
+    });
+    let aliases = v.organizer_review_aliases(nominees.iter()).unwrap();
+    assert_eq!(
+        aliases.get(&(copy.effect.clone(), copy.cause.clone())),
+        Some(&(first.effect.clone(), first.cause.clone()))
+    );
     let pending = |p: &str| {
         if OWNERS.contains(&p) {
             vec![&first]
@@ -275,11 +287,208 @@ fn a_stale_review_cannot_compete_with_the_original_pending_or_saved_claim() {
     assert!(v
         .resolve_organizer_review(&states, &versions(&v), (copy, true), &|_| vec![])
         .is_err());
+    assert_eq!(
+        v.organizer_review_aliases(nominees[1..].iter()).unwrap(),
+        aliases
+    );
     let live = v
         .db()
         .find_downstream_dependent_nodes("main", &first.cause)
         .unwrap();
     assert_eq!(live, vec![first.effect]);
+}
+
+#[test]
+fn historical_copies_project_once_and_an_opposing_verdict_suspends_both() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (_, review) = cross_note_review(&mut v, "keep");
+    let file: String = v
+        .db()
+        .connection()
+        .query_row(
+            "SELECT case_id FROM cause_points WHERE id=?1",
+            [&review.effect],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let path = tmp.path().join(format!(".keystave/cases/{file}.md"));
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut other = keystave_core::parse_case_markdown(&original)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .find(|n| n.id == review.effect)
+        .unwrap();
+    other.id = "f-org-historical-copy".into();
+    let history = |v: &Vault| {
+        v.db()
+            .connection()
+            .query_row("SELECT count(*) FROM mutation_log", [], |r| {
+                r.get::<_, usize>(0)
+            })
+            .unwrap()
+    };
+    let saved = history(&v);
+    for (copies, withdrawn) in [(true, false), (true, true), (false, false)] {
+        let mut raw = original.clone();
+        if copies {
+            if withdrawn {
+                other.edge_groups.clear();
+                other
+                    .inactive_causes
+                    .push(keystave_core::ast::InactiveCause {
+                        cause: review.cause.clone(),
+                        status: keystave_core::ast::CauseStatus::Withdrawn,
+                        revision: "a".repeat(64),
+                    });
+            }
+            raw.push_str(&format!("\n{}\n", other.to_markdown_lines().join("\n")));
+        }
+        std::fs::write(&path, &raw).unwrap();
+        v.rebuild().unwrap();
+        v = Vault::open(tmp.path()).unwrap();
+        assert_eq!(
+            v.db()
+                .find_downstream_dependent_nodes("main", &review.cause)
+                .unwrap()
+                .len(),
+            usize::from(!withdrawn)
+        );
+        assert_eq!(
+            v.organizer_projected_review_count().unwrap(),
+            usize::from(withdrawn)
+        );
+        if withdrawn {
+            assert!(
+                !v.organizer_review_evidence(&review.effect, &review.cause, None, |p| Some(
+                    observation(usize::from(p == OWNERS[1]))
+                ))
+                .unwrap()
+                .complete
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        assert_eq!(history(&v), saved);
+    }
+}
+
+#[test]
+fn a_revised_label_and_a_new_step_in_the_same_proposal_use_the_final_identity() {
+    for decision in ["pending", "withdraw", "keep"] {
+        for side in 0..2 {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut v = Vault::init_bare(tmp.path()).unwrap();
+            let (states, claim) = cross_note_review(&mut v, decision);
+            let path = OWNERS[side];
+            let text = if side == 0 {
+                format!("{}\n{STATEMENT}", observation(side))
+            } else {
+                observation(side)
+            };
+            v.save_source_document(path, &text, None, "editor-cm6")
+                .unwrap();
+            let mut plan = proposal(0, &STEP);
+            let id = [&claim.cause, &claim.effect][side];
+            plan.nodes[side].key = id.clone();
+            plan.nodes[side].content = EXCERPTS[side].into();
+            plan.nodes[1 - side].line_start = text.lines().count();
+            plan.nodes[1 - side].line_end = text.lines().count();
+            plan.nodes[1].edges[0].target = plan.nodes[0].key.clone();
+            v.apply_organizer_with_history(
+                path,
+                &text,
+                &states[path],
+                plan,
+                OrganizerEvidence {
+                    matches: &Default::default(),
+                    corrections: &[],
+                    peer: &|p| states.get(p),
+                },
+                OrganizerHistory {
+                    recorded: &|p| states.get(p),
+                    deferred: &[],
+                    pending: &|p| {
+                        if decision == "pending" && OWNERS.contains(&p) {
+                            vec![&claim]
+                        } else {
+                            vec![]
+                        }
+                    },
+                },
+            )
+            .unwrap();
+            v.rebuild().unwrap();
+            assert_eq!(
+                v.organizer_candidate(id).unwrap().unwrap().content,
+                STEP[side]
+            );
+            let count: usize = v
+                .db()
+                .connection()
+                .query_row(
+                    "SELECT count(*) FROM edges WHERE relation='CAUSES' AND branch_id='main'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, usize::from(decision == "keep"), "{side} {decision}");
+        }
+    }
+}
+
+#[test]
+fn spelling_variants_coalesce_within_an_event_and_replay_distinct_events_by_passage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    cross_note_review(&mut v, "withdraw");
+    let path = "sources/two.md";
+    let mut text = format!("{STATEMENT}\n{}", STATEMENT.replace("125", "126"));
+    v.create_source_document(path, &text).unwrap();
+    let mut state = OrganizerState::default();
+    let mut original = None;
+    for i in 0..4 {
+        let mut plan = proposal(0, &STEP);
+        let mut other = proposal(0, &[FUSE, "PLC断电。"]);
+        for node in &mut other.nodes {
+            node.key.push('x');
+            node.line_start = 2;
+            node.line_end = 2;
+            for edge in &mut node.edges {
+                edge.target.push('x');
+            }
+        }
+        let mut duplicate = other.nodes[1].clone();
+        duplicate.key.push('b');
+        duplicate.content = AFTER.into();
+        plan.nodes.extend(other.nodes);
+        plan.nodes.push(duplicate);
+        if i % 2 == 1 {
+            plan.nodes.reverse();
+        }
+        let r = v.apply_organizer(path, &text, &state, plan).unwrap();
+        assert_eq!(r.aliases["n1x"], r.aliases["n1xb"]);
+        assert_ne!(r.aliases["n1"], r.aliases["n1x"]);
+        assert_eq!(&r.aliases, original.get_or_insert(r.aliases.clone()));
+        assert!(r.review.is_empty(), "{:?}", r.review);
+        state = r.state;
+        v.rebuild().unwrap();
+        assert_eq!(v.organizer_graph().unwrap().len(), 6);
+        assert_eq!(
+            v.db()
+                .find_downstream_dependent_nodes("main", &r.aliases["n0x"])
+                .unwrap(),
+            [r.aliases["n1x"].clone()]
+        );
+        assert!(v
+            .db()
+            .find_downstream_dependent_nodes("main", &r.aliases["n0"])
+            .unwrap()
+            .is_empty());
+        text.push_str("\n补记。");
+        v.save_source_document(path, &text, None, "editor-cm6")
+            .unwrap();
+    }
 }
 
 #[test]
@@ -1517,4 +1726,324 @@ fn a_second_verified_account_supports_just_its_own_step() {
         .organizer_supporting_sources(&before.id, &first.aliases["n1"])
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn temporary_keys_check_the_final_citation_before_publishing() {
+    for decision in ["pending", "withdraw", "keep"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut v = Vault::init_bare(tmp.path()).unwrap();
+        let (states, claim) = cross_note_review(&mut v, decision);
+        let path = OWNERS[0];
+        let text = format!("{}\n甲厂事故126：例行检查。\n{STATEMENT}", observation(0));
+        v.save_source_document(path, &text, None, "editor-cm6")
+            .unwrap();
+        let mut plan = proposal(0, &STEP);
+        for (i, n) in plan.nodes.iter_mut().enumerate() {
+            n.line_start = i + 2;
+            n.line_end = i + 2;
+        }
+        v.apply_organizer_with_history(
+            path,
+            &text,
+            &states[path],
+            plan,
+            OrganizerEvidence {
+                matches: &Default::default(),
+                corrections: &[],
+                peer: &|p| states.get(p),
+            },
+            OrganizerHistory {
+                recorded: &|p| states.get(p),
+                deferred: &[],
+                pending: &|p| {
+                    if decision == "pending" && OWNERS.contains(&p) {
+                        vec![&claim]
+                    } else {
+                        vec![]
+                    }
+                },
+            },
+        )
+        .unwrap();
+        for rebuild in [false, true] {
+            if rebuild {
+                v.rebuild().unwrap();
+            }
+            let ids = v
+                .db()
+                .find_downstream_dependent_nodes("main", &claim.cause)
+                .unwrap();
+            assert_eq!(
+                ids.len(),
+                usize::from(decision == "keep"),
+                "{decision} {rebuild}"
+            );
+            assert!(ids.iter().all(|e| *e == claim.effect));
+        }
+    }
+}
+
+#[test]
+fn duplicate_denial_blocks_the_group_but_missing_support_does_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (_, review) = cross_note_review(&mut v, "keep");
+    let file: String = v
+        .db()
+        .connection()
+        .query_row(
+            "SELECT case_id FROM cause_points WHERE id=?1",
+            [&review.effect],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let path = tmp.path().join(format!(".keystave/cases/{file}.md"));
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut other = keystave_core::parse_case_markdown(&original)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .find(|n| n.id == review.effect)
+        .unwrap();
+    other.id = "f-org-second".into();
+    let copy = "sources/copy.md";
+    v.create_source_document(copy, &observation(1)).unwrap();
+    other.sources[0] = format!("{copy}#L1");
+    std::fs::write(
+        path,
+        format!("{original}\n{}\n", other.to_markdown_lines().join("\n")),
+    )
+    .unwrap();
+    v.rebuild().unwrap();
+    for p in [copy, OWNERS[1]] {
+        for (note, active) in [
+            (
+                format!("{}\n甲厂事故125：保险丝熔断与PLC断电无关。", observation(1)),
+                false,
+            ),
+            (
+                format!("{}\n甲厂事故126：保险丝熔断与PLC断电无关。", observation(1)),
+                true,
+            ),
+            (observation(1).lines().next().unwrap().to_string(), true),
+            (observation(1), true),
+        ] {
+            v.save_source_document(p, &note, None, "editor-cm6")
+                .unwrap();
+            for rebuild in [false, true] {
+                if rebuild {
+                    v.rebuild().unwrap();
+                }
+                assert_eq!(
+                    v.db()
+                        .find_downstream_dependent_nodes("main", &review.cause)
+                        .unwrap()
+                        .len(),
+                    usize::from(active),
+                    "{p} {note} {rebuild}"
+                );
+                assert_eq!(
+                    v.organizer_projected_review_count().unwrap(),
+                    usize::from(!active)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn distinct_markdown_targets_and_independent_noncausal_observations_survive_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let path = OWNERS[0];
+    let labels = [
+        FUSE,
+        AFTER,
+        "保险丝熔断。",
+        "PLC断电。",
+        "[规程](https://example.com/a)",
+        "[规程](https://example.com/b)",
+    ];
+    let text = labels
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!("甲厂事故{}：{s}", 125 + i / 2))
+        .collect::<Vec<_>>()
+        .join("\n");
+    v.create_source_document(path, &text).unwrap();
+    let mut input = proposal(0, &labels);
+    for (i, n) in input.nodes.iter_mut().enumerate() {
+        n.line_start = i + 1;
+        n.line_end = i + 1;
+        if i == 1 || i == 3 {
+            n.edges[0].relation = "supports".into();
+        } else {
+            n.edges.clear();
+        }
+    }
+    let r = v
+        .apply_organizer(path, &text, &Default::default(), input.clone())
+        .unwrap();
+    assert_eq!((r.node_ids.len(), r.edges), (6, 2));
+    input.nodes.reverse();
+    let next = v.apply_organizer(path, &text, &r.state, input).unwrap();
+    assert_eq!(r.aliases, next.aliases);
+    assert!(next.mutation_id.is_none());
+    for (i, label) in labels.iter().enumerate() {
+        let node = v
+            .organizer_candidate(&r.aliases[&format!("n{i}")])
+            .unwrap()
+            .unwrap();
+        assert_eq!(&node.content, label);
+        assert_eq!(node.sources, [format!("{path}#L{}", i + 1)]);
+    }
+}
+
+#[test]
+fn tools_read_legacy_queue_findings_without_blocking_unrelated_manual_edges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (_, review) = cross_note_review(&mut v, "pending");
+    let path = tmp.path().join(".keystave/organizer-queue.json");
+    let queue = serde_json::json!({"linking":{},"claim":null,"last":null,
+        "files":{(OWNERS[0]):{},(OWNERS[1]):{"findings":[{"claim":review}]}}});
+    std::fs::write(&path, queue.to_string()).unwrap();
+    let args = |id: &str, at: &str| {
+        serde_json::json!({"case_id":id,"nodes":[
+        {"id":format!("{id}-a"),"kind":"fact","content":FUSE,"sources":[at]},
+        {"id":format!("{id}-b"),"kind":"fact","content":AFTER,"sources":[at],"causes":[format!("{id}-a")]}]})
+    };
+    v.create_source_document("sources/copy.md", STATEMENT)
+        .unwrap();
+    v.create_source_document("sources/new.md", &STATEMENT.replace("125", "126"))
+        .unwrap();
+    let dispatch = |v: &mut Vault, id: &str, at: &str| {
+        keystave_core::mcp::dispatch_tool_call(v, "keystave_upsert", args(id, at))
+    };
+    assert!(dispatch(&mut v, "copy", "sources/copy.md#L1").is_err());
+    dispatch(&mut v, "ok", "sources/new.md#L1").unwrap();
+    for raw in [
+        "{}",
+        r#"{"reviews":null,"files":{}}"#,
+        r#"{"reviews":{},"files":{}}"#,
+    ] {
+        std::fs::write(&path, raw).unwrap();
+        assert!(dispatch(&mut v, "bad", "sources/new.md#L1").is_err());
+    }
+}
+
+#[test]
+fn an_unstamped_nomination_needs_the_exact_pre_edit_checkpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let path = OWNERS[0];
+    let text = "甲厂事故125：2026年6月1日：保险丝熔断。";
+    v.create_source_document(path, text).unwrap();
+    let prior = v
+        .apply_organizer(path, text, &Default::default(), proposal(0, &[FUSE]))
+        .unwrap()
+        .state;
+    let lookup =
+        |v: &Vault| v.organizer_prior_incident(&prior, &format!("{path}#L1"), (FUSE, AFTER));
+    assert_eq!(lookup(&v), None);
+    v.save_source_document(path, "甲厂事故125：保险丝熔断。", None, "editor-cm6")
+        .unwrap();
+    assert!(lookup(&v).unwrap().contains("+~"));
+    v.save_source_document(path, "甲厂事故125：其他情况。", None, "editor-cm6")
+        .unwrap();
+    assert_eq!(lookup(&v), None);
+}
+
+#[test]
+fn historical_manual_crossing_still_needs_a_forward_statement() {
+    // Receipts issued by af88fe78 after an uncertain correction followed by Keep.
+    const LEFT: &str = "4af4ae0e0fdb86ecf800000000000001ca85bac191514b4c79a2fe3173c34131";
+    let tmp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(tmp.path()).unwrap();
+    let (mut ids, mut file) = (Vec::new(), String::new());
+    for (i, name) in ["水压下降", "保护停机"].into_iter().enumerate() {
+        let text = format!("甲厂事故 125：{name}。");
+        v.create_source_document(OWNERS[i], &text).unwrap();
+        let r = v
+            .apply_organizer(OWNERS[i], &text, &Default::default(), proposal(0, &[name]))
+            .unwrap();
+        ids.push(r.node_ids[0].clone());
+        file = v
+            .db()
+            .connection()
+            .query_row(
+                "SELECT case_id FROM cause_points WHERE id=?1",
+                [&ids[i]],
+                |r| r.get(0),
+            )
+            .unwrap();
+    }
+    let path = tmp.path().join(format!(".keystave/cases/{file}.md"));
+    let original = std::fs::read_to_string(&path).unwrap();
+    for (text, stamp, live) in [
+        (
+            "保护停机导致水压下降。",
+            "bd42effc45871220f800000000000001ca85bac10097ebeb682571b7247b6162",
+            false,
+        ),
+        (
+            "水压下降与保护停机无关。",
+            "7d2999e9480061f4f800000000000001ca85bac1e9282e4109fe738547f7fc45",
+            false,
+        ),
+        (
+            "保护停机。",
+            "f73654e748725ea2f800000000000001ca85bac11b38da14c7e1129cf842cfc8",
+            false,
+        ),
+        (
+            "如果水压下降可能导致保护停机。",
+            "92d685d785cc17fff800000000000001ca85bac1aee5f1f387818f6dc348a3eb",
+            false,
+        ),
+        (
+            "水压下降导致保护停机。\n甲厂事故 125：水压下降与保护停机无关。",
+            "4a7d19d5846959fff800000000000001ca85bac1e0967d0c1c886ae4cadb9846",
+            true,
+        ),
+    ] {
+        let src = format!("  - @source: {}#L1", OWNERS[1]);
+        let case = original.replace(
+            &src,
+            &format!(
+                "  - <- causes: #{}\n  - @cause-proof: #{} {LEFT} {stamp}\n{src}",
+                ids[0], ids[0]
+            ),
+        );
+        std::fs::write(&path, &case).unwrap();
+        std::fs::write(tmp.path().join("b.md"), format!("甲厂事故 125：{text}")).unwrap();
+        v.rebuild().unwrap();
+        assert_eq!(
+            v.db()
+                .find_downstream_dependent_nodes("main", &ids[0])
+                .unwrap()
+                .contains(&ids[1]),
+            live,
+            "{text}"
+        );
+        assert_eq!(
+            v.organizer_projected_review_count().unwrap(),
+            usize::from(!live)
+        );
+        v.save_source_document(OWNERS[0], "已删", None, "editor-cm6")
+            .unwrap();
+        v.rebuild().unwrap();
+        v.save_source_document(OWNERS[0], "甲厂事故 125：水压下降。", None, "editor-cm6")
+            .unwrap();
+        assert_eq!(
+            v.db()
+                .find_downstream_dependent_nodes("main", &ids[0])
+                .unwrap()
+                .contains(&ids[1]),
+            live,
+            "restored {text}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), case);
+    }
 }

@@ -188,7 +188,7 @@ fn a_replayed_vote_cannot_reopen_a_manual_verdict_or_freeze_live_evidence() -> R
 #[test]
 fn a_held_proposal_can_be_decided_without_another_model_batch() -> Result<()> {
     for decision in ["withdraw", "keep"] {
-        let (desk, cause, effect) = proposed("水压下降与保护停机无关。")?;
+        let (desk, cause, effect) = proposed("水压下降导致保护停机。\n水压下降与保护停机无关。")?;
         let status = desk.send(json!({"action":"status"}))?;
         let r = &status["result"]["review"][0];
         assert_eq!(r["effect"]["id"], effect);
@@ -455,12 +455,18 @@ fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()>
 
         // The notes change independently of the summaries. The graph must
         // stop asserting this cause before any subsequent model batch.
-        let edit = select(&desk, changed, UPDATE)?;
+        let text = if decision == "keep" {
+            "水压下降导致保护停机。\n更正，水压下降与保护停机无关。".to_owned()
+        } else {
+            UPDATE.to_owned()
+        };
+        let line = text.lines().count();
+        let edit = select(&desk, changed, &text)?;
         let id = point_id(&edit, label);
         let result = desk.send(json!({"action":"apply","token":edit["token"],"proposal":{
             "nodes":[point(id, label)],"review":"另查日期",
             "corrections":[{"from":effect,"target":cause,"decision":"uncertain",
-                "line_start":1,"line_end":1,"summary":"两者关系待复查"}]
+                "line_start":line,"line_end":line,"summary":"两者关系待复查"}]
         }}))?;
         let items = result["result"]["review"].as_array().unwrap();
         let pending = items
@@ -479,9 +485,9 @@ fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()>
             );
         }
         let evidence = pending["evidence"].as_str().unwrap();
-        assert!(evidence.contains(&format!("sources/Inbox/{changed}#L1")));
+        assert!(evidence.contains(&format!("sources/Inbox/{changed}#L{line}")));
         assert!(evidence.contains("两者关系待复查"));
-        assert!(!evidence.contains(UPDATE));
+        assert!(!evidence.contains(text.lines().last().unwrap()));
         let token = pending["id"].as_str().unwrap();
         let ordinary = items.iter().find(|r| r["reason"] == "另查日期").unwrap();
         assert!(desk
@@ -504,7 +510,7 @@ fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()>
         fs::write(&source, "另一版原文。")?;
         assert!(desk.send(verdict.clone()).is_err());
         assert_eq!(fs::read_to_string(&graph)?, before);
-        fs::write(&source, UPDATE)?;
+        fs::write(&source, text)?;
         let resolved = desk.send(verdict.clone())?;
         assert!(resolved["snapshot"].is_object());
         assert!(!resolved["result"]["review"]
@@ -565,11 +571,15 @@ fn resolve_cause_requires_a_current_pair_and_an_explicit_verdict() -> Result<()>
 fn external_undo_reopens_only_the_restored_version_even_after_a_second_undo() -> Result<()> {
     for decision in ["keep", "withdraw"] {
         let (desk, cause, effect) = established()?;
-        let edit = select(&desk, "stop.md", UPDATE)?;
+        let edit = select(
+            &desk,
+            "stop.md",
+            "水压下降导致保护停机。\n更正，水压下降与保护停机无关。",
+        )?;
         let applied = desk.send(json!({"action":"apply","token":edit["token"],"proposal":{
             "nodes":[point(&effect, EFFECT)],
             "corrections":[{"from":effect,"target":cause,"decision":"uncertain",
-                "line_start":1,"line_end":1,"summary":"两者关系待复查"}]
+                "line_start":2,"line_end":2,"summary":"两者关系待复查"}]
         }}))?;
         let closed = &applied["result"]["review"][0]["id"];
         assert!(closed.is_string());
@@ -1513,6 +1523,134 @@ fn keeping_a_disputed_crossing_still_requires_its_moved_statement() -> Result<()
 }
 
 #[test]
+fn one_number_reserves_a_pending_or_saved_pair_for_extraction_and_tools() -> Result<()> {
+    for (first, observation, statement) in [
+        (PRESSURE, "保护停机。", "水压下降导致保护停机。"),
+        ("水压下降。", OBSERVATION, STATEMENT),
+        (
+            PRESSURE,
+            OBSERVATION,
+            "甲厂事故 125：2026年6月1日：水压下降导致保护停机。",
+        ),
+    ] {
+        for decision in ["pending", "withdraw", "keep"] {
+            let (desk, cause, effect) = proposed_relation(first, observation, false, "none")?;
+            let row = propose_statement(&desk, &cause, &effect, statement)?;
+            if decision != "pending" {
+                desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":decision}))?;
+            }
+            // An independently opened MCP process has no host callback.
+            let mut other = Vault::open(&desk.root)?;
+            let src = "sources/Inbox/copy.md#L1";
+            other.create_source_document("sources/Inbox/copy.md", STATEMENT)?;
+            other.rebuild()?;
+            for target in ["copy-c", cause.as_str()] {
+                let mut nodes = vec![json!({"id":"copy-e","kind":"fact","content":EFFECT,
+                                            "sources":[src],"causes":[target]})];
+                if target == "copy-c" {
+                    nodes.push(json!({"id":target,"kind":"fact","content":CAUSE,"sources":[src]}));
+                }
+                let err = keystave_core::mcp::dispatch_tool_call(
+                    &mut other,
+                    "keystave_upsert",
+                    json!({"case_id":"manual","nodes":nodes}),
+                )
+                .unwrap_err();
+                assert!(
+                    err.to_string().contains("causal review"),
+                    "{decision}: {err}"
+                );
+            }
+            let job = select(&desk, "copy.md", STATEMENT)?;
+            desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":chain(&[CAUSE, EFFECT])}}))?;
+            other.rebuild()?;
+            let count: usize = other.db().connection().query_row(
+                "SELECT count(*) FROM edges WHERE relation='CAUSES' AND branch_id='main'
+                 AND source_id IN (SELECT id FROM cause_points)",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(
+                count,
+                usize::from(decision == "keep"),
+                "{first} {statement} {decision}"
+            );
+            other.create_source_document(
+                "sources/independent.md",
+                &STATEMENT.replace("125", "126"),
+            )?;
+            let at = "sources/independent.md#L1";
+            keystave_core::mcp::dispatch_tool_call(
+                &mut other,
+                "keystave_upsert",
+                json!({"case_id":"manual","nodes":[
+                    {"id":"copy-c","kind":"fact","content":CAUSE,"sources":[at]},
+                    {"id":"copy-e","kind":"fact","content":EFFECT,"sources":[at],"causes":["copy-c"]}
+                ]}),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_shared_line_cannot_lend_another_subject_its_statement() -> Result<()> {
+    let at = |text: &str, site: &str| text.replace("125：", &format!("125：{site}："));
+    let first = at(PRESSURE, "北区供水站");
+    let observation = at(OBSERVATION, "北区供水站");
+    for (site, same) in [("北区供水站", true), ("南区供水站", false)] {
+        let source = format!("{observation}{}", at(STATEMENT, site));
+        let (desk, _, _) = proposed_direction(&first, &source, false)?;
+        let links = desk.send(json!({"action":"preview"}))?["result"]["links"].take();
+        assert_eq!(links.as_array().unwrap().len(), usize::from(same));
+        let (desk, cause, effect) = proposed_relation(&first, &observation, false, "none")?;
+        let edit = select(&desk, "stop.md", &source)?;
+        let mut node = point(&effect, EFFECT);
+        node["edges"] = json!([{"relation":"causes","target":cause}]);
+        let result =
+            desk.send(json!({"action":"apply","token":edit["token"],"proposal":{"nodes":[node]}}))?;
+        let row = &result["result"]["review"][0];
+        assert_eq!(row["cause"]["id"].is_string(), same, "{result}");
+        if same {
+            assert_eq!(passages(&desk, row)?["complete"], true);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_uncertain_marker_never_substitutes_for_a_current_forward_statement() -> Result<()> {
+    for remaining in [
+        OBSERVATION,
+        "甲厂事故 125：保护停机导致水压下降。",
+        "甲厂事故 125：如果水压下降可能导致保护停机。",
+        "甲厂事故 125：水压下降与保护停机无关。",
+    ] {
+        let (desk, cause, effect) = proposed_direction(PRESSURE, STATEMENT, false)?;
+        let disputed = format!("{STATEMENT}\n甲厂事故 125：水压下降与保护停机无关。");
+        let edit = select(&desk, "stop.md", &disputed)?;
+        let applied = desk.send(json!({"action":"apply","token":edit["token"],"proposal":{
+            "nodes":[point(&effect,EFFECT)],
+            "corrections":[{"from":effect,"target":cause,"decision":"uncertain",
+                "line_start":2,"line_end":2,"summary":"两者关系待复查"}]}}))?;
+        let original = &applied["result"]["review"][0];
+        assert_eq!(passages(&desk, original)?["complete"], true);
+        refresh_point(&desk, "stop.md", remaining, point(&effect, EFFECT))?;
+        let row = desk.send(json!({"action":"status"}))?["result"]["review"][0].take();
+        assert_ne!(row["id"], original["id"]);
+        assert_eq!(passages(&desk, &row)?["complete"], false, "{remaining}");
+        for token in [&original["id"], &row["id"]] {
+            assert!(desk.send(json!({"action":"resolve_cause","token":token,"decision":"keep","confirmed":true})).is_err());
+        }
+        assert_eq!(
+            desk.send(json!({"action":"preview"}))?["result"]["links"],
+            json!([])
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_third_account_cannot_publish_a_cross_note_claim_awaiting_or_after_review() -> Result<()> {
     for decision in ["pending", "failed", "moved", "keep", "withdraw"] {
         let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
@@ -2146,6 +2284,156 @@ fn a_sandbox_cannot_launder_a_withdrawal_during_tool_promotion() -> Result<()> {
             result?;
             assert!(fs::read_to_string(graph)?.contains(conclusion));
             assert!(!sandbox.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn adding_a_date_keeps_the_pending_review_and_replaces_its_token() -> Result<()> {
+    let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+    let original = propose_statement(&desk, &cause, &effect, STATEMENT)?;
+    let dated = PRESSURE.replace("125：", "125：2026年6月1日：");
+    refresh_point(&desk, "pressure.md", &dated, point(&cause, CAUSE))?;
+    let job = select(&desk, "copy.md", STATEMENT)?;
+    let response = desk.send(
+        json!({"action":"apply","token":job["token"],"proposal":{"nodes":chain(&[CAUSE,EFFECT])}}),
+    )?;
+    let row = &response["result"]["review"][0];
+    assert_eq!(row["cause"]["id"], cause);
+    assert_ne!(row["id"], original["id"]);
+    assert!(desk
+        .send(json!({"action":"resolve_cause","token":original["id"],"decision":"keep"}))
+        .is_err());
+    desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"withdraw"}))?;
+    let mut v = Vault::open(&desk.root)?;
+    v.rebuild()?;
+    assert_eq!(
+        v.organizer_graph()?
+            .iter()
+            .filter(|n| n.id.contains("-org-"))
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn incomplete_dates_can_reserve_but_cannot_attest_or_conflate_two_known_dates() -> Result<()> {
+    let day = |s: &str, date: usize| {
+        if date == 0 {
+            s.to_owned()
+        } else {
+            s.replace("125：", &format!("125：2026年6月{date}日："))
+        }
+    };
+    for (first, copy) in [(0, 1), (1, 0), (1, 2)] {
+        let (desk, cause, effect) = proposed_relation(
+            &day(PRESSURE, first),
+            &day(OBSERVATION, first),
+            false,
+            "none",
+        )?;
+        let row = propose_statement(&desk, &cause, &effect, &day(STATEMENT, first))?;
+        desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"withdraw"}))?;
+        let mut v = Vault::open(&desk.root)?;
+        if copy == 0 {
+            // Neither current passage can supply the missing date. The
+            // signed decision must survive replacing both checkpoints.
+            refresh_point(&desk, "pressure.md", PRESSURE, point(&cause, CAUSE))?;
+            refresh_point(&desk, "stop.md", STATEMENT, point(&effect, EFFECT))?;
+            v.rebuild()?;
+        }
+        let text = day(STATEMENT, copy);
+        v.create_source_document("sources/report.md", &text)?;
+        let src = "sources/report.md#L1";
+        let independent = first != 0 && copy != 0;
+        let result = keystave_core::mcp::dispatch_tool_call(
+            &mut v,
+            "keystave_upsert",
+            json!({"case_id":"manual","nodes":[
+           {"id":"manual-a","content":CAUSE,"kind":"fact","sources":[src]},
+           {"id":"manual-b","content":EFFECT,"kind":"fact","sources":[src],"causes":["manual-a"]}]}),
+        );
+        assert_eq!(result.is_ok(), independent, "{first} {copy} {result:?}");
+        let job = select(&desk, "copy.md", &text)?;
+        desk.send(json!({"action":"apply","token":job["token"],"proposal":{"nodes":chain(&[CAUSE,EFFECT])}}))?;
+        v.rebuild()?;
+        let live: usize = v.db().connection().query_row(
+            "SELECT count(*) FROM edges WHERE relation='CAUSES'
+             AND source_id IN (SELECT id FROM cause_points)",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(live, usize::from(independent));
+    }
+    Ok(())
+}
+
+#[test]
+fn an_upgraded_duplicate_keeps_its_dispute_through_reextraction() -> Result<()> {
+    let (desk, cause, effect) = proposed_relation(PRESSURE, OBSERVATION, false, "none")?;
+    let text = format!("{OBSERVATION}\n{STATEMENT}");
+    propose_statement(&desk, &cause, &effect, &text)?;
+    let duplicate = indexed_result(&desk, &cause, OBSERVATION, "none")?;
+    // Combine two independently checked nominations, as before deduplication.
+    let first = desk
+        .bridge
+        .with_controller(|wb| open(wb, None)?.test_merge_reviews(None))?;
+    let job = select(&desk, "indexed.md", &text)?;
+    desk.send(json!({"action":"apply","token":job["token"],"proposal":{
+        "nodes":[point(&duplicate,"保护 停机")],
+        "corrections":[{"from":duplicate,"target":cause,"decision":"confirm",
+            "line_start":2,"line_end":2,"summary":"确认关系"}]
+    }}))?;
+    desk.bridge
+        .with_controller(|wb| open(wb, None)?.test_merge_reviews(Some(first)))?;
+    let rows = || -> Result<Value> {
+        Ok(desk.send(json!({"action":"status"}))?["result"]["review"].take())
+    };
+    let prior = rows()?;
+    assert_eq!(prior.as_array().unwrap().len(), 1);
+    let contested = format!("{text}\n甲厂事故 125：水压下降与保护停机无关。");
+    for value in [&contested, &text] {
+        refresh_point(&desk, "indexed.md", value, point(&duplicate, "保护 停机"))?;
+        desk.bridge
+            .dispatch_current("rebuild_active_vault_index", json!({}))?;
+        let current = rows()?;
+        assert_eq!(current.as_array().unwrap().len(), 1);
+        // Only indexed.md is in the last manual selection. Its disputed
+        // group must still be reachable when stop.md represents the row.
+        desk.send(json!({"action":"pause"}))?;
+        assert_eq!(rows()?, current);
+        let row = &current[0];
+        let detail = passages(&desk, row)?;
+        assert_eq!(detail["complete"], value == &text);
+        if value == &contested {
+            assert_eq!(detail["changes"], json!(["sources/Inbox/indexed.md#L3"]));
+            for token in [&prior[0]["id"], &row["id"]] {
+                assert!(desk.send(json!({"action":"resolve_cause","token":token,"decision":"keep","confirmed":true})).is_err());
+            }
+        } else {
+            assert_ne!(prior[0]["id"], row["id"]);
+            desk.send(json!({"action":"resolve_cause","token":row["id"],"decision":"keep"}))?;
+            // After acceptance either report can still challenge this step.
+            let (file, id, label) = if row["effect"]["id"] == effect {
+                ("indexed.md", &duplicate, "保护 停机")
+            } else {
+                ("stop.md", &effect, EFFECT)
+            };
+            refresh_point(&desk, file, &contested, point(id, label))?;
+            for rebuild in [false, true] {
+                if rebuild {
+                    desk.bridge
+                        .dispatch_current("rebuild_active_vault_index", json!({}))?;
+                }
+                let held = rows()?;
+                assert_eq!(held.as_array().unwrap().len(), 1);
+                assert_eq!(
+                    passages(&desk, &held[0])?["changes"],
+                    json!([format!("sources/Inbox/{file}#L3")])
+                );
+            }
         }
     }
     Ok(())

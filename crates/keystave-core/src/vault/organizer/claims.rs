@@ -12,9 +12,86 @@ use super::{
 use crate::ast::{source_line_bounds, summary_text, CauseStatus, EdgePolarity, ParsedCaseDoc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod history;
+
 type Pair = (String, String);
 type Holds = BTreeMap<Pair, CauseStatus>;
-type Authored = BTreeMap<Pair, Option<String>>;
+// Keep each signed endpoint. The result can be unnumbered even when
+// the cause identifies the original incident, and vice versa.
+type Origins = BTreeSet<String>;
+
+fn nomination(claim: &super::OrganizerCauseReview) -> Origins {
+    claim
+        .incident
+        .iter()
+        .flat_map(|s| s.split('+'))
+        .map(str::to_owned)
+        .collect()
+}
+
+// A dated question keeps a secondary, denial-only lookup key. The
+// prefix prevents two distinct explicit dates matching via this key.
+fn undated_key(scope: Scope, cause: &str, effect: &str) -> String {
+    format!("~{}", incident_key(scope.without_date(), cause, effect))
+}
+
+// Old sidecars stored a dated endpoint alongside its bare peer. Only
+// a wholly undated question can acquire an arbitrary first date. Preserve
+// the original date through an intermediate edit that drops it.
+pub(super) fn renew_nomination(old: &str, new: &str) -> Option<String> {
+    let exact = |key: &str| !key.starts_with('~') && old.split('+').any(|k| k == key);
+    if new.contains('+') {
+        return new
+            .split('+')
+            .any(|key| exact(key) || key.strip_prefix('~') == Some(old))
+            .then(|| new.to_owned());
+    }
+    if old.split('+').any(|k| k.strip_prefix('~') == Some(new)) {
+        return Some(old.to_owned());
+    }
+    if exact(new) {
+        let dated = old.split('+').find(|k| *k != new && !k.starts_with('~'));
+        return Some(dated.map_or_else(|| new.to_owned(), |d| format!("{d}+~{new}")));
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn dated_nominations_cannot_move_between_days_via_an_undated_endpoint() {
+    for old in ["day1+bare", "bare+day1", "day1+~bare"] {
+        let partial = renew_nomination(old, "bare").unwrap();
+        assert_eq!(partial, "day1+~bare");
+        for key in [old, partial.as_str()] {
+            assert!(renew_nomination(key, "day2+~bare").is_none());
+            assert!(renew_nomination(key, "day1+~bare").is_some());
+            assert!(renew_nomination(key, "other").is_none());
+        }
+    }
+    assert!(renew_nomination("bare", "day2+~bare").is_some());
+}
+
+// A nomination predates the two endpoint stamps. Keep each distinct
+// numbered identity, including when just one note specifies a date.
+// A single key retains the historical sidecar representation.
+pub(super) fn nomination_key(scopes: [Scope; 2], labels: (&str, &str)) -> Option<String> {
+    let mut keys = Origins::new();
+    for s in scopes[0].reservations(scopes[1]) {
+        keys.insert(incident_key(s, labels.0, labels.1));
+        if s != s.without_date() {
+            keys.insert(undated_key(s, labels.0, labels.1));
+        }
+    }
+    (!keys.is_empty()).then(|| keys.into_iter().collect::<Vec<_>>().join("+"))
+}
+
+fn signed_origins(stamps: [Option<String>; 2]) -> Origins {
+    stamps
+        .iter()
+        .filter_map(|s| recorded(s.as_deref()).map(str::to_owned))
+        .collect()
+}
+type Authored = BTreeMap<Pair, Origins>;
 type Points = BTreeMap<String, Point>;
 // Indexed by proposed (cause, effect) keys. An ambiguous prior decision
 // still prevents a copy, but cannot identify a unique recipient of evidence.
@@ -398,7 +475,19 @@ impl Vault {
             points.insert(n.id.clone(), Point::new(&n.content, &n.sources));
         }
         let ids = self.claim_locations(&points, &pairs)?;
-        let authored = self.authored_claims(&ids)?;
+        let mut authored = self.authored_claims(&ids)?;
+        // A first nomination can only name two managed endpoints. Avoid
+        // opening queue state for unrelated manual documents.
+        let mut managed = self
+            .db
+            .connection()
+            .prepare_cached("SELECT 1 FROM cause_points WHERE id=?1 OR label=?2 LIMIT 1")?;
+        for (id, point) in &points {
+            if managed.exists(rusqlite::params![id, point.label])? {
+                self.include_pending_reservations(&mut authored)?;
+                break;
+            }
+        }
         let original = self.claim_points(authored.keys())?;
         let mut notes = Reports::new(self, &authored);
         let claims = Claims::new(authored.keys(), &original);
@@ -409,6 +498,134 @@ impl Vault {
             return Err(protected());
         }
         notes.check_reports(&points, &pairs)
+    }
+
+    // A pre-upgrade decision may have no dated checkpoint. Consult the
+    // latest local before-image only as a candidate for a signed origin.
+    // This never restores files or provides positive evidence.
+    pub(super) fn previous_events(&self, path: &str, expected: Option<&str>) -> Option<Events> {
+        let mut latest = self
+            .db
+            .connection()
+            .prepare_cached(
+                "SELECT mutation_id FROM mutation_log WHERE undone=0 AND file_path=?1
+             ORDER BY rowid DESC LIMIT 1",
+            )
+            .ok()?;
+        let id: String = latest.query_row([path], |r| r.get(0)).ok()?;
+        let snapshot = self.db.undoable_mutation(Some(&id)).ok()??;
+        let raw = snapshot
+            .snapshots
+            .iter()
+            .find(|s| s.rel_path == path)?
+            .previous_markdown
+            .as_ref()?;
+        if expected.is_some_and(|hash| super::digest(raw.as_bytes()) != hash) {
+            return None;
+        }
+        let lines: Vec<_> = raw.trim_start_matches('\u{feff}').lines().collect();
+        Some(Events::index(&super::structure::Structure::for_path(
+            &lines, path,
+        )))
+    }
+
+    /// Early nominations omitted the incident if only one endpoint
+    /// specified a date. Trust that date only on the exact original bytes
+    /// and at the checkpoint's own citation. Current evidence is rechecked
+    /// separately before even offering the decision.
+    pub fn organizer_prior_incident(
+        &self,
+        prior: &super::OrganizerState,
+        citation: &str,
+        labels: (&str, &str),
+    ) -> Option<String> {
+        let (path, first, last) = bounds(citation);
+        if path != prior.path() || last == usize::MAX {
+            return None;
+        }
+        let event = self
+            .previous_events(path, Some(prior.source_digest()))?
+            .scope(first, last);
+        if event == event.without_date() {
+            return None;
+        }
+        nomination_key([event, event], labels)
+    }
+
+    fn reservation_queue<T: serde::de::DeserializeOwned>(&self) -> Result<Option<T>> {
+        let dir = self.root().join(".keystave");
+        let path = dir.join("organizer-queue.json");
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        if !meta.is_file()
+            || meta.len() >= 64 * 1024 * 1024
+            || dir.canonicalize()? != self.root().canonicalize()?.join(".keystave")
+        {
+            return Err(protected());
+        }
+        serde_json::from_slice(&std::fs::read(path)?)
+            .map(Some)
+            .map_err(|_| protected())
+    }
+
+    // First nominations have no Markdown row. All tool transports (including
+    // headless MCP and undo) consult the same persisted, denial-only subset
+    // under the project lock. Never accept a path, permission, source text or
+    // positive decision from this file. Only indexed points can match.
+    fn include_pending_reservations(&self, authored: &mut Authored) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Queue {
+            // A missing index denotes the original per-file format.
+            // Explicit null or a malformed index must still fail closed.
+            #[serde(default, deserialize_with = "present")]
+            reviews: Option<Reviews>,
+            files: BTreeMap<String, Task>,
+        }
+        fn present<'de, D: serde::Deserializer<'de>>(
+            d: D,
+        ) -> std::result::Result<Option<Reviews>, D::Error> {
+            serde::Deserialize::deserialize(d).map(Some)
+        }
+        #[derive(serde::Deserialize)]
+        struct Task {
+            #[serde(default)]
+            findings: Vec<Entry>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Reviews {
+            entries: BTreeMap<String, Entry>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            claim: super::OrganizerCauseReview,
+        }
+        let Some(queue) = self.reservation_queue::<Queue>()? else {
+            return Ok(());
+        };
+        let indexed = queue.reviews.is_some();
+        let entries = queue
+            .reviews
+            .into_iter()
+            .flat_map(|r| r.entries.into_values())
+            .chain(
+                queue
+                    .files
+                    .into_values()
+                    .filter(|_| !indexed)
+                    .flat_map(|t| t.findings),
+            );
+        for Entry { claim } in entries {
+            if !claim.suspended && claim.cause.contains("-org-") && claim.effect.contains("-org-") {
+                let origins = nomination(&claim);
+                authored
+                    .entry((claim.effect, claim.cause))
+                    .or_insert(origins);
+            }
+        }
+        Ok(())
     }
 
     fn claim_locations(&self, points: &Points, pairs: &BTreeSet<Pair>) -> Result<Vec<String>> {
@@ -486,18 +703,15 @@ impl Vault {
         // after a correction invalidates the original.
         let mut q = self.db.connection().prepare_cached(
             "WITH candidates(id) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?1))
-             SELECT effect,cause,r.rhs FROM candidates c CROSS JOIN cause_reservations r ON r.effect=c.id OR r.cause=c.id
+             SELECT effect,cause,r.lhs,r.rhs FROM candidates c CROSS JOIN cause_reservations r ON r.effect=c.id OR r.cause=c.id
              UNION ALL
-             SELECT effect,cause,coalesce(h.bound_rhs,h.rhs) FROM candidates c CROSS JOIN cause_proofs h ON h.effect=c.id
+             SELECT effect,cause,coalesce(h.bound_lhs,h.lhs),coalesce(h.bound_rhs,h.rhs) FROM candidates c CROSS JOIN cause_proofs h ON h.effect=c.id
              UNION ALL
-             SELECT effect,cause,coalesce(h.bound_rhs,h.rhs) FROM candidates c CROSS JOIN cause_proofs h ON h.cause=c.id")?;
+             SELECT effect,cause,coalesce(h.bound_lhs,h.lhs),coalesce(h.bound_rhs,h.rhs) FROM candidates c CROSS JOIN cause_proofs h ON h.cause=c.id")?;
         let claims = q
             .query_map([serde_json::to_string(candidates)?], |r| {
-                let proof: Option<String> = r.get(2)?;
-                Ok((
-                    (r.get(0)?, r.get(1)?),
-                    recorded(proof.as_deref()).map(str::to_owned),
-                ))
+                let stamps = [r.get::<_, Option<String>>(2)?, r.get(3)?];
+                Ok(((r.get(0)?, r.get(1)?), signed_origins(stamps)))
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(claims)
@@ -532,7 +746,7 @@ impl Vault {
                 for claim in pending(&path) {
                     claims
                         .entry((claim.effect.clone(), claim.cause.clone()))
-                        .or_insert_with(|| claim.incident.clone());
+                        .or_insert_with(|| nomination(claim));
                 }
             }
         }
@@ -608,21 +822,34 @@ impl<'a> ReportBatch<'a> {
     ) -> bool {
         // Either endpoint can still identify a prior decision after the other
         // note loses its number. Only two matching reports can add evidence.
-        let Some(scope) = [left, right].into_iter().find(|s| s.numbered()) else {
-            return true;
-        };
-        if !left.compatible_report(right) {
-            return true;
+        let mut first = true;
+        for scope in left.reservations(right) {
+            let labels = (summary_text(effect), summary_text(cause));
+            first &= self
+                .scopes
+                .entry(pair(&labels.0, &labels.1))
+                .or_default()
+                .insert(scope);
+            self.hops
+                .push((ids, labels, scope, left.same_incident(right)));
         }
-        let labels = (summary_text(effect), summary_text(cause));
-        let first = self
-            .scopes
-            .entry(pair(&labels.0, &labels.1))
-            .or_default()
-            .insert(scope);
-        self.hops
-            .push((ids, labels, scope, left.same_incident(right)));
         first
+    }
+
+    pub(super) fn reserved(
+        self,
+        vault: &Vault,
+        pending: PendingClaims<'_>,
+    ) -> Result<BTreeSet<Pair>> {
+        let repeats = self.find(
+            &mut Reports::new(vault, &Authored::new()),
+            |a, b| a == b,
+            Some(pending),
+        )?;
+        Ok(repeats
+            .into_keys()
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+            .collect())
     }
 
     pub(super) fn crossings(
@@ -713,6 +940,8 @@ struct Reports<'a> {
     authored: &'a Authored,
     vault: &'a Vault,
     events: BTreeMap<String, Option<Events>>,
+    dated: Option<BTreeMap<String, Vec<Scope>>>,
+    before: BTreeMap<String, Option<Events>>,
 }
 
 fn recorded(stamp: Option<&str>) -> Option<&str> {
@@ -734,7 +963,42 @@ impl<'a> Reports<'a> {
             vault,
             authored,
             events: BTreeMap::new(),
+            dated: None,
+            before: BTreeMap::new(),
         }
+    }
+
+    // Read only structured event hashes, lazily, once per batch. The
+    // indexed pair and the original Markdown signature must still match.
+    fn checkpoint_dates(&mut self) -> &BTreeMap<String, Vec<Scope>> {
+        #[derive(serde::Deserialize)]
+        struct Queue {
+            files: BTreeMap<String, Task>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Task {
+            #[serde(default)]
+            state: Dates,
+        }
+        #[derive(Default, serde::Deserialize)]
+        #[serde(default)]
+        struct Dates {
+            events: BTreeMap<String, Scope>,
+            dated_events: BTreeMap<String, Scope>,
+        }
+        self.dated.get_or_insert_with(|| {
+            let mut out = BTreeMap::<String, Vec<Scope>>::new();
+            if let Ok(Some(queue)) = self.vault.reservation_queue::<Queue>() {
+                for task in queue.files.into_values() {
+                    for (id, s) in task.state.events.into_iter().chain(task.state.dated_events) {
+                        if s.numbered() && s != s.without_date() {
+                            out.entry(id).or_default().push(s);
+                        }
+                    }
+                }
+            }
+            out
+        })
     }
 
     // An observation in a second report may already own a continuation.
@@ -764,21 +1028,22 @@ impl<'a> Reports<'a> {
             |notes, labels| {
                 let mut seen = BTreeSet::new();
                 for (x, y) in reports.get(labels).into_iter().flatten() {
-                    let first = x
-                        .sources
-                        .iter()
-                        .map(|s| notes.scope(s))
-                        .filter(|s| s.numbered())
-                        .collect::<BTreeSet<_>>();
-                    if y.sources.is_empty() {
-                        seen.extend(first);
-                    } else {
-                        seen.extend(
-                            y.sources
-                                .iter()
-                                .map(|s| notes.scope(s))
-                                .filter(|s| first.contains(s)),
-                        );
+                    let mut scopes = |p: &Point| {
+                        p.sources
+                            .iter()
+                            .map(|s| notes.scope(s))
+                            .collect::<BTreeSet<_>>()
+                    };
+                    let a = scopes(x);
+                    let b = scopes(y);
+                    for (these, peers) in [(&a, &b), (&b, &a)] {
+                        seen.extend(these.iter().copied().filter(|s| {
+                            s.numbered()
+                                && !s.ambiguous()
+                                && (peers.is_empty()
+                                    || peers.contains(s)
+                                    || peers.iter().any(|p| s.reservations(*p).any(|r| r == *s)))
+                        }));
                     }
                 }
                 seen
@@ -792,20 +1057,35 @@ impl<'a> Reports<'a> {
     }
 
     // A signature binds the original ordered labels and incident even when
-    // one of the reports has since been replaced. For unstamped claims both
-    // original observations must still refer to the same numbered incident.
+    // one of the reports has since been replaced. Without a signature use
+    // the same conservative reservation rule on the original citations.
     fn numbered(
         &mut self,
         labels: &[&Pair],
         pending: Option<PendingClaims<'_>>,
-        mut requested: impl FnMut(&mut Self, &Pair) -> BTreeSet<Scope>,
+        requested: impl FnMut(&mut Self, &Pair) -> BTreeSet<Scope>,
     ) -> Result<Incidents> {
-        let claims = self.vault.report_candidates(labels, pending)?;
+        let mut claims = self.vault.report_candidates(labels, pending)?;
+        for (pair, origins) in self.authored {
+            claims
+                .entry(pair.clone())
+                .or_insert_with(|| origins.clone());
+        }
         let points = self.vault.claim_points(claims.keys())?;
+        Ok(self.match_incidents(claims, &points, true, requested))
+    }
+
+    fn match_incidents(
+        &mut self,
+        claims: Authored,
+        points: &Points,
+        reserve: bool,
+        mut requested: impl FnMut(&mut Self, &Pair) -> BTreeSet<Scope>,
+    ) -> Incidents {
         let mut incidents = HashMap::new();
         let mut keys = HashMap::new();
         let mut matched = Incidents::new();
-        for ((e, c), incident) in claims {
+        for ((e, c), origins) in claims {
             let Some((effect, cause)) = points.get(&e).zip(points.get(&c)) else {
                 continue;
             };
@@ -816,30 +1096,117 @@ impl<'a> Reports<'a> {
             if scopes.is_empty() {
                 continue;
             }
-            let event = if let Some(expected) = incident.as_deref() {
+            // A cross-note question survives a missing date. Local
+            // observations still require an exact incident to coalesce.
+            let reserve = reserve
+                && cause
+                    .sources
+                    .first()
+                    .zip(effect.sources.first())
+                    .is_some_and(|(a, b)| bounds(a).0 != bounds(b).0);
+            let events: BTreeSet<_> = if !origins.is_empty() {
                 let signed = keys
-                    .entry((&cause.content, &effect.content))
+                    .entry((&cause.content, &effect.content, reserve))
                     .or_insert_with(|| {
-                        scopes
-                            .iter()
-                            .map(|&s| (incident_key(s, &cause.content, &effect.content), s))
-                            .collect::<HashMap<_, _>>()
+                        let mut indexed = HashMap::<String, Vec<Scope>>::new();
+                        for &s in scopes.iter() {
+                            let key = incident_key(s, &cause.content, &effect.content);
+                            indexed.entry(key.clone()).or_default().push(s);
+                            if reserve {
+                                let partial = if s == s.without_date() {
+                                    format!("~{key}")
+                                } else {
+                                    incident_key(s.without_date(), &cause.content, &effect.content)
+                                };
+                                indexed.entry(partial).or_default().push(s);
+                            }
+                        }
+                        indexed
                     });
-                signed.get(expected).copied()
+                let mut hits: BTreeSet<_> = origins
+                    .iter()
+                    .filter_map(|key| signed.get(key))
+                    .flatten()
+                    .copied()
+                    .collect();
+                // Old receipts encode the complete date. Recover a less
+                // specific reservation only from a scope that still verifies
+                // against one of the original endpoint stamps.
+                if reserve
+                    && !origins.iter().any(|k| k.starts_with('~'))
+                    && (origins.len() > 1
+                        || hits.is_empty() && scopes.iter().any(|s| *s == s.without_date()))
+                {
+                    let verified = |s: &Scope| {
+                        *s != s.without_date()
+                            && origins.contains(&incident_key(*s, &cause.content, &effect.content))
+                    };
+                    let dated = [cause, effect]
+                        .into_iter()
+                        .filter_map(|p| p.sources.first())
+                        .map(|src| self.scope(src))
+                        .find(verified)
+                        .or_else(|| {
+                            let dates = self.checkpoint_dates();
+                            [&c, &e]
+                                .into_iter()
+                                .filter_map(|id| dates.get(id))
+                                .flatten()
+                                .copied()
+                                .find(verified)
+                        });
+                    let dated = dated.or_else(|| {
+                        [cause, effect]
+                            .into_iter()
+                            .filter_map(|p| p.sources.first())
+                            .find_map(|src| {
+                                let now = self.scope(src);
+                                if now != now.without_date() || !scopes.contains(&now) {
+                                    return None;
+                                }
+                                let (path, first, last) = bounds(src);
+                                let s = self
+                                    .before
+                                    .entry(path.into())
+                                    .or_insert_with(|| self.vault.previous_events(path, None))
+                                    .as_ref()?
+                                    .scope(first, last);
+                                (verified(&s) && s.without_date() == now).then_some(s)
+                            })
+                    });
+                    if let Some(s) = dated {
+                        // A bare signature cannot override its dated peer.
+                        hits.retain(|other| !other.conflicts(s));
+                        if scopes.contains(&s.without_date()) {
+                            hits.insert(s.without_date());
+                        }
+                    }
+                }
+                hits
             } else if let Some((x, y)) = effect.sources.first().zip(cause.sources.first()) {
                 let old = self.scope(x);
-                (scopes.contains(&old) && old.same_incident(self.scope(y))).then_some(old)
+                let other = self.scope(y);
+                old.reservations(other)
+                    .flat_map(|s| {
+                        scopes.iter().copied().filter(move |r| {
+                            s == *r
+                                || reserve
+                                    && s.without_date() == r.without_date()
+                                    && !s.conflicts(*r)
+                        })
+                    })
+                    .collect()
             } else {
-                None
+                continue;
             };
-            if let Some(event) = event {
+            for event in events {
                 matched
                     .entry(((effect.label.clone(), cause.label.clone()), event))
                     .or_default()
-                    .push((e, c));
+                    .push((e.clone(), c.clone()));
             }
         }
-        Ok(matched)
+        matched
     }
 
     fn scope(&mut self, src: &str) -> Scope {
@@ -869,11 +1236,12 @@ impl<'a> Reports<'a> {
     ) -> bool {
         // Prefer the recorded incident. The author can now describe a
         // different event or have removed that passage entirely.
-        if let Some(expected) = self.authored[pair].as_deref() {
+        let origins = &self.authored[pair];
+        if !origins.is_empty() {
             let mut signed = |src: &String| {
                 let scope = self.scope(src);
                 scope.numbered()
-                    && incident_key(scope, &prior[1].content, &prior[0].content) == expected
+                    && origins.contains(&incident_key(scope, &prior[1].content, &prior[0].content))
             };
             return (0..2).all(|i| {
                 matched[i] || inputs[i].is_some_and(|n| n.sources.iter().any(&mut signed))

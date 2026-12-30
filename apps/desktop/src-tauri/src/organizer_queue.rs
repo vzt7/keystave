@@ -555,7 +555,7 @@ impl Queue {
                     }
                     ReviewRow::Cause(f) => f
                         .clone()
-                        .with_reports(vault.context("No project")?)?
+                        .with_reports(vault.context("No project")?, self)?
                         .row(self, &mut probes),
                     ReviewRow::Overlap(path, task) => {
                         json!({"path":path,"reason":"overlap","id":task.overlap_id(path)})
@@ -628,22 +628,28 @@ impl Queue {
         let via = refs("via").next();
         let current = (!row["via"].is_null()).then_some(endpoints);
         let mut notes = BTreeMap::new();
-        let evidence = vault.organizer_review_evidence(effect, cause, current, |path| {
-            if !path.starts_with("sources/") || !paths.contains(path) {
-                return None;
-            }
-            let mut raw = String::new();
-            let digest = read_note(&self.root, path, Some(&mut raw)).ok()?;
-            if current.is_none()
-                && !row["id"].is_null()
-                && self.authorized_peer(path)?.source_digest() != digest
-            {
-                return None;
-            }
-            let raw: std::rc::Rc<str> = raw.into();
-            notes.insert(path.to_owned(), raw.clone());
-            Some(raw)
-        })?;
+        let evidence = vault.organizer_review_evidence_at(
+            effect,
+            cause,
+            current,
+            row["statement"].as_str(),
+            |path| {
+                if !path.starts_with("sources/") || !paths.contains(path) {
+                    return None;
+                }
+                let mut raw = String::new();
+                let digest = read_note(&self.root, path, Some(&mut raw)).ok()?;
+                if current.is_none()
+                    && !row["id"].is_null()
+                    && self.authorized_peer(path)?.source_digest() != digest
+                {
+                    return None;
+                }
+                let raw: std::rc::Rc<str> = raw.into();
+                notes.insert(path.to_owned(), raw.clone());
+                Some(raw)
+            },
+        )?;
         let mut changes = evidence.changes;
         if let Some(change) = row["change"].as_str() {
             changes.insert(change.to_owned());
@@ -657,7 +663,11 @@ impl Queue {
             .chain(row["statement"].as_str())
             .chain(endpoints)
             .chain(via);
-        let mut complete = evidence.complete && (current.is_none() || via.is_some());
+        // A pending statement with a dissenting duplicate cannot be
+        // accepted by confirming only the positive author's passages.
+        let mut complete = evidence.complete
+            && (current.is_none() || via.is_some())
+            && !(row["statement"].is_string() && row["change"].is_string());
         let mut passages = BTreeMap::new();
         let mut seen = BTreeSet::new();
         for (s, critical) in required
@@ -1091,8 +1101,9 @@ impl Queue {
         let task = self.progress.files.get_mut(&path).context("Missing task")?;
         self.progress.linking.reset_plan();
         task.completed.clone_from(&task.digest);
-        // A corroboration can finish without a graph or file mutation.
-        if state.has_deferred_reports() {
+        // A new checkpoint can verify an old observation even when
+        // neither the source nor the graph changed during extraction.
+        if state != task.state || state.has_deferred_reports() {
             self.progress.reviews.checked = None;
         }
         task.state = state;
@@ -1890,6 +1901,44 @@ mod tests {
         let mut q = Queue::open(&p.home, &relocated, "project", "provider").unwrap();
         assert!(!q.enabled());
         assert!(q.poll(true).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_new_checkpoint_expires_a_history_check_at_the_same_project_revision() -> Result<()> {
+        let p = Project::new();
+        let mut vault = Vault::init_bare(&p.root)?;
+        let mut q = p.enabled();
+        p.write("Inbox/stop.md", "保护停机。");
+        q.poll(true)?;
+        let job = start(&mut q);
+        let result = vault.apply_organizer(
+            &job.path,
+            &job.content,
+            &job.state,
+            serde_json::from_value(json!({"nodes":[
+                {"key":"stop","kind":"fact","content":"保护停机","line_start":1,"line_end":1}
+            ]}))?,
+        )?;
+        // A failed history check can already be cached for these exact
+        // files and graph. Only the authenticated extraction changes.
+        q.refresh_reviews(&mut vault)?;
+        let revision = vault.db().project_revision()?;
+        assert_eq!(
+            q.progress.reviews.checked,
+            Some((revision.graph, revision.files))
+        );
+        assert!(!result.state.has_deferred_reports());
+        q.complete(&job.token, result.state, vec![], 1, 0, vec![])?;
+        assert!(q.progress.reviews.checked.is_none());
+        drop(q);
+        let mut next = p.open();
+        assert!(next.progress.reviews.checked.is_none());
+        next.refresh_reviews(&mut vault)?;
+        assert_eq!(
+            next.progress.reviews.checked,
+            Some((revision.graph, revision.files))
+        );
+        Ok(())
     }
 
     #[test]

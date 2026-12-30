@@ -20,7 +20,7 @@ pub enum CorrectionDecision {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrganizerCorrection {
-    from: String,
+    pub(super) from: String,
     target: String,
     decision: CorrectionDecision,
     line_start: usize,
@@ -45,7 +45,7 @@ pub struct OrganizerCauseReview {
     #[serde(default)]
     pub deferred: bool,
     pub revision: String,
-    /// Shared numbered event at verification, even if the citations later move.
+    /// Distinct numbered endpoints at verification, even if citations later move.
     /// This identifies a pending question and grants no authority to answer it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incident: Option<String>,
@@ -158,16 +158,7 @@ impl Changes {
             .next()
             .is_some_and(|((k, _), _)| k == id)
     }
-    pub fn collect(
-        vault: &Vault,
-        scope: &OrganizerEvidence<'_>,
-        context: &BTreeMap<&str, &OrganizerContextNode>,
-        aliases: &BTreeMap<&str, String>,
-        verified: &Verified,
-        state: &OrganizerState,
-        source: (&[&str], &super::SourceLines),
-    ) -> Result<Self> {
-        let (lines, sections) = source;
+    pub fn load(vault: &Vault, state: &OrganizerState) -> Result<Self> {
         let mut changes = Self::default();
         // Only claims touching this note. Keep the directed pair and its
         // evidence together throughout reconciliation and staging.
@@ -195,6 +186,20 @@ impl Changes {
                 );
             }
         }
+        Ok(changes)
+    }
+
+    pub fn collect(
+        mut changes: Self,
+        vault: &Vault,
+        scope: &OrganizerEvidence<'_>,
+        context: &BTreeMap<&str, &OrganizerContextNode>,
+        aliases: &BTreeMap<&str, String>,
+        evidence: (&Verified, &OrganizerState),
+        source: (&[&str], &super::SourceLines),
+    ) -> Result<Self> {
+        let (verified, state) = evidence;
+        let (lines, sections) = source;
         if verified.same_note && scope.corrections.is_empty() && state.denials.is_empty() {
             // Repeated reports still need their directed assertion checked,
             // even when no owned point needs correction.

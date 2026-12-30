@@ -68,7 +68,9 @@ impl Vault {
         Ok(self
             .db
             .connection()
-            .prepare_cached("SELECT count(*) FROM cause_proofs WHERE blocked != 0")?
+            .prepare_cached(
+                "SELECT count(*) FROM cause_proofs WHERE blocked != 0 AND blocked & 4 = 0",
+            )?
             .query_row([], |row| row.get(0))?)
     }
 
@@ -85,7 +87,7 @@ impl Vault {
         let mut query = self.db.connection().prepare_cached(
             "SELECT p.effect,p.cause FROM json_each(?1) j CROSS JOIN cause_proofs p
              ON p.effect=json_extract(j.value,'$[0]') AND p.cause=json_extract(j.value,'$[1]')
-             WHERE p.blocked != 0",
+             WHERE p.blocked != 0 AND p.blocked & 4 = 0",
         )?;
         let rows = query.query_map([serde_json::to_string(&pairs)?], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -113,7 +115,7 @@ impl Vault {
             "SELECT p.effect,p.cause,p.lhs,p.rhs,p.blocked,coalesce(i.path,'')
              FROM cause_proofs p LEFT JOIN cause_points i
              ON i.id=CASE WHEN p.blocked & 1 != 0 THEN p.cause ELSE p.effect END
-             WHERE p.blocked != 0 ORDER BY p.effect,p.cause LIMIT ?1 OFFSET ?2",
+             WHERE p.blocked != 0 AND p.blocked & 4 = 0 ORDER BY p.effect,p.cause LIMIT ?1 OFFSET ?2",
         )?;
         let mut rows = query.query([limit, offset])?;
         let mut out = Vec::new();
@@ -131,7 +133,7 @@ impl Vault {
     ) -> Result<Option<OrganizerCauseReview>> {
         let mut query = self.db.connection().prepare_cached(
             "SELECT effect,cause,lhs,rhs,blocked FROM cause_proofs
-             WHERE effect=?1 AND cause=?2 AND blocked != 0",
+             WHERE effect=?1 AND cause=?2 AND blocked != 0 AND blocked & 4 = 0",
         )?;
         let mut rows = query.query([effect, cause])?;
         rows.next()?.map(projection).transpose()

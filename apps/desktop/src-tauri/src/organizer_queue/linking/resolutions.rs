@@ -21,6 +21,10 @@ pub(crate) struct Reviews {
     pub(in crate::organizer_queue) checked: Option<(u64, u64)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     observed: BTreeMap<String, String>,
+    // Same incident, different original node IDs. Never discard the
+    // original findings: undo or a corrected source can separate them.
+    #[serde(default)]
+    aliases: Option<BTreeMap<String, String>>,
     #[serde(skip)]
     migrate: bool,
 }
@@ -78,7 +82,11 @@ impl Reviews {
             .collect();
         for k in moved {
             let f = self.remove(&k).unwrap();
-            if let Some(updated) = Finding::current(vault, remap(&f.owner), f.claim)? {
+            if let Some(mut updated) = Finding::current(vault, remap(&f.owner), f.claim)? {
+                updated.dispute = f.dispute.and_then(|s| {
+                    let (path, anchor) = s.rsplit_once('#')?;
+                    Some(format!("{}#{anchor}", remap(path)))
+                });
                 self.insert(updated);
             }
         }
@@ -110,6 +118,10 @@ impl Reviews {
         self.entries.insert(k, f);
     }
 
+    fn alias(&self, k: &str) -> Option<&String> {
+        self.aliases.as_ref()?.get(k)
+    }
+
     fn affected(&self, path: &str) -> impl Iterator<Item = &Finding> {
         self.by_source
             .get(path)
@@ -135,20 +147,37 @@ impl Reviews {
             .map(|v| v.organizer_projected_subset(deferred))
             .transpose()?
             .unwrap_or_default();
+        // Pausing can limit the list to the last manual selection. Keep
+        // its grouped question visible even when a different, uncontested
+        // member represents it. This grants no additional source access.
+        let selected_groups: BTreeSet<_> = self
+            .aliases
+            .iter()
+            .flatten()
+            .filter_map(|(id, group)| {
+                let member = self.entries.get(id)?;
+                (id != group
+                    && q.visible(&member.owner)
+                    && q.authorized_peer(&member.owner).is_some())
+                .then_some(group)
+            })
+            .collect();
         // A new directed statement after a previous non-causal decision
         // is actionable even if no other provider batch runs.
-        for f in self.entries.values() {
+        for (k, f) in &self.entries {
+            if self.alias(k).is_some() {
+                continue;
+            }
             if f.claim.deferred
                 && projected.contains(&(f.claim.effect.clone(), f.claim.cause.clone()))
             {
                 continue;
             }
-            if let Some(task) = q
-                .progress
-                .files
-                .get(&f.owner)
-                .filter(|t| q.visible(&f.owner) && t.blocked.is_none())
-            {
+            if let Some(task) = q.progress.files.get(&f.owner).filter(|t| {
+                t.blocked.is_none()
+                    && (q.visible(&f.owner)
+                        || selected_groups.contains(k) && q.authorized_peer(&f.owner).is_some())
+            }) {
                 rows.push((task.reviewed_at_ms, ReviewRow::Cause(f)));
             }
         }
@@ -165,6 +194,8 @@ pub(crate) struct Finding {
     #[serde(default)]
     ticket: String,
     pub(super) claim: OrganizerCauseReview,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dispute: Option<String>,
     paths: [String; 2],
     // Only bounded extracted point labels and citations, never the note.
     endpoints: [Value; 2],
@@ -269,14 +300,48 @@ impl Finding {
 
     // Report availability can change without a new queue checkpoint.
     // Bind only live citations for the named pair, for both types of hold.
-    pub(crate) fn with_reports(mut self, vault: &Vault) -> Result<Self> {
+    pub(crate) fn with_reports(mut self, vault: &Vault, q: &Queue) -> Result<Self> {
         let statement = self.citation().filter(|_| !self.claim.suspended);
+        let k = self.key();
+        let cause = self.endpoints[1]["sources"][0].clone();
         if let Some(sources) = self.endpoints[0]["sources"].as_array_mut() {
             sources.truncate(1);
             if let Some(src) =
                 statement.filter(|src| sources.first().and_then(Value::as_str) != Some(src))
             {
                 sources.push(Value::String(src));
+            }
+            let reviews = &q.progress.reviews;
+            for (id, owner) in reviews.aliases.iter().flatten() {
+                if owner != &k || owner == id {
+                    continue;
+                }
+                let Some(other) = reviews.entries.get(id) else {
+                    continue;
+                };
+                // Include an edited copy while it awaits extraction. Its
+                // pending checkpoint must expire the entire group's token.
+                if other.paths.iter().any(|p| q.recorded_peer(p).is_none()) {
+                    continue;
+                }
+                // Identical text restored after another extraction does
+                // not make a consumed or expired group token valid again.
+                self.ticket.push(':');
+                self.ticket.push_str(&other.ticket);
+                if self.dispute.is_none() {
+                    self.dispute.clone_from(&other.dispute);
+                }
+                for citation in other
+                    .endpoints
+                    .iter()
+                    .filter_map(|n| n["sources"][0].as_str().map(str::to_owned))
+                    .chain(other.citation())
+                {
+                    let src = Value::String(citation);
+                    if !sources.contains(&src) && cause != src {
+                        sources.push(src);
+                    }
+                }
             }
             for s in vault.organizer_supporting_sources(&self.claim.effect, &self.claim.cause)? {
                 sources.push(Value::String(s));
@@ -309,7 +374,7 @@ impl Finding {
         let (change, statement) = if c.suspended {
             (self.citation(), None)
         } else {
-            (None, self.citation())
+            (self.dispute.clone(), self.citation())
         };
         let evidence = if c.summary.is_empty() {
             (c.line_start != 0).then(|| format!("{path}#L{}", c.line_start))
@@ -337,6 +402,7 @@ impl Finding {
             },
             owner,
             claim,
+            dispute: None,
             paths: [a, b],
             endpoints: [effect, cause],
             versions,
@@ -345,10 +411,28 @@ impl Finding {
 }
 
 impl Queue {
+    #[cfg(test)]
+    pub(crate) fn test_merge_reviews(&mut self, prior: Option<Reviews>) -> Result<Reviews> {
+        let mut taken = Reviews::default();
+        let reviews = &mut self.progress.reviews;
+        if let Some(old) = prior {
+            for f in old.entries.into_values() {
+                reviews.insert(f);
+            }
+            reviews.aliases = None;
+        } else {
+            taken = std::mem::take(reviews);
+        }
+        self.persist()?;
+        Ok(taken)
+    }
+
     pub(crate) fn refresh_reviews(&mut self, vault: &mut Vault) -> Result<()> {
         let mut revision = vault.db().project_revision()?;
         let checked = self.progress.reviews.checked;
-        if checked == Some((revision.graph, revision.files)) {
+        if checked == Some((revision.graph, revision.files))
+            && self.progress.reviews.aliases.is_some()
+        {
             return Ok(());
         }
         let reopened = checked.is_none_or(|(graph, _)| graph != revision.graph)
@@ -362,8 +446,25 @@ impl Queue {
             self.progress.verify_history(vault)?;
             revision = vault.db().project_revision()?;
         }
+        let reviews = &self.progress.reviews;
+        let mut nominations: Vec<_> = reviews
+            .entries
+            .values()
+            .filter(|f| !f.claim.suspended)
+            .collect();
+        nominations.sort_by_key(|f| (f.token(self).is_none(), f.dispute.is_some()));
+        let aliases = vault
+            .organizer_review_aliases(nominations.into_iter().map(|f| &f.claim))?
+            .into_iter()
+            .map(|((e, c), (a, b))| (key(&e, &c), key(&a, &b)))
+            .collect();
+        let changed = reviews.aliases.as_ref() != Some(&aliases);
+        self.progress.reviews.aliases = Some(aliases);
         self.progress.reviews.checked = Some((revision.graph, revision.files));
-        if reopened || verify {
+        if reopened
+            || verify
+            || changed && !self.untrusted_progress && !self.progress.reviews.entries.is_empty()
+        {
             self.persist()?;
         }
         Ok(())
@@ -393,7 +494,9 @@ impl Queue {
             .reviews
             .affected(path)
             .filter(|f| {
-                !f.claim.suspended && f.paths.iter().all(|p| self.recorded_peer(p).is_some())
+                !f.claim.suspended
+                    && self.progress.reviews.alias(&f.key()).is_none()
+                    && f.paths.iter().all(|p| self.recorded_peer(p).is_some())
             })
             .map(|f| &f.claim)
             .collect()
@@ -590,15 +693,31 @@ impl Queue {
             }
             // With changed text, only a recorded incident can identify the
             // original question. Core rechecks both points and the statement.
-            if !f.claim.suspended
-                && revised
-                && (f.claim.incident.is_none()
-                    || affected().any(|id| result.state.passage_revision(id).is_none()))
-            {
-                obsolete.push(k);
-                continue;
-            }
             let mut claim = f.claim.clone();
+            if !claim.suspended && revised {
+                if claim.incident.is_none() {
+                    claim.incident = f
+                        .paths
+                        .iter()
+                        .position(|p| p == prior.path())
+                        .and_then(|i| {
+                            vault.organizer_prior_incident(
+                                prior,
+                                f.endpoints[i]["sources"][0].as_str()?,
+                                (
+                                    f.endpoints[1]["content"].as_str()?,
+                                    f.endpoints[0]["content"].as_str()?,
+                                ),
+                            )
+                        });
+                }
+                if claim.incident.is_none()
+                    || affected().any(|id| result.state.passage_revision(id).is_none())
+                {
+                    obsolete.push(k);
+                    continue;
+                }
+            }
             if claim.suspended
                 && (revised
                     || (f.owner == prior.path()
@@ -623,7 +742,36 @@ impl Queue {
         // ordering. Neither may see its old self as a competing decision.
         let mut renewed = Vec::new();
         let mut new = Vec::new();
-        for (k, claim) in incoming {
+        // A pending duplicate remains an evidence source. Revalidate it
+        // without treating its own group as a competing nomination.
+        let copies: BTreeSet<_> = reviews
+            .aliases
+            .iter()
+            .flatten()
+            .filter(|(k, owner)| k != owner && reviews.entries.contains_key(*owner))
+            .flat_map(|(k, owner)| [k.clone(), owner.clone()])
+            .collect();
+        for (k, (owner, mut c)) in incoming {
+            if !c.suspended && copies.contains(&k) && reviews.remove(&k).is_some() {
+                let dispute = vault.organizer_nomination_dispute(&c)?;
+                if dispute.is_none() {
+                    let Some(([_, anchor], incident)) = vault
+                        .organizer_nominations(std::iter::once(&c), None)?
+                        .remove(&(c.effect.clone(), c.cause.clone()))
+                    else {
+                        continue;
+                    };
+                    c.incident = incident;
+                    (c.line_start, c.line_end) =
+                        keystave_core::vault::source_line_bounds(&anchor, usize::MAX)?;
+                }
+                if let Some(mut f) = Finding::current(vault, owner, c)? {
+                    f.dispute = dispute;
+                    reviews.insert(f);
+                }
+                continue;
+            }
+            let claim = (owner, c);
             if reviews.remove(&k).is_some() {
                 renewed.push(claim);
             } else {
@@ -651,15 +799,19 @@ impl Queue {
             .reviews
             .entries
             .get(&key(effect, cause))
-            .filter(|f| f.claim.effect == effect && f.claim.cause == cause)
+            .filter(|f| {
+                f.claim.effect == effect
+                    && f.claim.cause == cause
+                    && self.progress.reviews.alias(&f.key()).is_none()
+            })
         {
-            return Ok(Some(f.clone().with_reports(vault)?));
+            return Ok(Some(f.clone().with_reports(vault, self)?));
         }
         let Some(claim) = vault.organizer_projected_review(effect, cause)? else {
             return Ok(None);
         };
         Finding::current(vault, String::new(), claim)?
-            .map(|f| f.with_reports(vault))
+            .map(|f| f.with_reports(vault, self))
             .transpose()
     }
 
@@ -679,9 +831,9 @@ impl Queue {
                 .get(&key(&claim.effect, &claim.cause))
                 .filter(|f| f.claim.deferred)
             {
-                rows.push(f.clone().with_reports(vault)?.row(self, probes));
+                rows.push(f.clone().with_reports(vault, self)?.row(self, probes));
             } else if let Some(f) = Finding::current(vault, owner, claim)? {
-                rows.push(f.with_reports(vault)?.row(self, probes));
+                rows.push(f.with_reports(vault, self)?.row(self, probes));
             }
         }
         Ok(rows)
@@ -862,11 +1014,22 @@ impl Queue {
             })
             .collect::<Result<_>>()?;
         let pair = Pair::new(f.claim.effect.clone(), f.claim.cause.clone(), &f.versions);
-        let next =
-            vault.resolve_organizer_review(&states, &f.versions, (f.claim, keep), &|path| {
-                self.pending_for(path)
-            })?;
         let k = pair.key();
+        let reviews = &self.progress.reviews;
+        let reports: Vec<_> = reviews
+            .aliases
+            .iter()
+            .flatten()
+            .filter(|(id, owner)| **owner == k && id != owner)
+            .filter_map(|(id, _)| reviews.entries.get(id)?.citation())
+            .collect();
+        let next = vault.resolve_organizer_review_with_reports(
+            &states,
+            &f.versions,
+            (f.claim, keep),
+            &|path| self.pending_for(path),
+            &reports,
+        )?;
         for (path, state) in next {
             self.progress
                 .files
@@ -877,6 +1040,7 @@ impl Queue {
         self.progress.reviews.remove(&k);
         self.progress.linking.decided.insert(k, pair.revision);
         self.progress.linking.reset_plan();
+        self.refresh_reviews(vault)?;
         self.persist()
     }
 }

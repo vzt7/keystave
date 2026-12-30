@@ -135,6 +135,7 @@ pub(super) struct Cases {
     pub records: super::super::mutations::CauseRecords,
     pub nodes: BTreeMap<String, (String, AstNode)>,
     pub adjudicated: BTreeSet<(String, String)>,
+    pub dated_events: BTreeMap<String, super::occurrences::Scope>,
     pub witnesses: BTreeMap<(String, String), [String; 2]>,
     /// Verified live citations that differ from the authored locations.
     pub(super) observations: BTreeMap<String, String>,
@@ -245,7 +246,9 @@ impl Cases {
             if old.content != node.content {
                 changed.push(&node.id);
             }
-            if old.sources != node.sources {
+            // Removing a duplicate proof can leave a shadow or an opposing
+            // verdict in another case. Reconcile it in this write as on open.
+            if old.sources != node.sources || self.records.inactive.contains_key(&node.id) {
                 if let Some((path, _)) = node.sources.first().and_then(|s| s.rsplit_once('#')) {
                     moved.insert(path.to_owned());
                 }

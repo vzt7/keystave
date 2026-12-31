@@ -1169,3 +1169,59 @@ fn read_only_projects_reject_creates_trash_and_imports_before_touching_disk() {
         before["overview"]["recent_mutations"]
     );
 }
+
+#[test]
+fn desktop_restart_never_reselects_an_unrelated_project_for_cli_or_mcp() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let active = temp.path().join("active");
+    for root in [temp.path().join("other"), active.clone()] {
+        keystave_core::Vault::init_bare(&root).unwrap();
+        let summary = keystave_core::register_project_in_home(&home, &root).unwrap();
+        keystave_core::update_active_project_id_in_home(&home, &summary.project_id).unwrap();
+    }
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    fs::rename(&active, temp.path().join("moved")).unwrap();
+    for replaced in [false, true] {
+        if replaced {
+            keystave_core::Vault::init_bare(&active).unwrap();
+        }
+        let bridge = TauriHostBridge::open_workspace(home.clone(), None, 640, 360).unwrap();
+        assert!(bridge
+            .with_controller(|wb| Ok(wb.active_project_root().is_none()))
+            .unwrap());
+        assert_eq!(fs::read(&tray).unwrap(), before);
+    }
+}
+
+#[test]
+fn desktop_switch_and_external_poll_reject_a_replaced_project() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let a = tmp.path().join("active");
+    let b = tmp.path().join("other");
+    let bridge = TauriHostBridge::open_workspace(home.clone(), Some(&a), 640, 360).unwrap();
+    keystave_core::Vault::init_bare(&b).unwrap();
+    let id = keystave_core::register_project_in_home(&home, &b)
+        .unwrap()
+        .project_id;
+    let replacement = fs::read(a.join(".keystave/project.json")).unwrap();
+    fs::write(b.join(".keystave/project.json"), &replacement).unwrap();
+    let registry = fs::read(home.join("projects.json")).unwrap();
+    let tray = fs::read(home.join("tray-config.json")).unwrap();
+    assert!(TauriHostBridge::open_workspace(home.clone(), Some(&b), 640, 360).is_err());
+    assert_eq!(fs::read(home.join("projects.json")).unwrap(), registry);
+    assert_eq!(fs::read(home.join("tray-config.json")).unwrap(), tray);
+    keystave_core::update_active_project_id_in_home(&home, &id).unwrap();
+    bridge
+        .with_controller(|wb| {
+            let original = wb.active_project_id.clone();
+            assert!(wb.switch_project(&id).is_err());
+            wb.snapshot_revisions()?;
+            assert_eq!(wb.active_project_id, original);
+            assert_eq!(wb.active_project_root().unwrap(), a.canonicalize()?);
+            Ok(())
+        })
+        .unwrap();
+}

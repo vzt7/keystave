@@ -715,6 +715,48 @@ mod tests {
     }
 
     #[test]
+    fn http_confirmation_cannot_follow_a_desktop_project_switch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        let server = server(&a);
+        let call = |params: &Value| {
+            let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":params});
+            let reply = server.respond(&request(
+                &[
+                    ("Host", "127.0.0.1:4319"),
+                    ("Authorization", "Bearer ks_test_token_0123456789abcdef0123"),
+                ],
+                &rpc.to_string(),
+            ));
+            assert_eq!(reply.status, 200);
+            serde_json::from_slice::<Value>(&reply.body).unwrap()
+        };
+        let mut params = json!({
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{}}}
+            },
+            "name":"keystave_upsert",
+            "arguments":{"case_id":"scope-test","nodes":[{"id":"probe","kind":"fact","content":"test"}]}
+        });
+        let asked = call(&params);
+        assert_eq!(asked["result"]["resultType"], "input_required", "{asked}");
+        server
+            .bridge
+            .dispatch_ipc_command("open_or_init_project_directory", json!({"path":b}))
+            .unwrap();
+        params["requestState"] = asked["result"]["requestState"].clone();
+        params["inputResponses"] =
+            json!({"keystave_confirm":{"action":"accept","content":{"confirm":true}}});
+        let refused = call(&params);
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+        for root in [&a, &b] {
+            assert!(!root.join(".keystave/cases/scope-test.md").exists());
+        }
+    }
+
+    #[test]
     fn live_loopback_http_multi_turn_agentic_session_with_confirm_writes() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 

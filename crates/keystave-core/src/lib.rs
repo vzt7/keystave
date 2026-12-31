@@ -85,10 +85,10 @@ pub use projects::{
     relocate_project_in_home, remove_project_from_home, resolve_default_workspace_vault_path,
     resolve_keystave_home_dir, resolve_project_root_in_home, resolve_project_vault_root,
     resolve_vault_project_id_from_root, sanitize_project_slug,
-    try_resolve_default_workspace_vault_path, update_active_project_id_in_home,
-    update_workspace_active_project_id, write_mcp_tray_config_in_home,
-    write_project_meta_preserving_extra, write_registered_projects_in_home,
-    write_workspace_mcp_tray_config, RegisteredProjectEntry,
+    try_record_default_workspace_vault_path, try_resolve_default_workspace_vault_path,
+    update_active_project_id_in_home, update_workspace_active_project_id,
+    write_mcp_tray_config_in_home, write_project_meta_preserving_extra,
+    write_registered_projects_in_home, write_workspace_mcp_tray_config, RegisteredProjectEntry,
 };
 pub use router::{StructurerRouter, StructuringContext};
 pub use semantic::{

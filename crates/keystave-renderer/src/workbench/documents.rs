@@ -273,7 +273,9 @@ impl WorkbenchController {
             bail!("The project or branch changed before the operation");
         }
         let root = fs::canonicalize(self.require_vault()?.root())?;
-        if root.to_string_lossy() != project_root {
+        if root.to_string_lossy() != project_root
+            || !keystave_core::projects::project_identity_matches(&root, project_id)
+        {
             bail!("The project or branch changed before the operation");
         }
         Ok(root)

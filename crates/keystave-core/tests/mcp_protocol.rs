@@ -544,6 +544,72 @@ fn undo_restores_a_specific_mutation_and_is_confirmed_like_other_writes() {
 }
 
 #[test]
+fn confirmed_mcp_writes_follow_neither_an_active_switch_nor_a_relocated_id() {
+    use keystave_core::{
+        register_project_in_home, relocate_project_in_home, update_active_project_id_in_home,
+    };
+
+    let (a, mut vault) = fresh_vault();
+    let (b, _) = fresh_vault();
+    let (replacement, _) = fresh_vault();
+    let home = a.path().join(".keystave");
+    let first = register_project_in_home(&home, a.path())
+        .unwrap()
+        .project_id;
+    let other = register_project_in_home(&home, b.path())
+        .unwrap()
+        .project_id;
+    let before = fs::read(a.path().join(CASE)).unwrap();
+    let ask = |vault: &mut Vault, args: Value| {
+        let mut request = json!({
+            "name": "keystave_upsert",
+            "arguments": args,
+            "_meta": meta(json!({"elicitation": {"form": {}}}))
+        });
+        let response = rpc(vault, "tools/call", request.clone());
+        assert_eq!(
+            response["result"]["resultType"], "input_required",
+            "{response}"
+        );
+        request["requestState"] = response["result"]["requestState"].clone();
+        request["inputResponses"] = json!({
+            "keystave_confirm":{"action":"accept", "content":{"confirm":true}}
+        });
+        request
+    };
+    update_active_project_id_in_home(&home, &first).unwrap();
+    let implicit = ask(&mut vault, upsert_args());
+    update_active_project_id_in_home(&home, &other).unwrap();
+    for permission in ["confirm_writes", "allow_writes"] {
+        Vault::write_mcp_permission_to_root(a.path(), permission).unwrap();
+        let stale = rpc(&mut vault, "tools/call", implicit.clone());
+        assert_eq!(stale["error"]["code"], -32602, "{stale}");
+    }
+    Vault::write_mcp_permission_to_root(a.path(), "confirm_writes").unwrap();
+    let mut args = upsert_args();
+    args["project_id"] = json!(other);
+    args["switch_project"] = json!(false);
+    let explicit = ask(&mut vault, args.clone());
+    relocate_project_in_home(&home, &other, replacement.path()).unwrap();
+    let stale = rpc(&mut vault, "tools/call", explicit);
+    assert_eq!(stale["error"]["code"], -32602, "{stale}");
+    for dir in [&a, &b, &replacement] {
+        assert_eq!(fs::read(dir.path().join(CASE)).unwrap(), before);
+    }
+
+    // A new approval explicitly bound to the replacement remains valid when
+    // the user changes the active project without moving the selected one.
+    let fresh = ask(&mut vault, args);
+    update_active_project_id_in_home(&home, &first).unwrap();
+    let applied = rpc(&mut vault, "tools/call", fresh);
+    assert_eq!(applied["result"]["isError"], false, "{applied}");
+    assert_ne!(fs::read(replacement.path().join(CASE)).unwrap(), before);
+    for dir in [&a, &b] {
+        assert_eq!(fs::read(dir.path().join(CASE)).unwrap(), before);
+    }
+}
+
+#[test]
 fn confirm_writes_asks_through_a_signed_round_trip() {
     let (tmp, mut vault) = fresh_vault();
     Vault::write_mcp_permission_to_root(tmp.path(), "confirm_writes").unwrap();
@@ -864,7 +930,35 @@ fn confirm_writes_handles_legacy_stdio_elicitation_and_non_elicitation_fallback(
         .unwrap()
         .contains("n-950"));
 
-    // Call 2: approve
+    // Even when a second project contains the same case, a selection change
+    // during the blocking stdio prompt cannot redirect this approval.
+    let (other, _) = fresh_vault();
+    let home = tmp.path().join(".keystave");
+    let a = keystave_core::register_project_in_home(&home, tmp.path()).unwrap();
+    let b = keystave_core::register_project_in_home(&home, other.path()).unwrap();
+    keystave_core::update_active_project_id_in_home(&home, &a.project_id).unwrap();
+    send(json!({
+        "jsonrpc": "2.0", "id": 28, "method": "tools/call",
+        "params": { "name": "keystave_upsert", "arguments": upsert_args() }
+    }));
+    let pending = recv();
+    assert_eq!(pending["method"], "elicitation/create");
+    keystave_core::update_active_project_id_in_home(&home, &b.project_id).unwrap();
+    send(json!({
+        "jsonrpc": "2.0", "id": pending["id"],
+        "result": { "action": "accept", "content": { "confirm": true } }
+    }));
+    let stale = recv();
+    assert_eq!(stale["result"]["isError"], true, "{stale}");
+    assert!(text(&stale).contains("project changed"));
+    for dir in [&tmp, &other] {
+        assert!(!fs::read_to_string(dir.path().join(CASE))
+            .unwrap()
+            .contains("n-950"));
+    }
+    keystave_core::update_active_project_id_in_home(&home, &a.project_id).unwrap();
+
+    // A fresh approval with no intervening selection change succeeds.
     send(json!({
         "jsonrpc": "2.0",
         "id": 3,

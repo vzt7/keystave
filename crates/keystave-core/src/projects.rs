@@ -13,6 +13,8 @@ use crate::{OverviewResponse, ProjectSummary, Vault};
 
 mod home;
 mod metadata;
+mod registry;
+pub use registry::{read_registered_projects_in_home, write_registered_projects_in_home};
 mod tray;
 
 pub use home::{effective_ks_home_for_vault, is_ephemeral_temp_path, resolve_keystave_home_dir};
@@ -62,36 +64,6 @@ pub struct RegisteredProjectEntry {
     pub description: String,
 }
 
-pub fn read_registered_projects_in_home(ks_home: &Path) -> Vec<RegisteredProjectEntry> {
-    let reg_path = ks_home.join("projects.json");
-    let Ok(raw) = fs::read_to_string(&reg_path) else {
-        return Vec::new();
-    };
-    if let Ok(entries) = serde_json::from_str::<Vec<RegisteredProjectEntry>>(&raw) {
-        return entries;
-    }
-    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-        if let Some(arr) = val.get("projects").and_then(Value::as_array) {
-            return arr
-                .iter()
-                .filter_map(|v| serde_json::from_value::<RegisteredProjectEntry>(v.clone()).ok())
-                .collect();
-        }
-    }
-    Vec::new()
-}
-
-pub fn write_registered_projects_in_home(
-    ks_home: &Path,
-    entries: &[RegisteredProjectEntry],
-) -> Result<()> {
-    crate::vault::ensure_private_dir(ks_home)?;
-    let target = ks_home.join("projects.json");
-    let serialized = serde_json::to_string_pretty(entries)?;
-    crate::vault::write_private_file_atomic(&target, format!("{serialized}\n").as_bytes())?;
-    Ok(())
-}
-
 fn canonical_path_string(path: &Path) -> String {
     fs::canonicalize(path)
         .unwrap_or_else(|_| path.to_path_buf())
@@ -112,6 +84,14 @@ fn paths_match(a: &str, b: &str) -> bool {
 /// Registers (or refreshes) `project_root` inside `<ks_home>/projects.json` and returns its
 /// [`ProjectSummary`]. Disambiguates `project_id` if another directory already claims the same id.
 pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<ProjectSummary> {
+    let mut registry = registry::Registry::open(ks_home)?;
+    register_locked(&mut registry, project_root)
+}
+
+fn register_locked(
+    registry: &mut registry::Registry<'_>,
+    project_root: &Path,
+) -> Result<ProjectSummary> {
     require_initialized_project(project_root)?;
     let canon_str = canonical_path_string(project_root);
     let canon_path = PathBuf::from(&canon_str);
@@ -125,7 +105,7 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
     let meta_path = canon_path.join(".keystave").join("project.json");
     let has_explicit_meta_id = meta_path.is_file() && summary.project_id != default_id;
 
-    let mut entries = read_registered_projects_in_home(ks_home);
+    let entries = &mut registry.entries;
     if let Some(idx) = entries
         .iter()
         .position(|e| paths_match(&e.path, &canon_str))
@@ -137,13 +117,23 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
                 .enumerate()
                 .any(|(i, e)| i != idx && e.project_id == candidate);
             if taken_elsewhere {
-                entries[idx].project_id.clone()
-            } else {
-                candidate
+                anyhow::bail!("Project ID `{candidate}` is already registered at a different path");
             }
+            candidate
         } else {
             entries[idx].project_id.clone()
         };
+        if !has_explicit_meta_id {
+            // Explicitly mounting a pre-ID project can repair its identity. A
+            // corrupt or newer document must never be silently regenerated.
+            write_project_meta_preserving_extra(
+                &canon_path,
+                &desired_id,
+                &summary.name,
+                &summary.mode,
+                &summary.description,
+            )?;
+        }
         entries[idx].project_id = desired_id.clone();
         entries[idx].path = canon_str.clone();
         entries[idx].name = summary.name.clone();
@@ -151,7 +141,7 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
         entries[idx].description = summary.description.clone();
         summary.project_id = desired_id;
         summary.root_path = canon_str;
-        write_registered_projects_in_home(ks_home, &entries)?;
+        registry.save()?;
         return Ok(summary);
     }
 
@@ -162,16 +152,16 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
         unique_id = format!("{base_id}-{suffix}");
         suffix += 1;
     }
-    if (unique_id != summary.project_id || !meta_path.is_file())
+    if (unique_id != summary.project_id || !has_explicit_meta_id)
         && canon_path.join(".keystave").is_dir()
     {
-        let _ = write_project_meta_preserving_extra(
+        write_project_meta_preserving_extra(
             &canon_path,
             &unique_id,
             &summary.name,
             &summary.mode,
             &summary.description,
-        );
+        )?;
     }
     summary.project_id = unique_id.clone();
     summary.root_path = canon_str.clone();
@@ -183,7 +173,7 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
         mode: summary.mode.clone(),
         description: summary.description.clone(),
     });
-    write_registered_projects_in_home(ks_home, &entries)?;
+    registry.save()?;
     Ok(summary)
 }
 
@@ -196,7 +186,8 @@ pub fn relocate_project_in_home(
     require_initialized_project(new_root)?;
     let canon_str = canonical_path_string(new_root);
     let canon_path = PathBuf::from(&canon_str);
-    let mut entries = read_registered_projects_in_home(ks_home);
+    let mut registry = registry::Registry::open(ks_home)?;
+    let entries = &mut registry.entries;
     let Some(idx) = entries.iter().position(|e| e.project_id == project_id) else {
         anyhow::bail!("Unknown project_id `{project_id}`");
     };
@@ -220,45 +211,48 @@ pub fn relocate_project_in_home(
     summary.root_path = canon_str.clone();
     summary.path_missing = false;
 
-    let _ = write_project_meta_preserving_extra(
-        &canon_path,
-        &summary.project_id,
-        &summary.name,
-        &summary.mode,
-        &summary.description,
-    );
+    if read_project_metadata(&canon_path)["project_id"].as_str() != Some(project_id) {
+        write_project_meta_preserving_extra(
+            &canon_path,
+            &summary.project_id,
+            &summary.name,
+            &summary.mode,
+            &summary.description,
+        )?;
+    }
 
     entries[idx].path = canon_str;
     entries[idx].name = summary.name.clone();
     entries[idx].mode = summary.mode.clone();
     entries[idx].description = summary.description.clone();
-    write_registered_projects_in_home(ks_home, &entries)?;
+    registry.save()?;
     Ok(summary)
 }
 
 /// Removes `project_id` from `<ks_home>/projects.json` without deleting any files on disk.
 pub fn remove_project_from_home(ks_home: &Path, project_id: &str) -> Result<bool> {
-    let mut entries = read_registered_projects_in_home(ks_home);
+    let mut registry = registry::Registry::open(ks_home)?;
+    let entries = &mut registry.entries;
     let before = entries.len();
     entries.retain(|e| e.project_id != project_id);
     let removed = entries.len() != before;
     if removed {
-        write_registered_projects_in_home(ks_home, &entries)?;
+        let next = entries
+            .iter()
+            .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+            .map(|e| e.project_id.clone());
+        registry.save()?;
         let (scope, active_pid, icon_mode, menu_status) = read_mcp_tray_config_in_home(ks_home);
         if active_pid.as_deref() == Some(project_id) {
-            let next_active = entries
-                .iter()
-                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
-                .map(|e| e.project_id.as_str())
-                .unwrap_or("");
+            let next_active = next.as_deref().unwrap_or("");
             let next_scope = if scope == project_id { "all" } else { &scope };
-            let _ = write_mcp_tray_config_in_home(
+            write_mcp_tray_config_in_home(
                 ks_home,
                 next_scope,
                 Some(next_active),
                 &icon_mode,
                 menu_status,
-            );
+            )?;
         }
     }
     Ok(removed)
@@ -268,56 +262,98 @@ pub fn remove_project_from_home(ks_home: &Path, project_id: &str) -> Result<bool
 /// `~/.keystave/tray-config.json`) so `keystave mcp` and the desktop workbench reconnect to it.
 /// Ephemeral temp directories are ignored unless `$KEYSTAVE_HOME` is explicitly set.
 pub fn record_default_workspace_vault_path(vault_root: &Path) {
-    if std::env::var_os("KEYSTAVE_HOME").is_none() && is_ephemeral_temp_path(vault_root) {
-        return;
-    }
-    let Some(ks_home) = resolve_keystave_home_dir() else {
-        return;
-    };
-    if let Ok(summary) = register_project_in_home(&ks_home, vault_root) {
-        let _ = update_active_project_id_in_home(&ks_home, &summary.project_id);
-    }
+    let _ = try_record_default_workspace_vault_path(vault_root);
 }
 
-/// Resolves the default project vault directory when `--vault` is omitted, returning `None` when
-/// no project has been initialized or registered yet (so the desktop workbench opens its empty
-/// onboarding screen and the CLI reports an explicit hint instead of silently initializing `.`).
+/// CLI initialization must report an unsuccessful registration to its caller.
+pub fn try_record_default_workspace_vault_path(vault_root: &Path) -> Result<()> {
+    if std::env::var_os("KEYSTAVE_HOME").is_none() && is_ephemeral_temp_path(vault_root) {
+        return Ok(());
+    }
+    let Some(ks_home) = resolve_keystave_home_dir() else {
+        return Ok(());
+    };
+    let mut registry = registry::Registry::open(&ks_home)?;
+    let summary = register_locked(&mut registry, vault_root)?;
+    update_active_project_id_in_home(&ks_home, &summary.project_id)
+}
+
+/// Prefer an explicit path or the nearest enclosing project. Outside a project,
+/// only a matching, available active registration is an implicit write target.
 pub fn try_resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Option<PathBuf> {
-    if let Some(v) = explicit_vault.filter(|p| !p.as_os_str().is_empty()) {
-        return Some(v.to_path_buf());
+    if let Some(path) = explicit_vault
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("KEYSTAVE_VAULT").map(PathBuf::from))
+    {
+        return (!path.as_os_str().is_empty()).then_some(path);
     }
-    if let Some(env_vault) = std::env::var_os("KEYSTAVE_VAULT") {
-        let p = PathBuf::from(env_vault);
-        if !p.as_os_str().is_empty() {
-            return Some(p);
-        }
-    }
-    if is_initialized_vault_dir(Path::new(".")) {
-        return Some(PathBuf::from("."));
-    }
-    if let Some(ks_home) = resolve_keystave_home_dir() {
-        let (_, active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
-        let entries = read_registered_projects_in_home(&ks_home);
-        if let Some(pid) = active_pid {
-            if let Some(found) = entries.iter().find(|e| e.project_id == pid) {
-                let candidate = PathBuf::from(&found.path);
-                if is_initialized_vault_dir(&candidate) {
-                    return Some(candidate);
+    let cwd = std::env::current_dir().ok()?;
+    let home = resolve_keystave_home_dir();
+    let registered = home
+        .as_deref()
+        .map(read_registered_projects_in_home)
+        .unwrap_or_default();
+    for root in cwd.ancestors() {
+        let dir = root.join(".keystave");
+        // An unreadable directory or dangling mount must not make us skip a
+        // local project and undo an unrelated active project's last write.
+        if entry_present(&dir).ok()? {
+            if !dir.is_dir() {
+                return None;
+            }
+            for marker in ["project.json", "graph.sqlite", "cases"] {
+                let path = dir.join(marker);
+                if entry_present(&path).ok()? {
+                    return is_initialized_vault_dir(root).then(|| root.to_path_buf());
                 }
             }
         }
-        if let Some(first_valid) = entries
-            .into_iter()
-            .map(|e| PathBuf::from(e.path))
-            .find(|p| is_initialized_vault_dir(p))
-        {
-            return Some(first_valid);
+        if registered.iter().any(|e| Path::new(&e.path) == root) {
+            return None;
         }
     }
-    if is_initialized_vault_dir(Path::new("./demo-vault")) {
-        return Some(PathBuf::from("./demo-vault"));
+    resolve_registered_active_project(&home?)
+}
+
+fn entry_present(path: &Path) -> std::io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
     }
-    None
+}
+
+/// A missing, replaced or ambiguous registration cannot supply a default target.
+pub fn resolve_registered_active_project(home: &Path) -> Option<PathBuf> {
+    let (_, active, _, _) = read_mcp_tray_config_in_home(home);
+    let id = active?;
+    resolve_registered_project(home, &id)
+}
+
+/// Resolves only an exact, healthy registration, without display fallbacks.
+pub fn resolve_registered_project(home: &Path, id: &str) -> Option<PathBuf> {
+    verified_target(home, id, None)
+}
+
+/// A folder name is not evidence that the originally mounted project is still there.
+pub fn project_identity_matches(root: &Path, id: &str) -> bool {
+    !id.is_empty()
+        && is_initialized_vault_dir(root)
+        && read_project_metadata(root)["project_id"]
+            .as_str()
+            .is_some_and(|stored| sanitize_project_slug(stored, "") == id)
+}
+
+/// Explicitly mounted single-vault clients can operate without a registry.
+/// A registered or pinned ID must correspond to the current on-disk project.
+pub(crate) fn verified_target(home: &Path, id: &str, standalone: Option<&Path>) -> Option<PathBuf> {
+    let entries = registry::read_strict(home).ok()?;
+    let root = if entries.is_empty() {
+        standalone?.to_path_buf()
+    } else {
+        PathBuf::from(entries.into_iter().find(|e| e.project_id == id)?.path)
+    };
+    project_identity_matches(&root, id).then_some(root)
 }
 
 /// Convenience wrapper around [`try_resolve_default_workspace_vault_path`].

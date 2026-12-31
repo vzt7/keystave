@@ -108,7 +108,7 @@ fn manage_model(action: ModelAction) -> Result<()> {
 }
 
 fn require_vault_path(explicit: Option<&std::path::Path>) -> Result<PathBuf> {
-    keystave_core::resolve_default_workspace_vault_path(explicit).ok_or_else(|| {
+    keystave_core::resolve_default_workspace_vault_path(explicit).filter(|dir| keystave_core::is_initialized_vault_dir(dir)).ok_or_else(|| {
         anyhow::anyhow!(
             "No active Keystave project directory configured. Pass `--vault <dir>` or run `keystave init <dir>` first."
         )
@@ -121,7 +121,7 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Init { path } => {
             let vault = Vault::init(&path)?;
-            keystave_core::record_default_workspace_vault_path(vault.root());
+            keystave_core::try_record_default_workspace_vault_path(vault.root())?;
             let overview = vault.overview()?;
             println!(
                 "Initialized Keystave Vault at {}\n  Cases: {}, Active Nodes: {}, Falsified: {}, Principles: {}",
@@ -155,9 +155,9 @@ fn main() -> Result<()> {
             if let Some(explicit) = vault.as_deref() {
                 if !keystave_core::is_initialized_vault_dir(explicit) {
                     let v = Vault::init(explicit)?;
-                    keystave_core::record_default_workspace_vault_path(v.root());
+                    keystave_core::try_record_default_workspace_vault_path(v.root())?;
                 } else {
-                    keystave_core::record_default_workspace_vault_path(explicit);
+                    keystave_core::try_record_default_workspace_vault_path(explicit)?;
                 }
                 mcp::run_mcp_stdio(explicit)?;
             } else {

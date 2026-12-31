@@ -2347,24 +2347,16 @@ fn resolve_startup_vault_for_home(
         return Ok(Some(vault));
     }
 
-    let (_, active_id_opt, _, _) = keystave_core::read_mcp_tray_config_in_home(home_dir);
-    let entries = keystave_core::read_registered_projects_in_home(home_dir);
-    if let Some(active_id) = active_id_opt.filter(|s| !s.trim().is_empty()) {
-        if let Some(found) = entries.iter().find(|e| {
-            e.project_id == active_id && keystave_core::is_initialized_vault_dir(Path::new(&e.path))
-        }) {
-            if let Ok(vault) = Vault::open(Path::new(&found.path)) {
-                return Ok(Some(vault));
-            }
-        }
-    }
-    for entry in &entries {
-        let candidate = Path::new(&entry.path);
-        if keystave_core::is_initialized_vault_dir(candidate) {
-            if let Ok(vault) = Vault::open(candidate) {
-                return Ok(Some(vault));
-            }
-        }
+    // Starting the workbench persists its selection. Never silently replace an
+    // offline active registration with an unrelated project on the next launch.
+    if keystave_core::read_mcp_tray_config_in_home(home_dir)
+        .1
+        .is_some()
+    {
+        return Ok(
+            keystave_core::projects::resolve_registered_active_project(home_dir)
+                .and_then(|root| Vault::open(root).ok()),
+        );
     }
 
     if keystave_core::resolve_keystave_home_dir().as_deref() == Some(home_dir) {

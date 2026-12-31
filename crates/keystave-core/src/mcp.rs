@@ -65,6 +65,8 @@ const MISSING_CLIENT_CAPABILITY: i64 = -32021;
 
 const READ_ONLY_REFUSAL: &str = "Refused: Keystave's MCP permission is read_only, so external agents cannot change the vault. Describe the change so the user can make it, or ask them to allow writes in Keystave › Settings › MCP.";
 const DECLINED: &str = "The user declined this change in Keystave's confirmation. Do not retry it; ask what they would like instead.";
+const PROJECT_CHANGED: &str =
+    "The project changed during confirmation. Check the project and request confirmation again.";
 const NO_ACTIVE_PROJECT_ERROR: &str = "Error: No project directory is open in Keystave yet. Open or initialize a local project folder in the Keystave desktop app (or run `keystave init <dir>`) first.";
 
 /// Returns whether `version` is supported by Keystave's dual-era MCP server.
@@ -228,18 +230,30 @@ pub fn run_mcp_stdio(vault_root: &Path) -> Result<()> {
 /// Runs the Keystave Headless MCP Server over `stdio`, starting gracefully even when no project
 /// directory has been registered yet and lazily mounting a project if one appears later.
 pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
-    let mut vault = match try_resolve_default_workspace_vault_path(explicit_vault) {
-        Some(root) => {
-            let mut v = if is_initialized_vault_dir(&root) {
-                Vault::open(&root)?
-            } else {
-                Vault::init(&root)?
-            };
-            v.sync_all()?;
-            Some(v)
+    let mount = |root: PathBuf| -> Result<Vault> {
+        let mut v = if is_initialized_vault_dir(&root) {
+            Vault::open(&root)?
+        } else if explicit_vault.is_some() {
+            Vault::init(&root)?
+        } else {
+            anyhow::bail!("No initialized Keystave project at {}", root.display());
+        };
+        v.sync_all()?;
+        // Stdio routes unqualified requests through the shared active project.
+        // Apply an explicit, environment or working-directory selection just as
+        // the CLI does for --vault, without changing a configured MCP pin.
+        let home = effective_ks_home_for_vault(v.root());
+        if read_mcp_tray_config_in_home(&home).0 == "all"
+            && crate::projects::resolve_registered_active_project(&home).as_deref()
+                != Some(v.root())
+        {
+            crate::projects::try_record_default_workspace_vault_path(v.root())?;
         }
-        None => None,
+        Ok(v)
     };
+    let mut vault = try_resolve_default_workspace_vault_path(explicit_vault)
+        .map(mount)
+        .transpose()?;
     let stdin = io::stdin();
     let stdout = io::stdout();
     serve_mcp_stdio_with_vault_resolver(
@@ -249,9 +263,7 @@ pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
             if !is_initialized_vault_dir(&root) {
                 return None;
             }
-            let mut v = Vault::open(&root).ok()?;
-            let _ = v.sync_all();
-            Some(v)
+            mount(root).ok()
         },
         stdin.lock(),
         stdout.lock(),
@@ -846,26 +858,43 @@ fn call_tool(
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    if is_write_tool(name) {
-        match opts.permission {
-            McpPermission::AllowWrites => {}
-            McpPermission::ReadOnly => return Ok(tool_error(READ_ONLY_REFUSAL)),
-            McpPermission::ConfirmWrites => {
-                if let Some(instead) = confirm_write(
-                    params,
-                    name,
-                    &args,
-                    era,
-                    protocol_version,
-                    capabilities,
-                    elicit_handler,
-                )? {
-                    return Ok(instead);
-                }
+    let write = is_write_tool(name);
+    let mounted = opts.pin_writes_to_vault || opts.channel.trim() == "agent";
+    let mut approved = None;
+    if write {
+        if opts.permission == McpPermission::ReadOnly {
+            return Ok(tool_error(READ_ONLY_REFUSAL));
+        }
+        // A pending confirmation remains scoped even if the newly active
+        // project allows writes without prompting.
+        if opts.permission == McpPermission::ConfirmWrites
+            || (era == McpProtocolEra::Modern2026
+                && (params.get("requestState").is_some() || params.get("inputResponses").is_some()))
+        {
+            let target = match WriteTarget::for_confirmation(vault, mounted, &args) {
+                Ok(target) => target,
+                Err(err) => return Ok(tool_error(format!("Error: {err}"))),
+            };
+            if let Some(instead) = confirm_write(
+                params,
+                name,
+                &target,
+                era,
+                protocol_version,
+                capabilities,
+                elicit_handler,
+            )? {
+                return Ok(instead);
             }
+            approved = Some(target);
         }
     }
-    let result = if opts.pin_writes_to_vault && is_write_tool(name) {
+    let result = if mounted && write {
+        if let Some(target) = approved {
+            if WriteTarget::mounted(vault).as_ref().ok() != Some(&target) {
+                return Ok(tool_error(PROJECT_CHANGED));
+            }
+        }
         execute_single_vault_tool(vault, name, args, opts.channel, None, None, None)
     } else {
         dispatch_tool_call_with_channel_and_semantic(
@@ -875,6 +904,7 @@ fn call_tool(
             opts.channel,
             opts.precomputed_semantic,
             None,
+            approved.as_ref(),
         )
     };
     Ok(match result {
@@ -890,12 +920,13 @@ fn call_tool(
 fn confirm_write(
     params: &Value,
     name: &str,
-    args: &Value,
+    target: &WriteTarget,
     era: McpProtocolEra,
     protocol_version: &str,
     capabilities: &Value,
     elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
 ) -> Result<Option<Value>, JsonRpcError> {
+    let args = params.get("arguments").unwrap_or(&Value::Null);
     match era {
         McpProtocolEra::Modern2026 => {
             if !client_supports_elicitation(capabilities) {
@@ -907,16 +938,23 @@ fn confirm_write(
                     data: Some(json!({ "requiredCapabilities": { "elicitation": { "form": {} } } })),
                 });
             }
+            // Keep the public arguments and elicitation schema unchanged. Both
+            // the project identity and its directory belong to this approval.
+            let scope = json!({
+                "arguments": args,
+                "project_id": target.id,
+                "directory": target.root.as_os_str().as_encoded_bytes(),
+            });
             let answer = params
                 .get("inputResponses")
                 .and_then(|r| r.get(CONFIRM_INPUT_KEY));
             let state = params.get("requestState").and_then(Value::as_str);
             match (answer, state) {
                 (Some(answer), Some(state)) => {
-                    if !verify_request_state(state, name, args) {
+                    if !verify_request_state(state, name, &scope) {
                         return Err(JsonRpcError::new(
                             -32602,
-                            "Invalid params: requestState is invalid or expired; call the tool again",
+                            "Invalid params: requestState is invalid, expired or for another project. Check the project and request confirmation again.",
                         ));
                     }
                     Ok((!elicitation_approved(answer)).then(|| tool_error(DECLINED)))
@@ -926,7 +964,7 @@ fn confirm_write(
                     "inputRequests": {
                         CONFIRM_INPUT_KEY: { "method": "elicitation/create", "params": confirm_elicitation(name, args) }
                     },
-                    "requestState": sign_request_state(name, args)
+                    "requestState": sign_request_state(name, &scope)
                 }))),
             }
         }
@@ -1577,7 +1615,7 @@ pub fn dispatch_tool_call_with_channel(
     args: Value,
     channel: &str,
 ) -> Result<Value> {
-    dispatch_tool_call_with_channel_and_semantic(vault, tool_name, args, channel, None, None)
+    dispatch_tool_call_with_channel_and_semantic(vault, tool_name, args, channel, None, None, None)
 }
 
 /// Dispatches an MCP tool call with an explicit trusted `ks_home` for semantic recall and its
@@ -1597,6 +1635,7 @@ pub fn dispatch_tool_call_with_semantic_home(
         channel,
         None,
         semantic_ks_home,
+        None,
     )
 }
 
@@ -1617,12 +1656,74 @@ pub(crate) fn pinned_mcp_target(ks_home: &Path, scope: &str, args: &Value) -> Re
     }
     // A missing pin must not resolve through the current vault's metadata or
     // the legacy `default` alias.
-    read_registered_projects_in_home(ks_home)
-        .into_iter()
-        .find(|entry| entry.project_id == scope)
-        .map(|entry| PathBuf::from(entry.path))
-        .filter(|root| is_initialized_vault_dir(root))
+    crate::projects::verified_target(ks_home, scope, None)
         .ok_or_else(|| anyhow::anyhow!("The project pinned by the MCP scope is unavailable."))
+}
+
+/// Resolve without selecting the project. Declining a prompt must not change
+/// the shared active project, and a name alone can survive a relocation.
+#[derive(PartialEq, Eq)]
+struct WriteTarget {
+    id: String,
+    root: PathBuf,
+}
+
+impl WriteTarget {
+    fn mounted(vault: &Vault) -> Result<Self> {
+        Ok(Self {
+            id: resolve_vault_project_id_from_root(vault.root()),
+            root: fs::canonicalize(vault.root())?,
+        })
+    }
+
+    fn for_confirmation(vault: &Vault, mounted: bool, args: &Value) -> Result<Self> {
+        if mounted {
+            return Self::mounted(vault);
+        }
+        let home = effective_ks_home_for_vault(vault.root());
+        let (scope, active, _, _) = read_mcp_tray_config_in_home(&home);
+        Self::resolve(vault, &home, &scope, active.as_deref(), args)
+    }
+
+    fn resolve(
+        vault: &Vault,
+        home: &Path,
+        scope: &str,
+        active: Option<&str>,
+        args: &Value,
+    ) -> Result<Self> {
+        if scope != "all" {
+            return Ok(Self {
+                id: scope.to_owned(),
+                root: fs::canonicalize(pinned_mcp_target(home, scope, args)?)?,
+            });
+        }
+        let requested = args.get("project_id").filter(|v| !v.is_null());
+        let explicit = requested.and_then(Value::as_str).map(str::trim);
+        if args
+            .get("cross_project")
+            .is_some_and(|v| v.as_bool() != Some(false))
+            || args
+                .get("project_ids")
+                .is_some_and(|v| v.as_array().is_none_or(|ids| !ids.is_empty()))
+            || (requested.is_some() && matches!(explicit, None | Some("" | "all" | "*")))
+        {
+            anyhow::bail!("MCP writes require one unambiguous project.");
+        }
+        let id = match (explicit, active) {
+            (Some(id), _) => sanitize_project_slug(id, ""),
+            (None, Some(id)) => id.to_owned(),
+            (None, None) => resolve_vault_project_id_from_root(vault.root()),
+        };
+        let standalone = (explicit.is_some() || active.is_none()).then_some(vault.root());
+        let root = crate::projects::verified_target(home, &id, standalone).ok_or_else(|| {
+            anyhow::anyhow!("MCP project `{id}` is unavailable. Select the project again.")
+        })?;
+        Ok(Self {
+            id,
+            root: fs::canonicalize(root)?,
+        })
+    }
 }
 
 fn dispatch_tool_call_with_channel_and_semantic(
@@ -1632,6 +1733,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
     channel: &str,
     precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
     explicit_semantic_ks_home: Option<&Path>,
+    approved: Option<&WriteTarget>,
 ) -> Result<Value> {
     let effective_channel = if channel.trim().is_empty() {
         "mcp"
@@ -1658,7 +1760,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
     let (mcp_project_scope, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
     let mut current_active_pid = if mcp_project_scope != "all" {
         mcp_project_scope.clone()
-    } else if let Some(pid) = persisted_active_pid.filter(|pid| {
+    } else if let Some(pid) = persisted_active_pid.clone().filter(|pid| {
         resolve_project_root_in_home(&ks_home, pid, Some(vault.root()))
             .is_some_and(|p| is_initialized_vault_dir(&p))
     }) {
@@ -1714,7 +1816,28 @@ fn dispatch_tool_call_with_channel_and_semantic(
         return Ok(serde_json::to_value(res)?);
     }
 
-    let (target_pid, target_root) = if mcp_project_scope != "all" {
+    // A long-lived stdio process may outlive its original project directory.
+    // Resolve writes at execution time, including after confirmation.
+    let (target_pid, target_root) = if is_write_tool(tool_name) {
+        let target = WriteTarget::resolve(
+            vault,
+            &ks_home,
+            &mcp_project_scope,
+            persisted_active_pid.as_deref(),
+            &args,
+        )?;
+        if approved.is_some_and(|previous| previous != &target) {
+            anyhow::bail!(PROJECT_CHANGED);
+        }
+        if mcp_project_scope == "all"
+            && arg_project_id.is_some()
+            && arg_switch_project != Some(false)
+        {
+            let _ = update_active_project_id_in_home(&ks_home, &target.id);
+            current_active_pid = target.id.clone();
+        }
+        (target.id, target.root)
+    } else if mcp_project_scope != "all" {
         let root = pinned_mcp_target(&ks_home, &mcp_project_scope, &args)?;
         (mcp_project_scope.clone(), root)
     } else if let Some(req_pid) = arg_project_id

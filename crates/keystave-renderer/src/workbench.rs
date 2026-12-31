@@ -4,10 +4,9 @@ use std::time::Instant;
 
 use anyhow::{bail, Result};
 use keystave_core::{
-    effective_ks_home_for_vault, is_initialized_vault_dir, list_projects_in_home,
-    read_mcp_tray_config_in_home, register_project_in_home, resolve_project_root_in_home,
-    resolve_vault_project_id_from_root, write_mcp_tray_config_in_home, CanvasThemeCatalog,
-    SceneLayout, Vault, DEFAULT_CANVAS_THEME_ID,
+    effective_ks_home_for_vault, list_projects_in_home, projects::resolve_registered_project,
+    read_mcp_tray_config_in_home, register_project_in_home, write_mcp_tray_config_in_home,
+    CanvasThemeCatalog, SceneLayout, Vault, DEFAULT_CANVAS_THEME_ID,
 };
 use serde_json::{json, Value};
 
@@ -87,10 +86,7 @@ impl WorkbenchController {
     ) -> Result<Self> {
         let _ = Vault::migrate_legacy_secrets_in_ks_dir(&home_dir);
         let active_project_id = if let Some(ref vault) = initial_vault {
-            match register_project_in_home(&home_dir, vault.root()) {
-                Ok(summary) => summary.project_id,
-                Err(_) => resolve_vault_project_id_from_root(vault.root()),
-            }
+            register_project_in_home(&home_dir, vault.root())?.project_id
         } else {
             String::new()
         };
@@ -290,28 +286,22 @@ impl WorkbenchController {
         let (_, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&self.home_dir);
         if let Some(ext_pid) = persisted_active_pid {
             if !ext_pid.is_empty() && ext_pid != self.active_project_id {
-                if let Some(ext_root) = resolve_project_root_in_home(
-                    &self.home_dir,
-                    &ext_pid,
-                    self.active_project_root(),
-                ) {
-                    if is_initialized_vault_dir(&ext_root) {
-                        if let Ok(mut next_vault) = Vault::open(&ext_root) {
-                            next_vault.sync_all()?;
-                            if let Ok(next_scene) =
-                                next_vault.compute_layout(self.show_what_if_overlay, true)
-                            {
-                                self.active_project_id = ext_pid;
-                                self.active_file_path = default_active_file(&next_vault);
-                                self.vault = Some(next_vault);
-                                self.current_scene = next_scene;
-                                self.active_branch_id = "main".to_string();
-                                self.view.set_scrubber_timestamp(None);
-                                self.view.set_highlighted_entity(None);
-                                self.last_safety_sync = Instant::now();
-                                self.reload_canvas_themes();
-                                self.bump_all_revisions();
-                            }
+                if let Some(ext_root) = resolve_registered_project(&self.home_dir, &ext_pid) {
+                    if let Ok(mut next_vault) = Vault::open(&ext_root) {
+                        next_vault.sync_all()?;
+                        if let Ok(next_scene) =
+                            next_vault.compute_layout(self.show_what_if_overlay, true)
+                        {
+                            self.active_project_id = ext_pid;
+                            self.active_file_path = default_active_file(&next_vault);
+                            self.vault = Some(next_vault);
+                            self.current_scene = next_scene;
+                            self.active_branch_id = "main".to_string();
+                            self.view.set_scrubber_timestamp(None);
+                            self.view.set_highlighted_entity(None);
+                            self.last_safety_sync = Instant::now();
+                            self.reload_canvas_themes();
+                            self.bump_all_revisions();
                         }
                     }
                 }

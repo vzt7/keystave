@@ -1,14 +1,14 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{bail, Result};
 use keystave_core::{
-    is_initialized_vault_dir, read_project_summary, read_registered_projects_in_home,
-    register_project_in_home, relocate_project_in_home, remove_project_from_home,
-    resolve_project_root_in_home, resolve_vault_project_id_from_root,
-    sanitize_project_slug as sanitize_slug, scan_source_tree, write_mcp_tray_config_in_home,
-    ModeSchema, Vault,
+    is_initialized_vault_dir,
+    projects::{project_identity_matches, resolve_registered_project},
+    read_project_summary, read_registered_projects_in_home, register_project_in_home,
+    relocate_project_in_home, remove_project_from_home, sanitize_project_slug as sanitize_slug,
+    scan_source_tree, write_mcp_tray_config_in_home, ModeSchema, Vault,
 };
 
 use super::helpers::{
@@ -231,32 +231,12 @@ impl WorkbenchController {
         if trimmed.is_empty() {
             bail!("project_id cannot be empty");
         }
-        let entries = read_registered_projects_in_home(&self.home_dir);
-        let resolved_target =
-            resolve_project_root_in_home(&self.home_dir, trimmed, self.active_project_root())
-                .or_else(|| {
-                    (trimmed == "default")
-                        .then(|| entries.first().map(|e| PathBuf::from(&e.path)))
-                        .flatten()
-                });
-        let Some(target_root) = resolved_target else {
-            bail!("Unknown project `{trimmed}`");
+        let Some(target_root) = resolve_registered_project(&self.home_dir, trimmed) else {
+            bail!("Project `{trimmed}` is missing, moved or no longer matches its registration. Reopen or relocate the project.");
         };
-        if !is_initialized_vault_dir(&target_root) {
-            bail!(
-                "Project directory `{}` is missing or moved. Relocate the directory or remove it from the project list.",
-                target_root.display()
-            );
-        }
-
         let mut next_vault = Vault::open(&target_root)?;
         next_vault.sync_all()?;
-        let summary_id = entries
-            .iter()
-            .find(|e| same_path(Path::new(&e.path), next_vault.root()))
-            .map(|e| e.project_id.clone())
-            .unwrap_or_else(|| resolve_vault_project_id_from_root(next_vault.root()));
-        self.activate_opened_vault(summary_id, next_vault)
+        self.activate_opened_vault(trimmed.to_string(), next_vault)
     }
 
     /// Updates a moved project's directory path in `projects.json` and activates it when selected.
@@ -292,7 +272,7 @@ impl WorkbenchController {
             let remaining = read_registered_projects_in_home(&self.home_dir);
             if let Some(next_valid) = remaining
                 .iter()
-                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+                .find(|e| project_identity_matches(Path::new(&e.path), &e.project_id))
             {
                 let next_id = next_valid.project_id.clone();
                 return self.switch_project(&next_id);

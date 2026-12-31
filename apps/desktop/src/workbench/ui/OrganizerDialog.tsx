@@ -11,7 +11,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "#components/ui/dialog";
 import { destinationOf, equalSelection, folderIndex, selectionOf, selectTree } from "../agent/organizerFolders.ts";
-import { DestinationPicker, fmt, ScopePicker } from "./OrganizerFolders.tsx";
+import { DestinationPicker, fmt, notes, ScopePicker } from "./OrganizerFolders.tsx";
 import { OrganizerLinks, Pager, type Browse } from "./OrganizerLinks.tsx";
 import { SEMANTIC_RECALL_PLUGIN_ID } from "../../plugins/semanticRecallPlugin.ts";
 import { effortOptions, effortStore, getEffort, setEffort } from "../../reasoningEffort.ts";
@@ -403,7 +403,7 @@ export function OrganizerDialog(props: Props) {
           </>}
           {screen === "confirm" && <>
             <div className="grid gap-2">
-              <h3>{index.root.selected ? tf("organizer.approved", { n: fmt(index.root.selected) }) : t("organizer.onFirst")}</h3>
+              <h3>{index.root.selected ? tf("organizer.approved", { notes: notes(index.root.selected) }) : t("organizer.onFirst")}</h3>
               {selection.entire ? <p>{t("organizer.allHint")}</p> :
                 <div className="ks-org-rules">{[...selection.rules].sort(([a],[b]) => a.localeCompare(b)).map(([path, yes]) =>
                   <div key={path} className="ks-org-row"><small>{t(yes ? "organizer.includes" : "organizer.excludes")}</small>{path}</div>)}</div>}

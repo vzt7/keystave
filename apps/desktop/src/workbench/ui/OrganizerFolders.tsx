@@ -8,7 +8,7 @@ import { includes, invalidFolder, leaf, parent, selectTree, under, type Folder, 
 import { renameCaptureFolder, setCaptureFolder } from "../agent/organizer.ts";
 
 export const fmt = (n: number) => n.toLocaleString("en-US");
-const notes = (n: number) => tf(n === 1 ? "organizer.totalOne" : "organizer.total", { n: fmt(n) });
+export const notes = (n: number) => tf(n === 1 ? "organizer.totalOne" : "organizer.total", { n: fmt(n) });
 export interface FolderProps {
   index: FolderIndex;
   capture: string;
@@ -155,7 +155,12 @@ export function ScopePicker(props: FolderProps & { change: (selection: Selection
       </label>)}
     </div>
     {!entire && <FolderTree {...props} change={(path, flag) => change({ entire, rules: selectTree(rules, path, flag) })} />}
-    <small>{t(entire ? "organizer.allHint" : "organizer.folderHint")}</small>
+    <small>
+      <span className="block">{t(entire ? "organizer.allHint" : "organizer.folderHint")}</span>
+      {index.manualOnly
+        ? tf(index.manualOnly === 1 ? "organizer.manualOnlyOne" : "organizer.manualOnly", { n: fmt(index.manualOnly) })
+        : t("organizer.manualOnlyHint")}
+    </small>
     {!entire && rules.size > 0 && !includes(rules, capture) &&
       <small role="status" className="ks-org-warning">{tf("organizer.notIncluded", { path: capture })}</small>}
   </section>;

@@ -177,7 +177,7 @@ test("a lone Inbox has a compact scope and an installed E5 stays separate from A
   const dialog = element("organizer-dialog");
   expect(folder("Inbox").checked).toBe(true);
   expect(dialog.querySelector(".ks-folder-search")).toBeNull();
-  expect(dialog.querySelector(".ks-org-scope [role=status]")?.textContent).toContain("暂无笔记");
+  expect(dialog.querySelector(".ks-org-scope [role=status]")?.textContent).toContain("暂无 .md 笔记");
   const matching = dialog.querySelector(".ks-org-matching")!;
   expect(matching.querySelector("[role=status]")?.textContent).toContain("已安装");
   expect(matching.textContent).toContain("离线匹配");
@@ -193,13 +193,34 @@ test("a lone Inbox has a compact scope and an installed E5 stays separate from A
 test("the scope count tracks a single note and the entire project", async () => {
   wb.currentLang = "en";
   act(() => update({
-    vault_files: [{ rel_path: "sources/Inbox/first.md" }, { rel_path: "sources/second.md" }],
+    vault_files: [{ rel_path: "sources/Inbox/first.md" }, { rel_path: "sources/second.md" },
+      { rel_path: "sources/Inbox/notes.txt" }, { rel_path: "sources/root.markdown" }],
   } as RuntimeSnapshot));
   await act(async () => element("top-organizer-status").click());
   const summary = element("organizer-dialog").querySelector(".ks-org-scope [role=status]")!;
   expect(summary.textContent).toBe("1 note selected");
+  expect(element("organizer-dialog").textContent).toContain("One additional .markdown or .txt file");
   fireEvent.click(element("organizer-all"));
   expect(summary.textContent).toBe("2 notes selected");
+  expect(element("organizer-dialog").textContent).toContain("2 additional .markdown or .txt files");
+});
+
+test("automatic scope explains a manual-only folder and manual selection lists all three formats", async () => {
+  act(() => update({
+    vault_files: ["sources/root.MD", "sources/Inbox/report.markdown", "sources/Inbox/notes.TXT", "cases/example.md"]
+      .map(rel_path => ({ rel_path })),
+  } as RuntimeSnapshot));
+  await act(async () => element("top-organizer-status").click());
+  const dialog = element("organizer-dialog");
+  expect(dialog.textContent).toContain("所选范围暂无 .md 笔记");
+  expect(dialog.textContent).toContain("另有 2 篇 .markdown 或 .txt 笔记");
+  fireEvent.click(element("organizer-all"));
+  expect(dialog.textContent).toContain("已选 1 篇");
+  fireEvent.click(element("extraction-manual"));
+  expect(dialog.textContent).toContain("支持 .md、.markdown 和 .txt");
+  expect(dialog.querySelectorAll("input[type=checkbox]")).toHaveLength(3);
+  expect(configureOrganizer).not.toHaveBeenCalled();
+  expect(enqueueManual).not.toHaveBeenCalled();
 });
 
 test("an available Agent model only prompts for missing permissions and multiple folders keep search", () => {

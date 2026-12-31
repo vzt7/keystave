@@ -86,7 +86,10 @@ export function ManualExtraction({ snapshot, project, automatic, current, model,
   }
 
   return <>
-    <p>{t(!ready ? "canvas.reviewExternal" : readOnly ? "organizer.readOnly" : "organizer.manualHint")}</p>
+    <p>
+      <span className="block">{t("organizer.manualFormats")}</span>
+      {t(!ready ? "canvas.reviewExternal" : readOnly ? "organizer.readOnly" : "organizer.manualHint")}
+    </p>
     {!notes.length ? <p>{t("organizer.manualEmpty")}</p> : <>
       <section className="ks-org-scope">
         <div className="ks-org-row">

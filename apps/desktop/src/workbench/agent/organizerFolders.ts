@@ -56,9 +56,16 @@ export function folderIndex(snapshot: Pick<RuntimeSnapshot, "source_dirs" | "vau
   };
   const root = ensure("", true);
   for (const path of snapshot.source_dirs ?? []) ensure(path, true);
+  let manualOnly = 0;
   for (const file of snapshot.vault_files) {
-    if (!file.rel_path.startsWith("sources/") || !/\.md$/i.test(file.rel_path)) continue;
-    ensure(parent(file.rel_path.slice(8)), true).total++;
+    if (!file.rel_path.startsWith("sources/")) continue;
+    const dir = parent(file.rel_path.slice(8));
+    if (/\.md$/i.test(file.rel_path)) {
+      ensure(dir, true).total++;
+    } else if (/\.(markdown|txt)$/i.test(file.rel_path) && (selection.entire || includes(selection.rules, dir))) {
+      // Explain the count difference without including these files in any automatic grant.
+      manualOnly++;
+    }
   }
   ensure(capture, false);
   if (!selection.entire) for (const key of selection.rules.keys()) ensure(key, false);
@@ -77,6 +84,6 @@ export function folderIndex(snapshot: Pick<RuntimeSnapshot, "source_dirs" | "vau
     }
   };
   visit(root, false);
-  return { folders, root, added, count: [...folders.values()].filter(f => f.path && f.exists).length };
+  return { folders, root, added, manualOnly, count: [...folders.values()].filter(f => f.path && f.exists).length };
 }
 export type FolderIndex = ReturnType<typeof folderIndex>;

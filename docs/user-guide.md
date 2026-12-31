@@ -38,6 +38,8 @@ Two notes about the same subject in a numbered incident can support the same ste
 
 **Add models.** Open **Add models** and click **Fetch** to check what your provider offers. Select models across pages or searches, then click **Add selected**. The first selection becomes the default if you have none. For an unlisted local model, use **Add manually**. Click **Save Settings** to apply your changes.
 
+**Unsaved changes.** Adding models updates the list in Settings. If you close before saving, choose **Save and close**, **Keep editing** or **Discard changes**. For edits on another tab or in both the global and project settings, choose **Review changes** and save each scope separately.
+
 **Model catalog.** **Update** refreshes public model names and reasoning options. The date shows when the current catalog was downloaded. Keystave uses the newer of its built-in and downloaded copies, even after an upgrade. It refreshes automatically when neither copy is usable or the newer copy is over a month old. You can keep working offline.
 
 **Reasoning effort.** Click the model name in Chat to adjust **Chat** and **Extraction** separately. The sliders appear when Keystave recognizes the selected model ID and knows its effort levels. A custom alias may hide them. Drag either slider or use the arrow keys. The highest level turns amber. Manual and automatic extraction use the same setting, which you can also change in **Extraction**. A change takes effect on the next request. Keystave remembers each model’s choices on this device. Use the reset button beside either slider to restore its default.

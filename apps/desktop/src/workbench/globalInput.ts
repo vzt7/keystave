@@ -26,6 +26,7 @@ import { hooks } from "./core/hooks.ts";
 import { callIpc } from "./core/ipc.ts";
 import { isInReactPortal } from "./core/islands.ts";
 import { isImeKey } from "./core/keyboard.ts";
+import { dialogStore } from "./core/dialogStore.ts";
 import { closeAllKsModals, isModalOpen } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
@@ -445,6 +446,8 @@ export function wireGlobalShortcuts(): void {
     // `preventDefault()` when its keymap runs (Esc closing autocomplete, `Shift-Mod-k`), so one
     // press acts once (frontend-and-canvas.md §4 rule 4).
     if (ev.defaultPrevented || isImeKey(ev)) return;
+    // Base UI dismisses only the top settings layer and runs the unsaved changes guard.
+    if (ev.key === "Escape" && dialogStore.getState().settings.open) return;
     if (ev.key !== "Escape" && isModalOpen()) return;
     if (wb.pluginHost && (ev.metaKey || ev.ctrlKey || ev.altKey) && wb.pluginHost.matchAndExecuteShortcut(ev)) {
       ev.preventDefault();

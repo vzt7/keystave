@@ -21,7 +21,7 @@ import {
   type ByokApiKeyMode,
 } from "./byokModel.ts";
 import { invalidateByokProbe, refreshByokModels } from "./byokProbe.ts";
-import { byokSettingsStore, normalizePiProvider } from "./byokSettingsStore.ts";
+import { byokFormChanged, byokSettingsStore, normalizePiProvider, savedByokForm } from "./byokSettingsStore.ts";
 
 export { normalizePiProvider } from "./byokSettingsStore.ts";
 
@@ -52,30 +52,16 @@ function syncModalScopeViewAttr(scope: ByokScopeViewId) {
 
 export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
   invalidateByokProbe();
-  const prov = normalizePiProvider(cfg.provider);
-  const enabled = Boolean(cfg.enabled);
-  wb.editingByokEnabled = enabled;
-  const rawModels = enabled && Array.isArray(cfg.models) && cfg.models.length > 0 ? [...cfg.models] : [];
-  const primaryModel = enabled ? cfg.model.trim() : "";
-  if (primaryModel && !rawModels.includes(primaryModel)) {
-    rawModels.push(primaryModel);
-  }
-  wb.editingByokModels = rawModels;
-  wb.editingActiveModel = primaryModel;
-
-  const savedEnv = (cfg.api_key_env || "").trim();
-  const apiKeyMode: ByokApiKeyMode = !cfg.api_key_set && savedEnv ? "env" : "key";
+  const form = savedByokForm(cfg);
+  wb.editingByokEnabled = Boolean(cfg.enabled);
+  wb.editingByokModels = form.models;
+  wb.editingActiveModel = form.activeModel;
 
   byokSettingsStore.setState({
+    ...form,
     enabled: wb.editingByokEnabled,
-    provider: prov,
-    baseUrl: cfg.base_url || "http://127.0.0.1:11434/v1",
-    apiKeyMode,
     apiKey: "",
-    apiKeyEnv: savedEnv,
     apiKeyPlaceholder: resolveByokApiKeyPlaceholder(cfg, wb.currentLang, defaultApiKeyPlaceholder(wb.currentLang)),
-    models: rawModels,
-    activeModel: primaryModel,
     formRevision: byokSettingsStore.getState().formRevision + 1,
   });
 }
@@ -146,7 +132,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   const projectKey = JSON.stringify([wb.SNAP.active_project_id, wb.SNAP.active_project_root]);
   if (lastSyncedProjectKeyForByok !== projectKey) {
     lastSyncedProjectKeyForByok = projectKey;
-    byokSettingsStore.setState({ drafts: {} });
+    byokSettingsStore.setState({ drafts: {}, pendingExit: null });
     wb.activeProjectByokPolicy = isProj ? "custom" : "inherit";
   }
 
@@ -326,7 +312,10 @@ export async function toggleByokEnabled(): Promise<void> {
   const provider = normalizePiProvider(s.provider);
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
   // Enabling a cloud draft writes the same configuration as Save. Validate its model there too.
-  if (nextEnabled && !isLocalChatEndpoint(provider, base_url)) return saveByokSettings();
+  if (nextEnabled && !isLocalChatEndpoint(provider, base_url)) {
+    await saveByokSettings();
+    return;
+  }
   const model = s.activeModel;
   if (nextEnabled && !model) {
     showToast(t("settings.byokChooseModel"), "BYOK");
@@ -384,10 +373,15 @@ function switchByokForm(scope: ByokScopeViewId, policy: ByokProjectPolicyId) {
   const drafts = { ...s.drafts };
   if (s.scopeTab === "global" || s.projectPolicy === "custom") {
     const { provider, baseUrl, apiKeyMode, apiKeyEnv, models, activeModel } = s;
-    drafts[s.scopeTab] = {
+    const draft = {
       provider, baseUrl, apiKeyMode, models, activeModel,
       apiKeyEnv: isValidByokEnvVarName(apiKeyEnv.trim()) ? apiKeyEnv : "",
     };
+    if (byokFormChanged(draft, s.scopeTab === "global" ? s.globalConfig : s.projectConfig)) {
+      drafts[s.scopeTab] = draft;
+    } else {
+      delete drafts[s.scopeTab];
+    }
   }
   wb.activeByokScopeTab = scope;
   wb.activeProjectByokPolicy = policy;
@@ -437,7 +431,7 @@ export function jumpToGlobalByokScope(): void {
 
 export function endByokSettingsSession(): void {
   clearByokEphemeralApiKey();
-  byokSettingsStore.setState({ drafts: {} });
+  byokSettingsStore.setState({ drafts: {}, pendingExit: null });
   wb.activeProjectByokPolicy = wb.SNAP?.byok?.project_override_enabled ? "custom" : "inherit";
   syncByokSettingsAndRuntimeUi(true);
 }
@@ -555,9 +549,9 @@ export function removeByokModel(id: string): void {
   setByokSelection(next, id === activeModel ? next[0] ?? "" : activeModel);
 }
 
-export async function saveByokSettings(): Promise<void> {
+export async function saveByokSettings(): Promise<boolean> {
   const s = byokSettingsStore.getState();
-  if (s.saving) return;
+  if (s.saving) return false;
 
   const provider = normalizePiProvider(s.provider);
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
@@ -569,7 +563,7 @@ export async function saveByokSettings(): Promise<void> {
     const msg = t("settings.byokChooseModel");
     byokSettingsStore.setState({ probeStatus: { state: "error", text: msg } });
     showToast(msg, "BYOK", { id: "byok-save", type: "error" });
-    return;
+    return false;
   }
   const nextModels = [...s.models];
   // Cloud models are accepted only when the current endpoint advertises them. The catalog is a
@@ -591,7 +585,7 @@ export async function saveByokSettings(): Promise<void> {
       } finally {
         byokSettingsStore.setState({ saving: false });
       }
-      if (!listed || wb.byokRemoteModels?.models !== listed) return;
+      if (!listed || wb.byokRemoteModels?.models !== listed) return false;
       available = new Set(listed);
     }
     const missing = nextModels.find(id => !available.has(id));
@@ -599,7 +593,7 @@ export async function saveByokSettings(): Promise<void> {
       const msg = tf("settings.byokMissing", { id: missing ?? activeModel });
       byokSettingsStore.setState({ probeStatus: { state: "error", text: msg } });
       showToast(msg, "BYOK", { id: "byok-save", type: "error" });
-      return;
+      return false;
     }
   }
   const isEnvMode = isEditingForm && s.apiKeyMode === "env";
@@ -616,7 +610,7 @@ export async function saveByokSettings(): Promise<void> {
       probeStatus: { state: "error", text: msg },
     });
     showToast(msg, "BYOK", { id: "byok-save", type: "error" });
-    return;
+    return false;
   }
 
   const global = s.scopeTab === "global";
@@ -635,12 +629,13 @@ export async function saveByokSettings(): Promise<void> {
   }, MIN_SAVE_BUSY_MS);
   if (error) {
     showToast(error, label, { id: "byok-save", type: "error" });
-    return;
+    return false;
   }
   if (global) hooks.renderFirstRunOnboardingUi({ syncGlobalByok: true });
   const message = global ? "settings.byokSavedGlobal" :
     enableCustom ? "settings.byokSavedProject" : "settings.byokSavedInherit";
   showToast(t(message), label, { id: "byok-save", type: "success" });
+  return true;
 }
 
 export async function setAgentPermissionLevel(level: string, label?: string): Promise<void> {

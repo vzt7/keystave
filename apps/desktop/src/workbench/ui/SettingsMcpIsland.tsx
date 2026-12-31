@@ -14,7 +14,7 @@ import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import { closeSettingsModal } from "../settings/settingsModal.ts";
+import { closeSettingsModal, requestSettingsExit } from "../settings/settingsModal.ts";
 import { enterLightweightMode, syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
 import {
   buildMcpClientSnippet,
@@ -106,9 +106,9 @@ export function SettingsMcpIsland({
   const selectedFollowLabel =
     followValue === "on" ? t("settings.followOn") : t("settings.followOff");
 
-  const handleEnterLightweight = async () => {
+  const handleEnterLightweight = () => requestSettingsExit(async () => {
     if (await enterLightweightMode()) closeSettingsModal();
-  };
+  });
 
   const handleScopeChange = async (next: string) => {
     const cleanScope = (next || "all").trim() || "all";

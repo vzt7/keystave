@@ -1,15 +1,25 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HUD_PORTAL_ID } from "#lib/portal";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
+import * as ipc from "../core/ipc.ts";
 import { closeAllKsModals, isModalOpen, openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { appUpdateStore, openUpdatesSettingsAndCheck } from "../settings/appUpdater.ts";
 import { resetAppZoomForTest, appZoomStore, APP_ZOOM_STORAGE_KEY } from "../settings/appZoom.ts";
-import { resetByokSyncStateForTest, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
+import {
+  addByokModels,
+  removeByokModel,
+  resetByokSyncStateForTest,
+  selectByokProjectPolicy,
+  selectByokScopeTab,
+  setByokApiKey,
+  setByokBaseUrl,
+  syncByokSettingsAndRuntimeUi,
+} from "../settings/byokSettings.ts";
 import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
 import { closeSettingsModal, openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { ActionConfirmDialog } from "./ActionConfirmDialog.tsx";
@@ -111,6 +121,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   hooks.openFirstRunOnboarding = origOpenOnboarding;
   closeAllKsModals();
   cleanup();
@@ -119,6 +130,90 @@ afterEach(() => {
   appUpdateStore.getState().reset();
   resetByokSyncStateForTest();
   resetByokSettingsStoreForTest();
+});
+
+const clickId = (id: string) => fireEvent.click(document.getElementById(id)!);
+
+test("closing a modified model list offers to keep editing or explicitly discard it", () => {
+  render(<SettingsDialog />);
+  act(() => openSettingsModalAtTab("byok"));
+  expect(document.getElementById("byok-unsaved")).toBeNull();
+  act(() => addByokModels(["local-1", "local-2"]));
+  expect(document.getElementById("byok-unsaved")?.textContent).toBe("未保存");
+  clickId("close-settings-modal-btn");
+  expect(document.getElementById("byok-exit-primary-btn")?.textContent).toBe("保存并关闭");
+  clickId("byok-keep-editing-btn");
+  expect(byokSettingsStore.getState().models).toEqual(["local-1", "local-2"]);
+  clickId("close-settings-modal-btn");
+  clickId("byok-discard-btn");
+  expect(dialogStore.getState().settings.open).toBe(false);
+  expect(byokSettingsStore.getState().models).toEqual([]);
+  expect(byokSettingsStore.getState().pendingExit).toBeNull();
+});
+
+test("save and close waits for the host and reopens with the saved models and default", async () => {
+  render(<SettingsDialog />);
+  act(() => openSettingsModalAtTab("byok"));
+  act(() => addByokModels(["local-1", "local-2"]));
+  const save = vi.spyOn(ipc, "callIpcResult").mockImplementationOnce(async () => {
+    const saved = wb.SNAP!;
+    const byok = saved.byok!;
+    byok.global_config = { ...byok.global_config, enabled: true,
+      model: "local-1", models: ["local-1", "local-2"] };
+    return { snapshot: saved, result: null, error: null };
+  });
+  clickId("close-settings-modal-btn");
+  clickId("byok-exit-primary-btn");
+  expect(dialogStore.getState().settings.open).toBe(true);
+  expect(save).toHaveBeenCalledWith("configure_byok_provider", expect.objectContaining({
+    scope: "global", model: "local-1", models: ["local-1", "local-2"],
+  }));
+  await waitFor(() => expect(dialogStore.getState().settings.open).toBe(false));
+  act(() => openSettingsModalAtTab("byok"));
+  expect(byokSettingsStore.getState()).toMatchObject({ models: ["local-1", "local-2"], activeModel: "local-1" });
+  expect(document.getElementById("byok-unsaved")).toBeNull();
+});
+
+test("a failed exit save leaves the form open, and undoing changes clears the guard", async () => {
+  render(<SettingsDialog />);
+  act(() => openSettingsModalAtTab("byok"));
+  act(() => setByokBaseUrl("http://localhost:1234/v1"));
+  clickId("close-settings-modal-btn");
+  clickId("byok-exit-primary-btn");
+  await waitFor(() => expect(byokSettingsStore.getState().pendingExit).toBeNull());
+  expect(byokSettingsStore.getState().probeStatus.state).toBe("error");
+  expect(dialogStore.getState().settings.open).toBe(true);
+  expect(byokSettingsStore.getState().baseUrl).toBe("http://localhost:1234/v1");
+  act(() => setByokBaseUrl("http://127.0.0.1:11434/v1"));
+  act(() => addByokModels(["local-1"]));
+  act(() => removeByokModel("local-1"));
+  clickId("close-settings-modal-btn");
+  expect(dialogStore.getState().settings.open).toBe(false);
+});
+
+test("closing from another pane protects both scopes and offers review without saving a hidden form", () => {
+  render(<SettingsDialog />);
+  act(() => openSettingsModalAtTab("byok"));
+  act(() => addByokModels(["global-model"]));
+  act(() => setByokApiKey("ephemeral"));
+  act(() => selectByokScopeTab("project"));
+  expect(document.getElementById("byok-unsaved")?.textContent).toBe("全局默认未保存");
+  act(() => selectByokProjectPolicy("custom"));
+  act(() => addByokModels(["project-model"]));
+  act(() => selectByokProjectPolicy("inherit"));
+  expect(document.getElementById("byok-unsaved")?.textContent).toBe("全局和项目均未保存");
+  fireEvent.click(document.querySelector('[data-settings-tab="about"]')!);
+  clickId("settings-open-onboarding-btn");
+  expect(byokSettingsStore.getState().pendingExit?.scope).toBe("both");
+  expect(JSON.stringify(byokSettingsStore.getState().drafts)).not.toContain("ephemeral");
+  expect(document.getElementById("byok-exit-primary-btn")?.textContent).toBe("查看更改");
+  clickId("byok-exit-primary-btn");
+  expect(dialogStore.getState().settings.activeTab).toBe("byok");
+  expect(byokSettingsStore.getState().models).toEqual(["project-model"]);
+  expect(byokSettingsStore.getState().drafts.global?.models).toEqual(["global-model"]);
+  act(() => selectByokScopeTab("global"));
+  expect(byokSettingsStore.getState().models).toEqual(["global-model"]);
+  expect(byokSettingsStore.getState().apiKey).toBe("");
 });
 
 test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates workspace prefs, and clears ephemeral BYOK key on close", async () => {

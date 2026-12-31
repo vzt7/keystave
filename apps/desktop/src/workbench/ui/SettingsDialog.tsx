@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { Button } from "#components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
+  DialogHeader,
   DialogTitle,
 } from "#components/ui/dialog";
 import {
@@ -40,9 +43,14 @@ import {
   resetAppZoom,
   stepAppZoom,
 } from "../settings/appZoom.ts";
-import { byokSettingsStore } from "../settings/byokSettingsStore.ts";
+import { byokSettingsStore, unsavedByokScope } from "../settings/byokSettingsStore.ts";
 import { pluginsSettingsStore } from "../settings/pluginManager.ts";
-import { closeSettingsModal, setActiveSettingsTab } from "../settings/settingsModal.ts";
+import {
+  closeSettingsModal,
+  requestSettingsExit,
+  resolveSettingsExit,
+  setActiveSettingsTab,
+} from "../settings/settingsModal.ts";
 import { setLayoutSpacingPreset, setSpatialLayoutAlgorithm } from "../toolbar/viewControls.ts";
 import { SettingsAppUpdateIsland } from "./SettingsAppUpdateIsland.tsx";
 import { SettingsByokIsland } from "./SettingsByokIsland.tsx";
@@ -186,12 +194,43 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
   );
 }
 
+function UnsavedModelsDialog() {
+  const exit = useStore(byokSettingsStore, (s) => s.pendingExit);
+  const saving = useStore(byokSettingsStore, (s) => s.saving);
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog open={!!exit} onOpenChange={(open) => { if (!open) void resolveSettingsExit("cancel"); }}>
+      <DialogContent id="byok-unsaved-dialog" initialFocus={cancel} showCloseButton={false} className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("settings.byokExitTitle")}</DialogTitle>
+          <DialogDescription>{exit && t(`settings.byokExit.${exit.scope}`)}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button id="byok-discard-btn" className="sm:mr-auto" variant="destructive" disabled={saving}
+            onClick={() => void resolveSettingsExit("discard")}>
+            {t("confirm.discardChanges")}
+          </Button>
+          <Button id="byok-keep-editing-btn" ref={cancel} variant="outline" disabled={saving}
+            onClick={() => void resolveSettingsExit("cancel")}>
+            {t("confirm.keepEditing")}
+          </Button>
+          <Button id="byok-exit-primary-btn" disabled={saving}
+            onClick={() => void resolveSettingsExit(exit?.canSave ? "save" : "review")}>
+            {t(saving ? "capture.saving" : exit?.canSave ? "settings.byokExitSave" : "settings.byokExitReview")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function SettingsDialog() {
   const hudLang = useHudStore((s) => s.lang);
   const settings = useStore(dialogStore, (s) => s.settings);
   const appZoom = useStore(appZoomStore, (s) => s.factor);
   const actionConfirmOpen = useStore(dialogStore, (s) => s.actionConfirm.isOpen);
   const byokScopeTab = useStore(byokSettingsStore, (s) => s.scopeTab);
+  const unsavedScope = useStore(byokSettingsStore, unsavedByokScope);
   const updatePhase = useStore(appUpdateStore, (s) => s.state.phase);
   const showUpdateDot = shouldShowRibbonUpdateDot(updatePhase);
   // Subscribe to plugin registry updates so plugin `canvas.layout` algorithms refresh automatically.
@@ -271,17 +310,17 @@ export function SettingsDialog() {
     setLayoutSpacingPreset(mode, true);
   };
 
-  const handleOpenOnboarding = () => {
+  const handleOpenOnboarding = () => requestSettingsExit(() => {
     closeSettingsModal();
     hooks.openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
-  };
+  });
 
   return (
     <Dialog
       open={settings.open}
       onOpenChange={(open) => {
         if (!open && !actionConfirmOpen) {
-          closeSettingsModal();
+          requestSettingsExit();
         }
       }}
     >
@@ -345,13 +384,18 @@ export function SettingsDialog() {
           <div className="ks-settings-main">
             <div className="ks-settings-header">
               <h2 className="ks-settings-pane-title">{t(activeTabMeta.labelKey)}</h2>
+              {activeTab === "byok" && unsavedScope && (
+                <span className="ks-status-chip mr-auto" role="status" data-tone="warning" id="byok-unsaved">
+                  {t(unsavedScope === byokScopeTab ? "settings.byokUnsaved" : `settings.byokUnsaved.${unsavedScope}`)}
+                </span>
+              )}
               <button
                 type="button"
                 className="ks-modal-close-btn"
                 id="close-settings-modal-btn"
                 title="Close (Esc)"
                 aria-label="Close"
-                onClick={() => closeSettingsModal()}
+                onClick={() => requestSettingsExit()}
               >
                 <Icon name="close" className="size-3.5" />
               </button>
@@ -633,6 +677,7 @@ export function SettingsDialog() {
             </div>
           </div>
         </div>
+        <UnsavedModelsDialog />
       </DialogContent>
     </Dialog>
   );

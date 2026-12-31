@@ -1103,6 +1103,9 @@ impl Queue {
     // once for all nominations. While importing, coalesce changes until the
     // last note, or until the user pauses the automatic queue.
     pub(crate) fn refresh_joins(&mut self, vault: &Vault) -> Result<()> {
+        if self.checkpoint_pending {
+            return Ok(());
+        }
         let graph = vault.db().project_revision()?.graph;
         if self.untrusted_progress
             || self
@@ -1137,7 +1140,8 @@ impl Queue {
         bridge: &TauriHostBridge,
         origin: &WriteOrigin,
     ) -> Result<Option<Value>> {
-        if !self.automatic()
+        if self.checkpoint_pending
+            || !self.automatic()
             || self.progress.claim.is_some()
             || self.extracting()
             || !self
@@ -1484,13 +1488,15 @@ impl Queue {
         }
         self.claim_path(token)?;
         let reply: Reply = serde_json::from_value(input)?;
-        let batch = self
-            .progress
-            .claim
-            .take()
-            .and_then(|c| c.linking)
-            .context("Expected a link job")?;
-        self.commit_links(vault, batch, reply.decisions)
+        self.commit(vault, |queue, vault| {
+            let batch = queue
+                .progress
+                .claim
+                .take()
+                .and_then(|c| c.linking)
+                .context("Expected a link job")?;
+            queue.commit_links(vault, batch, reply.decisions)
+        })
     }
 
     fn commit_links(
@@ -1624,20 +1630,21 @@ impl Queue {
             plan.links = plan.links.saturating_sub(retired.len()) + links.len();
             // Our own edge-only mutation does not change the evidence used by
             // the remaining decisions or invalidate their endpoint versions.
-            let after = vault.db().project_revision()?;
-            let expected = if links.is_empty() && retired.is_empty() {
+            // The outer checkpoint owns the writer lock. The graph revision
+            // advances once, immediately before the enclosing COMMIT.
+            let after = if links.is_empty() && retired.is_empty() {
                 before.graph
             } else {
                 before.generation + 1
             };
             // Another writer may have changed unrelated nodes since polling.
             // Leave the old revision stale so the next poll reranks them.
-            if before.graph == plan.graph && after.graph == expected {
-                plan.graph = after.graph;
+            if before.graph == plan.graph {
+                plan.graph = after;
                 // A reviewed cross-note edge cannot change the local
                 // witnesses of another pair. Reuse their cached index.
                 if let Some(joins) = l.joins.as_mut().filter(|j| j.graph == before.graph) {
-                    joins.graph = after.graph;
+                    joins.graph = after;
                 }
             }
         }
@@ -1655,7 +1662,7 @@ impl Queue {
             l.reset_plan();
         }
         self.progress.claim = None;
-        self.persist()
+        Ok(())
     }
 
     pub(super) fn fail_links(&mut self, reason: &str) -> Result<()> {

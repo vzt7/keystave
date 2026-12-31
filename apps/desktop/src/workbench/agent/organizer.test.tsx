@@ -14,7 +14,7 @@ const job = {
 };
 
 // Exercise the actual scheduler, IPC envelopes, relay abort handler and SSE decoder.
-async function startJob(model = "test") {
+async function startJob(model = "test", deferSync = false) {
   vi.useFakeTimers();
   const snap = {
     active_project_id: "A", active_project_root: "/A", active_branch_id: "main",
@@ -48,6 +48,7 @@ async function startJob(model = "test") {
       result: {
         enabled: true, folder: "Inbox", pending: jobs.length + Number(payload.action === "enqueue"), review: [], job: next,
         manual: Number(next?.manual || jobs.some(j => j.manual)),
+        ...(deferSync && payload.action === "apply" && { enabled: false, checkpoint_pending: true }),
         ...(payload.action === "enqueue" && { enqueue: { queued: 1, reused: 1, skipped: 0 } }),
       },
     };
@@ -100,6 +101,21 @@ test("manual and automatic jobs read extraction effort when each request starts"
     setEffort("openai", model, "chat", null);
     setEffort("openai", model, "extract", null);
   }
+});
+
+test("a committed job with pending host sync retries only local status after extraction stops", async () => {
+  const { actions, channel, invoke } = await startJob("test", true);
+  const tool = { function: { name: ORGANIZE, arguments: '{"nodes":[],"review":"check"}' } };
+  channel.onmessage({ kind: "done", outcome: {
+    status: 200, body: { choices: [{ message: { tool_calls: [tool] }, finish_reason: "tool_calls" }] },
+  } });
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(organizerStore.getState()).toMatchObject({ enabled: false, manual: 0, checkpoint_pending: true, error: "" });
+  expect(actions.map(a => a.action)).toEqual(["status", "poll", "apply"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(actions.at(-1)?.action).toBe("status");
+  expect(organizerStore.getState().checkpoint_pending).toBe(false);
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "byok_proxy_stream")).toHaveLength(1);
 });
 
 test("a slow organizer stream renews every 45 seconds until completion and applies once", async () => {

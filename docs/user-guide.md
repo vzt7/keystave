@@ -61,6 +61,8 @@ Two notes about the same subject in a numbered incident can support the same ste
 
 **Check progress.** Open **Extraction** to see the current step, count, manual work remaining and elapsed time. During extraction the count advances when a whole note finishes. Hover over the filename for its path or the latest topics for the previous note and its results. Empty and unreadable notes count as skipped. Open **Review** to check problems.
 
+**Results saved, progress sync pending** means the project already has the result. Keystave retries the local settings update automatically. You can close and reopen the project without sending the same note again.
+
 **Explore connections.** Browse all connections by topic, open either source, select both points on the canvas or start a Chat draft with both points attached. Choose **Extraction settings** to change the scope or pause. Open **History** to inspect and undo changes. Keystave remembers reviewed pairs, including rejected ones, across restarts. When a point changes, it can be checked again. The search is selective and the agent can miss a connection or make a mistake.
 
 ## Semantic search and the E5 model

@@ -401,44 +401,46 @@ pub(super) fn dispatch(
                 .unwrap_or_default();
             let proposal = serde_json::from_value(input)?;
             let vault = wb.vault.as_mut().context("No project")?;
-            let mut committed = vault.apply_organizer_with_history(
-                &job.path,
-                &job.content,
-                &job.state,
-                proposal,
-                keystave_core::vault::OrganizerEvidence {
-                    matches: queue.matches(token)?,
-                    corrections: &corrections,
-                    peer: &|p| queue.authorized_peer(p),
-                },
-                keystave_core::vault::OrganizerHistory {
-                    recorded: &|p| queue.recorded_peer(p),
-                    deferred: &queue.deferred_for(&job.path),
-                    pending: &|p| queue.pending_for(p),
-                },
-            )?;
-            queue.record_evidence(vault, token, &mut committed, concepts)?;
-            let mut notes: Vec<_> = committed
-                .review
-                .into_iter()
-                .map(|id| format!("#{id}"))
-                .collect();
-            if let Some(note) = review
-                .as_ref()
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                notes.insert(0, note.to_owned());
-            }
-            queue.complete(
-                token,
-                committed.state,
-                notes,
-                committed.node_ids.len(),
-                committed.edges,
-                committed.topics,
-            )?;
+            queue.commit(vault, |queue, vault| {
+                let mut committed = vault.apply_organizer_with_history(
+                    &job.path,
+                    &job.content,
+                    &job.state,
+                    proposal,
+                    keystave_core::vault::OrganizerEvidence {
+                        matches: queue.matches(token)?,
+                        corrections: &corrections,
+                        peer: &|p| queue.authorized_peer(p),
+                    },
+                    keystave_core::vault::OrganizerHistory {
+                        recorded: &|p| queue.recorded_peer(p),
+                        deferred: &queue.deferred_for(&job.path),
+                        pending: &|p| queue.pending_for(p),
+                    },
+                )?;
+                queue.record_evidence(vault, token, &mut committed, concepts)?;
+                let mut notes: Vec<_> = committed
+                    .review
+                    .into_iter()
+                    .map(|id| format!("#{id}"))
+                    .collect();
+                if let Some(note) = review
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    notes.insert(0, note.to_owned());
+                }
+                queue.finish(
+                    token,
+                    committed.state,
+                    notes,
+                    committed.node_ids.len(),
+                    committed.edges,
+                    committed.topics,
+                )
+            })?;
             queue.refresh_reviews(vault)?;
             queue.refresh_joins(vault)?;
             return Ok(

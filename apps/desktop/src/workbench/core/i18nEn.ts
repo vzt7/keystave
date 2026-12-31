@@ -277,6 +277,7 @@ export const I18N_EN: Record<string, string> = {
   "organizer.pause": "Pause Auto-extract",
   "organizer.pauseHint": "Manual requests continue. Existing results stay in place. Quick notes still go to {folder}.",
   "organizer.reauthorize": "Renew access",
+  "organizer.checkpointPending": "Results saved, progress sync pending",
   "organizer.settings": "Extraction settings",
   "organizer.close": "Close",
   "organizer.back": "Back",

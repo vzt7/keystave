@@ -31,13 +31,23 @@ impl Queue {
     }
 
     pub(super) fn manual_pending(&self) -> usize {
-        self.selection().map_or(0, |batch| {
-            batch
-                .files
-                .keys()
-                .filter(|path| self.manual(path) && self.progress.files[*path].due.is_some())
-                .count()
-        })
+        self.selection().map_or(0, |_| self.selected_pending())
+    }
+
+    // Recovery can run after the active provider changed. Update the original
+    // grant's tray hint without authorizing jobs under the new provider.
+    pub(super) fn selected_pending(&self) -> usize {
+        self.grant
+            .manual
+            .files
+            .iter()
+            .filter(|(path, hash)| {
+                self.progress
+                    .files
+                    .get(*path)
+                    .is_some_and(|t| hash.as_ref() == Some(&t.digest) && t.due.is_some())
+            })
+            .count()
     }
 
     pub(super) fn visible(&self, path: &str) -> bool {

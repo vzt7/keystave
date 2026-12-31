@@ -18,6 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod checkpoint;
 mod folders;
 mod linking;
 mod manual;
@@ -95,6 +96,9 @@ struct Grant {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Progress {
+    // Late transport errors cannot turn a committed job into another attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled: Option<String>,
     #[serde(default)]
     linking: LinkProgress,
     #[serde(default = "linking::Reviews::legacy")]
@@ -239,6 +243,7 @@ enum ReviewRow<'a> {
 pub(crate) struct Queue {
     pub(crate) allow_auto: bool,
     root: PathBuf,
+    disk_project_id: String,
     home: PathBuf,
     grant_path: PathBuf,
     provider: String,
@@ -246,6 +251,7 @@ pub(crate) struct Queue {
     grant: Grant,
     progress: Progress,
     untrusted_progress: bool,
+    checkpoint_pending: bool,
 }
 
 fn sidecar(root: &Path) -> Result<PathBuf> {
@@ -286,19 +292,25 @@ impl Progress {
 }
 
 impl Grant {
-    fn read_progress(&mut self, root: &Path) -> Result<Option<Progress>> {
+    fn read_progress(
+        &mut self,
+        root: &Path,
+        lock: Option<&File>,
+    ) -> Result<Option<(Progress, bool)>> {
         let bytes = read_regular(&sidecar(root)?)?;
         let actual = bytes.as_ref().map(|b| digest(b));
-        if actual != self.digest && (actual.is_none() || actual != self.preparing) {
+        let pending = actual != self.digest && (actual.is_none() || actual != self.preparing);
+        if pending && !self.prepared_checkpoint(root, lock, actual.as_deref())? {
             // Never deserialize ownership data from git or another project.
             return Ok(None);
         }
         self.digest = actual;
         self.preparing = None;
-        Ok(Some(match bytes {
+        let progress = match bytes {
             Some(bytes) => serde_json::from_slice(&bytes)?,
             None => Progress::default(),
-        }))
+        };
+        Ok(Some((progress, pending)))
     }
 
     fn eligible(&self, path: &str) -> bool {
@@ -356,6 +368,7 @@ impl Queue {
         let grant_path = settings_path(home, &root, project_id)?;
         let mut queue = Self {
             allow_auto: true,
+            disk_project_id: keystave_core::resolve_vault_project_id_from_root(&root),
             root,
             home: home.to_owned(),
             grant_path,
@@ -367,6 +380,7 @@ impl Queue {
             },
             progress: Progress::default(),
             untrusted_progress: false,
+            checkpoint_pending: false,
         };
         if queue.grant_path.try_exists()? {
             queue.load()?;
@@ -395,24 +409,21 @@ impl Queue {
             "Untrusted organizer settings directory"
         );
         fs::create_dir_all(&self.home)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .read(true)
-            .open(self.grant_path.with_extension("lock"))?;
-        file.try_lock().context("Organizer queue is busy")?;
-        self.lock = Some(file);
+        self.lock = Some(checkpoint::acquire(&self.grant_path)?);
         if let Some(bytes) = read_regular(&self.grant_path)? {
             self.grant = serde_json::from_slice(&bytes)?;
         } else {
             return Ok(());
         }
-        let Some(progress) = self.grant.read_progress(&self.root)? else {
+        let Some((progress, pending)) = self.grant.read_progress(&self.root, self.lock.as_ref())?
+        else {
             self.untrusted_progress = true;
             return Ok(());
         };
         self.progress = progress;
+        if pending {
+            self.finalize_checkpoint();
+        }
         // A review opened after a crash must not wait for a background
         // poll to release an abandoned lease.
         let expired = self.expire_claim(now_ms());
@@ -433,36 +444,35 @@ impl Queue {
         else {
             return Ok(false);
         };
-        if !grant.deferred_reports && !vault.needs_organizer_history()? {
+        let root = vault.root().canonicalize()?;
+        let lock = checkpoint::mount_receipt(&settings_path(home, &root, project)?);
+        if lock.is_none() && !grant.deferred_reports && !vault.needs_organizer_history()? {
             return Ok(false);
         }
-        let Some(progress) = grant.read_progress(&vault.root().canonicalize()?)? else {
+        let Some((progress, _)) = grant.read_progress(&root, lock.as_ref())? else {
             return Ok(false);
         };
         progress.verify_history(vault)
     }
 
     fn persist(&mut self) -> Result<()> {
-        if self.provider == self.grant.manual.provider {
-            self.grant.manual.pending = self.manual_pending() != 0;
-        }
-        let data = serde_json::to_vec(&self.progress)?;
-        ensure!(
-            data.len() < 64 * 1024 * 1024,
-            "Organizer metadata too large"
-        );
-        let next = digest(&data);
+        self.update_grant();
+        let data = self.progress.encode()?;
+        let next = digest(data.as_bytes());
         if self.grant.digest.as_ref() == Some(&next) {
             return Ok(());
         }
-        self.grant.deferred_reports = self
-            .progress
-            .files
-            .values()
-            .any(|t| t.state.has_deferred_reports());
+        // Scanning and hashing can outlive the controller's write-origin
+        // check. Do not stage a new grant for an upgraded or replaced vault.
+        let target = sidecar(&self.root)?;
+        ensure!(
+            keystave_core::resolve_vault_project_id_from_root(&self.root) == self.disk_project_id,
+            "Organizer project changed"
+        );
+        Vault::ensure_project_format_writable(&self.root)?;
         self.grant.preparing = Some(next.clone());
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)?;
-        write_private(&sidecar(&self.root)?, &data)?;
+        write_private(&target, data.as_bytes())?;
         self.grant.digest = Some(next);
         self.grant.preparing = None;
         write_private(&self.grant_path, &serde_json::to_vec(&self.grant)?)
@@ -586,6 +596,7 @@ impl Queue {
         }
         Ok(json!({
             "review_page":page, "review_pages":pages, "review_total":total,
+            "checkpoint_pending":self.checkpoint_pending,
             "enabled": self.enabled(),
             "manual": self.manual_pending(),
             "retrieval": self.grant.retrieval,
@@ -850,7 +861,7 @@ impl Queue {
     }
 
     pub(crate) fn poll(&mut self, scan: bool) -> Result<Option<Job>> {
-        if !self.automatic() && self.manual_pending() == 0 {
+        if self.checkpoint_pending || (!self.automatic() && self.manual_pending() == 0) {
             return Ok(None);
         }
         let now = now_ms();
@@ -1088,7 +1099,7 @@ impl Queue {
         self.persist()
     }
 
-    pub(crate) fn complete(
+    pub(crate) fn finish(
         &mut self,
         token: &str,
         state: OrganizerState,
@@ -1119,10 +1130,27 @@ impl Queue {
             edges,
             topics,
         });
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn complete(
+        &mut self,
+        token: &str,
+        state: OrganizerState,
+        review: Vec<String>,
+        nodes: usize,
+        edges: usize,
+        topics: Vec<String>,
+    ) -> Result<()> {
+        self.finish(token, state, review, nodes, edges, topics)?;
         self.persist()
     }
 
     pub(crate) fn fail(&mut self, token: &str, reason: &str) -> Result<()> {
+        if self.progress.settled.as_ref() == Some(&digest(token.as_bytes())) {
+            return Ok(());
+        }
         if self.link_claim(token)?.is_some() {
             return self.fail_links(reason);
         }
@@ -1247,7 +1275,7 @@ fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
         Ok(meta) if !meta.is_file() => bail!("Expected a regular organizer file"),
         Ok(meta) => {
             ensure!(
-                meta.len() < 64 * 1024 * 1024,
+                meta.len() < Vault::ORGANIZER_METADATA_LIMIT as u64,
                 "Organizer metadata too large"
             );
             Ok(Some(fs::read(path)?))
@@ -1326,10 +1354,10 @@ mod tests {
         queue.persist()?;
         drop(queue);
         let mut grant = Queue::read_grant(&project.home, &root, "project")?.unwrap();
-        assert!(grant.read_progress(&root)?.is_some());
+        assert!(grant.read_progress(&root, None)?.is_some());
         assert!(Queue::read_grant(&project.home, &root, "other")?.is_none());
         project.write(SIDECAR, "invalid external queue");
-        assert!(grant.read_progress(&root)?.is_none());
+        assert!(grant.read_progress(&root, None)?.is_none());
         Ok(())
     }
 
@@ -1423,6 +1451,119 @@ mod tests {
             }
         }
         q.poll(false).unwrap().unwrap()
+    }
+
+    #[test]
+    fn scan_rechecks_format_and_identity_before_publishing_either_file() -> Result<()> {
+        let p = Project::new();
+        let _vault = Vault::init_bare(&p.root)?;
+        let mut q = p.enabled();
+        let grant = fs::read(&q.grant_path)?;
+        let queue = fs::read(p.root.join(SIDECAR))?;
+        p.write("Inbox/new.md", "new");
+        q.scan(now_ms())?;
+        let file = p.root.join(".keystave/project.json");
+        let mut meta: Value = serde_json::from_slice(&fs::read(&file)?)?;
+        meta["keystave"]["format"] = json!(999);
+        fs::write(&file, meta.to_string())?;
+        assert!(q.persist().is_err());
+        meta["keystave"]["format"] = json!(1);
+        meta["project_id"] = json!("replacement");
+        fs::write(&file, meta.to_string())?;
+        assert!(q.persist().is_err());
+        assert_eq!(fs::read(&q.grant_path)?, grant);
+        assert_eq!(fs::read(p.root.join(SIDECAR))?, queue);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_settles_auto_and_manual_jobs_before_retrying_or_scanning() -> Result<()> {
+        for manual in [false, true] {
+            let p = Project::new();
+            let mut vault = Vault::init_bare(&p.root)?;
+            p.write("Inbox/stop.md", "保护停机。\nOnly stored in the source.");
+            let mut q = if manual { p.open() } else { p.enabled() };
+            if manual {
+                q.enqueue(&["sources/Inbox/stop.md".into()])?;
+            } else {
+                q.poll(true)?;
+            }
+            let job = start(&mut q);
+            assert_eq!(job.manual, manual);
+            let grant = q.grant_path.clone();
+            let before = fs::read(&grant)?;
+            let apply = |queue: &mut Queue, vault: &mut Vault| {
+                let mut result = vault.apply_organizer(
+                    &job.path, &job.content, &job.state,
+                    serde_json::from_value(json!({"nodes":[
+                        {"key":"stop","kind":"fact","content":"保护停机","line_start":1,"line_end":1}
+                    ]}))?,
+                )?;
+                queue.record_evidence(vault, &job.token, &mut result, BTreeMap::new())?;
+                queue.finish(&job.token, result.state, vec![], 1, 0, result.topics)
+            };
+            // An error in the host's post-extraction bookkeeping must roll
+            // back the same batch, preserving the still-live lease on disk.
+            assert!(q
+                .commit(&mut vault, |queue, vault| {
+                    apply(queue, vault)?;
+                    bail!("interrupted bookkeeping")
+                })
+                .is_err());
+            drop(q);
+            assert!(!p.root.join(".keystave/cases/organized-notes.md").exists());
+            let mut q = p.open();
+            q.validate(&job.token)?;
+            // Fail just the final grant rename, even on a privileged test
+            // runner. Leave the real old grant and the project lock in place.
+            q.grant_path = p.home.join("missing/grant");
+            q.commit(&mut vault, apply)?;
+            assert_eq!(q.status()["checkpoint_pending"], true);
+            assert!(q.poll(true)?.is_none());
+            assert_eq!(fs::read(&grant)?, before);
+            let image = fs::read_to_string(p.root.join(SIDECAR))?;
+            assert!(!image.contains("Only stored in the source."));
+            assert!(!image.contains(&job.token));
+            drop((q, vault));
+            // A receipt authorizes the exact committed bytes, even if a
+            // substituted file parses as a well-formed progress record.
+            p.write(SIDECAR, &format!("{image}\n"));
+            assert!(p.open().untrusted_progress);
+            p.write(SIDECAR, &image);
+            let mut vault = Vault::open(&p.root)?;
+            Queue::restore_history(&p.home, "project", &mut vault)?;
+            if manual {
+                let changed = Queue::open(&p.home, &p.root, "project", "different")?;
+                assert!(!changed.grant.manual.pending);
+                assert!(changed.validate(&job.token).is_err());
+            }
+            let mut q = p.open();
+            assert_ne!(fs::read(&grant)?, before);
+            assert_eq!(q.status()["checkpoint_pending"], false);
+            q.fail(&job.token, "failed")?;
+            assert!(q.validate(&job.token).is_err());
+            assert!(q.poll(true)?.is_none());
+            assert_eq!(q.status()["pending"], 0);
+            assert_eq!(q.status()["review"], json!([]));
+            let task = &q.progress.files[&job.path];
+            assert!(task.due.is_none() && task.completed == task.digest);
+            assert_eq!(task.state.source_digest(), task.digest);
+            assert_eq!(task.supported.as_ref().unwrap().len(), 1);
+            assert_eq!(
+                vault.db().connection().query_row(
+                    "SELECT COUNT(*) FROM mutation_log",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )?,
+                1
+            );
+            if manual {
+                assert!(q.grant.manual.files[&job.path].is_none());
+                assert!(!q.grant.manual.pending);
+                assert_eq!(q.enqueue(&[job.path])?["skipped"], 1);
+            }
+        }
+        Ok(())
     }
 
     #[test]

@@ -18,6 +18,7 @@ export function organizerBadge(state: OrganizerState | null): Badge {
   if (!state) return { tone: "", label: t("organizer.title") };
   if (state.reauthorize && !state.manual) return { tone: "warning", label: t("organizer.reauthorize") };
   if (state.error) return { tone: "danger", label: t("organizer.error") };
+  if (state.checkpoint_pending) return { tone: "warning", label: t("organizer.checkpointPending") };
   const working = (label: string, current = 0, total = 0): Badge => ({
     tone: state.review.length ? "warning" : "info", label,
     progress: total > 0 ? { current, total } : "indeterminate",

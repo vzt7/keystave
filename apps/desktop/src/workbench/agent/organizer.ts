@@ -47,6 +47,7 @@ interface Status {
   enabled: boolean;
   manual: number;
   reauthorize: boolean;
+  checkpoint_pending?: boolean;
   folder: string;
   capture?: string;
   rules?: Record<string, boolean>;
@@ -64,7 +65,7 @@ interface Status {
   last: { path: string; nodes: number; edges: number; topics?: string[] } | null;
   progress?: OrganizerProgress;
 }
-const empty: Status = { manual: 0, retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, pending: 0, retryable: false, review: [], review_page: undefined, review_total: undefined, review_pages: undefined, last: null, progress: undefined };
+const empty: Status = { manual: 0, retrieval: "local", enabled: false, folder: "Inbox", capture: undefined, rules: undefined, configured: false, reauthorize: false, checkpoint_pending: false, pending: 0, retryable: false, review: [], review_page: undefined, review_total: undefined, review_pages: undefined, last: null, progress: undefined };
 export const organizerStore = createStore(() => ({
   ...empty, project: "", ready: false, manualReady: false, busy: "", error: "", activity: undefined as Activity | undefined,
 }));
@@ -190,20 +191,22 @@ async function dispatch(s: Session, action: Action) {
   if (!active(s)) throw new Error(t("doc.saveScopeChanged"));
   if (error || !result || !Array.isArray(result.review)) throw new Error(error || t("organize.failed"));
   if (action.action === "renew") return;
-  const { enabled, manual = 0, reauthorize, folder, capture, rules, configured, retrieval, pending, review, review_total, review_page, review_pages, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
+  const { enabled, manual = 0, reauthorize, checkpoint_pending = false, folder, capture, rules, configured, retrieval, pending, review, review_total, review_page, review_pages, retryable, last, progress, job } = result as unknown as Status & { job?: OrganizerJob };
   const old = organizerStore.getState();
   if (old.capture && capture && old.capture !== capture && old.project === JSON.stringify(s.scope) &&
       wb.SNAP?.overview.recent_mutations.some(m => m.undone && m.source_move?.to === "sources/" + old.capture &&
         m.source_move.from === "sources/" + capture)) {
     remapReceipts(old.project, "sources/" + old.capture, "sources/" + capture);
   }
-  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, manual, reauthorize, folder, capture, rules, configured, retrieval: retrieval ?? "local", pending, retryable, last, error: "",
+  organizerStore.setState({ project: JSON.stringify(s.scope), enabled, manual, reauthorize, checkpoint_pending, folder, capture, rules, configured, retrieval: retrieval ?? "local", pending, retryable, last, error: "",
     // An active link batch can run while a failed extraction awaits retry.
     progress: job?.phase && progress ? { ...progress, phase: job.phase } :
       action.action === "enqueue" && old.busy && progress && old.progress
         ? { ...progress, phase: old.progress.phase } : progress,
     review_total, review_page, review_pages,
     review: review.map(r => r.cause ? r : { ...r, reason: reasonText(r) }) });
+  // Review decisions can commit outside the background loop.
+  if (checkpoint_pending && !s.running) schedule(s, 10_000, () => void run(s, { action: "status" }));
   if (action.action === "enqueue") {
     const counts = result.enqueue as Record<string, number>;
     const summary = ["queued", "reused", "skipped"].filter(k => counts?.[k] > 0)
@@ -284,7 +287,8 @@ async function organize(s: Session, job: OrganizerJob) {
 function wake(s: Session, ms: number, scan: boolean) {
   if (!active(s)) return;
   s.scan ||= scan;
-  if (s.running || !canRunExtraction(organizerStore.getState())) return;
+  const state = organizerStore.getState();
+  if (s.running || state.checkpoint_pending || !canRunExtraction(state)) return;
   schedule(s, ms, () => void run(s));
 }
 
@@ -314,7 +318,9 @@ async function run(s: Session, action?: Action) {
     s.running = false;
     s.manualJob = undefined;
     if (active(s)) {
-      if (failed) {
+      // A committed result can still need a local grant sync, even after
+      // the final manual job. Never request another inference for it.
+      if (failed || organizerStore.getState().checkpoint_pending) {
         schedule(s, 10_000, () => void run(s, { action: "status" }));
       } else {
         const { pending, progress } = organizerStore.getState();

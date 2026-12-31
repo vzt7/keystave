@@ -762,7 +762,11 @@ test("ribbon progress stays available outside the drawer and opens details witho
   act(() => organizerStore.setState({ progress: { ...finished, phase: "waiting" } }));
   expect(top.textContent).toBe("等待处理");
   expect(dialog.textContent).not.toContain("向量");
-  act(() => organizerStore.setState({ progress: { ...finished, phase: "idle" } }));
+  act(() => organizerStore.setState({ checkpoint_pending: true }));
+  expect(top.dataset.tone).toBe("warning");
+  expect(top.textContent).toBe("结果已保存，进度待同步");
+  expect(dialog.textContent).toContain(top.textContent);
+  act(() => organizerStore.setState({ checkpoint_pending: false, progress: { ...finished, phase: "idle" } }));
   expect(top.textContent).toBe("提炼就绪");
   expect(dialog.textContent).toContain("已提炼 815 篇笔记");
   expect(dialog.querySelectorAll("progress")).toHaveLength(0);

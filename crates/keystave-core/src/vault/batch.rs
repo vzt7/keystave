@@ -13,6 +13,8 @@ use super::Vault;
 use crate::error::{KeystaveError, Result};
 use crate::graph::{GraphDb, MutationFileSnapshot};
 
+const ORGANIZER_QUEUE: &str = ".keystave/organizer-queue.json";
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct FileBatch {
     base: String,
@@ -31,10 +33,16 @@ impl FileBatch {
     }
 
     pub(super) fn affects_graph(&self) -> bool {
-        self.files.keys().any(|rel| !rel.starts_with("sources/"))
+        self.files
+            .keys()
+            .any(|rel| rel != ORGANIZER_QUEUE && !rel.starts_with("sources/"))
     }
 
     pub(super) fn affects_files(&self) -> bool {
+        self.source_move.is_some() || self.files.keys().any(|rel| rel != ORGANIZER_QUEUE)
+    }
+
+    fn needs_journal(&self) -> bool {
         self.source_move.is_some() || !self.files.is_empty()
     }
 }
@@ -86,6 +94,54 @@ fn conflict(path: &str) -> KeystaveError {
 }
 
 impl Vault {
+    pub const ORGANIZER_METADATA_LIMIT: usize = 64 * 1024 * 1024;
+
+    // The organizer checkpoint participates in crash recovery, never in
+    // mutation_log. An undo record cannot authorize a queue replacement.
+    fn batch_path(&self, rel: &str) -> Result<PathBuf> {
+        if rel != ORGANIZER_QUEUE {
+            return self.mutation_path(rel);
+        }
+        let target = self.root.join(rel);
+        Self::verify_within_root(&self.root, &target, false)?;
+        if self.root.join(".keystave").is_symlink() {
+            return Err(conflict(rel));
+        }
+        match target.symlink_metadata() {
+            Ok(meta) if !meta.is_file() || meta.len() >= Self::ORGANIZER_METADATA_LIMIT as u64 => {
+                return Err(conflict(rel))
+            }
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        Ok(target)
+    }
+
+    /// The host holds the organizer lock and authenticates both images.
+    /// Nested extraction / link operations join this same SQLite transaction.
+    /// If the new checkpoint cannot be prepared or installed, roll back the
+    /// graph and Markdown too, including any mutation history.
+    pub fn commit_organizer_checkpoint(
+        &mut self,
+        expected_digest: &str,
+        apply: impl FnOnce(&mut Self) -> Result<String>,
+    ) -> Result<()> {
+        self.with_write_batch(|vault| {
+            let path = vault.batch_path(ORGANIZER_QUEUE)?;
+            let before = read_optional(&path)?;
+            if digest(before.as_deref()).as_deref() != Some(expected_digest) {
+                return Err(conflict(ORGANIZER_QUEUE));
+            }
+            let next = apply(vault)?;
+            if next.len() >= Self::ORGANIZER_METADATA_LIMIT {
+                return Err(KeystaveError::InvalidInput(
+                    "Organizer metadata too large".into(),
+                ));
+            }
+            vault.replace_file(ORGANIZER_QUEUE, before.as_deref(), Some(&next))
+        })
+    }
+
     pub(super) fn journal_path(&self) -> PathBuf {
         self.root.join(".keystave/.backup/pending-write.json")
     }
@@ -138,7 +194,7 @@ impl Vault {
             // second interruption skips already-restored files and keeps outside edits.
             let mut restores = Vec::new();
             for (rel, change) in &journal.files {
-                let target = self.mutation_path(rel)?;
+                let target = self.batch_path(rel)?;
                 let actual = read_optional(&target)?;
                 if actual == change.before {
                     continue;
@@ -190,7 +246,7 @@ impl Vault {
             let result = apply(vault)?;
             let batch = vault.pending_files.as_ref().unwrap();
             for (rel, change) in &batch.files {
-                let actual = read_optional(&vault.mutation_path(rel)?)?;
+                let actual = read_optional(&vault.batch_path(rel)?)?;
                 if change.written.last() != Some(&digest(actual.as_deref())) {
                     return Err(conflict(rel));
                 }
@@ -198,7 +254,7 @@ impl Vault {
             if let Some(movement) = &batch.source_move {
                 vault.check_source_move(movement)?;
             }
-            if batch.affects_files()
+            if batch.needs_journal()
                 && vault.db.connection().execute(
                     "UPDATE file_commit SET token=?1 WHERE id=1 AND token=?2",
                     [&batch.token, &batch.base],
@@ -213,7 +269,7 @@ impl Vault {
         let wrote_files = self
             .pending_files
             .take()
-            .is_some_and(|batch| batch.affects_files());
+            .is_some_and(|batch| batch.needs_journal());
         if let Err(ref original) = result {
             self.invalidate_mode_cache();
             if let Err(recovery) = self.recover_locked() {
@@ -251,7 +307,7 @@ impl Vault {
         previous: Option<&str>,
         next: Option<&str>,
     ) -> Result<()> {
-        let target = self.mutation_path(rel)?;
+        let target = self.batch_path(rel)?;
         let path = self.journal_path();
         if read_optional(&target)?.as_deref() != previous {
             return Err(conflict(rel));
@@ -322,6 +378,10 @@ mod tests {
         vault
             .replace_file("sources/created.md", None, Some(""))
             .unwrap();
+        fs::write(tmp.path().join(ORGANIZER_QUEUE), "leased").unwrap();
+        vault
+            .replace_file(ORGANIZER_QUEUE, Some("leased"), Some("completed"))
+            .unwrap();
         fs::write(tmp.path().join("original.md"), "paper").unwrap();
         let movement = crate::graph::SourceMove::plan(
             tmp.path(),
@@ -353,10 +413,46 @@ mod tests {
             assert_eq!(tmp.path().join("created.md").exists(), committed);
             assert_eq!(tmp.path().join("renamed.md").exists(), committed);
             assert_eq!(tmp.path().join("original.md").exists(), !committed);
+            assert_eq!(
+                fs::read_to_string(tmp.path().join(ORGANIZER_QUEUE)).unwrap(),
+                if committed { "completed" } else { "leased" }
+            );
             assert!(!vault.journal_path().exists());
             drop(vault);
             Vault::open(tmp.path()).unwrap();
         }
+    }
+
+    #[test]
+    fn organizer_checkpoint_conflict_rolls_back_files_and_history() -> Result<()> {
+        let tmp = TempDir::new()?;
+        let mut vault = Vault::init_bare(tmp.path())?;
+        let path = tmp.path().join(ORGANIZER_QUEUE);
+        fs::write(&path, "lease")?;
+        let expected = digest(Some("lease")).unwrap();
+        let before = vault.db.project_revision()?;
+        let result = vault.commit_organizer_checkpoint(&expected, |v| {
+            v.save_source_document("sources/new.md", "text", None, "test")?;
+            fs::write(&path, "outside edit")?;
+            Ok("completed".into())
+        });
+        assert!(result.is_err());
+        assert!(!tmp.path().join("new.md").exists());
+        assert_eq!(fs::read_to_string(&path)?, "outside edit");
+        assert!(matches!(
+            vault.undo_mutation(None),
+            Err(KeystaveError::NothingToUndo)
+        ));
+        assert!(vault
+            .commit_organizer_checkpoint(&expected, |_| unreachable!())
+            .is_err());
+        let external = digest(Some("outside edit")).unwrap();
+        vault.commit_organizer_checkpoint(&external, |_| Ok("done".into()))?;
+        let after = vault.db.project_revision()?;
+        assert_eq!((after.graph, after.files), (before.graph, before.files));
+        assert!(vault.mutation_path(ORGANIZER_QUEUE).is_err());
+        assert_eq!(fs::read_to_string(path)?, "done");
+        Ok(())
     }
 
     #[test]

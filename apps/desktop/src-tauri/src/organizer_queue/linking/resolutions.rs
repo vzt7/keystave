@@ -428,6 +428,9 @@ impl Queue {
     }
 
     pub(crate) fn refresh_reviews(&mut self, vault: &mut Vault) -> Result<()> {
+        if self.checkpoint_pending {
+            return Ok(());
+        }
         vault.refresh_external_projection()?;
         let mut revision = vault.db().project_revision()?;
         let checked = self.progress.reviews.checked;
@@ -977,15 +980,17 @@ impl Queue {
                 } else {
                     "none"
                 };
-                return self.commit_links(
-                    vault,
-                    batch,
-                    vec![OrganizerLink {
-                        from: effect,
-                        target: cause,
-                        relation: relation.into(),
-                    }],
-                );
+                return self.commit(vault, |queue, vault| {
+                    queue.commit_links(
+                        vault,
+                        batch,
+                        vec![OrganizerLink {
+                            from: effect,
+                            target: cause,
+                            relation: relation.into(),
+                        }],
+                    )
+                });
             }
             _ => bail!("Unknown decision"),
         };
@@ -1016,33 +1021,36 @@ impl Queue {
             .collect::<Result<_>>()?;
         let pair = Pair::new(f.claim.effect.clone(), f.claim.cause.clone(), &f.versions);
         let k = pair.key();
-        let reviews = &self.progress.reviews;
-        let reports: Vec<_> = reviews
-            .aliases
-            .iter()
-            .flatten()
-            .filter(|(id, owner)| **owner == k && id != owner)
-            .filter_map(|(id, _)| reviews.entries.get(id)?.citation())
-            .collect();
-        let next = vault.resolve_organizer_review_with_reports(
-            &states,
-            &f.versions,
-            (f.claim, keep),
-            &|path| self.pending_for(path),
-            &reports,
-        )?;
-        for (path, state) in next {
-            self.progress
-                .files
-                .get_mut(&path)
-                .context("Missing claim owner")?
-                .state = state;
-        }
-        self.progress.reviews.remove(&k);
-        self.progress.linking.decided.insert(k, pair.revision);
-        self.progress.linking.reset_plan();
-        self.refresh_reviews(vault)?;
-        self.persist()
+        self.commit(vault, |queue, vault| {
+            let reviews = &queue.progress.reviews;
+            let reports: Vec<_> = reviews
+                .aliases
+                .iter()
+                .flatten()
+                .filter(|(id, owner)| **owner == k && id != owner)
+                .filter_map(|(id, _)| reviews.entries.get(id)?.citation())
+                .collect();
+            let next = vault.resolve_organizer_review_with_reports(
+                &states,
+                &f.versions,
+                (f.claim, keep),
+                &|path| queue.pending_for(path),
+                &reports,
+            )?;
+            for (path, state) in next {
+                queue
+                    .progress
+                    .files
+                    .get_mut(&path)
+                    .context("Missing claim owner")?
+                    .state = state;
+            }
+            queue.progress.reviews.remove(&k);
+            queue.progress.linking.decided.insert(k, pair.revision);
+            queue.progress.linking.reset_plan();
+            Ok(())
+        })?;
+        self.refresh_reviews(vault)
     }
 }
 

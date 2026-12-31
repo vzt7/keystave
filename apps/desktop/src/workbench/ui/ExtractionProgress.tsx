@@ -44,7 +44,7 @@ function RequestActivity({ activity }: { activity: NonNullable<State["activity"]
 // The ribbon calls attention to reviews. The dialog already has a review
 // action, so its heading can show the queue's own status.
 function progressHeading({ state, badge }: Props) {
-  if (state.error || (state.reauthorize && !state.manual)) return badge.label;
+  if (state.error || state.checkpoint_pending || (state.reauthorize && !state.manual)) return badge.label;
   const p = state.progress;
   if (!canRunExtraction(state) && (state.enabled || state.manual)) return t("organizer.wait");
   if (!state.busy && p?.retry_at_ms) return <RetryCountdown at={p.retry_at_ms} />;

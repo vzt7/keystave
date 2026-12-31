@@ -248,6 +248,7 @@ export const I18N_ZH: Record<string, string> = {
   "organizer.pause": "暂停自动提炼",
   "organizer.pauseHint": "手动任务会继续，已有结果保留。随手记仍保存到 {folder}。",
   "organizer.reauthorize": "请重新授权",
+  "organizer.checkpointPending": "结果已保存，进度待同步",
   "organizer.settings": "提炼设置",
   "organizer.close": "关闭",
   "organizer.back": "返回",

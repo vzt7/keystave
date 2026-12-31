@@ -561,7 +561,7 @@ impl Vault {
             Err(err) => return Err(err.into()),
         };
         if !meta.is_file()
-            || meta.len() >= 64 * 1024 * 1024
+            || meta.len() >= Self::ORGANIZER_METADATA_LIMIT as u64
             || dir.canonicalize()? != self.root().canonicalize()?.join(".keystave")
         {
             return Err(protected());

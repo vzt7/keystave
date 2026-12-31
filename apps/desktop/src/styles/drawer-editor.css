@@ -1085,6 +1085,23 @@
     font-weight: 500;
     flex-shrink: 0;
   }
+  .source-extract-choices {
+    display: grid;
+    max-height: min(35vh, 216px);
+    overflow-y: auto;
+    gap: 4px;
+  }
+  .source-extract-choices label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    border-radius: var(--radius-item);
+    padding: 7px;
+    font-size: var(--fs-xs);
+  }
+  .source-extract-choices label:is(:hover, :has(:checked)) { background: var(--surface-control-hover); }
+  .source-extract-choices code { display: block; overflow-wrap: anywhere; color: var(--text-secondary); }
   .source-extract-confirm-meta {
     display: flex;
     align-items: center;
@@ -1186,6 +1203,10 @@
     font-weight: 500;
     cursor: pointer;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  }
+  .source-extract-confirm-btn:disabled {
+    opacity: 0.46;
+    pointer-events: none;
   }
   .source-extract-confirm-btn:hover {
     background: var(--surface-control-hover);
@@ -1541,6 +1562,12 @@
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-empty {
     gap: 20px;
     padding: 16px 0;
+  }
+  @media (max-height: 700px) {
+    .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-empty:has(.ap-onboard-card) {
+      padding-block: 0;
+      gap: 12px;
+    }
   }
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-empty-title {
     font-size: 22px;

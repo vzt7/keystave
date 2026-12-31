@@ -18,7 +18,7 @@ import { t } from "../core/i18n.ts";
 import { navigateDocument } from "../core/ipc.ts";
 import { branchGeneration, matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
-import { bumpDocHeaderRev, setSourceExtractPopoverView } from "../drawer/drawerStore.ts";
+import { bumpDocHeaderRev, drawerStore, setSourceExtractPopoverView, type SourceExtractChoice } from "../drawer/drawerStore.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import type { SourceExtractionState } from "../sidebar/fileTreeModel.ts";
 import { buildSourceExtractionAgentPrompt, parseSourceCitationSpec } from "./citationModel.ts";
@@ -194,7 +194,11 @@ export function stepSourceExtractConfirmPopoverState(
   };
 }
 
-let sourceExtractPopoverState: SourceExtractConfirmPopoverState & { scope?: ProjectScope } = {
+let sourceExtractPopoverState: SourceExtractConfirmPopoverState & {
+  scope?: ProjectScope;
+  returnFocus?: HTMLElement | null;
+  onConfirmed?: () => void;
+} = {
   isOpen: false,
   mode: "single",
   sourcePath: null,
@@ -211,9 +215,12 @@ export function isSourceExtractConfirmPopoverOpen(): boolean {
 export function closeSourceExtractConfirmPopover(
   reason: "close" | "confirm" | "cancel" = "close",
 ): void {
+  const returnFocus = reason === "cancel" ? sourceExtractPopoverState.returnFocus : null;
   sourceExtractPopoverState = stepSourceExtractConfirmPopoverState(sourceExtractPopoverState, {
     type: reason,
   });
+  sourceExtractPopoverState.onConfirmed = undefined;
+  sourceExtractPopoverState.returnFocus = null;
   setSourceExtractPopoverView({
     isOpen: false,
     mode: sourceExtractPopoverState.mode,
@@ -225,6 +232,7 @@ export function closeSourceExtractConfirmPopover(
     leftPx: 12,
     topPx: 44,
   });
+  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
 }
 
 export function resolveActiveSourceExtractionSelection(): ActiveSourceExtractionSelection {
@@ -320,6 +328,9 @@ export function copyBatchSourceExtractMcpPrompt(batchPaths: readonly string[]) {
 }
 
 export interface ToggleSourceExtractPopoverOptions {
+  returnFocus?: HTMLElement | null;
+  choices?: readonly SourceExtractChoice[];
+  onConfirmed?: () => void;
   mode?: "single" | "batch";
   sourcePath?: string;
   batchPaths?: readonly string[];
@@ -405,10 +416,19 @@ export function toggleSourceExtractConfirmPopover(
     return;
   }
 
+  // An ambiguous command needs a deliberate choice, including when copying for MCP.
+  if (opts.choices?.length) {
+    Object.assign(sourceExtractPopoverState, {
+      sourcePath: null, rawExcerpt: null, lineRange: null, extractionState: null,
+    });
+  }
+  sourceExtractPopoverState.returnFocus = opts.returnFocus ?? opts.anchorEl;
+  sourceExtractPopoverState.onConfirmed = opts.onConfirmed;
   sourceExtractPopoverState.scope = projectScope(wb.SNAP);
   const { leftPx, topPx } = resolveExtractPopoverAnchorCoords(opts);
   setSourceExtractPopoverView({
     isOpen: true,
+    choices: opts.choices,
     mode: sourceExtractPopoverState.mode,
     sourcePath: sourceExtractPopoverState.sourcePath,
     batchPaths: sourceExtractPopoverState.batchPaths,
@@ -418,6 +438,20 @@ export function toggleSourceExtractConfirmPopover(
     leftPx,
     topPx,
   });
+}
+
+export function chooseExtractSource(choice: SourceExtractChoice): void {
+  const view = drawerStore.getState().sourceExtractPopover;
+  const { scope } = sourceExtractPopoverState;
+  if (!view.isOpen || !view.choices?.includes(choice) || !scope || !matchesScope(scope, wb.SNAP)) return;
+  const selection = {
+    sourcePath: choice.sourcePath,
+    rawExcerpt: choice.rawExcerpt ?? null,
+    lineRange: choice.lineRange ?? null,
+    extractionState: choice.extractionState,
+  };
+  Object.assign(sourceExtractPopoverState, selection);
+  setSourceExtractPopoverView({ ...view, ...selection });
 }
 
 function selectedSource() {
@@ -431,14 +465,18 @@ function selectedSource() {
 export function sourceExtractPopoverPrompt(): string {
   const { isOpen, scope, mode, batchPaths } = sourceExtractPopoverState;
   if (!isOpen || !scope || !matchesScope(scope, wb.SNAP)) return "";
+  if (mode === "single" && !sourceExtractPopoverState.sourcePath) return "";
   return mode === "batch" ? batchExtractPrompt(batchPaths) : singleExtractPrompt(selectedSource());
 }
 
 export function confirmSourceExtractPopover(): void {
   const { isOpen, scope, mode, batchPaths } = sourceExtractPopoverState;
   const single = selectedSource();
+  if (mode === "single" && !single.sourcePath) return;
+  const { onConfirmed } = sourceExtractPopoverState;
   closeSourceExtractConfirmPopover("confirm");
   if (!isOpen || !scope || !matchesScope(scope, wb.SNAP)) return;
+  onConfirmed?.();
   if (mode === "batch") void hooks.extractBatchSourcesViaAgent({ sourcePaths: [...batchPaths] });
   else void extractActiveSourceToCase(single);
 }

@@ -285,11 +285,14 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 ## Assistant
 
+### [PIT-123] Lost Chat draft
+- Preserve text through prefill and file validation. See `AgentMenusIsland.test.tsx` and `AgentComposerChromeIsland.test.tsx`.
+
 ### [PIT-30] Assistant replies show raw Markdown or arrive all at once
-- Use `renderAgentMarkdown`, stream via `byok_proxy_stream` and surface provider errors. Guards include `agentMarkdown.test.ts` and `piLlmStream.test.ts`.
+- Use `renderAgentMarkdown` and `byok_proxy_stream`. See `agentMarkdown.test.ts` and `piLlmStream.test.ts`.
 
 ### [PIT-31] A branch switch drops the system prompt or tools
-- Replacing a transcript with `[]` drops its system message. Seed each session with `systemBaseline()` and align `piAiBrowserShim.ts` on upgrades. Guarded by `piLlmStream.test.ts`.
+- Seed `systemBaseline()` when replacing transcripts and keep `piAiBrowserShim.ts` aligned. See `piLlmStream.test.ts`.
 
 ### [PIT-32] The assistant reports a failed or misdirected write as successful
 - Require [host receipts](../modules/assistant.md), batch sandbox edits through `upsert_what_if_nodes` and require `apply: true` on `keystave_invalidate`. Guards include `piHostTools.test.ts`, `agentWriteReceipts.test.tsx` and `ipc_contract_tests.rs`.
@@ -301,7 +304,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - DeepSeek can reject incomplete tool history. Replay non-empty `reasoning_content` and retry `isTransientProviderError` only before streaming. See `piLlmStream.test.ts`.
 
 ### [PIT-40] Assistant reply, write card and follow-up chips stack with no spacing
-- Inline display overrides `.ap-msg` flex layout. Style `<pi-*>` elements in `agent.css`. Guarded by `workbench.test.ts`.
+- Keep `<pi-*>` flex spacing in `agent.css`. See `workbench.test.ts`.
 
 ### [PIT-78] Coalesced SSE deltas
 - Join one named call at index 0. Reject parallel or truncated calls. See `agentRelay.test.ts`.

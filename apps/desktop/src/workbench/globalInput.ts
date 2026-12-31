@@ -2,6 +2,7 @@
 import { returnFromAgentGuide } from "./agent/agentGuide.ts";
 import { wireAgentGuideInput } from "./agent/agentGuideInput.ts";
 import { agentGuideStore, takeOverAgentGuide } from "./agent/agentGuideStore.ts";
+import { dismissAgentModelMenu } from "./agent/agentStore.ts";
 import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent/agentConversations.ts";
 import {
   openQuickCapture,
@@ -546,12 +547,17 @@ export function wireGlobalShortcuts(): void {
         closeTreeContextMenu();
         return;
       }
+      if (dismissAgentModelMenu()) {
+        ev.preventDefault();
+        document.getElementById("agent-model-pill")?.focus({ preventScroll: true });
+        return;
+      }
       if (isAgentConversationMenuOpen()) {
         closeAgentConversationMenu();
         return;
       }
       if (isSourceExtractConfirmPopoverOpen()) {
-        closeSourceExtractConfirmPopover("close");
+        closeSourceExtractConfirmPopover("cancel");
         return;
       }
       if (isAgentQuickConfirmPopoverOpen()) {

@@ -36,6 +36,7 @@ import {
   detectAgentIntent,
   findSlashCommand,
 } from "./agentContext.ts";
+import { captureScope } from "./captureStore.ts";
 import { CONTEXT_CHIP_LIMIT, layoutContextChips } from "./agentContextChipsModel.ts";
 import { bindAgentComposer, resetComposerDraftsForTest } from "./agentComposerDrafts.ts";
 import { feedScrollAfterRender } from "./agentConversationModel.ts";
@@ -45,6 +46,7 @@ import {
 } from "./agentOnboardingModel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
+  agentStore,
   bumpAgentLaunchpadRev,
   setAgentContextBarView,
   setAgentIntentHintView,
@@ -847,6 +849,18 @@ export function renderAgentConversationBar() {
   }
 }
 
+// Track only the visible session's live action group. A full feed repaint replaces
+// the DOM nodes even if the same approval is still pending.
+function syncApprovalTarget(feed: HTMLElement) {
+  const previous = agentStore.getState().pendingApproval;
+  if (!pendingConfirms.size && !previous) return;
+  const groups = feed.querySelectorAll<HTMLElement>('.ap-confirm[data-confirm-state="pending"] .ap-card-actions');
+  const actions = groups[0];
+  if (previous?.actions !== actions || previous?.count !== groups.length) {
+    agentStore.setState({ pendingApproval: actions ? { actions, count: groups.length } : null });
+  }
+}
+
 export function renderAgentChatFeed(force = false) {
   const feedEl = document.getElementById("agent-chat-feed");
   if (!feedEl || !wb.SNAP) return;
@@ -863,6 +877,7 @@ export function renderAgentChatFeed(force = false) {
 
   if (wb.agentChatHistory.length === 0) {
     feedEl.innerHTML = renderAgentEmptyState();
+    syncApprovalTarget(feedEl);
     lastRenderedFeed = { firstId: undefined, length: 0 };
     return;
   }
@@ -874,6 +889,7 @@ export function renderAgentChatFeed(force = false) {
   };
   const next = { firstId: wb.agentChatHistory[0]?.id, length: wb.agentChatHistory.length };
   feedEl.innerHTML = wb.agentChatHistory.map(renderAgentMessageHtml).join("");
+  syncApprovalTarget(feedEl);
   // A re-render (language switch, a card updated) leaves a scrolled-up reader where they were.
   const where = feedScrollAfterRender({
     ...before,
@@ -974,14 +990,24 @@ function renderStreamingDotsHtml(): string {
   return `<span class="ap-streaming" role="status" aria-label="${escapeHtml(t("agent.streaming"))}"><i></i><i></i><i></i></span>`;
 }
 
-function renderAgentMessageHtml(msg: AgentChatMessage): string {
+function renderCaptureAction(msg: AgentChatMessage): string {
+  if (msg.streaming || msg.aborted || msg.errorText ||
+      !(msg.role === "user" ? msg.userText : msg.markdownBody)?.trim()) return "";
+  const id = escapeHtml(msg.id);
+  if (msg.savedNote && msg.savedNote.scope === captureScope(wb.SNAP)) {
+    return `<span class="ap-saved-note">
+      <button type="button" class="ap-capture-message" data-open-note="${id}" title="${escapeHtml(msg.savedNote.path)}">${Icons.check}${escapeHtml(t("capture.openSaved"))}</button>
+      <button type="button" class="ap-capture-message" data-capture-message="${id}" data-save-copy>${escapeHtml(t("capture.saveCopy"))}</button>
+    </span>`;
+  }
+  return `<button type="button" class="ap-capture-message" data-capture-message="${id}">${Icons.sourceNote}${escapeHtml(t("capture.message"))}</button>`;
+}
+
+function renderAgentMessageHtml(msg: AgentChatMessage, index: number, messages: AgentChatMessage[]): string {
   if (msg.kind === "notice") {
     return `<div class="ap-msg ap-notice" role="status" data-msg-id="${escapeHtml(msg.id)}">${Icons.gitBranch}<span>${msg.htmlBody}</span></div>`;
   }
-  const capture = !msg.streaming && !msg.aborted && !msg.errorText &&
-    (msg.role === "user" ? msg.userText : msg.markdownBody)?.trim()
-    ? `<button type="button" class="ap-capture-message" data-capture-message="${escapeHtml(msg.id)}">${Icons.sourceNote}${escapeHtml(t("capture.message"))}</button>`
-    : "";
+  const capture = renderCaptureAction(msg);
   if (msg.role === "user") {
     const ctx = msg.context?.length
       ? `<div class="ap-user-ctx" role="group" aria-label="${escapeHtml(t("agent.ctxSent"))}">${msg.context.map((it) => renderContextChipHtml(it, "", false)).join("")}</div>`
@@ -1009,7 +1035,7 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
   return `<pi-assistant-message class="ap-msg ap-agent" data-pi-component="assistant-message" data-msg-id="${escapeHtml(msg.id)}"${providerDataAttr}${modelDataAttr}${msg.streaming ? ' data-streaming="true"' : ""}>
         ${thinkingHtml}
         ${traceHtml}
-        <div class="ap-body">${renderAgentBodyHtml(msg)}</div>
+        <div class="ap-body">${renderAgentBodyHtml(msg, messages[index - 1])}</div>
         ${(msg.confirmations ?? []).map((c) => renderConfirmCard(msg.id, c)).join("")}
         ${renderAgentResultCard(msg)}
         ${capture}
@@ -1029,10 +1055,24 @@ function renderAgentBodyContentHtml(msg: AgentChatMessage): string {
     ? `<div class="ap-followups">${[...new Set(suggestions)].join("")}</div>` : "");
 }
 
-function renderAgentBodyHtml(msg: AgentChatMessage): string {
-  const pending = msg.streaming ? renderStreamingDotsHtml() : "";
+function renderTurnError(msg: AgentChatMessage, previous?: AgentChatMessage): string {
+  if (!msg.errorText || msg.aborted) return "";
+  const connection = /connection refused|connect error|failed to connect|network error|failed to fetch|could not connect|dns error/i.test(msg.errorText);
+  const restore = previous?.role === "user" && previous.userText?.trim()
+    ? `<button type="button" class="ap-card-btn" data-restore-input="${escapeHtml(previous.id)}">${escapeHtml(t("agent.restoreInput"))}</button>` : "";
+  return `<div class="ap-error">
+    <p>${escapeHtml(t(connection ? "agent.connectionFailed" : "agent.requestFailed"))}</p>
+    <details><summary>${escapeHtml(t("agent.errorDetails"))}</summary>${escapeHtml(msg.errorText)}</details>
+    <div class="ap-recovery-actions">${restore}<button type="button" class="ap-card-btn ghost" data-check-connection>${escapeHtml(t("agent.checkConnection"))}</button></div>
+  </div>`;
+}
+
+function renderAgentBodyHtml(msg: AgentChatMessage, previous?: AgentChatMessage): string {
+  const pending = !msg.streaming || msg.confirmations?.some(c => c.state === "pending") ? ""
+    : msg.retry ? `<span class="ap-retry" role="status">${escapeHtml(tf("agent.retrying", msg.retry))}</span>`
+    : renderStreamingDotsHtml();
   const stopped = !msg.streaming && msg.aborted ? `<p class="ap-stopped">${escapeHtml(t("agent.stopped"))}</p>` : "";
-  const error = msg.errorText ? `<p class="ap-error">${escapeHtml(msg.errorText)}</p>` : "";
+  const error = renderTurnError(msg, previous);
   return `<div class="ap-body-content">${renderAgentBodyContentHtml(msg)}</div>${pending}${stopped}${error}`;
 }
 
@@ -1041,8 +1081,8 @@ function renderConfirmCard(msgId: string, card: AgentConfirmCard): string {
   const actions =
     card.state === "pending"
       ? `<span class="ap-card-note">${escapeHtml(t("agent.confirmHint"))}</span>
-         <button type="button" class="ap-card-btn ghost" data-confirm-action="deny" ${ids}>${Icons.undo}<span>${escapeHtml(t("agent.confirmDeny"))}</span></button>
-         <button type="button" class="ap-card-btn primary" data-confirm-action="allow" ${ids}>${Icons.check}<span>${escapeHtml(t("agent.confirmAllow"))}</span></button>`
+         <div class="ap-card-actions"><button type="button" class="ap-card-btn ghost" data-confirm-action="deny" ${ids}>${Icons.undo}<span>${escapeHtml(t("agent.confirmDeny"))}</span></button>
+         <button type="button" class="ap-card-btn primary" data-confirm-action="allow" ${ids}>${Icons.check}<span>${escapeHtml(t("agent.confirmAllow"))}</span></button></div>`
       : `<span class="ap-card-status">${card.state === "allowed" ? Icons.check : Icons.undo}<span>${escapeHtml(t(card.state === "allowed" ? "agent.confirmAllowed" : "agent.confirmDenied"))}</span></span>`;
   return `<div class="ap-card ap-confirm tone-${card.risk === "danger" ? "rose" : "gold"}" data-confirm-state="${card.state}">
       <div class="ap-card-head">
@@ -1050,7 +1090,7 @@ function renderConfirmCard(msgId: string, card: AgentConfirmCard): string {
         <span class="ap-card-meta">${escapeHtml(t(card.risk === "danger" ? "agent.riskDanger" : "agent.riskWrite"))}</span>
       </div>
       ${card.detail ? `<pre class="ap-diff">${escapeHtml(card.detail)}</pre>` : ""}
-      <div class="ap-card-actions">${actions}</div>
+      <div class="ap-card-foot">${actions}</div>
     </div>`;
 }
 
@@ -1278,7 +1318,16 @@ function patchAssistantMessageElementInPlace(el: HTMLElement, msg: AgentChatMess
     patchedBodyKeyCache.set(contentEl, bodyInputKey);
   }
   const streamEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-streaming"));
-  if (msg.streaming) {
+  const retryEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-retry"));
+  const working = msg.streaming && !msg.confirmations?.some(c => c.state === "pending");
+  if (working && msg.retry) {
+    const retry = retryEl ?? document.createElement("span");
+    retry.className = "ap-retry";
+    retry.setAttribute("role", "status");
+    retry.textContent = tf("agent.retrying", msg.retry);
+    if (!retryEl) bodyEl.appendChild(retry);
+  } else retryEl?.remove();
+  if (working && !msg.retry) {
     if (!streamEl) {
       const nextStream = parseFragmentElement(renderStreamingDotsHtml());
       if (nextStream) {
@@ -1303,18 +1352,9 @@ function patchAssistantMessageElementInPlace(el: HTMLElement, msg: AgentChatMess
     stoppedEl?.remove();
   }
   const errEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-error"));
-  if (msg.errorText) {
-    if (errEl) {
-      if (errEl.textContent !== msg.errorText) errEl.textContent = msg.errorText;
-    } else {
-      const nextErr = document.createElement("p");
-      nextErr.className = "ap-error";
-      nextErr.textContent = msg.errorText;
-      bodyEl.appendChild(nextErr);
-    }
-  } else {
-    errEl?.remove();
-  }
+  if (msg.errorText && !msg.aborted) {
+    if (!errEl) bodyEl.appendChild(parseFragmentNodes(renderTurnError(msg, wb.agentChatHistory[wb.agentChatHistory.indexOf(msg) - 1])));
+  } else errEl?.remove();
 
   // 4. Confirmations slot
   const confirmsHtml = (msg.confirmations ?? []).map((c) => renderConfirmCard(msg.id, c)).join("");
@@ -1374,6 +1414,7 @@ function flushStreamPatches() {
       anyNonStreaming = true;
     }
   }
+  syncApprovalTarget(feedEl);
   if (pinnedToBottom) feedEl.scrollTop = feedEl.scrollHeight;
   if (anyNonStreaming) {
     hydrateAgentModeDraftCards(feedEl);

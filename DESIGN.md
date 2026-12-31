@@ -380,13 +380,15 @@ Consult the implementations for states and behavior beyond the YAML properties.
 
 ### Assistant panel
 
-Use a tinted background, a uniform border and heavier type to mark the selected model. Keep the picker and its trigger free of status dots. The composer and Settings show the active model name without a count of alternatives.
+Use a tinted background, a uniform border and heavier type to mark the selected model. Keep the picker and its trigger free of status dots. Scroll long lists of models independently. In narrow menus with six or more English levels, place the labels above full-width tracks. The composer and Settings show the active model name without a count of alternatives.
 
-In the model picker, [Chat and Extraction](apps/desktop/src/workbench/ui/EffortRails.tsx) share a scale with the current model’s supported levels. The ivory thumb and fill glide together on taps, keyboard changes, resets and switches between supported models. During a drag the fill edge moves with the thumb, without easing between pointer events. Snap to nearby levels. At the highest level, amber sweeps across the sky-blue fill from the right and recedes on the way back. The bright ribbon of dots and the finer, slower ripple shift from pale blue to warm gold with the fill, keeping their size and opacity. Both stay anchored to the track and keep their phase through quick reversals and the lowest stop. Reduced motion keeps the dots still and switches levels and colors immediately.
+In the model picker, [Chat and Extraction](apps/desktop/src/workbench/ui/EffortRails.tsx) share a scale with the current model’s supported levels. Center the default label on a faint track with no ticks, thumb or running animation. Keyboard focus outlines the track. Choosing a level reveals the ticks, thumb and fill.
+
+Explicit levels move the ivory thumb and fill together. During a drag the fill edge moves with the thumb, without easing between pointer events. Snap to nearby levels. At the highest level, amber sweeps across the sky-blue fill from the right and recedes on the way back. The bright ribbon of dots and the finer, slower ripple shift from pale blue to warm gold with the fill, keeping their size and opacity. Both stay anchored to the track and keep their phase through quick reversals and the lowest stop. Reduced motion keeps the dots still and switches levels and colors immediately.
 
 [agent.css](apps/desktop/src/styles/agent.css) gives `#agent-panel-view` the cool dialog palette and a spacious reading scale. Keep the same centered reading column (`max-width: 680px`) in docked and full-stage views. The empty state has a welcome message and a single column of suggestions divided by hairlines.
 
-User messages use filled, borderless `.ap-bubble` elements. Assistant replies sit directly on the surface. Keep thinking and tool traces in borderless wells. Reserve bordered `.ap-card` elements for actions and results. Use circular status dots.
+User messages use filled, borderless `.ap-bubble` elements. Assistant replies sit directly on the surface. Keep thinking and tool traces in borderless wells. Reserve bordered `.ap-card` elements for actions and results. Wrap approval targets and keep both actions together below the hint when space is tight. Use circular status dots.
 
 ### Inputs
 

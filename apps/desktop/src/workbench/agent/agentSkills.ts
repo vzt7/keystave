@@ -233,11 +233,13 @@ async function runStreamingAgentTurn(
     const piResult = await piAgentRuntime.runPrompt(prompt, {
       ...options,
       session: { projectId, branchId, conversationId },
+      onRetry: (n, total) => patchStreamingAgentMessage(messageId, { retry: { n, total } }, sessionKey),
       onStreamingDelta: (markdown, traces, thinking) =>
         patchStreamingAgentMessage(
           messageId,
           {
             markdownBody: markdown,
+            retry: undefined,
             thinkingText: thinking || undefined,
             trace: traces.map(toAgentToolTrace),
           },

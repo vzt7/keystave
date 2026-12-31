@@ -71,6 +71,30 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@container agent-panel (max-width: 390px) {
+  #agent-panel-view #capture-host { padding-inline: 12px; }
+  .ks-capture-controls { flex-wrap: wrap; }
+  .ks-capture-controls > button { max-width: 100%; }
+  .ks-capture-controls [data-slot="tabs-trigger"] { padding-inline: 6px; }
+}
+.ks-approval-jump {
+  display: flex;
+  align-self: center;
+}
+.ks-approval-jump button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-label-gap);
+  padding: 6px 12px;
+  border: 1px solid var(--border-popover);
+  border-radius: var(--radius-item);
+  background: var(--surface-popover);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.ks-approval-jump svg { width: 15px; height: 15px; }
+.ks-approval-jump button:hover { background: var(--surface-control-hover); }
 .ks-capture-log {
   display: flex;
   flex-direction: column;
@@ -297,7 +321,9 @@
   font-size: var(--fs-xs);
   cursor: pointer;
 }
-.ap-user > .ap-capture-message { align-self: flex-end; }
+.ap-saved-note { display: flex; flex-wrap: wrap; gap: 12px; align-self: flex-start; }
+.ap-saved-note [data-open-note] { color: var(--text-secondary); }
+.ap-user > :is(.ap-capture-message, .ap-saved-note) { align-self: flex-end; }
 .ap-capture-message:hover, .ks-capture-entry:hover, .ks-capture-review:hover,
 .ks-review-source:hover:not(:disabled) {
   color: var(--text-primary);

@@ -276,7 +276,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
       setQuickStatus({ state: "ok", text: "" });
       syncByokSettingsAndRuntimeUi(true);
       renderAgentPanel();
-      showToast(t("agent.quickEnabledToast"), "AGENT");
+      showToast(t(isLocal ? "agent.localSaved" : "agent.quickEnabledToast"), "AGENT");
     } catch (error) {
       if (request === quickRequest.current) {
         setQuickStatus({ state: "error", text: error instanceof Error ? error.message : String(error) });

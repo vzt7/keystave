@@ -1,6 +1,7 @@
 // Right drawer shell: open/close/hover state, toggle button, persisted state, stage mode
 // and drawer view switching.
 import type { RightPanelView } from "../agent/agentTypes.ts";
+import { dismissAgentModelMenu } from "../agent/agentStore.ts";
 import { showChat } from "../agent/captureStore.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { hooks } from "../core/hooks.ts";
@@ -145,6 +146,7 @@ export function applyRightDrawerState(
     explicitMode,
   );
   if (!wb.rightDrawerState.isOpen || wb.rightDrawerState.stageMode !== "canvas") closeCanvasReview();
+  if (!wb.rightDrawerState.isOpen) dismissAgentModelMenu();
   const prevStageMode = wb.activeStageMode;
   const stageModeChanged = prevStageMode !== wb.rightDrawerState.stageMode;
   if (stageModeChanged) {
@@ -298,6 +300,7 @@ export function loadRightDrawerStateFromStorage() {
 export function setStageMode(mode: "canvas" | "preview") {
   if (mode !== "canvas") closeCanvasReview();
   const prevMode = wb.activeStageMode;
+  if (mode !== prevMode) dismissAgentModelMenu();
   wb.activeStageMode = mode;
   const stageEl = typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
   if (stageEl) {
@@ -395,6 +398,7 @@ export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
 export function setRightPanelView(view: RightPanelView) {
   closeCanvasReview();
   const prevView = wb.rightPanelView;
+  if (view !== "agent") dismissAgentModelMenu();
   wb.rightPanelView = view;
   const pane = document.getElementById("ks-editor-pane");
   pane?.setAttribute("data-right-view", view);

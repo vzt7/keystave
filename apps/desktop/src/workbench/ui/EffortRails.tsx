@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Icon } from "#components/icon";
 import { getEffort, setEffort, type EffortOptions, type EffortScope } from "../../reasoningEffort.ts";
-import { t, tf } from "../core/i18n.ts";
+import { t } from "../core/i18n.ts";
 import { startEffortWave } from "./onboardingWave.ts";
 
 type Props = { provider: string; model: string; baseUrl: string; options: EffortOptions };
@@ -50,22 +50,29 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
   const [preview, setPreview] = useState<(ReturnType<typeof magneticPosition> & { moved: boolean }) | null>(null);
   const index = preview?.index ?? levels.indexOf(current);
   const position = preview?.position ?? index / last;
-  const atMax = position === 1;
+  // A catalog of legal levels cannot tell us the provider's actual default.
+  const implicit = saved === null && !preview;
+  const defaultText = t(!chat && extractDefault === "low" ? "effort.defaultLow" : "effort.modelDefault");
+  const atMax = !implicit && position === 1;
   const level = t(`effort.${levels[index]}`);
   const label = t(chat ? "effort.chatLabel" : "effort.extractLabel");
   const reset = t(chat ? "effort.resetChat" : "effort.resetExtract");
   const wave = useRef<HTMLCanvasElement>(null);
   const playback = useRef<ReturnType<typeof startEffortWave>>(undefined);
+  const slider = useRef<HTMLInputElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLSpanElement>(null);
   const drag = useRef<{ id: number; offset: number; moved: boolean; start: number } | null>(null);
-  // Keep the ripple's clock and backing store for the lifetime of the open
-  // picker. Crossing the first stop must not clear the canvas mid-gesture.
-  useEffect(() => {
+  // Preserve the same bitmap through a drag, including the lowest stop.
+  // Leave the animation idle while the default label covers the rail.
+  useLayoutEffect(() => {
     if (!wave.current) return;
     playback.current = startEffortWave(wave.current, chat ? 0 : 2.1);
     return playback.current?.stop;
   }, [chat]);
+  useLayoutEffect(() => {
+    playback.current?.setActive(!implicit);
+  }, [implicit]);
   useLayoutEffect(() => {
     playback.current?.redrawStill();
   }, [atMax]);
@@ -118,20 +125,24 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
   }
 
   return (
-    <div className="ap-effort-row" data-scope={scope} data-max={atMax}
+    <div className="ap-effort-row" data-scope={scope} data-max={atMax} data-implicit={implicit}
       data-dragging={preview?.moved ?? false} data-locked={preview?.locked ?? true}
       style={{ "--effort-position": position } as CSSProperties}>
       <div className="ap-effort-label" title={chat ? label : t("organizer.sharedEffort")}>
         <Icon name={chat ? "chat" : "extractNodes"} />
         {t(`effort.${scope}`)}
         <button type="button" aria-label={reset} title={reset} disabled={saved === null}
-          onClick={() => setEffort(provider, model, scope, null, baseUrl)}><Icon name="undo" /></button>
+          onClick={() => {
+            // Reset disables this button. Keep keyboard focus in the same row.
+            slider.current?.focus({ preventScroll: true });
+            setEffort(provider, model, scope, null, baseUrl);
+          }}><Icon name="undo" /></button>
       </div>
       <div className="ap-effort-slider">
         <div className="ap-effort-track" aria-hidden="true">
-          <div className="ap-effort-ticks">
+          {!implicit && <div className="ap-effort-ticks">
             {levels.map((key, i) => <i key={key} style={{ left: `${100 * i / last}%` }} />)}
-          </div>
+          </div>}
         </div>
         <div className="ap-effort-axis" ref={rail} aria-hidden="true">
           <div className="ap-effort-travel" onTransitionEnd={e => {
@@ -143,8 +154,9 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
             <span ref={knob} />
           </div>
         </div>
-        <input type="range" min={0} max={last} step={1} value={index} aria-label={label}
-          aria-valuetext={saved === null && !preview ? tf("effort.implicit", { level }) : level}
+        {implicit && <span className="ap-effort-default" aria-hidden="true">{defaultText}</span>}
+        <input ref={slider} type="range" min={0} max={last} step={1} value={index} aria-label={label}
+          aria-valuetext={implicit ? defaultText : level}
           onChange={e => {
             if (drag.current) return;
             setEffort(provider, model, scope, levels[e.currentTarget.valueAsNumber], baseUrl);
@@ -157,7 +169,7 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
             input.setPointerCapture(e.pointerId);
             const rect = knob.current!.getBoundingClientRect();
             const dx = e.clientX - rect.left - rect.width / 2;
-            const offset = Math.abs(dx) <= rect.width / 2 ? dx : 0;
+            const offset = !implicit && Math.abs(dx) <= rect.width / 2 ? dx : 0;
             drag.current = { id: e.pointerId, offset, start: e.clientX, moved: false };
             document.body.classList.add("ks-effort-dragging");
             move(e);
@@ -166,7 +178,7 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
           onPointerUp={e => {
             if (drag.current?.id !== e.pointerId) return;
             const next = move(e);
-            if (next && (drag.current.moved || next.index !== levels.indexOf(current))) {
+            if (next && (saved === null || drag.current.moved || next.index !== levels.indexOf(current))) {
               setEffort(provider, model, scope, levels[next.index], baseUrl);
             }
             cancel();
@@ -174,6 +186,17 @@ function EffortRail({ provider, model, baseUrl, options, scope, highlight }: Pro
           onPointerCancel={cancel}
           onLostPointerCapture={cancel}
           onKeyDown={e => {
+            if (implicit) {
+              // A range already at its limit emits no change event. An explicit
+              // choice there still differs from leaving the model in control.
+              const first = e.key === "Home" || (index === 0 && (e.key === "ArrowLeft" || e.key === "ArrowDown"));
+              const end = e.key === "End" || (index === last && (e.key === "ArrowRight" || e.key === "ArrowUp"));
+              if (first || end) {
+                e.preventDefault();
+                setEffort(provider, model, scope, levels[first ? 0 : last], baseUrl);
+                return;
+              }
+            }
             if (e.key !== "Escape" || !drag.current) return;
             e.preventDefault();
             e.stopPropagation();

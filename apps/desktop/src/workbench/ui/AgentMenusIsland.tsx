@@ -109,12 +109,24 @@ export function AgentMenusIsland({
     document.getElementById("agent-model-pill")?.setAttribute("aria-expanded", String(modelSwitcherOpen));
   }, [targetModelSwitcher, modelSwitcherOpen, lang]);
 
+  // Composer buttons retain the textarea on mousedown. Move focus after the
+  // click so Enter acts on the open menu and cannot submit the draft behind it.
+  useLayoutEffect(() => {
+    const list = modelSwitcherListRef.current;
+    if (!modelSwitcherOpen || !list) return;
+    const active = list.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+    (active ?? list.querySelector("button"))?.focus({ preventScroll: true });
+  }, [modelSwitcherOpen, targetModelSwitcher]);
+
   const filteredConvs = filterConversationMenuItems(convMenu.items, convSearchQuery);
   const nowMs = Date.now();
 
   const effByok = snap?.byok?.effective_config;
   const isByokActive = snap?.byok ? isByokReady(snap.byok) : false;
   const effort = isByokActive && effByok ? effortOptions(effByok.provider, effByok.model, effByok.base_url) : null;
+  const chatEffort = effort && effByok ? getEffort(effByok.provider, effByok.model, "chat", effByok.base_url) : null;
+  const effortText = !chatEffort ? t("effort.badgeDefault") : chatEffort === "none"
+    ? t("effort.badgeNone") : tf("effort.badge", { level: t(`effort.${chatEffort}`) });
   const activePillBrand =
     isByokActive && effByok
       ? resolveModelProviderBrand({
@@ -128,6 +140,14 @@ export function AgentMenusIsland({
       ? effByok.models
       : effByok.model ? [effByok.model] : []
     : [];
+
+  // Changing from a model without levels to one with rails shrinks the list.
+  // Reveal the selection without moving focus away from an active slider.
+  useLayoutEffect(() => {
+    if (!modelSwitcherOpen) return;
+    const active = modelSwitcherListRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+    active?.scrollIntoView({ block: "nearest" });
+  }, [modelSwitcherOpen, effByok?.model, switcherModels.length, Boolean(effort)]);
 
   useMenuHoverPill(
     convListRef,
@@ -148,6 +168,7 @@ export function AgentMenusIsland({
       enabled: Boolean(targetModelSwitcher && effByok && modelSwitcherOpen),
       itemSelector: ".ap-model-switcher-item, .ap-model-switcher-footer-btn",
       hideOnSelector: ".ap-model-switcher-head, .ap-effort",
+      scrollViewport: ".ap-model-options",
       syncHorizontal: true,
       trackFocus: true,
       observeChildList: true,
@@ -326,7 +347,7 @@ export function AgentMenusIsland({
         : null}
 
       {effortBadge && effort && effByok
-        ? createPortal(t(`effort.${getEffort(effByok.provider, effByok.model, "chat", effByok.base_url) ?? effort.defaultLevel}`), effortBadge)
+        ? createPortal(effortText, effortBadge)
         : null}
       {targetModelSwitcher && effByok
         ? createPortal(
@@ -348,7 +369,28 @@ export function AgentMenusIsland({
                 {t("agent.modelHeading")}
                 {effort && <span>{t(snap?.byok?.project_override_enabled ? "settings.byokScopeProject" : "settings.byokScopeGlobal")}</span>}
               </div>
-              <div className="ap-model-options" role="menu" data-has-hover-pill="true" aria-label={t("agent.modelPillTip")}>
+              <div
+                className="ap-model-options"
+                role="menu"
+                data-has-hover-pill="true"
+                aria-label={t("agent.modelPillTip")}
+                onKeyDown={ev => {
+                  if (isImeKey(ev.nativeEvent) || ev.defaultPrevented) return;
+                  const item = (ev.target as HTMLElement).closest("button");
+                  if (!item) return;
+                  const list = ev.currentTarget;
+                  let next: Element | null;
+                  switch (ev.key) {
+                    case "ArrowUp": next = item.previousElementSibling ?? list.lastElementChild; break;
+                    case "ArrowDown": next = item.nextElementSibling ?? list.firstElementChild; break;
+                    case "Home": next = list.firstElementChild; break;
+                    case "End": next = list.lastElementChild; break;
+                    default: return;
+                  }
+                  ev.preventDefault();
+                  if (next instanceof HTMLButtonElement) next.focus();
+                }}
+              >
                 {switcherModels.map((m) => {
                   const itemBrand = resolveModelProviderBrand({
                     model: m,
@@ -360,6 +402,7 @@ export function AgentMenusIsland({
                       key={m}
                       type="button"
                       role="menuitemradio"
+                      tabIndex={m === effByok.model ? 0 : -1}
                       aria-checked={m === effByok.model ? "true" : "false"}
                       className={`ap-model-switcher-item${m === effByok.model ? " active" : ""}`}
                       data-switch-model={m}
@@ -376,7 +419,7 @@ export function AgentMenusIsland({
                           <Icon name="chip" className="ap-ms-fallback-icon" />
                         )}
                       </span>
-                      <span className="ap-ms-model">{m}</span>
+                      <span className="ap-ms-model" title={m}>{m}</span>
                       <span className="ap-ms-provider">
                         {itemBrand?.label ?? formatFriendlyProviderName(effByok.provider, lang)}
                       </span>

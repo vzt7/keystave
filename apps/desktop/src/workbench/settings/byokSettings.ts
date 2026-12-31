@@ -94,7 +94,10 @@ export async function switchComposerActiveModel(chosenModelRaw: string): Promise
   const isProj = wb.SNAP.byok.project_override_enabled;
   const eff = wb.SNAP.byok.effective_config;
   // Leave supported models open so both effort settings are within reach.
-  if (!effortOptions(eff.provider, chosenModel, eff.base_url)) closeComposerModelSwitcherPopover();
+  if (!effortOptions(eff.provider, chosenModel, eff.base_url)) {
+    closeComposerModelSwitcherPopover();
+    document.getElementById("agent-model-pill")?.focus({ preventScroll: true });
+  }
   if (chosenModel === eff.model) return;
   const { error } = await callIpcResult("configure_byok_provider", {
     scope: isProj ? "project" : "global",
@@ -107,16 +110,8 @@ export async function switchComposerActiveModel(chosenModelRaw: string): Promise
     api_key_env: eff.api_key_env,
   });
   syncByokSettingsAndRuntimeUi(true);
-  if (error) {
-    showToast(error, "BYOK MODEL");
-    return;
-  }
-  showToast(
-    wb.currentLang === "zh"
-      ? `已切换当前模型为 ${chosenModel}`
-      : `Switched active model to ${chosenModel}`,
-    "BYOK MODEL",
-  );
+  // The live model label announces success. A toast would cover the open rails.
+  if (error) showToast(error, "BYOK MODEL");
 }
 
 export function syncByokSettingsAndRuntimeUi(forceForm = false) {
@@ -169,11 +164,8 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const pillLabel = document.getElementById("agent-model-pill-label");
   if (pillLabel) {
-    pillLabel.textContent = isByokConfigured
-      ? eff.model
-      : wb.currentLang === "zh"
-        ? "未开启内置模型"
-        : "Built-in Model Off";
+    const label = isByokConfigured ? eff.model : t("agent.modelLocal");
+    if (pillLabel.textContent !== label) pillLabel.textContent = label;
   }
   const pillScope = document.getElementById("agent-model-scope-tag");
   if (pillScope) {

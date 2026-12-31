@@ -1,3 +1,5 @@
+  #agent-panel-view { container: agent-panel / inline-size; }
+
   /* Same palette and rules as the settings / new-project dialogs: one border per card,
      wells without borders, status as dot + text, lists divided by hairlines. */
 
@@ -840,6 +842,20 @@
     -webkit-user-select: none;
     user-select: none;
   }
+  .ap-agent:has(> .ap-confirm) > .ap-body:has(> .ap-body-content:only-child:empty) { display: none; }
+  @media (max-height: 700px) {
+    .ap-feed:has(.ap-confirm[data-confirm-state="pending"]) { gap: 12px; padding-block: 12px; }
+    .ap-agent .ap-confirm { gap: 6px; }
+    .ap-confirm .ap-card-foot { gap: 6px; }
+  }
+  .ap-confirm .ap-card-head, .ap-confirm .ap-card-actions { flex-wrap: wrap; }
+  .ap-confirm .ap-card-title { flex: 1 1 214px; }
+  .ap-confirm .ap-card-title > span, .ap-confirm .ap-card-note {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ap-confirm .ap-card-note { color: var(--text-secondary); }
+  .ap-confirm .ap-card-actions { max-width: 100%; justify-content: flex-end; }
   .ap-card-btn {
     display: inline-flex;
     align-items: center;
@@ -1109,6 +1125,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
+    min-height: 0;
     gap: 2px;
   }
   .ap-model-switcher-divider {
@@ -1298,6 +1315,16 @@
     flex-shrink: 0;
     max-width: calc(100% - 84px);
   }
+  @container agent-panel (max-width: 390px) {
+    #agent-panel-view .ap-composer { padding-inline: 12px; }
+    #agent-panel-view .ap-composer-box { padding-inline: 8px; }
+    #agent-panel-view .ap-feed { padding-inline: 12px; }
+    #agent-panel-view .ap-model-pill { gap: 4px; padding-inline: 5px; }
+    #agent-panel-view .ap-composer-foot { gap: 4px; }
+    #agent-panel-view .ap-composer-right { max-width: calc(100% - 78px); }
+    #agent-panel-view .ap-model-switcher-popover { right: 0; width: 100%; }
+    #agent-panel-view .ap-byok-hijack { padding-inline: 12px; }
+  }
   .ap-model-pill {
     min-width: 0;
     display: inline-flex;
@@ -1373,12 +1400,20 @@
     z-index: 75;
   }
   .ap-model-options {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
     gap: 2px;
     min-width: 0;
+    min-height: 36px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
-  .ap-model-switcher-list { flex: none; }
+  .ap-model-switcher-list button:focus-visible {
+    outline: 1px solid var(--text-secondary);
+    outline-offset: -1px;
+  }
   .ap-model-switcher-list > .ks-menu-hover-pill { max-width: 100%; }
   .ap-model-switcher-head {
     display: flex;
@@ -1388,6 +1423,7 @@
   }
   .ap-effort {
     position: relative;
+    flex-shrink: 0;
     padding: 0 9px;
     font: 500 var(--fs-xs)/1.3 var(--font-sans);
     color: var(--text-secondary);
@@ -1451,6 +1487,23 @@
   /* The pointer already supplies every frame. Resume easing on release. */
   .ap-effort-row[data-dragging="true"] .ap-effort-slider { --effort-slide: none; }
   .ap-effort-slider > .ap-effort-axis, .ap-effort-track { grid-area: 1 / 1; }
+  .ap-effort-row[data-implicit="true"] .ap-effort-travel { visibility: hidden; }
+  .ap-effort-row[data-implicit="true"] .ap-effort-track {
+    background: rgb(255 255 255 / 5.5%);
+    background: light-dark(rgb(30 30 50 / 5%), rgb(255 255 255 / 5.5%));
+  }
+  .ap-effort-row[data-implicit="true"] .ap-effort-slider:has(:focus-visible) .ap-effort-track {
+    outline: 1px solid var(--text-secondary);
+    outline-offset: 2px;
+  }
+  .ap-effort-default {
+    grid-area: 1 / 1;
+    position: relative;
+    justify-self: center;
+    padding-inline: 8px;
+    color: var(--text-primary);
+    pointer-events: none;
+  }
   .ap-effort-track {
     margin: 0 3px;
     position: relative;
@@ -1571,6 +1624,10 @@
     .ap-effort-label > [data-slot="icon"], .ap-model-options .ap-ms-provider { display: none; }
     .ap-effort-label { font-size: var(--fs-xs); gap: 2px; }
     .ap-effort-heading { font-size: 11px; }
+    /* Give long English scales enough room for adjacent High and XHigh labels. */
+    .ap-effort:lang(en):has(.ap-effort-heading span:nth-child(6)) :is(.ap-effort-heading, .ap-effort-row) {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .ap-effort-travel, .ap-effort-travel span, .ap-effort-heading .ap-effort-axis span,
@@ -1631,6 +1688,7 @@
     position: relative;
     z-index: 1;
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 7px;
     width: 100%;
@@ -1696,6 +1754,7 @@
     pointer-events: none;
     user-select: none;
   }
+  #agent-panel-view[data-byok-ready="false"] > #agent-chat-feed { visibility: hidden; }
   /* An opaque page on the drawer itself, not a floating sheet over the dimmed chat. */
   .ap-byok-hijack {
     display: none;
@@ -2109,6 +2168,38 @@
     flex-wrap: wrap;
     padding-top: 6px;
   }
+  @media (max-height: 700px) {
+    .ap-byok-hijack { padding-block: 14px; }
+    .ap-hijack-sheet, .ap-launchpad-card { gap: 7px; }
+    .ap-quick-form { gap: 8px; }
+    .ap-launchpad-card-foot { padding-top: 7px; }
+    .ap-onboard-card { gap: 7px; }
+    .ap-onboard-source-list { max-height: 105px; }
+    .ap-onboard-source-item { padding-block: 6px; }
+    .ap-onboard-actions { padding-top: 2px; }
+    .ap-launchpad-card-foot {
+      position: sticky;
+      bottom: 0;
+      background: var(--bg-drawer);
+      padding-block: 6px;
+      z-index: 1;
+    }
+    .ap-byok-hijack { scroll-padding-bottom: 84px; }
+    @container agent-panel (max-width: 480px) {
+      .ap-feed:has(.ap-onboard-card) { padding-block: 6px; }
+      .ap-onboard-card[data-onboard-kind="imported_sources"] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+      }
+      .ap-onboard-title { font-size: var(--fs-base); overflow-wrap: anywhere; }
+      .ap-onboard-desc { font-size: var(--fs-sm); line-height: 1.5; }
+      .ap-onboard-source-list { max-height: none; }
+      .ap-onboard-actions { grid-row: 4; gap: 5px; }
+      .ap-hijack-sheet .ap-quick-form-grid { grid-template-columns: minmax(0, 1fr); }
+      .ap-hijack-sheet .ap-hijack-desc, .ap-launchpad-panel-lead .ap-launchpad-tag:not(.is-connected) { display: none; }
+    }
+  }
   .ap-hijack-badge-row {
     display: flex;
     align-items: center;
@@ -2314,6 +2405,13 @@
   .ap-body .ap-error {
     color: #fb7185;
   }
+  .ap-body .ap-error details, .ap-retry {
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  .ap-body .ap-error summary { cursor: pointer; width: fit-content; }
+  .ap-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .ap-body .ap-stopped {
     font-size: var(--fs-sm);
     color: #70707c;

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { closeAgentPopover, openSlashMenu, onAgentComposerInput, onAgentComposerKeydown } from "../agent/agentComposer.ts";
+import { closeAgentPopover, openMentionMenu, openSlashMenu, prefillAgentComposer, onAgentComposerInput, onAgentComposerKeydown } from "../agent/agentComposer.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { renderAgentContextBar, renderAgentIntentHint } from "../agent/agentRender.ts";
 import { resetAgentStoreForTest } from "../agent/agentStore.ts";
@@ -97,6 +97,59 @@ describe("AgentComposerChromeIsland", () => {
     closeAgentPopover();
     resetEntityAvatarStoreForTest();
     cleanup();
+  });
+
+  it("preserves an existing selection and intent on suggestion, including a multi-line draft", () => {
+    const input = document.querySelector<HTMLTextAreaElement>("#agent-composer-input")!;
+    input.value = "先核对\n不要修改";
+    input.setSelectionRange(1, 3);
+    wb.agentIntentOverride = "weave";
+    expect(prefillAgentComposer("/mode ", { intentOverride: null })).toBe(false);
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["先核对\n不要修改", 1, 3]);
+    expect(wb.agentIntentOverride).toBe("weave");
+  });
+
+  it("handles inline CJK references without matching email or stealing modified Enter and Tab", () => {
+    render(<AgentComposerChromeIsland />);
+    const input = document.querySelector<HTMLTextAreaElement>("#agent-composer-input")!;
+    const type = (text: string) => {
+      input.value = text;
+      input.setSelectionRange(text.length, text.length);
+      act(onAgentComposerInput);
+    };
+    type("mail@Alice");
+    expect(wb.agentPopoverItems).toHaveLength(0);
+    for (const key of ["Enter", "Tab"]) {
+      type("参考@Ali");
+      expect(document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent).toContain("Alice");
+      const e = new KeyboardEvent("keydown", { key, shiftKey: true, cancelable: true });
+      act(() => onAgentComposerKeydown(e));
+      expect(e.defaultPrevented).toBe(false);
+      expect(wb.agentPinnedContext).toHaveLength(0);
+      expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+    }
+    type("参考，@Ali");
+    act(() => onAgentComposerKeydown(new KeyboardEvent("keydown", { key: "Enter" })));
+    expect(input.value).toBe("参考，");
+    expect(wb.agentPinnedContext[0].value).toBe("Alice");
+  });
+
+  it("filters from the caret when the mention picker was opened from the toolbar", () => {
+    render(<AgentComposerChromeIsland />);
+    const input = document.querySelector<HTMLTextAreaElement>("#agent-composer-input")!;
+    input.value = "请核对交接记录";
+    input.setSelectionRange(3, 3);
+    act(openMentionMenu);
+    act(() => onAgentComposerKeydown(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(input.value).toBe("请核对交接记录");
+    act(openMentionMenu);
+    input.value = "请核对Ali交接记录";
+    input.setSelectionRange(6, 6);
+    act(onAgentComposerInput);
+    act(() => onAgentComposerKeydown(new KeyboardEvent("keydown", { key: "Tab" })));
+    expect(input.value).toBe("请核对交接记录");
+    expect(input.selectionStart).toBe(3);
+    expect(wb.agentPinnedContext[0].value).toBe("Alice");
   });
 
   it("renders context chips, removes chips declaratively, switches intent hints, and drives @mention & /slash popovers", () => {

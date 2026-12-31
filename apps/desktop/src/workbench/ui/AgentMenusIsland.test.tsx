@@ -1,7 +1,8 @@
 import "../../testEffortCatalog.ts";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { onAgentComposerKeydown, submitAgentPrompt } from "../agent/agentComposer.ts";
+import { effortRequestFields } from "../../reasoningEffort.ts";
+import { onAgentComposerKeydown, sendAgentComposer, submitAgentPrompt } from "../agent/agentComposer.ts";
 import {
   closeAgentConversationMenu,
   renderAgentConversationMenu,
@@ -45,7 +46,7 @@ import { hudStore } from "../core/hudStore.ts";
 import { closeActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
-import { closeSourceExtractConfirmPopover } from "../editor/sourceCitations.ts";
+import { closeSourceExtractConfirmPopover, sourceExtractPopoverPrompt } from "../editor/sourceCitations.ts";
 import { resetSidebarStoreForTest } from "../sidebar/sidebarStore.ts";
 import { AgentMenusIsland } from "./AgentMenusIsland.tsx";
 import { AgentQuickConfirmPopoverPortal } from "./AgentLaunchpadIsland.tsx";
@@ -219,19 +220,36 @@ test("AgentMenusIsland renders conversation search/2-click delete and model swit
   fireEvent.click(delBtn);
   expect(delBtn.getAttribute("data-confirm")).toBe("true");
 
-  // 3. Model switcher toggles open and switches active model via configure_byok_provider
+  // 3. Enter after opening the switcher must not submit the draft behind it.
+  const draft = document.createElement("textarea");
+  document.body.append(draft);
+  draft.focus();
   act(() => {
+    closeAgentConversationMenu();
     setAgentModelSwitcherOpen(true);
   });
+  expect(menuEl!.isConnected).toBe(false);
   const switcherEl = document.getElementById("agent-model-switcher-popover")!;
   expect(switcherEl.classList.contains("open")).toBe(true);
-  fireEvent.click(switcherEl.querySelector<HTMLButtonElement>('[data-switch-model="gpt-4.1-mini"]')!);
+  const current = switcherEl.querySelector<HTMLButtonElement>('[data-switch-model="gpt-4.1"]')!;
+  const other = switcherEl.querySelector<HTMLButtonElement>('[data-switch-model="gpt-4.1-mini"]')!;
+  expect(document.activeElement).toBe(current);
+  expect([current.tabIndex, other.tabIndex]).toEqual([0, -1]);
+  const beforeNavigation = calls.length;
+  fireEvent.keyDown(current, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(other);
+  expect(current.getAttribute("aria-checked")).toBe("true");
+  fireEvent.keyDown(other, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(current);
+  expect(calls.length).toBe(beforeNavigation);
+  fireEvent.click(other);
   await waitFor(() =>
     expect(
       calls.some((c) => c.command === "configure_byok_provider" && c.payload.model === "gpt-4.1-mini"),
     ).toBe(true),
   );
   expect(switcherEl.classList.contains("open")).toBe(false);
+  expect(document.activeElement).toBe(document.getElementById("agent-model-pill"));
 });
 
 test("background streaming deltas, confirmations, and final replies stay isolated to their owning conversation feed", async () => {
@@ -274,9 +292,15 @@ test("background streaming deltas, confirmations, and final replies stay isolate
   expect(msgA?.confirmations?.[0].state).toBe("pending");
 
   // Approve A's card and finalize A; B stays completely untouched when switching back to B.
+  const pending = agentStore.getState().pendingApproval;
+  expect(pending?.count).toBe(1);
+  expect(pending?.actions.querySelectorAll("[data-confirm-action]")).toHaveLength(2);
+  expect(pending?.actions.querySelector(".ap-card-note")).toBeNull();
   const confirmId = msgA!.confirmations![0].id;
   answerAgentConfirmation("m-a", confirmId, true);
   expect(await confirmPromise).toBe(true);
+  flushStreamPatchesForTest();
+  expect(agentStore.getState().pendingApproval).toBeNull();
   expect(document.getElementById("agent-conversations-btn")?.getAttribute("data-bg-confirm")).toBe("false");
 
   replaceAgentMessage("m-a", { role: "agent", htmlBody: "", markdownBody: "A 最终回答", streaming: false }, keyA);
@@ -954,7 +978,42 @@ test("onboarding opens the shared manual picker with only the scan's explicit se
     const extractPop = document.querySelector("#ks-react-portal #source-extract-confirm-popover");
     expect(extractPop).not.toBeNull();
     expect(extractPop?.textContent).toContain("sources/alpha.md");
+    expect(document.activeElement).toBe(extractPop?.querySelector("[data-extract-popover-action=cancel]"));
     expect(prompts.length).toBe(2);
+
+    closeSourceExtractConfirmPopover("cancel");
+    const input = document.querySelector<HTMLTextAreaElement>("#agent-composer-input")!;
+    for (const arg of ["没有这篇", "sources/missing.md"]) {
+      input.value = `/extract ${arg}`;
+      await act(async () => sendAgentComposer());
+      expect(input.value).toBe(`/extract ${arg}`);
+      expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(arg);
+      expect(document.querySelector("#source-extract-confirm-popover")).toBeNull();
+    }
+    wb.agentPinnedContext = [{
+      key: "doc:sources/beta.md", kind: "doc", value: "sources/beta.md", label: "beta.md", pinned: true, removable: true,
+    }];
+    input.value = "/extract ";
+    await act(async () => sendAgentComposer());
+    const confirm = document.querySelector<HTMLButtonElement>("[data-extract-popover-action=confirm]")!;
+    const copy = document.querySelector<HTMLButtonElement>("[data-extract-popover-action=copy-mcp-prompt]")!;
+    expect(confirm.disabled).toBe(true);
+    expect(copy.disabled).toBe(true);
+    expect(sourceExtractPopoverPrompt()).toBe("");
+    const choices = document.querySelectorAll<HTMLInputElement>(".source-extract-choices input");
+    expect(choices.length).toBe(2);
+    expect(document.activeElement).toBe(choices[0]);
+    fireEvent.click(choices[1]);
+    expect(sourceExtractPopoverPrompt()).toContain("sources/beta.md");
+    expect(copy.disabled).toBe(false);
+    fireEvent.click(document.querySelector("[data-extract-popover-action=cancel]")!);
+    expect(input.value).toBe("/extract ");
+    expect(document.activeElement).toBe(input);
+    await act(async () => submitAgentPrompt("/extract alpha.md"));
+    expect(document.querySelector(".source-extract-choices")).toBeNull();
+    expect(sourceExtractPopoverPrompt()).toContain("sources/alpha.md");
+    closeSourceExtractConfirmPopover("cancel");
+    expect(prompts).toHaveLength(2);
 
     // 5. Direct runner guards block busy sessions and BYOK-disabled snapshots without orphan user bubbles
     const origBusy = piAgentRuntime.isSessionBusy.bind(piAgentRuntime);
@@ -1279,8 +1338,63 @@ function openEffortSwitcher(initialModel: string) {
   const slider = (scope: "chat" | "extract") => row(scope).querySelector<HTMLInputElement>('input[type="range"]')!;
   const reset = (scope: "chat" | "extract") => fireEvent.click(row(scope).querySelector("button")!);
   const maxFlags = () => [row("chat").dataset.max, row("extract").dataset.max];
-  return { switchTo, slider, reset, maxFlags, popup };
+  return { switchTo, row, slider, reset, maxFlags, popup };
 }
+
+test("default effort has no ticks, stays distinct from explicit Off and keeps focus after reset", () => {
+  const { row, slider, reset, switchTo } = openEffortSwitcher("gpt-5.2");
+  const ticks = (scope: "chat" | "extract") => row(scope).querySelectorAll(".ap-effort-ticks i").length;
+  const request = () => effortRequestFields("openai", "gpt-5.2", "chat");
+  expect([ticks("chat"), ticks("extract")]).toEqual([0, 0]);
+  expect(row("chat").dataset.implicit).toBe("true");
+  expect(row("chat").querySelector(".ap-effort-default")?.textContent).toBe("模型默认");
+  expect(request()).toEqual({});
+
+  fireEvent.keyDown(slider("chat"), { key: "ArrowLeft" });
+  expect(request()).toEqual({ reasoning_effort: "none" });
+  expect(row("chat").dataset.implicit).toBe("false");
+  expect(row("chat").querySelector(".ap-effort-default")).toBeNull();
+  expect([ticks("chat"), ticks("extract")]).toEqual([5, 0]);
+  row("chat").querySelector("button")!.focus();
+  reset("chat");
+  expect(document.activeElement).toBe(slider("chat"));
+  expect(request()).toEqual({});
+  expect(ticks("chat")).toBe(0);
+
+  switchTo("opencode-go/deepseek-v4.1-flash");
+  expect(ticks("extract")).toBe(0);
+  expect(slider("extract").getAttribute("aria-valuetext")).toBe("默认低");
+  expect(effortRequestFields("openai", "opencode-go/deepseek-v4.1-flash", "extract"))
+    .toEqual({ reasoning_effort: "low" });
+  expect(calls).toEqual([]);
+});
+
+test("effort waves stay idle by default and stop drawing again on reset", () => {
+  const clearRect = vi.fn();
+  const ctx = { clearRect, setTransform() {}, beginPath() {}, arc() {}, fill() {} };
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  try {
+    const { slider, reset } = openEffortSwitcher("gpt-5.2");
+    vi.advanceTimersByTime(100);
+    expect(clearRect).not.toHaveBeenCalled();
+
+    fireEvent.change(slider("chat"), { target: { value: "2" } });
+    clearRect.mockClear();
+    vi.advanceTimersByTime(100);
+    expect(clearRect).toHaveBeenCalled();
+
+    reset("chat");
+    clearRect.mockClear();
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(100);
+    expect(clearRect).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    context.mockRestore();
+  }
+});
 
 test("the model switcher marks only the sliders at maximum and resets each scope independently", () => {
   const badge = document.createElement("span");
@@ -1293,16 +1407,20 @@ test("the model switcher marks only the sliders at maximum and resets each scope
   expect(maxFlags()).toEqual(["false", "false"]);
   fireEvent.change(slider("chat"), { target: { value: "4" } });
   expect(maxFlags()).toEqual(["true", "false"]);
-  expect(badge.textContent).toBe("超高");
+  expect(badge.textContent).toBe("推理超高");
   fireEvent.change(slider("extract"), { target: { value: "4" } });
   expect(maxFlags()).toEqual(["true", "true"]);
   fireEvent.change(slider("chat"), { target: { value: "3" } });
   expect(maxFlags()).toEqual(["false", "true"]);
-  expect(badge.textContent).toBe("高");
+  expect(badge.textContent).toBe("推理高");
   reset("chat");
   expect(slider("chat").value).toBe("0");
   expect(slider("chat").getAttribute("aria-valuetext")).toContain("默认");
-  expect(badge.textContent).toBe("关闭");
+  expect(badge.textContent).toBe("推理默认");
+  fireEvent.keyDown(slider("chat"), { key: "Home" });
+  expect(badge.textContent).toBe("推理关");
+  expect(slider("chat").getAttribute("aria-valuetext")).toBe("关闭");
+  reset("chat");
   expect(slider("extract").value).toBe("4");
   reset("extract");
   expect(maxFlags()).toEqual(["false", "false"]);
@@ -1336,12 +1454,15 @@ test("effort taps glide, real drags follow the pointer and a model change cancel
   const pointer = { button: 0, pointerId: 1, isPrimary: true };
   fireEvent.pointerDown(input, { ...pointer, clientX: 200 });
   expect(row.dataset.max).toBe("true");
+  expect(row.dataset.implicit).toBe("false");
   expect(row.dataset.dragging).toBe("false");
   fireEvent.pointerMove(input, { ...pointer, clientX: 150 });
   expect(row.dataset.dragging).toBe("true");
   expect(input.value).toBe("3");
   switchTo("opencode-go/deepseek-v4.1-flash");
   expect(row.dataset.dragging).toBe("false");
+  expect(row.dataset.implicit).toBe("true");
+  expect(row.querySelector(".ap-effort-ticks")).toBeNull();
   fireEvent.pointerUp(input, { ...pointer, clientX: 200 });
   expect(input.value).toBe("1");
   expect(document.body.classList.contains("ks-effort-dragging")).toBe(false);

@@ -21,7 +21,8 @@ import {
   onAgentComposerInput,
   onAgentComposerKeydown,
   openSlashMenu,
-  submitAgentPrompt,
+  openMentionMenu,
+  sendAgentComposer,
 } from "./agentComposer.ts";
 import { detectAgentIntent } from "./agentContext.ts";
 import {
@@ -125,6 +126,8 @@ export function initAgentPanelInteractions() {
   });
   document.getElementById("agent-conversations-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
+    closeAgentPopover();
+    closeComposerModelSwitcherPopover();
     toggleAgentConversationMenu();
   });
   window.addEventListener("click", () => closeAgentConversationMenu());
@@ -135,7 +138,10 @@ export function initAgentPanelInteractions() {
 
   const feed = document.getElementById("agent-chat-feed");
   if (feed) {
-    feed.addEventListener("click", (ev) => void onAgentFeedClick(ev));
+    feed.addEventListener("click", (ev) => {
+      if ((ev.target as Element).closest("[data-check-connection]")) openSettingsModalAtTab("byok");
+      else void onAgentFeedClick(ev);
+    });
     feed.addEventListener("input", (ev) => onAgentFeedInput(ev));
     feed.addEventListener("change", (ev) => onAgentFeedInput(ev));
     feed.addEventListener("mouseover", (ev) => onAgentFeedHover(ev, true));
@@ -197,28 +203,10 @@ export function initAgentPanelInteractions() {
     inp.focus();
   });
   document.getElementById("agent-slash-btn")?.addEventListener("click", openSlashMenu);
-  document.getElementById("agent-mention-btn")?.addEventListener("click", () => {
-    const inp = getAgentComposerInput();
-    if (!inp || inp.disabled) return;
-    const needsSpace = inp.value.length > 0 && !/\s$/.test(inp.value);
-    inp.value = `${inp.value}${needsSpace ? " " : ""}@`;
-    inp.focus();
-    onAgentComposerInput();
-  });
+  document.getElementById("agent-mention-btn")?.addEventListener("click", openMentionMenu);
   document.getElementById("agent-send-btn")?.addEventListener("click", () => {
-    if (isActiveAgentSessionBusy()) {
-      abortActiveAgentTurn();
-      return;
-    }
-    const inp = getAgentComposerInput();
-    if (!inp || inp.disabled || !inp.value.trim()) return;
-    const text = inp.value;
-    inp.value = "";
-    autosizeAgentComposer(inp);
-    const override = wb.agentIntentOverride;
-    wb.agentIntentOverride = null;
-    renderAgentIntentHint();
-    void submitAgentPrompt(text, override);
+    if (isActiveAgentSessionBusy()) abortActiveAgentTurn();
+    else sendAgentComposer();
   });
 
   // Model Pill in Composer -> Toggles Multi-Model Switcher Popover (when BYOK active) or opens BYOK Settings
@@ -230,10 +218,15 @@ export function initAgentPanelInteractions() {
       syncByokEnableToggleUi();
       return;
     }
+    closeAgentPopover();
+    closeAgentConversationMenu();
     toggleComposerModelSwitcherPopover();
   });
 
-  window.addEventListener("click", () => {
-    closeComposerModelSwitcherPopover();
-  });
+  // A sibling trigger may stop propagation, including when the composer retains focus.
+  document.addEventListener("click", ev => {
+    if (!(ev.target as Element)?.closest?.("#agent-model-pill, #agent-model-switcher-popover")) {
+      closeComposerModelSwitcherPopover();
+    }
+  }, true);
 }

@@ -4,7 +4,7 @@ import { syncOpenTargetPrimaryButton } from "./project/projectExport.ts";
 import { renderJumpReturnBar } from "./canvas/canvasNavigation.ts";
 import { hooks } from "./core/hooks.ts";
 import { hudStore } from "./core/hudStore.ts";
-import { resolveI18nText } from "./core/i18n.ts";
+import { resolveI18nText, t } from "./core/i18n.ts";
 import { isReactOwned } from "./core/islands.ts";
 import { wb } from "./core/state.ts";
 import type { LangCode } from "./core/types.ts";
@@ -67,6 +67,7 @@ export function applyLanguage(lang: LangCode) {
     }
   });
 
+  document.getElementById("agent-composer-input")?.setAttribute("aria-label", t("agent.composerName"));
   syncOpenTargetPrimaryButton();
 
   syncUnifiedToolbarDropdownUi();

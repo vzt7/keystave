@@ -22,6 +22,7 @@ import { drawerStore } from "../drawer/drawerStore.ts";
 import { openCreateDocumentDialog } from "../editor/createDocModal.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import {
+  chooseExtractSource,
   closeSourceExtractConfirmPopover,
   confirmSourceExtractPopover,
   sourceExtractPopoverPrompt,
@@ -340,7 +341,13 @@ function SourceExtractConfirmPopoverPortal() {
   const { copy, copiedKind, manual } = useCopyFeedback(extractPop);
   const isBatch = extractPop.mode === "batch";
   const hasTarget = isBatch ? extractPop.batchPaths.length > 0 : Boolean(extractPop.sourcePath);
-  const isOpen = Boolean(extractPop.isOpen && hasTarget);
+  const isOpen = Boolean(extractPop.isOpen && (hasTarget || extractPop.choices?.length));
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const initial = extractPop.choices?.length ? "input[type=radio]" : "[data-extract-popover-action=cancel]";
+    popRef.current?.querySelector<HTMLElement>(initial)?.focus({ preventScroll: true });
+  }, [isOpen, extractPop.choices]);
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -401,6 +408,7 @@ function SourceExtractConfirmPopoverPortal() {
       ref={popRef}
       className="source-extract-confirm-popover open"
       id="source-extract-confirm-popover"
+      aria-label={t("doc.extractBatchConfirmTitle")}
       role="dialog"
       aria-modal="false"
       data-confirm-open="true"
@@ -420,10 +428,23 @@ function SourceExtractConfirmPopoverPortal() {
             isBatch ? "batch" : hasPopSelection ? "selection" : (extractPop.extractionState ?? "full")
           }
         >
-          {popScopeLabel}
+          {hasTarget ? popScopeLabel : t("agent.pickSource")}
         </span>
       </div>
-      {isBatch ? (
+      {extractPop.choices?.length ? (
+        <div className="source-extract-choices" role="radiogroup" aria-label={t("agent.pickSource")}>
+          {extractPop.choices.map(choice => (
+            <label key={choice.sourcePath}>
+              <input type="radio" name="extract-source" checked={extractPop.sourcePath === choice.sourcePath}
+                onChange={() => chooseExtractSource(choice)} />
+              <span>
+                {choice.origin !== "path" && <strong>{t(choice.origin === "current" ? "agent.currentSource" : "agent.pinnedSource")}</strong>}
+                <code>{choice.sourcePath}</code>
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : isBatch ? (
         <div className="source-extract-confirm-batch-list">
           {visibleBatchPaths.map((relPath) => (
             <code key={relPath} title={relPath}>
@@ -465,6 +486,7 @@ function SourceExtractConfirmPopoverPortal() {
           type="button"
           className={`source-extract-confirm-btn${byokOff ? " is-primary" : ""}`}
           data-extract-popover-action="copy-mcp-prompt"
+          disabled={!hasTarget}
           onClick={(ev) => {
             ev.stopPropagation();
             void copy("extract", sourceExtractPopoverPrompt());
@@ -476,7 +498,7 @@ function SourceExtractConfirmPopoverPortal() {
           type="button"
           className={`source-extract-confirm-btn${byokOff ? "" : " is-primary"}`}
           data-extract-popover-action="confirm"
-          disabled={!hasPopSelection && snap?.agent_permission === "read_only"}
+          disabled={!hasTarget || (!hasPopSelection && snap?.agent_permission === "read_only")}
           onClick={(ev) => {
             ev.stopPropagation();
             confirmSourceExtractPopover();

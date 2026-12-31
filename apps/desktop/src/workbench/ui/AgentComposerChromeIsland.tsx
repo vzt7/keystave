@@ -274,6 +274,8 @@ function AgentComposerPopoverIsland() {
             key={it.key}
             type="button"
             role="option"
+            id={`agent-option-${idx}`}
+            tabIndex={-1}
             aria-selected={idx === popover.activeIndex ? "true" : "false"}
             className={`ap-pop-item ${idx === popover.activeIndex ? "active" : ""}`}
             data-pop-idx={idx}

@@ -42,6 +42,7 @@ export interface AgentComposerPopoverView {
 }
 
 export interface AgentStoreState {
+  pendingApproval: { actions: HTMLElement; count: number } | null;
   launchpadRev: number;
   agentQuickConfirm: AgentQuickConfirmView;
   conversationMenu: AgentConversationMenuView;
@@ -89,6 +90,7 @@ const initialComposerPopover: AgentComposerPopoverView = {
 };
 
 const initialState: AgentStoreState = {
+  pendingApproval: null,
   launchpadRev: 0,
   agentQuickConfirm: { ...initialAgentQuickConfirm },
   conversationMenu: { ...initialConversationMenu },
@@ -115,6 +117,12 @@ export function setAgentConversationMenuState(
   agentStore.setState((s) => ({
     conversationMenu: { ...s.conversationMenu, ...patch },
   }));
+}
+
+export function dismissAgentModelMenu(): boolean {
+  if (!agentStore.getState().modelSwitcherOpen) return false;
+  setAgentModelSwitcherOpen(false);
+  return true;
 }
 
 export function setAgentModelSwitcherOpen(open: boolean): void {

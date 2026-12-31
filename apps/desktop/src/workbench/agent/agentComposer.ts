@@ -22,6 +22,8 @@ import { installWorkbenchHooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { isImeKey } from "../core/keyboard.ts";
 import { wb } from "../core/state.ts";
+import { matchesScope, projectScope } from "../core/projectScope.ts";
+import { startAgentConversation } from "./agentConversations.ts";
 import { showChat } from "./captureStore.ts";
 import {
   resolveActiveSourceExtractionSelection,
@@ -37,6 +39,7 @@ import {
   slashToken,
 } from "./agentContext.ts";
 import {
+  getActiveAgentSessionKey,
   isActiveAgentSessionBusy,
   pushAgentMessage,
   renderAgentContextBar,
@@ -47,7 +50,7 @@ import {
   executeSemanticWeaveToMarkdown,
   runAgentQuickSkill,
 } from "./agentSkills.ts";
-import { setAgentComposerPopoverView } from "./agentStore.ts";
+import { dismissAgentModelMenu, setAgentComposerPopoverView } from "./agentStore.ts";
 import {
   AGENT_SLASH_COMMANDS,
   type AgentContextItem,
@@ -57,6 +60,10 @@ import {
 
 let agentPopoverMode: "slash" | "mention" | null = null;
 let agentPopoverIndex = 0;
+let toolbarMention: { before: string; after: string } | null = null;
+
+// Keep addresses like name@example.org intact. CJK prose rarely uses word spaces.
+const mentionToken = /(^|[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？、：；「『（【“‘(])@([^\s@]*)$/u;
 
 let composerMirror: HTMLTextAreaElement | null = null;
 
@@ -163,15 +170,25 @@ export function onAgentComposerInput() {
   }
   renderAgentIntentHint();
 
+  dismissAgentModelMenu();
   const value = input.value;
   const caret = input.selectionStart ?? value.length;
   const beforeCaret = value.slice(0, caret);
+  if (toolbarMention) {
+    const { before, after } = toolbarMention;
+    const query = beforeCaret.slice(before.length);
+    if (beforeCaret.startsWith(before) && value.slice(caret) === after && !/[\s@]/.test(query)) {
+      openAgentPopover("mention", query);
+      return;
+    }
+    toolbarMention = null;
+  }
 
   if (/^\/(?:(?:tool|cmd)(?:\s+[^\s]*)?|[^\s]*)$/.test(beforeCaret)) {
     openAgentPopover("slash", beforeCaret.slice(1), value.slice(caret).trimStart());
     return;
   }
-  const mention = beforeCaret.match(/(^|\s)@([^\s@]*)$/);
+  const mention = beforeCaret.match(mentionToken);
   if (mention) {
     openAgentPopover("mention", mention[2]);
     return;
@@ -181,11 +198,27 @@ export function onAgentComposerInput() {
 
 export function prefillAgentComposer(
   rawText: string,
-  opts: { intentOverride?: AgentIntent | null; closePopover?: boolean } = {},
+  opts: { intentOverride?: AgentIntent | null; closePopover?: boolean; prefixDraft?: boolean } = {},
 ): boolean {
   showChat();
   const input = getAgentComposerInput();
   if (!input || input.disabled) return false;
+  if (input.value && !opts.prefixDraft) {
+    input.focus({ preventScroll: true });
+    const origin = projectScope(wb.SNAP);
+    const session = getActiveAgentSessionKey();
+    showToast(t("agent.draftKept"), "AGENT", {
+      id: "agent-keep-draft",
+      action: {
+        label: t("agent.newConversation"),
+        onClick: () => {
+          if (!matchesScope(origin, wb.SNAP) || session !== getActiveAgentSessionKey()) return;
+          if (startAgentConversation()) prefillAgentComposer(rawText, opts);
+        },
+      },
+    });
+    return false;
+  }
   if (opts.intentOverride !== undefined) {
     wb.agentIntentOverride = opts.intentOverride;
   }
@@ -199,6 +232,18 @@ export function prefillAgentComposer(
   }
   autosizeAgentComposer(input, true);
   return true;
+}
+
+export function openMentionMenu() {
+  const input = getAgentComposerInput();
+  if (!input || input.disabled) return;
+  input.focus({ preventScroll: true });
+  // A toolbar click is a picker, not an edit. Escape leaves even a selection intact.
+  toolbarMention = {
+    before: input.value.slice(0, input.selectionStart),
+    after: input.value.slice(input.selectionEnd),
+  };
+  openAgentPopover("mention", "");
 }
 
 export function openSlashMenu() {
@@ -215,7 +260,15 @@ export function openSlashMenu() {
 }
 
 export function buildSlashPopoverItems(query: string, remainder = ""): AgentPopoverItem[] {
-  const choose = (command: string) => prefillAgentComposer(`${command} ${remainder}`);
+  const choose = (command: string) => {
+    if (command === "/extract" && remainder.trim()) {
+      // Prose is not a file name. Leave it in place during review.
+      closeAgentPopover();
+      openExtractConfirmFromSlashCommand("");
+      return;
+    }
+    prefillAgentComposer(`${command} ${remainder}`, { prefixDraft: true });
+  };
   const q = query.trimStart().toLowerCase();
   const builtins: AgentPopoverItem[] = AGENT_SLASH_COMMANDS.filter(
     (c) => !q || c.aliases.some((a) => a.toLowerCase().startsWith(q)),
@@ -328,10 +381,17 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
     const input = getAgentComposerInput();
     if (input) {
       const caret = input.selectionStart ?? input.value.length;
-      const before = input.value.slice(0, caret).replace(/(^|\s)@[^\s@]*$/, "$1");
-      input.value = before + input.value.slice(caret);
-      input.focus();
-      input.setSelectionRange(before.length, before.length);
+      const before = input.value.slice(0, caret);
+      // A moved caret must not turn the rest of the sentence into a query.
+      const stripped = toolbarMention
+        ? (before === toolbarMention.before + query && input.value.slice(caret) === toolbarMention.after
+          ? toolbarMention.before : before)
+        : before.replace(mentionToken, "$1");
+      if (before !== stripped) {
+        input.setRangeText("", stripped.length, caret, "end");
+        input.setSelectionRange(stripped.length, stripped.length);
+      }
+      input.focus({ preventScroll: true });
       autosizeAgentComposer(input, true);
     }
     closeAgentPopover();
@@ -398,6 +458,8 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
 }
 
 function openAgentPopover(mode: "slash" | "mention", query: string, remainder = "") {
+  dismissAgentModelMenu();
+  if (mode !== "mention") toolbarMention = null;
   agentPopoverMode = mode;
   wb.agentPopoverItems = mode === "slash" ? buildSlashPopoverItems(query, remainder) : buildMentionPopoverItems(query);
   agentPopoverIndex = 0;
@@ -405,6 +467,7 @@ function openAgentPopover(mode: "slash" | "mention", query: string, remainder = 
 }
 
 export function closeAgentPopover() {
+  toolbarMention = null;
   agentPopoverMode = null;
   wb.agentPopoverItems = [];
   renderAgentPopover();
@@ -414,6 +477,14 @@ function renderAgentPopover() {
   const pop = document.getElementById("agent-composer-popover");
   if (pop) {
     pop.classList.toggle("open", Boolean(agentPopoverMode));
+  }
+  const input = getAgentComposerInput();
+  if (input) {
+    if (agentPopoverMode && wb.agentPopoverItems.length) {
+      input.setAttribute("aria-activedescendant", `agent-option-${agentPopoverIndex}`);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
   }
   setAgentComposerPopoverView({
     mode: agentPopoverMode,
@@ -442,6 +513,10 @@ export function onAgentComposerKeydown(ev: KeyboardEvent) {
       }
       return;
     }
+    if (ev.shiftKey && (ev.key === "Enter" || ev.key === "Tab")) {
+      closeAgentPopover();
+      return;
+    }
     if ((ev.key === "Enter" || ev.key === "Tab") && wb.agentPopoverItems.length > 0) {
       ev.preventDefault();
       wb.agentPopoverItems[agentPopoverIndex]?.apply();
@@ -456,102 +531,81 @@ export function onAgentComposerKeydown(ev: KeyboardEvent) {
   }
   if (ev.key === "Enter" && !ev.shiftKey) {
     ev.preventDefault();
-    if (isActiveAgentSessionBusy()) {
-      showToast(t("agent.busy"), "AGENT");
-      return;
-    }
-    const input = getAgentComposerInput();
-    if (!input) return;
-    const text = input.value;
-    if (!text.trim()) return;
-    input.value = "";
-    autosizeAgentComposer(input);
-    const override = wb.agentIntentOverride;
-    wb.agentIntentOverride = null;
-    renderAgentIntentHint();
-    void submitAgentPrompt(text, override);
+    sendAgentComposer();
   }
 }
 
-function openExtractConfirmFromSlashCommand(remainder: string): void {
+export function sendAgentComposer() {
+  const input = getAgentComposerInput();
+  if (!input || !input.value.trim()) return;
+  const text = input.value;
+  const key = getActiveAgentSessionKey();
+  const origin = projectScope(wb.SNAP);
+  const release = () => {
+    if (!matchesScope(origin, wb.SNAP) || getActiveAgentSessionKey() !== key || input.value !== text) return;
+    input.value = "";
+    wb.agentIntentOverride = null;
+    closeAgentPopover();
+    autosizeAgentComposer(input);
+    renderAgentIntentHint();
+  };
+  void submitAgentPrompt(text, wb.agentIntentOverride, release);
+}
+
+function openExtractConfirmFromSlashCommand(remainder: string, onConfirmed?: () => void): void {
   const snap = wb.SNAP;
   if (!snap) return;
-  const sourceFiles = snap.vault_files.filter(
-    (f) => f.kind === "source" || f.rel_path.startsWith("sources/"),
-  );
-
-  let sourcePath: string | undefined;
-  let rawExcerpt: string | undefined;
-  let lineRange: string | undefined;
-
-  const cleanArg = remainder.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
-  if (cleanArg) {
-    const normalized = cleanArg.replace(/\\/g, "/");
-    const matched = sourceFiles.find(
-      (f) =>
-        f.rel_path === normalized ||
-        f.rel_path === `sources/${normalized}` ||
-        f.rel_path === `sources/${normalized}.md` ||
-        fileBaseName(f.rel_path) === normalized ||
-        f.id === normalized,
-    );
-    if (matched) {
-      sourcePath = matched.rel_path;
-    } else if (normalized.startsWith("sources/")) {
-      sourcePath = normalized;
-    } else {
-      showToast(tf("agent.extractTargetNotFound", { target: cleanArg }), "EXTRACT");
-      return;
-    }
-  } else if (snap.active_file_path.startsWith("sources/")) {
-    const sel = resolveActiveSourceExtractionSelection();
-    sourcePath = sel.sourcePath;
-    rawExcerpt = sel.rawExcerpt;
-    lineRange = sel.lineRange;
+  const files = snap.vault_files.filter(f => f.kind === "source" || f.rel_path.startsWith("sources/"));
+  const arg = remainder.trim().replace(/^["'`]+|["'`]+$/g, "").trim().replace(/\\/g, "/");
+  const active = !arg && snap.active_file_path.startsWith("sources/")
+    ? resolveActiveSourceExtractionSelection() : null;
+  let targets: typeof files;
+  if (arg) {
+    const exact = files.find(f => f.rel_path === arg || f.rel_path === `sources/${arg}`);
+    targets = exact ? [exact] : files.filter(f =>
+      f.rel_path === `sources/${arg}.md` || fileBaseName(f.rel_path) === arg || f.id === arg);
   } else {
-    const pinnedSource = wb.agentPinnedContext.find(
-      (c) => c.kind === "doc" && c.value.startsWith("sources/"),
-    );
-    sourcePath = pinnedSource?.value ?? sourceFiles[0]?.rel_path;
+    const refs = new Set(wb.agentPinnedContext.filter(c => c.kind === "doc").map(c => c.value));
+    targets = files.filter(f => refs.has(f.rel_path) || f.rel_path === active?.sourcePath);
+    if (!targets.length && files.length === 1) targets = files;
   }
-
-  if (!sourcePath) {
-    pushAgentMessage({
-      role: "agent",
-      htmlBody:
-        wb.currentLang === "zh"
-          ? `<p>当前项目尚无文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 新建文档</b> 创建。</p>`
-          : `<p>No document found in <code>sources/*.md</code> yet.</p>`,
-    });
+  if (!targets.length) {
+    showToast(arg ? tf("agent.extractTargetNotFound", { target: arg }) : t("agent.noSource"), "EXTRACT");
+    const input = getAgentComposerInput();
+    input?.focus({ preventScroll: true });
+    if (input && remainder) {
+      const start = input.value.indexOf(remainder);
+      if (start >= 0) input.setSelectionRange(start, start + remainder.length);
+    }
     return;
   }
 
-  const matchedFile = sourceFiles.find((f) => f.rel_path === sourcePath);
-  const sourceId = matchedFile?.id ?? sourcePath.replace(/^sources\//, "").replace(/\.md$/, "");
-  const extractionState = evaluateSourceExtractionStatus(
-    sourcePath,
-    sourceId,
-    snap.scene.nodes,
-    snap.overview.recent_mutations,
-  ).state;
-
-  const anchorEl =
-    typeof document !== "undefined"
-      ? (document.getElementById("agent-send-btn") ?? getAgentComposerInput())
-      : null;
-
+  const choices = targets.map(file => {
+    const current = file.rel_path === active?.sourcePath;
+    return {
+      sourcePath: file.rel_path,
+      origin: arg ? "path" as const : current ? "current" as const : "pinned" as const,
+      rawExcerpt: current ? active?.rawExcerpt : undefined,
+      lineRange: current ? active?.lineRange : undefined,
+      extractionState: evaluateSourceExtractionStatus(
+        file.rel_path, file.id, snap.scene.nodes, snap.overview.recent_mutations,
+      ).state,
+    };
+  });
   toggleSourceExtractConfirmPopover({
+    ...choices[0],
     mode: "single",
-    sourcePath,
-    rawExcerpt,
-    lineRange,
-    extractionState,
-    anchorEl,
+    choices: choices.length > 1 ? choices : undefined,
+    onConfirmed,
+    returnFocus: getAgentComposerInput(),
+    anchorEl: document.getElementById("agent-send-btn") ?? getAgentComposerInput(),
     forceOpen: true,
   });
 }
 
-export async function submitAgentPrompt(rawText: string, override: AgentIntent | null = null) {
+export async function submitAgentPrompt(
+  rawText: string, override: AgentIntent | null = null, releaseDraft?: () => void,
+) {
   const trimmed = rawText.trim();
   if (!trimmed || !wb.SNAP) return;
   if (isActiveAgentSessionBusy()) {
@@ -560,6 +614,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
   }
 
   const pushUserBubble = () => {
+    releaseDraft?.();
     pushAgentMessage({
       role: "user",
       htmlBody: `<p>${escapeHtml(trimmed)}</p>`,
@@ -659,7 +714,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
       return;
     }
     if (cmd.skill === "extract_source") {
-      openExtractConfirmFromSlashCommand(remainder);
+      openExtractConfirmFromSlashCommand(trimmed.slice(tokenWithSlash.length).trim(), releaseDraft);
       return;
     }
     if (isAgentByokExplicitlyDisabled()) {

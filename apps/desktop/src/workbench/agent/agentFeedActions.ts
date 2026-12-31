@@ -26,7 +26,7 @@ import { resolveMcpTarget } from "./mcpGuide.ts";
 import { visitAgentTarget } from "./agentGuide.ts";
 import { prefillAgentComposer } from "./agentComposer.ts";
 import { captureScope } from "./captureStore.ts";
-import { saveNote } from "./saveNote.ts";
+import { openSavedNote, saveNote } from "./saveNote.ts";
 import {
   bumpAgentFeed,
   ensureCanvasStageForAgentAction,
@@ -93,6 +93,18 @@ export function activateAgentContextItem(item: AgentContextItem): void {
 export async function onAgentFeedClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
 
+  const open = target.closest<HTMLElement>("[data-open-note]");
+  if (open) {
+    const receipt = findAgentMessage(open.dataset.openNote)?.savedNote;
+    if (receipt) await openSavedNote(receipt.scope, receipt.path);
+    return;
+  }
+  const restore = target.closest<HTMLElement>("[data-restore-input]");
+  if (restore) {
+    const original = findAgentMessage(restore.dataset.restoreInput);
+    if (original?.role === "user" && original.userText) prefillAgentComposer(original.userText);
+    return;
+  }
   const capture = target.closest<HTMLButtonElement>("[data-capture-message]");
   if (capture && !capture.disabled) {
     const msg = findAgentMessage(capture.dataset.captureMessage);
@@ -100,10 +112,15 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     const raw = msg.role === "user" ? msg.userText : msg.markdownBody;
     if (!raw?.trim()) return;
     const key = captureScope(wb.SNAP);
+    if (msg.savedNote?.scope === key && !capture.hasAttribute("data-save-copy")) return;
     capture.disabled = true;
     try {
       const path = await saveNote(key, raw);
-      if (path && key === captureScope(wb.SNAP)) {
+      if (!path) return;
+      msg.savedNote = { scope: key, path };
+      if (key === captureScope(wb.SNAP) && findAgentMessage(msg.id) === msg) {
+        bumpAgentFeed();
+        renderAgentChatFeed(true);
         showToast(tf("capture.saved", { path: path.replace(/^sources\//, "") }), "OK");
       }
     } catch (error) {

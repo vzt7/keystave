@@ -121,12 +121,13 @@ export function startEffortWave(canvas: HTMLCanvasElement, offset: number) {
   const background = getComputedStyle(fill);
   return startWave(canvas, RAIL, ENTRY_SECONDS + offset, (ctx, seconds) => {
     drawEffortWave(ctx, seconds, foreground.color, background.color);
-  });
+  }, false);
 }
 
 function startWave(
   canvas: HTMLCanvasElement, grid: { width: number; height: number }, initial: number,
   draw: (ctx: CanvasRenderingContext2D, seconds: number) => void,
+  active = true,
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -149,7 +150,7 @@ function startWave(
 
   const syncPlayback = () => {
     cancelAnimationFrame(frame);
-    if (document.hidden) return;
+    if (!active || document.hidden) return;
     if (reduced.matches) seconds = Math.max(seconds, ENTRY_SECONDS);
     draw(ctx, seconds);
     previous = performance.now();
@@ -160,8 +161,13 @@ function startWave(
   reduced.addEventListener("change", syncPlayback);
   document.addEventListener("visibilitychange", syncPlayback);
   return {
+    setActive(next: boolean) {
+      if (next === active) return;
+      active = next;
+      syncPlayback();
+    },
     redrawStill() {
-      if (reduced.matches && !document.hidden) draw(ctx, seconds);
+      if (active && reduced.matches && !document.hidden) draw(ctx, seconds);
     },
     stop() {
       cancelAnimationFrame(frame);

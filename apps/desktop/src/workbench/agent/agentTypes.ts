@@ -97,6 +97,9 @@ export interface AgentChatMessage {
   aborted?: boolean;
   /** Why the turn failed or stopped, shown under any partial reply. */
   errorText?: string;
+  retry?: { n: number; total: number };
+  /** Window-local receipt, never part of the model transcript. */
+  savedNote?: { scope: string; path: string };
   /** Approvals asked during the turn (pending ones carry allow / decline buttons). */
   confirmations?: AgentConfirmCard[];
   thinkingText?: string;

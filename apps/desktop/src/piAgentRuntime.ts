@@ -299,6 +299,7 @@ interface RunningTurnState {
   readonly canvas: Omit<PiRuntimeVaultContext, "nodes" | "edges">;
   readonly canvasPrompt: string;
   confirm?: PiConfirmHandler;
+  onRetry?: (n: number, total: number) => void;
   ref: SessionRef;
   initialUserText: string;
   readonly userMessage: string;
@@ -1472,6 +1473,7 @@ export class KeystavePiAgentRuntime {
           readOnly?: boolean;
           selectedSource?: PiSourceSelection;
           onStreamingDelta?: PiStreamingDeltaListener;
+          onRetry?: RunningTurnState["onRetry"];
           /** Asks the user about a gated tool call during this turn. */
           confirmToolCall?: PiConfirmHandler;
           /** Explicit target session; defaults to the active conversation of the live branch. */
@@ -1535,6 +1537,7 @@ export class KeystavePiAgentRuntime {
       canvas,
       canvasPrompt: describeCanvasContext({ ...canvas, nodes, edges }),
       confirm: opts?.confirmToolCall,
+      onRetry: opts?.onRetry,
       ref: turnRef,
       userMessage: userText,
       initialUserText: userText.replace(/\s+/g, " ").trim(),
@@ -2143,6 +2146,7 @@ export class KeystavePiAgentRuntime {
     for (; ; attempt++) {
       await this.sendProviderRequest(api, body, builder, signal, turn?.relayScope);
       if (builder.takeHeldFailure() === null) return;
+      turn?.onRetry?.(attempt, this.retryDelaysMs.length);
       if (!(await waitUnlessAborted(this.retryDelaysMs[attempt - 1] ?? 0, signal))) {
         builder.fail("Aborted", true);
         return;

@@ -21,7 +21,16 @@ export interface DocPropertiesView {
   entries: Array<[string, string | string[]]>;
 }
 
+export interface SourceExtractChoice {
+  sourcePath: string;
+  origin: "current" | "pinned" | "path";
+  rawExcerpt?: string;
+  lineRange?: string;
+  extractionState: SourceExtractPopoverView["extractionState"];
+}
+
 export interface SourceExtractPopoverView {
+  choices?: readonly SourceExtractChoice[];
   isOpen: boolean;
   mode: "single" | "batch";
   sourcePath: string | null;

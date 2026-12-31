@@ -1,7 +1,23 @@
+import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
+import { navigateDocument } from "../core/ipc.ts";
+import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { wb } from "../core/state.ts";
 import { captureScope, captureStore, emptyCapture, patchCapture } from "./captureStore.ts";
 import { saveCapture } from "./organizer.ts";
+
+export async function openSavedNote(key: string, path: string) {
+  if (key !== captureScope(wb.SNAP)) return;
+  const anchor = /#L(\d+)(?:-L\d+)?$/.exec(path);
+  const opened = await navigateDocument(anchor ? path.slice(0, anchor.index) : path, "reload", () => {
+    if (key !== captureScope(wb.SNAP)) return;
+    expandRightDrawer({ view: "doc" });
+    if (anchor) jumpToEditorLine(Number(anchor[1]));
+    return true;
+  });
+  if (!opened && key === captureScope(wb.SNAP)) showToast(t("agent.guideOpenFailed"), "ERROR");
+}
 
 /** Capture an exact input or message. A late receipt only applies to its own project's draft. */
 export async function saveNote(key: string, message?: string) {

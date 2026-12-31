@@ -1,37 +1,73 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { Button } from "#components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
 import { captureScope, captureStore, emptyCapture, modelIdentity, patchCapture, showChat } from "../agent/captureStore.ts";
+import { agentStore } from "../agent/agentStore.ts";
 import { organizerStore } from "../agent/organizer.ts";
 import { destinationOf, includes, selectionOf } from "../agent/organizerFolders.ts";
-import { saveNote } from "../agent/saveNote.ts";
+import { openSavedNote, saveNote } from "../agent/saveNote.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
-import { navigateDocument } from "../core/ipc.ts";
 import { isImeKey } from "../core/keyboard.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
-import { expandRightDrawer, setStageMode } from "../drawer/rightDrawer.ts";
-import { jumpToEditorLine } from "../editor/editorCore.ts";
+import { setStageMode } from "../drawer/rightDrawer.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import { OrganizerDialog } from "./OrganizerDialog.tsx";
 import { organizerBadge, OrganizerRibbonButton, organizerStatus } from "./OrganizerStatus.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
-async function openSource(key: string, path: string) {
-  if (key !== captureScope(wb.SNAP)) return;
-  const anchor = /#L(\d+)(?:-L\d+)?$/.exec(path);
-  const opened = await navigateDocument(anchor ? path.slice(0, anchor.index) : path, "reload", () => {
-    if (key !== captureScope(wb.SNAP)) return;
-    expandRightDrawer({ view: "doc" });
-    if (anchor) jumpToEditorLine(Number(anchor[1]));
-    return true;
-  });
-  if (!opened && key === captureScope(wb.SNAP)) showToast(t("agent.guideOpenFailed"), "ERROR");
+function ApprovalJump() {
+  const pending = useStore(agentStore, s => s.pendingApproval);
+  const [visible, setVisible] = useState(true);
+  useLayoutEffect(() => {
+    const feed = document.getElementById("agent-chat-feed");
+    if (!pending || !feed) return;
+    // Preserve the bottom only if the user was already there. Reflowing a long file
+    // name can otherwise put the buttons just outside the resized viewport.
+    const nearBottom = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight < 2;
+    let pinned = nearBottom();
+    const update = () => {
+      const box = feed.getBoundingClientRect();
+      const actions = pending.actions.getBoundingClientRect();
+      setVisible(actions.top >= box.top - 1 && actions.bottom <= box.bottom + 1);
+    };
+    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(
+      update, { root: feed, threshold: [0, 0.99, 1] },
+    );
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (pinned && feed.clientHeight) feed.scrollTop = feed.scrollHeight;
+      update();
+    });
+    const scroll = () => {
+      pinned = nearBottom();
+      if (!observer) update();
+    };
+    update();
+    observer?.observe(pending.actions);
+    resize?.observe(feed);
+    feed.addEventListener("scroll", scroll, { passive: true });
+    return () => {
+      observer?.disconnect();
+      resize?.disconnect();
+      feed.removeEventListener("scroll", scroll);
+    };
+  }, [pending]);
+  if (!pending || visible) return null;
+  return (
+    <div className="ks-approval-jump" role="status">
+      <button type="button" onClick={() => {
+        pending.actions.scrollIntoView({ block: "center" });
+        pending.actions.querySelector<HTMLButtonElement>('[data-confirm-action="deny"]')?.focus({ preventScroll: true });
+      }}>
+        <Icon name="eye" />{tf("agent.approvalJump", { n: pending.count })}
+      </button>
+    </div>
+  );
 }
 
 export function CaptureIsland() {
@@ -108,7 +144,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
                 <h3>{t("capture.recent")}</h3>
                 {draft.receipts.map(({ path, preview }, index) => (
                   <button type="button" key={index} title={path} className="ks-capture-entry"
-                    onClick={() => void openSource(scope, path)}>
+                    onClick={() => void openSavedNote(scope, path)}>
                     <Icon name="sourceNote" /><span>{preview}</span><Icon name="arrowRight" />
                   </button>
                 ))}
@@ -131,6 +167,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
           </section>
         </div>
       )}
+      {!active && <ApprovalJump />}
       <div className="ks-capture-controls">
         <Tabs value={active ? "note" : "chat"} onValueChange={value => {
           if (value === "chat") showChat();
@@ -187,7 +224,7 @@ function CapturePanel({ scope, snapshot }: { scope: string; snapshot: RuntimeSna
       {dialog?.scope === scope && dialog.model === modelIdentity(snapshot) && !locked && state && (
         <OrganizerDialog view={dialog.view} initialPaths={dialog.selected} state={state} snapshot={snapshot} badge={badge}
           close={() => { if (dialogStore.getState().organizer === dialog) dialogStore.setState({ organizer: null }); }}
-          openSource={path => void openSource(scope, path)} />
+          openSource={path => void openSavedNote(scope, path)} />
       )}
     </div>
   );

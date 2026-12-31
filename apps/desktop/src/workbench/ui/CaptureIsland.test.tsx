@@ -167,6 +167,14 @@ test("saving one message omits private reasoning, references and other transcrip
   vi.mocked(saveCapture).mockResolvedValue("sources/Inbox/msg.md");
   for (const target of buttons) await act(async () => onAgentFeedClick({ target } as unknown as MouseEvent));
   expect(vi.mocked(saveCapture).mock.calls).toEqual([["a < b"], ["**OK**"]]);
+  renderAgentChatFeed(true);
+  expect(feed.querySelectorAll("[data-open-note]")).toHaveLength(2);
+  expect(feed.querySelector("[data-open-note]")?.getAttribute("title")).toBe("sources/Inbox/msg.md");
+  await act(async () => onAgentFeedClick({ target: buttons[1] } as unknown as MouseEvent));
+  expect(saveCapture).toHaveBeenCalledTimes(2);
+  const copy = feed.querySelector("[data-save-copy]")!;
+  await act(async () => onAgentFeedClick({ target: copy } as unknown as MouseEvent));
+  expect(saveCapture).toHaveBeenCalledTimes(3);
 });
 
 const folder = (name: string) => document.querySelector<HTMLInputElement>('.ks-folder-tree input[value="' + name + '"]')!;

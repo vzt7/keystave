@@ -18,3 +18,6 @@ pub const PROJECT_CONFIG_SCHEMA: u32 = 1;
 
 /// Transcript metadata version in `.keystave/agent-sessions/<branch>/<id>.jsonl`.
 pub const SESSION_VERSION: u32 = 1;
+
+/// Global plugins.json and per-project plugin-state.json.
+pub const PLUGIN_STORAGE_VERSION: u32 = 1;

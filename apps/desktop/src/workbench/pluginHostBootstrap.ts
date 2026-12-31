@@ -113,12 +113,23 @@ function setActiveFileContent(content: string): void {
 
 export function createTauriPluginPersistenceBackend(): PluginPersistenceBackend | undefined {
   if (!isNativeTauriWindow()) return undefined;
+  const notifyFailure = () => {
+    if (typeof document !== "undefined") showToast(t("plugins.persistenceUnavailable"), "PLUGIN");
+  };
+  const onSaveFailure = (error: unknown): never => {
+    notifyFailure();
+    throw error;
+  };
   return {
-    load: (projectId) => loadPluginHostState(projectId),
-    saveGlobal: (state) => savePluginHostState("global", state),
+    load: async (projectId) => {
+      const bundle = await loadPluginHostState(projectId);
+      if (bundle.globalUnavailable || bundle.projectUnavailable) notifyFailure();
+      return bundle;
+    },
+    saveGlobal: (state) => savePluginHostState("global", state).catch(onSaveFailure),
     mergeSemanticSourceIndexConsent,
     saveProject: (projectId, state, projectRoot) =>
-      savePluginHostState("project", state, projectId, projectRoot),
+      savePluginHostState("project", state, projectId, projectRoot).catch(onSaveFailure),
   };
 }
 

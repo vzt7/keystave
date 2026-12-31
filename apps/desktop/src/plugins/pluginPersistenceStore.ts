@@ -45,7 +45,7 @@ function cloneNestedRecord(
 
 function cloneGlobalStore(src: PersistedGlobalPluginStore): PersistedGlobalPluginStore {
   return {
-    version: 1,
+    version: src.version,
     enabledMap: { ...(src.enabledMap ?? {}) },
     settings: cloneNestedRecord(src.settings),
     kv: cloneNestedRecord(src.kv),
@@ -54,7 +54,7 @@ function cloneGlobalStore(src: PersistedGlobalPluginStore): PersistedGlobalPlugi
 
 function cloneProjectStore(src: PersistedProjectPluginStore): PersistedProjectPluginStore {
   return {
-    version: 1,
+    version: src.version,
     settings: cloneNestedRecord(src.settings),
     kv: cloneNestedRecord(src.kv),
   };
@@ -149,9 +149,13 @@ export class PluginPersistenceStore {
   private projectStates = new Map<string, PersistedProjectPluginStore>();
 
   private loadSeq = 0;
+  private globalUnavailable = false;
+  private projectUnavailable = false;
   private globalSaveQueued = false;
   private globalSaveChainActive = false;
   private globalSavePromise: Promise<void> = Promise.resolve();
+  /** Keep the original bytes until a snapshot from this hydration reaches the host. */
+  private pendingMigration?: ReadonlyMap<string, string>;
   private readonly projectSaveQueued = new Map<string, PersistedProjectPluginStore>();
   private readonly projectSavePromises = new Map<string, Promise<void>>();
   private readonly dirtyEnabledBeforeHydration = new Set<string>();
@@ -183,7 +187,7 @@ export class PluginPersistenceStore {
   }
 
   private scheduleSaveGlobal(): void {
-    if (!this.backend || !this.hydratedFromHost) return;
+    if (!this.backend || !this.hydratedFromHost || this.globalUnavailable) return;
     this.globalSaveQueued = true;
     if (this.globalSaveChainActive) return;
     this.globalSaveChainActive = true;
@@ -195,8 +199,20 @@ export class PluginPersistenceStore {
         while (this.globalSaveQueued) {
           this.globalSaveQueued = false;
           const snapshot = cloneGlobalStore(this.globalState);
+          const migration = this.pendingMigration;
           try {
             await this.backend!.saveGlobal(snapshot);
+            if (migration && migration === this.pendingMigration) {
+              this.pendingMigration = undefined;
+              for (const [key, raw] of migration) {
+                try {
+                  // A second window may have edited the old store during the save.
+                  if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
+                } catch {
+                  // Cleanup is optional once the host has acknowledged the migration.
+                }
+              }
+            }
           } catch (err) {
             console.warn("[KeystavePluginHost] Failed saving global plugin state:", err);
           }
@@ -211,7 +227,7 @@ export class PluginPersistenceStore {
   private scheduleSaveProject(projectId: string): void {
     const projectRoot = this.activeProjectRoot;
     const state = this.projectStates.get(projectId);
-    if (!this.backend || !this.hydratedFromHost || !projectRoot || !state) return;
+    if (!this.backend || !this.hydratedFromHost || !projectRoot || !state || this.projectUnavailable) return;
     // A relocation can reuse the id before an older save settles. Capture both
     // the loaded directory and its store, never look them up again by id.
     const key = JSON.stringify([projectId, projectRoot]);
@@ -246,7 +262,7 @@ export class PluginPersistenceStore {
 
   /** Merges host-only source-index consent through the backend's locked read-modify-write path. */
   async mergeSemanticSourceIndexConsent(projectRoot: string, builtin: boolean): Promise<boolean> {
-    if (!this.backend?.mergeSemanticSourceIndexConsent) return false;
+    if (!this.backend?.mergeSemanticSourceIndexConsent || this.globalUnavailable) return false;
     await this.flushPendingSaves();
     try {
       const merged = await this.backend.mergeSemanticSourceIndexConsent(projectRoot, builtin);
@@ -306,20 +322,18 @@ export class PluginPersistenceStore {
     return changes;
   }
 
-  private migrateLegacyLocalStorageIntoGlobal(target: PersistedGlobalPluginStore): boolean {
-    if (typeof localStorage === "undefined") return false;
-    let migratedAny = false;
-    const keysToRemove: string[] = [];
+  private migrateLegacyLocalStorageIntoGlobal(target: PersistedGlobalPluginStore): ReadonlyMap<string, string> | undefined {
+    if (typeof localStorage === "undefined") return;
+    const imported = new Map<string, string>();
 
     try {
       const rawRegistry = localStorage.getItem(PLUGIN_REGISTRY_STORAGE_KEY);
       if (rawRegistry) {
-        keysToRemove.push(PLUGIN_REGISTRY_STORAGE_KEY);
         const parsed = JSON.parse(rawRegistry) as Partial<PersistedPluginRegistryState>;
         for (const [pid, val] of Object.entries(parsed.enabledMap ?? {})) {
           if (typeof val === "boolean" && isValidPluginId(pid)) {
             target.enabledMap[pid] = val;
-            migratedAny = true;
+            imported.set(PLUGIN_REGISTRY_STORAGE_KEY, rawRegistry);
           }
         }
       }
@@ -331,7 +345,6 @@ export class PluginPersistenceStore {
       for (let i = 0; i < localStorage.length; i++) {
         const fullKey = localStorage.key(i);
         if (!fullKey || !fullKey.startsWith(LEGACY_KV_PREFIX)) continue;
-        keysToRemove.push(fullKey);
         const tail = fullKey.slice(LEGACY_KV_PREFIX.length);
         const sepIdx = tail.indexOf("::");
         if (sepIdx <= 0) continue;
@@ -344,14 +357,12 @@ export class PluginPersistenceStore {
           const parsedVal = JSON.parse(rawVal) as unknown;
           if (entryKey.startsWith("setting::")) {
             const settingKey = entryKey.slice("setting::".length);
-            if (settingKey) {
-              setNestedValue(target.settings, pid, settingKey, parsedVal);
-              migratedAny = true;
-            }
+            if (!settingKey) continue;
+            setNestedValue(target.settings, pid, settingKey, parsedVal);
           } else {
             setNestedValue(target.kv, pid, entryKey, parsedVal);
-            migratedAny = true;
           }
+          imported.set(fullKey, rawVal);
         } catch {
           // Ignore malformed individual entry
         }
@@ -360,14 +371,7 @@ export class PluginPersistenceStore {
       // Ignore storage iteration errors
     }
 
-    for (const k of keysToRemove) {
-      try {
-        localStorage.removeItem(k);
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
-    return migratedAny;
+    return imported.size ? imported : undefined;
   }
 
   private installProject(
@@ -386,7 +390,8 @@ export class PluginPersistenceStore {
     ) return;
     this.activeProjectId = projectId;
     this.activeProjectRoot = projectRoot;
-    this.projectStates.set(projectId, cloneProjectStore(bundle.project));
+    this.projectUnavailable = !!bundle.projectUnavailable || bundle.project.version > 1;
+    this.projectStates.set(projectId, this.projectUnavailable ? createEmptyProjectStore() : cloneProjectStore(bundle.project));
   }
 
   async hydrateFromHost(
@@ -413,16 +418,19 @@ export class PluginPersistenceStore {
       return { enabledMap: { ...this.globalState.enabledMap }, changedSettings: [] };
     }
 
-    const nextGlobal = cloneGlobalStore(bundle.global);
+    this.globalUnavailable = !!bundle.globalUnavailable || bundle.global.version > 1;
+    const nextGlobal = this.globalUnavailable ? createEmptyGlobalStore() : cloneGlobalStore(bundle.global);
+    // Check the disk layer before overlaying early toggles. A single click during
+    // startup must not prevent every other legacy setting from being imported.
+    this.pendingMigration = !this.globalUnavailable && isGlobalStoreEmpty(nextGlobal)
+      ? this.migrateLegacyLocalStorageIntoGlobal(nextGlobal) : undefined;
+
     // Preserve explicit toggles the user made synchronously before hydration finished.
     for (const pid of this.dirtyEnabledBeforeHydration) {
       if (Object.prototype.hasOwnProperty.call(this.globalState.enabledMap, pid)) {
         nextGlobal.enabledMap[pid] = this.globalState.enabledMap[pid];
       }
     }
-
-    const migrated =
-      isGlobalStoreEmpty(nextGlobal) && this.migrateLegacyLocalStorageIntoGlobal(nextGlobal);
 
     // Reapply any in-memory global writes made before hydration finished.
     for (const [pid, entries] of Object.entries(this.globalState.settings)) {
@@ -440,7 +448,7 @@ export class PluginPersistenceStore {
     this.installProject(bundle, projectId, projectRoot);
     this.hydratedFromHost = true;
 
-    if (migrated || this.dirtyEnabledBeforeHydration.size > 0) {
+    if (this.pendingMigration || this.dirtyEnabledBeforeHydration.size > 0) {
       this.dirtyEnabledBeforeHydration.clear();
       this.scheduleSaveGlobal();
     }

@@ -3888,6 +3888,68 @@ test("plugin saves keep their loaded directory across relocation with the same p
   }
 });
 
+test("legacy plugin settings survive a rejected migration and edits during its retry", async (ctx) => {
+  const globals = globalThis as Record<string, unknown>;
+  const previous = globals.localStorage;
+  const registry = "keystave_plugin_registry_v1";
+  const setting = "keystave_plugin_kv::probe::setting::size";
+  const note = "keystave_plugin_kv::probe::note";
+  const malformed = "keystave_plugin_kv::probe::broken";
+  const original = new Map([
+    [registry, JSON.stringify({ enabledMap: { probe: true, "ext.risk-radar": true } })],
+    [setting, "42"], [note, JSON.stringify("old")], [malformed, "{partial"],
+  ]);
+  const mem = new Map(original);
+  globals.localStorage = {
+    get length() { return mem.size; },
+    key: (index: number) => [...mem.keys()][index] ?? null,
+    getItem: (key: string) => mem.get(key) ?? null,
+    removeItem: (key: string) => mem.delete(key),
+  };
+  try {
+    const warning = ctx.mock.method(console, "warn", () => {});
+    const env = createMockEnvironment(createMockSnapshot());
+    let accept!: () => void;
+    const saving = new Promise<void>(resolve => { accept = resolve; });
+    const snapshots: unknown[] = [];
+    env.persistenceBackend = {
+      load: async () => ({
+        global: { version: 1, enabledMap: {}, settings: {}, kv: {} },
+        project: { version: 1, settings: {}, kv: {} },
+        projectRoot: null, projectId: null,
+      }),
+      saveGlobal: async state => {
+        snapshots.push(state);
+        if (snapshots.length === 1) throw new Error("a newer process wrote version 2");
+        await saving;
+      },
+      saveProject: async () => {},
+    };
+    const host = new KeystavePluginHost(env);
+    await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
+    await host.setPluginEnabled("ext.risk-radar", false);
+    await host.hydratePersistenceFromHost(null);
+    await host.flushPersistence();
+    assert.equal(warning.mock.callCount(), 1);
+    assert.deepEqual(mem, original);
+    host.setPluginSetting("probe", "color", "red", { scope: "global" });
+    await Promise.resolve();
+    assert.equal(snapshots.length, 2);
+    assert.deepEqual(mem, original);
+    mem.set(note, JSON.stringify("edited elsewhere"));
+    accept();
+    await host.flushPersistence();
+    assert.deepEqual(snapshots[1], {
+      version: 1, enabledMap: { probe: true, "ext.risk-radar": false },
+      settings: { probe: { size: 42, color: "red" } }, kv: { probe: { note: "old" } },
+    });
+    assert.deepEqual(mem, new Map([[note, JSON.stringify("edited elsewhere")], [malformed, "{partial"]]));
+  } finally {
+    if (previous === undefined) delete globals.localStorage;
+    else globals.localStorage = previous;
+  }
+});
+
 test("Phase C.1: Layered host persistence (global + project override, project switch, and one-time localStorage migration)", async () => {
   const prevStorage = (globalThis as Record<string, unknown>).localStorage;
   const mem = new Map<string, string>();
@@ -5412,3 +5474,45 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
 });
 
 
+
+test("unavailable and newer plugin layers cannot migrate or flush over the original files", async () => {
+  const globals = globalThis as Record<string, unknown>;
+  const previous = globals.window;
+  try {
+    for (const blocked of ["project", "global"]) {
+      for (const future of [true, false]) {
+        const saved: string[] = [];
+        const layer = (scope: string) => ({
+          version: blocked === scope && future ? 2 : 1,
+          settings: { probe: { marker: scope } },
+        });
+        globals.window = {
+          __TAURI_INTERNALS__: {
+            invoke: async (command: string, args: Record<string, unknown>) => {
+              if (command === "plugin_state_load") {
+                return {
+                  global: layer("global"), project: layer("project"),
+                  project_id: "p", project_root: "/p", [blocked + "_unavailable"]: !future,
+                };
+              }
+              if (command === "plugin_state_save") saved.push(String(args.scope));
+            },
+          },
+        };
+        const env = createMockEnvironment(createMockSnapshot());
+        env.persistenceBackend = createTauriPluginPersistenceBackend();
+        const host = new KeystavePluginHost(env);
+        await host.hydratePersistenceFromHost("p", "/p");
+        const writable = blocked === "global" ? "project" : "global";
+        assert.equal(host.getPluginSetting("probe", "marker"), writable);
+        host.setPluginSetting("probe", "marker", "one", { scope: "global" });
+        host.setPluginSetting("probe", "marker", "two", { scope: "project" });
+        await host.flushPersistence();
+        assert.deepEqual(saved, [writable]);
+      }
+    }
+  } finally {
+    if (previous === undefined) delete globals.window;
+    else globals.window = previous;
+  }
+});

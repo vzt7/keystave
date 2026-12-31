@@ -947,24 +947,22 @@ async fn plugin_state_load(
             &home_dir,
             active_root_for_guard.as_deref(),
         ) {
-            plugin_storage::GlobalPluginStateFile::default()
+            Ok(plugin_storage::GlobalPluginStateFile::default())
         } else {
-            plugin_storage::load_global(&home_dir)?
+            plugin_storage::load_global(&home_dir)
         };
         let resolved_root = resolved_root.map(std::fs::canonicalize).transpose()?;
-        let project = match resolved_root.as_deref() {
-            Some(root) => plugin_storage::load_project(root).unwrap_or_else(|err| {
-                eprintln!(
-                    "[keystave] ignoring malformed project plugin-state.json in {}: {err:#}",
-                    root.display()
-                );
-                plugin_storage::ProjectPluginStateFile::default()
-            }),
-            None => plugin_storage::ProjectPluginStateFile::default(),
-        };
+        let project = resolved_root
+            .as_deref()
+            .map(plugin_storage::load_project)
+            .transpose();
+        // A damaged or future layer must not disable the other layer, or turn
+        // fallback defaults into a writable snapshot.
         Ok::<_, anyhow::Error>(plugin_storage::PluginStateBundle {
-            global,
-            project,
+            global_unavailable: global.is_err(),
+            project_unavailable: project.is_err(),
+            global: global.unwrap_or_default(),
+            project: project.unwrap_or_default().unwrap_or_default(),
             project_id: resolved_project_id,
             project_root: resolved_root.map(|root| root.to_string_lossy().into_owned()),
         })

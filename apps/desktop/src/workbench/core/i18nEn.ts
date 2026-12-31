@@ -1364,6 +1364,7 @@ export const I18N_EN: Record<string, string> = {
   "agent.localConfirmBadge": "Local Runtime",
   "agent.localConfirmDesc": "Saves this local model endpoint to ~/.keystave/config.toml and enables the Built-in Agent.",
   "agent.localConfirmSubmit": "Enable Model",
+  "plugins.persistenceUnavailable": "Some plugin settings cannot be saved. The original files are intact. Check file permissions or update Keystave.",
   "agent.requiresByokToast": "Enable a built-in AI model before starting a chat",
   "agent.extractTargetNotFound": "Source document not found: {target}",
   "agent.confirmBadgeReadOnly": "Read-Only",

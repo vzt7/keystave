@@ -394,6 +394,16 @@ where
     Ok(None)
 }
 
+fn read_plugin_settings(raw: &str) -> Option<Value> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    if let Some(version) = value.get("version") {
+        if version.as_u64()? > u64::from(crate::format_versions::PLUGIN_STORAGE_VERSION) {
+            return None;
+        }
+    }
+    Some(value)
+}
+
 /// Loads the effective `ext.semantic-recall` configuration from `~/.keystave/plugins.json`.
 ///
 /// Security invariant: `enabled`, `provider`, `base_url`, `model`, `api_key_env`, `reuse_byok_key`,
@@ -411,7 +421,7 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
     let mut consent = false;
     let global_path = ks_home.join("plugins.json");
     if let Ok(raw) = fs::read_to_string(&global_path) {
-        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+        if let Some(val) = read_plugin_settings(&raw) {
             if let Some(en) = val
                 .get("enabled_map")
                 .or_else(|| val.get("enabledMap"))
@@ -434,7 +444,7 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
     if let Some(root) = project_root {
         let proj_path = root.join(".keystave").join("plugin-state.json");
         if let Ok(raw) = fs::read_to_string(&proj_path) {
-            if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(val) = read_plugin_settings(&raw) {
                 if let Some(settings) = val
                     .get("settings")
                     .and_then(|s| s.get(SEMANTIC_RECALL_PLUGIN_ID))
@@ -456,7 +466,7 @@ pub fn source_index_consent_granted(ks_home: &Path, project_root: &Path) -> bool
     let Ok(raw) = fs::read_to_string(ks_home.join("plugins.json")) else {
         return false;
     };
-    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+    let Some(val) = read_plugin_settings(&raw) else {
         return false;
     };
     let settings = &val["settings"][SEMANTIC_RECALL_PLUGIN_ID];

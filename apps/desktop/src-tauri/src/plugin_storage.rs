@@ -19,7 +19,7 @@ use serde_json::Value;
 pub const GLOBAL_PLUGIN_STATE_FILE: &str = "plugins.json";
 const GLOBAL_PLUGIN_STATE_LOCK_FILE: &str = "plugins.json.lock";
 pub const PROJECT_PLUGIN_STATE_FILE: &str = ".keystave/plugin-state.json";
-pub const PLUGIN_STORAGE_VERSION: u32 = 1;
+use keystave_core::format_versions::PLUGIN_STORAGE_VERSION;
 pub const MAX_PLUGIN_STORAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PLUGIN_ID_CHARS: usize = 80;
 const MAX_ENTRY_KEY_CHARS: usize = 128;
@@ -32,7 +32,7 @@ fn default_version() -> u32 {
 pub struct GlobalPluginStateFile {
     #[serde(default = "default_version")]
     pub version: u32,
-    #[serde(default)]
+    #[serde(default, alias = "enabledMap")]
     pub enabled_map: BTreeMap<String, bool>,
     #[serde(default)]
     pub settings: BTreeMap<String, BTreeMap<String, Value>>,
@@ -75,8 +75,31 @@ impl Default for ProjectPluginStateFile {
 pub struct PluginStateBundle {
     pub global: GlobalPluginStateFile,
     pub project: ProjectPluginStateFile,
+    #[serde(default)]
+    pub global_unavailable: bool,
+    #[serde(default)]
+    pub project_unavailable: bool,
     pub project_id: Option<String>,
     pub project_root: Option<String>,
+}
+
+/// Keep compatible extensions on disk only. A stale webview snapshot cannot
+/// supply or remove them, and a consent merge retains the same fields.
+#[derive(Default, Serialize, Deserialize)]
+struct Stored<T> {
+    #[serde(flatten)]
+    state: T,
+    #[serde(flatten)]
+    extensions: BTreeMap<String, Value>,
+}
+
+fn read_stored<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<Stored<T>> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Stored::default()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
 }
 
 fn validate_plugin_id(plugin_id: &str) -> Result<()> {
@@ -190,10 +213,18 @@ fn validate_and_sanitize_nested_maps(
     Ok(())
 }
 
+fn check_version(version: u32) -> Result<()> {
+    if version > PLUGIN_STORAGE_VERSION {
+        bail!("Plugin state version {version} is newer than this build and is read-only");
+    }
+    Ok(())
+}
+
 fn normalize_and_validate_global(
     state: &GlobalPluginStateFile,
     strict: bool,
 ) -> Result<GlobalPluginStateFile> {
+    check_version(state.version)?;
     let mut normalized = state.clone();
     normalized.version = PLUGIN_STORAGE_VERSION;
     for plugin_id in normalized.enabled_map.keys() {
@@ -210,6 +241,7 @@ fn normalize_and_validate_project(
     state: &ProjectPluginStateFile,
     strict: bool,
 ) -> Result<ProjectPluginStateFile> {
+    check_version(state.version)?;
     let mut normalized = state.clone();
     normalized.version = PLUGIN_STORAGE_VERSION;
     normalized.settings.retain(|_, entries| !entries.is_empty());
@@ -263,31 +295,23 @@ pub fn project_file_path(project_root: &Path) -> PathBuf {
 }
 
 pub fn load_global(home_dir: &Path) -> Result<GlobalPluginStateFile> {
-    load_global_unlocked(home_dir)
+    Ok(load_global_unlocked(home_dir)?.state)
 }
 
-fn load_global_unlocked(home_dir: &Path) -> Result<GlobalPluginStateFile> {
+fn load_global_unlocked(home_dir: &Path) -> Result<Stored<GlobalPluginStateFile>> {
     if keystave_core::is_untrusted_project_ks_home(home_dir, None) {
-        return Ok(GlobalPluginStateFile::default());
+        return Ok(Stored::default());
     }
-    let path = global_file_path(home_dir);
-    let raw = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(GlobalPluginStateFile::default())
-        }
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
-    let parsed: GlobalPluginStateFile =
-        serde_json::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
-    normalize_and_validate_global(&parsed, false)
+    let mut stored = read_stored(&global_file_path(home_dir))?;
+    stored.state = normalize_and_validate_global(&stored.state, false)?;
+    Ok(stored)
 }
 
 pub fn save_global(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()> {
     let _lock = GlobalPluginStateLock::acquire(home_dir)?;
     // A generic snapshot cannot create grants, erase another process's grants,
     // or copy a local grant into the external provider's consent map.
-    let current = load_global_unlocked(home_dir)?;
+    let mut current = load_global_unlocked(home_dir)?;
     let mut merged = state.clone();
     let settings = merged
         .settings
@@ -299,6 +323,7 @@ pub fn save_global(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()>
     ] {
         settings.remove(key);
         if let Some(marker) = current
+            .state
             .settings
             .get(SEMANTIC_RECALL_PLUGIN_ID)
             .and_then(|s| s.get(key))
@@ -306,15 +331,21 @@ pub fn save_global(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()>
             settings.insert(key.into(), marker.clone());
         }
     }
-    save_global_unlocked(home_dir, &merged)
+    current.state = merged;
+    save_global_unlocked(home_dir, current)?;
+    Ok(())
 }
 
-fn save_global_unlocked(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()> {
+fn save_global_unlocked(
+    home_dir: &Path,
+    mut stored: Stored<GlobalPluginStateFile>,
+) -> Result<GlobalPluginStateFile> {
     if keystave_core::is_untrusted_project_ks_home(home_dir, None) {
         bail!("Refusing to persist global plugin state inside a project directory");
     }
-    let normalized = normalize_and_validate_global(state, true)?;
-    write_json_atomic(&global_file_path(home_dir), &normalized)
+    stored.state = normalize_and_validate_global(&stored.state, true)?;
+    write_json_atomic(&global_file_path(home_dir), &stored)?;
+    Ok(stored.state)
 }
 
 /// Check the confirmation's provider and merge the matching grant under the
@@ -334,11 +365,12 @@ pub fn merge_global_semantic_source_consent(
     } else {
         SOURCE_INDEX_CONSENT_SETTING
     };
-    let mut state = load_global_unlocked(home_dir)?;
+    let mut stored = load_global_unlocked(home_dir)?;
     let root_key = keystave_core::canonical_or_logical_path(project_root)
         .to_string_lossy()
         .into_owned();
-    let semantic = state
+    let semantic = stored
+        .state
         .settings
         .entry(SEMANTIC_RECALL_PLUGIN_ID.to_string())
         .or_default();
@@ -352,7 +384,7 @@ pub fn merge_global_semantic_source_consent(
         .as_object_mut()
         .expect("source consent marker is normalized to an object")
         .insert(root_key, serde_json::Value::Bool(true));
-    save_global_unlocked(home_dir, &state)?;
+    let state = save_global_unlocked(home_dir, stored)?;
     let next = keystave_core::load_semantic_config(home_dir, Some(project_root));
     Ok((state, previous.index_sources != next.index_sources))
 }
@@ -441,35 +473,158 @@ fn lock_global_plugin_state_file(_file: &File) -> std::io::Result<()> {
 fn unlock_global_plugin_state_file(_file: &File) {}
 
 pub fn load_project(project_root: &Path) -> Result<ProjectPluginStateFile> {
-    let path = project_file_path(project_root);
-    let raw = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ProjectPluginStateFile::default())
-        }
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
-    let parsed: ProjectPluginStateFile =
-        serde_json::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
-    normalize_and_validate_project(&parsed, false)
+    let stored = read_stored(&project_file_path(project_root))?;
+    normalize_and_validate_project(&stored.state, false)
 }
 
 pub fn save_project(project_root: &Path, state: &ProjectPluginStateFile) -> Result<()> {
     let normalized = normalize_and_validate_project(state, true)?;
+    keystave_core::Vault::ensure_project_format_writable(project_root)?;
     let path = project_file_path(project_root);
-    if normalized.settings.is_empty() && normalized.kv.is_empty() {
+    let dir = project_root.join(".keystave");
+    fs::create_dir_all(&dir)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("plugin-state.json.lock"))?;
+    lock.lock()?;
+    // Check the latest bytes under the same lock even for a reset or a stale v1 client.
+    keystave_core::Vault::ensure_project_format_writable(project_root)?;
+    let mut stored = read_stored(&path)?;
+    normalize_and_validate_project(&stored.state, false)?;
+    if normalized.settings.is_empty() && normalized.kv.is_empty() && stored.extensions.is_empty() {
         match fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => return Ok(()),
         }
     }
-    write_json_atomic(&path, &normalized)
+    stored.state = normalized;
+    write_json_atomic(&path, &stored)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn compatible_extensions_survive_stale_saves_consent_and_project_reset() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let root = temp.path().join("project");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(root.join(".keystave")).unwrap();
+        let global_path = global_file_path(&home);
+        let project_path = project_file_path(&root);
+        let read = |path: &Path| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+        for versioned in [false, true] {
+            let mut global = json!({"enabledMap":{"ext.test":true}, "extension":"before"});
+            let mut project = json!({"settings":{"ext.test":{"value":1}}, "extension":"before"});
+            if versioned {
+                global["version"] = json!(PLUGIN_STORAGE_VERSION);
+                project["version"] = json!(PLUGIN_STORAGE_VERSION);
+            }
+            fs::write(&global_path, global.to_string()).unwrap();
+            fs::write(&project_path, project.to_string()).unwrap();
+            let mut g = load_global(&home).unwrap();
+            let mut p = load_project(&root).unwrap();
+            assert!(g.enabled_map["ext.test"]);
+            // Extensions belong to the file, never the webview interface.
+            assert!(serde_json::to_value(&g).unwrap().get("extension").is_none());
+            assert!(serde_json::to_value(&p).unwrap().get("extension").is_none());
+            let latest = json!({"nested":[null, {"keep":true}]});
+            global["extension"] = latest.clone();
+            project["extension"] = latest.clone();
+            fs::write(&global_path, global.to_string()).unwrap();
+            fs::write(&project_path, project.to_string()).unwrap();
+            g.enabled_map.insert("ext.other".into(), false);
+            p.kv.insert(
+                "ext.other".into(),
+                BTreeMap::from([("key".into(), json!(42))]),
+            );
+            save_global(&home, &g).unwrap();
+            save_project(&root, &p).unwrap();
+            assert_eq!(load_global(&home).unwrap(), g);
+            assert_eq!(load_project(&root).unwrap(), p);
+            assert_eq!(read(&global_path)["enabled_map"]["ext.test"], true);
+            assert!(read(&global_path).get("enabledMap").is_none());
+            merge_global_semantic_source_consent(&home, &root, true).unwrap();
+            save_project(&root, &ProjectPluginStateFile::default()).unwrap();
+            assert_eq!(
+                load_project(&root).unwrap(),
+                ProjectPluginStateFile::default()
+            );
+            for path in [&global_path, &project_path] {
+                assert_eq!(read(path)["extension"], latest);
+            }
+        }
+    }
+
+    #[test]
+    fn conflicting_enabled_map_spellings_are_not_silently_merged() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = global_file_path(temp.path());
+        let bytes = r#"{"enabledMap":{"ext.test":true},"enabled_map":{"ext.test":false}}"#;
+        fs::write(&path, bytes).unwrap();
+        assert!(load_global(temp.path()).is_err());
+        assert!(save_global(temp.path(), &GlobalPluginStateFile::default()).is_err());
+        assert!(merge_global_semantic_source_consent(
+            temp.path(),
+            &temp.path().join("project"),
+            true
+        )
+        .is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn incompatible_plugin_files_survive_stale_updates_resets_and_consent_merges() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let root = temp.path().join("project");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(root.join(".keystave")).unwrap();
+        let mut project = load_project(&root).unwrap();
+        let mut global = load_global(&home).unwrap();
+        project
+            .kv
+            .entry("probe".into())
+            .or_default()
+            .insert("x".into(), Value::Bool(true));
+        global.kv = project.kv.clone();
+        for bytes in [
+            r#"{"version":2,"future":{"keep":1},"enabled_map":{"ext.semantic-recall":true}}"#,
+            "{broken",
+        ] {
+            fs::write(project_file_path(&root), bytes).unwrap();
+            fs::write(global_file_path(&home), bytes).unwrap();
+            assert!(load_project(&root).is_err());
+            assert!(load_global(&home).is_err());
+            assert!(!keystave_core::load_semantic_config(&home, Some(&root)).enabled);
+            assert!(save_global(&home, &global).is_err());
+            assert!(save_global(&home, &GlobalPluginStateFile::default()).is_err());
+            assert!(merge_global_semantic_source_consent(&home, &root, true).is_err());
+            assert!(save_project(&root, &project).is_err());
+            assert!(save_project(&root, &ProjectPluginStateFile::default()).is_err());
+            assert_eq!(fs::read_to_string(global_file_path(&home)).unwrap(), bytes);
+            assert_eq!(fs::read_to_string(project_file_path(&root)).unwrap(), bytes);
+        }
+        for path in [global_file_path(&home), project_file_path(&root)] {
+            fs::write(path, "{}").unwrap();
+        }
+        project.version = 99;
+        global.version = 99;
+        assert!(save_global(&home, &global).is_err());
+        assert!(save_project(&root, &project).is_err());
+        assert_eq!(fs::read_to_string(global_file_path(&home)).unwrap(), "{}");
+        assert_eq!(fs::read_to_string(project_file_path(&root)).unwrap(), "{}");
+        project.version = 1;
+        fs::write(root.join(".keystave/config.toml"), "schema = 99").unwrap();
+        assert!(save_project(&root, &project).is_err());
+        assert_eq!(fs::read_to_string(project_file_path(&root)).unwrap(), "{}");
+    }
 
     #[test]
     fn missing_files_load_empty_defaults_and_round_trip() {

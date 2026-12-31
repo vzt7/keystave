@@ -1363,6 +1363,7 @@ export const I18N_ZH: Record<string, string> = {
   "agent.localConfirmBadge": "本机服务",
   "agent.localConfirmDesc": "将把该本地模型配置保存至 ~/.keystave/config.toml 并启用内置 Agent。",
   "agent.localConfirmSubmit": "确认启用",
+  "plugins.persistenceUnavailable": "部分插件设置暂时无法保存，原文件已保留。请检查文件权限或升级 Keystave。",
   "agent.requiresByokToast": "请先启用内置 AI 模型，再发起对话",
   "agent.extractTargetNotFound": "未找到待提炼文档：{target}",
   "agent.confirmBadgeReadOnly": "只读对话",

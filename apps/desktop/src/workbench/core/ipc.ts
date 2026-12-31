@@ -108,6 +108,8 @@ export async function setNativeAppZoom(factor: number): Promise<number | null> {
 }
 
 interface RawPluginStateBundle {
+  global_unavailable?: boolean;
+  project_unavailable?: boolean;
   global?: {
     version?: number;
     enabled_map?: Record<string, boolean>;
@@ -125,6 +127,8 @@ interface RawPluginStateBundle {
 
 export async function loadPluginHostState(projectId?: string | null): Promise<PluginStateBundle> {
   const empty: PluginStateBundle = {
+    globalUnavailable: true,
+    projectUnavailable: true,
     global: { version: 1, enabledMap: {}, settings: {}, kv: {} },
     project: { version: 1, settings: {}, kv: {} },
     projectId: null,
@@ -136,10 +140,15 @@ export async function loadPluginHostState(projectId?: string | null): Promise<Pl
     const raw = (await tauriInvoke("plugin_state_load", {
       projectId: projectId ?? null,
     })) as RawPluginStateBundle | null | undefined;
+    // Legacy hosts return null on first use when no plugin file exists.
+    // A failed read or a malformed bundle must remain unavailable for writes.
+    if (raw === null) return { ...empty, globalUnavailable: false, projectUnavailable: false };
     if (!raw || typeof raw !== "object" || !raw.global || typeof raw.global !== "object") {
       return empty;
     }
     return {
+      globalUnavailable: raw.global_unavailable === true || (raw.global.version ?? 1) > 1,
+      projectUnavailable: raw.project_unavailable === true || (raw.project?.version ?? 1) > 1,
       global: {
         version: typeof raw.global.version === "number" ? raw.global.version : 1,
         enabledMap: { ...(raw.global.enabled_map ?? {}) },

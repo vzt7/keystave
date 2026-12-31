@@ -869,6 +869,8 @@ export interface PersistedProjectPluginStore {
 }
 
 export interface PluginStateBundle {
+  globalUnavailable?: boolean;
+  projectUnavailable?: boolean;
   global: PersistedGlobalPluginStore;
   project: PersistedProjectPluginStore;
   projectId: string | null;

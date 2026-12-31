@@ -2,6 +2,8 @@
 // the only window that can own a CodeMirror draft. No note content crosses
 // this handshake, and a timed-out request cannot approve another release.
 import { showToast } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { tickBackgroundExtraction } from "../agent/organizer.ts";
 import { getTauriInvoke } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -28,10 +30,15 @@ export async function listenForWindowRelease() {
     try {
       const saved = Boolean(await prepareEditorRelease(controller.signal));
       if (saved) await wb.pluginHost?.flushPersistence();
+      if (saved && !await piAgentRuntime.prepareSessionRelease(controller.signal)) {
+        if (controller.signal.aborted) return;
+        throw new Error(t("agent.sessionReleaseBusy"));
+      }
       if (controller.signal.aborted) return;
       const accepted = await invoke("ack_window_release", { requestId, saved });
       if (!saved || !accepted) cancel(requestId);
     } catch (err) {
+      if (controller.signal.aborted) return;
       cancel(requestId);
       showToast(String(err), "ERROR");
       await invoke("ack_window_release", { requestId, saved: false }).catch(() => {});

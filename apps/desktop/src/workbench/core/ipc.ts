@@ -458,6 +458,7 @@ async function dispatchIpc(
   }
   const navigation = hooks.prepareEditorNavigation(command, payload);
   let release: (() => void) | undefined;
+  let releaseConversations: (() => void) | undefined;
   if (navigation) {
     const decision = await navigation;
     if ("error" in decision) {
@@ -467,6 +468,28 @@ async function dispatchIpc(
     release = decision.release;
   }
   try {
+    const mcpTarget = command === "set_mcp_project_scope" ? String(payload.scope ?? "").trim()
+      : command === "configure_system_tray_display" ? String(payload.mcp_project_scope ?? "").trim() : "";
+    if (command === "switch_project" || command === "open_or_init_project_directory" ||
+        command === "remove_project_from_registry" || command === "relocate_project_directory" ||
+        (mcpTarget && mcpTarget !== "all" && mcpTarget !== wb.SNAP?.active_project_id)) {
+      const outgoing = projectScope(wb.SNAP);
+      const retiring = command === "remove_project_from_registry" || command === "relocate_project_directory"
+        ? String(payload.project_id ?? "").trim() : undefined;
+      const guard = hooks.prepareProjectConversations(outgoing.project_id, outgoing.project_root, retiring);
+      if (guard && "error" in guard) {
+        return { snapshot: wb.SNAP as RuntimeSnapshot, error: guard.error, result: null };
+      }
+      releaseConversations = guard?.release;
+      if (guard?.ready) {
+        try {
+          await guard.ready;
+        } catch (error) {
+          return { snapshot: wb.SNAP as RuntimeSnapshot, error: String(error), result: null };
+        }
+        if (!matchesScope(outgoing, wb.SNAP)) return stale();
+      }
+    }
     if (source) {
       if (!stillCurrent()) return stale();
       payload = { ...payload, _origin: source };
@@ -500,6 +523,7 @@ async function dispatchIpc(
     if (!error && access !== "Mcp" && !receipt && !sameProject()) return stale();
     return { snapshot: wb.SNAP as RuntimeSnapshot, error, result: ipcValueOf(raw) };
   } finally {
+    releaseConversations?.();
     release?.();
   }
 }

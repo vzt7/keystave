@@ -757,9 +757,15 @@ fn open_in_os_file_manager(
     }
 }
 
-/// The active project's root, provided `project_id` is still the active project: a transcript
-/// saved after the user switched projects must not land in the new one.
-fn active_project_root(state: &ShellState, project_id: &str) -> Result<PathBuf, String> {
+/// Older webviews supplied only the ID for reads. New reads also pin the canonical root.
+fn session_read_root(
+    state: &ShellState,
+    project_id: &str,
+    project_root: Option<&str>,
+) -> Result<PathBuf, String> {
+    if let Some(root) = project_root {
+        return project_storage_root(state, project_id, root);
+    }
     let (active_id, root) = state
         .bridge
         .with_controller(|wb| {
@@ -830,9 +836,10 @@ async fn open_project_with_target(
 async fn agent_session_list(
     state: State<'_, ShellState>,
     project_id: String,
+    project_root: Option<String>,
     branch_id: String,
 ) -> Result<Vec<agent_sessions::ConversationSummary>, String> {
-    let root = active_project_root(&state, &project_id)?;
+    let root = session_read_root(&state, &project_id, project_root.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || agent_sessions::list(&root, &branch_id))
         .await
         .map_err(|e| e.to_string())?
@@ -845,10 +852,11 @@ async fn agent_session_list(
 async fn agent_session_load(
     state: State<'_, ShellState>,
     project_id: String,
+    project_root: Option<String>,
     branch_id: String,
     conversation_id: Option<String>,
 ) -> Result<Vec<Value>, String> {
-    let root = active_project_root(&state, &project_id)?;
+    let root = session_read_root(&state, &project_id, project_root.as_deref())?;
     let conversation =
         conversation_id.unwrap_or_else(|| agent_sessions::DEFAULT_CONVERSATION.into());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1633,6 +1641,26 @@ pub fn notify_mcp_activity<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+// Pinning a different project also switches the workbench. Native menu
+// actions bypass the webview's normal project-navigation checks, so hold
+// the same editor and conversation barrier as a close to the tray.
+fn set_tray_project_scope<R: Runtime>(app: &AppHandle<R>, scope: &str) -> Result<(), String> {
+    let bridge = bridge(app);
+    let scope = scope.trim();
+    let switching = !scope.is_empty()
+        && scope != "all"
+        && bridge
+            .with_controller(|wb| Ok(wb.active_project_id != scope))
+            .map_err(|err| format!("{err:#}"))?;
+    // Release the controller lock before asking the webview to save through it.
+    let hold = switching.then(|| ReleasePermit::request(app)).transpose()?;
+    let result = bridge.dispatch_ipc_command("set_mcp_project_scope", json!({ "scope": scope }));
+    sync_webview_if_mounted(app);
+    // The editor remains mounted, including when hidden for extraction.
+    drop(hold);
+    result.map(|_| ()).map_err(|err| format!("{err:#}"))
+}
+
 fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
     match menu_id {
         "tray_wake_or_release_toggle" => {
@@ -1667,10 +1695,17 @@ fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
             if let Some(scope) = other.strip_prefix("tray_scope:") {
                 let scope = scope.to_string();
                 spawn_shell_task(app.clone(), move |app| {
-                    let _ = bridge(app)
-                        .dispatch_ipc_command("set_mcp_project_scope", json!({ "scope": scope }));
+                    if let Err(err) = set_tray_project_scope(app, &scope) {
+                        eprintln!("[keystave] tray project selection failed: {err}");
+                    }
+                    // Native check items toggle on click, even when the
+                    // switch was vetoed and the tray model is unchanged.
+                    app.state::<ShellState>()
+                        .last_tray_model
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .take();
                     refresh_tray(app, tray_window(app));
-                    sync_webview_if_mounted(app);
                 });
             }
         }
@@ -2215,6 +2250,91 @@ mod tests {
     }
 
     #[test]
+    fn tray_project_switch_waits_for_the_old_session_and_unlocks_the_retained_window() {
+        use std::{sync::mpsc, time::Duration};
+        use tauri::Listener;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let host = Arc::new(TauriHostBridge::open_workspace(home, None, 320, 240).unwrap());
+        let open = |name: &str| {
+            host.dispatch_ipc_command(
+                "open_or_init_project_directory",
+                json!({"path":tmp.path().join(name), "name":name}),
+            )
+            .unwrap()
+        };
+        let a = open("alpha");
+        let b = open("beta");
+        let first = a["active_project_id"].as_str().unwrap();
+        let second = b["active_project_id"].as_str().unwrap();
+        assert_ne!(first, second);
+        let app = mock_shell_app_with_bridge(host);
+        // With no window, a pinned project is immediately available from the tray.
+        set_tray_project_scope(app.handle(), first).unwrap();
+        assert_eq!(snapshot(app.handle())["active_project_id"], first);
+
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .unwrap();
+        let (prepare, requests) = mpsc::channel();
+        let (cancel, unlocks) = mpsc::channel();
+        app.listen("ks://prepare-window-release", move |event| {
+            prepare.send(event.payload().to_owned()).unwrap();
+        });
+        app.listen("ks://cancel-window-release", move |event| {
+            cancel.send(event.payload().to_owned()).unwrap();
+        });
+        set_tray_project_scope(app.handle(), "all").unwrap();
+        set_tray_project_scope(app.handle(), first).unwrap();
+        assert!(requests.try_recv().is_err());
+
+        let wait = Duration::from_secs(3);
+        let message = json!({"role":"user", "content":"before switching"});
+        for saved in [false, true] {
+            let handle = app.handle().clone();
+            let target = second.to_owned();
+            let pending = std::thread::spawn(move || set_tray_project_scope(&handle, &target));
+            let request = requests.recv_timeout(wait).unwrap();
+            let id = serde_json::from_str::<String>(&request).unwrap();
+            assert_eq!(snapshot(app.handle())["active_project_id"], first);
+            if saved {
+                get_ipc_response(
+                    &main,
+                    invoke(
+                        "agent_session_save",
+                        json!({
+                            "projectId":first, "projectRoot":a["active_project_root"],
+                            "branchId":"main", "messages":[message]
+                        }),
+                    ),
+                )
+                .expect("the old project accepts the final transcript before the switch");
+            }
+            assert!(app
+                .state::<ShellState>()
+                .release_gate
+                .acknowledge(&id, saved));
+            assert_eq!(pending.join().unwrap().is_ok(), saved);
+            assert_eq!(unlocks.recv_timeout(wait).unwrap(), request);
+            let expected = if saved { second } else { first };
+            let current = snapshot(app.handle());
+            assert_eq!(current["active_project_id"], expected);
+            assert_eq!(current["system_tray"]["mcp_project_scope"], expected);
+            assert!(is_desktop_mounted(app.handle()));
+        }
+        assert_eq!(
+            agent_sessions::load(&tmp.path().join("alpha"), "main", "default").unwrap(),
+            [message]
+        );
+        assert!(
+            agent_sessions::load(&tmp.path().join("beta"), "main", "default")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn close_to_tray_preserves_the_active_extraction_and_unlocks_the_saved_editor() {
         use std::{sync::mpsc, time::Duration};
         use tauri::Listener;
@@ -2449,6 +2569,16 @@ mod tests {
                 );
                 assert!(result.is_err(), "{command} accepted a stale root");
             }
+        }
+        for command in ["agent_session_list", "agent_session_load"] {
+            let result = get_ipc_response(
+                &main,
+                invoke(
+                    command,
+                    json!({ "projectId": active, "projectRoot": "/stale-project", "branchId": "main" }),
+                ),
+            );
+            assert!(result.is_err(), "{command} accepted a stale root");
         }
         let loaded = get_ipc_response(
             &main,

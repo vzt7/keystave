@@ -54,10 +54,10 @@ export async function switchAgentConversation(conversationId: string): Promise<v
   if (!s) return;
   syncAgentProjectScope();
   closeAgentConversationMenu();
-  if (piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === conversationId) return;
   const origin = projectScope(wb.SNAP);
   stashAgentConversationFeed();
   const loading = piAgentRuntime.switchConversation(s.projectId, s.branchId, conversationId);
+  if (piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) !== conversationId) return;
   // Selection changes synchronously. Bind the new feed now so a second switch
   // cannot stash the previous transcript under the pending conversation.
   showAgentConversationFeed(conversationId, []);

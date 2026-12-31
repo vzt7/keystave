@@ -15,6 +15,8 @@ export interface OpenNodeInspectorOptions {
 export interface WorkbenchHooks {
   /** `callIpc` hands every changed snapshot here right after it became the current snapshot. */
   onSnapshotApplied(data: RuntimeSnapshot, command: string): void;
+  prepareProjectConversations(projectId: string, projectRoot: string, retiringProject?: string):
+    { error: string } | { ready?: Promise<void>; release: () => void } | undefined;
   /** Finish an edit under its original project and branch before navigating away. */
   prepareEditorNavigation(
     command: string, payload: Record<string, unknown>,
@@ -58,6 +60,7 @@ export interface WorkbenchHooks {
 
 export const hooks: WorkbenchHooks = {
   onSnapshotApplied: () => {},
+  prepareProjectConversations: () => undefined,
   prepareEditorNavigation: () => undefined,
   syncWorkspaceUi: () => {},
   renderAgentPanel: () => {},

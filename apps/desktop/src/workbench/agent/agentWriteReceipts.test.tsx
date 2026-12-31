@@ -4,11 +4,14 @@ import { notifyToastProviderMounted, toastManager } from "../../lib/toast.ts";
 import type { KeystavePiHostAdapter } from "../../piAgentRuntime.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
+import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { wireToolbarControls } from "../toolbar/toolbarControls.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
+import { submitAgentPrompt } from "./agentComposer.ts";
 import { startAgentConversation, switchAgentConversation, triggerAgentConversationDelete } from "./agentConversations.ts";
 import { pushAgentMessage, renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "./agentRender.ts";
 import { onAgentFeedClick, onAgentFeedInput } from "./agentFeedActions.ts";
@@ -55,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  closeActionConfirmModal();
   resetAgentSessionFeedsForTest();
   invoke.mockReset();
   vi.unstubAllGlobals();
@@ -163,6 +167,191 @@ test("a delayed transcript never replaces another project's feed or aliases the 
   syncAgentProjectScope();
   await vi.waitFor(() => expect(wb.agentChatHistory[0]?.htmlBody).toContain("project A transcript"));
   expect(wb.agentChatHistory).toHaveLength(1);
+});
+
+test("desktop transcript reads retry on the same selection and cannot follow an ID to a new root", async () => {
+  let first = true;
+  invoke.mockImplementation(async (name, args) => {
+    if (name !== "agent_session_load") return [];
+    if (args.conversationId === "retry-reading" && first) {
+      first = false;
+      throw new Error("transient read failure");
+    }
+    return [{ role: "user", content: `from ${args.projectRoot}`, timestamp: 1 }];
+  });
+  await switchAgentConversation("retry-reading");
+  expect(wb.agentChatHistory).toEqual([]);
+  await switchAgentConversation("retry-reading");
+  expect(wb.agentChatHistory[0]?.htmlBody).toContain("from /A");
+  installHeadlessSnapshot({ ...snapshot(2), active_project_root: "/relocated" });
+  syncAgentProjectScope();
+  await switchAgentConversation("retry-reading");
+  expect(wb.agentChatHistory[0]?.htmlBody).toContain("from /relocated");
+  expect(wb.agentChatHistory).toHaveLength(1);
+  expect(invoke.mock.calls.filter(([name, args]) =>
+    name === "agent_session_load" && args.conversationId === "retry-reading",
+  ).map(([, args]) => args.projectRoot)).toEqual(["/A", "/A", "/relocated"]);
+});
+
+test("a project switch waits for the desktop write and retries a failed save under its original root", async () => {
+  let reject!: (error: Error) => void;
+  const delayed = new Promise<void>((_resolve, fail) => { reject = fail; });
+  invoke.mockImplementationOnce(() => delayed).mockResolvedValueOnce(undefined).mockResolvedValueOnce(snapshot(2, "B"));
+  const conversationId = piAgentRuntime.startConversation("A", "main");
+  piAgentRuntime.resetCurrentBranchSession();
+  const pending = callIpcResult("switch_project", { project_id: "B" });
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(["agent_session_save"]);
+  reject(new Error("disk full"));
+  expect((await pending).error).toContain("disk full");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(wb.actionConfirmModalState.actionKey).toBe("agent-unsaved-sessions");
+  closeActionConfirmModal("cancel");
+  await callIpcResult("switch_project", { project_id: "B" });
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(["agent_session_save", "agent_session_save", "dispatch_ipc"]);
+  expect(invoke.mock.calls[1][1]).toMatchObject({
+    projectId: "A", projectRoot: "/A", branchId: "main", conversationId, messages: [],
+  });
+});
+
+test.each(["initial", "retry"])("a prompt during the %s read keeps earlier messages above the live feed exactly once", async mode => {
+  const adapter = (piAgentRuntime as unknown as { adapter: KeystavePiHostAdapter }).adapter;
+  const relay = adapter.relayLlmStream;
+  const config = piAgentRuntime.getEndpointConfig();
+  let complete!: (rows: unknown[]) => void;
+  const history = new Promise<unknown[]>(resolve => { complete = resolve; });
+  let reads = 0;
+  const id = "live-" + mode;
+  invoke.mockImplementation(async (name, args) => {
+    if (name !== "agent_session_load" || args.conversationId !== id) return [];
+    if (++reads === 1 && mode === "retry") throw new Error("try again");
+    return history;
+  });
+  let request = "";
+  adapter.relayLlmStream = async (_api, body) => {
+    request = JSON.stringify(body);
+    return { status: 200, body: { choices: [{ message: { content: "live answer" }, finish_reason: "stop" }] } };
+  };
+  try {
+    piAgentRuntime.setEndpointConfig({ enabled: true, provider: "openai", modelId: "mock" });
+    const opening = switchAgentConversation(id);
+    if (mode === "retry") await opening;
+    const answering = submitAgentPrompt("live question");
+    expect(wb.agentChatHistory[0]?.userText).toBe("live question");
+    if (mode === "initial") startAgentConversation();
+    complete([{ role: "user", content: "old question" }, { role: "assistant", content: "old answer" }]);
+    await Promise.all([opening, answering]);
+    expect(request).toMatch(/old question.*old answer.*live question/);
+    if (mode === "initial") expect(wb.agentChatHistory).toEqual([]);
+    const visible = () => wb.agentChatHistory.map(m => m.userText ?? m.markdownBody);
+    const expected = ["old question", "old answer", "live question", "live answer"];
+    if (mode === "retry") expect(visible()).toEqual(expected);
+    startAgentConversation();
+    await switchAgentConversation(id);
+    expect(visible()).toEqual(expected);
+    expect(reads).toBe(mode === "retry" ? 2 : 1);
+  } finally {
+    piAgentRuntime.setEndpointConfig(config);
+    adapter.relayLlmStream = relay;
+  }
+});
+
+test("sending during automatic latest-conversation restore cannot alias the default conversation", async () => {
+  let finish!: (rows: unknown[]) => void;
+  invoke.mockImplementation(async (name, args) => {
+    if (name === "agent_session_list") return [{ id: "latest", title: "Recent", updated_at_ms: 2 }];
+    if (name === "agent_session_load" && args.conversationId === "latest") {
+      return new Promise(resolve => { finish = resolve; });
+    }
+    return [{ role: "user", content: "original default" }];
+  });
+  installHeadlessSnapshot(snapshot(2, "cold"));
+  syncAgentProjectScope();
+  await vi.waitFor(() => expect(piAgentRuntime.getActiveConversationId("cold", "main")).toBe("latest"));
+  pushAgentMessage({ role: "user", userText: "live", htmlBody: "live" });
+  finish([{ role: "user", content: "recent history" }]);
+  const text = () => wb.agentChatHistory.map(m => m.userText);
+  await vi.waitFor(() => expect(text()).toEqual(["recent history", "live"]));
+  await switchAgentConversation("default");
+  expect(text()).toEqual(["original default"]);
+  await switchAgentConversation("latest");
+  expect(text()).toEqual(["recent history", "live"]);
+});
+
+test("project changes reject running replies, including on another branch, then hold new sends until installation", async () => {
+  const adapter = (piAgentRuntime as unknown as { adapter: KeystavePiHostAdapter }).adapter;
+  const relay = adapter.relayLlmStream;
+  const config = piAgentRuntime.getEndpointConfig();
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  adapter.relayLlmStream = async () => {
+    await gate;
+    return { status: 200, body: { choices: [{ message: { content: "done" }, finish_reason: "stop" }] } };
+  };
+  invoke.mockResolvedValue([]);
+  piAgentRuntime.setEndpointConfig({ enabled: true, provider: "openai", modelId: "mock" });
+  startAgentConversation();
+  const turning = piAgentRuntime.runPrompt("still replying");
+  try {
+    installHeadlessSnapshot({ ...snapshot(2), active_branch_id: "what-if/alternative" });
+    syncAgentProjectScope();
+    expect(piAgentRuntime.isBusy()).toBe(false);
+    expect((await callIpcResult("switch_project", { project_id: "B" })).error).toBeTruthy();
+    expect((await callIpcResult("open_or_init_project_directory", { path: "/B" })).error).toBeTruthy();
+    expect((await callIpcResult("relocate_project_directory", { project_id: "A", new_path: "/B" })).error).toBeTruthy();
+    expect((await callIpcResult("remove_project_from_registry", { project_id: "A" })).error).toBeTruthy();
+    expect((await callIpcResult("set_mcp_project_scope", { scope: "B" })).error).toBeTruthy();
+    expect((await callIpcResult("configure_system_tray_display", { mcp_project_scope: "B" })).error).toBeTruthy();
+    expect(invoke.mock.calls.some(([name]) => name === "dispatch_ipc")).toBe(false);
+  } finally {
+    finish();
+    await turning;
+    piAgentRuntime.setEndpointConfig(config);
+    adapter.relayLlmStream = relay;
+  }
+  await piAgentRuntime.flushSessionWrites();
+  expect(invoke).toHaveBeenCalledWith("agent_session_save", expect.objectContaining({
+    projectId: "A", projectRoot: "/A", branchId: "main",
+  }));
+  let apply!: (next: unknown) => void;
+  invoke.mockImplementationOnce(() => new Promise(resolve => { apply = resolve; }));
+  const pending = callIpcResult("switch_project", { project_id: "B" });
+  try {
+    await expect(piAgentRuntime.runPrompt("too late")).rejects.toThrow(/changing/);
+    const clear = vi.fn();
+    await submitAgentPrompt("keep my draft", null, clear);
+    expect(clear).not.toHaveBeenCalled();
+    expect(await piAgentRuntime.prepareSessionRelease(new AbortController().signal)).toBe(false);
+  } finally {
+    apply(snapshot(3, "B"));
+    await pending;
+  }
+  expect(piAgentRuntime.isLeavingSession()).toBe(false);
+  expect(wb.SNAP?.active_project_id).toBe("B");
+});
+
+test("an externally moved or upgraded project needs explicit consent before skipping its failed save", async () => {
+  invoke.mockImplementation(async name => {
+    if (name === "agent_session_save") throw new Error("project has changed");
+    return [];
+  });
+  piAgentRuntime.startConversation("A", "main");
+  piAgentRuntime.resetCurrentBranchSession();
+  expect((await callIpcResult("switch_project", { project_id: "B" })).error).toContain("project has changed");
+  expect(wb.actionConfirmModalState.targetDetail).toContain("/A");
+  closeActionConfirmModal("cancel");
+  expect(piAgentRuntime.hasPendingSessionWrites("A")).toBe(true);
+  // A native tray or MCP switch can bypass the navigation hook.
+  installHeadlessSnapshot(snapshot(2, "B"));
+  const attempt = new AbortController();
+  await expect(piAgentRuntime.prepareSessionRelease(attempt.signal)).rejects.toThrow(/project has changed/);
+  attempt.abort();
+  expect(wb.actionConfirmModalState.actionKey).toBe("agent-unsaved-sessions");
+  await confirmActionConfirmModal();
+  expect(piAgentRuntime.hasPendingSessionWrites("A")).toBe(false);
+  const retry = new AbortController();
+  expect(await piAgentRuntime.prepareSessionRelease(retry.signal)).toBe(true);
+  retry.abort();
+  expect(invoke.mock.calls.every(([name, args]) => name === "agent_session_save" && args.projectRoot === "/A")).toBe(true);
 });
 
 test.each(["project", "conversation"])("a committed principle retires its own draft after a %s switch", async (change) => {

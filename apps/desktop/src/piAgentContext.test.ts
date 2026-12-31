@@ -199,6 +199,8 @@ test("a saved transcript drops system messages and tool details and keeps whole 
 
   const capped = prepareTranscriptForSave(messages as any[], 3);
   assert.deepEqual(capped.map((m: any) => (typeof m.content === "string" ? m.content : m.content[0].text)), ["二", "答二"]);
+  const longTurn = prepareTranscriptForSave(messages.slice(0, 5) as any[], 2);
+  assert.deepEqual(longTurn.map(m => m.role), ["user", "assistant", "toolResult", "assistant"]);
 });
 
 test("on a what-if branch the block counts that branch with main and marks it a sandbox", () => {

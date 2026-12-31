@@ -45,6 +45,7 @@ import {
   renderAgentContextBar,
   renderAgentIntentHint,
 } from "./agentRender.ts";
+import { piAgentRuntime } from "./agentRuntime.ts";
 import {
   answerAgentQuestion,
   executeSemanticWeaveToMarkdown,
@@ -608,6 +609,10 @@ export async function submitAgentPrompt(
 ) {
   const trimmed = rawText.trim();
   if (!trimmed || !wb.SNAP) return;
+  if (piAgentRuntime.isLeavingSession()) {
+    showToast(t("agent.sessionLeaving"), "AGENT");
+    return;
+  }
   if (isActiveAgentSessionBusy()) {
     showToast(t("agent.busy"), "AGENT");
     return;

@@ -1,6 +1,7 @@
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
+import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { popJumpReturnPoint, pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import { pruneOutOfScopeCanvasSelection, setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { setActiveCanvasViewHandle, type CanvasViewHandle } from "../canvasView/reveal.ts";
@@ -1124,6 +1125,26 @@ test("native close acknowledges only after saving and only a matching cancellati
   expect(wb.editorView!.state.readOnly).toBe(true);
   await host.cancel("one");
   expect(wb.editorView!.state.readOnly).toBe(false);
+});
+
+test("native close waits for conversations, vetoes failed writes and can retry", async () => {
+  const host = await mockReleaseEvents();
+  open(snapshot("transcript", "disk"));
+  let fail!: (error: Error) => void;
+  const blocked = new Promise<void>((_resolve, reject) => { fail = reject; });
+  const flush = vi.spyOn(piAgentRuntime, "flushSessionWrites")
+    .mockReturnValueOnce(blocked).mockResolvedValueOnce(undefined);
+  invoke.mockResolvedValue(true);
+  const pending = host.request("first");
+  await vi.waitFor(() => expect(flush).toHaveBeenCalledOnce());
+  expect(invoke).not.toHaveBeenCalled();
+  fail(new Error("conversation not saved"));
+  await pending;
+  expect(invoke.mock.lastCall).toEqual(["ack_window_release", { requestId: "first", saved: false }]);
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  await host.request("retry");
+  expect(invoke.mock.lastCall).toEqual(["ack_window_release", { requestId: "retry", saved: true }]);
+  await host.cancel("retry");
 });
 
 test.each(["conflict", "missing"])("a %s save response vetoes native release and allows a retry", async failure => {

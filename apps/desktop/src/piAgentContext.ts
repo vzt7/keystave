@@ -277,5 +277,10 @@ export function prepareTranscriptForSave(messages: TranscriptMessage[], maxMessa
   if (kept.length <= maxMessages) return kept;
   let start = kept.length - maxMessages;
   while (start < kept.length && kept[start].role !== "user") start++;
+  // Never turn one oversized tool loop into an empty save (a reset on disk).
+  if (start === kept.length) {
+    while (start > 0 && kept[start - 1].role !== "user") start--;
+    start = Math.max(start - 1, 0);
+  }
   return kept.slice(start);
 }

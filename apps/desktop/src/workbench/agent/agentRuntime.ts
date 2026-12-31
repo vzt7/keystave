@@ -8,8 +8,9 @@ import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
 import { showToast } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
-import { hooks } from "../core/hooks.ts";
+import { t, tf } from "../core/i18n.ts";
+import { openActionConfirmModal } from "../core/modals.ts";
+import { hooks, installWorkbenchHooks } from "../core/hooks.ts";
 import {
   callDynamicIpcResult,
   callIpcResult,
@@ -33,32 +34,46 @@ const relayLlmStream =
     ? createTauriRelayLlmStream(tauriInvoke, tauriChannelCtor)
     : undefined;
 
-let sessionSaveFailing = false;
-
 /** Conversations live host-side (`agent_session_list` / `_load` / `_save` / `_delete`); failures toast. */
 const sessionStore: PiSessionStore = {
-  load: async (projectId, branchId, conversationId) => {
+  onSaveBlocked: (sessions, discard) => {
+    const roots = [...new Set(sessions.map(s => s.projectRoot || s.projectId))];
+    openActionConfirmModal({
+      actionKey: "agent-unsaved-sessions",
+      tone: "danger",
+      title: t("agent.sessionUnsaved"),
+      description: tf("agent.sessionRetryOrDiscard", { count: sessions.length }),
+      targetDetail: roots.join("\n"),
+      confirmLabel: t("agent.sessionDiscard"),
+      onConfirm: discard,
+    });
+  },
+  isReadOnly: () => {
+    if (!wb.SNAP?.read_only_newer_format) return false;
+    showToast(t("agent.sessionMemoryOnly"), "AGENT");
+    return true;
+  },
+  load: async (projectId, branchId, conversationId, projectRoot) => {
     try {
-      return (await getTauriInvoke()!("agent_session_load", { projectId, branchId, conversationId })) as Awaited<
+      return (await getTauriInvoke()!("agent_session_load", { projectId, projectRoot, branchId, conversationId })) as Awaited<
         ReturnType<PiSessionStore["load"]>
       >;
     } catch (err) {
       showToast(`${t("agent.sessionLoadFailed")} ${String(err)}`, "AGENT");
-      return [];
+      throw err;
     }
   },
   save: async (projectId, branchId, conversationId, messages, title, projectRoot) => {
     try {
       await getTauriInvoke()!("agent_session_save", { projectId, projectRoot, branchId, conversationId, title, messages });
-      sessionSaveFailing = false;
     } catch (err) {
-      if (!sessionSaveFailing) showToast(`${t("agent.sessionSaveFailed")} ${String(err)}`, "AGENT");
-      sessionSaveFailing = true;
+      showToast(`${t("agent.sessionSaveFailed")} ${String(err)}`, "AGENT");
+      throw err;
     }
   },
-  list: async (projectId, branchId) => {
+  list: async (projectId, branchId, projectRoot) => {
     try {
-      const rows = (await getTauriInvoke()!("agent_session_list", { projectId, branchId })) as Array<{
+      const rows = (await getTauriInvoke()!("agent_session_list", { projectId, projectRoot, branchId })) as Array<{
         id: string;
         title: string;
         updated_at_ms: number;
@@ -78,6 +93,7 @@ const sessionStore: PiSessionStore = {
 export const piAgentRuntime = new KeystavePiAgentRuntime({
   // Inside the desktop shell the host attaches the BYOK key; the browser preview has no relay.
   relayLlmStream,
+  sessionProjectRoot: projectId => wb.SNAP?.active_project_id === projectId ? wb.SNAP.active_project_root ?? "" : "",
   sessionStore: getTauriInvoke() ? sessionStore : undefined,
   // Host tools apply their snapshot like any IPC call, so the canvas and docs follow the edit.
   callTool: getTauriInvoke()
@@ -232,5 +248,20 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       linked_nodes: params.derived_from,
     }, origin);
     return { ...params, ...receipt };
+  },
+});
+
+installWorkbenchHooks({
+  prepareProjectConversations(projectId, projectRoot, retiringProject) {
+    const affected = retiringProject || projectId;
+    const release = piAgentRuntime.holdProjectChange(affected);
+    if (!release) {
+      return { error: t(piAgentRuntime.isLeavingSession() ? "agent.sessionLeaving" : "agent.sessionProjectBusy") };
+    }
+    // A relocation or removal also retires pending writes under previous roots.
+    const ready = piAgentRuntime.hasPendingSessionWrites(affected)
+      ? piAgentRuntime.flushSessionWrites(affected, retiringProject ? undefined : projectRoot, { beforeLeave: true })
+      : undefined;
+    return { release, ready };
   },
 });

@@ -112,11 +112,18 @@ export function SettingsMcpIsland({
 
   const handleScopeChange = async (next: string) => {
     const cleanScope = (next || "all").trim() || "all";
+    try {
+      const { error } = await callIpcResult("set_mcp_project_scope", { scope: cleanScope });
+      if (error) throw new Error(error);
+    } catch (err) {
+      bumpTraySettingsRevision();
+      showToast(err instanceof Error ? err.message : String(err), "ERROR");
+      return;
+    }
     wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
       type: "set_mcp_project_scope",
       scope: cleanScope,
     });
-    await callIpc("set_mcp_project_scope", { scope: cleanScope });
     syncSystemTrayAndLightweightUi();
     if (cleanScope === "all") {
       showToast(t("tray.scopeAll"), "MCP SCOPE");

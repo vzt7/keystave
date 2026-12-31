@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { HUD_PORTAL_ID } from "#lib/portal";
+import { notifyToastProviderMounted, toastManager } from "../../lib/toast.ts";
+import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -29,6 +31,7 @@ function makeSnapshot(): RuntimeSnapshot {
     mcp_permission: "allow_writes",
     projects: [
       { project_id: "proj-mcp", name: "Core Lab", mode: "decision_os", description: "", case_count: 2, node_count: 5, edge_count: 3 },
+      { project_id: "other", name: "Other Lab", case_count: 3 },
     ],
     vault_files: [],
     entity_names: [],
@@ -181,6 +184,33 @@ test("SettingsMcpIsland Base UI Selects update MCP permission and auto-follow se
   await waitFor(() => {
     expect(wb.autoFollowExternalAgent).toBe(false);
   });
+});
+
+test("a blocked MCP project switch keeps the previous tray scope and reports only the failure", async () => {
+  const release = notifyToastProviderMounted();
+  const add = vi.spyOn(toastManager, "add");
+  const prepare = vi.spyOn(hooks, "prepareProjectConversations").mockReturnValue({ error: "Still replying" });
+  const previous = wb.systemTrayUiState.mcpProjectScope;
+  try {
+    fireEvent.click(document.getElementById("settings-mcp-scope-select")!);
+    const option = await waitFor(() => {
+      const match = Array.from(portal.querySelectorAll<HTMLElement>('[role="option"]'))
+        .find(el => el.textContent?.includes("Other Lab"));
+      expect(match).toBeDefined();
+      return match!;
+    });
+    fireEvent.pointerDown(option);
+    fireEvent.mouseUp(option);
+    fireEvent.click(option);
+    await waitFor(() => expect(add).toHaveBeenCalledOnce());
+    expect(add.mock.calls[0]?.[0]).toMatchObject({ type: "error", title: "Still replying" });
+    expect(wb.systemTrayUiState.mcpProjectScope).toBe(previous);
+    expect(calls.some(c => c.command === "set_mcp_project_scope")).toBe(false);
+  } finally {
+    prepare.mockRestore();
+    add.mockRestore();
+    release();
+  }
 });
 
 test("MCP copy rejection clears any success feedback and exposes the exact snippet", async () => {

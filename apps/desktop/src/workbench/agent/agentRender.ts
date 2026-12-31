@@ -1,6 +1,7 @@
 // Agent panel rendering: context bar, chat feed, result cards.
 import { extractEntityNameFromToken, renderEntityAvatarImgHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
+import { sessionKeyOf } from "../../piAgentRuntime.ts";
 import {
   formatPiThinkingLabel,
   renderPiThinkingBlockHtml,
@@ -60,18 +61,22 @@ import {
 } from "./agentTypes.ts";
 
 let agentLoadedProjectId = "";
+let agentLoadedProjectRoot = "";
 let agentLoadedBranchId = "main";
-/** This run's live feed of each conversation across projects/branches, keyed `project::branch::conversation`. */
+/** The same directory, project, branch and conversation identity as the runtime. */
 const sessionFeeds = new Map<string, AgentChatMessage[]>();
 
-export const agentSessionFeedKey = (projectId: string, branchId: string, conversationId: string) =>
-  `${projectId}::${branchId || "main"}::${conversationId}`;
+export const agentSessionFeedKey = (
+  projectId: string, branchId: string, conversationId: string,
+  projectRoot = wb.SNAP?.active_project_id === projectId ? wb.SNAP.active_project_root ?? "" : "",
+) => sessionKeyOf({ projectId, projectRoot, branchId, conversationId });
 
 export function getActiveAgentSessionKey(): string {
   const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
   const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
-  const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId);
-  return agentSessionFeedKey(projectId, branchId, conversationId);
+  const root = agentLoadedProjectId ? agentLoadedProjectRoot : wb.SNAP?.active_project_root ?? "";
+  const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId, root);
+  return agentSessionFeedKey(projectId, branchId, conversationId, root);
 }
 
 function ensureSessionFeedBinding(key: string): AgentChatMessage[] {
@@ -89,11 +94,22 @@ function ensureSessionFeedBinding(key: string): AgentChatMessage[] {
 
 type TranscriptMessages = Parameters<typeof buildFeedFromTranscript>[0];
 
+// The first successful read can be a retry made by a prompt. Keep that prompt's
+// live objects (including placeholders, notices and confirmations) after the history.
+piAgentRuntime.onTranscriptLoaded((key, transcript) => {
+  const feed = sessionFeeds.get(key);
+  if (!feed?.length) return;
+  feed.unshift(...buildFeedFromTranscript(transcript as TranscriptMessages));
+  if (feed === wb.agentChatHistory && key === getActiveAgentSessionKey()) {
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+  }
+});
+
 /** Keeps the open conversation's feed for when the user comes back to it in this run. */
 export function stashAgentConversationFeed() {
   if (!agentLoadedProjectId) return;
-  const conversation = piAgentRuntime.getActiveConversationId(agentLoadedProjectId, agentLoadedBranchId);
-  sessionFeeds.set(agentSessionFeedKey(agentLoadedProjectId, agentLoadedBranchId, conversation), wb.agentChatHistory);
+  sessionFeeds.set(getActiveAgentSessionKey(), wb.agentChatHistory);
 }
 
 /** Binds a brand-new empty feed to `conversationId` and displays it. */
@@ -159,6 +175,7 @@ export function pushAgentMessage(
 
 export function resetAgentSessionFeedsForTest() {
   agentLoadedProjectId = "";
+  agentLoadedProjectRoot = "";
   agentLoadedBranchId = "main";
   sessionFeeds.clear();
   resetComposerDraftsForTest();
@@ -173,21 +190,24 @@ export function resetAgentSessionFeedsForTest() {
 export function syncAgentProjectScope() {
   if (!wb.SNAP) return;
   const activeBranch = wb.SNAP.active_branch_id || "main";
-  if (agentLoadedProjectId !== wb.SNAP.active_project_id) {
+  const activeRoot = wb.SNAP.active_project_root ?? "";
+  if (agentLoadedProjectId !== wb.SNAP.active_project_id || agentLoadedProjectRoot !== activeRoot) {
     // Preserve the previous project's live feed so background turns finish into it intact.
     stashAgentConversationFeed();
     agentLoadedProjectId = wb.SNAP.active_project_id;
+    agentLoadedProjectRoot = activeRoot;
     agentLoadedBranchId = activeBranch;
+    // A background reply that finished while another project was open may
+    // only retry under its original binding. The adapter reports failures.
+    if (piAgentRuntime.hasPendingSessionWrites(agentLoadedProjectId)) {
+      void piAgentRuntime.flushSessionWrites(agentLoadedProjectId, activeRoot).catch(() => {});
+    }
     const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     const key = agentSessionFeedKey(wb.SNAP.active_project_id, activeBranch, session.conversationId);
     const existing = sessionFeeds.get(key);
-    if (existing) {
-      wb.agentChatHistory = existing;
-    } else {
-      const fresh: AgentChatMessage[] = [];
-      sessionFeeds.set(key, fresh);
-      wb.agentChatHistory = fresh;
-    }
+    // The listing may select a newer conversation before its transcript
+    // arrives. Bind a blank feed only once the first message has a real key.
+    wb.agentChatHistory = existing?.length ? existing : [];
     bumpAgentFeed();
     if (!existing || existing.length === 0) {
       void restoreAgentFeed(wb.SNAP.active_project_id, activeBranch);
@@ -216,8 +236,8 @@ async function restoreBranchFeed(
   conversationId: string,
   noticeId: string,
 ) {
-  const transcript = await piAgentRuntime.restoreSession(projectId, branchId, conversationId);
   const key = agentSessionFeedKey(projectId, branchId, conversationId);
+  const transcript = await piAgentRuntime.restoreSession(projectId, branchId, conversationId);
   const targetFeed = sessionFeeds.get(key);
   const untouched = targetFeed && targetFeed.length === 1 && targetFeed[0].id === noticeId;
   if (!untouched || transcript.length === 0) return;
@@ -1120,7 +1140,7 @@ function notifyConfirmStateChange() {
 }
 
 export function getPendingConfirmationConversationIds(projectId: string, branchId: string): Set<string> {
-  const prefix = `${projectId}::${branchId || "main"}::`;
+  const prefix = agentSessionFeedKey(projectId, branchId, "");
   const ids = new Set<string>();
   for (const entry of pendingConfirms.values()) {
     if (entry.sessionKey.startsWith(prefix)) {

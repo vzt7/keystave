@@ -33,7 +33,8 @@ function agentMessageForTurn(turn: TranscriptMessage[], id: string): AgentChatMe
   let thinking = "";
   for (const m of assistants) {
     const blocks = Array.isArray(m.content) ? (m.content as any[]) : [];
-    const text = blocks.filter((b) => b?.type === "text").map((b) => b.text).join("");
+    const text = typeof m.content === "string"
+      ? m.content : blocks.filter((b) => b?.type === "text").map((b) => b.text).join("");
     const thought = blocks.filter((b) => b?.type === "thinking").map((b) => b.thinking).join("\n");
     if (text) markdown = text;
     if (thought) thinking = thought;

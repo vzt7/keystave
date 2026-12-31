@@ -793,6 +793,210 @@ test("a prompt sent while the saved transcript is loading waits for it instead o
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+function pauseSessionWrite(store: ReturnType<typeof memoryStore>) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const save = store.sessionStore.save;
+  store.sessionStore.save = async (...args) => {
+    if (++calls === 1) await gate;
+    return save(...args);
+  };
+  return { release, calls: () => calls };
+}
+
+test("a transient read failure is retryable and never saves or prompts against an unknown transcript", async () => {
+  const { requests, relayLlmStream } = sseResponder([[delta({ content: "answer" }), delta({}, "stop")]]);
+  const id = "p::main::default";
+  const previous = [{ role: "user", content: "earlier record", timestamp: 1 }];
+  const store = memoryStore({ [id]: previous });
+  const load = store.sessionStore.load;
+  let reads = 0;
+  store.sessionStore.load = async (...args) => {
+    if (++reads < 3) throw new Error("read failed");
+    return load(...args);
+  };
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.openLatestConversation("p", "main");
+  await assert.rejects(runtime.runPrompt("not sent"), /read failed/);
+  assert.equal(requests.length, 0);
+  assert.throws(() => runtime.resetCurrentBranchSession(), /not loaded/);
+  assert.equal(store.saves.length, 0);
+  assert.deepEqual(store.files.get(id), previous);
+  await runtime.runPrompt("new request");
+  await runtime.flushSessionWrites();
+  assert.equal(reads, 3);
+  assert.match(JSON.stringify(requests[0].body.messages), /earlier record[\s\S]*new request/);
+  assert.deepEqual(store.files.get(id)?.[0], previous[0]);
+  assert.equal(store.files.get(id)?.length, 3);
+});
+
+test("provider request construction errors settle the stream and release the busy state", { timeout: 1500 }, async () => {
+  const { requests, relayLlmStream } = sseResponder([]);
+  const store = memoryStore({ "p::main::default": [{ role: "user", content: [null] }] });
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  const turn = await runtime.runPrompt("new request");
+  assert.ok(turn.errorMessage);
+  assert.equal(runtime.hasAnyRunningSession(), false);
+  assert.equal(requests.length, 0);
+});
+
+test("a damaged conversation can be left intact while a new one is used", async () => {
+  const { relayLlmStream } = sseResponder([[delta({ content: "answer" }), delta({}, "stop")]]);
+  const store = memoryStore();
+  store.sessionStore.load = async () => { throw new Error("invalid transcript on line 2"); };
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await assert.rejects(runtime.runPrompt("old"), /invalid transcript/);
+  const fresh = runtime.startConversation("p", "main");
+  await runtime.runPrompt("new");
+  await runtime.flushSessionWrites();
+  assert.deepEqual(store.saves.map(s => s.key), [`p::main::${fresh}`]);
+});
+
+test("a newer read-only project can replay old questions without persisting new replies", async () => {
+  const { requests, relayLlmStream } = sseResponder([[delta({ content: "answer" }), delta({}, "stop")]]);
+  const store = memoryStore({ "p::main::default": [{ role: "user", content: "readable history" }] });
+  store.sessionStore.isReadOnly = () => true;
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("in memory");
+  await runtime.flushSessionWrites();
+  assert.match(JSON.stringify(requests[0].body.messages), /readable history/);
+  assert.match(JSON.stringify(await runtime.restoreSession("p", "main")), /in memory/);
+  assert.equal(store.saves.length, 0);
+});
+
+test("two turns, reset and a delayed flush respect disk order, also after restart", async () => {
+  const { relayLlmStream } = sseResponder(["first", "second", "third"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore();
+  const blocked = pauseSessionWrite(store);
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("one");
+  let flushed = false;
+  const flushing = runtime.flushSessionWrites().then(() => { flushed = true; });
+  await runtime.runPrompt("two");
+  runtime.resetCurrentBranchSession();
+  await runtime.runPrompt("three");
+  assert.equal(blocked.calls(), 1);
+  assert.equal(flushed, false);
+  blocked.release();
+  await flushing;
+  assert.deepEqual(store.saves.map(s => s.messages.length), [2, 4, 0, 2]);
+  const restarted = runtimeWithStore(relayLlmStream, store);
+  const history = await restarted.openLatestConversation("p", "main");
+  assert.equal(history.length, 2);
+  assert.deepEqual(history[0].content, [{ type: "text", text: "three" }]);
+});
+
+test("delete waits for older saves, refuses competing turns and prevents late resurrection", async () => {
+  const { relayLlmStream } = sseResponder([[delta({ content: "answer" }), delta({}, "stop")]]);
+  const store = memoryStore();
+  const blocked = pauseSessionWrite(store);
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("remove this");
+  const deleted = runtime.deleteConversation("p", "main", "default");
+  await assert.rejects(runtime.runPrompt("too late"), /deleted/);
+  assert.throws(() => runtime.resetCurrentBranchSession(), /deleted/);
+  blocked.release();
+  await deleted;
+  await runtime.flushSessionWrites();
+  await assert.rejects(runtime.runPrompt("stale", {
+    session: { projectId: "p", branchId: "main", conversationId: "default" },
+  }), /deleted/);
+  assert.equal(store.files.has("p::main::default"), false);
+  const restarted = runtimeWithStore(relayLlmStream, store);
+  assert.deepEqual(await restarted.openLatestConversation("p", "main"), []);
+});
+
+test("a save retry retains the newest snapshot, and a confirmed delete cancels it", async () => {
+  const { relayLlmStream } = sseResponder(["first", "second", "third"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore();
+  const save = store.sessionStore.save;
+  let offline = true;
+  store.sessionStore.save = async (...args) => {
+    if (offline) throw new Error("out of space");
+    await save(...args);
+  };
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("one");
+  await runtime.runPrompt("two");
+  await assert.rejects(runtime.flushSessionWrites(), /out of space/);
+  offline = false;
+  await runtime.flushSessionWrites();
+  assert.deepEqual(store.saves.map(s => s.messages.length), [4]);
+  offline = true;
+  await runtime.runPrompt("three");
+  await runtime.deleteConversation("p", "main", "default");
+  offline = false;
+  await runtime.flushSessionWrites();
+  assert.equal(store.files.size, 0);
+  assert.equal(store.saves.length, 1);
+});
+
+test("discard consent only releases the specific failed snapshot the user reviewed", async () => {
+  const { relayLlmStream } = sseResponder(["first", "second"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore();
+  const save = store.sessionStore.save;
+  store.sessionStore.save = async () => { throw new Error("unavailable"); };
+  let discard!: () => void;
+  store.sessionStore.onSaveBlocked = (_sessions, callback) => { discard = callback; };
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("one");
+  const release = new AbortController();
+  await assert.rejects(runtime.prepareSessionRelease(release.signal), /unavailable/);
+  release.abort();
+  await runtime.runPrompt("two");
+  await assert.rejects(runtime.flushSessionWrites(), /unavailable/);
+  discard();
+  assert.ok(runtime.hasPendingSessionWrites("p"));
+  store.sessionStore.save = save;
+  await runtime.flushSessionWrites();
+  assert.deepEqual(store.saves.map(s => s.messages.length), [4]);
+});
+
+test("a failed delete vetoes a concurrent close and cancellation restores input", async () => {
+  const { relayLlmStream } = sseResponder([[delta({ content: "answer" }), delta({}, "stop")]]);
+  const store = memoryStore({ "p::main::default": [{ role: "user", content: "kept" }] });
+  let reject!: (error: Error) => void;
+  store.sessionStore.remove = () => new Promise((_resolve, fail) => { reject = fail; });
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.openLatestConversation("p", "main");
+  const deleting = runtime.deleteConversation("p", "main", "default");
+  const controller = new AbortController();
+  const closing = runtime.prepareSessionRelease(controller.signal);
+  reject(new Error("delete failed"));
+  await assert.rejects(deleting, /delete failed/);
+  await assert.rejects(closing, /delete failed/);
+  controller.abort();
+  await runtime.runPrompt("continue");
+  const retry = new AbortController();
+  assert.equal(await runtime.prepareSessionRelease(retry.signal), true);
+  await assert.rejects(runtime.runPrompt("after acknowledgement"), /closing/);
+  assert.equal(store.saves.length, 1);
+  assert.equal(store.saves[0].messages[0].content, "kept");
+  retry.abort();
+});
+
+test("a relocated project has independent loads, messages and write queues under the same IDs", async () => {
+  const live = { project_root: "/first" };
+  const store = memoryStore();
+  const blocked = pauseSessionWrite(store);
+  store.sessionStore.load = async (_project, _branch, _conversation, root) =>
+    [{ role: "user", content: `history ${root}`, timestamp: 1 }];
+  const { requests, relayLlmStream } = sseResponder(["A", "B"].map(content => [delta({ content }, "stop")]));
+  const runtime = runtimeWith(relayLlmStream, live);
+  (runtime as any).adapter.sessionStore = store.sessionStore;
+  await runtime.runPrompt("first question");
+  live.project_root = "/second";
+  await runtime.runPrompt("second question");
+  assert.match(JSON.stringify(requests[1].body.messages), /history \/second/);
+  assert.doesNotMatch(JSON.stringify(requests[1].body.messages.slice(1)), /first/);
+  await runtime.flushSessionWrites("p", "/second");
+  assert.deepEqual(store.saves.map(s => s.projectRoot), ["/second"]);
+  blocked.release();
+  await runtime.flushSessionWrites();
+  assert.deepEqual(store.saves.map(s => s.projectRoot), ["/second", "/first"]);
+});
+
 test("a new conversation starts empty, saves under its own id and title, and the old one stays", async () => {
   const { requests, relayLlmStream } = sseResponder([
     [delta({ content: "旧答" }), delta({}, "stop")],

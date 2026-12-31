@@ -1333,6 +1333,88 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn first_snapshot_after_rebuild_restores_only_authenticated_history() -> Result<()> {
+        let project = Project::new();
+        let bridge = crate::TauriHostBridge::open_workspace(
+            project.home.clone(),
+            Some(&project.root),
+            900,
+            600,
+        )?;
+        project.write("Inbox/pump.md", "甲厂事故 125：水压下降导致保护停机。");
+        let file = project.root.join(".keystave/cases/organized-notes.md");
+        let (legacy, ids) = bridge.with_controller(|wb| {
+            let mut q = Queue::open(&wb.home_dir, &project.root, &wb.active_project_id, "local")?;
+            q.configure(true, "Inbox")?;
+            q.poll(true)?;
+            let job = start(&mut q);
+            let v = wb.vault.as_mut().unwrap();
+            let result = v.apply_organizer(
+                &job.path,
+                &job.content,
+                &job.state,
+                serde_json::from_value(json!({"nodes":[
+                    {"key":"p","kind":"fact","content":"水压下降","line_start":1,"line_end":1},
+                    {"key":"s","kind":"fact","content":"保护停机","line_start":1,"line_end":1,
+                        "edges":[{"relation":"causes","target":"p"}]}
+                ]}))?,
+            )?;
+            // Pre-stamp cases have only the host checkpoint to bind both
+            // observations. Recreate it against the exact historical bytes.
+            let legacy = fs::read_to_string(&file)?
+                .lines()
+                .filter(|line| !line.contains("@cause-proof:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
+            fs::write(&file, &legacy)?;
+            let mut state = serde_json::to_value(result.state)?;
+            for mut node in keystave_core::parse_case_markdown(&legacy)?.nodes {
+                node.line_number = 0;
+                node.sources[0] = node.sources[0].strip_prefix(&job.path).unwrap().to_owned();
+                state["fingerprints"][&node.id] = json!(blake3::hash(&serde_json::to_vec(&node)?)
+                    .to_hex()
+                    .to_string());
+            }
+            q.complete(
+                &job.token,
+                serde_json::from_value(state)?,
+                vec![],
+                2,
+                1,
+                vec![],
+            )?;
+            Ok((legacy, result.aliases))
+        })?;
+        let check = |command: &str, expected| -> Result<()> {
+            let reply = bridge.dispatch_current(command, json!({}))?;
+            let edges = reply["scene"]["edges"].as_array().unwrap();
+            let active = edges
+                .iter()
+                .filter(|e| e["source_id"] == ids["p"] && e["target_id"] == ids["s"])
+                .count();
+            assert_eq!(active, expected, "{command}");
+            assert_eq!(fs::read_to_string(&file)?, legacy);
+            Ok(())
+        };
+        check("rebuild_active_vault_index", 1)?;
+        let mut external = Vault::open(&project.root)?;
+        external.rebuild()?;
+        assert!(external.needs_organizer_history()?);
+        check("snapshot_state", 1)?;
+        assert!(!external.needs_organizer_history()?);
+        // A second read without another commit must not churn revisions.
+        let stable = external.db().project_revision()?;
+        check("snapshot_state", 1)?;
+        assert_eq!(external.db().project_revision()?, stable);
+        project.write(SIDECAR, "invalid external queue");
+        check("rebuild_active_vault_index", 0)?;
+        external.rebuild()?;
+        check("snapshot_state", 0)?;
+        Ok(())
+    }
+
     // Force only this test's debounce deadline to pass, with no real sleep.
     fn start(q: &mut Queue) -> Job {
         for item in q.progress.files.values_mut() {

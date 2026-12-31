@@ -719,20 +719,73 @@ impl GraphDb {
 
     /// Called under the writer lock. A full rebuild by an older client
     /// can replace the schema while this connection is still open.
-    pub(crate) fn unread_proof_cases(&self) -> Result<Vec<String>> {
-        if !self
-            .conn
-            .prepare_cached("SELECT 1 FROM sqlite_schema WHERE name='cause_points_unread_v2'")?
-            .exists([])?
-        {
+    pub(crate) fn unread_proof_cases(&self, external: bool) -> Result<BTreeSet<String>> {
+        // A pre-proof rebuild can leave the proof index present while
+        // replacing nodes and edges with an older schema.
+        let upgrade = if external {
+            !sqlite_schema_matches_current(&self.conn)?
+        } else {
+            !self
+                .conn
+                .prepare_cached("SELECT 1 FROM sqlite_schema WHERE name='cause_points_unread_v2'")?
+                .exists([])?
+        };
+        if upgrade {
             apply_additive_column_upgrades(&self.conn)?;
+        }
+        let mut paths = BTreeSet::new();
+        if external {
+            // Pre-proof writers replace cases and edges but leave newer
+            // proof tables intact. A blocked edge can be physically present
+            // even though its verdict and parser version are both current.
+            // They can also stop parsing at a proof and lose @source. A
+            // relocated line is fine, a missing or different owner is not.
+            // Reindex only inconsistent authors, retaining verified identities.
+            self.conn.execute(
+                "UPDATE cases SET content_hash='' WHERE case_id IN (
+                    SELECT p.case_id FROM cause_proofs p
+                    WHERE (p.blocked=0) != EXISTS (
+                        SELECT 1 FROM edges e WHERE e.branch_id='main' AND e.relation='CAUSES'
+                        AND e.source_id=p.cause AND e.target_id=p.effect
+                    )
+                    UNION ALL
+                    SELECT p.case_id FROM cause_points p LEFT JOIN nodes n
+                        ON n.id=p.id AND n.case_id=p.case_id AND n.is_branch_step=0
+                    WHERE p.path!='' AND substr(json_extract(n.sources_json,'$[0]'),1,length(p.path)+1)
+                        IS NOT (p.path || '#')
+                )",
+                [],
+            )?;
+            // Additive migrations can also invalidate an authored stale
+            // status or a historical binding. Replay them in this transaction.
+            let mut stale = self
+                .conn
+                .prepare_cached("SELECT file_path FROM cases WHERE content_hash=''")?;
+            for path in stale.query_map([], |r| r.get::<_, String>(0))? {
+                paths.insert(path?);
+            }
         }
         let mut query = self.conn.prepare_cached(
             "SELECT DISTINCT c.file_path FROM cause_points p CROSS JOIN cases c
                 ON c.case_id=p.case_id WHERE p.proof_version<2",
         )?;
-        let rows = query.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        for path in query.query_map([], |row| row.get::<_, String>(0))? {
+            paths.insert(path?);
+        }
+        if !paths.is_empty() {
+            // A legacy parser can lose inherited citations while computing
+            // the same branch digest from unchanged Markdown and verdicts.
+            // Invalidate only projections that inherit from a replayed case.
+            self.conn.execute(
+                "UPDATE branches SET projection_hash=NULL
+                 WHERE branch_id!='main' AND case_id IN (
+                    SELECT case_id FROM cases WHERE content_hash=''
+                    UNION ALL SELECT case_id FROM cause_points WHERE proof_version<2
+                 )",
+                [],
+            )?;
+        }
+        Ok(paths)
     }
 
     pub(crate) fn reset_derived_schema(&self, mode: &crate::mode::ModeSchema) -> Result<()> {

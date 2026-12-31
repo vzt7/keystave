@@ -428,6 +428,7 @@ impl Queue {
     }
 
     pub(crate) fn refresh_reviews(&mut self, vault: &mut Vault) -> Result<()> {
+        vault.refresh_external_projection()?;
         let mut revision = vault.db().project_revision()?;
         let checked = self.progress.reviews.checked;
         if checked == Some((revision.graph, revision.files))

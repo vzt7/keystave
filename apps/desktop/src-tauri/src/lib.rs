@@ -619,6 +619,7 @@ impl TauriHostBridge {
                 };
                 match bridge.with_controller(|wb| {
                     let before = wb.revisions();
+                    organizer::refresh_external_projection(wb)?;
                     wb.sync_external_changes(&batch)?;
                     Ok((before, wb.revisions()))
                 }) {
@@ -889,6 +890,8 @@ impl TauriHostBridge {
         }
         let before_revisions = wb.revisions();
         let before_files = wb.current_scene.project_revision.files;
+        let polled_project = matches!(command, "snapshot_state" | "snapshot_revisions")
+            .then(|| wb.active_project_id.clone());
         let retry_model = command == "organizer" && payload["action"] == "retry";
         let reset_index = command == "organizer"
             && matches!(payload["action"].as_str(), Some("configure" | "pause"));
@@ -900,22 +903,31 @@ impl TauriHostBridge {
             precomputed_semantic.as_ref(),
             origin.is_some(),
         );
-        if let Ok(Value::Object(snapshot)) = &mut outcome {
-            if before_revisions.scene != wb.revisions().scene
-                && matches!(
-                    command,
-                    "open_or_init_project_directory"
-                        | "switch_project"
-                        | "relocate_project_directory"
-                        | "remove_project_from_registry"
-                )
+        // A tray switch can arrive through a revision poll. A rebuild
+        // discards the same derived bindings as mounting a new project.
+        let remounted = polled_project.is_some_and(|p| p != wb.active_project_id)
+            || matches!(
+                command,
+                "open_or_init_project_directory"
+                    | "switch_project"
+                    | "relocate_project_directory"
+                    | "remove_project_from_registry"
+                    | "rebuild_active_vault_index"
+            );
+        if let Ok(response) = &mut outcome {
+            if remounted
+                && before_revisions.scene != wb.revisions().scene
                 && organizer::restore_history(&mut wb)
             {
-                // Keep the just-built file inventory. Only the graph changed.
-                let known = wb.revisions();
-                if let Value::Object(mut delta) = wb.snapshot_state_delta(Some(known))? {
-                    delta.remove("files_omitted");
-                    snapshot.extend(delta);
+                if command == "snapshot_revisions" {
+                    *response = serde_json::to_value(wb.snapshot_revisions()?)?;
+                } else if let Value::Object(snapshot) = response {
+                    // Keep the just-built file inventory. Only the graph changed.
+                    let known = wb.revisions();
+                    if let Value::Object(mut delta) = wb.snapshot_state_delta(Some(known))? {
+                        delta.remove("files_omitted");
+                        snapshot.extend(delta);
+                    }
                 }
             }
         }
@@ -977,6 +989,20 @@ impl TauriHostBridge {
         pin_mcp_write: bool,
     ) -> Result<Value> {
         let before_revisions = wb.revisions();
+        // Leave project switching and explicit recovery available on errors.
+        // The organizer authenticates its own queue, including poll/enqueue.
+        if !matches!(
+            command,
+            "switch_project"
+                | "inspect_project_directory"
+                | "open_or_init_project_directory"
+                | "relocate_project_directory"
+                | "remove_project_from_registry"
+                | "rebuild_active_vault_index"
+                | "organizer"
+        ) {
+            organizer::refresh_external_projection(wb)?;
+        }
         // A view patch can only describe the current graph. A different process
         // may have committed a change since the last poll or watcher callback.
         let can_omit = |wb: &WorkbenchController| -> Result<bool> {

@@ -164,6 +164,7 @@ impl Vault {
             db,
             mode_cache: std::collections::BTreeMap::new(),
             pending_files: None,
+            verified_generation: None,
         };
         if vault.db.is_read_only_newer_version() {
             vault.sync_all()?;
@@ -173,7 +174,10 @@ impl Vault {
         let _ = ensure_managed_keystave_gitignore(&vault.root.join(".keystave").join(".gitignore"));
         if vault.db.needs_index_rebuild()? {
             vault.reset_and_sync_index(|_, _| Ok(()))?;
-        } else if vault.db.connection().query_row(
+            return Ok(vault);
+        }
+        let generation = vault.db.project_revision()?.generation;
+        if vault.db.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM branches WHERE branch_id != 'main' AND generation_id = '')
                  OR EXISTS (SELECT 1 FROM cases WHERE content_hash='')",
             [],
@@ -184,16 +188,13 @@ impl Vault {
             vault.sync_all()?;
         } else if vault.db.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM cause_proofs)
-                 OR EXISTS(SELECT 1 FROM cause_points WHERE proof_version<2)",
+                 OR EXISTS(SELECT 1 FROM cause_points)",
             [],
             |row| row.get::<_, bool>(0),
         )? {
-            vault.with_index_transaction(|v| {
-                if v.refresh_all_causes(false)? {
-                    v.sync_what_if_branches()?;
-                }
-                Ok(())
-            })?;
+            vault.refresh_external_projection()?;
+        } else {
+            vault.verified_generation = Some(generation);
         }
         Ok(vault)
     }

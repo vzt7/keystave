@@ -126,15 +126,34 @@ impl Vault {
             tx.0.db
                 .advance_project_revision(graph || projection_changed || replayed, files)?;
         }
+        // Sample under the lock, publish only after commit. Sampling after
+        // COMMIT could acknowledge another writer's unverified projection.
+        let generation = tx.0.db.project_revision()?.generation;
         tx.0.db.connection().execute_batch("COMMIT")?;
+        tx.0.verified_generation = Some(generation);
         Ok(result)
+    }
+
+    /// Check a shared index before a graph read. The host can use the
+    /// return value to rebind authenticated history after an external rebuild.
+    pub fn refresh_external_projection(&mut self) -> Result<bool> {
+        if self.db.is_read_only_newer_version()
+            || !self.db.connection().is_autocommit()
+            || Some(self.db.project_revision()?.generation) == self.verified_generation
+        {
+            return Ok(false);
+        }
+        self.index_change(|_| Ok(()), |_| false)?;
+        Ok(true)
     }
 
     // A legacy writer may have used this project since it was opened.
     // Restore its affected cases before the caller checks or writes a claim.
     fn replay_unread_proofs(&mut self) -> Result<bool> {
-        let paths = self.db.unread_proof_cases()?;
-        if paths.is_empty() {
+        let external = Some(self.db.project_revision()?.generation) != self.verified_generation;
+        let paths = self.db.unread_proof_cases(external)?;
+        let replay = !paths.is_empty();
+        if !replay && !external {
             return Ok(false);
         }
         let mode = self.active_mode_schema()?;
@@ -146,9 +165,11 @@ impl Vault {
                 self.db.forget_document(&rel)?;
             }
         }
-        self.refresh_all_causes(true)?;
-        self.sync_what_if_branches_inner(&mode)?;
-        Ok(true)
+        let changed = self.refresh_all_causes(replay)?;
+        if changed {
+            self.sync_what_if_branches_inner(&mode)?;
+        }
+        Ok(changed)
     }
 
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
@@ -381,6 +402,7 @@ impl Vault {
         include_what_if_branches: bool,
         persist_to_sqlite: bool,
     ) -> Result<crate::layout::SceneLayout> {
+        self.refresh_external_projection()?;
         let mode_schema = self.active_mode_schema()?;
         self.db
             .compute_scene_layout(&mode_schema, include_what_if_branches, persist_to_sqlite)

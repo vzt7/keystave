@@ -53,6 +53,9 @@ pub use what_if::WhatIfTarget;
 
 pub struct Vault {
     pending_files: Option<batch::FileBatch>,
+    // A different client can commit different proof decisions without
+    // changing either the Markdown or the indexed proof format.
+    verified_generation: Option<u64>,
     pub(super) root: PathBuf,
     pub(super) config: VaultConfigFile,
     pub(super) db: GraphDb,

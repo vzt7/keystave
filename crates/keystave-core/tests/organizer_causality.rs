@@ -359,6 +359,207 @@ fn decide(
 }
 
 #[test]
+fn a_legacy_projection_is_rechecked_once_per_commit_even_with_current_proofs(
+) -> keystave_core::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut vault = Vault::init_bare(tmp.path())?;
+    let text = "甲厂事故125：阀门堵塞导致水压下降。";
+    vault.create_source_document(PATH, text)?;
+    vault.apply_organizer(
+        PATH,
+        text,
+        &Default::default(),
+        chain(&["valve", "pressure"]),
+    )?;
+    vault.save_source_document(
+        PATH,
+        "甲厂事故125：水压下降导致阀门堵塞。",
+        None,
+        "editor-cm6",
+    )?;
+    assert_eq!(vault.organizer_projected_review_count()?, 1);
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let original = fs::read(&file)?;
+    // Some older clients accept the same proof format but even opening a
+    // project in them can reactivate a disputed edge without touching a file.
+    let writer = rusqlite::Connection::open(tmp.path().join(".keystave/graph.sqlite"))?;
+    let reactivate = || {
+        writer.execute_batch(
+            "BEGIN IMMEDIATE;
+         UPDATE cause_proofs SET blocked=0;
+         INSERT INTO edges (source_id,target_id,case_id,relation)
+             SELECT cause,effect,case_id,'CAUSES' FROM cause_proofs;
+         UPDATE project_revision SET generation=generation+1,graph=generation+1;
+         COMMIT;",
+        )
+    };
+    reactivate()?;
+    let bad = vault.db().project_revision()?;
+    vault.db().connection().execute_batch(
+        "CREATE TEMP TRIGGER fail_recheck BEFORE UPDATE ON project_revision
+         BEGIN SELECT RAISE(ABORT,'interrupted'); END;",
+    )?;
+    assert!(vault.refresh_external_projection().is_err());
+    assert_eq!(vault.db().project_revision()?, bad);
+    assert_eq!(vault.organizer_projected_review_count()?, 0);
+    vault
+        .db()
+        .connection()
+        .execute_batch("DROP TRIGGER fail_recheck")?;
+    let scene = vault.compute_layout(false, false)?;
+    assert!(scene.edges.is_empty());
+    assert_eq!(scene.project_revision.graph, bad.generation + 1);
+    assert_eq!(vault.organizer_projected_review_count()?, 1);
+    let changes = vault.db().connection().total_changes();
+    assert!(!vault.refresh_external_projection()?);
+    assert_eq!(changes, vault.db().connection().total_changes());
+
+    // A write can arrive before the next read. It must repair the graph
+    // in its transaction and publish just one new generation.
+    reactivate()?;
+    let old = vault.db().project_revision()?;
+    vault.create_source_document("sources/other.md", "交接班")?;
+    let repaired = vault.db().project_revision()?;
+    assert_eq!(repaired.graph, old.generation + 1);
+    assert_eq!(repaired.files, repaired.graph);
+    assert_eq!(vault.organizer_projected_review_count()?, 1);
+    assert_eq!(fs::read(file)?, original);
+    Ok(())
+}
+
+#[test]
+fn pre_proof_writers_cannot_diverge_the_edge_table_from_review() -> keystave_core::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut v = Vault::init_bare(tmp.path())?;
+    v.create_source_document(PATH, NOTE)?;
+    let r = v.apply_organizer(
+        PATH,
+        NOTE,
+        &Default::default(),
+        chain(&["valve", "pressure"]),
+    )?;
+    let ids = [r.aliases["valve"].as_str(), r.aliases["pressure"].as_str()];
+    let file = tmp.path().join(".keystave/cases/organized-notes.md");
+    let original = fs::read(&file)?;
+    let writer = rusqlite::Connection::open(tmp.path().join(".keystave/graph.sqlite"))?;
+    for reopen in [false, true] {
+        v.save_source_document(PATH, "原记录已作废。", None, "editor-cm6")?;
+        assert_eq!(v.organizer_projected_review_count()?, 1);
+        // A pre-proof indexer writes every authored edge and leaves the
+        // newer verdict intact. Recomputing the verdict alone changes nothing.
+        if !reopen {
+            // The newer proof index can survive an older rebuild of nodes.
+            writer.execute_batch("ALTER TABLE nodes DROP COLUMN cascade_stale")?;
+        }
+        writer.execute_batch(
+            "BEGIN IMMEDIATE;
+             INSERT INTO edges (source_id,target_id,case_id,relation)
+                SELECT cause,effect,case_id,'CAUSES' FROM cause_proofs WHERE blocked!=0;
+             UPDATE project_revision SET generation=generation+1,graph=generation+1;
+             COMMIT;",
+        )?;
+        assert_path(&v, &ids);
+        if reopen {
+            v = Vault::open(tmp.path())?;
+        }
+        assert!(v.compute_layout(false, false)?.edges.is_empty());
+        assert_eq!(v.organizer_projected_review_count()?, 1);
+        v.save_source_document(PATH, NOTE, None, "editor-cm6")?;
+        assert_path(&v, &ids);
+        // An omitted active edge also needs replay before the first scene.
+        writer.execute_batch(
+            "BEGIN IMMEDIATE;
+             DELETE FROM edges;
+             UPDATE project_revision SET generation=generation+1,graph=generation+1;
+             COMMIT;",
+        )?;
+        if reopen {
+            v = Vault::open(tmp.path())?;
+        }
+        assert_eq!(v.compute_layout(false, false)?.edges.len(), 1);
+        assert_path(&v, &ids);
+        assert_eq!(fs::read(&file)?, original);
+    }
+    writer.execute_batch(
+        "BEGIN IMMEDIATE;
+         DROP INDEX cause_points_unread_v2;
+         ALTER TABLE cause_points DROP COLUMN proof_version;
+         ALTER TABLE cause_reservations DROP COLUMN lhs;
+         UPDATE project_revision SET generation=generation+1,graph=generation+1;
+         COMMIT;",
+    )?;
+    v.refresh_external_projection()?;
+    v.db()
+        .connection()
+        .prepare("SELECT lhs FROM cause_reservations")?;
+    assert_path(&v, &ids);
+    Ok(())
+}
+
+#[test]
+fn inherited_citations_recover_even_when_the_branch_digest_still_matches(
+) -> keystave_core::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut v = Vault::init_bare(tmp.path())?;
+    v.create_source_document(PATH, NOTE)?;
+    let r = v.apply_organizer(
+        PATH,
+        NOTE,
+        &Default::default(),
+        chain(&["valve", "pressure"]),
+    )?;
+    let branch = "what-if/alternate";
+    v.branch_what_if(&keystave_core::BranchWhatIfRequest {
+        branch_id: branch.into(),
+        parent_branch_id: "main".into(),
+        pivot_node_id: r.aliases["valve"].clone(),
+        case_id: "organized-notes".into(),
+        title: "Alternate".into(),
+        hypothesis: "Alternative operation".into(),
+        nodes: vec![],
+    })?;
+    let file = tmp.path().join(".keystave/what-if/alternate.md");
+    let original = fs::read(&file)?;
+    let inspect = |v: &Vault| {
+        v.db().connection().query_row(
+            "SELECT n.sources_json,b.generation_id,b.projection_hash
+             FROM nodes n JOIN branches b USING(branch_id) WHERE n.branch_id=?1 AND n.id=?2",
+            [branch, r.aliases["pressure"].as_str()],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            },
+        )
+    };
+    let baseline = inspect(&v)?;
+    assert!(baseline.0.contains(PATH));
+    // The old parser dropped a citation. Main may already have recovered
+    // in another window while the branch still has a matching cache key.
+    let other = rusqlite::Connection::open(tmp.path().join(".keystave/graph.sqlite"))?;
+    for branch_only in [false, true] {
+        other.execute(
+            "UPDATE nodes SET sources_json='[]' WHERE id=?1 AND (branch_id!='main' OR ?2=0)",
+            rusqlite::params![r.aliases["pressure"], branch_only],
+        )?;
+        other.execute(
+            "UPDATE project_revision SET generation=generation+1,graph=generation+1",
+            [],
+        )?;
+        assert_eq!(inspect(&v)?.0, "[]");
+        v.refresh_external_projection()?;
+        assert_eq!(inspect(&v)?, baseline);
+        assert_eq!(fs::read(&file)?, original);
+        let stable = v.db().project_revision()?;
+        v = Vault::open(tmp.path())?;
+        assert_eq!(v.db().project_revision()?, stable);
+    }
+    Ok(())
+}
+
+#[test]
 fn an_old_writer_cannot_erase_a_separate_statement() -> keystave_core::Result<()> {
     let tmp = tempfile::tempdir()?;
     let mut v = Vault::init_bare(tmp.path())?;
@@ -465,6 +666,32 @@ fn interrupted_replay_recovers_withdrawals_before_extraction() -> keystave_core:
     };
     let signed = receipt(&v)?;
     assert!(signed.as_ref().is_some_and(|s| !s.is_empty()));
+
+    // A pre-proof parser can stop before @source, even on a withdrawal
+    // with no active proof to trigger a check on open.
+    let citation = |vault: &Vault| {
+        vault.db().connection().query_row(
+            "SELECT sources_json FROM nodes WHERE branch_id='main' AND id IN
+             (SELECT effect FROM cause_reservations)",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+    };
+    let expected = citation(&v)?;
+    assert!(expected.contains(PATH));
+    for reopen in [false, true] {
+        v.db().connection().execute_batch(
+            "UPDATE nodes SET sources_json='[]' WHERE id IN (SELECT effect FROM cause_reservations);
+             UPDATE project_revision SET generation=generation+1,graph=generation+1;",
+        )?;
+        if reopen {
+            v = Vault::open(tmp.path())?;
+        } else {
+            v.refresh_external_projection()?;
+        }
+        assert_eq!(citation(&v)?, expected);
+        assert_eq!(receipt(&v)?, signed);
+    }
 
     // An earlier upgrade added the column without replaying the Markdown.
     v.db().connection().execute_batch(

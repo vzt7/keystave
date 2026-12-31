@@ -91,8 +91,8 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - OS arrows ignore padding. Use `appearance: none`, an SVG chevron inset 10px and 28–34px right padding. Enhance with `.ks-custom-select` ([DESIGN.md](../../DESIGN.md)). No automated guard.
 
 ### [PIT-05] A path shown without its project, or IPC given a project-prefixed path
-- **Cause**: Each project is an isolated vault: a bare `cases/<slug>.md` is ambiguous to the user, while IPC resolves `rel_path` against the active project root.
-- **Rule**: Show documents under the active project's display label via `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), relPath)` (new-document path preview, `data-scoped-path`, tab tooltip); pass IPC the bare `rel_path` (`data-rel-path`) ([workbench-and-editor.md](../modules/workbench-and-editor.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
+- The same path can name files in different projects.
+- Use `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), relPath)` for [previews, tab tooltips and `data-scoped-path`](../modules/workbench-and-editor.md). [IPC](../arch/storage-and-bitemporal.md) takes bare `rel_path` from `data-rel-path`.
 - **Guard**: `workbench.test.ts` "Sidebar local directory filter pills and zero-indent flat file list (Option C)".
 
 ### [PIT-07] A shadow jumps instead of fading
@@ -464,3 +464,6 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-120] Pausing hides grouped reviews or rebuild loses disputed support
 ### [PIT-121] A replaced line revives a foreign report
 - Test aliases, dates, paused selections and legacy evidence in `organizer_occurrences.rs`, `organizer_attestations.rs`, `organizer_corrections.rs` and `cause_review.rs`.
+
+### [PIT-122] A legacy writer revives a held cause
+- Proof versions can outlive rebuilt nodes and edges. Test first reads, citations and rollback in `organizer_causality.rs` and `organizer_queue.rs`.

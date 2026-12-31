@@ -79,6 +79,7 @@ import {
   FULL_SCENE_RENDER_LIMIT,
   computeVisibleWorldRect2D,
   isBezierControlPolygonVisible,
+  isBoxVisible,
   isEdgeSpanRoughlyVisible,
 } from "../viewCulling.ts";
 import type { EdgeStaticMeta } from "../sceneStatic.ts";
@@ -115,12 +116,21 @@ const reusableBundleFrame2D = createEdgeBundleFrame();
 const reusableBundleControls2D = createEdgeBundleControls();
 const reusableBundleBadges2D: EdgeBundleBadge[] = [];
 
+/** A complete overview is painted once, then refreshed in draw-order ranges.
+ * Active wires have a separate pass on every frame. All ranges use the same
+ * scene geometry and trunk/fan tables as the initial complete pass. */
+export interface OverviewEdgePass {
+  indices?: readonly number[];
+  foreground?: boolean;
+}
+
 /** Resolves edge ports, fan-out offsets, card obstacles and draw order for this frame's edges. */
 export function routeWorkflowEdges2D(
   _snap: RuntimeSnapshot,
   scene: WorkflowScene2D,
   viewportW = 1280,
   viewportH = 800,
+  overview?: OverviewEdgePass,
 ) {
   const {
     CARD_H,
@@ -136,7 +146,7 @@ export function routeWorkflowEdges2D(
   const { edgeSourceNodeIdx, edgeTargetNodeIdx, mappedNodes } = sceneStatic.activeModeStatic;
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
-  const renderCompleteScene = edgeCount <= FULL_SCENE_RENDER_LIMIT;
+  const renderCompleteScene = overview !== undefined || edgeCount <= FULL_SCENE_RENDER_LIMIT;
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   const viewCenterWx = (viewRect2d.minX + viewRect2d.maxX) * 0.5;
   const viewCenterWy = (viewRect2d.minY + viewRect2d.maxY) * 0.5;
@@ -154,7 +164,9 @@ export function routeWorkflowEdges2D(
     const item = primaryWorkflowEntries[i][1];
     if (item.temporalPresence < 0.15) continue;
     feedGeom2d(Math.round(item.wx * 2));
-    feedGeom2d(Math.round(item.wy * 2));
+    // Lifting a single overview card moves its ports, not the resting fan
+    // order or all document trunks. Its incident routes follow it below.
+    feedGeom2d(Math.round((overview ? item.nodeWy : item.wy) * 2));
     feedGeom2d(item.restCardW);
     feedGeom2d(item.restCardH);
   }
@@ -183,7 +195,7 @@ export function routeWorkflowEdges2D(
       const box: CardObstacleBox2D = {
         id: item.meta.selectionKey,
         x: item.wx + restOffsetX,
-        y: item.wy + restOffsetY,
+        y: (overview ? item.nodeWy : item.wy) + restOffsetY,
         w: item.restCardW,
         h: item.restCardH,
       };
@@ -363,7 +375,10 @@ export function routeWorkflowEdges2D(
   const candidates2d: PreparedEdge2D[] = [];
   const settled2d: PreparedEdge2D[] = [];
 
-  for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+  const indices = overview?.indices;
+  const passCount = indices ? indices.length : edgeCount;
+  for (let order = 0; order < passCount; order++) {
+    const orderIdx = indices ? indices[order] : order;
     const sIdx = edgeSourceNodeIdx[orderIdx];
     const tIdx = edgeTargetNodeIdx[orderIdx];
     if (sIdx < 0 || tIdx < 0) continue;
@@ -582,7 +597,7 @@ export function routeWorkflowEdges2D(
 
   // During dense zoom gestures leave time for projection and drawing. Highlighted
   // routes bypass the budget and pending background solves resume at full speed on rest.
-  const routeBudgetMs = denseZoom
+  const routeBudgetMs = denseZoom || (indices && !overview?.foreground)
     ? Math.min(0.75, getEffectiveRouteBudgetMs())
     : getEffectiveRouteBudgetMs();
   const routeStartMs = performance.now();
@@ -917,6 +932,14 @@ export function routeWorkflowEdges2D(
     ) {
       continue;
     }
+    if (overview && portPair) {
+      // Keep the chosen sides and solve against resting geometry. Translate
+      // each animated port and its tangent together as the card lifts.
+      item.sy -= item.s.hoverLift;
+      item.c1y -= item.s.hoverLift;
+      item.ty -= item.tNode.hoverLift;
+      item.c2y -= item.tNode.hoverLift;
+    }
     preparedEdges2d.push(item);
   }
 
@@ -1099,28 +1122,19 @@ export function drawWorkflowEdges2D(
   const laidOutRelLabels =
     reusableRelLabelCandidates2d.length === 0
       ? []
-      : (() => {
-          const occupied: Array<{ wx: number; wy: number; ww: number; wh: number }> =
-            laidOutBadges.map((b) => b.layout);
-          const vr = edgeRoutes.viewRect2d;
-          const visibleCards = obstacleGrid2d.queryRect(
-            vr.minX,
-            vr.minY,
-            vr.maxX,
-            vr.maxY,
-            reusableLocalObstacles2d,
-          );
-          for (let ci = 0; ci < visibleCards.length; ci++) {
-            const b = visibleCards[ci]!;
-            occupied.push({ wx: b.x, wy: b.y, ww: b.w, wh: b.h });
-          }
-          return selectNonOverlappingEdgeRelationLabels(ctx, reusableRelLabelCandidates2d, {
-            zoom: wb.zoom,
-            lang: wb.currentLang,
-            themeColors,
-            occupiedRects: occupied,
-          });
-        })();
+      : selectNonOverlappingEdgeRelationLabels(ctx, reusableRelLabelCandidates2d, {
+          zoom: wb.zoom,
+          lang: wb.currentLang,
+          themeColors,
+          occupiedRects: laidOutBadges.map(b => b.layout),
+          // At fit zoom, querying the viewport visits thousands of grid
+          // cells for a handful of labels. Query the padded pill instead.
+          intersectsCard(left, top, right, bottom) {
+            const cards = obstacleGrid2d.queryRect(left, top, right, bottom, reusableLocalObstacles2d);
+            return cards.some(b => left < b.x + b.w && right > b.x && top < b.y + b.h && bottom > b.y &&
+              isBoxVisible(b.x, b.y, b.w, b.h, edgeRoutes.viewRect2d));
+          },
+        });
 
   const glRuntime = getActiveCanvasGlRuntime();
   const gl = glRuntime?.getGlContext() ?? null;
@@ -1308,6 +1322,8 @@ export function drawWorkflowEdges2D(
     sharedCanvasGlyphPass.clearQueue();
   }
 
+  const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], RESTING_NEUTRAL_EDGE_HEX, 0.78);
+  const mainlineAccentHex = frame.blend("accent.primary");
   for (const item of preparedEdges2d) {
     const {
       e,
@@ -1334,12 +1350,7 @@ export function drawWorkflowEdges2D(
     const { edgeStyle } = frame;
     const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted, sceneEdgeCount);
 
-    const neutralWireHex = lerpHexColor(
-      frame.theme.tokens["ink.muted"],
-      RESTING_NEUTRAL_EDGE_HEX,
-      0.78,
-    );
-    const edgeColors = resolveBatchEdgeColors(item, touchesOtherDoc, frame.blend("accent.primary"), neutralWireHex, smoothHighlight);
+    const edgeColors = resolveBatchEdgeColors(item, touchesOtherDoc, mainlineAccentHex, neutralWireHex, smoothHighlight);
     const wireColor = edgeColors.midHex;
 
 

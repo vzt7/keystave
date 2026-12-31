@@ -203,6 +203,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
                 ? `#${b.node_id} (L${b.line_number}, PINNED)`
                 : `#${b.node_id} (L${b.line_number})`,
             count > 1 ? "MULTI" : "NODE",
+            { id: "canvas-node-selection" },
           );
         }
         return;

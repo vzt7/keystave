@@ -13,6 +13,40 @@ export { lerpHexColor } from "./theme/themeColor.ts";
 // Memoized CJK text wrapping cache in logical world units -> 100% eliminates zoom text jitter!
 const textWrapCache = new Map<string, string[]>();
 
+// At fit-to-view the screen can contain tens of thousands of dots. Tile a
+// single high-resolution cell with the same world-locked pitch and offset.
+const dotTiles = new WeakMap<CanvasRenderingContext2D, {
+  ink: string;
+  size: number;
+  pattern: CanvasPattern;
+}>();
+
+function fillDotGrid(
+  ctx: CanvasRenderingContext2D, w: number, h: number,
+  step: number, size: number, ox: number, oy: number, ink: string,
+) {
+  if (step > 12 || !ctx.createPattern || typeof document === "undefined") return false;
+  const pitch = 32;
+  const diameter = size * pitch / step;
+  let tile = dotTiles.get(ctx);
+  if (!tile || tile.ink !== ink || tile.size !== diameter) {
+    const cell = document.createElement("canvas");
+    cell.width = cell.height = pitch;
+    const dots = cell.getContext("2d");
+    if (!dots) return false;
+    dots.fillStyle = ink;
+    dots.fillRect(0, 0, diameter, diameter);
+    const pattern = ctx.createPattern(cell, "repeat");
+    if (!pattern?.setTransform) return false;
+    tile = { ink, size: diameter, pattern };
+    dotTiles.set(ctx, tile);
+  }
+  tile.pattern.setTransform({ a: step / pitch, d: step / pitch, e: ox, f: oy });
+  ctx.fillStyle = tile.pattern;
+  ctx.fillRect(ox, oy, w - ox, h - oy);
+  return true;
+}
+
 export function truncateTextToWidth(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -94,12 +128,14 @@ export function drawScreenBackdrop(
     const step = Math.max(4, worldStep * wb.zoom);
     const ox = ((wb.panX % step) + step) % step;
     const oy = ((wb.panY % step) + step) % step;
-    ctx.fillStyle = frame.blend("canvas.grid");
+    const ink = frame.blend("canvas.grid");
+    ctx.fillStyle = ink;
     if (pattern === "lines") {
       for (let x = ox; x < w; x += step) ctx.fillRect(x, 0, size, h);
       for (let y = oy; y < h; y += step) ctx.fillRect(0, y, w, size);
       return;
     }
+    if (fillDotGrid(ctx, w, h, step, size, ox, oy, ink)) return;
     for (let x = ox; x < w; x += step) {
       for (let y = oy; y < h; y += step) {
         ctx.fillRect(x, y, size, size);

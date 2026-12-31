@@ -8,7 +8,10 @@ import {
   drawWorkflowEdges2D,
   routeWorkflowEdges2D,
 } from "./workflow2d/edges2d.ts";
-import { drawWorkflowNodeCards2D } from "./workflow2d/nodeCards2d.ts";
+import { drawWorkflowNodeCards2D, workflowCardLod2D } from "./workflow2d/nodeCards2d.ts";
+import {
+  drawOverviewCards2D, drawOverviewWires2D, nextOverviewBatch, overviewSurface, prepareOverview2D,
+} from "./workflow2d/overview2d.ts";
 import { placeWorkflowNodes2D, prepareWorkflowScene2D } from "./workflow2d/scene2d.ts";
 import { drawWorkflowTerritories2D } from "./workflow2d/territories2d.ts";
 
@@ -35,6 +38,11 @@ export function render2DWorkflowScene(
   let territoryPass!: ReturnType<typeof drawWorkflowTerritories2D>;
   let edgeRoutes!: ReturnType<typeof routeWorkflowEdges2D>;
   let nodePass!: ReturnType<typeof drawWorkflowNodeCards2D>;
+  let visibleEdges = 0;
+  const lod = workflowCardLod2D(scene.CARD_W);
+  let overview = prepareOverview2D(ctx, scene, frame, lod, Boolean(activelyDraggedNodeId || activelyDraggedTerritoryId));
+  const destination = ctx;
+  if (overview) ctx = overviewSurface(destination);
   runScheduledCanvasPasses("2d", {
     territories2d: () => {
       territoryPass = drawWorkflowTerritories2D(
@@ -49,9 +57,24 @@ export function render2DWorkflowScene(
       markFramePhase("layout");
     },
     edges: () => {
-      edgeRoutes = routeWorkflowEdges2D(snap, scene, viewportW, viewportH);
+      const retained = overview && !overview.fresh;
+      edgeRoutes = routeWorkflowEdges2D(snap, scene, viewportW, viewportH, overview ? {
+        indices: retained ? overview.liveIndices : undefined, foreground: true,
+      } : undefined);
+      // Keep the last complete world layer throughout camera motion. Only
+      // the live wires need new routes until the camera settles.
+      const refresh = retained && overview?.order.length && wb.zoom === wb.targetZoom
+        ? routeWorkflowEdges2D(snap, scene, viewportW, viewportH, { indices: nextOverviewBatch(overview) })
+        : undefined;
       markFramePhase("route");
-      drawWorkflowEdges2D(snap, ctx, frame, animTick, edgeRoutes);
+      const cachedCount = overview && drawOverviewWires2D(overview, snap, ctx, frame, animTick, edgeRoutes, refresh);
+      if (cachedCount === null) {
+        overview = null;
+        drawWorkflowEdges2D(snap, ctx, frame, animTick, edgeRoutes);
+        visibleEdges = edgeRoutes.preparedEdges2d.length;
+      } else {
+        visibleEdges = cachedCount;
+      }
       markFramePhase("edges");
     },
     cards2d: () => {
@@ -59,7 +82,9 @@ export function render2DWorkflowScene(
       sharedCanvasHdrBloomPass.resolveHdrScene(getActiveCanvasGlRuntime()?.getGlContext() ?? null, {
         bloomIntensity: 0.26,
       });
-      nodePass = drawWorkflowNodeCards2D(
+      nodePass = overview ? drawOverviewCards2D(
+        overview, snap, ctx, frame, scene, territoryPass, lod, edgeRoutes.viewRect2d, viewportW, viewportH,
+      ) : drawWorkflowNodeCards2D(
         snap,
         ctx,
         frame,
@@ -68,13 +93,20 @@ export function render2DWorkflowScene(
         scene,
         territoryPass,
         activelyDraggedNodeId,
+        lod,
       );
+      if (ctx !== destination) {
+        destination.save();
+        destination.resetTransform();
+        destination.drawImage(ctx.canvas, 0, 0);
+        destination.restore();
+      }
       markFramePhase("nodes");
     },
   });
   setFrameSceneCounts(
     nodePass.visibleNodeCount,
-    edgeRoutes.preparedEdges2d.length,
+    visibleEdges,
     scene.filteredScene2d.renderableNodes.length,
     scene.filteredScene2d.renderableEdges.length,
     scene.sceneStatic.edgeBundles.length,

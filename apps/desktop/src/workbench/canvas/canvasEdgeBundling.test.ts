@@ -486,6 +486,26 @@ describe("edge pill centering, borderless styling & localization", () => {
     );
   });
 
+  it("queries the full padded relation pill against nearby cards at overview zoom", () => {
+    const { ctx } = createMockMeasureCtx();
+    const options = { zoom: 0.05, lang: "en" as const, themeColors: resolveEdgePillThemeColors() };
+    const candidate = { x: 100, y: 200, relation: "CAUSES", isNeg: false, isWhatIf: false, alpha: 1, priority: 20, orderIdx: 0 };
+    const [{ layout }] = selectNonOverlappingEdgeRelationLabels(ctx, [candidate], options);
+    const visited: number[][] = [];
+    const result = selectNonOverlappingEdgeRelationLabels(ctx, [candidate], {
+      ...options,
+      intersectsCard(...bounds) {
+        visited.push(bounds);
+        return true;
+      },
+    });
+    assert.equal(visited.length, 1);
+    const [left, top, right, bottom] = visited[0];
+    assert.ok(left < layout.wx && top < layout.wy);
+    assert.ok(right > layout.wx + layout.ww && bottom > layout.wy + layout.wh);
+    assert.equal(result.length, 0);
+  });
+
   it("de-conflicts overlapping relation labels by priority and keeps clear of bundle badges", () => {
     const { ctx } = createMockMeasureCtx();
     const colors = resolveEdgePillThemeColors();

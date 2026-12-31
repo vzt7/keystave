@@ -181,7 +181,8 @@ import {
   sculptureObstacleBounds3D,
   UniformSpatialGrid,
 } from "./spatialGrid.ts";
-import { sdfStyleInputs, stepFrameTheme } from "./theme/frameTheme.ts";
+import { resolveFrameTheme, sdfStyleInputs, stepFrameTheme } from "./theme/frameTheme.ts";
+import { drawScreenBackdrop } from "./drawPrimitives.ts";
 import { listCanvasThemes } from "./theme/themeRegistry.ts";
 import {
   FULL_SCENE_RENDER_LIMIT,
@@ -4837,6 +4838,134 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       },
     } as unknown as CanvasRenderingContext2D;
   }
+
+  it("keeps the tiled fallback backdrop in world coordinates and still draws without a pattern", () => {
+    const previous = { document: globalThis.document };
+    const camera = { panX: wb.panX, panY: wb.panY, zoom: wb.zoom };
+    const renderer = getCanvasRendererMode();
+    const ctx = buildP3MockCtx2D();
+    const transforms: DOMMatrix2DInit[] = [], fills: number[][] = [];
+    const theme = resolveFrameTheme("cosmos", "cosmos", 1);
+    const frame = { ...theme, backdrop2d: { ...theme.backdrop2d, pattern: "dots" as const, size: 1, spacing: 25 } };
+    const paint = () => drawScreenBackdrop(ctx, 80, 60, frame, "2d");
+    try {
+      setCanvasRendererMode("canvas2d");
+      const cell = { width: 0, height: 0, getContext: () => ({ fillRect() {} }) };
+      ctx.clearRect = () => {};
+      Object.assign(globalThis, { document: { createElement: () => cell } });
+      ctx.createPattern = () => ({ setTransform: (m = {}) => { transforms.push(m); } });
+      ctx.fillRect = (...args) => { fills.push(args); };
+      wb.zoom = 0.08;
+      wb.panX = -5;
+      wb.panY = 11;
+      paint();
+      assert.deepEqual(transforms[0], { a: 8 / cell.width, d: 8 / cell.height, e: 3, f: 3 });
+      assert.deepEqual(fills.at(-1), [3, 3, 77, 57]);
+      wb.panY += 2;
+      paint();
+      assert.equal(transforms.at(-1)?.f, 5);
+      wb.zoom = 0.06;
+      ctx.createPattern = () => null;
+      fills.length = 0;
+      paint();
+      assert.deepEqual(fills[1], [1, 1, 1, 1]);
+      assert.deepEqual(fills[2], [1, 7, 1, 1]);
+    } finally {
+      setCanvasRendererMode(renderer);
+      Object.assign(globalThis, previous);
+      Object.assign(wb, camera);
+    }
+  });
+
+  it("composites complete 2D overview layers, with live ports and current viewport picking", () => {
+    const previous = { document: globalThis.document, window: globalThis.window };
+    const camera = {
+      panX: wb.panX, panY: wb.panY, zoom: wb.zoom, targetZoom: wb.targetZoom,
+      activeLayoutAlgo: wb.activeLayoutAlgo, hoveredNodeId: wb.hoveredNodeId,
+      lastFrameDt: wb.lastFrameDt,
+    };
+    const renderer = getCanvasRendererMode();
+    const snap = buildP3TestSnapshot(90, 2005);
+    const ctx = buildP3MockCtx2D();
+    const blits: HTMLCanvasElement[] = [];
+    const wires = new Map<HTMLCanvasElement, number>();
+    const rims = new Map<HTMLCanvasElement, number[]>();
+    const canvas = () => {
+      const layer = buildP3MockCtx2D();
+      const widths: number[] = [];
+      rims.set(layer.canvas, widths);
+      // The backing surface can sample more densely than the displayed camera.
+      layer.getTransform = () => ({ a: 0.1 } as DOMMatrix);
+      layer.stroke = () => { widths.push(layer.lineWidth * 0.1); };
+      layer.clearRect = () => { wires.set(layer.canvas, 0); };
+      layer.bezierCurveTo = () => { wires.set(layer.canvas, (wires.get(layer.canvas) ?? 0) + 1); };
+      Object.assign(layer.canvas, { getContext: () => layer });
+      return layer.canvas;
+    };
+    try {
+      setHeadlessTestSnapshot(snap as never, { viewMode: "2d" });
+      resetSceneStaticCache();
+      resetLodAlphaState();
+      setCanvasRendererMode("canvas2d");
+      wb.activeLayoutAlgo = "dag_layered";
+      wb.hoveredNodeId = null;
+      wb.lastFrameDt = 1 / 30;
+      wb.zoom = 0.04;
+      wb.targetZoom = 0.05;
+      wb.panX = wb.panY = 100;
+      ctx.drawImage = image => { blits.push(image as HTMLCanvasElement); };
+      Object.assign(globalThis, { document: { createElement: canvas, getElementById: () => ({}) }, window: { devicePixelRatio: 1 } });
+      const theme = resolveFrameTheme("cosmos", "cosmos", 1);
+      const render = () => {
+        blits.length = 0;
+        ctx.globalAlpha = 1;
+        render2DWorkflowScene(ctx, theme, 0, null, 1440, 900);
+        return blits[0];
+      };
+      const first = render();
+      assert.equal(wires.get(first), snap.scene.edges.length);
+      const strokes = rims.get(blits[1]!)!;
+      assert.ok(strokes.filter(width => width >= 0.6 && width <= 1).length >= snap.scene.nodes.length,
+        "minimal card rims must survive projection from a downsampled software layer");
+      assert.equal(wb.renderedNodeHitBoxes.length, snap.scene.nodes.length);
+      wb.zoom = 0.048;
+      assert.equal(render(), first);
+      wb.panX = -1e6;
+      assert.equal(render(), first);
+      assert.equal(wb.renderedNodeHitBoxes.length, 0);
+      wb.panX = 100;
+      wb.targetZoom = wb.zoom;
+      let current = first;
+      for (let i = 0; i < 20 && first === current; i++) {
+        current = render();
+        assert.equal(wires.get(current), snap.scene.edges.length, "no partially refreshed layer");
+      }
+      assert.notEqual(current, first);
+      const restingOrder = wb.renderedNodeHitBoxes.map(b => b.node_id);
+      const resting = wb.renderedNodeHitBoxes.find(b => b.node_id === "p3-n1")!;
+      wb.hoveredNodeId = resting.node_id;
+      const hovered = render();
+      const incident = snap.scene.edges.filter(e => e.source_id === "#p3-n1" || e.target_id === "#p3-n1");
+      assert.equal(wires.get(hovered), snap.scene.edges.length - incident.length);
+      assert.equal(render(), hovered);
+      assert.equal(wb.renderedNodeHitBoxes.length, snap.scene.nodes.length);
+      assert.ok(wb.renderedNodeHitBoxes.find(b => b.node_id === "p3-n1")!.wy < resting.wy);
+      assert.equal(wb.renderedNodeHitBoxes.at(-1)?.node_id, resting.node_id);
+      wb.hoveredNodeId = null;
+      for (let i = 0; i < 84; i++) current = render();
+      assert.deepEqual(wb.renderedNodeHitBoxes.map(b => b.node_id), restingOrder, "restore overlapping cards' pick order");
+      assert.equal(wires.get(current), snap.scene.edges.length, "faded wires rejoin the complete static layer");
+      wb.zoom = 0.25;
+      assert.equal(render(), undefined, "the next LOD must use the vector pass");
+    } finally {
+      Object.assign(globalThis, previous);
+      Object.assign(wb, camera);
+      setCanvasRendererMode(renderer);
+      setHeadlessTestSnapshot(null);
+      resetLodAlphaState();
+      resetSceneStaticCache();
+    }
+  });
 
   it("stops orphaned temporal pulses while allowing both 2D and 3D timeline exits to finish", () => {
     const branch = "what-if/alt";

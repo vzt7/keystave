@@ -264,6 +264,7 @@ export function selectNonOverlappingEdgeRelationLabels(
     lang: LangCode;
     themeColors: Pick<EdgePillThemeColors, "primaryTextColor" | "bodyTextColor">;
     occupiedRects?: ReadonlyArray<EdgePillRect>;
+    intersectsCard?: (left: number, top: number, right: number, bottom: number) => boolean;
     padPx?: number;
   },
 ): LaidOutEdgeRelationLabel[] {
@@ -289,6 +290,9 @@ export function selectNonOverlappingEdgeRelationLabels(
       height: EDGE_REL_LABEL_H,
       zoom: opts.zoom,
     });
+    if (opts.intersectsCard?.(
+      layout.wx - pad, layout.wy - pad, layout.wx + layout.ww + pad, layout.wy + layout.wh + pad,
+    )) continue;
     let collides = false;
     for (let j = 0; j < occupied.length; j++) {
       if (rectsOverlap(layout, occupied[j]!, pad)) {

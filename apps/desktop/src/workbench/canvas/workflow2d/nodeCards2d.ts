@@ -43,6 +43,14 @@ import {
 import type { WorkflowScene2D } from "./scene2d.ts";
 import type { WorkflowTerritoryPass2D } from "./territories2d.ts";
 
+export function workflowCardLod2D(width: number) {
+  return stepLodDetailAlphas(
+    "card-2d::base",
+    resolve2DCardLodTier(wb.zoom, width, false),
+    wb.lastFrameDt,
+  );
+}
+
 /** Draws node cards in layer order and publishes node / chip / swimlane hit boxes. */
 export function drawWorkflowNodeCards2D(
   snap: RuntimeSnapshot,
@@ -53,6 +61,8 @@ export function drawWorkflowNodeCards2D(
   scene: WorkflowScene2D,
   territoryPass: WorkflowTerritoryPass2D,
   activelyDraggedNodeId: string | null = null,
+  baseCardLodAlphas = workflowCardLod2D(scene.CARD_W),
+  captureAll = false,
 ) {
   const {
     CARD_H,
@@ -76,11 +86,6 @@ export function drawWorkflowNodeCards2D(
   const headerFill =
     card.headerBand <= 0.001 ? "rgba(0, 0, 0, 0)" : cardFill(lerpHexColor(cardHex, cardRaisedHex, card.headerBand));
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
-  const baseCardLodAlphas = stepLodDetailAlphas(
-    "card-2d::base",
-    resolve2DCardLodTier(wb.zoom, CARD_W, false),
-    wb.lastFrameDt,
-  );
   // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
@@ -102,7 +107,7 @@ export function drawWorkflowNodeCards2D(
       isActivelyDragged: activelyDraggedNodeId === cleanId,
     });
     if (
-      forceKeep ||
+      captureAll || forceKeep ||
       isRectOverlapping(item.wx, item.wy, item.wx + CARD_W, item.wy + CARD_H, viewRect2d)
     ) {
       visibleWorkflowEntries.push(pair);
@@ -125,11 +130,17 @@ export function drawWorkflowNodeCards2D(
       };
     },
   );
-  const renderCompleteScene = orderedWorkflowEntries.length <= FULL_SCENE_RENDER_LIMIT;
+  const renderCompleteScene = captureAll || orderedWorkflowEntries.length <= FULL_SCENE_RENDER_LIMIT;
 
   const glRuntime = getActiveCanvasGlRuntime();
   const gl = glRuntime?.getGlContext() ?? null;
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  // At overview scale a one-world-unit rim can cover less than a tenth of a
+  // pixel, then fade a second time as the cached surface is projected. Use
+  // the scale of the surface being painted, independent of camera animation.
+  const overviewRim = !gl && baseCardLodAlphas.reducedAlpha < 1
+    ? 0.85 / (ctx.getTransform?.().a || wb.zoom * dpr || 1)
+    : 0;
   const flushGlCardBatch = () => {
     if (!gl) return;
     const flushParams = {
@@ -402,11 +413,12 @@ export function drawWorkflowNodeCards2D(
       : undefined;
     const ringAccent = ringDec ? (ringDec.ring?.colorHex ?? ringDec.colorHex ?? accent) : null;
     const ringDashed = Boolean(ringDec?.ring?.dashed);
+    const minRim = Math.min(overviewRim, drawH * 0.12) * (1 - cardLodAlphas.reducedAlpha);
     if (nodeBranchToken.isWhatIf && !isOtherDoc) {
       ctx.save();
       ctx.setLineDash(nodeBranchToken.dashPattern2d);
       ctx.strokeStyle = hexToRgba(nodeBranchToken.accentHex, 0.72 + item.emphMix * 0.28);
-      ctx.lineWidth = 1.2 + item.emphMix * 0.75;
+      ctx.lineWidth = Math.max(minRim, 1.2 + item.emphMix * 0.75);
       drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
       ctx.stroke();
       ctx.restore();
@@ -428,7 +440,7 @@ export function drawWorkflowNodeCards2D(
               : item.effectiveStatus === "falsified" || item.effectiveStatus === "stale"
                 ? hexToRgba(accent, 0.56)
                 : `rgba(255, 255, 255, ${(card.borderAlpha + 0.065 + item.nodeWeight * 0.12).toFixed(3)})`;
-      ctx.lineWidth = 1 + item.nodeWeight * 0.38 + item.emphMix * 0.75;
+      ctx.lineWidth = Math.max(minRim, 1 + item.nodeWeight * 0.38 + item.emphMix * 0.75);
       drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
       ctx.stroke();
       ctx.restore();

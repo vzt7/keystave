@@ -224,40 +224,23 @@ fn default_base_url() -> String {
 
 impl Vault {
     pub fn set_router_config(&mut self, router: RouterSection) -> Result<()> {
-        self.config.router = router.clone();
-        Self::write_router_config_to_root(&self.root, &self.config.vault, &router)
+        self.check_writable()?;
+        Self::write_router_config_to_root(&self.root, &self.config.vault, &router)?;
+        self.config.router = router;
+        Ok(())
     }
 
     /// Writes a non-secret per-project `[router]` override to `<project_dir>/.keystave/config.toml`
     /// without ever creating or writing a secret store inside the project directory.
     pub fn set_project_router_override(&mut self, mut router: RouterSection) -> Result<()> {
-        router.api_key.clear();
-        self.config.router = router.clone();
+        self.check_writable()?;
         let ks_dir = self.root.join(".keystave");
-        let config_path = ks_dir.join("config.toml");
-        let existing = fs::read_to_string(&config_path)
-            .ok()
-            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
-        let (schema, vault, mcp, agent) = match existing {
-            Some(cfg) => (cfg.schema, cfg.vault, cfg.mcp, cfg.agent),
-            None => (
-                PROJECT_CONFIG_SCHEMA,
-                self.config.vault.clone(),
-                McpSection::default(),
-                AgentSection::default(),
-            ),
-        };
-        Self::write_sanitized_config_file_in_ks_dir(
-            &ks_dir,
-            &VaultConfigFile {
-                schema,
-                vault,
-                router,
-                project_api_keys: std::collections::BTreeMap::new(),
-                mcp,
-                agent,
-            },
-        )
+        let mut cfg = Self::read_config_for_update_in_ks_dir(&ks_dir)?;
+        router.api_key.clear();
+        cfg.router = router;
+        Self::write_sanitized_config_file_in_ks_dir(&ks_dir, &cfg)?;
+        self.config.router = cfg.router;
+        Ok(())
     }
 
     pub fn read_router_config_from_root(root: &Path) -> RouterSection {
@@ -350,6 +333,10 @@ impl Vault {
         vault_section: &VaultSection,
         router: &RouterSection,
     ) -> Result<()> {
+        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
+        if !ks_dir.join("config.toml").try_exists()? {
+            cfg.vault = vault_section.clone();
+        }
         // Migrate any legacy plaintext secrets in `config.toml` before rewriting it.
         secrets::migrate_legacy_secrets_in_ks_dir(ks_dir)?;
         // Only write to the dedicated secret store when a key is supplied or a store already
@@ -359,30 +346,8 @@ impl Vault {
                 bundle.set_global_api_key(&router.api_key);
             })?;
         }
-        let config_path = ks_dir.join("config.toml");
-        let existing = fs::read_to_string(&config_path)
-            .ok()
-            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
-        let (schema, vault, mcp, agent) = match existing {
-            Some(cfg) => (cfg.schema, cfg.vault, cfg.mcp, cfg.agent),
-            None => (
-                PROJECT_CONFIG_SCHEMA,
-                vault_section.clone(),
-                McpSection::default(),
-                AgentSection::default(),
-            ),
-        };
-        Self::write_sanitized_config_file_in_ks_dir(
-            ks_dir,
-            &VaultConfigFile {
-                schema,
-                vault,
-                router: router.clone(),
-                project_api_keys: std::collections::BTreeMap::new(),
-                mcp,
-                agent,
-            },
-        )
+        cfg.router = router.clone();
+        Self::write_sanitized_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
     pub fn read_project_api_key_from_ks_dir(ks_dir: &Path, project_id: &str) -> Option<String> {
@@ -674,17 +639,53 @@ impl Vault {
         Self::write_sanitized_config_file_in_ks_dir(&ks_dir, &cfg)
     }
 
-    fn read_config_for_update_in_ks_dir(ks_dir: &Path) -> Result<VaultConfigFile> {
-        let config_path = ks_dir.join("config.toml");
-        match fs::read_to_string(&config_path) {
-            Ok(raw) => Ok(toml::from_str::<VaultConfigFile>(&raw)?),
+    pub(super) fn read_current_config(ks_dir: &Path) -> Result<VaultConfigFile> {
+        match fs::read_to_string(ks_dir.join("config.toml")) {
+            Ok(raw) => {
+                if let Ok(config) = toml::from_str(&raw) {
+                    return Ok(config);
+                }
+                // A newer version may have changed the types of known settings.
+                // Preserve its read-only marker without interpreting those values.
+                #[derive(Deserialize)]
+                struct Header {
+                    schema: u32,
+                }
+                if let Ok(header) = toml::from_str::<Header>(&raw) {
+                    if header.schema > PROJECT_CONFIG_SCHEMA {
+                        let mut safe: VaultConfigFile =
+                            toml::from_str(templates::DEFAULT_CONFIG_TOML)?;
+                        safe.schema = header.schema;
+                        return Ok(safe);
+                    }
+                }
+                Err(KeystaveError::InvalidInput(
+                    "Unable to read the configuration; check config.toml".into(),
+                ))
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                Ok(toml::from_str::<VaultConfigFile>(
-                    templates::DEFAULT_CONFIG_TOML,
-                )?)
+                Ok(toml::from_str(templates::DEFAULT_CONFIG_TOML)?)
             }
             Err(err) => Err(err.into()),
         }
+    }
+
+    pub(super) fn check_config_write(ks_dir: &Path, cfg: &VaultConfigFile) -> Result<()> {
+        if cfg.schema > PROJECT_CONFIG_SCHEMA {
+            return Err(Self::newer_format_error());
+        }
+        if crate::projects::has_project_vault_markers(ks_dir) {
+            if let Some(root) = ks_dir.parent() {
+                Self::ensure_project_format_writable(root)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_config_for_update_in_ks_dir(ks_dir: &Path) -> Result<VaultConfigFile> {
+        let cfg = Self::read_current_config(ks_dir)?;
+        Self::check_config_write(ks_dir, &cfg)?;
+        Ok(cfg)
     }
 
     fn write_config_file_in_ks_dir(ks_dir: &Path, cfg: &VaultConfigFile) -> Result<()> {
@@ -698,13 +699,135 @@ impl Vault {
         ks_dir: &Path,
         cfg: &VaultConfigFile,
     ) -> Result<()> {
+        Self::check_config_write(ks_dir, cfg)?;
+        let path = ks_dir.join("config.toml");
+        // Keep extensions from the latest disk document, including nested
+        // fields. Remove legacy credentials and optional fields omitted by serde.
+        let mut current: toml::Table = match fs::read_to_string(&path) {
+            Ok(raw) => {
+                let existing: VaultConfigFile = toml::from_str(&raw)?;
+                if existing.schema > PROJECT_CONFIG_SCHEMA {
+                    return Err(Self::newer_format_error());
+                }
+                toml::from_str(&raw)?
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(err) => return Err(err.into()),
+        };
+        // Old clients could append plaintext keys after any table header.
+        // The resulting TOML places them inside that last table.
+        strip_legacy_credentials(&mut current);
+        for (section, keys) in [
+            ("router", &["api_key_env"][..]),
+            ("mcp", &["permission"][..]),
+            ("agent", &["permission"][..]),
+        ] {
+            if let Some(table) = current.get_mut(section).and_then(toml::Value::as_table_mut) {
+                for key in keys {
+                    table.remove(*key);
+                }
+                if table.is_empty() {
+                    current.remove(section);
+                }
+            }
+        }
+        for (key, value) in toml::Table::try_from(cfg)? {
+            if let (Some(toml::Value::Table(previous)), toml::Value::Table(fields)) =
+                (current.get_mut(&key), &value)
+            {
+                previous.extend(fields.clone());
+            } else {
+                current.insert(key, value);
+            }
+        }
         if crate::projects::resolve_keystave_home_dir().is_some_and(|home| home == ks_dir) {
             ensure_private_dir(ks_dir)?;
         } else {
             fs::create_dir_all(ks_dir)?;
         }
-        let serialized = toml::to_string_pretty(cfg)?;
+        let serialized = toml::to_string_pretty(&current)?;
         write_private_file_atomic(&ks_dir.join("config.toml"), serialized.as_bytes())?;
         Ok(())
+    }
+}
+
+fn strip_legacy_credentials(table: &mut toml::Table) {
+    fn visit(value: &mut toml::Value) {
+        match value {
+            toml::Value::Table(fields) => strip_legacy_credentials(fields),
+            toml::Value::Array(values) => values.iter_mut().for_each(visit),
+            _ => {}
+        }
+    }
+    for key in ["api_key", "http_token", "project_api_keys"] {
+        table.remove(key);
+    }
+    for (_, value) in table.iter_mut() {
+        visit(value);
+    }
+}
+
+#[cfg(test)]
+mod preservation_tests {
+    use super::*;
+
+    #[test]
+    fn update_preserves_unknown_values_and_strips_retired_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut vault = Vault::init_bare(tmp.path()).unwrap();
+        let file = tmp.path().join(".keystave/config.toml");
+        fs::write(
+            &file,
+            r#"schema = 1
+extra = ["a", "b"]
+api_key = "legacy-root"
+[vault]
+ext = 123
+api_key = "legacy-appended"
+[router]
+api_key = "legacy-only"
+api_key_env = "RETIRED"
+extra = { nested = true }
+[project_api_keys]
+p = "legacy-project"
+[mcp]
+http_token = "legacy-mcp"
+field = 4.5
+[agent]
+flag = false
+[future]
+v = 42
+profiles = [{ api_key = "legacy-inline", label = "keep" }]
+"#,
+        )
+        .unwrap();
+        vault
+            .set_project_router_override(RouterSection {
+                model: "offline".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let raw = fs::read_to_string(&file).unwrap();
+        let after: toml::Value = toml::from_str(&raw).unwrap();
+        assert_eq!(after["extra"][1].as_str(), Some("b"));
+        assert_eq!(after["router"]["model"].as_str(), Some("offline"));
+        assert_eq!(after["router"]["extra"]["nested"].as_bool(), Some(true));
+        assert_eq!(after["vault"]["ext"].as_integer(), Some(123));
+        assert_eq!(after["mcp"]["field"].as_float(), Some(4.5));
+        assert_eq!(after["agent"]["flag"].as_bool(), Some(false));
+        assert_eq!(after["future"]["v"].as_integer(), Some(42));
+        assert_eq!(
+            after["future"]["profiles"][0]["label"].as_str(),
+            Some("keep")
+        );
+        assert!(!raw.contains("legacy") && !raw.contains("RETIRED"));
+        for invalid in ["schema = 999", "bad = ["] {
+            fs::write(&file, invalid).unwrap();
+            assert!(vault
+                .set_project_router_override(RouterSection::default())
+                .is_err());
+            assert_eq!(vault.config.router.model, "offline");
+            assert_eq!(fs::read_to_string(&file).unwrap(), invalid);
+        }
     }
 }

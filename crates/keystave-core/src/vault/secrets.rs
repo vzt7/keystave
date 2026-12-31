@@ -1680,6 +1680,7 @@ fn migrate_legacy_secrets_with_provider(
         });
     }
 
+    Vault::check_config_write(ks_dir, &parsed)?;
     let mut bundle =
         read_secret_bundle_with_provider(ks_dir, policy, provider)?.unwrap_or_default();
     if bundle.global_api_key.is_none() && has_legacy_global {

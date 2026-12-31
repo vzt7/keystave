@@ -232,6 +232,10 @@ impl WorkbenchController {
         let typed_key = api_key.map(str::trim).filter(|k| !k.is_empty());
         let validated_env = api_key_env.map(validate_api_key_env_name).transpose()?;
 
+        if scope == "project" {
+            self.require_vault()?;
+            self.ensure_project_writable()?;
+        }
         let is_distinct_project = self
             .vault
             .as_ref()

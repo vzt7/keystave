@@ -750,3 +750,67 @@ track: ops
         assert!(ro_vault.clear_mutation_log().is_err());
     }
 }
+
+#[test]
+fn future_mode_header_does_not_depend_on_legacy_kind_decoding() {
+    use super::Vault;
+    let temp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(temp.path()).unwrap();
+    let mode = temp.path().join(".keystave/modes/decision_os.yml");
+    let future = "---\n# future document\nkinds: 17\nschema: 99\n";
+    std::fs::write(&mode, future).unwrap();
+    assert!(v.is_read_only_newer_format());
+    assert!(v.create_source_document("sources/test.md", "test").is_err());
+    assert_eq!(std::fs::read_to_string(mode).unwrap(), future);
+    assert!(!temp.path().join("test.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_moved_live_vault_cannot_write_alongside_a_replacement_index() {
+    use super::Vault;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let mut v = Vault::init_bare(&root).unwrap();
+    std::fs::rename(&root, temp.path().join("moved")).unwrap();
+    let replacement = Vault::init_bare(&root).unwrap();
+    assert!(v
+        .create_source_document("sources/wrong.md", "test")
+        .is_err());
+    assert!(!root.join("wrong.md").exists());
+    assert!(!replacement.is_read_only_newer_format());
+}
+
+#[test]
+fn layout_after_external_upgrade_is_computed_without_updating_the_index() {
+    use super::Vault;
+    let temp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init(temp.path()).unwrap();
+    v.db()
+        .connection()
+        .execute_batch("PRAGMA user_version = 99")
+        .unwrap();
+    let before = v.db().connection().total_changes();
+    let scene = v.compute_layout(true, true).unwrap();
+    assert!(!scene.nodes.is_empty());
+    assert_eq!(v.db().connection().total_changes(), before);
+}
+
+#[test]
+fn an_incompatible_future_router_still_opens_as_read_only() {
+    use super::Vault;
+    let temp = tempfile::tempdir().unwrap();
+    let mut v = Vault::init_bare(temp.path()).unwrap();
+    let path = temp.path().join(".keystave/config.toml");
+    let future = "schema = 99\n[router]\nmodel = { id = 'new' }\n";
+    std::fs::write(&path, future).unwrap();
+    assert!(v.is_read_only_newer_format());
+    assert!(v
+        .create_source_document("sources/blocked.md", "blocked")
+        .is_err());
+    drop(v);
+    assert!(Vault::open(temp.path())
+        .unwrap()
+        .is_read_only_newer_format());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), future);
+}

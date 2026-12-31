@@ -927,6 +927,8 @@ impl WorkbenchController {
             )?;
             staged_versions.push(keystave_core::vault::source_tree_hash(&temp)?);
         }
+        // Copying a large tree can outlive an upgrade by another instance.
+        self.ensure_project_writable()?;
         fs::create_dir_all(&dest_dir)?;
         for (index, (_, name, dst)) in plan.iter().enumerate() {
             if let Err(err) = keystave_core::vault::rename_new(&stage.path().join(name), dst) {

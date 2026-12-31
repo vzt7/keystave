@@ -54,6 +54,16 @@ pub struct GraphDb {
 }
 
 impl GraphDb {
+    /// Check sidecar writers without opening or migrating the graph for writing.
+    pub(crate) fn check_file_version(path: &Path) -> Result<()> {
+        if path.try_exists()? {
+            let conn =
+                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            schema::writable_version(&conn)?;
+        }
+        Ok(())
+    }
+
     pub fn open(sqlite_path: &Path) -> Result<Self> {
         let mut db = Self::connect(sqlite_path)?;
         if !db.read_only_newer_version && db.needs_index_rebuild()? {

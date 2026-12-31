@@ -10,7 +10,7 @@ use super::paths::{
     atomic_write_string, ensure_managed_keystave_gitignore, write_if_missing,
     write_private_if_missing,
 };
-use super::{scan_source_tree, Vault, VaultConfigFile};
+use super::{scan_source_tree, Vault};
 
 impl Vault {
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
@@ -37,6 +37,9 @@ impl Vault {
         fs::create_dir_all(&raw_root)?;
         let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
         let ks_dir = root.join(".keystave");
+        if ks_dir.try_exists()? {
+            Self::ensure_project_format_writable(&root)?;
+        }
         let modes_dir = ks_dir.join("modes");
         let themes_dir = ks_dir.join("themes");
         let principles_dir = ks_dir.join("principles");
@@ -101,6 +104,7 @@ impl Vault {
         if target.exists() {
             return Ok(());
         }
+        Self::ensure_project_format_writable(root)?;
         if let Some(yaml) = Self::library_mode_snapshot(root, mode_id, home_dir)? {
             atomic_write_string(&target, &yaml)?;
         }
@@ -144,13 +148,7 @@ impl Vault {
             return Err(KeystaveError::VaultNotInitialized(root));
         }
 
-        let config_path = ks_dir.join("config.toml");
-        let config: VaultConfigFile = if config_path.exists() {
-            let raw = fs::read_to_string(&config_path)?;
-            toml::from_str(&raw)?
-        } else {
-            toml::from_str(templates::DEFAULT_CONFIG_TOML)?
-        };
+        let config = Self::read_current_config(&ks_dir)?;
 
         let db = if Self::project_uses_newer_format(&root, &config) {
             GraphDb::read_only_projection()?
@@ -159,6 +157,12 @@ impl Vault {
         };
 
         let mut vault = Self {
+            #[cfg(unix)]
+            graph_identity: if db.is_read_only_newer_version() {
+                None
+            } else {
+                Some(Self::graph_file_identity(&root)?)
+            },
             root,
             config,
             db,

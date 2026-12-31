@@ -52,6 +52,11 @@ pub use types::{
 pub use what_if::WhatIfTarget;
 
 pub struct Vault {
+    // A moved project can leave a valid connection to a different database.
+    // Never write files beside a replacement index through that connection.
+    #[cfg(unix)]
+    graph_identity: Option<(u64, u64)>,
+
     pending_files: Option<batch::FileBatch>,
     // A different client can commit different proof decisions without
     // changing either the Markdown or the indexed proof format.
@@ -81,19 +86,55 @@ impl Vault {
             .unwrap_or(&config.vault.default_mode)
     }
 
+    #[cfg(unix)]
+    fn graph_file_identity(root: &Path) -> Result<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(root.join(".keystave/graph.sqlite"))?;
+        Ok((meta.dev(), meta.ino()))
+    }
+
     /// Whether any project persistence artifact (`graph.sqlite`, `project.json`, `config.toml`, or
     /// the active `.keystave/modes/<id>.yml`) declares a format/schema version higher than this build.
     pub fn is_read_only_newer_format(&self) -> bool {
-        self.db.is_read_only_newer_version()
-            || Self::project_uses_newer_format(&self.root, &self.config)
+        self.check_writable().is_err()
+    }
+
+    /// Sidecar writers (settings, sessions, plugins) have no live Vault. Never
+    /// initialize a missing graph, run migrations or touch Markdown to check it.
+    pub fn ensure_project_format_writable(root: &Path) -> Result<()> {
+        Self::check_current_files(root)?;
+        GraphDb::check_file_version(&root.join(".keystave/graph.sqlite"))
+    }
+
+    fn newer_format_error() -> KeystaveError {
+        KeystaveError::InvalidInput(
+            "Project was written by a newer version of Keystave and is opened read-only; upgrade Keystave to modify it.".into(),
+        )
+    }
+
+    fn check_current_files(root: &Path) -> Result<()> {
+        let config = Self::read_current_config(&root.join(".keystave"))?;
+        if Self::project_uses_newer_format(root, &config) {
+            return Err(Self::newer_format_error());
+        }
+        Ok(())
     }
 
     pub(crate) fn project_uses_newer_format(root: &Path, config: &VaultConfigFile) -> bool {
         let meta = crate::projects::read_project_metadata(root);
         config.schema > PROJECT_CONFIG_SCHEMA
-            || meta["keystave"]["format"]
-                .as_u64()
-                .is_some_and(|version| version > u64::from(PROJECT_FORMAT))
+            || (!meta.is_object()
+                && root
+                    .join(".keystave/project.json")
+                    .try_exists()
+                    .unwrap_or(true))
+            || meta.get("keystave").is_some_and(|header| {
+                !header.is_object()
+                    || header.get("format").is_some_and(|v| {
+                        v.as_u64()
+                            .is_none_or(|version| version > u64::from(PROJECT_FORMAT))
+                    })
+            })
             || Self::mode_uses_newer_schema(root, Self::project_mode(&meta, config))
     }
 
@@ -111,17 +152,35 @@ impl Vault {
             {
                 return version > crate::MODE_SCHEMA;
             }
+            // A newer schema may also change the shape of kinds. Its header
+            // must work independently of the full, potentially older decoder.
+            #[derive(serde::Deserialize)]
+            struct Header {
+                schema: u64,
+            }
+            if let Ok(header) = serde_yaml::from_str::<Header>(&raw) {
+                if header.schema > u64::from(crate::MODE_SCHEMA) {
+                    return true;
+                }
+            }
         }
         ModeSchema::load_from_vault(root, id).is_ok_and(|schema| schema.read_only_newer_schema)
     }
 
     pub(super) fn check_writable(&self) -> Result<()> {
-        if self.is_read_only_newer_format() {
+        if self.db.is_read_only_newer_version() {
+            return Err(Self::newer_format_error());
+        }
+        #[cfg(unix)]
+        if self.graph_identity != Some(Self::graph_file_identity(&self.root)?) {
             return Err(KeystaveError::InvalidInput(
-                "Project was written by a newer version of Keystave and is opened read-only; upgrade Keystave to modify it.".to_string(),
+                "Project database was replaced. Reopen the project before writing.".into(),
             ));
         }
-        Ok(())
+        #[cfg(not(unix))]
+        GraphDb::check_file_version(&self.root.join(".keystave/graph.sqlite"))?;
+        self.db.check_index_version()?;
+        Self::check_current_files(&self.root)
     }
 
     pub fn active_mode_schema(&mut self) -> Result<ModeSchema> {

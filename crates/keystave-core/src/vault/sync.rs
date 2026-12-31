@@ -404,6 +404,9 @@ impl Vault {
     ) -> Result<crate::layout::SceneLayout> {
         self.refresh_external_projection()?;
         let mode_schema = self.active_mode_schema()?;
+        // A view refresh stays available when an open project has just been
+        // upgraded, but its cached coordinates must not touch that database.
+        let persist_to_sqlite = persist_to_sqlite && !self.is_read_only_newer_format();
         self.db
             .compute_scene_layout(&mode_schema, include_what_if_branches, persist_to_sqlite)
     }

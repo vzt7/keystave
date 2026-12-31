@@ -106,6 +106,8 @@ When a note changes in a way that conflicts with an earlier decision, Auto-extra
 
 ## Files, offline work, and long notes
 
+**Opening an older app.** If the project uses a newer format, update Keystave before editing it. Settings for an incompatible plugin file stay temporary. If an active directory has moved, open its new location before using Undo. In the CLI, `keystave undo --vault /path/to/project` targets that directory explicitly.
+
 Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios and a search index you can rebuild. You can still use your editor, Git and backups.
 
 Extraction saves each topic as a separate Markdown file under `.keystave/cases/`. One note can contribute to several topics and multiple notes can share a topic. Original notes and manually created cases stay intact. Existing points keep their IDs and files, including older points in `.keystave/cases/organized-notes.md`. An upgrade alone does not resend those notes. Missing sources, manually edited nodes and uncertain matches may need review. A point can remain visible while a disputed causal link is inactive.

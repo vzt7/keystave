@@ -69,6 +69,7 @@ pub fn write_project_meta_preserving_extra(
     mode: &str,
     description: &str,
 ) -> anyhow::Result<()> {
+    crate::Vault::ensure_project_format_writable(project_root)?;
     let ks_dir = project_root.join(".keystave");
     fs::create_dir_all(&ks_dir)?;
     let meta_path = ks_dir.join("project.json");

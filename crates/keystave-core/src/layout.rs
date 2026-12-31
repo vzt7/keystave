@@ -195,6 +195,9 @@ impl GraphDb {
             rusqlite::TransactionBehavior::Deferred
         };
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, behavior)?;
+        if persist_to_sqlite {
+            self.check_index_version()?;
+        }
         let project_revision = self.project_revision()?;
 
         let mut case_tracks: HashMap<String, String> = HashMap::new();

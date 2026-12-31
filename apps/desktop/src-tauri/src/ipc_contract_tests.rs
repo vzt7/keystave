@@ -1171,6 +1171,94 @@ fn read_only_projects_reject_creates_trash_and_imports_before_touching_disk() {
 }
 
 #[test]
+fn live_and_reopened_projects_block_all_four_newer_formats_before_side_effects() {
+    use keystave_core::Vault;
+    for marker in ["project", "config", "mode", "graph"] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("vault");
+        let home = tmp.path().join("host");
+        let ks = root.join(".keystave");
+        let input = tmp.path().join("input.md");
+        fs::write(&input, "import").unwrap();
+        let other = Vault::init(&root).unwrap();
+        let open = || TauriHostBridge::open_workspace(home.clone(), Some(&root), 640, 360).unwrap();
+        let live = open();
+        let config = ks.join("config.toml");
+        let initial = fs::read_to_string(&config).unwrap();
+        fs::write(&config, format!("{initial}\n[future]\nretain=true\n")).unwrap();
+        match marker {
+            "project" => {
+                let file = ks.join("project.json");
+                let mut meta: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+                meta["keystave"]["format"] = json!(99);
+                fs::write(file, meta.to_string()).unwrap();
+            }
+            "config" => {
+                let data = fs::read_to_string(&config)
+                    .unwrap()
+                    .replace("schema = 1", "schema = 99");
+                fs::write(&config, data).unwrap();
+            }
+            "mode" => {
+                let file = ks.join("modes/decision_os.yml");
+                let data =
+                    fs::read_to_string(&file)
+                        .unwrap()
+                        .replacen("schema: 1", "schema: 99", 1);
+                fs::write(file, data).unwrap();
+            }
+            _ => other
+                .db()
+                .connection()
+                .execute_batch("PRAGMA user_version = 99")
+                .unwrap(),
+        }
+        let before = fs::read(&config).unwrap();
+        assert!(
+            Vault::ensure_project_format_writable(&root).is_err(),
+            "{marker}"
+        );
+        assert!(Vault::init_bare(&root).is_err(), "{marker}");
+        let check = |bridge: &TauriHostBridge| {
+            let snapshot = bridge
+                .dispatch_current("snapshot_state", json!({}))
+                .unwrap();
+            assert_eq!(snapshot["read_only_newer_format"], true, "{marker}");
+            for (command, args) in [
+                (
+                    "create_source_file",
+                    scoped(&snapshot, json!({"source_id":"blocked"})),
+                ),
+                ("create_source_directory", json!({"rel_dir":"sources/new"})),
+                (
+                    "import_external_paths_to_source_dir",
+                    json!({"external_paths":[input],"target_dir":"sources/imported"}),
+                ),
+                (
+                    "configure_byok_provider",
+                    json!({"scope":"project","override_global":true,"enabled":true,"provider":"ollama","model":"offline","base_url":"http://127.0.0.1:11434/v1","api_key":"test-only"}),
+                ),
+            ] {
+                let err = bridge
+                    .dispatch_current(command, args)
+                    .unwrap_err()
+                    .to_string();
+                assert!(err.contains("read-only"), "{marker} {command}: {err}");
+            }
+            assert_eq!(fs::read(&config).unwrap(), before);
+            assert!(!root.join("blocked.md").exists());
+            assert!(!root.join("new").exists());
+            assert!(!root.join("imported").exists());
+            assert!(!home.join("secrets.toml").exists() && !home.join("secrets.enc").exists());
+        };
+        check(&live);
+        drop(live);
+        drop(other);
+        check(&open());
+    }
+}
+
+#[test]
 fn desktop_restart_never_reselects_an_unrelated_project_for_cli_or_mcp() {
     let temp = TempDir::new().unwrap();
     let home = temp.path().join("home");

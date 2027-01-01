@@ -90,7 +90,7 @@ let cachedPointsScopeKey = "";
 
 // Render & scrubber deduplication state.
 let lastTimelineRulerSignature = "";
-let lastSparseLabelsSignature = "";
+let lastSparseLabelsHtml = "";
 let lastAppliedScrubberIdx = -1;
 let lastAppliedScrubberDate: string | null | undefined = undefined;
 let lastAppliedPointsRef: readonly TimelineKeyframePoint[] | null = null;
@@ -464,6 +464,32 @@ export function getCurrentScrubberIndex(): number {
   return idx >= 0 ? idx : n - 1;
 }
 
+function milestoneText(point: TimelineKeyframePoint): string {
+  // The live tick contains cumulative counts, not events on a particular day.
+  if (point.date === null) return "";
+  return [
+    point.decisionCount > 0 ? t("legend.class.decision") : "",
+    point.falsifiedCount > 0 ? t("legend.falsified") : "",
+  ].filter(Boolean).join(" ");
+}
+
+function tickDateHtml(point: TimelineKeyframePoint, label = point.label): string {
+  const milestone = milestoneText(point);
+  return escapeHtml(label) + (milestone ? `<span class="ks-sr-only"> ${escapeHtml(milestone)}</span>` : "");
+}
+
+function syncScrubberInput(index: number, date: string | null): void {
+  if (typeof document === "undefined") return;
+  const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+  if (!slider) return;
+  const point = wb.timelinePoints[index];
+  const milestone = point?.date === date ? milestoneText(point) : "";
+  slider.max = String(Math.max(1, wb.timelinePoints.length - 1));
+  slider.value = String(index);
+  slider.setAttribute("aria-label", t("timeline.tabTitle"));
+  slider.setAttribute("aria-valuetext", [date ?? t("timeline.liveTick"), milestone].filter(Boolean).join(" "));
+}
+
 export function applyScrubberIndex(
   idx: number,
   announceToast = false,
@@ -519,17 +545,10 @@ export function applyScrubberIndex(
   lastAppliedScrubberDate = targetDate;
   lastAppliedPointsRef = wb.timelinePoints;
 
-  if (typeof document !== "undefined") {
-    const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-    if (slider) {
-      slider.max = String(Math.max(1, totalCount - 1));
-      slider.value = String(clampedIdx);
-    }
-  }
-
   if (viewportMoved) {
     renderAeonTimelineRuler(targetDate);
   } else {
+    syncScrubberInput(clampedIdx, targetDate);
     updateKineticTrackVisuals(clampedIdx, totalCount);
   }
 
@@ -988,11 +1007,7 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
   lastAppliedScrubberDate = effectiveScrubberDate;
   lastAppliedPointsRef = wb.timelinePoints;
 
-  const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-  if (slider) {
-    slider.max = String(Math.max(1, totalCount - 1));
-    slider.value = String(activeIdx);
-  }
+  syncScrubberInput(activeIdx, effectiveScrubberDate);
 
   bumpTimelineDockRev();
 
@@ -1012,35 +1027,28 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
   }
 
   if (lodTier === "spectrum") {
-    if (rulerEl.dataset.renderedMode !== "spectrum") {
+    let labelsContainer = rulerEl.querySelector<HTMLElement>(".aeon-spectrum-labels");
+    if (rulerEl.dataset.renderedMode !== "spectrum" || !labelsContainer || !rulerEl.querySelector(".aeon-spectrum-canvas")) {
       rulerEl.dataset.renderedMode = "spectrum";
       rulerEl.style.display = "block";
       rulerEl.style.gridTemplateColumns = "";
-      rulerEl.innerHTML = `<canvas class="aeon-spectrum-canvas"></canvas><div class="aeon-spectrum-labels"></div>`;
+      const canvas = document.createElement("canvas");
+      canvas.className = "aeon-spectrum-canvas";
+      labelsContainer = document.createElement("div");
+      labelsContainer.className = "aeon-spectrum-labels";
+      rulerEl.replaceChildren(canvas, labelsContainer);
       lastTimelineRulerSignature = "";
-      lastSparseLabelsSignature = "";
     }
 
-    const labelsContainer = rulerEl.querySelector<HTMLElement>(".aeon-spectrum-labels");
-    if (labelsContainer) {
-      const sparseLabels = computeSparseTimelineLabels(
-        wb.timelinePoints,
-        trackWidthPx,
-        wb.timelineZoom,
-        wb.timelinePanRatio,
-      );
-      const sparseSig = `${wb.currentLang}|${sparseLabels
-        .map((l) => `${l.idx}:${l.label}:${l.leftPct.toFixed(2)}`)
-        .join(",")}`;
-      if (sparseSig !== lastSparseLabelsSignature) {
-        lastSparseLabelsSignature = sparseSig;
-        labelsContainer.innerHTML = sparseLabels
-          .map(
-            (l) =>
-              `<div class="aeon-spectrum-label ${l.idx === activeIdx ? "active" : ""} ${l.isMilestone ? "milestone" : ""}" data-tick-idx="${l.idx}" style="left:${l.leftPct.toFixed(3)}%"><i class="aeon-spectrum-major-tick"></i><span>${escapeHtml(l.label)}</span></div>`,
-          )
-          .join("");
-      }
+    // Match the rendered labels, including changed milestone text at unchanged dates.
+    // updateKineticTrackVisuals updates the active class in place while scrubbing.
+    const labels = computeSparseTimelineLabels(wb.timelinePoints, trackWidthPx, wb.timelineZoom, wb.timelinePanRatio);
+    const html = labels.map(({ idx, label, leftPct, isMilestone }) =>
+      `<div class="aeon-spectrum-label${isMilestone ? " milestone" : ""}" data-tick-idx="${idx}" style="left:${leftPct.toFixed(3)}%"><i class="aeon-spectrum-major-tick"></i><span>${tickDateHtml(wb.timelinePoints[idx]!, label)}</span></div>`,
+    ).join("");
+    if (html !== lastSparseLabelsHtml || labelsContainer.childElementCount !== labels.length) {
+      labelsContainer.innerHTML = html;
+      lastSparseLabelsHtml = html;
     }
   } else {
     // `"full"` or `"compact"` tier: render only the visible slice when zoomed in.
@@ -1058,7 +1066,7 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
           `${startIdx + localIdx}:${pt.date ?? "LIVE"}:${pt.label}:${lodTier === "full" ? pt.summary : ""}:${pt.factCount}:${pt.noteCount}:${pt.decisionCount}:${pt.falsifiedCount}`,
       )
       .join("|");
-    const rulerSignature = `${wb.currentLang}|${lodTier}|${isZoomed ? `${wb.timelineZoom.toFixed(4)}:${wb.timelinePanRatio.toFixed(5)}` : "1x"}|${startIdx}-${endIdx}|${pointsSliceSig}`;
+    const rulerSignature = `${wb.currentLang}|${lodTier}|${isZoomed ? `${wb.timelineZoom}:${wb.timelinePanRatio}` : "1x"}|${startIdx}-${endIdx}/${totalCount}|${pointsSliceSig}`;
 
     rulerEl.dataset.renderedMode = lodTier;
     if (isZoomed) {
@@ -1069,9 +1077,8 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
       rulerEl.style.gridTemplateColumns = `repeat(${totalCount}, minmax(0, 1fr))`;
     }
 
-    if (lastTimelineRulerSignature !== rulerSignature || !rulerEl.firstElementChild) {
+    if (lastTimelineRulerSignature !== rulerSignature || rulerEl.childElementCount !== endIdx - startIdx + 1) {
       lastTimelineRulerSignature = rulerSignature;
-      lastSparseLabelsSignature = "";
       const itemsHtml: string[] = [];
       for (let idx = startIdx; idx <= endIdx; idx++) {
         const pt = wb.timelinePoints[idx]!;
@@ -1086,9 +1093,6 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
           : pt.falsifiedCount > 0 ? "falsified"
           : pt.decisionCount > 0 ? "decision" : null;
         const milestoneClass = milestone ? `milestone-${milestone}` : "";
-        const milestoneLabel = milestone
-          ? `<span class="ks-sr-only"> ${escapeHtml(t(milestone === "falsified" ? "legend.falsified" : "legend.class.decision"))}</span>`
-          : "";
         const posStyle = isZoomed
           ? (() => {
               const g = computeTimelineViewportCellGeometryPct(
@@ -1104,7 +1108,7 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
         itemsHtml.push(`<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""} ${isHovered ? "hovered" : ""} ${milestoneClass}" data-tick-idx="${idx}"${posStyle}>
           <div class="aeon-vernier-subticks"><i></i><i></i><i></i><i></i><i></i></div>
           <div class="aeon-tick-top-row">
-            <div class="aeon-tick-date">${escapeHtml(pt.label)}${milestoneLabel}</div>
+            <div class="aeon-tick-date">${tickDateHtml(pt)}</div>
             <div class="aeon-tick-density">
               <span class="density-bar fact" style="height:${fH}px"></span>
               <span class="density-bar note" style="height:${nH}px"></span>

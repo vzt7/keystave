@@ -12,6 +12,7 @@ import {
   resolveKindFromModeSchema,
   resolveNodeKindLabel,
 } from "../../modeCatalog.ts";
+import { statusAsOf } from "../canvas/asOfTime.ts";
 import { findNodeDocument, isLocalBranchStep } from "./canvasScope.ts";
 import { resolveI18nText } from "./i18n.ts";
 import { wb } from "./state.ts";
@@ -278,6 +279,11 @@ export function findSnapNode(
   return findSceneNode(nodes, clean, preferredBranchId, wb.SNAP?.active_branch_id, "tooltip");
 }
 
+/** Reference text follows the current document, while its warning follows the selected day. */
+export function nodeReferenceStatus(node: NodeSpatialLayout): string {
+  return statusAsOf(node, wb.SNAP?.scrubber_timestamp ?? null) || "active";
+}
+
 export interface NodeDisplayMeta {
   exists: boolean;
   cleanId: string;
@@ -370,7 +376,7 @@ export function resolveNodeDisplayMeta(
     docRelPath,
     lineNumber: local ? null : node.line_number || null,
     branchId: node.branch_id || "main",
-    status: node.status || "active",
+    status: nodeReferenceStatus(node),
     sources,
     node,
   };

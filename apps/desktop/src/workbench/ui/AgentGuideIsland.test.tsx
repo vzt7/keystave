@@ -6,9 +6,10 @@ import { returnFromAgentGuide, visitAgentTarget } from "../agent/agentGuide.ts";
 import { detectExternalAgentMutationAndFollow, openMcpEdit, resolveMcpTarget } from "../agent/mcpGuide.ts";
 import { readMcpFollowPreference } from "../core/mcpFollowPreference.ts";
 import { agentGuideStore, beginAgentGuideTurn, resetAgentGuide, setAgentFollowing, setMcpFollowing } from "../agent/agentGuideStore.ts";
-import { linkifyAgentRefs, pushAgentMessage, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
+import { linkifyAgentRefs, pushAgentMessage, renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "../agent/agentRender.ts";
 import { setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { hudStore } from "../core/hudStore.ts";
+import { resolveHudTooltipModel } from "../core/hudTooltip.ts";
 import { installHeadlessSnapshot } from "../core/ipcSnapshots.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -320,6 +321,49 @@ test("reset on project change invalidates continuations and discards the previou
   expect(await visit).toBe("interrupted");
   expect(guide().origin).toBeNull();
   expect(wb.focusedNodeKey).toBe("m-101");
+});
+
+test("assistant references and tooltips follow dated status without replacing the reader's controls", () => {
+  const snap = wb.SNAP!;
+  snap.scrubber_timestamp = "2026-09-10";
+  const [claim, dependent] = snap.scene.nodes;
+  claim.status = "falsified";
+  claim.invalidated_at = "2026-09-12";
+  dependent.status_changes = [
+    { day: "2026-09-12", status: "stale" },
+    { day: "2026-09-14", status: "active" },
+  ];
+  syncAgentProjectScope();
+  pushAgentMessage({
+    role: "agent", htmlBody: "Check #m-101 and <code>#m-102</code>",
+    confirmations: [{ id: "a", risk: "write", title: "Save", detail: "Save claim", state: "pending" }],
+  });
+  const feed = document.getElementById("agent-chat-feed")!;
+  const reference = feed.querySelector<HTMLButtonElement>('[data-ref-node="m-101"]')!;
+  const linked = feed.querySelector<HTMLButtonElement>('[data-ref-node="m-102"]')!;
+  const approval = feed.querySelector(".ap-confirm")!;
+  expect(approval).toBeTruthy();
+  expect(reference.classList.contains("st-active")).toBe(true);
+  expect(reference.querySelector("svg")).toBeNull();
+  expect(resolveHudTooltipModel(reference)).toMatchObject({ badge: { tone: "active" } });
+  reference.focus();
+
+  snap.scrubber_timestamp = "2026-09-12";
+  renderAgentChatFeed();
+  expect(document.activeElement).toBe(reference);
+  expect(feed.querySelector(".ap-confirm")).toBe(approval);
+  expect(reference.getAttribute("aria-description")).toBe("已证伪");
+  expect(reference.querySelectorAll("svg")).toHaveLength(1);
+  expect(linked.getAttribute("aria-description")).toBe("待复核");
+  expect(resolveHudTooltipModel(linked)).toMatchObject({ status: { tone: "stale" } });
+
+  snap.scrubber_timestamp = null;
+  renderAgentChatFeed();
+  expect(reference.getAttribute("aria-description")).toBe("已证伪");
+  expect(linked.hasAttribute("aria-description")).toBe(false);
+  expect(linked.querySelector("svg")).toBeNull();
+  expect(linked.classList.contains("st-active")).toBe(true);
+  expect(resolveHudTooltipModel(linked)).toMatchObject({ badge: { tone: "active" } });
 });
 
 test("plain node references link only real IDs outside markup, links, samples and existing buttons", () => {

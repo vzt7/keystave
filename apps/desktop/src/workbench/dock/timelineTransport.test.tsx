@@ -42,6 +42,8 @@ beforeEach(() => {
   wb.activeViewMode = "2d";
   wb.canvasScope = "project";
   wb.timelinePlaybackSpeed = 1.0;
+  wb.timelineZoom = 1;
+  wb.timelinePanRatio = 0;
   wb.timelineKeyframesOnly = false;
   wb.timelineFollowCamera = false;
   wb.activeBottomDockTab = "timeline";
@@ -621,6 +623,7 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against hov
 
 test("timeline only shows the return button in history and hides it immediately on return", () => {
   const history = document.getElementById("time-scrubber-label")!;
+  const slider = document.getElementById("time-scrubber-input")!;
   const button = document.getElementById("timeline-return-live")!;
   const date = document.getElementById("time-scrubber-text")!;
   act(() => setActiveBottomDockTab("timeline"));
@@ -631,12 +634,92 @@ test("timeline only shows the return button in history and hides it immediately 
   expect(document.getElementById("bottom-dock-summary")?.dataset.hasSummary).toBe("true");
   act(() => applyScrubberIndex(1));
   expect(date.textContent).toBe("2026-06-14");
+  expect(slider.getAttribute("aria-label")).toBe("时间轴");
+  expect(slider.getAttribute("aria-valuetext")).toBe("2026-06-14 决策");
   dispatchRealMouseClick(date);
   expect(wb.SNAP?.scrubber_timestamp).toBe("2026-06-14");
   dispatchRealMouseClick(button);
   expect(wb.SNAP?.scrubber_timestamp).toBeNull();
   expect(history.hidden).toBe(true);
   expect(date.textContent).toBe("");
+  expect(slider.getAttribute("aria-valuetext")).toBe("最新");
+});
+
+function dailyEvents(count: number) {
+  const node = wb.SNAP!.scene.nodes[0]!;
+  return Array.from({ length: count }, (_, i) => ({
+    ...node,
+    node_id: `event-${i}`,
+    event_time: new Date(Date.UTC(2026, 1, 1 + i)).toISOString().slice(0, 10),
+  }));
+}
+
+test("spectrum restores empty layers and keeps unchanged labels while scrubbing", () => {
+  wb.SNAP!.scene.nodes = dailyEvents(110);
+  const ruler = document.getElementById("aeon-timeline-ticks")!;
+  const draw = (date: string | null = null) => act(() => renderAeonTimelineRuler(date));
+  draw();
+  expect(ruler.dataset.renderedMode).toBe("spectrum");
+  const canvas = ruler.querySelector("canvas")!;
+  const labels = ruler.querySelector(".aeon-spectrum-labels")!;
+  const first = labels.firstElementChild!;
+  draw("2026-02-01");
+  expect(labels.firstElementChild).toBe(first);
+  expect(first.classList.contains("active")).toBe(true);
+
+  labels.replaceChildren();
+  draw();
+  expect(ruler.querySelector("canvas")).toBe(canvas);
+  expect(labels.querySelector(".active")?.textContent).toBe("最新");
+  canvas.remove();
+  draw();
+  expect(ruler.querySelector("canvas")).toBeTruthy();
+  ruler.replaceChildren();
+  draw();
+  expect(ruler.querySelector("canvas")).toBeTruthy();
+  expect(ruler.querySelector(".aeon-spectrum-label.active")?.textContent).toBe("最新");
+});
+
+test("spectrum updates milestone and spoken date when the same day changes or is translated", () => {
+  const events = dailyEvents(110);
+  wb.SNAP!.scene.nodes = events;
+  const ruler = document.getElementById("aeon-timeline-ticks")!;
+  const slider = document.getElementById("time-scrubber-input")!;
+  act(() => renderAeonTimelineRuler(null));
+  const index = Number(ruler.querySelector<HTMLElement>(".aeon-spectrum-label:not(.milestone)")!.dataset.tickIdx);
+  const date = events[index]!.event_time;
+  const current = () => ruler.querySelector(".aeon-spectrum-label.active")!;
+  wb.SNAP!.scene.nodes = events.map((n, i) => i === index ? { ...n, kind: "decision", class: "decision" } : n);
+  act(() => renderAeonTimelineRuler(date));
+  expect(current().classList.contains("milestone")).toBe(true);
+  expect(current().textContent).toContain("决策");
+  wb.SNAP!.scene.nodes = events.map((n, i) => i === index ? { ...n, invalidated_at: date } : n);
+  act(() => renderAeonTimelineRuler(date));
+  expect(current().querySelector(".ks-sr-only")?.textContent?.trim()).toBe("已证伪");
+  wb.currentLang = "en";
+  act(() => renderAeonTimelineRuler(date));
+  expect(current().textContent).toContain("Falsified");
+  expect(slider.getAttribute("aria-valuetext")).toBe(`${date} Falsified`);
+  wb.SNAP!.scene.nodes = events;
+  act(() => renderAeonTimelineRuler(date));
+  expect(current().classList.contains("milestone")).toBe(false);
+  act(() => renderAeonTimelineRuler("2026-01-01"));
+  expect(slider.getAttribute("aria-valuetext")).toBe("2026-01-01");
+});
+
+test("zoomed ticks follow changed point count even when the visible dates are unchanged", () => {
+  const events = dailyEvents(11);
+  const ruler = document.getElementById("aeon-timeline-ticks")!;
+  wb.SNAP!.scene.nodes = events.slice(0, 10);
+  act(() => renderAeonTimelineRuler(null));
+  wb.timelineZoom = 2;
+  act(() => renderAeonTimelineRuler(null));
+  const tick = () => ruler.querySelector<HTMLElement>('[data-tick-idx="5"]')!;
+  expect(parseFloat(tick().style.left)).toBeCloseTo(100 * 2 * 5 / 11, 3);
+  wb.SNAP!.scene.nodes = events;
+  act(() => renderAeonTimelineRuler(null));
+  expect(parseFloat(tick().style.left)).toBeCloseTo(100 * 2 * 5 / 12, 3);
+  expect(parseFloat(tick().style.width)).toBeCloseTo(100 * 2 / 12, 3);
 });
 
 test("TimelineOverlaysIsland renders #timeline-hover-popover reactively", () => {

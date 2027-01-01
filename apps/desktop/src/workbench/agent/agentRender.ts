@@ -17,6 +17,7 @@ import {
   formatNodeHumanSummary,
   formatNodeIdHoverTooltip,
   getAgentComposerInput,
+  nodeReferenceStatus,
   nowTimeHHMMSS,
   showToast,
 } from "../core/dom.ts";
@@ -398,22 +399,41 @@ function unescapeHtmlEntities(raw: string): string {
     .replace(/&#39;|&#x27;/g, "'");
 }
 
+function referenceWarning(status: string | undefined) {
+  if (status === "stale") return { label: t("ov.stale"), icon: Icons.alertTriangle };
+  if (status === "falsified") return { label: t("ov.falsified"), icon: Icons.octagonAlert };
+  return null;
+}
+
 function renderNodeRefButton(rawId: string): string {
   const cleanId = cleanNodeIdOf(rawId);
   const node = findSnapNode(cleanId);
-  const st = node ? ` st-${node.status}` : " is-missing";
+  const state = node && nodeReferenceStatus(node);
+  const st = state ? ` st-${state}` : " is-missing";
   const label = node ? formatNodeHumanSummary(cleanId, 16) : `#${cleanId}`;
   const tip = formatNodeIdHoverTooltip(cleanId, {
     includeContent: true,
     includePurpose: true,
   });
-  const warning = node?.status === "stale"
-    ? { label: t("ov.stale"), icon: Icons.alertTriangle }
-    : node?.status === "falsified"
-      ? { label: t("ov.falsified"), icon: Icons.octagonAlert }
-      : null;
+  const warning = referenceWarning(state);
   const status = warning ? ` aria-description="${escapeHtml(warning.label)}"` : "";
   return `<button type="button" class="ap-ref ref-node${st}" data-ref-node="${escapeHtml(cleanId)}" title="${escapeHtml(tip)}" data-ks-tooltip="${escapeHtml(tip)}" data-ks-tooltip-mode="always"${status}>${warning?.icon ?? ""}<span class="ap-ref-text">${escapeHtml(label)}</span></button>`;
+}
+
+// Keep focus, open traces, and pending approvals mounted when the user scrubs history.
+function refreshNodeRefWarnings(feed: HTMLElement): void {
+  for (const button of feed.querySelectorAll<HTMLElement>(".ap-ref.ref-node[data-ref-node]")) {
+    const node = findSnapNode(button.dataset.refNode!);
+    if (!node || button.classList.contains("is-missing")) continue;
+    const state = nodeReferenceStatus(node);
+    if (button.classList.contains(`st-${state}`)) continue;
+    button.classList.remove("st-active", "st-stale", "st-falsified");
+    button.classList.add(`st-${state}`);
+    const warning = referenceWarning(state);
+    syncElementAttr(button, "aria-description", warning?.label ?? null);
+    button.querySelector("svg")?.remove();
+    if (warning) button.insertAdjacentHTML("afterbegin", warning.icon);
+  }
 }
 
 function linkifyAgentRefsSegment(segment: string): string {
@@ -903,6 +923,8 @@ function syncApprovalTarget(feed: HTMLElement) {
   }
 }
 
+let renderedReferenceView = "";
+
 export function renderAgentChatFeed(force = false) {
   const feedEl = document.getElementById("agent-chat-feed");
   if (!feedEl || !wb.SNAP) return;
@@ -914,7 +936,13 @@ export function renderAgentChatFeed(force = false) {
       ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}:${wb.SNAP.vault_files.length}:${wb.SNAP.overview.source_inventory?.unextracted_sources ?? -1}:${[...wb.selectedOnboardingSources].sort().join(",")}:${uncSig}`
       : "";
   const sig = `${wb.currentLang}|${wb.agentFeedVersion}|${getEntityAvatarStoreVersion()}|${wb.agentChatHistory.length}|${emptySig}`;
-  if (!force && sig === wb.agentFeedSignature) return;
+  const view = `${wb.SNAP.scrubber_timestamp ?? "LIVE"}|${wb.SNAP.revisions?.scene}`;
+  const referencesChanged = renderedReferenceView !== view;
+  renderedReferenceView = view;
+  if (!force && sig === wb.agentFeedSignature) {
+    if (referencesChanged) refreshNodeRefWarnings(feedEl);
+    return;
+  }
   wb.agentFeedSignature = sig;
 
   if (wb.agentChatHistory.length === 0) {

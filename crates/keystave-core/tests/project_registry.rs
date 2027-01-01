@@ -213,3 +213,75 @@ fn removing_the_active_project_skips_missing_and_replaced_projects_and_keeps_tra
         r#"{"project_id":"different"}"#
     );
 }
+
+#[test]
+fn tray_updates_merge_across_windows_and_preserve_extension_fields() {
+    let root = tempdir().unwrap();
+    let home = root.path();
+    let path = home.join("tray-config.json");
+    fs::write(
+        &path,
+        r#"{"extension":{"version":3},"tray_icon_status_mode":"future"}"#,
+    )
+    .unwrap();
+    let start = std::sync::Barrier::new(3);
+    std::thread::scope(|threads| {
+        for field in 0..3 {
+            let start = &start;
+            threads.spawn(move || {
+                start.wait();
+                match field {
+                    0 => projects::update_active_project_id_in_home(home, "target"),
+                    1 => projects::update_tray_settings_in_home(
+                        home,
+                        Some("pinned"),
+                        None,
+                        None,
+                        None,
+                    ),
+                    _ => projects::update_tray_settings_in_home(home, None, None, None, Some(true)),
+                }
+                .unwrap();
+            });
+        }
+    });
+    let settings: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        settings,
+        json!({
+            "extension":{"version":3},"tray_icon_status_mode":"future","active_project_id":"target",
+            "mcp_project_scope":"pinned","tray_menu_show_status":true
+        })
+    );
+}
+
+#[test]
+fn incompatible_tray_settings_cannot_be_overwritten_or_partially_remove_a_project() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("notes");
+    Vault::init_bare(&root).unwrap();
+    let id = projects::register_project_in_home(&home, &root)
+        .unwrap()
+        .project_id;
+    let path = home.join("tray-config.json");
+    let registry = home.join("projects.json");
+    let rows = fs::read(&registry).unwrap();
+    for raw in [
+        "{",
+        "[]",
+        "null",
+        r#"{"tray_menu_show_status":2}"#,
+        r#"{"active_project_id":{"id":"new"}}"#,
+        r#"{"mcp_project_scope":["new"]}"#,
+    ] {
+        fs::write(&path, raw).unwrap();
+        assert!(projects::update_active_project_id_in_home(&home, &id).is_err());
+        assert!(
+            projects::write_mcp_tray_config_in_home(&home, "all", None, "none", false).is_err()
+        );
+        assert!(projects::remove_project_from_home(&home, &id).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        assert_eq!(fs::read(&registry).unwrap(), rows);
+    }
+}

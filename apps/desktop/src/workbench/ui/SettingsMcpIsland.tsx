@@ -12,7 +12,7 @@ import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import type { TrayIconStatusMode } from "../../types.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { closeSettingsModal, requestSettingsExit } from "../settings/settingsModal.ts";
 import { enterLightweightMode, syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
@@ -147,24 +147,15 @@ export function SettingsMcpIsland({
     showToast(label, "MCP");
   };
 
-  const handleBadgeModeChange = async (next: string) => {
-    const mode = (next || "none") as TrayIconStatusMode;
-    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-      type: "configure_tray_display",
-      iconStatusMode: mode,
-    });
-    await callIpc("configure_system_tray_display", { icon_status_mode: mode });
-    syncSystemTrayAndLightweightUi();
-  };
-
-  const handleMenuStatusChange = async (next: string) => {
-    const showStatus = next === "on";
-    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-      type: "configure_tray_display",
-      menuShowStatus: showStatus,
-    });
-    await callIpc("configure_system_tray_display", { menu_show_status: showStatus });
-    syncSystemTrayAndLightweightUi();
+  const saveTrayDisplay = async (change: { icon_status_mode: string } | { menu_show_status: boolean }) => {
+    try {
+      const { error } = await callIpcResult("configure_system_tray_display", change);
+      if (error) throw new Error(error);
+      syncSystemTrayAndLightweightUi();
+    } catch (err) {
+      bumpTraySettingsRevision();
+      showToast(err instanceof Error ? err.message : String(err), "ERROR");
+    }
   };
 
   const handleFollowChange = (next: string) => {
@@ -361,7 +352,7 @@ export function SettingsMcpIsland({
           <Select
             value={iconStatusMode}
             onValueChange={(next) => {
-              if (typeof next === "string") void handleBadgeModeChange(next);
+              if (typeof next === "string") void saveTrayDisplay({ icon_status_mode: next });
             }}
           >
             <SelectTrigger
@@ -388,7 +379,7 @@ export function SettingsMcpIsland({
           <Select
             value={menuShowStatus ? "on" : "off"}
             onValueChange={(next) => {
-              if (typeof next === "string") void handleMenuStatusChange(next);
+              if (typeof next === "string") void saveTrayDisplay({ menu_show_status: next === "on" });
             }}
           >
             <SelectTrigger

@@ -213,6 +213,36 @@ test("a blocked MCP project switch keeps the previous tray scope and reports onl
   }
 });
 
+test.each([
+  ["badge-mode", "显示 MCP 调用计数"],
+  ["menu-status", "开启 (在菜单顶部显示状态)"],
+])("a failed tray %s change keeps the saved value", async (control, label) => {
+  const release = notifyToastProviderMounted();
+  const add = vi.spyOn(toastManager, "add");
+  const tauri = (window as unknown as { __TAURI__: { core: { invoke: () => Promise<unknown> } } }).__TAURI__;
+  const invoke = vi.spyOn(tauri.core, "invoke").mockResolvedValue({ snapshot_omitted: true, error: "Invalid tray settings" });
+  const before = wb.systemTrayUiState;
+  try {
+    fireEvent.click(document.getElementById(`settings-tray-${control}-select`)!);
+    const option = await waitFor(() => {
+      const match = Array.from(portal.querySelectorAll<HTMLElement>('[role="option"]'))
+        .find(el => el.textContent?.includes(label));
+      expect(match).toBeDefined();
+      return match!;
+    });
+    fireEvent.pointerDown(option);
+    fireEvent.mouseUp(option);
+    fireEvent.click(option);
+    await waitFor(() => expect(add).toHaveBeenCalledOnce());
+    expect(add.mock.calls[0]?.[0]).toMatchObject({ type: "error", title: "Invalid tray settings" });
+    expect(wb.systemTrayUiState).toEqual(before);
+  } finally {
+    invoke.mockRestore();
+    add.mockRestore();
+    release();
+  }
+});
+
 test("MCP copy rejection clears any success feedback and exposes the exact snippet", async () => {
   const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

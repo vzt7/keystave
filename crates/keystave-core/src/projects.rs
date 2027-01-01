@@ -17,6 +17,7 @@ mod registry;
 pub mod reopen;
 pub use registry::{read_registered_projects_in_home, write_registered_projects_in_home};
 mod tray;
+pub(crate) use tray::select_after_tool;
 
 pub use home::{effective_ks_home_for_vault, is_ephemeral_temp_path, resolve_keystave_home_dir};
 pub(crate) use home::{
@@ -30,7 +31,8 @@ pub(crate) use metadata::{
     read_project_metadata, render_project_meta_preserving_extra, render_project_mode,
 };
 pub use tray::{
-    read_mcp_tray_config_in_home, read_workspace_mcp_tray_config, update_active_project_id_in_home,
+    read_mcp_tray_config_in_home, read_workspace_mcp_tray_config, try_read_mcp_tray_config_in_home,
+    update_active_project_id_in_home, update_tray_settings_in_home,
     update_workspace_active_project_id, write_mcp_tray_config_in_home,
     write_workspace_mcp_tray_config,
 };
@@ -252,6 +254,17 @@ fn relocate_with<T>(
 
 /// Removes `project_id` from `<ks_home>/projects.json` without deleting any files on disk.
 pub fn remove_project_from_home(ks_home: &Path, project_id: &str) -> Result<bool> {
+    remove_project_with_fallback(ks_home, project_id, |_| true)
+}
+
+/// Prepare a usable replacement before publishing the removal. The tray edit
+/// only selects it if the removed project is still active in the shared file.
+/// The callback runs under the registry lock and must not write the registry.
+pub fn remove_project_with_fallback(
+    ks_home: &Path,
+    project_id: &str,
+    mut usable: impl FnMut(&RegisteredProjectEntry) -> bool,
+) -> Result<bool> {
     let mut registry = registry::Registry::open(ks_home)?;
     let entries = &mut registry.entries;
     let before = entries.len();
@@ -260,21 +273,9 @@ pub fn remove_project_from_home(ks_home: &Path, project_id: &str) -> Result<bool
     if removed {
         let next = entries
             .iter()
-            .find(|e| project_identity_matches(Path::new(&e.path), &e.project_id))
+            .find(|e| project_identity_matches(Path::new(&e.path), &e.project_id) && usable(e))
             .map(|e| e.project_id.clone());
-        registry.save()?;
-        let (scope, active_pid, icon_mode, menu_status) = read_mcp_tray_config_in_home(ks_home);
-        if active_pid.as_deref() == Some(project_id) {
-            let next_active = next.as_deref().unwrap_or("");
-            let next_scope = if scope == project_id { "all" } else { &scope };
-            write_mcp_tray_config_in_home(
-                ks_home,
-                next_scope,
-                Some(next_active),
-                &icon_mode,
-                menu_status,
-            )?;
-        }
+        tray::forget_project(ks_home, project_id, next.as_deref(), || registry.save())?;
     }
     Ok(removed)
 }

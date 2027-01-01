@@ -5,10 +5,11 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use keystave_core::{
     is_initialized_vault_dir,
-    projects::{open_relocated_project, reopen, resolve_registered_project},
-    read_project_summary, read_registered_projects_in_home, relocate_project_in_home,
-    remove_project_from_home, sanitize_project_slug as sanitize_slug, scan_source_tree,
-    write_mcp_tray_config_in_home, ModeSchema, SceneLayout, Vault,
+    projects::{
+        open_relocated_project, remove_project_with_fallback, reopen, resolve_registered_project,
+    },
+    read_project_summary, relocate_project_in_home, sanitize_project_slug as sanitize_slug,
+    scan_source_tree, update_active_project_id_in_home, ModeSchema, SceneLayout, Vault,
 };
 
 use super::helpers::{
@@ -123,9 +124,7 @@ impl WorkbenchController {
                 .join(".keystave/project.json")
                 .try_exists()?;
             let fallback = if missing_meta { mode } else { None };
-            let (next_vault, scene) = reopen::prepare_vault(&candidate_check, fallback, |vault| {
-                Ok(vault.compute_layout(self.show_what_if_overlay, true)?)
-            })?;
+            let (next_vault, scene) = self.prepare_mount(&candidate_check, fallback)?;
             let target_root = next_vault.root().to_path_buf();
             reopen::verify_inspection(&target_root, Some(&revision))?;
             if missing_meta && !target_root.join(".keystave/project.json").try_exists()? {
@@ -221,6 +220,17 @@ impl WorkbenchController {
         next_vault: Vault,
         next_scene: SceneLayout,
     ) -> Result<WorkbenchHudSnapshot> {
+        let _ = update_active_project_id_in_home(&self.home_dir, &project_id);
+        self.install_project(project_id, next_vault, next_scene);
+        self.snapshot_state()
+    }
+
+    pub(super) fn install_project(
+        &mut self,
+        project_id: String,
+        next_vault: Vault,
+        next_scene: SceneLayout,
+    ) {
         let default_file = default_active_file(&next_vault);
 
         self.active_project_id = project_id;
@@ -231,16 +241,8 @@ impl WorkbenchController {
         self.view.set_scrubber_timestamp(None);
         self.view.set_highlighted_entity(None);
         self.last_safety_sync = Instant::now();
-        let _ = write_mcp_tray_config_in_home(
-            &self.home_dir,
-            &self.mcp_project_scope,
-            Some(&self.active_project_id),
-            &self.tray_icon_status_mode,
-            self.tray_menu_show_status,
-        );
         self.reload_canvas_themes();
         self.bump_all_revisions();
-        self.snapshot_state()
     }
 
     /// IPC 11: Switches the active Project in `projects.json` and reloads its Vault and SceneLayout.
@@ -259,7 +261,7 @@ impl WorkbenchController {
         self.activate_prepared_vault(trimmed.to_string(), next_vault, scene)
     }
 
-    fn prepare_switch(
+    pub(super) fn prepare_switch(
         &self,
         trimmed: &str,
         inspection_revision: Option<&str>,
@@ -271,7 +273,15 @@ impl WorkbenchController {
             bail!("Project `{trimmed}` is missing, moved or no longer matches its registration. Reopen or relocate the project.");
         };
         reopen::verify_inspection(&target_root, inspection_revision)?;
-        reopen::prepare_vault(&target_root, None, |vault| {
+        self.prepare_mount(&target_root, None)
+    }
+
+    fn prepare_mount(
+        &self,
+        root: &Path,
+        fallback_mode: Option<&str>,
+    ) -> Result<(Vault, SceneLayout)> {
+        reopen::prepare_vault(root, fallback_mode, |vault| {
             Ok(vault.compute_layout(self.show_what_if_overlay, true)?)
         })
     }
@@ -322,17 +332,29 @@ impl WorkbenchController {
         project_id: &str,
     ) -> Result<WorkbenchHudSnapshot> {
         let trimmed = project_id.trim();
-        remove_project_from_home(&self.home_dir, trimmed).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let removing_active = self.active_project_id == trimmed;
+        let mut fallback = None;
+        remove_project_with_fallback(&self.home_dir, trimmed, |entry| {
+            if !removing_active {
+                return true;
+            }
+            // A matching ID alone does not guarantee a usable configuration,
+            // Markdown replay and layout. Keep the first successful mount.
+            fallback = self
+                .prepare_mount(Path::new(&entry.path), None)
+                .ok()
+                .map(|(vault, scene)| (entry.project_id.clone(), vault, scene));
+            fallback.is_some()
+        })?;
         if self.mcp_project_scope == trimmed {
             self.mcp_project_scope = "all".to_string();
         }
-        if self.active_project_id == trimmed {
-            // A matching ID does not guarantee that configuration, Markdown
-            // and layout are usable. Never leave the removed vault mounted.
-            for entry in read_registered_projects_in_home(&self.home_dir) {
-                if let Ok((vault, scene)) = self.prepare_switch(&entry.project_id, None) {
-                    return self.activate_prepared_vault(entry.project_id, vault, scene);
-                }
+        if removing_active {
+            // Never publish a second selection here. The snapshot follows any
+            // newer choice made by another window while preparing the fallback.
+            if let Some((id, vault, scene)) = fallback {
+                self.install_project(id, vault, scene);
+                return self.snapshot_state();
             }
             self.vault = None;
             self.active_project_id.clear();
@@ -341,25 +363,11 @@ impl WorkbenchController {
             self.current_scene = empty_scene_layout();
             self.view.set_scrubber_timestamp(None);
             self.view.set_highlighted_entity(None);
-            let _ = write_mcp_tray_config_in_home(
-                &self.home_dir,
-                &self.mcp_project_scope,
-                Some(""),
-                &self.tray_icon_status_mode,
-                self.tray_menu_show_status,
-            );
             self.reload_canvas_themes();
             self.bump_all_revisions();
             return self.snapshot_state();
         }
 
-        let _ = write_mcp_tray_config_in_home(
-            &self.home_dir,
-            &self.mcp_project_scope,
-            Some(&self.active_project_id),
-            &self.tray_icon_status_mode,
-            self.tray_menu_show_status,
-        );
         self.revisions.config += 1;
         self.revisions.files += 1;
         self.revisions.tray += 1;

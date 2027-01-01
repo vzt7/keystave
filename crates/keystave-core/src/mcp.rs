@@ -1965,17 +1965,7 @@ fn finish_project_switch(
 ) -> Result<()> {
     // A desktop selection or relocation made while the tool waited for a
     // project lock takes precedence over this older request.
-    let (scope, active, ..) = read_mcp_tray_config_in_home(home);
-    if scope != "all"
-        || active.as_deref() != previous
-        || crate::projects::resolve_registered_project(home, target)
-            .and_then(|path| fs::canonicalize(path).ok())
-            .as_deref()
-            != Some(root)
-    {
-        anyhow::bail!("The project selection changed while the tool was running.");
-    }
-    update_active_project_id_in_home(home, target)
+    crate::projects::select_after_tool(home, previous, target, root)
 }
 
 fn dispatch_tool_call_with_channel_and_semantic(

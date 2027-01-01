@@ -482,3 +482,6 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 ### [PIT-128] Stale folder selection
 - Recheck identity on submit and replay before repairing IDs. See `ipc_contract_tests.rs` and `workspace_target.rs`.
+
+### [PIT-129] A stale tray update replaces a newer choice
+- Lock the shared document and change only requested settings. See `project_registry.rs` and `SettingsMcpIsland.test.tsx`.

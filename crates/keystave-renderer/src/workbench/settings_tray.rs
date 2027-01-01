@@ -2,7 +2,7 @@ use std::fs;
 
 use anyhow::Result;
 use keystave_core::{
-    validate_api_key_env_name, write_mcp_tray_config_in_home, RouterSection, Vault,
+    projects::update_tray_settings_in_home, validate_api_key_env_name, RouterSection, Vault,
 };
 
 use super::helpers::same_path;
@@ -384,25 +384,7 @@ impl WorkbenchController {
 
     /// IPC 19G: Sets the MCP project hosting scope (`"all"` for Agent-chosen multi-project access, or `"<project_id>"` to pin to a single project).
     pub fn set_mcp_project_scope(&mut self, scope: &str) -> Result<WorkbenchHudSnapshot> {
-        let trimmed = scope.trim();
-        if trimmed.is_empty() || trimmed == "all" {
-            self.mcp_project_scope = "all".to_string();
-        } else {
-            self.mcp_project_scope = trimmed.to_string();
-            if self.active_project_id != trimmed {
-                let _ = self.switch_project(trimmed);
-            }
-        }
-        let _ = write_mcp_tray_config_in_home(
-            &self.home_dir,
-            &self.mcp_project_scope,
-            Some(&self.active_project_id),
-            &self.tray_icon_status_mode,
-            self.tray_menu_show_status,
-        );
-        self.revisions.tray += 1;
-        self.revisions.config += 1;
-        self.snapshot_state()
+        self.configure_system_tray_display(None, None, Some(scope))
     }
 
     /// IPC 19H: Configures System Tray icon badge mode (`"none" | "mode" | "mcp_calls" | "stale_nodes" | "project"`),
@@ -413,36 +395,39 @@ impl WorkbenchController {
         menu_show_status: Option<bool>,
         mcp_project_scope: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
-        if let Some(raw_mode) = icon_status_mode {
-            let valid = match raw_mode.trim() {
-                "none" | "mode" | "mcp_calls" | "stale_nodes" | "project" => raw_mode.trim(),
-                _ => "none",
-            };
-            self.tray_icon_status_mode = valid.to_string();
+        let icon = icon_status_mode.map(|raw| match raw.trim() {
+            "none" | "mode" | "mcp_calls" | "stale_nodes" | "project" => raw.trim(),
+            _ => "none",
+        });
+        let scope = mcp_project_scope.map(|raw| match raw.trim() {
+            "" => "all",
+            value => value,
+        });
+        let pin = scope.filter(|id| *id != "all");
+        let prepared = pin
+            .filter(|id| *id != self.active_project_id)
+            .map(|id| self.prepare_switch(id, None))
+            .transpose()?;
+        // Adopt only committed changes. The snapshot reconciles fields
+        // another window may have changed while this command was pending.
+        update_tray_settings_in_home(&self.home_dir, scope, pin, icon, menu_show_status)?;
+        if let Some(scope) = scope {
+            self.mcp_project_scope = scope.to_owned();
         }
-        if let Some(show_status) = menu_show_status {
-            self.tray_menu_show_status = show_status;
+        if let Some(icon) = icon {
+            self.tray_icon_status_mode = icon.to_owned();
         }
-        if let Some(scope) = mcp_project_scope {
-            let trimmed = scope.trim();
-            if trimmed.is_empty() || trimmed == "all" {
-                self.mcp_project_scope = "all".to_string();
-            } else {
-                self.mcp_project_scope = trimmed.to_string();
-                if self.active_project_id != trimmed {
-                    let _ = self.switch_project(trimmed);
-                }
-            }
+        if let Some(status) = menu_show_status {
+            self.tray_menu_show_status = status;
         }
-        let _ = write_mcp_tray_config_in_home(
-            &self.home_dir,
-            &self.mcp_project_scope,
-            Some(&self.active_project_id),
-            &self.tray_icon_status_mode,
-            self.tray_menu_show_status,
-        );
-        self.revisions.tray += 1;
-        self.revisions.config += 1;
+        if let (Some(id), Some((vault, scene))) = (pin, prepared) {
+            self.install_project(id.to_owned(), vault, scene);
+        } else {
+            // Explicit saves acknowledge both IPC domains even when the
+            // requested values already match. Ordinary polls stay quiet.
+            self.revisions.tray += 1;
+            self.revisions.config += 1;
+        }
         self.snapshot_state()
     }
 

@@ -297,7 +297,7 @@ pub fn build_keystave_tray_icon(is_lightweight: bool) -> Image<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keystave_core::{register_project_in_home, Vault};
+    use keystave_core::{projects::update_tray_settings_in_home, register_project_in_home, Vault};
     use keystave_renderer::write_project_meta_json;
     use tempfile::TempDir;
 
@@ -313,13 +313,12 @@ mod tests {
         write_project_meta_json(&second, "proj-b", "Beta", "decision_os", "").unwrap();
         let bridge = TauriHostBridge::open_workspace(home.clone(), Some(&first), 640, 360).unwrap();
         register_project_in_home(&home, &second).unwrap();
+        update_tray_settings_in_home(&home, Some("proj-b"), None, Some("stale_nodes"), Some(true))
+            .unwrap();
         bridge
             .with_controller(|wb| {
                 wb.mcp_call_count = 7;
                 wb.http_port = 4320;
-                wb.mcp_project_scope = "proj-b".into();
-                wb.tray_icon_status_mode = "stale_nodes".into();
-                wb.tray_menu_show_status = true;
                 let sample = wb.current_scene.nodes[0].clone();
                 wb.current_scene.nodes.clear();
                 for (branch, status) in [
@@ -357,12 +356,7 @@ mod tests {
         assert!(mode_line.contains("轻量模式") && mode_line.contains("7 次"));
         assert!(metrics_line.contains("1 有效 / 1 待复核"));
         assert!(model.tooltip.ends_with("http://127.0.0.1:4320/api/mcp"));
-        bridge
-            .with_controller(|wb| {
-                wb.tray_menu_show_status = false;
-                Ok(())
-            })
-            .unwrap();
+        update_tray_settings_in_home(&home, None, None, None, Some(false)).unwrap();
         let badge = TrayMenuModel::from_bridge(&bridge, TrayWindow::Desktop);
         assert!(badge.status_header.is_none());
         assert_eq!(badge.title.as_deref(), Some("!1"));
@@ -375,7 +369,7 @@ mod tests {
         let bridge = TauriHostBridge::open_or_init(tmp.path(), 640, 360).unwrap();
         bridge
             .with_controller(|wb| {
-                wb.tray_menu_show_status = true;
+                update_tray_settings_in_home(&wb.home_dir, None, None, None, Some(true))?;
                 assert_eq!(wb.last_frame.node_count, 0);
                 Ok(())
             })

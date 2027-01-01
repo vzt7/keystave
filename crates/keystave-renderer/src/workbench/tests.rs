@@ -1247,3 +1247,147 @@ fn safety_scan_picks_up_a_branch_only_deletion_and_falls_back_to_main() {
     wb.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
     assert_eq!(wb.snapshot_revisions().unwrap(), after);
 }
+
+#[test]
+fn explicit_tray_saves_acknowledge_both_domains_once_and_keep_polling_quiet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut wb =
+        WorkbenchController::new_with_home(tmp.path().join("home"), None, 640, 360).unwrap();
+    let mut expected = wb.snapshot_revisions().unwrap();
+    for show in [false, true, true] {
+        wb.configure_system_tray_display(None, Some(show), None)
+            .unwrap();
+        expected.config += 1;
+        expected.tray += 1;
+        assert_eq!(wb.revisions(), expected);
+        assert_eq!(wb.snapshot_revisions().unwrap(), expected);
+    }
+    wb.set_mcp_project_scope("all").unwrap();
+    expected.config += 1;
+    expected.tray += 1;
+    assert_eq!(wb.snapshot_revisions().unwrap(), expected);
+}
+
+#[test]
+fn failed_pin_keeps_the_old_project_scope_and_display_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+    let target = wb
+        .open_or_init_project_directory(&tmp.path().join("other"), None, None, None)
+        .unwrap()
+        .active_project_id;
+    let active = wb
+        .open_or_init_project_directory(&tmp.path().join("active"), None, None, None)
+        .unwrap()
+        .active_project_id;
+    wb.set_mcp_project_scope(&active).unwrap();
+    let tray = home.join("tray-config.json");
+    let initial = fs::read(&tray).unwrap();
+    let bad = tmp.path().join("other/.keystave/cases/bad.md");
+    fs::write(&bad, [0xff]).unwrap();
+    assert!(wb.set_mcp_project_scope(&target).is_err());
+    assert!(wb
+        .configure_system_tray_display(Some("project"), Some(true), Some(&target))
+        .is_err());
+    assert_eq!(wb.active_project_id, active);
+    assert_eq!(wb.mcp_project_scope, active);
+    assert_eq!(wb.tray_icon_status_mode, "none");
+    assert!(!wb.tray_menu_show_status);
+    assert_eq!(fs::read(&tray).unwrap(), initial);
+    fs::remove_file(&bad).unwrap();
+    let snap = wb
+        .configure_system_tray_display(Some("project"), Some(true), Some(&target))
+        .unwrap();
+    assert_eq!(snap.active_project_id, target);
+    assert_eq!(
+        read_mcp_tray_config_in_home(&home),
+        (target.clone(), Some(target), "project".into(), true)
+    );
+}
+
+#[test]
+fn external_selection_waits_for_readable_files_without_interrupting_the_current_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+    let target = wb
+        .open_or_init_project_directory(&tmp.path().join("other"), None, None, None)
+        .unwrap()
+        .active_project_id;
+    let active = wb
+        .open_or_init_project_directory(&tmp.path().join("active"), None, None, None)
+        .unwrap()
+        .active_project_id;
+    let bad = tmp.path().join("other/.keystave/cases/bad.md");
+    fs::write(&bad, [0xff]).unwrap();
+    let rev = wb.snapshot_revisions().unwrap();
+    keystave_core::write_mcp_tray_config_in_home(&home, &target, Some(&target), "project", true)
+        .unwrap();
+    let pending = wb.snapshot_revisions().unwrap();
+    assert!(pending.tray > rev.tray);
+    assert_eq!(pending.scene, rev.scene);
+    assert_eq!(wb.snapshot_state().unwrap().active_project_id, active);
+    fs::remove_file(&bad).unwrap();
+    assert_eq!(wb.snapshot_state().unwrap().active_project_id, target);
+    wb.switch_project(&active).unwrap();
+    assert_eq!(
+        read_mcp_tray_config_in_home(&home),
+        (target, Some(active), "project".into(), true)
+    );
+}
+
+#[test]
+fn removing_the_old_active_project_preserves_a_newer_external_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+    let mut open = |name: &str| {
+        wb.open_or_init_project_directory(&tmp.path().join(name), None, None, None)
+            .unwrap()
+            .active_project_id
+    };
+    let first = open("first");
+    let newer = open("newer");
+    let old = open("old");
+    keystave_core::write_mcp_tray_config_in_home(&home, &newer, Some(&newer), "project", true)
+        .unwrap();
+    let file = home.join("tray-config.json");
+    let before = fs::read(&file).unwrap();
+    let snap = wb.remove_project_from_registry(&old).unwrap();
+    assert_eq!(snap.active_project_id, newer);
+    assert_eq!(wb.mcp_project_scope, newer);
+    assert!(snap.projects.iter().any(|p| p.project_id == first));
+    assert!(!snap.projects.iter().any(|p| p.project_id == old));
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn a_partial_tray_file_cannot_switch_back_to_the_old_project_during_polling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+    let first = wb
+        .open_or_init_project_directory(&tmp.path().join("first"), None, None, None)
+        .unwrap()
+        .active_project_id;
+    let second = wb
+        .open_or_init_project_directory(&tmp.path().join("second"), None, None, None)
+        .unwrap()
+        .active_project_id;
+    wb.set_mcp_project_scope(&second).unwrap();
+    let tray = home.join("tray-config.json");
+    let bytes = fs::read(&tray).unwrap();
+    let invalid =
+        json!({"active_project_id":second,"tray_menu_show_status":{"version":2}}).to_string();
+    fs::write(&tray, &invalid).unwrap();
+    assert_eq!(wb.switch_project(&first).unwrap().active_project_id, first);
+    assert_eq!(wb.snapshot_state().unwrap().active_project_id, first);
+    assert!(wb
+        .configure_system_tray_display(None, Some(true), None)
+        .is_err());
+    assert_eq!(wb.mcp_project_scope, second);
+    assert_eq!(fs::read_to_string(&tray).unwrap(), invalid);
+    fs::write(&tray, bytes).unwrap();
+    assert_eq!(wb.snapshot_state().unwrap().active_project_id, second);
+}

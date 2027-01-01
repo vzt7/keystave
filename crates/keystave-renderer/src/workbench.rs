@@ -4,9 +4,9 @@ use std::time::Instant;
 
 use anyhow::{bail, Result};
 use keystave_core::{
-    effective_ks_home_for_vault, list_projects_in_home, projects::resolve_registered_project,
-    read_mcp_tray_config_in_home, write_mcp_tray_config_in_home, CanvasThemeCatalog, SceneLayout,
-    Vault, DEFAULT_CANVAS_THEME_ID,
+    effective_ks_home_for_vault, list_projects_in_home, read_mcp_tray_config_in_home,
+    update_active_project_id_in_home, CanvasThemeCatalog, SceneLayout, Vault,
+    DEFAULT_CANVAS_THEME_ID,
 };
 use serde_json::{json, Value};
 
@@ -126,13 +126,7 @@ impl WorkbenchController {
         let (persisted_scope, _, persisted_icon_mode, persisted_menu_status) =
             read_mcp_tray_config_in_home(&home_dir);
         if !active_project_id.is_empty() {
-            let _ = write_mcp_tray_config_in_home(
-                &home_dir,
-                &persisted_scope,
-                Some(&active_project_id),
-                &persisted_icon_mode,
-                persisted_menu_status,
-            );
+            let _ = update_active_project_id_in_home(&home_dir, &active_project_id);
         }
 
         Ok(Self {
@@ -363,32 +357,34 @@ impl WorkbenchController {
         Ok(graph_changed)
     }
 
-    fn sync_external_project_and_safety(&mut self) -> Result<()> {
-        self.refresh_canvas_themes();
-        let (_, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&self.home_dir);
-        if let Some(ext_pid) = persisted_active_pid {
-            if !ext_pid.is_empty() && ext_pid != self.active_project_id {
-                if let Some(ext_root) = resolve_registered_project(&self.home_dir, &ext_pid) {
-                    if let Ok(mut next_vault) = Vault::open(&ext_root) {
-                        next_vault.sync_all()?;
-                        if let Ok(next_scene) =
-                            next_vault.compute_layout(self.show_what_if_overlay, true)
-                        {
-                            self.active_project_id = ext_pid;
-                            self.active_file_path = default_active_file(&next_vault);
-                            self.vault = Some(next_vault);
-                            self.current_scene = next_scene;
-                            self.active_branch_id = "main".to_string();
-                            self.view.set_scrubber_timestamp(None);
-                            self.view.set_highlighted_entity(None);
-                            self.last_safety_sync = Instant::now();
-                            self.reload_canvas_themes();
-                            self.bump_all_revisions();
-                        }
-                    }
-                }
+    fn sync_external_selection(&mut self) {
+        let Ok((scope, active, icon, status)) =
+            keystave_core::projects::try_read_mcp_tray_config_in_home(&self.home_dir)
+        else {
+            return;
+        };
+        if self.mcp_project_scope != scope
+            || self.tray_icon_status_mode != icon
+            || self.tray_menu_show_status != status
+        {
+            self.mcp_project_scope = scope;
+            self.tray_icon_status_mode = icon;
+            self.tray_menu_show_status = status;
+            self.revisions.tray += 1;
+            self.revisions.config += 1;
+        }
+        // A second window may select a project whose files are still being
+        // copied or edited. Keep the current view available until replay works.
+        if let Some(id) = active.filter(|id| id != &self.active_project_id) {
+            if let Ok((vault, scene)) = self.prepare_switch(&id, None) {
+                self.install_project(id, vault, scene);
             }
         }
+    }
+
+    fn sync_external_project_and_safety(&mut self) -> Result<()> {
+        self.refresh_canvas_themes();
+        self.sync_external_selection();
         self.refresh_project_format()?;
         if self.project_sync_paused() {
             return Ok(());

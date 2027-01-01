@@ -42,6 +42,7 @@ import {
   type AdaptiveInspectorDockMode,
 } from "../canvas/detailCard/nodeDetailStore.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { formatEdgeRelationDisplayLabel } from "../canvas/edgeStyling.ts";
 import { openMcpSelection } from "../canvas/mcpSelection.ts";
 import { selectionBranchId, selectionNodeId } from "../canvas/nodeIdentity.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
@@ -640,14 +641,15 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
 
     const renderRow = (rel: NodeCardRelation) => {
       const phrase = formatCardRelationPhrase(rel.relation, rel.direction);
+      const sentence = [phrase.before, rel.peerSnippet, phrase.after].filter(Boolean).join(" ");
       const canJump = rel.peerCaseId !== null && rel.peerLineNumber !== null;
       const relTooltip = rel.peerMissing
         ? tf("card.missingPeerTip", { id: `#${rel.peerId}` })
         : formatNodeIdHoverTooltip(rel.peerId, {
-            includeContent: true,
+            includeContent: false,
             includePurpose: true,
             preferredBranchId: rel.peerBranchId,
-          }) || `#${rel.peerId} ${rel.peerSnippet}`;
+          }) || `#${rel.peerId}`;
       return (
         <button
           key={`${rel.direction}::${rel.peerId}::${rel.relation}`}
@@ -656,20 +658,15 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           data-nd-rel-peer={rel.peerId}
           data-missing={rel.peerMissing ? "true" : "false"}
           disabled={!canJump}
-          title={relTooltip}
+          aria-label={sentence}
+          title={`${sentence}\n${relTooltip}`}
           onClick={() => handleJumpToRelation(rel)}
         >
-          {phrase.before ? (
-            <span className="ks-nd-rel-word" data-negative={rel.isNegative ? "true" : "false"}>
-              {phrase.before}
-            </span>
-          ) : null}
+          <span className="ks-nd-rel-word" data-negative={rel.isNegative}>
+            <Icon name={rel.direction === "in" ? "arrowLeft" : "arrowRight"} />
+            <span>{formatEdgeRelationDisplayLabel(rel.relation, lang)}</span>
+          </span>
           <span className="ks-nd-rel-peer">{rel.peerSnippet}</span>
-          {phrase.after ? (
-            <span className="ks-nd-rel-word" data-negative={rel.isNegative ? "true" : "false"}>
-              {phrase.after}
-            </span>
-          ) : null}
         </button>
       );
     };
@@ -677,15 +674,12 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     return (
       <div className="ks-nd-rel-list">
         {allUpstream.map(renderRow)}
-        {allUpstream.length > 0 && allDownstream.length > 0 ? (
-          <div className="ks-nd-rel-group-gap" aria-hidden="true" />
-        ) : null}
         {allDownstream.map(renderRow)}
       </div>
     );
   }, [hostEl, focusedDetail, snap, lang]);
 
-  const renderContextMeta = (model: NodeDetailCardModel, compact = false) => {
+  const renderContextMeta = (model: NodeDetailCardModel) => {
     const timeParts: string[] = [];
     if (model.dateLabel) timeParts.push(`${t("card.timeEvent")} ${model.dateLabel}`);
     if (model.recordedLabel && model.recordedLabel !== model.dateLabel) {
@@ -742,7 +736,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           </div>
         ) : null}
 
-        {!compact && (timeParts.length > 0 || model.invalidatedLabel || model.locationLabel) ? (
+        {timeParts.length > 0 || model.invalidatedLabel || model.locationLabel ? (
           <div className="ks-nd-meta-rows">
             {timeParts.length > 0 ? (
               <div className="ks-nd-meta-line">
@@ -772,6 +766,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 type="button"
                 className="ks-nd-location-btn"
                 data-nd-open-doc="true"
+                aria-label={model.locationLabel}
                 title={t("card.openInDocTip")}
                 data-ks-tooltip={`${model.locationLabel}\n${t("card.openInDocTip")}`}
                 data-ks-tooltip-mode="always"
@@ -779,7 +774,8 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 onClick={() => handleOpenInDoc(model)}
               >
                 <Icon name="fileText" />
-                <span>{model.locationLabel}</span>
+                <span>{model.docTitle || model.locationLabel}</span>
+                {model.docTitle && <span className="ks-nd-mono">(L{model.lineNumber})</span>}
               </button>
             ) : null}
           </div>
@@ -814,6 +810,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                   className="ks-nd-action-btn ks-nd-wi-chip"
                   data-nd-action={idx === 0 ? "what-if" : undefined}
                   data-nd-whatif-branch={b.branchId}
+                  title={b.title}
                   data-active={b.isActive ? "true" : "false"}
                   onClick={() => switchCanvasWhatIfBranch(b.branchId, model.cleanId)}
                 >
@@ -846,6 +843,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           type="button"
           className="ks-nd-action-btn"
           data-nd-action="what-if"
+          title={model.whatIf.label}
           data-active={singlePivot?.isActive ? "true" : undefined}
           onClick={() => handleWhatIfAction(model.whatIf, model.cleanId)}
         >
@@ -881,7 +879,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
             type="button"
             className="ks-nd-action-btn"
             data-nd-action={act.key}
-            title={act.tooltip}
+            title={act.tooltip || act.label}
             onClick={() => {
               void act.onActivate();
             }}
@@ -889,7 +887,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
             <Icon
               name={resolveActionIcon(act)}
               className="ks-nd-action-icon"
-              style={{ color: act.accentHex || accentHex }}
+              style={{ color: act.key === "edit-node" ? undefined : act.accentHex || accentHex }}
             />
             <span>{act.label}</span>
           </button>
@@ -902,7 +900,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
             title={t("card.openInDocTip")}
             onClick={() => handleOpenInDoc(model)}
           >
-            <Icon name="fileText" className="ks-nd-action-icon" style={{ color: "#818cf8" }} />
+            <Icon name="fileText" className="ks-nd-action-icon" />
             <span>{t("card.openInDoc")}</span>
           </button>
         ) : null}
@@ -936,6 +934,21 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
 
   const hasMultiple = detailState.selectedNodeIds.length > 1;
   const selectedCount = hasMultiple ? multiSelectNodes.length : detailState.selectedNodeIds.length;
+  const showSelection = metrics.activeCanvasViewId === "builtin" && selectedCount > 0;
+  const closeButton = (
+    <button
+      type="button"
+      id="ks-node-inspector-close-btn"
+      className="ks-nd-close-btn"
+      data-nd-action={showSelection ? "clear" : undefined}
+      title={t(showSelection ? "canvas.clearSelectionTip" : "card.closeInspectorTip")}
+      aria-label={showSelection ? undefined : t("card.closeInspectorTip")}
+      aria-keyshortcuts="Escape"
+      onClick={handleCloseInspector}
+    >
+      {showSelection ? <>{t("canvas.clearSelection")} <kbd>Esc</kbd></> : <Icon name="close" />}
+    </button>
+  );
   const discussSelection = () => hooks.discussNodesWithAgent(
     hasMultiple ? multiSelectNodes.map(item => item.id) : detailState.selectedNodeIds,
   );
@@ -1054,12 +1067,13 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
       >
         {focusedModel ? (
           <>
-            {metrics.activeCanvasViewId === "builtin" && selectedCount > 0 ? (
+            {showSelection ? (
               <div className="ks-nd-selection">
                 <div className="ks-nd-selection-info">
                   <span role="status">{tf("canvas.selectionCount", { n: selectedCount })}</span>
                   <span>{t(selectedCount > 1 ? "canvas.toggleSelectionHint" : "canvas.multiSelectHint")}</span>
                 </div>
+                {closeButton}
                 <div className="ks-nd-selection-actions">
                   <button
                     type="button"
@@ -1069,7 +1083,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                     onClick={discussSelection}
                   >
                     <Icon name="chat" className="ks-nd-action-icon" />
-                    {t("canvas.discussSelection")}
+                    <span>{t("canvas.discussSelection")}</span>
                   </button>
                   <button
                     type="button"
@@ -1079,16 +1093,8 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                     title={t("canvas.copyMcpTip")}
                     onClick={openMcpSelection}
                   >
-                    {t("canvas.copyMcp")}
-                  </button>
-                  <button
-                    type="button"
-                    className="ks-nd-action-btn"
-                    data-nd-action="clear"
-                    title={t("canvas.clearSelectionTip")}
-                    onClick={handleCloseInspector}
-                  >
-                    {t("canvas.clearSelection")} <kbd>Esc</kbd>
+                    <Icon name="copy" className="ks-nd-action-icon" />
+                    <span>{t("canvas.copyMcp")}</span>
                   </button>
                 </div>
               </div>
@@ -1165,16 +1171,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                     }) || t("card.copyIdTip")
                   }
                 />
-                <button
-                  type="button"
-                  className="ks-nd-close-btn"
-                  id="ks-node-inspector-close-btn"
-                  title={t("card.closeInspectorTip")}
-                  aria-label={t("card.closeInspectorTip")}
-                  onClick={handleCloseInspector}
-                >
-                  <Icon name="close" />
-                </button>
+                {!showSelection && closeButton}
               </div>
             </div>
 
@@ -1198,7 +1195,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
 
                   <div className="ks-nd-section">
                     <div className="ks-nd-section-title">{t("card.sectionContext")}</div>
-                    {renderContextMeta(focusedModel, false)}
+                    {renderContextMeta(focusedModel)}
                   </div>
                 </div>
               ) : (
@@ -1210,28 +1207,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                     >
                       {focusedModel.content}
                     </div>
-                    {renderContextMeta(focusedModel, true)}
-                    {focusedModel.dateLabel || focusedModel.locationLabel ? (
-                      <div className="ks-nd-meta-line">
-                        {focusedModel.dateLabel ? (
-                          <span className="ks-nd-mono">{focusedModel.dateLabel}</span>
-                        ) : null}
-                        {focusedModel.locationLabel ? (
-                          <button
-                            type="button"
-                            className="ks-nd-location-btn"
-                            data-nd-open-doc="true"
-                            title={t("card.openInDocTip")}
-                            data-ks-tooltip={`${focusedModel.locationLabel}\n${t("card.openInDocTip")}`}
-                            data-ks-tooltip-mode="always"
-                            data-ks-tooltip-mono="true"
-                            onClick={() => handleOpenInDoc(focusedModel)}
-                          >
-                            <span>{focusedModel.locationLabel}</span>
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
+                    {renderContextMeta(focusedModel)}
                   </div>
                   <div className="ks-nd-bottom-col ks-nd-bottom-col-right">
                     <div className="ks-nd-section-flush">

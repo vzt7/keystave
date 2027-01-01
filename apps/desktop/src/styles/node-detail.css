@@ -165,6 +165,8 @@
 
 /* ── 2. Adaptive A1 Floating Node Inspector (Right Docked <-> Bottom Focus Sheet) ── */
 .ks-nd-inspector {
+  --nd-inset: 14px;
+  container-type: inline-size;
   position: absolute;
   z-index: 1;
   display: flex;
@@ -276,7 +278,7 @@
   transform: translate3d(-50%, 0, 0) scale(1);
 }
 
-/* ── Shared Typography, Dots, Badges ── */
+/* ── Shared Typography and Badges ── */
 .ks-nd-type {
   font-size: 12px;
   font-weight: 600;
@@ -314,13 +316,12 @@
 
 /* Selection actions stay above the scrolling details, even with only one node. */
 .ks-nd-selection {
-  container-type: inline-size;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   flex: none;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 6px var(--nd-inset) 10px;
   border-bottom: 1px solid var(--border-hairline);
 }
 .ks-nd-selection-info {
@@ -328,20 +329,21 @@
   flex-wrap: wrap;
   gap: 0 8px;
   align-items: center;
-  flex: 1 1 92px;
   color: var(--text-secondary);
   font-size: var(--fs-2xs);
   line-height: 15px;
 }
 .ks-nd-selection-info [role="status"] {
   color: var(--text-primary);
+  font-size: var(--fs-xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .ks-nd-selection-actions {
-  display: flex;
-  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 .ks-nd-selection [data-nd-action="discuss"] {
@@ -353,37 +355,20 @@
   background: var(--primary-hover);
   border-color: var(--primary-hover);
 }
-.ks-nd-selection [data-nd-action="clear"] {
-  padding-inline: 6px;
-}
 .ks-nd-selection kbd {
   font: var(--fs-2xs)/12px var(--font-mono);
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
 }
 
-@container (max-width: 352px) {
-  .ks-nd-selection .ks-nd-selection-actions {
-    gap: 4px;
-    flex-wrap: nowrap;
+@container (min-width: 530px) {
+  .ks-nd-selection {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 14px;
+    padding-block: 8px;
   }
-  .ks-nd-selection .ks-nd-action-btn {
-    justify-content: center;
-    padding-inline: 4px;
-    font-size: var(--fs-2xs);
-    line-height: 12px;
-    white-space: normal;
-  }
-  .ks-nd-selection .ks-nd-action-icon {
-    display: none;
-  }
-}
-
-@container (max-width: 290px) {
-  .ks-nd-selection [data-nd-action="clear"] {
-    flex-direction: column;
-    flex-shrink: 0;
-    gap: 0;
-    white-space: nowrap;
+  .ks-nd-selection-actions {
+    grid-area: 1 / 2;
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -393,7 +378,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 7px 10px 6px;
+  padding: 7px var(--nd-inset);
   border-bottom: 1px solid rgba(250, 249, 245, 0.06);
   overflow-x: auto;
   flex-shrink: 0;
@@ -461,11 +446,10 @@
 /* ── Inspector Header ── */
 .ks-nd-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 12px;
-  border-bottom: 1px solid rgba(250, 249, 245, 0.06);
+  padding: 10px var(--nd-inset) 0;
   flex-shrink: 0;
 }
 .ks-nd-header-left {
@@ -474,7 +458,8 @@
   gap: 4px 6px;
   min-width: 0;
   min-height: 24px;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
+  max-width: calc(100% - 96px);
   flex-wrap: wrap;
   overflow: hidden;
 }
@@ -482,8 +467,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
   min-height: 24px;
+  margin-right: -5px;
 }
 .ks-nd-id-btn,
 .ks-nd-id-main {
@@ -507,7 +493,7 @@
 .ks-nd-id-main {
   gap: 4px;
   padding: 2px 5px;
-  max-width: 108px;
+  max-width: 150px;
 }
 .ks-nd-id-value {
   overflow: hidden;
@@ -530,6 +516,7 @@
 }
 /* Reserve the translated prefix so neither the ID nor the badges move. */
 .ks-nd-id-feedback {
+  flex: none;
   padding-left: 6px;
   opacity: 0;
   transform: translateX(6px);
@@ -540,6 +527,12 @@
 .ks-nd-id-btn[data-copied="true"] .ks-nd-id-feedback {
   opacity: 1;
   transform: translateX(0);
+}
+/* The check mark and live label carry feedback when the ID needs the full column. */
+@container (max-width: 400px) {
+  .ks-nd-id-feedback {
+    display: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .ks-nd-id-btn,
@@ -557,6 +550,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font-size: 11px;
   color: var(--text-secondary);
 }
@@ -578,7 +572,7 @@
   border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
-  color: #70707c;
+  color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -586,9 +580,17 @@
   flex-shrink: 0;
   transition: background-color 120ms ease, color 120ms ease;
 }
+.ks-nd-close-btn[data-nd-action="clear"] {
+  width: auto;
+  padding-inline: 5px;
+  margin-right: -5px;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
 .ks-nd-close-btn:hover {
-  background: #16161e;
-  color: #f4f4f8;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 /* ── Content Swap Micro-Transition ── */
@@ -617,7 +619,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 12px;
+  padding: 6px var(--nd-inset) 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -636,10 +638,10 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px 12px;
+  padding: 6px var(--nd-inset) 10px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 5px;
 }
 .ks-nd-bottom-col-left {
   border-right: 1px solid rgba(250, 249, 245, 0.06);
@@ -647,9 +649,9 @@
 
 .ks-nd-body {
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--fs-base);
   line-height: 1.62;
-  color: #f4f4f6;
+  color: var(--text-primary);
   flex-shrink: 0;
   min-width: 0;
   white-space: pre-wrap;
@@ -670,7 +672,7 @@
   flex-shrink: 0;
   min-width: 0;
   padding-top: 10px;
-  border-top: 1px solid rgba(250, 249, 245, 0.06);
+  border-top: 1px solid var(--border-hairline);
 }
 .ks-nd-section-flush {
   display: flex;
@@ -680,33 +682,40 @@
   min-width: 0;
 }
 .ks-nd-section-title {
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.03em;
-  color: #71717a;
+  color: var(--text-secondary);
 }
 
 /* ── Causal Relation & Source Rows ── */
 .ks-nd-rel-list,
 .ks-nd-source-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 2px;
   flex-shrink: 0;
-  min-width: 0;
+  margin-inline: -6px;
 }
-.ks-nd-rel-group-gap {
-  height: 4px;
+.ks-nd-rel-list {
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  column-gap: 10px;
+}
+.ks-nd-rel-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.ks-nd-source-row {
+  display: flex;
+  gap: 8px;
 }
 .ks-nd-rel-row,
 .ks-nd-source-row {
-  width: 100%;
   min-width: 0;
-  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4.5px 7px;
-  border-radius: 5px;
+  padding: 5px 6px;
+  border-radius: var(--radius-tab);
   border: 0;
   background: transparent;
   text-align: left;
@@ -731,17 +740,20 @@
   color: #d4d2ca;
 }
 .ks-nd-rel-word {
-  font-size: 11px;
-  font-weight: 500;
-  color: #8f8d87;
-  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  font-size: var(--fs-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
 }
 .ks-nd-rel-word[data-negative="true"] {
   color: #fb7185;
 }
+.ks-nd-rel-word > span:last-child,
 .ks-nd-rel-peer,
 .ks-nd-source-label {
-  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -818,7 +830,7 @@
 .ks-nd-meta-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
   min-width: 0;
 }
@@ -830,40 +842,42 @@
   line-height: 1.45;
   min-width: 0;
 }
+.ks-nd-meta-line .ks-nd-mono {
+  white-space: normal;
+}
 .ks-nd-meta-line[data-tone="danger"] {
   color: #fb7185;
 }
-.ks-nd-source-icon {
-  color: var(--text-muted);
+.ks-nd-source-icon,
+.ks-nd-meta-icon,
+.ks-nd-location-btn > [data-slot="icon"] {
+  width: 14px;
+  color: var(--muted-foreground);
 }
 .ks-nd-meta-icon {
-  color: #70707c;
   display: inline-flex;
+  justify-content: center;
   align-items: center;
-  margin-right: 6px;
+  margin-right: 8px;
   vertical-align: -2.5px;
 }
 .ks-nd-meta-line[data-tone="danger"] .ks-nd-meta-icon {
   color: #fb7185;
 }
-.ks-nd-meta-line > .ks-nd-mono + .ks-nd-location-btn {
-  margin-left: 2px;
-  vertical-align: middle;
-}
 .ks-nd-location-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 5px;
-  margin-left: -5px;
+  gap: 8px;
+  padding: 3px 6px;
+  margin-inline: -6px;
   border-radius: 4px;
   border: 0;
   background: transparent;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: #8f8d87;
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  color: #d4d2ca;
   cursor: pointer;
-  max-width: 100%;
+  max-width: calc(100% + 12px);
   min-width: 0;
   white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease;
@@ -873,6 +887,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+.ks-nd-location-btn > .ks-nd-mono {
+  flex: none;
+  margin-left: -4px;
 }
 .ks-nd-location-btn:hover {
   background: rgba(250, 249, 245, 0.06);
@@ -884,28 +902,30 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 9px 12px;
-  border-top: 1px solid rgba(250, 249, 245, 0.06);
-  background: rgba(9, 9, 13, 0.72);
+  padding: 10px var(--nd-inset);
+  border-top: 1px solid var(--border-hairline);
   flex-shrink: 0;
+  max-height: 160px;
+  overflow-y: auto;
 }
 .ks-nd-inspector[data-dock-mode="bottom"] .ks-nd-actions {
-  max-height: 92px;
-  overflow-y: auto;
+  max-height: 85px;
 }
 .ks-nd-action-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border: 1px solid rgba(250, 249, 245, 0.14);
-  background: rgba(20, 20, 24, 0.85);
-  color: #e4e3dc;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  line-height: 1.2;
+  padding: 0 8px;
+  border-radius: var(--radius-item);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-control);
+  color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: var(--fs-xs);
+  font-weight: var(--weight-medium);
   cursor: pointer;
   max-width: 100%;
   min-width: 0;
@@ -917,10 +937,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ks-nd-actions > .ks-nd-action-btn > span:not(.ks-nd-action-icon) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .ks-nd-action-btn:hover {
-  background: rgba(250, 249, 245, 0.08);
-  border-color: rgba(250, 249, 245, 0.34);
-  color: #faf9f5;
+  background: var(--surface-control-hover);
+  border-color: var(--border-control-hover);
 }
 .ks-nd-action-btn[data-active="true"] {
   border-color: rgba(168, 85, 247, 0.56);
@@ -952,11 +978,26 @@
   flex-shrink: 0;
   line-height: 1;
 }
+.ks-nd-actions .ks-nd-action-icon {
+  color: var(--text-secondary);
+}
 .ks-nd-action-icon svg {
-  width: 12.5px;
-  height: 12.5px;
+  width: 14px;
+  height: 14px;
 }
 
+@container (max-width: 310px) {
+  .ks-nd-action-btn {
+    padding-inline: 4px;
+    gap: 4px;
+    font-size: var(--fs-2xs);
+  }
+}
+@container (max-width: 282px) {
+  .ks-nd-selection .ks-nd-action-icon {
+    display: none;
+  }
+}
 .ks-nd-inspector[data-narrow="true"] .ks-nd-bottom-grid {
   display: flex;
   flex-direction: column;

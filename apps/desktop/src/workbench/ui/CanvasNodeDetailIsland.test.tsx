@@ -418,10 +418,21 @@ test("Adaptive A1 inspector docks right when drawer is closed and yields to bott
     expect(inspector.getAttribute("data-open")).toBe("true");
     expect(inspector.getAttribute("data-dock-mode")).toBe("right");
     expect(inspector.getAttribute("data-node-id")).toBe("d-301");
+    expect(inspector.querySelectorAll(".ks-nd-close-btn")).toHaveLength(1);
+    expect(inspector.querySelector(".ks-nd-selection [data-nd-action='clear']")?.id).toBe("ks-node-inspector-close-btn");
+    expect(inspector.querySelector(".ks-nd-header .ks-nd-close-btn")).toBeNull();
 
     // Shows all 4 upstream + 1 downstream causal rows without truncating at 3
     expect(inspector.querySelectorAll(".ks-nd-rel-row").length).toBe(5);
     expect(inspector.textContent).toContain("Upstream reason 4 beyond legacy 3-row cap");
+    const incoming = inspector.querySelector<HTMLButtonElement>('[data-nd-rel-peer="c-203"]')!;
+    const outgoing = inspector.querySelector<HTMLButtonElement>('[data-nd-rel-peer="o-405"]')!;
+    expect(incoming.querySelector(".ks-nd-rel-word")?.textContent).toBe("导致");
+    expect(incoming.querySelector('[data-mgc="mgc_arrow_left_line"]')).not.toBeNull();
+    expect(incoming.getAttribute("aria-label")).toBe("由 Upstream reason 3 导致");
+    expect(incoming.title).toContain("由 Upstream reason 3 导致");
+    expect(outgoing.querySelector('[data-mgc="mgc_arrow_right_line"]')).not.toBeNull();
+    expect(outgoing.getAttribute("aria-label")).toBe("导致 Downstream stale outcome needing review");
 
     // Expanding the right drawer automatically yields inspector to bottom dual-column mode
     await act(async () => {
@@ -431,6 +442,7 @@ test("Adaptive A1 inspector docks right when drawer is closed and yields to bott
     expect(inspector.getAttribute("data-dock-mode")).toBe("bottom");
     const bottomGrid = inspector.querySelector(".ks-nd-bottom-grid");
     expect(bottomGrid).not.toBeNull();
+    expect(bottomGrid?.querySelector("[data-nd-open-doc] .ks-nd-mono")?.textContent).toBe("(L18)");
     // Bottom mode keeps actions in the shared full-width footer rather than a divider-split right column
     expect(inspector.querySelector(".ks-nd-bottom-col-right .ks-nd-actions-inline")).toBeNull();
     expect(inspector.querySelector(".ks-nd-bottom-col-right .ks-nd-action-btn")).toBeNull();
@@ -523,8 +535,13 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     expect(idCopyBtn.getAttribute("title")).toContain("launch-review.md, line 18");
     expect(idCopyBtn.getAttribute("title")).not.toContain("·");
 
-    // Location label surfaces readable document title alongside filename:line
-    expect(inspector.textContent).toContain("Launch Review (launch-review.md:L18)");
+    // Keep the line visible even when the filename would push it past the card edge.
+    const location = inspector.querySelector<HTMLButtonElement>("[data-nd-open-doc]")!;
+    expect(location.textContent).toBe("Launch Review(L18)");
+    expect(location.getAttribute("aria-label")).toBe("Launch Review (launch-review.md:L18)");
+    expect(location.dataset.ksTooltip).toContain("Launch Review (launch-review.md:L18)");
+    expect(inspector.querySelector('[data-nd-rel-peer="c-201"]')?.getAttribute("aria-label"))
+      .toBe("supported by Upstream reason 1");
 
     // Hovering the SAME node currently inspected does not show a duplicate peek card
     act(() => {
@@ -714,6 +731,9 @@ test("Floating Inspector and Hover Peek remain active on ext.board-view plugin c
     expect(inspector.getAttribute("data-open")).toBe("true");
     expect(inspector.getAttribute("data-dock-mode")).toBe("right");
     expect(inspector.getAttribute("data-node-id")).toBe("d-301");
+    expect(inspector.querySelector(".ks-nd-selection")).toBeNull();
+    expect(inspector.querySelector(".ks-nd-header #ks-node-inspector-close-btn")?.getAttribute("aria-label"))
+      .toContain("关闭节点详情");
 
     // In non-builtin canvas views (e.g. Kanban), #ks-entity-filter-pill docks inside .pane-tab-bar
     // rather than floating top-right, so data-below-entity-pill stays false. Multi-select marks data-multi-select.

@@ -103,7 +103,21 @@ impl Vault {
     /// initialize a missing graph, run migrations or touch Markdown to check it.
     pub fn ensure_project_format_writable(root: &Path) -> Result<()> {
         Self::check_current_files(root)?;
-        GraphDb::check_file_version(&root.join(".keystave/graph.sqlite"))
+        Self::check_graph_file(root)
+    }
+
+    /// A fast reader may use the on-disk graph only if the surrounding
+    /// project still has a compatible format. Otherwise use the live vault.
+    pub fn open_compatible_graph_read_only(root: &Path) -> Result<GraphDb> {
+        Self::check_current_files(root)?;
+        GraphDb::open_read_only(&root.join(".keystave/graph.sqlite"))
+    }
+
+    fn check_graph_file(root: &Path) -> Result<()> {
+        if GraphDb::file_uses_newer_version(&root.join(".keystave/graph.sqlite"))? {
+            return Err(Self::newer_format_error());
+        }
+        Ok(())
     }
 
     fn newer_format_error() -> KeystaveError {
@@ -178,7 +192,7 @@ impl Vault {
             ));
         }
         #[cfg(not(unix))]
-        GraphDb::check_file_version(&self.root.join(".keystave/graph.sqlite"))?;
+        Self::check_graph_file(&self.root)?;
         self.db.check_index_version()?;
         Self::check_current_files(&self.root)
     }

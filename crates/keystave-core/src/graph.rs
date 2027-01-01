@@ -54,14 +54,18 @@ pub struct GraphDb {
 }
 
 impl GraphDb {
-    /// Check sidecar writers without opening or migrating the graph for writing.
-    pub(crate) fn check_file_version(path: &Path) -> Result<()> {
-        if path.try_exists()? {
-            let conn =
-                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            schema::writable_version(&conn)?;
+    /// Inspect the current file without creating it or running migrations.
+    pub(crate) fn file_uses_newer_version(path: &Path) -> Result<bool> {
+        if !path.try_exists()? {
+            return Ok(false);
         }
-        Ok(())
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self::uses_newer_version(&conn)
+    }
+
+    fn uses_newer_version(conn: &Connection) -> Result<bool> {
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        Ok(version > GRAPH_DB_VERSION)
     }
 
     pub fn open(sqlite_path: &Path) -> Result<Self> {
@@ -84,8 +88,7 @@ impl GraphDb {
         }
         let conn = Connection::open(sqlite_path)?;
         conn.busy_timeout(Duration::from_millis(5000))?;
-        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > GRAPH_DB_VERSION {
+        if Self::uses_newer_version(&conn)? {
             return Self::read_only_projection();
         }
         conn.execute_batch(

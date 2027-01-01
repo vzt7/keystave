@@ -7,7 +7,7 @@ import { pruneOutOfScopeCanvasSelection, setSingleCanvasNodeSelection } from "..
 import { setActiveCanvasViewHandle, type CanvasViewHandle } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { hooks } from "../core/hooks.ts";
-import { callIpcResult } from "../core/ipc.ts";
+import { callIpcResult, pollSnapshotIfChanged } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
@@ -79,6 +79,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   invoke.mockReset();
+});
+
+test("a format transition during ordinary polling makes the open source read-only and retains its draft", async () => {
+  const prior = { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 };
+  const next = { ...prior, config: 2 };
+  const current = snapshot("upgraded", "saved", { revisions: prior });
+  invoke.mockResolvedValueOnce(current);
+  await callIpcResult("snapshot_state");
+  expect(wb.editorView!.state.readOnly).toBe(false);
+  edit("local draft");
+  invoke.mockResolvedValueOnce(next)
+    .mockResolvedValueOnce({ ...current, revisions: next, read_only_newer_format: true })
+    .mockResolvedValueOnce(next);
+  expect((await pollSnapshotIfChanged()).changed).toBe(true);
+  expect(wb.editorView!.state.readOnly).toBe(true);
+  expect(body()).toBe("local draft");
+  expect((await pollSnapshotIfChanged()).changed).toBe(false);
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual([
+    "dispatch_ipc", "snapshot_revisions", "dispatch_ipc", "snapshot_revisions",
+  ]);
 });
 
 test("same paths in two projects never share undo, redo, cached text or the previous frontmatter", () => {

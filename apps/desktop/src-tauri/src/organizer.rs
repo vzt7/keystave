@@ -21,6 +21,7 @@ pub(super) fn restore_history(wb: &mut WorkbenchController) -> bool {
 // An older client may have rebuilt or reclassified the shared projection.
 // Restore authenticated checkpoints even when the review panel is closed.
 pub(super) fn refresh_external_projection(wb: &mut WorkbenchController) -> Result<()> {
+    wb.refresh_project_format()?;
     let Some(vault) = wb.vault.as_mut() else {
         return Ok(());
     };

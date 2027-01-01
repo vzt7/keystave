@@ -7,9 +7,8 @@ use anyhow::{bail, Context, Result};
 use keystave_core::{
     canonical_http_origin, inspect_semantic_status, load_semantic_config,
     prefetch_mcp_recall_seeds, search_semantic_seeds_detailed, sync_project_vectors,
-    test_semantic_connection, GraphDb, ModeSchema, NodeClass, NodeMaturity,
-    PrecomputedSemanticRecall, RecallRequest, SemanticConfigOverride, Vault, VaultWatcher,
-    ViewportDimension,
+    test_semantic_connection, ModeSchema, NodeClass, NodeMaturity, PrecomputedSemanticRecall,
+    RecallRequest, SemanticConfigOverride, Vault, VaultWatcher, ViewportDimension,
 };
 use keystave_renderer::{WhatIfStepExtras, WorkbenchController};
 use serde_json::{json, Value};
@@ -983,7 +982,6 @@ impl TauriHostBridge {
         precomputed_semantic: Option<&PrecomputedSemanticRecall>,
         pin_mcp_write: bool,
     ) -> Result<Value> {
-        let before_revisions = wb.revisions();
         // Leave project switching and explicit recovery available on errors.
         // The organizer authenticates its own queue, including poll/enqueue.
         if !matches!(
@@ -998,8 +996,9 @@ impl TauriHostBridge {
         ) {
             organizer::refresh_external_projection(wb)?;
         }
-        // A view patch can only describe the current graph. A different process
-        // may have committed a change since the last poll or watcher callback.
+        // Refresh may have replaced the writable scene with a read-only one.
+        // Only a client already holding that baseline can reuse its snapshot.
+        let before_revisions = wb.revisions();
         let can_omit = |wb: &WorkbenchController| -> Result<bool> {
             Ok(known_revisions == Some(before_revisions)
                 && wb
@@ -2102,7 +2101,7 @@ impl TauriHostBridge {
             if !matches!(tool, "keystave_read_document" | "keystave_recall") {
                 return None;
             }
-            let db = GraphDb::open_read_only(&root.join(".keystave/graph.sqlite")).ok()?;
+            let db = Vault::open_compatible_graph_read_only(root).ok()?;
             if db.project_revision().ok()? != ctx.project_revision {
                 // Let the normal path refresh the projection and include the missing domains.
                 return None;

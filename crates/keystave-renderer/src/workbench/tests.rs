@@ -911,6 +911,43 @@ fn project_override_scrubs_any_legacy_project_api_key_without_creating_project_s
 }
 
 #[test]
+fn safety_scan_after_upgrade_uses_markdown_without_reading_a_future_revision_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault");
+    let external = Vault::init(&root).unwrap();
+    let mut wb = WorkbenchController::new_with_home(
+        tmp.path().join("home"),
+        Some(Vault::open(&root).unwrap()),
+        640,
+        360,
+    )
+    .unwrap();
+    let prior = wb.snapshot_revisions().unwrap();
+    let active = wb.active_file_path.clone();
+    external
+        .db()
+        .connection()
+        .execute_batch(
+            "PRAGMA user_version = 99; ALTER TABLE project_revision RENAME TO future_revision;",
+        )
+        .unwrap();
+    wb.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+    let next = wb.snapshot_revisions().unwrap();
+    assert!(next.config > prior.config);
+    assert_eq!(wb.active_file_path, active);
+    assert!(wb.snapshot_state().unwrap().read_only_newer_format);
+    assert!(!wb.current_scene.nodes.is_empty());
+    wb.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+    assert_eq!(wb.snapshot_revisions().unwrap(), next);
+    assert!(external.db().project_revision().is_err());
+    assert!(external
+        .db()
+        .connection()
+        .prepare("SELECT * FROM future_revision")
+        .is_ok());
+}
+
+#[test]
 fn safety_scan_picks_up_a_branch_only_deletion_and_falls_back_to_main() {
     let tmp = tempfile::tempdir().unwrap();
     let vault = Vault::init(tmp.path().join("vault")).unwrap();

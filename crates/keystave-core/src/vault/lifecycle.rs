@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::{KeystaveError, Result};
 use crate::graph::GraphDb;
@@ -10,7 +10,7 @@ use super::paths::{
     atomic_write_string, ensure_managed_keystave_gitignore, write_if_missing,
     write_private_if_missing,
 };
-use super::{scan_source_tree, Vault};
+use super::{scan_source_tree, Vault, VaultConfigFile};
 
 impl Vault {
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
@@ -156,6 +156,27 @@ impl Vault {
             GraphDb::connect(&ks_dir.join("graph.sqlite"))?
         };
 
+        Self::from_open_graph(root, config, db)
+    }
+
+    /// Prepare the same in-memory projection as a cold read-only open. Only
+    /// switch on a format marker: a temporary lock or a replaced connection
+    /// must never cause an implicit writable reopen of this directory.
+    pub fn read_only_after_upgrade(&self) -> Result<Option<Self>> {
+        if self.db.is_read_only_newer_version() || self.check_writable().is_ok() {
+            return Ok(None);
+        }
+        let config = Self::read_current_config(&self.root.join(".keystave"))?;
+        if !Self::project_uses_newer_format(&self.root, &config)
+            && !GraphDb::file_uses_newer_version(&self.root.join(".keystave/graph.sqlite"))?
+        {
+            return Ok(None);
+        }
+        let db = GraphDb::read_only_projection()?;
+        Self::from_open_graph(self.root.clone(), config, db).map(Some)
+    }
+
+    fn from_open_graph(root: PathBuf, config: VaultConfigFile, db: GraphDb) -> Result<Self> {
         let mut vault = Self {
             #[cfg(unix)]
             graph_identity: if db.is_read_only_newer_version() {

@@ -1171,7 +1171,89 @@ fn read_only_projects_reject_creates_trash_and_imports_before_touching_disk() {
 }
 
 #[test]
+fn first_agent_read_after_a_marker_upgrade_refreshes_the_writable_snapshot() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("vault");
+    keystave_core::Vault::init(&root).unwrap();
+    let bridge =
+        TauriHostBridge::open_workspace(tmp.path().join("host"), Some(&root), 640, 360).unwrap();
+    let scope = bridge
+        .dispatch_current("snapshot_state", json!({}))
+        .unwrap();
+    let known = serde_json::from_value(scope["revisions"].clone()).unwrap();
+    let config = root.join(".keystave/config.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    fs::write(&config, original.replace("schema = 1", "schema = 99")).unwrap();
+
+    let read = bridge
+        .dispatch_current_with_revisions(
+            "agent_tool_call",
+            scoped(
+                &scope,
+                json!({"tool":"keystave_recall", "arguments":{"query":"note"}}),
+            ),
+            Some(known),
+        )
+        .unwrap();
+    assert_eq!(read["snapshot"]["read_only_newer_format"], true);
+    assert_ne!(read["snapshot_omitted"], true);
+
+    // A restored backup can be writable again, but never through the
+    // transient graph. Reopen the directory to bind the disk index anew.
+    fs::write(config, original).unwrap();
+    let restored = bridge
+        .dispatch_current("snapshot_state", json!({}))
+        .unwrap();
+    assert_eq!(restored["read_only_newer_format"], true);
+    let reopened = bridge
+        .dispatch_current(
+            "switch_project",
+            json!({"project_id": scope["active_project_id"]}),
+        )
+        .unwrap();
+    assert_eq!(reopened["read_only_newer_format"], false);
+}
+
+#[test]
+fn first_view_command_after_an_upgrade_cannot_reuse_the_writable_snapshot() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("vault");
+    let other = keystave_core::Vault::init(&root).unwrap();
+    let bridge =
+        TauriHostBridge::open_workspace(tmp.path().join("host"), Some(&root), 640, 360).unwrap();
+    let known = serde_json::from_value(bridge.snapshot_revisions().unwrap()).unwrap();
+    other
+        .db()
+        .connection()
+        .execute_batch("PRAGMA user_version = 99")
+        .unwrap();
+
+    let view = bridge
+        .dispatch_current_with_revisions(
+            "set_viewport_dimension",
+            json!({"dimension": "3d"}),
+            Some(known),
+        )
+        .unwrap();
+    assert_ne!(view["snapshot_omitted"], true);
+    let snapshot = bridge
+        .dispatch_current_with_revisions("snapshot_state", json!({}), Some(known))
+        .unwrap();
+    assert_eq!(snapshot["read_only_newer_format"], true);
+    assert_ne!(snapshot["files_omitted"], true);
+}
+
+#[test]
 fn live_and_reopened_projects_block_all_four_newer_formats_before_side_effects() {
+    check_format_transitions(false);
+}
+
+#[test]
+fn upgrade_with_unseen_external_generation_still_publishes_a_read_only_snapshot() {
+    check_format_transitions(true);
+}
+
+fn check_format_transitions(external_change: bool) {
     use keystave_core::Vault;
     for marker in ["project", "config", "mode", "graph"] {
         let tmp = TempDir::new().unwrap();
@@ -1180,9 +1262,16 @@ fn live_and_reopened_projects_block_all_four_newer_formats_before_side_effects()
         let ks = root.join(".keystave");
         let input = tmp.path().join("input.md");
         fs::write(&input, "import").unwrap();
-        let other = Vault::init(&root).unwrap();
+        let mut other = Vault::init(&root).unwrap();
         let open = || TauriHostBridge::open_workspace(home.clone(), Some(&root), 640, 360).unwrap();
         let live = open();
+        let prior: WorkbenchRevisions =
+            serde_json::from_value(live.snapshot_revisions().unwrap()).unwrap();
+        if external_change {
+            other
+                .create_source_document("sources/not-yet-seen.md", "new source")
+                .unwrap();
+        }
         let config = ks.join("config.toml");
         let initial = fs::read_to_string(&config).unwrap();
         fs::write(&config, format!("{initial}\n[future]\nretain=true\n")).unwrap();
@@ -1214,6 +1303,32 @@ fn live_and_reopened_projects_block_all_four_newer_formats_before_side_effects()
                 .unwrap(),
         }
         let before = fs::read(&config).unwrap();
+        let polled = live
+            .snapshot_revisions()
+            .unwrap_or_else(|e| panic!("{marker}: {e}"));
+        assert!(
+            polled["config"].as_u64().unwrap() > prior.config,
+            "{marker}"
+        );
+        let delta = live
+            .dispatch_current_with_revisions("snapshot_state", json!({}), Some(prior))
+            .unwrap();
+        assert_eq!(delta["read_only_newer_format"], true, "{marker}");
+        assert_eq!(delta["revisions"], polled);
+        assert_eq!(live.snapshot_revisions().unwrap(), polled);
+        if external_change {
+            assert!(delta["vault_files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["rel_path"] == "sources/not-yet-seen.md"));
+        }
+        live.with_controller(|wb| {
+            assert!(wb.vault.as_ref().unwrap().db().is_read_only_newer_version());
+            Ok(())
+        })
+        .unwrap();
+
         assert!(
             Vault::ensure_project_format_writable(&root).is_err(),
             "{marker}"

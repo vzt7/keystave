@@ -223,6 +223,38 @@ impl WorkbenchController {
         self.revisions.tray += 1;
     }
 
+    /// A newer on-disk index may no longer expose the revision table we know.
+    /// Build the replacement before publishing it, even when the new in-memory
+    /// generation happens to equal the old disk generation.
+    pub fn refresh_project_format(&mut self) -> Result<()> {
+        let Some(vault) = &self.vault else {
+            return Ok(());
+        };
+        let Some(mut projection) = vault.read_only_after_upgrade()? else {
+            return Ok(());
+        };
+        if !keystave_core::projects::project_identity_matches(
+            projection.root(),
+            &self.active_project_id,
+        ) {
+            bail!("The project directory changed. Reopen the project.");
+        }
+        let scene = projection.compute_layout(self.show_what_if_overlay, false)?;
+        if self.active_branch_id != "main"
+            && !projection
+                .db()
+                .what_if_branch_ids()?
+                .contains(&self.active_branch_id)
+        {
+            self.active_branch_id = "main".into();
+        }
+        self.current_scene = scene;
+        self.vault = Some(projection);
+        self.last_safety_sync = Instant::now();
+        self.bump_all_revisions();
+        Ok(())
+    }
+
     /// The other writer may already have synced Markdown to the shared database.
     /// Compare the committed generation with the version actually used for this scene.
     fn refresh_project_projection(&mut self) -> Result<bool> {
@@ -307,6 +339,7 @@ impl WorkbenchController {
                 }
             }
         }
+        self.refresh_project_format()?;
         // Polling normally reads one revision row. The infrequent filesystem scan
         // catches edits by non-Keystave tools when notification delivery was lost.
         if self.last_safety_sync.elapsed() >= SAFETY_SYNC_INTERVAL {

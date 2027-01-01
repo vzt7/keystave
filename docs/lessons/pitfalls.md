@@ -261,10 +261,8 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-41] Per-frame scans stall large graphs
 - Cache `SceneStatic`, cull before bucket sorting and budget spatial queries ([canvas-engine.md](../modules/canvas-engine.md)). `canvasPerf.test.ts` guards scene reuse, deferred routes and buffer growth.
 
-### [PIT-42] Background snapshot polling causes periodic stalls on large vaults
-- **Cause**: 2 s polls serialized multi-MB `snapshot_state` payloads and re-synced unchanged vaults.
-- **Rule**: Poll `snapshot_revisions` first, omit unchanged snapshots via `knownRevisions` (`snapshot_omitted`), and cap safety `sync_all` to `SAFETY_SYNC_INTERVAL` ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md)).
-- **Guard**: `canvasPerf.test.ts`, `revisions.rs`, and `desktop_shell.rs` revision tests.
+### [PIT-42] Polling stalls large vaults
+- Poll `snapshot_revisions` first. Use `knownRevisions` to [skip unchanged snapshots](../standards/ipc-and-mcp-contracts.md). Limit safety scans to `SAFETY_SYNC_INTERVAL`. See `canvasPerf.test.ts`, `revisions.rs` and `desktop_shell.rs`.
 
 ### [PIT-43] Uniform-array caps, offscreen `drawImage` copies and immediate-mode 2D draws limit large graphs
 - **Cause**: Fixed GLSL uniform arrays truncated scenes and offscreen `drawImage` blits + per-card Canvas 2D draws choked throughput.
@@ -470,3 +468,6 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 ### [PIT-122] A legacy writer revives a held cause
 - Proof versions can outlive rebuilt nodes and edges. Test first reads, citations and rollback in `organizer_causality.rs` and `organizer_queue.rs`.
+
+### [PIT-123] A live upgrade stalls polls
+- Test unseen writes and unchanged counters in `ipc_contract_tests.rs` and `documentSession.test.tsx`.

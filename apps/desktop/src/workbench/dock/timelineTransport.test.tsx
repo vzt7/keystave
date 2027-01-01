@@ -651,6 +651,11 @@ test("TimelineOverlaysIsland renders #timeline-hover-popover reactively", () => 
     renderAeonTimelineRuler(null);
   });
 
+  // The ruler can be remounted with the same dates and cached signature.
+  document.getElementById("aeon-timeline-ticks")!.replaceChildren();
+  act(() => { renderAeonTimelineRuler(null); });
+  const decision = trackWrap.querySelector(".milestone-decision .aeon-tick-date");
+  expect(decision?.textContent).toContain("06-14");
   const hoverPop = document.getElementById("timeline-hover-popover")!;
   expect(hoverPop.hidden).toBe(true);
 

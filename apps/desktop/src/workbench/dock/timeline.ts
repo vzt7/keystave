@@ -1069,7 +1069,7 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
       rulerEl.style.gridTemplateColumns = `repeat(${totalCount}, minmax(0, 1fr))`;
     }
 
-    if (lastTimelineRulerSignature !== rulerSignature) {
+    if (lastTimelineRulerSignature !== rulerSignature || !rulerEl.firstElementChild) {
       lastTimelineRulerSignature = rulerSignature;
       lastSparseLabelsSignature = "";
       const itemsHtml: string[] = [];

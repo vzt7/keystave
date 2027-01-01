@@ -208,7 +208,7 @@ export const IPC_CONTRACT = {
   switch_project: command("Global", { project_id: "string" }, "snapshot", project),
   inspect_project_directory: command("Read", { path: "string" }, "inspection", []),
   open_or_init_project_directory: command("Global", { path: "string", name: "?string", mode: "?string", description: "?string" }, "snapshot", project),
-  relocate_project_directory: command("Global", { project_id: "string", new_path: "string" }, "snapshot", project),
+  relocate_project_directory: command("Global", { project_id: "string", new_path: "string", reopen: "?boolean" }, "snapshot", project),
   remove_project_from_registry: command("Global", { project_id: "string" }, "snapshot", project),
   distill_principle: command("Project", {
     expected_project_id: "?string", expected_branch_id: "?string",

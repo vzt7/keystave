@@ -820,7 +820,8 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
     let vault_root = tmp.path().join("ds-adr-incident");
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
-    // 1. Seed standalone colocated project folders and register them in `ks_home/projects.json`.
+    // Install the fixture ID before init registers a project at this path.
+    copy_dataset_into(&ks_home, &vault_root, "ds-adr-incident");
     let init = Command::new(ks_bin)
         .env("KEYSTAVE_HOME", &ks_home)
         .arg("init")
@@ -829,7 +830,6 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
         .expect("ks init");
     assert!(init.status.success());
 
-    copy_dataset_into(&ks_home, &vault_root, "ds-adr-incident");
     for sec in ["ds-venture-bitemporal", "ds-research-forensics"] {
         let sec_dir = tmp.path().join(sec);
         copy_dataset_into(&ks_home, &sec_dir, sec);
@@ -1209,6 +1209,7 @@ fn agentic_mcp_permission_gate_elicitation_and_scope_isolation_loop() {
     let venture_dir = tmp.path().join("ds-venture-bitemporal");
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
+    copy_dataset_into(&ks_home, &vault_root, "ds-adr-incident");
     let init = Command::new(ks_bin)
         .env("KEYSTAVE_HOME", &ks_home)
         .arg("init")
@@ -1217,7 +1218,6 @@ fn agentic_mcp_permission_gate_elicitation_and_scope_isolation_loop() {
         .expect("ks init");
     assert!(init.status.success());
 
-    copy_dataset_into(&ks_home, &vault_root, "ds-adr-incident");
     copy_dataset_into(&ks_home, &venture_dir, "ds-venture-bitemporal");
 
     // Pin MCP scope to `ds-venture-bitemporal` and set `[mcp] permission = "read_only"` first.

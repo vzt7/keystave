@@ -1067,7 +1067,7 @@ impl WorkbenchController {
     /// scene, and moves off an open document that was deleted. External changes to source notes or
     /// source subdirectories bump `revisions.files` so the HUD refreshes the nested file tree.
     pub fn sync_external_changes(&mut self, paths: &[PathBuf]) -> Result<bool> {
-        if self.project_config_unreadable {
+        if self.project_sync_paused() {
             return Ok(false);
         }
         let Some(ref mut vault) = self.vault else {

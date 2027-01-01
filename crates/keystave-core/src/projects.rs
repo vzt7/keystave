@@ -83,7 +83,7 @@ fn paths_match(a: &str, b: &str) -> bool {
 }
 
 /// Registers (or refreshes) `project_root` inside `<ks_home>/projects.json` and returns its
-/// [`ProjectSummary`]. Disambiguates `project_id` if another directory already claims the same id.
+/// [`ProjectSummary`]. Only a copy with a healthy original receives a different ID.
 pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<ProjectSummary> {
     let mut registry = registry::Registry::open(ks_home)?;
     register_locked(&mut registry, project_root)
@@ -96,6 +96,7 @@ fn register_locked(
     require_initialized_project(project_root)?;
     let canon_str = canonical_path_string(project_root);
     let canon_path = PathBuf::from(&canon_str);
+    let registered_id = reopen::registerable_id(&registry.entries, &canon_path)?;
     let folder_name = canon_path
         .file_name()
         .and_then(|s| s.to_str())
@@ -107,39 +108,15 @@ fn register_locked(
     let has_explicit_meta_id = meta_path.is_file() && summary.project_id != default_id;
 
     let entries = &mut registry.entries;
-    if let Some(idx) = entries
-        .iter()
-        .position(|e| paths_match(&e.path, &canon_str))
-    {
-        let desired_id = if has_explicit_meta_id {
-            let candidate = sanitize_project_slug(&summary.project_id, &entries[idx].project_id);
-            let taken_elsewhere = entries
-                .iter()
-                .enumerate()
-                .any(|(i, e)| i != idx && e.project_id == candidate);
-            if taken_elsewhere {
-                anyhow::bail!("Project ID `{candidate}` is already registered at a different path");
-            }
-            candidate
-        } else {
-            entries[idx].project_id.clone()
-        };
-        if !has_explicit_meta_id {
-            // Explicitly mounting a pre-ID project can repair its identity. A
-            // corrupt or newer document must never be silently regenerated.
-            write_project_meta_preserving_extra(
-                &canon_path,
-                &desired_id,
-                &summary.name,
-                &summary.mode,
-                &summary.description,
-            )?;
-        }
-        entries[idx].project_id = desired_id.clone();
-        entries[idx].path = canon_str.clone();
-        entries[idx].name = summary.name.clone();
-        entries[idx].mode = summary.mode.clone();
-        entries[idx].description = summary.description.clone();
+    if let Some(desired_id) = registered_id {
+        let entry = entries
+            .iter_mut()
+            .find(|row| row.project_id == desired_id)
+            .expect("registration verified under the same lock");
+        entry.path = canon_str.clone();
+        entry.name = summary.name.clone();
+        entry.mode = summary.mode.clone();
+        entry.description = summary.description.clone();
         summary.project_id = desired_id;
         summary.root_path = canon_str;
         registry.save()?;
@@ -184,6 +161,17 @@ pub fn relocate_project_in_home(
     project_id: &str,
     new_root: &Path,
 ) -> Result<ProjectSummary> {
+    relocate_registered_project(ks_home, project_id, new_root, false)
+}
+
+/// Reopening from the folder picker requires the same identity seen during
+/// inspection. The manual Relocate dialog may also recover pre-ID projects.
+pub fn relocate_registered_project(
+    ks_home: &Path,
+    project_id: &str,
+    new_root: &Path,
+    reopen: bool,
+) -> Result<ProjectSummary> {
     require_initialized_project(new_root)?;
     let canon_str = canonical_path_string(new_root);
     let canon_path = PathBuf::from(&canon_str);
@@ -202,6 +190,7 @@ pub fn relocate_project_in_home(
             canon_path.display()
         );
     }
+    reopen::check_relocation(&entries[idx], &canon_path, reopen)?;
     let fallback_name = if entries[idx].name.is_empty() {
         project_id.to_string()
     } else {
@@ -211,16 +200,6 @@ pub fn relocate_project_in_home(
     summary.project_id = project_id.to_string();
     summary.root_path = canon_str.clone();
     summary.path_missing = false;
-
-    if read_project_metadata(&canon_path)["project_id"].as_str() != Some(project_id) {
-        write_project_meta_preserving_extra(
-            &canon_path,
-            &summary.project_id,
-            &summary.name,
-            &summary.mode,
-            &summary.description,
-        )?;
-    }
 
     entries[idx].path = canon_str;
     entries[idx].name = summary.name.clone();
@@ -555,6 +534,8 @@ fn project_list(
                 summary.path_missing = false;
                 summary
             } else {
+                let path_missing =
+                    !matches!(listing, Listing::Display) || reopen::needs_relocation(&entry, &p);
                 ProjectSummary {
                     project_id: entry.project_id.clone(),
                     name: if entry.name.is_empty() {
@@ -572,8 +553,7 @@ fn project_list(
                     node_count: 0,
                     edge_count: 0,
                     root_path: entry.path,
-                    path_missing: matches!(listing, Listing::Verified)
-                        || !is_initialized_vault_dir(&p),
+                    path_missing,
                 }
             }
         })

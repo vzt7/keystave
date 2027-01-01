@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
+import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { resetDrawerStoreForTest } from "../drawer/drawerStore.ts";
@@ -145,6 +146,16 @@ test("an unreadable config names the file to repair and leaves the inspector dis
   render(<DocHeaderPropertiesIsland />);
   expect(document.querySelector(".smb-badge")?.textContent).toContain(".keystave/config.toml");
   expect(document.getElementById("doc-add-node-btn")).toBeNull();
+  expect(document.getElementById("doc-edit-node-btn")).toBeNull();
+});
+
+test("a disconnected project points to relocation instead of an app upgrade", () => {
+  const snap = makeSnap("cases/c1.md", true);
+  snap.projects![0]!.path_missing = true;
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  render(<DocHeaderPropertiesIsland />);
+  expect(document.querySelector(".smb-badge")?.textContent).toContain(t("modal.relocateTitle"));
   expect(document.getElementById("doc-edit-node-btn")).toBeNull();
 });
 

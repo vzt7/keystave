@@ -105,6 +105,12 @@ export function CreateProjectDialog() {
   const detectBanner = useMemo(() => {
     if (dialog.checkingPath) return { state: "checking", text: t("modal.projChecking") };
     if (!inspection) return null;
+    if (inspection.relocate_project_id) {
+      return {
+        state: "existing_project" as const,
+        text: t("modal.projDetectMoved"),
+      };
+    }
     if (registeredReachable) {
       return {
         state: "existing_project" as const,
@@ -258,14 +264,18 @@ export function CreateProjectDialog() {
 
       if (inspection?.has_keystave_dir) {
         stopTimelinePlayback();
-        wb.showAllWhatIfBranches = false;
-        const openRes = await callIpcResult("open_or_init_project_directory", {
-          path: inspection.path,
-        });
+        const openRes = inspection.relocate_project_id
+          ? await callIpcResult("relocate_project_directory", {
+              project_id: inspection.relocate_project_id,
+              new_path: inspection.path,
+              reopen: true,
+            })
+          : await callIpcResult("open_or_init_project_directory", { path: inspection.path });
         if (openRes.error) {
           showToast(openRes.error, "ERROR");
           return;
         }
+        wb.showAllWhatIfBranches = false;
         wb.pendingProjectDirectoryInspection = null;
         dialogStore.getState().closeCreateProject();
         setRightPanelView("agent");
@@ -297,6 +307,8 @@ export function CreateProjectDialog() {
       setRightPanelView("agent");
       setStageMode("preview");
       showToast(resolvedName, "NEW PROJECT");
+    } catch (error) {
+      showToast(String(error), "ERROR");
     } finally {
       setSubmitting(false);
     }
@@ -330,9 +342,13 @@ export function CreateProjectDialog() {
         >
           <div className="ks-modal-header" data-slot="dialog-header">
             <div className="ks-modal-title-group">
-              <DialogTitle className="ks-modal-title">{t("modal.newProjTitle")}</DialogTitle>
+              <DialogTitle className="ks-modal-title">
+                {inspection?.relocate_project_id
+                  ? t("modal.relocateProjectTitle")
+                  : isExistingProject ? t("modal.openProjectTitle") : t("modal.newProjTitle")}
+              </DialogTitle>
               <DialogDescription className="ks-sr-only">
-                {t("modal.newProjSubtitle")}
+                {isExistingProject && detectBanner ? detectBanner.text : t("modal.newProjSubtitle")}
               </DialogDescription>
             </div>
             <button
@@ -612,7 +628,9 @@ export function CreateProjectDialog() {
                 disabled={submitDisabled}
               >
                 <span id="create-project-submit-label">
-                  {isExistingProject ? t("modal.openExistingProjBtn") : t("modal.createBtn")}
+                  {inspection?.relocate_project_id
+                    ? t("modal.relocateAndOpen")
+                    : isExistingProject ? t("modal.openExistingProjBtn") : t("modal.createBtn")}
                 </span>
               </button>
             </div>
@@ -644,10 +662,10 @@ export function RelocateProjectDialog() {
 
   const handlePickNewDir = async () => {
     if (!projectId || submitting) return;
-    const picked = await pickProjectDirectory();
-    if (!picked) return;
     setSubmitting(true);
     try {
+      const picked = await pickProjectDirectory();
+      if (!picked || dialogStore.getState().relocateProject !== dialog) return;
       const { error } = await callIpcResult("relocate_project_directory", {
         project_id: projectId,
         new_path: picked,
@@ -660,6 +678,8 @@ export function RelocateProjectDialog() {
       dialogStore.getState().closeRelocateProject();
       revealOnCanvas({ kind: "fit" });
       showToast(picked, "RELOCATED");
+    } catch (error) {
+      showToast(String(error), "ERROR");
     } finally {
       setSubmitting(false);
     }
@@ -679,6 +699,8 @@ export function RelocateProjectDialog() {
       wb.pendingRelocateProjectId = null;
       dialogStore.getState().closeRelocateProject();
       showToast(projectId, "REMOVED");
+    } catch (error) {
+      showToast(String(error), "ERROR");
     } finally {
       setSubmitting(false);
     }

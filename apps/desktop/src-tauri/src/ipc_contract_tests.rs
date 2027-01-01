@@ -1586,6 +1586,70 @@ fn explicit_startup_never_reinitializes_missing_or_replaced_registrations() {
 }
 
 #[test]
+fn picking_a_moved_project_requires_an_explicit_rechecked_relocation() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let old = temp.path().join("old");
+    let moved = temp.path().join("moved");
+    let current = temp.path().join("active");
+    let open = |path| TauriHostBridge::open_workspace(home.clone(), path, 640, 360);
+    drop(open(Some(&old)).unwrap());
+    fs::rename(&old, &moved).unwrap();
+    keystave_core::Vault::init_bare(&old).unwrap();
+    let occupied = old.join(".keystave/project.json");
+    let other = fs::read(&occupied).unwrap();
+    let path = moved.join(".keystave/project.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let id = meta["project_id"].clone();
+    meta["keystave"]["format"] = json!(99);
+    let bytes = meta.to_string();
+    fs::write(&path, &bytes).unwrap();
+    assert!(open(Some(&moved)).is_err());
+    let startup = open(None).unwrap();
+    let state = startup
+        .dispatch_current("snapshot_state", json!({}))
+        .unwrap();
+    assert_eq!(state["has_active_project"], false);
+    assert_eq!(state["projects"][0]["path_missing"], true);
+    drop(startup);
+
+    let bridge = open(Some(&current)).unwrap();
+    let send = |command, payload| bridge.dispatch_current(command, payload);
+    let registry = home.join("projects.json");
+    let before = fs::read(&registry).unwrap();
+    let pick = send("inspect_project_directory", json!({"path":moved})).unwrap();
+    assert_eq!(pick["result"]["relocate_project_id"], id);
+    assert!(pick["result"]["already_registered_project_id"].is_null());
+    assert!(send("open_or_init_project_directory", json!({"path":moved})).is_err());
+    let relocate = || {
+        send(
+            "relocate_project_directory",
+            json!({
+                "project_id":id,"new_path":moved,"reopen":true
+            }),
+        )
+    };
+    // Inspection is advisory. Never stamp the ID onto a replacement.
+    for changed in [other.as_slice(), br#"{"name":"ID missing"}"#] {
+        fs::write(&path, changed).unwrap();
+        assert!(relocate().is_err());
+        assert_eq!(fs::read(&path).unwrap(), changed);
+        assert_eq!(fs::read(&registry).unwrap(), before);
+    }
+    fs::write(&path, &bytes).unwrap();
+    let opened = relocate().unwrap();
+    assert_eq!(opened["active_project_id"], id);
+    assert_eq!(opened["read_only_newer_format"], true);
+    assert_eq!(opened["projects"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        opened["active_project_root"],
+        json!(moved.canonicalize().unwrap())
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+    assert_eq!(fs::read(occupied).unwrap(), other);
+}
+
+#[test]
 fn desktop_switch_and_external_poll_reject_a_replaced_project() {
     let tmp = TempDir::new().unwrap();
     let home = tmp.path().join("home");

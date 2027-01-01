@@ -14,6 +14,7 @@ import {
   refreshAllCustomSelects,
   upgradeSelectToCustomSelect,
 } from "../toolbar/customSelect.ts";
+import { wireToolbarControls } from "../toolbar/toolbarControls.ts";
 import { CreateProjectDialog, RelocateProjectDialog } from "../ui/ProjectDialogs.tsx";
 import {
   applyInspectionToCreateProjectModal,
@@ -381,6 +382,79 @@ test("RelocateProjectDialog displays missing path and dispatches remove_project_
   expect(isModalOpen()).toBe(false);
 });
 
+test("a late folder choice cannot relocate a project after its dialog is replaced", async () => {
+  let finish!: (path: string) => void;
+  const calls: string[] = [];
+  const invoke = async (command: string, args: { command: string }) => {
+    if (command === "pick_project_directory") return new Promise<string>((resolve) => { finish = resolve; });
+    calls.push(args.command);
+    return { snapshot_omitted: true, error: null };
+  };
+  Object.assign(window, { __TAURI_INTERNALS__: { invoke }, __TAURI__: { core: { invoke } } });
+  act(() => openRelocateProjectModal("old"));
+  fireEvent.click(document.getElementById("relocate-proj-pick-btn")!);
+  expect((document.getElementById("relocate-proj-remove-btn") as HTMLButtonElement).disabled).toBe(true);
+  act(() => openRelocateProjectModal("other"));
+  await act(async () => { finish("/moved"); });
+  expect(calls).toEqual([]);
+  expect(wb.pendingRelocateProjectId).toBe("other");
+  expect((document.getElementById("relocate-proj-pick-btn") as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("the project menu refreshes once on open and allows reselecting only an unavailable project", async () => {
+  const project = { project_id: "proj-alpha", name: "Alpha", root_path: "/Alpha", path_missing: false };
+  const snapshot = {
+    active_project_id: project.project_id,
+    active_project_root: project.root_path,
+    has_active_project: true,
+    active_file_path: "cases/doc.md",
+    active_file_content: "active draft",
+    revisions: { scene: 1, files: 1, config: 1, tray: 1, mutations: 1 },
+    projects: [project],
+    vault_files: [], entity_names: [], scene: { nodes: [], edges: [] },
+  } as unknown as RuntimeSnapshot;
+  wb.SNAP = snapshot;
+  hudStore.getState().setSnapshot(snapshot);
+  const calls: string[] = [];
+  let missing = false;
+  const invoke = async (_command: string, args: { command: string; knownRevisions?: unknown }) => {
+    calls.push(args.command);
+    const data = { ...snapshot, projects: [{ ...project, path_missing: missing }] };
+    return args.knownRevisions
+      ? { ...data, scene: undefined, vault_files: undefined, active_file_content: undefined,
+          scene_omitted: true, files_omitted: true }
+      : data;
+  };
+  Object.assign(window, { __TAURI_INTERNALS__: { invoke }, __TAURI__: { core: { invoke } } });
+  wireCreateProjectModal();
+  wireToolbarControls();
+  wireToolbarControls();
+  const select = document.querySelector<HTMLSelectElement>("#project-select")!;
+  let changes = 0;
+  select.addEventListener("change", () => { changes++; });
+  const reselect = async () => {
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('.ks-custom-select[data-select-for="project-select"] .ks-custom-select-btn')!.click();
+    });
+    const button = document.querySelector<HTMLButtonElement>('[data-opt-value="proj-alpha"]')!;
+    button.focus();
+    if (wb.SNAP?.projects[0]?.path_missing) select.options[0]!.textContent = "[路径失效] Alpha";
+    refreshAllCustomSelects();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+  };
+  await reselect();
+  expect(changes).toBe(0);
+  expect(isModalOpen()).toBe(false);
+  missing = true;
+  await reselect();
+  expect(calls).toEqual(["snapshot_state", "snapshot_state"]);
+  expect(changes).toBe(1);
+  expect(wb.SNAP?.active_file_content).toBe("active draft");
+  expect(wb.pendingRelocateProjectId).toBe(project.project_id);
+  expect(document.getElementById("relocate-proj-missing-path")?.textContent).toBe(project.root_path);
+});
+
 test("project dropdown footer action localizes live, skips disabled empty placeholder, and stays scoped to #project-select", () => {
   const triggerBtn = document.querySelector<HTMLButtonElement>(
     '.ks-custom-select[data-select-for="project-select"] .ks-custom-select-btn',
@@ -598,10 +672,10 @@ test("single shared hover pill glides continuously across the divider between pr
   expect(sharedPill.style.opacity).toBe("0");
 });
 
-test("selecting a registered pre-ID directory submits the inspected path without initializing a new project", async () => {
+test.each([false, true])("explicit picker submit repairs a legacy path or reopens a moved project (moved=%s)", async (moved) => {
   const path = "/Users/alice/Legacy";
   const snapshot = {
-    projects: [{ project_id: "old-id", root_path: path, name: "Notes", path_missing: false }],
+    projects: [{ project_id: "old-id", root_path: moved ? "/old" : path, name: "Notes", path_missing: moved }],
   } as RuntimeSnapshot;
   wb.SNAP = snapshot;
   hudStore.setState({ snapshot });
@@ -611,11 +685,13 @@ test("selecting a registered pre-ID directory submits the inspected path without
     if (args.command === "inspect_project_directory") {
       return {
         snapshot_omitted: true,
-        result: { path, has_keystave_dir: true, already_registered_project_id: null, suggested_name: "Notes" },
+        result: { path, has_keystave_dir: true, already_registered_project_id: null,
+          relocate_project_id: moved ? "old-id" : null, suggested_name: "Notes" },
       };
     }
-    if (["switch_project", "open_or_init_project_directory"].includes(args.command)) {
+    if (["switch_project", "open_or_init_project_directory", "relocate_project_directory"].includes(args.command)) {
       calls.push([args.command, args.payload]);
+      if (moved && calls.length === 1) throw new Error("Project identity changed");
     }
     return { snapshot_omitted: true, error: null };
   };
@@ -624,8 +700,22 @@ test("selecting a registered pre-ID directory submits the inspected path without
   await act(async () => { fireEvent.click(document.getElementById("new-proj-repick-btn")!); });
   expect(document.getElementById("new-proj-init-fields")?.hidden).toBe(true);
   expect(calls).toEqual([]);
+  const relocate = ["relocate_project_directory", { project_id: "old-id", new_path: path, reopen: true }];
+  expect(document.querySelector("#create-project-modal .ks-modal-title")?.textContent)
+    .toBe(moved ? "重新定位项目" : "打开已有项目");
+  expect(document.querySelector("#create-project-modal .ks-sr-only")?.textContent)
+    .toBe(document.getElementById("new-proj-detect-banner")?.textContent);
+  if (moved) {
+    expect(document.getElementById("create-project-submit-label")?.textContent).toBe("重新定位并打开");
+    expect(document.getElementById("new-proj-detect-banner")?.textContent).toContain("原项目");
+    await act(async () => { fireEvent.submit(document.getElementById("create-project-form")!); });
+    expect(isModalOpen()).toBe(true);
+    expect(calls).toEqual([relocate]);
+  }
   await act(async () => { fireEvent.submit(document.getElementById("create-project-form")!); });
-  expect(calls).toEqual([["open_or_init_project_directory", { path }]]);
+  expect(calls).toEqual(moved
+    ? [relocate, relocate]
+    : [["open_or_init_project_directory", { path }]]);
   expect(isModalOpen()).toBe(false);
 });
 

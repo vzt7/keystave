@@ -151,6 +151,7 @@ ipc_contract! {
     Global relocate_project_directory RelocateProjectDirectoryPayload {
         project_id: String,
         new_path: String,
+        reopen: Option<bool>,
     } => snapshot [scene, files, mutations, config, tray];
     Global remove_project_from_registry RemoveProjectFromRegistryPayload {
         project_id: String,

@@ -495,6 +495,85 @@ fn selecting_a_registered_legacy_directory_recovers_only_its_missing_identity() 
 }
 
 #[test]
+fn moved_directory_submit_rechecks_a_restored_original_and_preserves_copy_semantics() {
+    let ws = tempfile::tempdir().unwrap();
+    let home = ws.path().join("host");
+    let root = ws.path().join("original");
+    Vault::init_bare(&root).unwrap();
+    let original = keystave_core::register_project_in_home(&home, &root).unwrap();
+    // The folder name alone cannot authorize a relocation.
+    let moved = ws.path().join(&original.project_id);
+    fs::rename(&root, &moved).unwrap();
+    let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+    let file = ".keystave/project.json";
+    let bytes = fs::read(moved.join(file)).unwrap();
+    fs::remove_file(moved.join(file)).unwrap();
+    let pick = wb.inspect_project_directory(&moved).unwrap();
+    assert!(pick.relocate_project_id.is_none());
+    fs::write(moved.join(file), &bytes).unwrap();
+    let pick = wb.inspect_project_directory(&moved).unwrap();
+    let id = pick.relocate_project_id.unwrap();
+    assert_eq!(id, original.project_id);
+    assert!(pick.already_registered_project_id.is_none());
+
+    // The original became available again while the picker was open.
+    Vault::init_bare(&root).unwrap();
+    fs::write(root.join(file), &bytes).unwrap();
+    let before = fs::read(home.join("projects.json")).unwrap();
+    assert!(wb.relocate_selected_project(&id, &moved, true).is_err());
+    assert!(wb.relocate_project_directory(&id, &moved).is_err());
+    assert_eq!(fs::read(home.join("projects.json")).unwrap(), before);
+    assert_eq!(fs::read(moved.join(file)).unwrap(), bytes);
+
+    let copy = wb.inspect_project_directory(&moved).unwrap();
+    assert!(copy.relocate_project_id.is_none());
+    let opened = wb
+        .open_or_init_project_directory(&moved, None, None, None)
+        .unwrap();
+    assert_eq!(opened.active_project_id, format!("{id}-2"));
+    assert_eq!(opened.projects.len(), 2);
+    assert_eq!(fs::read(root.join(file)).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_overdue_scan_cannot_block_the_project_picker_or_read_a_replacement_folder() {
+    for replacement in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("notes");
+        let moved = tmp.path().join("moved");
+        let mut wb = WorkbenchController::new_with_home(
+            tmp.path().join("home"),
+            Some(Vault::init(&root).unwrap()),
+            640,
+            360,
+        )
+        .unwrap();
+        let id = wb.active_project_id.clone();
+        std::fs::rename(&root, &moved).unwrap();
+        if replacement {
+            Vault::init_bare(&root).unwrap();
+            std::fs::write(root.join("foreign.md"), "replacement content").unwrap();
+        }
+        wb.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+        let snapshot = wb.snapshot_state().unwrap();
+        assert!(snapshot
+            .projects
+            .iter()
+            .any(|p| p.project_id == id && p.path_missing));
+        assert!(!snapshot
+            .vault_files
+            .iter()
+            .any(|p| p.rel_path == "sources/foreign.md"));
+        assert_eq!(root.exists(), replacement);
+        let reopened = wb.relocate_selected_project(&id, &moved, true).unwrap();
+        assert_eq!(reopened.active_project_id, id);
+        assert!(!reopened.read_only_newer_format);
+        assert!(!reopened.projects.iter().any(|p| p.path_missing));
+    }
+}
+
+#[test]
 fn legacy_directory_submit_rechecks_the_registration_before_repair() {
     let ws = tempfile::tempdir().unwrap();
     let home = ws.path().join("host");

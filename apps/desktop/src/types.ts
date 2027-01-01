@@ -270,6 +270,7 @@ export interface ProjectDirectoryInspection {
   existing_source_count: number;
   suggested_name: string;
   already_registered_project_id: string | null;
+  relocate_project_id?: string | null;
 }
 
 export interface WorkbenchHudSnapshot {

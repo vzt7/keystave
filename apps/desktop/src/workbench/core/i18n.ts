@@ -33,6 +33,9 @@ export function resolveI18nText(
 }
 
 export function projectReadOnlyMessage(snapshot: RuntimeSnapshot): string {
+  if (snapshot.projects?.some(p => p.project_id === snapshot.active_project_id && p.path_missing)) {
+    return t("modal.relocateTitle");
+  }
   return t(snapshot.project_config_unreadable ? "doc.unreadableConfig" : "doc.newerFormatBadge");
 }
 

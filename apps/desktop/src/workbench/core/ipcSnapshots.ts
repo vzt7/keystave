@@ -23,6 +23,18 @@ export function areRevisionsEqual(
   );
 }
 
+// A folder can move or be replaced without a write to the active graph.
+// Compare only when considering dropping an otherwise identical host read.
+function sameProjects(a: RuntimeSnapshot["projects"], b: RuntimeSnapshot["projects"]): boolean {
+  return a === b || Boolean(a && b && a.length === b.length && a.every((p, i) => {
+    const next = b[i]!;
+    return p.project_id === next.project_id && p.root_path === next.root_path &&
+      p.path_missing === next.path_missing && p.name === next.name && p.mode === next.mode &&
+      p.description === next.description && p.case_count === next.case_count &&
+      p.node_count === next.node_count && p.edge_count === next.edge_count;
+  }));
+}
+
 let lastSyncedSnapshotDigest = "";
 
 export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | undefined): string {
@@ -325,6 +337,7 @@ export function applyReply(
   const digest = computeSnapshotUiDigest(snapshot);
   if (command === "snapshot_state" && current && digest === lastSyncedSnapshotDigest &&
       current.active_file_content === snapshot.active_file_content &&
+      sameProjects(current.projects, snapshot.projects) &&
       (!next || (known && areRevisionsEqual(appliedRevisions(), next)))) {
     if (snapshot.latest_frame) current.latest_frame = snapshot.latest_frame;
     return true;

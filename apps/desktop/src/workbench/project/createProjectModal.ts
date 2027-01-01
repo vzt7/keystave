@@ -4,7 +4,7 @@ import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
-import { callIpcResult, pickProjectDirectory } from "../core/ipc.ts";
+import { callIpcResult, isNativeTauriWindow, pickProjectDirectory } from "../core/ipc.ts";
 import { closeAllKsModals } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { ProjectDirectoryInspection } from "../core/types.ts";
@@ -94,6 +94,13 @@ export function openRelocateProjectModal(projectId: string): void {
 
 export function wireCreateProjectModal(): void {
   configureCustomSelect("project-select", {
+    // Directory moves need not change graph revisions. Refresh on menu open
+    // so a replaced active project can still reach the relocation dialog.
+    onOpen: () => {
+      if (!wb.SNAP || !isNativeTauriWindow()) return;
+      void callIpcResult("snapshot_state", {}).catch((error) => showToast(String(error), "ERROR"));
+    },
+    allowReselect: (id) => Boolean(wb.SNAP?.projects?.some((p) => p.project_id === id && p.path_missing)),
     search: {
       minOptions: PROJECT_SELECT_SEARCH_THRESHOLD,
       getPlaceholder: () => t("top.searchProjectsPlaceholder"),

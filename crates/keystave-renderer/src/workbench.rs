@@ -38,6 +38,12 @@ use helpers::{
 
 const SAFETY_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectPause {
+    ConfigUnreadable,
+    DirectoryUnavailable,
+}
+
 /// High-level Workbench Controller bridging `keystave_core::Vault` and the host-side canvas state
 /// ([`SceneView`]). Powers the Tauri v2 IPC commands (`apps/desktop/src-tauri`); the canvas itself
 /// renders in the webview, so the controller holds no GPU resources.
@@ -70,7 +76,7 @@ pub struct WorkbenchController {
     canvas_themes_signature: String,
     pub revisions: WorkbenchRevisions,
     last_safety_sync: Instant,
-    project_config_unreadable: bool,
+    project_pause: Option<ProjectPause>,
 }
 
 impl WorkbenchController {
@@ -154,7 +160,7 @@ impl WorkbenchController {
             canvas_themes_signature,
             revisions: WorkbenchRevisions::default(),
             last_safety_sync: Instant::now(),
-            project_config_unreadable: false,
+            project_pause: None,
         })
     }
 
@@ -162,8 +168,22 @@ impl WorkbenchController {
         self.vault.as_ref().map(Vault::root)
     }
 
-    pub fn project_config_unreadable(&self) -> bool {
-        self.project_config_unreadable
+    pub fn project_sync_paused(&self) -> bool {
+        self.project_pause.is_some()
+    }
+
+    fn set_project_pause(&mut self, pause: Option<ProjectPause>) {
+        if self.project_pause == pause {
+            return;
+        }
+        self.project_pause = pause;
+        self.revisions.config += 1;
+        if pause.is_none() {
+            // Skipped watcher batches can include ordinary notes without a
+            // graph revision. Re-read both the inventory and the graph.
+            self.revisions.files += 1;
+            self.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+        }
     }
 
     fn require_vault(&self) -> Result<&Vault> {
@@ -183,7 +203,10 @@ impl WorkbenchController {
     }
 
     fn ensure_project_writable(&self) -> Result<()> {
-        if self.project_config_unreadable {
+        if self.project_pause == Some(ProjectPause::DirectoryUnavailable) {
+            bail!("The project directory changed. Reopen the project.");
+        }
+        if self.project_pause == Some(ProjectPause::ConfigUnreadable) {
             bail!("Unable to read the project configuration. Check config.toml before editing.");
         }
         if self
@@ -237,21 +260,23 @@ impl WorkbenchController {
     /// generation happens to equal the old disk generation.
     pub fn refresh_project_format(&mut self) -> Result<()> {
         let Some(vault) = &self.vault else {
-            self.project_config_unreadable = false;
+            self.project_pause = None;
             return Ok(());
         };
+        // A moved project may leave an open graph handle while the same
+        // path points to someone else's files. Keep the picker available.
+        if !keystave_core::projects::project_identity_matches(vault.root(), &self.active_project_id)
+        {
+            self.set_project_pause(Some(ProjectPause::DirectoryUnavailable));
+            return Ok(());
+        }
         let status = vault.live_project_format()?;
         let Some(mut projection) = status.projection else {
-            if self.project_config_unreadable != status.config_unreadable {
-                self.project_config_unreadable = status.config_unreadable;
-                self.revisions.config += 1;
-                if !status.config_unreadable {
-                    // Watcher batches skipped during the edit can include ordinary
-                    // notes that have no graph revision. Re-read the inventory too.
-                    self.revisions.files += 1;
-                    self.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
-                }
-            }
+            self.set_project_pause(
+                status
+                    .config_unreadable
+                    .then_some(ProjectPause::ConfigUnreadable),
+            );
             return Ok(());
         };
         if !keystave_core::projects::project_identity_matches(
@@ -271,7 +296,7 @@ impl WorkbenchController {
         }
         self.current_scene = scene;
         self.vault = Some(projection);
-        self.project_config_unreadable = false;
+        self.project_pause = None;
         self.last_safety_sync = Instant::now();
         self.bump_all_revisions();
         Ok(())
@@ -280,7 +305,7 @@ impl WorkbenchController {
     /// The other writer may already have synced Markdown to the shared database.
     /// Compare the committed generation with the version actually used for this scene.
     fn refresh_project_projection(&mut self) -> Result<bool> {
-        if self.project_config_unreadable {
+        if self.project_sync_paused() {
             return Ok(false);
         }
         let Some(vault) = self.vault.as_mut() else {
@@ -365,7 +390,7 @@ impl WorkbenchController {
             }
         }
         self.refresh_project_format()?;
-        if self.project_config_unreadable {
+        if self.project_sync_paused() {
             return Ok(());
         }
         // Polling normally reads one revision row. The infrequent filesystem scan
@@ -435,7 +460,19 @@ impl WorkbenchController {
             active_file_content,
             overview,
             projects,
-        ) = if let Some(ref vault) = self.vault {
+        ) = if self.project_pause == Some(ProjectPause::DirectoryUnavailable) {
+            // Keep the original binding and open path for editor drafts, but
+            // never load a replacement directory's contents into this view.
+            (
+                true,
+                self.require_vault()?.root().to_string_lossy().into_owned(),
+                Vec::new(),
+                Vec::new(),
+                String::new(),
+                empty_overview_response(),
+                list_projects_in_home(&self.home_dir, None),
+            )
+        } else if let Some(ref vault) = self.vault {
             let root = vault.root().to_path_buf();
             let root_str = fs::canonicalize(&root)
                 .unwrap_or_else(|_| root.clone())
@@ -520,8 +557,8 @@ impl WorkbenchController {
             system_tray,
             canvas_theme_catalog: self.canvas_themes.clone(),
             active_mode_schema,
-            read_only_newer_format: read_only_newer_format || self.project_config_unreadable,
-            project_config_unreadable: self.project_config_unreadable,
+            read_only_newer_format: read_only_newer_format || self.project_sync_paused(),
+            project_config_unreadable: self.project_pause == Some(ProjectPause::ConfigUnreadable),
             agent_permission: self.agent_permission.clone(),
             mcp_permission: self.mcp_permission.clone(),
             revisions: self.revisions,

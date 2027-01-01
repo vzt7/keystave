@@ -72,6 +72,79 @@ fn copied_project_ids_are_disambiguated_across_clients_without_losing_metadata()
 }
 
 #[test]
+fn a_moved_project_keeps_its_id_and_does_not_claim_the_new_occupant() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("host");
+    let old = tmp.path().join("old");
+    let moved = tmp.path().join("moved");
+    Vault::init_bare(&old).unwrap();
+    let id = projects::register_project_in_home(&home, &old)
+        .unwrap()
+        .project_id;
+    let registry = home.join("projects.json");
+    let before = fs::read(&registry).unwrap();
+    fs::rename(&old, &moved).unwrap();
+    let metadata = moved.join(".keystave/project.json");
+    let original = fs::read(&metadata).unwrap();
+    assert!(projects::register_project_in_home(&home, &moved).is_err());
+    assert_eq!(fs::read(&metadata).unwrap(), original);
+
+    // The old directory is occupied by an unrelated project now.
+    Vault::init_bare(&old).unwrap();
+    let other = old.join(".keystave/project.json");
+    let occupant = fs::read(&other).unwrap();
+    assert!(projects::list_projects_in_home(&home, None)[0].path_missing);
+    assert!(projects::register_project_in_home(&home, &old).is_err());
+    assert!(projects::relocate_project_in_home(&home, &id, &old).is_err());
+    assert!(projects::register_project_in_home(&home, &moved).is_err());
+    assert_eq!(fs::read(&registry).unwrap(), before);
+    assert_eq!(fs::read(&other).unwrap(), occupant);
+    assert_eq!(fs::read(&metadata).unwrap(), original);
+
+    let restored = projects::relocate_project_in_home(&home, &id, &moved).unwrap();
+    assert_eq!(restored.project_id, id);
+    assert_eq!(projects::list_projects_in_home(&home, None), [restored]);
+    assert_eq!(fs::read(metadata).unwrap(), original);
+    assert_eq!(fs::read(other).unwrap(), occupant);
+    let next = projects::register_project_in_home(&home, &old).unwrap();
+    assert_ne!(next.project_id, id);
+}
+
+#[test]
+fn manual_relocation_recovers_legacy_metadata_but_rejects_an_unrelated_id() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("host");
+    let old = tmp.path().join("original");
+    let moved = tmp.path().join("moved");
+    Vault::init_bare(&old).unwrap();
+    let id = projects::register_project_in_home(&home, &old)
+        .unwrap()
+        .project_id;
+    fs::rename(&old, &moved).unwrap();
+    let file = moved.join(".keystave/project.json");
+    let registry = home.join("projects.json");
+    let before = fs::read(&registry).unwrap();
+    for invalid in [
+        r#"{"project_id":"other"}"#,
+        r#"{"project_id":false}"#,
+        r#"{"keystave":{"format":99}}"#,
+        "{",
+    ] {
+        fs::write(&file, invalid).unwrap();
+        assert!(projects::relocate_project_in_home(&home, &id, &moved).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), invalid);
+        assert_eq!(fs::read(&registry).unwrap(), before);
+    }
+    fs::write(&file, r#"{"extension":7}"#).unwrap();
+    let restored = projects::relocate_project_in_home(&home, &id, &moved).unwrap();
+    let metadata: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(restored.project_id, id);
+    assert_eq!(metadata["project_id"], id);
+    assert_eq!(metadata["name"], "original");
+    assert_eq!(metadata["extension"], 7);
+}
+
+#[test]
 fn malformed_or_future_metadata_is_never_overwritten() {
     let tmp = tempdir().unwrap();
     let path = tmp.path().join(".keystave/project.json");

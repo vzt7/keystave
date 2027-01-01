@@ -764,6 +764,9 @@ fn confirmed_mcp_writes_follow_neither_an_active_switch_nor_a_relocated_id() {
     args["project_id"] = json!(other);
     args["switch_project"] = json!(false);
     let explicit = ask(&mut vault, args.clone());
+    let metadata = ".keystave/project.json";
+    fs::copy(b.path().join(metadata), replacement.path().join(metadata)).unwrap();
+    fs::remove_file(b.path().join(metadata)).unwrap();
     relocate_project_in_home(&home, &other, replacement.path()).unwrap();
     let stale = rpc(&mut vault, "tools/call", explicit);
     assert_eq!(stale["error"]["code"], -32602, "{stale}");

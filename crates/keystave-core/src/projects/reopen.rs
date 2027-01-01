@@ -8,8 +8,9 @@ use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
 use super::{
-    register_locked, registry, require_initialized_project, sanitize_project_slug,
-    write_project_meta_preserving_extra, RegisteredProjectEntry,
+    is_initialized_vault_dir, project_identity_matches, register_locked, registry,
+    require_initialized_project, sanitize_project_slug, write_project_meta_preserving_extra,
+    RegisteredProjectEntry,
 };
 use crate::Vault;
 
@@ -19,40 +20,71 @@ enum Selection {
     Repair,
 }
 
+/// A moved directory needs an explicit relocation so the editor and assistant
+/// can finish or veto pending work for the old binding first.
+pub enum DirectoryRegistration {
+    Open,
+    Switch(String),
+    Relocate(String),
+}
+
+impl DirectoryRegistration {
+    fn without_relocation(self) -> Result<Option<String>> {
+        match self {
+            Self::Open => Ok(None),
+            Self::Switch(id) => Ok(Some(id)),
+            Self::Relocate(id) => anyhow::bail!(
+                "Project `{id}` moved. Relocate it in Keystave before opening this directory."
+            ),
+        }
+    }
+}
+
 /// A project inferred from the working directory cannot authorize repairs.
 pub fn check_implicit(home: &Path, root: &Path) -> Result<()> {
-    selected(&registry::read_strict(home)?, root, Selection::Implicit)?;
+    selected(&registry::read_strict(home)?, root, Selection::Implicit)?.without_relocation()?;
     Ok(())
+}
+
+pub fn inspect(home: &Path, root: &Path) -> Result<DirectoryRegistration> {
+    selected(&registry::read_strict(home)?, root, Selection::Inspect)
 }
 
 /// Only an intact registration can be opened by ID. An old directory with
 /// missing identity follows the existing-project path in the picker.
 pub fn switchable_id(home: &Path, root: &Path) -> Result<Option<String>> {
-    selected(&registry::read_strict(home)?, root, Selection::Inspect)
+    inspect(home, root)?.without_relocation()
 }
 
 /// Recheck the submitted directory under the registry lock, including when
 /// a valid inspection preceded a relocation or replacement.
 pub fn open_registered(home: &Path, root: &Path) -> Result<Option<String>> {
     let registry = registry::Registry::open(home)?;
-    selected(&registry.entries, root, Selection::Repair)
+    registerable_id(&registry.entries, root)
 }
 
 /// The desktop may register a new directory, but mounting an existing path
 /// cannot reassign its ID. Share the same lock through first registration.
 pub fn mount(home: &Path, root: &Path) -> Result<String> {
     let mut registry = registry::Registry::open(home)?;
-    if let Some(id) = selected(&registry.entries, root, Selection::Repair)? {
+    if let Some(id) = registerable_id(&registry.entries, root)? {
         return Ok(id);
     }
     Ok(register_locked(&mut registry, root)?.project_id)
+}
+
+pub(super) fn registerable_id(
+    entries: &[RegisteredProjectEntry],
+    root: &Path,
+) -> Result<Option<String>> {
+    selected(entries, root, Selection::Repair)?.without_relocation()
 }
 
 fn selected(
     entries: &[RegisteredProjectEntry],
     root: &Path,
     selection: Selection,
-) -> Result<Option<String>> {
+) -> Result<DirectoryRegistration> {
     // Canonicalize the parent when the selected directory itself has moved.
     // On macOS a missing /var/... directory may be registered as /private/var/...
     let absolute = std::path::absolute(root)?;
@@ -71,32 +103,101 @@ fn selected(
             || fs::canonicalize(registered).is_ok_and(|p| p == path)
     });
     let Some(row) = matches.next() else {
-        return Ok(None);
+        // An actual copy has a healthy original. Only a stored ID (never
+        // the folder name) can connect an unregistered path to a lost one.
+        if is_initialized_vault_dir(root) {
+            let fields = metadata(root)?;
+            if let Some(id) = stored_id(&fields)? {
+                if let Some(old) = entries.iter().find(|row| row.project_id == id) {
+                    if !project_identity_matches(Path::new(&old.path), &id) {
+                        return Ok(DirectoryRegistration::Relocate(id));
+                    }
+                }
+            }
+        }
+        return Ok(DirectoryRegistration::Open);
     };
-    ensure!(
-        matches.next().is_none() && sanitize_project_slug(&row.project_id, "") == row.project_id,
-        "Invalid or ambiguous project registration."
-    );
-    require_initialized_project(root)?;
+    ensure!(matches.next().is_none(), "Ambiguous project registration.");
+    match registered(row, root, selection)? {
+        Some(id) => Ok(DirectoryRegistration::Switch(id)),
+        None => Ok(DirectoryRegistration::Open),
+    }
+}
+
+fn metadata(root: &Path) -> Result<serde_json::Map<String, Value>> {
     let meta = root.join(".keystave/project.json");
-    let fields = match fs::symlink_metadata(&meta) {
+    match fs::symlink_metadata(&meta) {
         Ok(stat) => {
             ensure!(stat.is_file(), "Invalid project.json");
             serde_json::from_slice::<serde_json::Map<String, Value>>(&fs::read(meta)?)
-                .context("Invalid project.json")?
+                .context("Invalid project.json")
         }
-        Err(err) if err.kind() == ErrorKind::NotFound => Default::default(),
-        Err(err) => return Err(err.into()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(Default::default()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn stored_id(fields: &serde_json::Map<String, Value>) -> Result<Option<String>> {
+    let Some(id) = fields.get("project_id") else {
+        return Ok(None);
     };
+    let id = id.as_str().context("Invalid project.json")?.trim();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    let slug = sanitize_project_slug(id, "");
+    ensure!(!slug.is_empty(), "Invalid project ID.");
+    Ok(Some(slug))
+}
+
+pub(super) fn needs_relocation(row: &RegisteredProjectEntry, root: &Path) -> bool {
+    registered(row, root, Selection::Inspect).is_err()
+}
+
+pub(super) fn check_relocation(
+    row: &RegisteredProjectEntry,
+    root: &Path,
+    reopen: bool,
+) -> Result<()> {
+    let previous = Path::new(&row.path);
+    ensure!(
+        !project_identity_matches(previous, &row.project_id) || fs::canonicalize(previous)? == root,
+        "The registered project is available again. Select the folder again."
+    );
+    // A project picked by its matching ID cannot turn into an anonymous
+    // legacy folder between inspection and the user's confirmation.
+    registered(
+        row,
+        root,
+        if reopen {
+            Selection::Implicit
+        } else {
+            Selection::Repair
+        },
+    )?;
+    Ok(())
+}
+
+fn registered(
+    row: &RegisteredProjectEntry,
+    root: &Path,
+    selection: Selection,
+) -> Result<Option<String>> {
+    ensure!(
+        sanitize_project_slug(&row.project_id, "") == row.project_id,
+        "Invalid project registration."
+    );
+    require_initialized_project(root)?;
+    let fields = metadata(root)?;
     let field = |key: &str| {
         fields
             .get(key)
             .map(|value| value.as_str().context("Invalid project.json"))
             .transpose()
     };
-    if let Some(id) = field("project_id")?.filter(|id| !id.trim().is_empty()) {
+    if let Some(id) = stored_id(&fields)? {
         ensure!(
-            sanitize_project_slug(id, "") == row.project_id,
+            id == row.project_id,
             "Selected directory no longer matches the registered project."
         );
         return Ok(Some(row.project_id.clone()));

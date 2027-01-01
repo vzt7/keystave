@@ -62,6 +62,8 @@ pub struct ProjectDirectoryInspection {
     pub exists: bool,
     pub is_dir: bool,
     pub already_registered_project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relocate_project_id: Option<String>,
     pub has_keystave_dir: bool,
     pub existing_source_count: usize,
     pub suggested_name: String,

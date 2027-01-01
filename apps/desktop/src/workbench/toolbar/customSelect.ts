@@ -42,6 +42,8 @@ export interface CustomSelectSearchConfig {
 }
 
 export interface CustomSelectConfig {
+  onOpen?: () => void;
+  allowReselect?: (value: string) => boolean;
   footerActions?: readonly CustomSelectFooterAction[];
   search?: CustomSelectSearchConfig;
 }
@@ -74,10 +76,11 @@ export function configureCustomSelect(
   config: CustomSelectConfig | null,
 ): void {
   if (!selectId) return;
-  if (!config || (!config.footerActions?.length && !config.search)) {
+  if (!config || (!config.footerActions?.length && !config.search && !config.onOpen && !config.allowReselect)) {
     customSelectConfigs.delete(selectId);
   } else {
     customSelectConfigs.set(selectId, {
+      ...config,
       footerActions: config.footerActions ? [...config.footerActions] : undefined,
       search: config.search ? { ...config.search } : undefined,
     });
@@ -148,7 +151,7 @@ function applyKeyboardHighlight(portal: PortalParts, nextIdx: number, scrollInto
 function commitOptionValue(nextVal: string) {
   if (!activeCustomSelect) return;
   const sel = activeCustomSelect.selectEl;
-  if (sel.value !== nextVal) {
+  if (sel.value !== nextVal || customSelectConfigs.get(sel.id)?.allowReselect?.(nextVal)) {
     sel.value = nextVal;
     sel.dispatchEvent(new Event("change", { bubbles: true }));
   }
@@ -505,13 +508,26 @@ function renderCustomSelectPortalContent(
 
   let optionsChanged = false;
   if (portal.optionsScroll.dataset.renderedHtml !== optionsBodyHtml) {
-    const prevScrollTop = opts.preserveScroll ? portal.optionsScroll.scrollTop : 0;
+    // A menu-open refresh can change a label while its button has focus or
+    // a pointer is down. Keep the same buttons when the choices are unchanged.
+    const buttons = opts.preserveScroll && cfg?.onOpen
+      ? Array.from(portal.optionsScroll.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      : [];
     portal.optionsScroll.dataset.renderedHtml = optionsBodyHtml;
-    portal.optionsScroll.innerHTML = optionsBodyHtml;
-    if (opts.preserveScroll) {
-      portal.optionsScroll.scrollTop = prevScrollTop;
+    if (buttons.length > 0 && buttons.length === filteredOptions.length &&
+        buttons.every((button, i) => button.dataset.optValue === filteredOptions[i]!.value &&
+          button.classList.contains("selected") === (currentVal === button.dataset.optValue))) {
+      buttons.forEach((button, i) => {
+        const label = button.querySelector<HTMLElement>(".ks-cs-option-label")!;
+        const text = filteredOptions[i]!.textContent?.trim() ?? "";
+        if (label.textContent !== text) label.textContent = text;
+      });
+    } else {
+      const prevScrollTop = portal.optionsScroll.scrollTop;
+      portal.optionsScroll.innerHTML = optionsBodyHtml;
+      if (opts.preserveScroll) portal.optionsScroll.scrollTop = prevScrollTop;
+      optionsChanged = true;
     }
-    optionsChanged = true;
   }
 
   const actionsHtml = footerActions
@@ -619,6 +635,7 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
   if (layout.hasSearch) {
     portal.searchInput.focus({ preventScroll: true });
   }
+  customSelectConfigs.get(inst.selectEl.id)?.onOpen?.();
 }
 
 export function upgradeSelectToCustomSelect(selectEl: HTMLSelectElement | null) {

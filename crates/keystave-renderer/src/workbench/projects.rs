@@ -5,10 +5,12 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use keystave_core::{
     is_initialized_vault_dir,
-    projects::{project_identity_matches, reopen, resolve_registered_project},
-    read_project_summary, read_registered_projects_in_home, relocate_project_in_home,
-    remove_project_from_home, sanitize_project_slug as sanitize_slug, scan_source_tree,
-    write_mcp_tray_config_in_home, ModeSchema, Vault,
+    projects::{
+        project_identity_matches, relocate_registered_project, reopen, resolve_registered_project,
+    },
+    read_project_summary, read_registered_projects_in_home, remove_project_from_home,
+    sanitize_project_slug as sanitize_slug, scan_source_tree, write_mcp_tray_config_in_home,
+    ModeSchema, Vault,
 };
 
 use super::helpers::{
@@ -20,7 +22,7 @@ use super::WorkbenchController;
 
 impl WorkbenchController {
     /// Inspects a directory chosen in the native OS folder picker so the HUD can auto-adapt:
-    /// 1. Matching registered ID -> switch directly.
+    /// 1. Matching registered ID -> switch directly or offer to relocate a moved project.
     /// 2. Existing `.keystave/` -> mount directly without overwriting.
     /// 3. Existing notes (no `.keystave/`) -> configure name/mode, init without starter case.
     /// 4. Empty directory -> configure name/mode, init with mode-matched starter case.
@@ -39,7 +41,12 @@ impl WorkbenchController {
         let exists = resolved.exists();
         let is_dir = resolved.is_dir();
         let resolved_str = resolved.to_string_lossy().into_owned();
-        let already_registered_project_id = reopen::switchable_id(&self.home_dir, &resolved)?;
+        let (already_registered_project_id, relocate_project_id) =
+            match reopen::inspect(&self.home_dir, &resolved)? {
+                reopen::DirectoryRegistration::Switch(id) => (Some(id), None),
+                reopen::DirectoryRegistration::Relocate(id) => (None, Some(id)),
+                reopen::DirectoryRegistration::Open => (None, None),
+            };
         let has_keystave_dir = is_dir && is_initialized_vault_dir(&resolved);
         let existing_source_count = if is_dir {
             scan_source_tree(&resolved)
@@ -66,6 +73,7 @@ impl WorkbenchController {
             exists,
             is_dir,
             already_registered_project_id,
+            relocate_project_id,
             has_keystave_dir,
             existing_source_count,
             suggested_name,
@@ -239,9 +247,23 @@ impl WorkbenchController {
         project_id: &str,
         new_path: &Path,
     ) -> Result<WorkbenchHudSnapshot> {
-        let summary = relocate_project_in_home(&self.home_dir, project_id.trim(), new_path)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if self.active_project_id == summary.project_id || self.vault.is_none() {
+        self.relocate_selected_project(project_id, new_path, false)
+    }
+
+    /// Reopening from directory inspection also activates a previously inactive project.
+    pub fn relocate_selected_project(
+        &mut self,
+        project_id: &str,
+        new_path: &Path,
+        reopen: bool,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let resolved = fs::canonicalize(new_path)?;
+        if is_forbidden_ks_config_dir(&self.home_dir, &resolved) {
+            bail!("Cannot relocate a project to a Keystave configuration folder");
+        }
+        let summary =
+            relocate_registered_project(&self.home_dir, project_id.trim(), &resolved, reopen)?;
+        if reopen || self.active_project_id == summary.project_id || self.vault.is_none() {
             return self.switch_project(&summary.project_id);
         }
         self.revisions.config += 1;

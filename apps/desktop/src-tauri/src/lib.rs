@@ -1359,7 +1359,11 @@ impl TauriHostBridge {
                     ipc_payloads::parse_payload(command, payload)?;
                 let project_id = p.project_id.as_str();
                 let new_path = p.new_path.as_str();
-                let snap = wb.relocate_project_directory(project_id, Path::new(new_path))?;
+                let snap = wb.relocate_selected_project(
+                    project_id,
+                    Path::new(new_path),
+                    p.reopen.unwrap_or(false),
+                )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "remove_project_from_registry" => {

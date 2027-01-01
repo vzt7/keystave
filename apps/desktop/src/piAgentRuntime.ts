@@ -1208,15 +1208,7 @@ export class KeystavePiAgentRuntime {
     return this.restoreSession(projectId, branchId, conversationId);
   }
 
-  /**
-   * The conversations of `(projectId, branchId)`, newest first: the host's listing plus any of
-   * this run's that hold messages or are currently answering (not saved yet, or when there is no
-   * store).
-   */
-  public async listConversations(projectId: string, branchId: string): Promise<PiConversationSummary[]> {
-    const branch = branchId || "main";
-    const projectRoot = this.sessionRoot(projectId);
-    const prefix = this.sessionPrefix(projectId, branch);
+  private async storedConversations(projectId: string, branch: string, projectRoot: string, prefix: string) {
     const keyOf = (conversationId: string) => sessionKeyOf({ projectId, projectRoot, branchId: branch, conversationId });
     let stored: PiConversationSummary[] = [];
     try {
@@ -1224,13 +1216,32 @@ export class KeystavePiAgentRuntime {
     } catch {
       // The adapter already reported it; list what this run knows.
     }
-    stored = stored.filter(c => belongsToGeneration(branch, c.id, prefix) && !this.deletedSessions.has(keyOf(c.id)));
+    return stored.filter(c => belongsToGeneration(branch, c.id, prefix) && !this.deletedSessions.has(keyOf(c.id)))
+      .map(c => {
+        const key = keyOf(c.id);
+        if (c.title) this.listedTitles.set(key, c.title);
+        const title = this.conversationTitles.get(key);
+        return title ? { ...c, title } : c;
+      });
+  }
+
+  /** Include live and unsaved sessions in the menu, but never let a speculative
+   * copy of main outrank a branch's saved conversations during restoration. */
+  public async listConversations(projectId: string, branchId: string): Promise<PiConversationSummary[]> {
+    const branch = branchId || "main";
+    const projectRoot = this.sessionRoot(projectId);
+    const prefix = this.sessionPrefix(projectId, branch);
+    const stored = await this.storedConversations(projectId, branch, projectRoot, prefix);
     const known = new Set(stored.map((c) => c.id));
     const live: PiConversationSummary[] = [];
     for (const [key, ref] of this.sessionRefs) {
       if (ref.projectId !== projectId || ref.projectRoot !== projectRoot ||
           ref.branchId !== branch || !belongsToGeneration(branch, ref.conversationId, prefix) ||
           known.has(ref.conversationId)) continue;
+      // syncSessionBranch may have provisionally forked main before the
+      // listing selected a saved thread. It is not a second conversation.
+      if (key !== this.activeSessionKey && !this.sessionLoads.has(key) &&
+          !this.promptedSessionKeys.has(key) && !this.isSessionBusyKey(key)) continue;
       const messages = this.getSessionMessages(key);
       if (!messages.some((m) => m.role !== "system") && !this.isSessionBusyKey(key)) continue;
       live.push({
@@ -1243,14 +1254,7 @@ export class KeystavePiAgentRuntime {
         updatedAtMs: Date.now(),
       });
     }
-    // A title given in this run wins over a listing that predates its first save.
-    const withTitles = stored.map((c) => {
-      const key = keyOf(c.id);
-      if (c.title) this.listedTitles.set(key, c.title);
-      const title = this.conversationTitles.get(key);
-      return title ? { ...c, title } : c;
-    });
-    return [...live, ...withTitles];
+    return [...live, ...stored];
   }
 
   /** A delete or discard must also forget the language model's cached summary and read result. */
@@ -1316,23 +1320,33 @@ export class KeystavePiAgentRuntime {
    * not chosen one in this run and its open conversation is still empty (after a restart or a
    * project switch). Returns the open conversation's messages without system messages.
    */
-  public async openLatestConversation(projectId: string, branchId: string): Promise<AgentMessage[]> {
+  public async openLatestConversation(
+    projectId: string, branchId: string,
+    selection?: { canSelect(): boolean; onSelected(id: string): void },
+  ): Promise<AgentMessage[]> {
     const prefix = this.sessionPrefix(projectId, branchId);
-    const branchKey = conversationGroup(projectId, branchId, this.sessionRoot(projectId), prefix);
+    const root = this.sessionRoot(projectId);
+    const branchKey = conversationGroup(projectId, branchId, root, prefix);
     const initialSession = this.activeSessionKey;
     const { key: defaultKey } = this.sessionFor(projectId, branchId);
     if (!this.activeConversations.has(branchKey) && !this.isSessionBusyKey(defaultKey)) {
-      const listed = await this.listConversations(projectId, branchId);
+      const listed = await this.storedConversations(projectId, branchId || "main", root, prefix);
       if (prefix !== this.sessionPrefix(projectId, branchId) ||
           branchKey !== conversationGroup(projectId, branchId, this.sessionRoot(projectId), prefix)) return [];
-      const latest = listed.find(row => row.id.startsWith(prefix));
+      if (selection && this.activeSessionKey !== initialSession) return [];
+      const latest = listed.find(row => row.id.startsWith(prefix) && !this.deletingSessions.has(sessionKeyOf({
+        projectId, branchId: branchId || "main", projectRoot: root, conversationId: row.id,
+      })));
       const untouched =
         this.activeSessionKey === initialSession &&
         !this.promptedSessionKeys.has(defaultKey) &&
         !this.activeConversations.has(branchKey) &&
         !this.isSessionBusyKey(defaultKey);
-      if (latest && untouched) {
-        return this.switchConversation(projectId, branchId, latest.id);
+      if (latest && untouched && (!selection || selection.canSelect())) {
+        const loading = this.switchConversation(projectId, branchId, latest.id);
+        // Selection is synchronous. The composer must follow it before a slow disk read.
+        if (this.getActiveConversationId(projectId, branchId) === latest.id) selection?.onSelected(latest.id);
+        return loading;
       }
     }
     return this.restoreSession(projectId, branchId);

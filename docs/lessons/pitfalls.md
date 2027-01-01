@@ -115,10 +115,9 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - **Rule**: Define every token in `tokens.css` before use. Unzoomed card ticks use `repeat(N, minmax(0, 1fr))` (`full` / `compact` tiers; `< 42px` switches to `spectrum`), `#time-scrubber-input` keeps `pointer-events: none`, pointer ratios map through `resolveTimelineTickIndexFromViewport` / `resolveTimelineTickIndexFromRatio` (`Math.floor(ratio * N)`), and the track stays `52px` ([timeline-and-what-if.md](../modules/timeline-and-what-if.md)).
 - **Guard**: `workbench.test.ts` tick index, playhead, and custom-property token ladder checks.
 
-### [PIT-21] Sidebar horizontal scroll stutters, and the sidebar flickers every few seconds
-- **Cause**: `scroll-behavior: smooth` with `scrollLeft += delta` per wheel event restarts the scroll, and `preventDefault` breaks native trackpad swipes. Rewriting sidebar `innerHTML` on every poll rebuilds the DOM mid-scroll.
-- **Rule**: No smooth scrolling on wheel-scrolled bars; translate only vertical wheel input (`computeHorizontalWheelTranslation`). Skip unchanged polls (`computeSnapshotUiDigest`, PIT-42), reconcile sidebar lists via React Islands (`SidebarDocsIsland`, `SidebarEntitiesIsland`, `SidebarMutationsIsland`) and diff remaining legacy selects (`lastRenderedProjSelectHtml`), and hide `#ks-sidebar-tooltip` while scrolling ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
-- **Guard**: `workbench.test.ts` "Docs tab header overflow scroll, …".
+### [PIT-21] Sidebar scroll stutters or flickers
+- Smooth scrolling restarts on wheel input. Use `computeHorizontalWheelTranslation` for vertical deltas only.
+- Skip unchanged polls (`computeSnapshotUiDigest`, PIT-42), reconcile React lists, diff legacy selects and hide the [tooltip](../modules/workbench-and-editor.md) during scroll. See `workbench.test.ts`.
 
 ### [PIT-29] Canvas toolbar buttons cut off beside the pinned sidebar and the drawer
 - **Cause**: The toolbar's room depends on two resizable panels, the language and plugin buttons, so fixed breakpoints cannot fit it.
@@ -282,6 +281,9 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - **Guard**: `desktop_shell.rs` capability tests; `workbench.test.ts` macOS titlebar test.
 
 ## Assistant
+
+### [PIT-127] Late history replaces a draft
+- Bind the composer on selection. A branch notice alone cannot complete a restore. Test both reads in `agentWriteReceipts.test.tsx`.
 
 ### [PIT-123] Lost Chat draft
 - Preserve text through prefill and file validation. See `AgentMenusIsland.test.tsx` and `AgentComposerChromeIsland.test.tsx`.

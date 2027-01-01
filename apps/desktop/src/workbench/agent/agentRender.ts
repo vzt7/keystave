@@ -121,7 +121,14 @@ piAgentRuntime.onTranscriptChange((key, transcript) => {
 /** Keeps the open conversation's feed for when the user comes back to it in this run. */
 export function stashAgentConversationFeed() {
   if (!agentLoadedProjectId) return;
-  sessionFeeds.set(getActiveAgentSessionKey(), wb.agentChatHistory);
+  const key = getActiveAgentSessionKey();
+  // Leaving during a branch listing must not turn its switch notice into a
+  // loaded transcript. On return, list again if no actual message arrived.
+  if (wb.agentChatHistory.length === 1 && wb.agentChatHistory[0].kind === "notice") {
+    sessionFeeds.delete(key);
+  } else {
+    sessionFeeds.set(key, wb.agentChatHistory);
+  }
 }
 
 /** Binds a brand-new empty feed to `conversationId` and displays it. */
@@ -227,8 +234,6 @@ export function syncAgentProjectScope() {
     const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     const key = agentSessionFeedKey(wb.SNAP.active_project_id, activeBranch, session.conversationId);
     const existing = sessionFeeds.get(key);
-    // The listing may select a newer conversation before its transcript
-    // arrives. Bind a blank feed only once the first message has a real key.
     wb.agentChatHistory = existing?.length ? existing : [];
     bumpAgentFeed();
     if (!existing || existing.length === 0) {
@@ -247,53 +252,40 @@ export function syncAgentProjectScope() {
     sessionFeeds.set(key, nextFeed);
     wb.agentChatHistory = nextFeed;
     bumpAgentFeed();
-    if (!earlier?.length) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, session.conversationId, notice.id);
+    if (!earlier?.length) void restoreAgentFeed(wb.SNAP.active_project_id, activeBranch, from);
   }
   bindAgentComposer(piAgentRuntime.getActiveConversationId(agentLoadedProjectId, activeBranch));
 }
 
-/** A branch first opened in this run shows its conversation (saved, or forked from main) above the notice. */
-async function restoreBranchFeed(
-  projectId: string,
-  branchId: string,
-  conversationId: string,
-  noticeId: string,
-) {
-  const key = agentSessionFeedKey(projectId, branchId, conversationId);
-  const transcript = await piAgentRuntime.restoreSession(projectId, branchId, conversationId);
-  const targetFeed = sessionFeeds.get(key);
-  const untouched = targetFeed && targetFeed.length === 1 && targetFeed[0].id === noticeId;
-  if (!untouched || transcript.length === 0) return;
-  const merged = [...buildFeedFromTranscript(transcript as TranscriptMessages), ...targetFeed];
-  sessionFeeds.set(key, merged);
-  if (getActiveAgentSessionKey() === key) {
-    wb.agentChatHistory = merged;
-    bumpAgentFeed();
-    renderAgentChatFeed(true);
-  }
-}
-
-/**
- * Shows the project's most recent saved (or this run's) conversation after a project switch or a
- * restart. Only into an empty feed of the same project: a turn started meanwhile owns the feed.
- */
-async function restoreAgentFeed(projectId: string, branchId: string) {
+/** Bind the feed and composer together, both before the listing and during
+ * the separate transcript read. An intervening edit owns its original thread. */
+async function restoreAgentFeed(projectId: string, branchId: string, from?: string) {
   const origin = projectScope(wb.SNAP);
   const prefix = agentLoadedPrefix;
-  await piAgentRuntime.openLatestConversation(projectId, branchId);
-  if (agentLoadedPrefix !== prefix || !matchesScope(origin, wb.SNAP) || agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId) return;
-  const convId = piAgentRuntime.getActiveConversationId(projectId, branchId);
-  const key = agentSessionFeedKey(projectId, branchId, convId);
-  if (piAgentRuntime.getActiveSessionKey() !== key) return;
-  bindAgentComposer(convId);
-  // A conversation switch may have finished while the initial restore waited.
-  // Read its own transcript, never install the delayed result under this key.
-  const transcript = piAgentRuntime.agent.state.messages.filter((m) => m.role !== "system");
-  const existing = sessionFeeds.get(key);
-  if ((existing && existing.length > 0) || wb.agentChatHistory.length > 0 || transcript.length === 0) return;
-  const restored = buildFeedFromTranscript(transcript as TranscriptMessages);
-  sessionFeeds.set(key, restored);
-  wb.agentChatHistory = restored;
+  let key = getActiveAgentSessionKey();
+  let feed = wb.agentChatHistory;
+  const unchanged = () => agentLoadedPrefix === prefix && matchesScope(origin, wb.SNAP) &&
+    getActiveAgentSessionKey() === key && wb.agentChatHistory === feed && feed.length === (from ? 1 : 0);
+  const transcript = await piAgentRuntime.openLatestConversation(projectId, branchId, {
+    canSelect: () => unchanged() && !getAgentComposerInput()?.value && !wb.agentPinnedContext.length &&
+      !wb.agentDismissedContext.size && !wb.agentIntentOverride && !wb.agentLockedNodeId,
+    onSelected(id) {
+      // Move only the provisional notice. A saved thread has its own history.
+      if (sessionFeeds.get(key) === feed) sessionFeeds.delete(key);
+      key = agentSessionFeedKey(projectId, branchId, id);
+      feed = from ? [branchSwitchNotice(from, branchId, false)] : [];
+      sessionFeeds.set(key, feed);
+      wb.agentChatHistory = feed;
+      bindAgentComposer(id);
+      bumpAgentFeed();
+      renderAgentChatFeed(true);
+    },
+  });
+  // Stored messages may already have arrived via onTranscriptChange. A fork
+  // or an in-memory session still needs its history above the branch notice.
+  if (!unchanged() || piAgentRuntime.getActiveSessionKey() !== key || !transcript.length) return;
+  feed.unshift(...buildFeedFromTranscript(transcript as TranscriptMessages));
+  sessionFeeds.set(key, feed);
   bumpAgentFeed();
   renderAgentChatFeed(true);
 }

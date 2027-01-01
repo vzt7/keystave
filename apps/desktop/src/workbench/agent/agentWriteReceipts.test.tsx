@@ -349,6 +349,81 @@ test.each(["initial", "retry"])("a prompt during the %s read keeps earlier messa
   }
 });
 
+test.each(["list", "load"])("typing during the initial %s keeps the draft with the visible conversation", async phase => {
+  let finish!: (rows: unknown[]) => void;
+  const pending = new Promise<unknown[]>(resolve => { finish = resolve; });
+  const list = [{ id: "latest", title: "Recent", updated_at_ms: 2 }];
+  const project = "typing-" + phase;
+  invoke.mockImplementation(async (name, args) => {
+    if (name === "agent_session_list") return phase === "list" ? pending : list;
+    if (args.conversationId === "latest" && phase === "load") return pending;
+    return [{ role: "user", content: String(args.conversationId) }];
+  });
+  document.body.innerHTML = '<textarea id="agent-composer-input"></textarea>';
+  const input = document.querySelector("textarea")!;
+  installHeadlessSnapshot(snapshot(2, project));
+  syncAgentProjectScope();
+  const current = () => piAgentRuntime.getActiveConversationId(project, "main");
+  const expected = phase === "list" ? "default" : "latest";
+  await vi.waitFor(() => expect(current()).toBe(expected));
+  input.value = "unfinished question";
+  input.setSelectionRange(3, 8);
+  wb.agentIntentOverride = "weave";
+  finish(phase === "list" ? list : [{ role: "user", content: "latest" }]);
+  await vi.waitFor(() => expect(wb.agentChatHistory.length).toBe(1));
+  expect(current()).toBe(expected);
+  expect(wb.agentChatHistory[0].userText).toBe(expected);
+  expect(input.value).toBe("unfinished question");
+  await switchAgentConversation(phase === "list" ? "latest" : "default");
+  expect(input.value).toBe("");
+  await switchAgentConversation(expected);
+  expect([input.value, input.selectionStart, input.selectionEnd, wb.agentIntentOverride])
+    .toEqual(["unfinished question", 3, 8, "weave"]);
+});
+
+test.each(["normal", "interrupted"])("the %s return to a saved scenario prefers its latest conversation to a provisional main fork", async mode => {
+  const project = "reopened-" + mode;
+  const branch = "what-if/saved";
+  const id = "g_kept_named";
+  let resume!: () => void;
+  const blocked = new Promise<void>(resolve => { resume = resolve; });
+  let visits = 0;
+  invoke.mockImplementation(async (name, args) => {
+    if (name === "agent_session_list" && args.branchId === branch && ++visits === 1 && mode === "interrupted") {
+      await blocked;
+    }
+    if (name === "agent_session_list") return args.branchId === branch
+      ? [{ id: "default", title: "Older version", updated_at_ms: 3 }, { id, title: "Scenario", updated_at_ms: 2 }] : [];
+    if (args.branchId === "main") return [{ role: "user", content: "main history" }];
+    return args.conversationId === id ? [{ role: "user", content: "saved scenario" }] : [];
+  });
+  const snap = snapshot(2, project);
+  snap.overview.what_if_details = [{
+    branch_id: branch, parent_branch_id: "main", pivot_node_id: "base", case_id: "one",
+    title: "Saved", hypothesis: "", node_count: 0, generation_id: "kept",
+  }];
+  const enter = (active_branch_id: string) => {
+    installHeadlessSnapshot({ ...snap, active_branch_id });
+    syncAgentProjectScope();
+  };
+  enter("main");
+  await vi.waitFor(() => expect(wb.agentChatHistory[0]?.userText).toBe("main history"));
+  enter(branch);
+  if (mode === "interrupted") {
+    enter("main");
+    resume();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    enter(branch);
+  }
+  await vi.waitFor(() => expect(wb.agentChatHistory[0]?.userText).toBe("saved scenario"));
+  expect(piAgentRuntime.getActiveConversationId(project, branch)).toBe(id);
+  expect((await piAgentRuntime.listConversations(project, branch)).map(row => row.id)).toEqual(["default", id]);
+  expect(wb.agentChatHistory).toHaveLength(2);
+  expect(wb.agentChatHistory[1].kind).toBe("notice");
+  enter("main");
+  expect(wb.agentChatHistory[0]?.userText).toBe("main history");
+});
+
 test("sending during automatic latest-conversation restore cannot alias the default conversation", async () => {
   let finish!: (rows: unknown[]) => void;
   invoke.mockImplementation(async (name, args) => {

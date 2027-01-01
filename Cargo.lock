@@ -2569,6 +2569,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustix",
+ "same-file",
  "security-framework",
  "serde",
  "serde_json",

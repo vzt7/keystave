@@ -229,21 +229,17 @@ impl SemanticIndexerState {
         }
     }
 
-    fn cancel_if_different_project(&self, next_root: Option<&Path>) {
-        let canon = next_root.map(Self::canonical_project_path);
-        let target = canon.as_deref();
+    fn cancel_matching(&self, matches: impl Fn(&Path) -> bool) {
         let mut guard = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.active_project.as_deref() != target {
+        if guard.active_project.as_deref().is_some_and(&matches) {
             if let Some(ref cancel) = guard.active_cancel {
                 cancel.store(true, Ordering::Release);
             }
         }
-        guard
-            .pending_jobs
-            .retain(|j| Some(j.project_root.as_path()) == target);
+        guard.pending_jobs.retain(|job| !matches(&job.project_root));
     }
 
     fn cancel_all(&self) {
@@ -694,20 +690,34 @@ impl TauriHostBridge {
 
     fn sync_read_context_from(&self, wb: &WorkbenchController) -> bool {
         let next = BridgeReadContext::from_controller(wb);
-        let prev_root = {
+        let (project_changed, became_read_only) = {
             let mut slot = self
                 .read_context
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let prev = slot.active_project_root.clone();
+            let changed = slot.active_project_root != next.active_project_root;
+            let upgraded = !slot.read_only_newer_format && next.read_only_newer_format;
             *slot = next.clone();
-            prev
+            (changed, upgraded)
         };
-        let project_changed = prev_root != next.active_project_root;
         if project_changed {
             self.organizer_index.cancel();
-            self.semantic_indexer
-                .cancel_if_different_project(next.active_project_root.as_deref());
+        } else if became_read_only {
+            self.organizer_index.cancel_index();
+        }
+        if project_changed || became_read_only {
+            let active = next
+                .active_project_root
+                .as_deref()
+                .map(SemanticIndexerState::canonical_project_path);
+            // A same-root upgrade must leave separate MCP catch-up jobs alone.
+            self.semantic_indexer.cancel_matching(|path| {
+                if Some(path) == active.as_deref() {
+                    next.read_only_newer_format
+                } else {
+                    project_changed
+                }
+            });
         }
         project_changed
     }

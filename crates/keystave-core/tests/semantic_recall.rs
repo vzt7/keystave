@@ -31,6 +31,15 @@ struct MockEmbedServer {
 
 impl MockEmbedServer {
     fn start(mode: &'static str, expected_bearer: Option<&'static str>) -> Self {
+        Self::with_first_request(mode, expected_bearer, || {})
+    }
+
+    fn with_first_request(
+        mode: &'static str,
+        expected_bearer: Option<&'static str>,
+        hook: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        let mut hook = Some(hook);
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock embed server");
         listener
             .set_nonblocking(true)
@@ -52,6 +61,9 @@ impl MockEmbedServer {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         request_started_bg.store(true, Ordering::Relaxed);
+                        if let Some(first) = hook.take() {
+                            first();
+                        }
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         handle_mock_http_connection(
@@ -630,6 +642,35 @@ fn organizer_returns_the_winning_body_excerpt_and_background_index_flags() {
     conn.execute("UPDATE node_vectors SET dims=6", []).unwrap();
     let drift = search("compliance");
     assert!(drift.hits.is_empty() && drift.needs_bg && drift.needs_force);
+}
+
+#[test]
+#[cfg(unix)]
+fn inline_catchup_cannot_create_a_cache_in_a_replacement_project() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let moved = tmp.path().join("moved");
+    let mut vault = Vault::init_bare(&root).unwrap();
+    fs::write(
+        root.join(".keystave/cases/test.md"),
+        "---\ncase_id: test\ntitle: Test\n---\n- [fact] #item-a pricing\n",
+    )
+    .unwrap();
+    vault.sync_all().unwrap();
+    let old = root.clone();
+    let new = moved.clone();
+    let server = MockEmbedServer::with_first_request("ollama", None, move || {
+        fs::rename(&old, new).unwrap();
+        Vault::init_bare(&old).unwrap();
+    });
+    write_plugins_json(&home, true, json!({"baseUrl": server.base_url()}));
+    let req: RecallRequest = serde_json::from_value(json!({"query":"定价"})).unwrap();
+    let _ = search_semantic_seeds(&root, &home, &req, MAIN_BRANCH, None, None).unwrap();
+    assert!(moved.is_dir());
+    assert_eq!(server.embedded_texts.load(Ordering::Relaxed), 2);
+    assert!(!vectors_db_path(&root).exists());
+    assert!(!vectors_db_path(&moved).exists());
 }
 
 #[test]

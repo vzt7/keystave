@@ -19,6 +19,7 @@
 //!   and refuses plaintext `http://` with an API key to non-loopback hosts.
 //! - Fails open on network, timeout, or schema mismatch so lexical recall never stalls or errors.
 
+mod cache;
 mod client;
 mod codec;
 mod config;

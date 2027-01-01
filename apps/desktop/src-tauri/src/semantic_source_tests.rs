@@ -209,6 +209,10 @@ impl Notes {
     }
 
     fn respond(&self, expected: &str) {
+        self.respond_after(expected, || {});
+    }
+
+    fn respond_after(&self, expected: &str, before_response: impl FnOnce()) {
         let (mut stream, _) = wait_for(|| self.server.accept().ok());
         stream.set_nonblocking(false).unwrap();
         stream
@@ -234,7 +238,11 @@ impl Notes {
             json["input"][0].as_str().unwrap().contains(expected),
             "{json}"
         );
-        let response = r#"{"embeddings":[[1,0,0]]}"#;
+        before_response();
+        let response = json!({
+            "embeddings": vec![[1, 0, 0]; json["input"].as_array().unwrap().len()]
+        })
+        .to_string();
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
     }
 
@@ -260,6 +268,69 @@ impl Notes {
         assert_eq!(job.scope, SemanticSyncScope::AutoSources);
         job
     }
+}
+
+#[test]
+fn hot_upgrade_cancels_active_and_queued_source_jobs_for_the_same_root() {
+    let notes = Notes::new();
+    notes.capture("in flight");
+    notes.respond_after("in flight", || {
+        notes.capture("pending");
+        let indexer = &notes.bridge.semantic_indexer;
+        let cancel = {
+            let state = indexer.inner.lock().unwrap();
+            assert_eq!(state.pending_jobs.len(), 1);
+            state.active_cancel.clone().unwrap()
+        };
+        let other = notes.root.with_file_name("other");
+        indexer.schedule(other.clone(), notes.home.clone(), None, false, false);
+        fs::write(notes.root.join(".keystave/config.toml"), "schema = 99\n").unwrap();
+        notes.bridge.snapshot_revisions().unwrap();
+        assert!(
+            notes
+                .bridge
+                .read_context
+                .read()
+                .unwrap()
+                .read_only_newer_format
+        );
+        assert!(cancel.load(Ordering::Acquire));
+        let mut state = indexer.inner.lock().unwrap();
+        assert_eq!(state.pending_jobs.pop_front().unwrap().project_root, other);
+        assert!(state.pending_jobs.is_empty());
+    });
+    notes.idle();
+}
+
+#[test]
+fn hot_upgrade_during_blocking_embeddings_stops_writes_even_before_polling() {
+    let notes = Notes::new();
+    notes.configure(true, false, false, false);
+    let other = Vault::open(&notes.root).unwrap();
+    let bridge = Arc::clone(&notes.bridge);
+    let sync = std::thread::spawn(move || {
+        bridge.dispatch_current("semantic_recall_sync", json!({"wait":true}))
+    });
+    notes.respond_after("[case:", || {
+        other
+            .db()
+            .connection()
+            .execute_batch("PRAGMA user_version = 99")
+            .unwrap();
+    });
+    let outcome = sync.join().unwrap();
+    let db = other.db().connection();
+    let path = keystave_core::vectors_db_path(&notes.root);
+    assert!(path.exists());
+    db.execute("ATTACH DATABASE ?1 AS vectors", [path.to_str().unwrap()])
+        .unwrap();
+    let rows: i64 = db
+        .query_row("SELECT count(*) FROM vectors.node_vectors", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 0, "{outcome:?}");
+    assert!(outcome.unwrap_err().to_string().contains("read-only"));
 }
 
 #[test]

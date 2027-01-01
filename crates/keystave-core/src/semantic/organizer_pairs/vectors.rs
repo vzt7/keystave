@@ -406,7 +406,12 @@ mod tests {
         };
         let stamp = || organizer_vector_stamp(&root, &home).unwrap();
         assert_eq!(discover(&points).vectors, Some((0, 2)));
-        let mut index = VectorIndex::open(&root).unwrap();
+        let target = crate::semantic::cache::CacheTarget::capture(
+            &root,
+            crate::semantic::index::VECTORS_DB_FILE,
+        )
+        .unwrap();
+        let mut index = VectorIndex::open(target, rusqlite::OpenFlags::default()).unwrap();
         let cfg = load_semantic_config(&home, Some(&root));
         assert!(!cfg.index_sources);
         let mut docs = GraphIndexSnapshot::read(

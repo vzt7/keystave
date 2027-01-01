@@ -102,6 +102,86 @@ fn model_identity_dimension_and_point_identity_are_all_part_of_cache_validity() 
 }
 
 #[test]
+fn hot_upgrade_during_encoding_or_before_pruning_preserves_cached_rows() {
+    for prune_only in [false, true] {
+        let tmp = project();
+        let root = tmp.path();
+        run(root, "local", 2, points());
+        let config = root.join(".keystave/config.toml");
+        let input = if prune_only {
+            vec![points().remove(0)]
+        } else {
+            vec![("replacement".into(), "changed".into())]
+        };
+        let update = index_organizer_points(
+            root,
+            "local",
+            2,
+            input,
+            |_| {
+                fs::write(&config, "schema = 99\n")?;
+                Ok(vec![vec![3., 4.]])
+            },
+            |done| {
+                if prune_only && done > 0 {
+                    fs::write(&config, "schema = 99\n").unwrap();
+                }
+                true
+            },
+        );
+        assert_eq!(ids(root), ["a", "b"], "{update:?}");
+        assert!(update.unwrap_err().to_string().contains("read-only"));
+    }
+}
+
+#[test]
+#[cfg(unix)] // A moved folder can leave the original SQLite writer open.
+fn moved_projects_cannot_receive_stale_batches_or_pruning() {
+    for replaced in [false, true] {
+        for pruning in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().join("active");
+            let moved = tmp.path().join("moved");
+            fs::create_dir_all(root.join(".keystave")).unwrap();
+            run(&root, "local", 2, points());
+            let relocate = || {
+                fs::rename(&root, &moved).unwrap();
+                fs::write(moved.join(".keystave/config.toml"), "schema = 99\n").unwrap();
+                if replaced {
+                    fs::create_dir_all(root.join(".keystave")).unwrap();
+                }
+            };
+            let input = if pruning {
+                vec![points().remove(0)]
+            } else {
+                vec![("third".into(), "new".into())]
+            };
+            let result = index_organizer_points(
+                &root,
+                "local",
+                2,
+                input,
+                |_| {
+                    assert!(!pruning);
+                    relocate();
+                    Ok(vec![vec![1., 2.]])
+                },
+                |done| {
+                    if pruning && done > 0 && !moved.exists() {
+                        relocate();
+                    }
+                    true
+                },
+            );
+            assert_eq!(ids(&moved), ["a", "b"], "{result:?}");
+            assert!(result.is_err());
+            assert!(!root.join(CACHE).exists());
+            assert_eq!(root.exists(), replaced);
+        }
+    }
+}
+
+#[test]
 fn cancellation_keeps_committed_batches_and_skips_pruning_until_a_successful_retry() {
     let tmp = project();
     let root = tmp.path();

@@ -7,11 +7,12 @@ use crate::error::Result;
 use crate::graph::{is_visible_at_time, ExternalRecallSeed, RecallRequest, MAIN_BRANCH};
 use crate::mode::{NodeClass, NodeMaturity};
 
+use super::cache::CacheTarget;
 use super::client::{EmbedInput, EmbeddingClient};
 use super::codec::dot_unit_f32_f16_le;
 use super::config::{SemanticConfigOverride, MAX_SEMANTIC_TOP_K, SEMANTIC_RECALL_PLUGIN_ID};
 use super::documents::{project_read_only, GraphIndexSnapshot, IndexableNodeDoc, NodeFilterMeta};
-use super::index::{NodeVectors, VectorIndex};
+use super::index::{NodeVectors, VectorIndex, VECTORS_DB_FILE};
 use super::split_embedding_text_with_limit;
 
 const INLINE_CATCHUP_MAX_DIRTY: usize = 8;
@@ -302,6 +303,7 @@ fn search_with_client(
     };
     let model_key = cfg.model_key();
 
+    let target = CacheTarget::capture(project_root, VECTORS_DB_FILE);
     let read_only_newer = project_read_only(project_root)?;
     let mut snap = GraphIndexSnapshot::read(
         project_root,
@@ -470,7 +472,9 @@ fn search_with_client(
         // Persist newly embedded dirty nodes in one short transaction and keep blobs in memory
         // so we don't have to re-open `vectors.sqlite` if it didn't exist before.
         let packed = NodeVectors::pack(&dirty_docs, doc_vecs)?;
-        if let Ok(mut index) = VectorIndex::open(project_root) {
+        if let Ok(mut index) =
+            target.and_then(|t| VectorIndex::open(t, rusqlite::OpenFlags::default()))
+        {
             let _ = index.write_batch(&model_key, &dirty_docs, &packed);
         }
         for (doc, blob) in dirty_docs.iter().zip(packed.blobs) {

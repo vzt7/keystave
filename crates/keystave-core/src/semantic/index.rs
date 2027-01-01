@@ -2,12 +2,12 @@
 //! branch-aware reads of vectors.sqlite live here. No network I/O under a transaction.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{params, OpenFlags};
 
+use super::cache::{CacheDb, CacheTarget};
 use crate::error::{KeystaveError, Result};
 
 use super::codec::append_unit_f16_le;
@@ -81,28 +81,15 @@ pub(super) fn dominant_dimensions(
         .max_by_key(|&(dims, count)| (count, dims))
 }
 
-pub(super) struct VectorIndex(Connection);
+pub(super) struct VectorIndex(CacheDb);
 
 impl VectorIndex {
-    pub(super) fn open(project_root: &Path) -> Result<Self> {
-        let ks_dir = project_root.join(".keystave");
-        fs::create_dir_all(&ks_dir)?;
-        Self::open_path(&ks_dir.join(VECTORS_DB_FILE), OpenFlags::default())
-    }
-
-    fn open_path(path: &Path, flags: OpenFlags) -> Result<Self> {
-        let conn = Connection::open_with_flags(path, flags)?;
-        conn.busy_timeout(Duration::from_millis(5_000))?;
-        let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if uv > VECTORS_DB_VERSION {
-            return Err(KeystaveError::InvalidInput(format!(
-                "vectors.sqlite uses newer schema version {uv} (max supported {VECTORS_DB_VERSION})"
-            )));
-        }
-        conn.execute_batch(
-            r#"
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
+    pub(super) fn open(target: CacheTarget, flags: OpenFlags) -> Result<Self> {
+        target
+            .open(
+                flags,
+                VECTORS_DB_VERSION,
+                r#"
         CREATE TABLE IF NOT EXISTS node_vectors (
             node_id    TEXT NOT NULL,
             branch_id  TEXT NOT NULL DEFAULT 'main',
@@ -116,32 +103,18 @@ impl VectorIndex {
         );
         CREATE INDEX IF NOT EXISTS idx_node_vectors_branch_model
             ON node_vectors(branch_id, model_key);
-        PRAGMA user_version = 1;
         "#,
-        )?;
-        Ok(Self(conn))
+            )
+            .map(Self)
     }
 
     pub(super) fn read_only(project_root: &Path) -> Result<Option<Self>> {
-        let path = vectors_db_path(project_root);
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let conn = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.execute_batch("PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;")?;
-        let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if uv != VECTORS_DB_VERSION {
-            return Ok(None);
-        }
-        Ok(Some(Self(conn)))
+        Ok(CacheDb::read_only(&vectors_db_path(project_root), VECTORS_DB_VERSION)?.map(Self))
     }
 
     pub(super) fn metadata(&self) -> Result<VectorMetadata> {
         let mut map = HashMap::new();
-        let mut stmt = self.0.prepare_cached(
+        let mut stmt = self.0.conn.prepare_cached(
             "SELECT node_id, branch_id, model_key, text_hash, dims FROM node_vectors",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -182,9 +155,7 @@ impl VectorIndex {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.0.begin_write(VECTORS_DB_VERSION)?;
         {
             let mut stmt = tx.prepare_cached(
                 "INSERT OR REPLACE INTO node_vectors (
@@ -220,9 +191,7 @@ impl VectorIndex {
         if stale.peek().is_none() {
             return Ok(0);
         }
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.0.begin_write(VECTORS_DB_VERSION)?;
         let mut deleted = 0;
         {
             let mut stmt = tx
@@ -244,7 +213,7 @@ impl VectorIndex {
         active_hashes: &HashMap<String, String>,
     ) -> Result<BTreeMap<String, Vec<u8>>> {
         let mut candidates = BTreeMap::new();
-        let mut stmt = self.0.prepare_cached(
+        let mut stmt = self.0.conn.prepare_cached(
             "SELECT node_id, text_hash, vector_f16, branch_id = ?1 FROM node_vectors
              WHERE branch_id IN ('main', ?1) AND model_key = ?2 AND dims = ?3",
         )?;
@@ -282,11 +251,10 @@ pub fn index_organizer_points(
     use anyhow::ensure;
 
     ensure!(width > 0, "Organizer embedding width must be positive");
+    let target = CacheTarget::capture(&root.canonicalize()?, "organizer-vectors.sqlite")?;
     ensure!(progress(0), "Index cancelled");
-    let mut index = VectorIndex::open_path(
-        &root
-            .canonicalize()?
-            .join(".keystave/organizer-vectors.sqlite"),
+    let mut index = VectorIndex::open(
+        target,
         OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     let existing = index.metadata()?;

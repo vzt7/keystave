@@ -10,7 +10,9 @@ use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use rustix::fs::{flock, FlockOperation};
@@ -21,12 +23,13 @@ use windows_sys::Win32::Storage::FileSystem::{LockFileEx, UnlockFileEx, LOCKFILE
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
-use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{params, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{KeystaveError, Result};
 use crate::vault::{scan_source_tree, Vault};
 
+use super::cache::{CacheDb, CacheTarget};
 use super::client::EmbeddingClient;
 use super::codec::{dot_unit_f32_f16_le, encode_unit_f16_le};
 use super::config::{SemanticConfigOverride, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K};
@@ -261,24 +264,15 @@ pub fn source_vectors_db_path(project_root: &Path) -> PathBuf {
     project_root.join(".keystave").join(SOURCE_VECTORS_DB_FILE)
 }
 
-struct SourceVectorIndex(Connection);
+struct SourceVectorIndex(CacheDb);
 
 impl SourceVectorIndex {
-    fn open(project_root: &Path) -> Result<Self> {
-        let ks_dir = project_root.join(".keystave");
-        fs::create_dir_all(&ks_dir)?;
-        let conn = Connection::open(ks_dir.join(SOURCE_VECTORS_DB_FILE))?;
-        conn.busy_timeout(Duration::from_millis(5_000))?;
-        let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if uv > SOURCE_VECTORS_DB_VERSION {
-            return Err(KeystaveError::InvalidInput(format!(
-                "source-vectors.sqlite uses newer schema version {uv} (max supported {SOURCE_VECTORS_DB_VERSION})"
-            )));
-        }
-        conn.execute_batch(
-            r#"
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
+    fn open(target: CacheTarget) -> Result<Self> {
+        target
+            .open(
+                OpenFlags::default(),
+                SOURCE_VECTORS_DB_VERSION,
+                r#"
         CREATE TABLE IF NOT EXISTS source_chunks (
             rel_path    TEXT NOT NULL,
             chunk_id    TEXT NOT NULL,
@@ -293,32 +287,22 @@ impl SourceVectorIndex {
         );
         CREATE INDEX IF NOT EXISTS idx_source_chunks_model
             ON source_chunks(model_key, dims);
-        PRAGMA user_version = 1;
         "#,
-        )?;
-        Ok(Self(conn))
+            )
+            .map(Self)
     }
 
     fn read_only(project_root: &Path) -> Result<Option<Self>> {
-        let path = source_vectors_db_path(project_root);
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.execute_batch("PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;")?;
-        let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if uv != SOURCE_VECTORS_DB_VERSION {
-            return Ok(None);
-        }
-        Ok(Some(Self(conn)))
+        Ok(CacheDb::read_only(
+            &source_vectors_db_path(project_root),
+            SOURCE_VECTORS_DB_VERSION,
+        )?
+        .map(Self))
     }
 
     fn metadata(&self) -> Result<SourceVectorMetadata> {
         let mut map = HashMap::new();
-        let mut stmt = self.0.prepare_cached(
+        let mut stmt = self.0.conn.prepare_cached(
             "SELECT rel_path, chunk_id, model_key, text_hash, dims FROM source_chunks",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -359,9 +343,7 @@ impl SourceVectorIndex {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.0.begin_write(SOURCE_VECTORS_DB_VERSION)?;
         {
             let mut stmt = tx.prepare_cached(
                 "INSERT OR REPLACE INTO source_chunks (
@@ -399,9 +381,7 @@ impl SourceVectorIndex {
         if stale.peek().is_none() {
             return Ok(0);
         }
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.0.begin_write(SOURCE_VECTORS_DB_VERSION)?;
         let mut deleted = 0;
         {
             let mut stmt = tx.prepare_cached(
@@ -416,7 +396,7 @@ impl SourceVectorIndex {
     }
 
     fn candidates(&self, model_key: &str, dims: usize) -> Result<Vec<SourceVectorCandidate>> {
-        let mut stmt = self.0.prepare_cached(
+        let mut stmt = self.0.conn.prepare_cached(
             "SELECT rel_path, line_start, line_end, text_hash, vector_f16, chunk_id
              FROM source_chunks WHERE model_key = ?1 AND dims = ?2",
         )?;
@@ -437,7 +417,7 @@ impl SourceVectorIndex {
     /// Separate index seeks distinguish an empty vault from a partial or
     /// completed provider change without scanning the stored vectors.
     fn model_coverage(&self, model_key: &str) -> Result<(bool, bool)> {
-        Ok(self.0.query_row(
+        Ok(self.0.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM source_chunks WHERE model_key = ?1),
                     EXISTS(SELECT 1 FROM source_chunks WHERE model_key < ?1)
                  OR EXISTS(SELECT 1 FROM source_chunks WHERE model_key > ?1)",
@@ -488,6 +468,7 @@ pub fn sync_source_vectors(
     {
         return Ok(SourceSyncStats::default());
     }
+    let target = CacheTarget::capture(project_root, SOURCE_VECTORS_DB_FILE)?;
     let _sync_guard = source_sync_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -501,11 +482,7 @@ pub fn sync_source_vectors(
         return Ok(SourceSyncStats::default());
     }
     let client = client.for_source();
-    if super::documents::project_read_only(project_root)? {
-        return Err(KeystaveError::InvalidInput(
-            "Project was written by a newer version of Keystave and is read-only".to_string(),
-        ));
-    }
+    Vault::ensure_project_format_writable(project_root)?;
     // The process-local guard above coalesces callers in one process. Keep the same critical
     // section across independent Keystave processes with an advisory lock beside the derived DB.
     let _file_lock = SourceSyncFileLock::acquire(project_root)?;
@@ -530,7 +507,7 @@ pub fn sync_source_vectors(
             }
         }
     }
-    let mut index = SourceVectorIndex::open(project_root)?;
+    let mut index = SourceVectorIndex::open(target)?;
     let model_key = client.config().model_key();
     let existing = index.metadata()?;
     let desired_keys: HashSet<_> = chunks

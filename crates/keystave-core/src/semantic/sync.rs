@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{KeystaveError, Result};
+use crate::vault::Vault;
 
+use super::cache::CacheTarget;
 use super::client::EmbeddingClient;
 use super::config::SemanticConfigOverride;
-use super::documents::{project_read_only, GraphIndexSnapshot};
-use super::index::{dominant_dimensions, NodeVectors, VectorIndex};
+use super::documents::GraphIndexSnapshot;
+use super::index::{dominant_dimensions, NodeVectors, VectorIndex, VECTORS_DB_FILE};
 use super::EMBED_BATCH_SIZE;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -46,11 +48,8 @@ pub fn sync_project_vectors(
             "Semantic recall plugin (ext.semantic-recall) is disabled".to_string(),
         ));
     };
-    if project_read_only(project_root)? {
-        return Err(KeystaveError::InvalidInput(
-            "Project was written by a newer version of Keystave and is read-only".to_string(),
-        ));
-    }
+    let target = CacheTarget::capture(project_root, VECTORS_DB_FILE)?;
+    Vault::ensure_project_format_writable(project_root)?;
 
     let cancelled =
         || cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) || !client.settings_current();
@@ -71,7 +70,7 @@ pub fn sync_project_vectors(
             }
         }
     }
-    let mut index = VectorIndex::open(project_root)?;
+    let mut index = VectorIndex::open(target, rusqlite::OpenFlags::default())?;
     let model_key = client.config().model_key();
     let existing = index.metadata()?;
     let desired_keys: HashSet<_> = snap

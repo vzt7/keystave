@@ -444,6 +444,9 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-105] Reusing a continuation
 - Test copies, undo and promotion in `upsert_guards.rs`, `organizer_attestations.rs` and `cause_review.rs`.
 
+### [PIT-126] Stale indexing after relocation
+- Verify the file under lock. See `organizer_point_cache.rs` and `semantic_sources.rs`.
+
 ### [PIT-107] Missing proof on upgrade
 - Replay legacy indexes before extraction. See `organizer_attestations.rs` and `organizer_causality.rs`.
 

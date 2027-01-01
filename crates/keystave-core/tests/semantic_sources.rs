@@ -497,6 +497,62 @@ fn source_context_retry_rechecks_permission_and_cancellation_before_resending() 
 }
 
 #[test]
+#[cfg(unix)]
+fn replacing_only_the_source_cache_during_encoding_cancels_the_pending_batch() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let _vault = Vault::init_bare(&root).unwrap();
+    let path = source_vectors_db_path(&root);
+    let saved = root.join(".keystave/original.sqlite");
+    let server = MockSourceEmbedServer::with_request_hook(0, 1, move || {
+        fs::rename(&path, saved).unwrap();
+        fs::write(&path, "replacement").unwrap();
+    });
+    write_global_plugins(&home, &server.base_url());
+    opt_in_project_sources(&root);
+    grant_source_index_consent(&home, &root);
+    fs::write(root.join("notes.md"), "waiting for provider").unwrap();
+    let result = sync_source_vectors(&root, &home, true, None, true, None);
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(server.embedded_texts.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        fs::read(source_vectors_db_path(&root)).unwrap(),
+        b"replacement"
+    );
+}
+
+#[test]
+fn a_graph_upgrade_blocks_in_flight_and_future_source_vector_writes() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("project");
+    let vault = Vault::init_bare(&root).unwrap();
+    let graph = root.join(".keystave/graph.sqlite");
+    let server = MockSourceEmbedServer::with_request_hook(0, 1, move || {
+        rusqlite::Connection::open(graph)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 99")
+            .unwrap();
+    });
+    write_global_plugins(&home, &server.base_url());
+    opt_in_project_sources(&root);
+    grant_source_index_consent(&home, &root);
+    fs::write(root.join("notes.md"), "waiting for provider").unwrap();
+    for _ in 0..2 {
+        let err = sync_source_vectors(&root, &home, true, None, true, None).unwrap_err();
+        assert!(err.to_string().contains("read-only"), "{err}");
+    }
+    assert!(vault.is_read_only_newer_format());
+    assert_eq!(server.embedded_texts.load(Ordering::Relaxed), 1);
+    let db = rusqlite::Connection::open(source_vectors_db_path(&root)).unwrap();
+    let rows: i64 = db
+        .query_row("SELECT count(*) FROM source_chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
 fn source_upload_stops_between_batches_if_another_process_revokes_consent() {
     let tmp = TempDir::new().unwrap();
     let home = tmp.path().join("home");

@@ -39,6 +39,9 @@ pub enum KeystaveError {
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
+    #[error("Unable to read the configuration. Check config.toml.")]
+    UnreadableProjectConfig,
+
     #[error("Secret store error: {0}")]
     SecretStore(String),
 }

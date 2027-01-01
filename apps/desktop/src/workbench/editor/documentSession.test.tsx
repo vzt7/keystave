@@ -101,6 +101,26 @@ test("a format transition during ordinary polling makes the open source read-onl
   ]);
 });
 
+test("a temporary config error freezes a dirty source and repair restores editing with its draft intact", async () => {
+  const revisions = { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 };
+  const current = snapshot("repair", "saved", { revisions });
+  invoke.mockResolvedValueOnce(current);
+  await callIpcResult("snapshot_state");
+  edit("local draft");
+  for (const unreadable of [true, false]) {
+    const next = { ...revisions, config: unreadable ? 2 : 3 };
+    invoke.mockResolvedValueOnce(next).mockResolvedValueOnce({
+      ...current, revisions: next,
+      read_only_newer_format: unreadable, project_config_unreadable: unreadable,
+    });
+    expect((await pollSnapshotIfChanged()).changed).toBe(true);
+    expect(wb.editorView!.state.readOnly).toBe(unreadable);
+    expect(body()).toBe("local draft");
+  }
+  expect(undo(wb.editorView!)).toBe(true);
+  expect(body()).toBe("saved");
+});
+
 test("same paths in two projects never share undo, redo, cached text or the previous frontmatter", () => {
   open(snapshot("A", "---\ntitle: Private\n---\nsecret-A"));
   edit("an edit");

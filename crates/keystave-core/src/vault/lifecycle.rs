@@ -10,7 +10,7 @@ use super::paths::{
     atomic_write_string, ensure_managed_keystave_gitignore, write_if_missing,
     write_private_if_missing,
 };
-use super::{scan_source_tree, Vault, VaultConfigFile};
+use super::{scan_source_tree, LiveProjectFormat, Vault, VaultConfigFile};
 
 impl Vault {
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
@@ -163,17 +163,37 @@ impl Vault {
     /// switch on a format marker: a temporary lock or a replaced connection
     /// must never cause an implicit writable reopen of this directory.
     pub fn read_only_after_upgrade(&self) -> Result<Option<Self>> {
+        Ok(self.live_project_format()?.projection)
+    }
+
+    pub fn live_project_format(&self) -> Result<LiveProjectFormat> {
         if self.db.is_read_only_newer_version() || self.check_writable().is_ok() {
-            return Ok(None);
+            return Ok(LiveProjectFormat {
+                config_unreadable: false,
+                projection: None,
+            });
         }
-        let config = Self::read_current_config(&self.root.join(".keystave"))?;
-        if !Self::project_uses_newer_format(&self.root, &config)
+        // A partial edit or incompatible value must not interrupt HUD reads.
+        // Still check the other markers before querying a possibly newer graph.
+        let config = Self::read_current_config(&self.root.join(".keystave"));
+        if !Self::project_uses_newer_format(&self.root, config.as_ref().unwrap_or(&self.config))
             && !GraphDb::file_uses_newer_version(&self.root.join(".keystave/graph.sqlite"))?
         {
-            return Ok(None);
+            return Ok(LiveProjectFormat {
+                config_unreadable: config.is_err(),
+                projection: None,
+            });
         }
         let db = GraphDb::read_only_projection()?;
-        Self::from_open_graph(self.root.clone(), config, db).map(Some)
+        let projection = Self::from_open_graph(
+            self.root.clone(),
+            config.unwrap_or_else(|_| self.config.clone()),
+            db,
+        )?;
+        Ok(LiveProjectFormat {
+            config_unreadable: false,
+            projection: Some(projection),
+        })
     }
 
     fn from_open_graph(root: PathBuf, config: VaultConfigFile, db: GraphDb) -> Result<Self> {

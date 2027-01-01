@@ -269,9 +269,11 @@ pub struct WorkbenchHudSnapshot {
     pub canvas_theme_catalog: CanvasThemeCatalog,
     /// Resolved active domain mode schema (`schema: 1`) for the open project (or `decision_os` when empty).
     pub active_mode_schema: ModeSchema,
-    /// `true` when the project was written by a newer Keystave format/schema and is opened read-only.
+    /// Also true for an unreadable live config, keeping older webviews read-only.
     #[serde(default)]
     pub read_only_newer_format: bool,
+    #[serde(default)]
+    pub project_config_unreadable: bool,
     /// The assistant's `[agent] permission` level (one of `AGENT_PERMISSION_LEVELS`).
     pub agent_permission: String,
     /// What external agents may change over MCP (`[mcp] permission`, `MCP_PERMISSION_LEVELS`).

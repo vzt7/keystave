@@ -82,6 +82,7 @@ let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 let lastWorkspaceProjectId: string | null | undefined;
 let lastWorkspaceProjectRoot: string | undefined;
+let lastConfigUnreadable = false;
 let lastWorkspaceNodes: RuntimeSnapshot["scene"]["nodes"] | undefined;
 let lastBranchGenerations = new Map<string, string | undefined>();
 let lastPrewarmedAvatarSig = "";
@@ -359,6 +360,10 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   const projectId = data.has_active_project === false ? null : (data.active_project_id || null);
   const projectRoot = projectId ? data.active_project_root : undefined;
   const projectChanged = projectId !== lastWorkspaceProjectId || projectRoot !== lastWorkspaceProjectRoot;
+  if (data.project_config_unreadable && (projectChanged || !lastConfigUnreadable)) {
+    showToast(t("doc.unreadableConfig"), "READ-ONLY");
+  }
+  lastConfigUnreadable = Boolean(data.project_config_unreadable);
   const generations = new Map((data.overview.what_if_details ?? []).map((d) => [d.branch_id, d.generation_id]));
   const replacedBranch = [...lastBranchGenerations].some(([id, generation]) => generations.get(id) !== generation);
   reconcileSpatialCaches(wb, data, projectChanged);

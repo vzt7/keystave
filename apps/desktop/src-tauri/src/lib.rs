@@ -904,15 +904,13 @@ impl TauriHostBridge {
         let reset_index = command == "organizer"
             && matches!(payload["action"].as_str(), Some("configure" | "pause"));
         let mut outcome = match source {
-            DispatchSource::HttpMcp => {
-                if wb.active_project_root().is_some_and(|root| {
-                    keystave_core::projects::project_identity_matches(root, &wb.active_project_id)
-                }) {
-                    organizer::refresh_external_projection(&mut wb)?;
-                }
-                wb.dispatch_http_mcp_rpc(payload["rpc"].take(), precomputed_semantic.as_ref())
-                    .map(|reply| json!({ "rpc_response": reply }))
-            }
+            DispatchSource::HttpMcp => wb
+                .dispatch_http_mcp_rpc_with_refresh(
+                    payload["rpc"].take(),
+                    precomputed_semantic.as_ref(),
+                    organizer::refresh_external_projection,
+                )
+                .map(|reply| json!({ "rpc_response": reply })),
             DispatchSource::Webview(_) => Self::dispatch_ipc_locked(
                 &mut wb,
                 command,

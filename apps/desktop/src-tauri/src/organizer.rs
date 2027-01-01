@@ -22,6 +22,10 @@ pub(super) fn restore_history(wb: &mut WorkbenchController) -> bool {
 // Restore authenticated checkpoints even when the review panel is closed.
 pub(super) fn refresh_external_projection(wb: &mut WorkbenchController) -> Result<()> {
     wb.refresh_project_format()?;
+    if wb.project_config_unreadable() {
+        // Retain the last usable view. Verification can require a write.
+        return Ok(());
+    }
     let Some(vault) = wb.vault.as_mut() else {
         return Ok(());
     };

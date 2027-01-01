@@ -70,6 +70,7 @@ pub struct WorkbenchController {
     canvas_themes_signature: String,
     pub revisions: WorkbenchRevisions,
     last_safety_sync: Instant,
+    project_config_unreadable: bool,
 }
 
 impl WorkbenchController {
@@ -153,11 +154,16 @@ impl WorkbenchController {
             canvas_themes_signature,
             revisions: WorkbenchRevisions::default(),
             last_safety_sync: Instant::now(),
+            project_config_unreadable: false,
         })
     }
 
     pub fn active_project_root(&self) -> Option<&Path> {
         self.vault.as_ref().map(Vault::root)
+    }
+
+    pub fn project_config_unreadable(&self) -> bool {
+        self.project_config_unreadable
     }
 
     fn require_vault(&self) -> Result<&Vault> {
@@ -177,6 +183,9 @@ impl WorkbenchController {
     }
 
     fn ensure_project_writable(&self) -> Result<()> {
+        if self.project_config_unreadable {
+            bail!("Unable to read the project configuration. Check config.toml before editing.");
+        }
         if self
             .vault
             .as_ref()
@@ -228,9 +237,21 @@ impl WorkbenchController {
     /// generation happens to equal the old disk generation.
     pub fn refresh_project_format(&mut self) -> Result<()> {
         let Some(vault) = &self.vault else {
+            self.project_config_unreadable = false;
             return Ok(());
         };
-        let Some(mut projection) = vault.read_only_after_upgrade()? else {
+        let status = vault.live_project_format()?;
+        let Some(mut projection) = status.projection else {
+            if self.project_config_unreadable != status.config_unreadable {
+                self.project_config_unreadable = status.config_unreadable;
+                self.revisions.config += 1;
+                if !status.config_unreadable {
+                    // Watcher batches skipped during the edit can include ordinary
+                    // notes that have no graph revision. Re-read the inventory too.
+                    self.revisions.files += 1;
+                    self.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+                }
+            }
             return Ok(());
         };
         if !keystave_core::projects::project_identity_matches(
@@ -250,6 +271,7 @@ impl WorkbenchController {
         }
         self.current_scene = scene;
         self.vault = Some(projection);
+        self.project_config_unreadable = false;
         self.last_safety_sync = Instant::now();
         self.bump_all_revisions();
         Ok(())
@@ -258,6 +280,9 @@ impl WorkbenchController {
     /// The other writer may already have synced Markdown to the shared database.
     /// Compare the committed generation with the version actually used for this scene.
     fn refresh_project_projection(&mut self) -> Result<bool> {
+        if self.project_config_unreadable {
+            return Ok(false);
+        }
         let Some(vault) = self.vault.as_mut() else {
             return Ok(false);
         };
@@ -340,6 +365,9 @@ impl WorkbenchController {
             }
         }
         self.refresh_project_format()?;
+        if self.project_config_unreadable {
+            return Ok(());
+        }
         // Polling normally reads one revision row. The infrequent filesystem scan
         // catches edits by non-Keystave tools when notification delivery was lost.
         if self.last_safety_sync.elapsed() >= SAFETY_SYNC_INTERVAL {
@@ -492,7 +520,8 @@ impl WorkbenchController {
             system_tray,
             canvas_theme_catalog: self.canvas_themes.clone(),
             active_mode_schema,
-            read_only_newer_format,
+            read_only_newer_format: read_only_newer_format || self.project_config_unreadable,
+            project_config_unreadable: self.project_config_unreadable,
             agent_permission: self.agent_permission.clone(),
             mcp_permission: self.mcp_permission.clone(),
             revisions: self.revisions,

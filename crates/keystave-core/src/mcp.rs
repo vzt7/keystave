@@ -1645,7 +1645,15 @@ fn execute_single_vault_tool(
     precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
     explicit_semantic_ks_home: Option<&Path>,
 ) -> Result<Value> {
-    vault.sync_all()?;
+    // A partially edited config blocks synchronization. Only read tools can
+    // use the existing graph, and a concurrent format upgrade still wins.
+    match vault.sync_all() {
+        Err(crate::KeystaveError::UnreadableProjectConfig)
+            if !is_write_tool(tool_name) && vault.live_project_format()?.config_unreadable => {}
+        result => {
+            result?;
+        }
+    }
     match tool_name {
         "keystave_recall" => {
             let mut req: RecallRequest = serde_json::from_value(args)?;

@@ -234,6 +234,29 @@ impl WorkbenchController {
         rpc_payload: Value,
         precomputed_semantic: Option<&keystave_core::PrecomputedSemanticRecall>,
     ) -> Result<Value> {
+        self.dispatch_http_mcp_rpc_with_refresh(
+            rpc_payload,
+            precomputed_semantic,
+            Self::refresh_project_format,
+        )
+    }
+
+    pub fn dispatch_http_mcp_rpc_with_refresh(
+        &mut self,
+        rpc_payload: Value,
+        precomputed_semantic: Option<&keystave_core::PrecomputedSemanticRecall>,
+        refresh: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<Value> {
+        // A live pin is independent of the desktop's selection. In particular,
+        // a damaged or upgrading A must not block or be synced by a call to B.
+        let (scope, _, _, _) = keystave_core::read_mcp_tray_config_in_home(&self.home_dir);
+        let local = (scope == "all" || scope == self.active_project_id)
+            && self
+                .active_project_root()
+                .is_some_and(|root| project_identity_matches(root, &self.active_project_id));
+        if local {
+            refresh(self)?;
+        }
         let reply = self.run_workspace_rpc(
             rpc_payload,
             Some("mcp:http-client".into()),
@@ -242,9 +265,10 @@ impl WorkbenchController {
         )?;
         // A moved directory can leave an open SQLite connection. Only a
         // connected project's own generation can dirty its scene and index.
-        if !self
-            .active_project_root()
-            .is_some_and(|root| project_identity_matches(root, &self.active_project_id))
+        if !local
+            || !self
+                .active_project_root()
+                .is_some_and(|root| project_identity_matches(root, &self.active_project_id))
         {
             return Ok(reply);
         }

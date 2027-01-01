@@ -911,6 +911,47 @@ fn project_override_scrubs_any_legacy_project_api_key_without_creating_project_s
 }
 
 #[test]
+fn overdue_safety_scan_waits_for_valid_config_and_then_resumes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault");
+    let vault = Vault::init(&root).unwrap();
+    let mut wb =
+        WorkbenchController::new_with_home(tmp.path().join("home"), Some(vault), 640, 360).unwrap();
+    let prior = wb.snapshot_revisions().unwrap();
+    let path = root.join(".keystave/config.toml");
+    let original = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "[vault").unwrap();
+    std::fs::write(root.join("external.md"), "after the last scan").unwrap();
+    wb.last_safety_sync = Instant::now() - SAFETY_SYNC_INTERVAL;
+    let paused = wb.snapshot_revisions().unwrap();
+    assert_eq!(paused.config, prior.config + 1);
+    assert_eq!(paused.files, prior.files);
+    assert!(!wb
+        .sync_external_changes(&[root.join("external.md")])
+        .unwrap());
+    assert_eq!(wb.snapshot_revisions().unwrap(), paused);
+    assert!(wb.snapshot_state().unwrap().project_config_unreadable);
+
+    wb.last_safety_sync = Instant::now();
+    std::fs::write(
+        root.join(".keystave/cases/external.md"),
+        "---\ncase_id: external\ntitle: External\n---\n- [fact] #from-disk external edit\n",
+    )
+    .unwrap();
+    std::fs::write(&path, original).unwrap();
+    let resumed = wb.snapshot_revisions().unwrap();
+    assert!(resumed.config > paused.config && resumed.files > paused.files);
+    assert!(resumed.scene > paused.scene);
+    assert_eq!(wb.snapshot_revisions().unwrap(), resumed);
+    let snap = wb.snapshot_state().unwrap();
+    assert!(!snap.project_config_unreadable && !snap.read_only_newer_format);
+    assert!(snap
+        .vault_files
+        .iter()
+        .any(|entry| entry.rel_path == "sources/external.md"));
+}
+
+#[test]
 fn safety_scan_after_upgrade_uses_markdown_without_reading_a_future_revision_table() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("vault");

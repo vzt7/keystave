@@ -10,7 +10,7 @@ import {
   formatNodeHumanSummary,
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
-import { t } from "../core/i18n.ts";
+import { projectReadOnlyMessage, t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { drawerStore } from "../drawer/drawerStore.ts";
 import { parseSourceCitationSpec } from "../editor/citationModel.ts";
@@ -140,7 +140,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
       canInspectStructured,
       targetCaseForCreate,
       roBadgeText: readOnlyNewerFormat
-        ? t("doc.newerFormatBadge")
+        ? projectReadOnlyMessage(snap)
         : t("doc.structuredReadOnlyBadge"),
     };
   })();

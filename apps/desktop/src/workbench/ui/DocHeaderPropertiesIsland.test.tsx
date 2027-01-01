@@ -138,6 +138,16 @@ test("DocHeaderPropertiesIsland renders structured provenance chips and inspecto
   expect(inspectorCalls.map((c) => c.mode)).toEqual(["create", "edit"]);
 });
 
+test("an unreadable config names the file to repair and leaves the inspector disabled", () => {
+  const snap = { ...makeSnap("cases/c1.md", true), project_config_unreadable: true };
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  render(<DocHeaderPropertiesIsland />);
+  expect(document.querySelector(".smb-badge")?.textContent).toContain(".keystave/config.toml");
+  expect(document.getElementById("doc-add-node-btn")).toBeNull();
+  expect(document.getElementById("doc-edit-node-btn")).toBeNull();
+});
+
 test("a stale sandbox selection never offers to edit its namesake on main", () => {
   const snap = makeSnap("cases/c1.md");
   const branch = "what-if/alternate";

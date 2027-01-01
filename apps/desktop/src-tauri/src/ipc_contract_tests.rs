@@ -1171,6 +1171,149 @@ fn read_only_projects_reject_creates_trash_and_imports_before_touching_disk() {
 }
 
 #[test]
+fn unreadable_live_config_keeps_the_hud_readable_and_recovers_after_repair() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("A");
+    let bridge =
+        TauriHostBridge::open_workspace(tmp.path().join("home"), Some(&root), 640, 360).unwrap();
+    let send = |cmd: &str, payload| bridge.dispatch_current(cmd, payload);
+    let cfg = root.join(".keystave/config.toml");
+    let saved = fs::read(&cfg).unwrap();
+    for bad in [
+        Some("schema = 1\nvault = [1,2,3]\n"),
+        Some("[vault\n"),
+        None,
+    ] {
+        let before = send("snapshot_state", json!({})).unwrap();
+        let prior = before["revisions"].clone();
+        if let Some(text) = bad {
+            fs::write(&cfg, text).unwrap();
+        } else {
+            // Force a filesystem read error without relying on Unix permissions.
+            fs::remove_file(&cfg).unwrap();
+            fs::create_dir(&cfg).unwrap();
+        }
+        let poll = send("snapshot_revisions", json!({})).unwrap();
+        assert_ne!(poll["config"], prior["config"]);
+        let live = send("snapshot_state", json!({})).unwrap();
+        assert_eq!(live["read_only_newer_format"], true);
+        assert_eq!(live["project_config_unreadable"], true);
+        assert_eq!(live["active_file_path"], before["active_file_path"]);
+        assert_eq!(live["active_file_content"], before["active_file_content"]);
+        assert_eq!(live["scene"]["nodes"], before["scene"]["nodes"]);
+        assert_eq!(poll, send("snapshot_revisions", json!({})).unwrap());
+        for (tool, arguments) in [
+            ("keystave_recall", json!({"query":"note"})),
+            ("keystave_overview", json!({})),
+            ("keystave_list_sources", json!({})),
+            (
+                "keystave_read_document",
+                json!({"path":live["active_file_path"]}),
+            ),
+        ] {
+            let args = scoped(&live, json!({"tool":tool,"arguments":arguments}));
+            let full = send("agent_tool_call", args.clone()).unwrap();
+            assert_eq!(full["snapshot"]["project_config_unreadable"], true);
+            let compact = bridge
+                .dispatch_current_with_revisions(
+                    "agent_tool_call",
+                    args,
+                    Some(serde_json::from_value(poll.clone()).unwrap()),
+                )
+                .unwrap();
+            assert_eq!(compact["result"], full["result"]);
+            assert_eq!(compact["snapshot_omitted"], true);
+        }
+        assert!(send("agent_tool_call", scoped(&live, json!({
+            "tool":"keystave_upsert",
+            "arguments":{"case_id":"blocked", "nodes":[{"id":"blocked","kind":"fact","content":"no"}]}
+        }))).is_err());
+        assert!(!root.join(".keystave/cases/blocked.md").exists());
+        assert!(send(
+            "create_source_file",
+            scoped(&live, json!({"source_id":"blocked"}))
+        )
+        .is_err());
+        assert!(!root.join("blocked.md").exists());
+        if let Some(text) = bad {
+            assert_eq!(fs::read_to_string(&cfg).unwrap(), text);
+        } else {
+            fs::remove_dir(&cfg).unwrap();
+        }
+        fs::write(&cfg, &saved).unwrap();
+        let recovered = send("snapshot_revisions", json!({})).unwrap();
+        assert_ne!(recovered["config"], poll["config"]);
+        let ready = send("snapshot_state", json!({})).unwrap();
+        assert_eq!(ready["read_only_newer_format"], false);
+        assert_ne!(ready["project_config_unreadable"], true);
+    }
+    let ready = send("snapshot_state", json!({})).unwrap();
+    send(
+        "create_source_file",
+        scoped(&ready, json!({"source_id":"restored"})),
+    )
+    .unwrap();
+    assert!(root.join("restored.md").exists());
+}
+
+#[test]
+fn pinned_http_ignores_an_unreadable_config_and_unseen_changes_in_the_open_project() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let a = tmp.path().join("A");
+    let b = tmp.path().join("B");
+    let bridge = TauriHostBridge::open_workspace(home.clone(), Some(&a), 640, 360).unwrap();
+    let state = bridge
+        .dispatch_current("snapshot_state", json!({}))
+        .unwrap();
+    let aid = state["active_project_id"].as_str().unwrap();
+    keystave_core::Vault::init(&b).unwrap();
+    let bid = keystave_core::register_project_in_home(&home, &b)
+        .unwrap()
+        .project_id;
+    keystave_core::write_mcp_tray_config_in_home(&home, &bid, Some(aid), "none", false).unwrap();
+    keystave_core::Vault::open(&a)
+        .unwrap()
+        .create_source_document("sources/new.md", "A")
+        .unwrap();
+    fs::write(
+        a.join(".keystave/config.toml"),
+        "schema = 1\nvault = [1,2,3]\n",
+    )
+    .unwrap();
+    let reply = bridge.dispatch_http_mcp_rpc(json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"keystave_recall","arguments":{"project_id":bid,"query":"notes","switch_project":false}}})).unwrap();
+    assert_eq!(
+        reply["rpc_response"]["result"]["structuredContent"]["project_id"],
+        bid
+    );
+    bridge
+        .with_controller(|wb| {
+            assert_eq!(wb.active_project_id, aid);
+            assert_eq!(wb.revisions().files, state["revisions"]["files"]);
+            assert_eq!(wb.revisions().config, state["revisions"]["config"]);
+            Ok(())
+        })
+        .unwrap();
+    let live = bridge
+        .dispatch_current("snapshot_state", json!({}))
+        .unwrap();
+    assert_eq!(live["project_config_unreadable"], true);
+    assert_eq!(live["read_only_newer_format"], true);
+    fs::write(
+        a.join(".keystave/config.toml"),
+        "schema = 99\nvault = [1,2,3]\n",
+    )
+    .unwrap();
+    let future = bridge
+        .dispatch_current("snapshot_state", json!({}))
+        .unwrap();
+    assert_eq!(future["read_only_newer_format"], true);
+    assert_ne!(future["project_config_unreadable"], true);
+    assert_ne!(live["revisions"]["config"], future["revisions"]["config"]);
+}
+
+#[test]
 fn first_agent_read_after_a_marker_upgrade_refreshes_the_writable_snapshot() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("vault");

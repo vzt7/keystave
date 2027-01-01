@@ -51,6 +51,13 @@ pub use types::{
 };
 pub use what_if::WhatIfTarget;
 
+/// A bad live config can recover without replacing the open connection.
+/// An actual upgrade requires a separate, permanent read-only projection.
+pub struct LiveProjectFormat {
+    pub config_unreadable: bool,
+    pub projection: Option<Vault>,
+}
+
 pub struct Vault {
     // A moved project can leave a valid connection to a different database.
     // Never write files beside a replacement index through that connection.
@@ -127,7 +134,10 @@ impl Vault {
     }
 
     fn check_current_files(root: &Path) -> Result<()> {
-        let config = Self::read_current_config(&root.join(".keystave"))?;
+        // Classify only errors reading this file. A lock, graph or Markdown
+        // error must still fail a read tool, even while config is being edited.
+        let config = Self::read_current_config(&root.join(".keystave"))
+            .map_err(|_| KeystaveError::UnreadableProjectConfig)?;
         if Self::project_uses_newer_format(root, &config) {
             return Err(Self::newer_format_error());
         }

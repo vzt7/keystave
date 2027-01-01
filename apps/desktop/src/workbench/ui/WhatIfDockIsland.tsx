@@ -11,7 +11,7 @@ import {
 } from "../../diffAndWhatIf.ts";
 import { prefillAgentComposer } from "../agent/agentComposer.ts";
 import { formatNodeHumanSummary } from "../core/dom.ts";
-import { t, tf } from "../core/i18n.ts";
+import { projectReadOnlyMessage, t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { dockStore } from "../dock/dockStore.ts";
 import { syncBottomDockTabSlider } from "../dock/dockTabSlider.ts";
@@ -364,10 +364,8 @@ export function WhatIfDockIsland({
                       const bodyText = d.hypothesis || d.title || friendlyTitle;
                       const baselineChanged = Boolean(d.baseline_changed);
                       const promoteDisabled = baselineChanged || readOnlyBlocked;
-                      const promoteDisabledTitle = readOnlyBlocked
-                        ? zh
-                          ? "项目格式版本过高，已启用只读保护"
-                          : "Project opened in read-only newer-format protection"
+                      const promoteDisabledTitle = readOnlyBlocked && snap
+                        ? projectReadOnlyMessage(snap)
                         : baselineChanged
                           ? zh
                             ? "主线分叉起点节点已移除，无法直接合入主线"

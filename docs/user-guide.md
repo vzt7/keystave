@@ -108,6 +108,8 @@ When a note changes in a way that conflicts with an earlier decision, Auto-extra
 
 ## Files, offline work, and long notes
 
+**Editing paused after a configuration error.** If Keystave cannot read `.keystave/config.toml` while the project is open, your draft stays in the editor. Repair the file or restore a valid copy. Editing resumes automatically when the project is compatible. New chat messages stay in memory until you send another message in the same conversation after recovery. Quitting before then loses the unsaved messages.
+
 **Opening an older app.** If another copy of Keystave upgrades your project, the open window switches to read-only. Keep a copy of any unsaved drafts. Update Keystave and reopen the project before editing it. Settings for an incompatible plugin file stay temporary. If an active directory has moved, open its new location before using Undo. In the CLI, `keystave undo --vault /path/to/project` targets that directory explicitly.
 
 **Reopening a legacy project.** If an older project lacks an ID, select its original folder again in the project picker. Keystave can restore the registered ID when the existing project files are compatible. If the folder belongs to a different project, check its location before proceeding.

@@ -3,7 +3,7 @@
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { hooks, type OpenNodeInspectorOptions } from "../core/hooks.ts";
-import { t } from "../core/i18n.ts";
+import { projectReadOnlyMessage, t } from "../core/i18n.ts";
 import { closeAllKsModals } from "../core/modals.ts";
 import { branchScope } from "../core/projectScope.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -20,7 +20,7 @@ export function inspectorNode(snapshot: RuntimeSnapshot, branch: string, id: str
 export function openNodeInspectorModal(opts: OpenNodeInspectorOptions): void {
   if (!wb.SNAP) return;
   if (wb.SNAP.read_only_newer_format) {
-    showToast(t("doc.newerFormatBadge"), "READ-ONLY");
+    showToast(projectReadOnlyMessage(wb.SNAP), "READ-ONLY");
     return;
   }
 

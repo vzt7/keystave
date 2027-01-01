@@ -52,8 +52,8 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 | PIT-46 | HUD | Dragging timeline, canvas or sliders selects page text |
 | PIT-47 | HUD | Clicking inside a popover or droplist closes its parent dock |
 | PIT-48 | assistant | Long LLM turns fail with "relay request '...' is already streaming" |
-| PIT-49 | HUD | Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons |
-| PIT-50 | HUD | Switching back to the 1-card tab in Create Project leaves a dark vertical stripe slicing through the card |
+| PIT-49 | HUD | Inconsistent popover colors or extraction icons |
+| PIT-50 | HUD | Stripe through the Create Project card after a tab switch |
 | PIT-51 | HUD | Scrollbars float inward instead of hugging container edges |
 | PIT-52 | drawer | Right drawer flashes or restarts from `0px` on top stage tab switch |
 | PIT-53 | canvas | Hover highlight stays stuck on Causal Board items on leave |
@@ -70,7 +70,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ## Build and HUD shell
 
 ### [PIT-01] Missing or stale embedded UI
-- Tauri embeds `apps/desktop/dist/` at compile time. Only `pnpm dev` loads live sources via `--dev-url`. After editing `apps/desktop/src/` or `apps/desktop/index.html`, run `pnpm --filter @keystave/desktop run build` before Cargo ([host](../arch/system-and-host.md)).
+- Tauri embeds `apps/desktop/dist/` outside `pnpm dev`. After frontend edits run `pnpm --filter @keystave/desktop run build` before Cargo ([host](../arch/system-and-host.md)).
 - `brand_assets_and_frontend_entry` catches a missing bundle but cannot detect a stale one.
 
 ### [PIT-75] Local files mask documentation failures
@@ -135,7 +135,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - **Rule**: Reconcile open menu items in place (`TimelineOverlaysIsland.tsx`), re-layout the timeline ruler only on closed → open (`applyBottomDockOpenState`), and check `eventTargetsElement(ev, container)` (`ev.composedPath()` before `contains`) in document outside-click handlers ([timeline-and-what-if.md](../modules/timeline-and-what-if.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `timelineTransport.test.tsx` PIT-47 test.
 
-### [PIT-49] Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons
+### [PIT-49] Inconsistent popover colors or extraction icons
 - Use the cool popover and well tokens in `tokens.css` or Base UI `PopoverContent` for floating menus and confirmation cards.
 - Sidebar extraction buttons use the 10.5px `extractNodes` icon (`mgc_workflow_line`), no border and a subtle indigo hover. Keep counts in `.tree-group-count` to avoid collisions with `#sidebar-batch-extract-btn` ([DESIGN.md](../../DESIGN.md)).
 - **Guards**. `workbench.test.ts` covers popover surfaces and sidebar triggers. `reactHouseRules.test.ts` checks [button hover colors](../../DESIGN.md#buttons-dialogs--segmented-controls) across legacy CSS and Base UI.
@@ -469,5 +469,5 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-122] A legacy writer revives a held cause
 - Proof versions can outlive rebuilt nodes and edges. Test first reads, citations and rollback in `organizer_causality.rs` and `organizer_queue.rs`.
 
-### [PIT-123] A live upgrade stalls polls
-- Test unseen writes and unchanged counters in `ipc_contract_tests.rs` and `documentSession.test.tsx`.
+### [PIT-124] A live upgrade stalls polls
+- Distinguish repairable config errors from upgrades. Check polling and drafts in `ipc_contract_tests.rs` and `documentSession.test.tsx`.

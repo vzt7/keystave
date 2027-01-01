@@ -2,7 +2,7 @@
 import { I18N_EN } from "./i18nEn.ts";
 import { I18N_ZH } from "./i18nZh.ts";
 import { wb } from "./state.ts";
-import type { LangCode } from "./types.ts";
+import type { LangCode, RuntimeSnapshot } from "./types.ts";
 import { type DesktopOsPlatform, resolveDesktopOsPlatform } from "./windowChrome.ts";
 
 export const I18N: Record<LangCode, Record<string, string>> = {
@@ -30,6 +30,10 @@ export function resolveI18nText(
     if (fallbackDict[scopedKey] !== undefined) return fallbackDict[scopedKey];
   }
   return dict[key] ?? fallbackDict[key];
+}
+
+export function projectReadOnlyMessage(snapshot: RuntimeSnapshot): string {
+  return t(snapshot.project_config_unreadable ? "doc.unreadableConfig" : "doc.newerFormatBadge");
 }
 
 export function t(key: string): string {

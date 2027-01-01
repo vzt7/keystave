@@ -921,7 +921,7 @@
     gap: 6px;
     min-width: 0;
     overflow: hidden;
-    padding: 6.5px 10px;
+    padding: 6.5px 6px;
     border: none;
     border-radius: 6px;
     background: transparent;
@@ -930,8 +930,14 @@
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    white-space: nowrap;
+    white-space: normal;
     transition: color 0.14s ease;
+  }
+  .ks-proj-theme-tab-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    line-height: 1.3;
   }
   .ks-proj-theme-tab:hover {
     color: #d4d4df;
@@ -1050,9 +1056,8 @@
     font-size: 12.5px;
     font-weight: 600;
     color: #b0b0be;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
     transition: color 0.14s ease;
   }
   .ks-proj-mode-card:hover .ks-proj-mode-title {
@@ -1108,7 +1113,7 @@
   .ks-mode-chain-row {
     display: flex;
     align-items: center;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 5px;
     overflow: hidden;
     margin-top: auto;
@@ -1138,6 +1143,29 @@
   }
   .ks-proj-mode-card.active .ks-mode-tag-pill {
     color: #dcdce6;
+  }
+  @media (max-width: 700px) {
+    .ks-proj-mode-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ks-proj-mode-entity-pill {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .ks-proj-mode-card-desc {
+      display: block;
+    }
+    .ks-proj-theme-tab {
+      padding-inline: 2px;
+    }
+    .ks-proj-theme-tab-icon {
+      display: none;
+    }
+  }
+  @media (max-width: 450px) {
+    .ks-proj-theme-tab-label {
+      font-size: var(--fs-xs);
+    }
   }
   .ks-mode-chain-arrow {
     font-family: var(--font-sans);

@@ -91,6 +91,18 @@ export async function importNotes(app, dir) {
   const { page } = app;
   const original = read(dir, notesFile);
   await openFolder(app, dir, "existing_notes", true);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 580 });
+  await page.locator('[data-proj-theme-tab="strategy"]').click();
+  const modes = page.locator("#new-proj-mode-cards [role=radio]");
+  assert.equal(await modes.count(), 2);
+  const clipped = await page.locator(
+    ".ks-proj-theme-tab-label, .ks-proj-mode-title, .ks-mode-chain-row",
+  ).evaluateAll(labels => labels.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent));
+  assert.deepEqual(clipped, [], "All project modes and their example chains fit at high zoom");
+  await modes.first().press("ArrowDown");
+  assert.equal(await modes.last().getAttribute("aria-checked"), "true");
+  await page.setViewportSize(viewport);
   await page.locator('[data-proj-theme-tab="creative"]').click();
   await page.locator('[data-proj-mode-card="knowledge_inquiry"]').click();
   const name = "河畔书店 · 夜读会筹备";

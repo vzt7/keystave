@@ -163,6 +163,22 @@ test("new project modal theme tabs switch cleanly without mismatch between strat
   expect(document.activeElement).toBe(tabUniversal);
 });
 
+test("project modes share one tab stop and arrow keys move selection and focus together", () => {
+  act(() => openCreateProjectModal());
+  fireEvent.click(document.querySelector('[data-proj-theme-tab="strategy"]')!);
+  const [first, second] = document.querySelectorAll<HTMLButtonElement>('#new-proj-mode-cards [role="radio"]');
+  expect([first.tabIndex, second.tabIndex]).toEqual([0, -1]);
+  for (const [from, to, key] of [
+    [first, second, "ArrowRight"], [second, first, "ArrowDown"],
+    [first, second, "ArrowUp"], [second, first, "ArrowLeft"],
+  ] as const) {
+    fireEvent.keyDown(from, { key });
+    expect(document.activeElement).toBe(to);
+    expect(to.getAttribute("aria-checked")).toBe("true");
+    expect([from.tabIndex, to.tabIndex]).toEqual([-1, 0]);
+  }
+});
+
 test("new project modal localizes 5-layer node tags and timeless defaults across zh and en", () => {
   act(() => {
     openCreateProjectModal();

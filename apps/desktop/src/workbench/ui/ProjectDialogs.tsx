@@ -233,6 +233,19 @@ export function CreateProjectDialog() {
     tabBtnRefs.current[nextTab.id]?.focus();
   };
 
+  const handleModeKeyDown = (ev: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = ev.key === "ArrowRight" || ev.key === "ArrowDown" ? 1
+      : ev.key === "ArrowLeft" || ev.key === "ArrowUp" ? -1 : 0;
+    if (!step || ev.altKey || ev.metaKey || ev.ctrlKey) return;
+    ev.preventDefault();
+    const nextIndex = (index + step + visibleModes.length) % visibleModes.length;
+    const next = visibleModes[nextIndex];
+    if (next) {
+      setSelectedMode(next.modeId);
+      ev.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]?.focus();
+    }
+  };
+
   const handleClose = () => {
     if (submitting) return;
     wb.pendingProjectDirectoryInspection = null;
@@ -496,7 +509,7 @@ export function CreateProjectDialog() {
                       className={`ks-proj-theme-tab${isTabSelected ? " active" : ""}`}
                     >
                       <Icon name={tab.icon} className="ks-proj-theme-tab-icon size-3.5" />
-                      <span className="truncate">{t(tab.labelKey)}</span>
+                      <span className="ks-proj-theme-tab-label">{t(tab.labelKey)}</span>
                     </button>
                   );
                 })}
@@ -513,7 +526,7 @@ export function CreateProjectDialog() {
                   className="ks-proj-mode-grid"
                   data-columns={isSingleColumn ? "1" : "2"}
                 >
-                  {visibleModes.map((item) => {
+                  {visibleModes.map((item, index) => {
                     const isChecked = !isUserModeSelected && selectedMode === item.modeId;
                     const titleText = t(item.titleKey);
                     const descText = t(item.descKey);
@@ -525,6 +538,8 @@ export function CreateProjectDialog() {
                         type="button"
                         role="radio"
                         aria-checked={isChecked ? "true" : "false"}
+                        tabIndex={isChecked || (isUserModeSelected && index === 0) ? 0 : -1}
+                        onKeyDown={(ev) => handleModeKeyDown(ev, index)}
                         data-proj-mode-card={item.modeId}
                         data-proj-theme-group={item.themeTab}
                         title={descText}

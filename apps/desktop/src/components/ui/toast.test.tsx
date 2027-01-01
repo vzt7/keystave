@@ -4,6 +4,8 @@ import { HUD_PORTAL_ID } from "#lib/portal";
 import { buildToastAddOptions, resolveToastTone } from "#lib/toast";
 import { showToast } from "../../workbench/core/dom.ts";
 import { wb } from "../../workbench/core/state.ts";
+import { syncBottomDockDomAttributes } from "../../workbench/dock/bottomDock.ts";
+import { syncStageToggleButtons } from "../../workbench/drawer/rightDrawer.ts";
 import { initPureDocumentDrawerInteractions } from "../../workbench/editor/documentDrawer.ts";
 import { wireOutsideClickDismissal } from "../../workbench/globalInput.ts";
 import { Toaster, toast } from "./toast.tsx";
@@ -105,6 +107,33 @@ test("toasts queued before Toaster mounts replay immediately upon mount", () => 
   expect(portal.querySelector('[data-slot="toast-title"]')?.textContent).toBe(
     "Theme warning queued at boot",
   );
+});
+
+test("toast placement follows stage and dock changes even when the dock stays open across tabs", () => {
+  const { activeStageMode, bottomDockOpenState } = wb;
+  try {
+    wb.activeStageMode = "canvas";
+    wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
+    syncStageToggleButtons();
+    syncBottomDockDomAttributes();
+    expect(portal.hasAttribute("data-canvas-stage")).toBe(true);
+    expect(portal.hasAttribute("data-bottom-dock-open")).toBe(false);
+
+    wb.bottomDockOpenState.isOpen = true;
+    syncBottomDockDomAttributes();
+    wb.activeStageMode = "preview";
+    syncStageToggleButtons();
+    expect(portal.hasAttribute("data-canvas-stage")).toBe(false);
+    wb.activeStageMode = "canvas";
+    syncStageToggleButtons();
+    expect(portal.matches("[data-canvas-stage][data-bottom-dock-open]")).toBe(true);
+
+    wb.bottomDockOpenState.isOpen = false;
+    syncBottomDockDomAttributes();
+    expect(portal.hasAttribute("data-bottom-dock-open")).toBe(false);
+  } finally {
+    Object.assign(wb, { activeStageMode, bottomDockOpenState });
+  }
 });
 
 test("clicking a toast inside #ks-react-portal does not dismiss a temporary right drawer or open bottom dock", async () => {

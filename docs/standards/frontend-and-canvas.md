@@ -27,6 +27,7 @@
 
 `<HudRoot>` ([`hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx), the authoritative mount inventory) mounts synchronously via `flushSync` into `#ks-react-root` before legacy panel wiring (`data-hud-mounted="true"`), splitting React UI across two surfaces:
 - **Overlay portal (`#ks-react-portal`, `hudPortalContainer()` in `src/lib/portal.ts`)**: hosts all Base UI dialogs (zero modals remain in `index.html`, coordinated via `dialogStore.ts`), `<Toaster>`, `<PluginModalHost>`, context/open-target/conversation menus, and confirmation popovers.
+  The stage and dock sync their presence flags (`data-canvas-stage`, `data-bottom-dock-open`) on the portal. This keeps toasts above the canvas controls without document-wide style recalculation on editor changes.
 - **Panel & overlay islands (`[data-react-island]`)**: mounted via leaf `.ts` stores (`sidebarStore.ts`, `dockStore.ts`, `drawerStore.ts`, `agentStore.ts`, `nodeDetailStore.ts`, etc.) across sidebar panels, stage/canvas overlays, dock/drawer chrome, and assistant surfaces. `<PluginSlot>` exposes an empty `data-plugin-host` ref to `PluginDomMounter` so plugins stay DOM-based.
 
 ### 2.1 Tailwind v4 Next to Legacy CSS

@@ -228,6 +228,32 @@ async function checkCanvas(app, snap, stress) {
   return perf;
 }
 
+async function checkTimelineNotification(page) {
+  await page.locator("#bottom-dock-tab-timeline").hover();
+  await page.locator("#timeline-prev-btn").click();
+  const live = page.locator("#timeline-return-live");
+  await live.waitFor();
+  const toast = page.locator('[data-slot="toast"]').filter({ hasText: "TIMELINE" }).first();
+  await toast.waitFor();
+  // Playwright click alone would retry until the obstructing toast timed out.
+  await page.waitForFunction(() => {
+    const active = [...document.querySelectorAll('[data-slot="toast"]')].find(el => el.textContent.includes("TIMELINE"));
+    return active && getComputedStyle(active).opacity === "1";
+  });
+  for (const selector of ["#timeline-return-live", "#canvas-zoom-label"]) {
+    assert.ok(await page.locator(selector).evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }), selector + " is covered while the date notification is visible");
+  }
+  const zoom = await page.locator("#canvas-zoom-hud").boundingBox();
+  const notice = await toast.boundingBox();
+  assert.ok(notice.y + notice.height < zoom.y, "Timeline notification must clear the zoom controls");
+  await live.click();
+  await live.waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+}
+
 async function checkEntity({ page, host }) {
   await page.locator("#ribbon-entities-btn").click();
   const item = page.locator("#sidebar-entity-list [data-entity]").first();
@@ -259,6 +285,7 @@ export async function inspectTemplate(app, dir, { id, mode, expected, sample, st
   assert.ok((await page.locator(switcher).innerText()).includes(name));
   await checkFileTree(page, snap);
   const perf = await checkCanvas(app, snap, stress);
+  if (id === "proj-atlas-growth") await checkTimelineNotification(page);
   if (stress) {
     assert.equal(perf.totalNodes, stress.nodes + expected.total_principles);
     assert.equal(perf.totalEdges, expected.total_edges);

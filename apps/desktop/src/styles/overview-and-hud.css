@@ -1,4 +1,19 @@
   /* ── In-Canvas Bottom-Right HUD & Integrated Help / Legend / Shortcuts Dialog ── */
+  :root {
+    --canvas-dock-lift: -68px;
+  }
+  /* Scope placement to the portal so editor changes don't restyle the whole page.
+   * Leave the collapsed dock (36px), zoom strip (10px + 30px), and the toast
+   * hover bridge clear, even during entry. */
+  #ks-react-portal[data-canvas-stage] [data-slot="toast-viewport"] {
+    bottom: 90px;
+    --toast-slide-y: 4px;
+    transition: transform 0.24s var(--ease-spring);
+  }
+  #ks-react-portal[data-canvas-stage][data-bottom-dock-open] [data-slot="toast-viewport"],
+  .ks-graph-pane[data-bottom-dock-open="true"] .canvas-zoom-hud {
+    transform: translate3d(0, var(--canvas-dock-lift), 0);
+  }
   .canvas-zoom-hud {
     position: absolute;
     bottom: 10px;
@@ -17,9 +32,6 @@
     z-index: 26;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     transition: right 0.28s var(--ease-spring), transform 0.24s var(--ease-spring), border-color 0.16s ease;
-  }
-  .ks-graph-pane[data-bottom-dock-open="true"] .canvas-zoom-hud {
-    transform: translate3d(0, -68px, 0);
   }
   .canvas-hud-sep {
     width: 1px;

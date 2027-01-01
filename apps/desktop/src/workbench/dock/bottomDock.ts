@@ -1,4 +1,5 @@
 // Bottom dock open state and active tab.
+import { hudPortalContainer } from "../../lib/portal.ts";
 import { type BottomDockOpenAction, stepBottomDockOpenState } from "../core/hudModels.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
@@ -84,6 +85,7 @@ export function isBottomDockOutsideClickLocked(): boolean {
 export function syncBottomDockDomAttributes(): void {
   if (typeof document === "undefined") return;
   const isOpen = wb.bottomDockOpenState.isOpen;
+  hudPortalContainer()?.toggleAttribute("data-bottom-dock-open", isOpen);
   const heldOpen = isBottomDockHeldOpen();
   const dockEl = document.getElementById("aeon-scrubber-dock");
   if (dockEl) {

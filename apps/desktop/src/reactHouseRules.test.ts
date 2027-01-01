@@ -19,6 +19,13 @@ function listFiles(dir: string, ext: string): string[] {
 
 const relToApp = (abs: string) => path.relative(APP_DIR, abs).split(path.sep).join("/");
 
+test("toast placement never queries the entire document on editor changes", () => {
+  const css = readFileSync(path.join(SRC_DIR, "styles/overview-and-hud.css"), "utf8");
+  assert.doesNotMatch(css, /(?:\bbody|:root|\bhtml):has\([^{}]*toast-viewport/);
+  assert.match(css, /#ks-react-portal\[data-canvas-stage\]\s+\[data-slot="toast-viewport"\]\s*\{[^}]*bottom:\s*90px/);
+  assert.match(css, /#ks-react-portal\[data-canvas-stage\]\[data-bottom-dock-open\]\s+\[data-slot="toast-viewport"\][^{]*\{[^}]*var\(--canvas-dock-lift\)/);
+});
+
 test("dynamic UI copy uses no middle-dot separators (AGENTS.md §1.26)", () => {
   const offenders: string[] = [];
   for (const file of [...listFiles(SRC_DIR, ".ts"), ...listFiles(SRC_DIR, ".tsx")]) {

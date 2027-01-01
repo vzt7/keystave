@@ -1,5 +1,6 @@
 // Right drawer shell: open/close/hover state, toggle button, persisted state, stage mode
 // and drawer view switching.
+import { hudPortalContainer } from "../../lib/portal.ts";
 import type { RightPanelView } from "../agent/agentTypes.ts";
 import { dismissAgentModelMenu } from "../agent/agentStore.ts";
 import { showChat } from "../agent/captureStore.ts";
@@ -437,6 +438,7 @@ export function syncStageToggleButtons() {
   if (typeof document === "undefined") return;
   const activeStageTab: "canvas" | "agent" =
     wb.activeStageMode === "canvas" ? "canvas" : "agent";
+  hudPortalContainer()?.toggleAttribute("data-canvas-stage", activeStageTab === "canvas");
   document
     .getElementById("stage-mode-segmented")
     ?.setAttribute("data-active-stage-tab", activeStageTab);

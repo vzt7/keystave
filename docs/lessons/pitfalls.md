@@ -485,3 +485,6 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 ### [PIT-129] A stale tray update replaces a newer choice
 - Lock the shared document and change only requested settings. See `project_registry.rs` and `SettingsMcpIsland.test.tsx`.
+
+### [PIT-130] Editor changes restyle the whole page
+- Scope toast placement to the portal. Guarded by `reactHouseRules.test.ts`.

@@ -68,7 +68,7 @@ import {
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
-import { resolveEdgeLodTier } from "../lod.ts";
+import { isDenseCanvasScene, resolveEdgeLodTier } from "../lod.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
@@ -102,12 +102,15 @@ let reusableOutFanOffsetByEdgeIdx = new Float32Array(0);
 let reusableInFanOffsetByEdgeIdx = new Float32Array(0);
 let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
 let lastGeometryDigest2d = 0;
+let lastHoveredNode2d: string | null = null;
 const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
 const reusableRelLabelCandidates2d: EdgeRelationLabelInput[] = [];
 const reusableBundleTrunks2D: EdgeBundleTrunk[] = [];
 // One obstacle-tested curve per edge, valid for the current ports, trunks and obstacle grid.
 interface BundleRoute2D {
   sx: number; sy: number; tx: number; ty: number; mix: number;
+  // Include both the queried corridor and the actual curve (lift or fallback).
+  minX: number; minY: number; maxX: number; maxY: number;
   base1x: number; base1y: number; base2x: number; base2y: number;
   c1x: number; c1y: number; c2x: number; c2y: number;
 }
@@ -115,6 +118,31 @@ const bundleRoutes2D: Array<BundleRoute2D | undefined> = [];
 const reusableBundleFrame2D = createEdgeBundleFrame();
 const reusableBundleControls2D = createEdgeBundleControls();
 const reusableBundleBadges2D: EdgeBundleBadge[] = [];
+
+function overlapsRouteWindow(route: BundleRoute2D, box: CardObstacleBox2D): boolean {
+  return box.x <= route.maxX && box.x + box.w >= route.minX &&
+    box.y <= route.maxY && box.y + box.h >= route.minY;
+}
+
+/** A moved endpoint can change its entire bundle's trunk. Other bundles only
+ * need clearance again where a card could have entered or left the query. */
+function invalidateMovedCardRoutes(
+  sceneStatic: WorkflowScene2D["sceneStatic"],
+  index: number,
+  before: CardObstacleBox2D,
+  after: CardObstacleBox2D,
+) {
+  const { edgeSourceNodeIdx, edgeTargetNodeIdx } = sceneStatic.activeModeStatic;
+  for (const { members } of sceneStatic.edgeBundles) {
+    const trunkMoved = members.some(i => edgeSourceNodeIdx[i] === index || edgeTargetNodeIdx[i] === index);
+    for (const i of members) {
+      const route = bundleRoutes2D[i];
+      if (route && (trunkMoved || overlapsRouteWindow(route, before) || overlapsRouteWindow(route, after))) {
+        bundleRoutes2D[i] = undefined;
+      }
+    }
+  }
+}
 
 /** A complete overview is painted once, then refreshed in draw-order ranges.
  * Active wires have a separate pass on every frame. All ranges use the same
@@ -138,7 +166,6 @@ export function routeWorkflowEdges2D(
     hasSelection,
     isNodeSelected,
     placedNodesByMappedIdx,
-    primaryWorkflowEntries,
     sceneStatic,
     focusedKey,
     spotlightSet,
@@ -146,6 +173,8 @@ export function routeWorkflowEdges2D(
   const { edgeSourceNodeIdx, edgeTargetNodeIdx, mappedNodes } = sceneStatic.activeModeStatic;
   const staticEdges = sceneStatic.staticEdges;
   const edgeCount = staticEdges.length;
+  const dense = isDenseCanvasScene(mappedNodes.length, edgeCount);
+  const restingPorts = dense || overview !== undefined;
   const renderCompleteScene = overview !== undefined || edgeCount <= FULL_SCENE_RENDER_LIMIT;
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   const viewCenterWx = (viewRect2d.minX + viewRect2d.maxX) * 0.5;
@@ -159,14 +188,18 @@ export function routeWorkflowEdges2D(
   for (let i = 0; i < wb.activeLayoutAlgo.length; i++) {
     feedGeom2d(wb.activeLayoutAlgo.charCodeAt(i));
   }
-  feedGeom2d(primaryWorkflowEntries.length);
-  for (let i = 0; i < primaryWorkflowEntries.length; i++) {
-    const item = primaryWorkflowEntries[i][1];
-    if (item.temporalPresence < 0.15) continue;
+  feedGeom2d(placedNodesByMappedIdx.length);
+  for (let i = 0; i < placedNodesByMappedIdx.length; i++) {
+    const item = placedNodesByMappedIdx[i];
+    // Match the worker digest for a complete scene. During timeline fades,
+    // distinguish colocated cards that swap membership at the same position.
+    if (!item || item.temporalPresence < 0.15) {
+      feedGeom2d(~i);
+      continue;
+    }
     feedGeom2d(Math.round(item.wx * 2));
-    // Lifting a single overview card moves its ports, not the resting fan
-    // order or all document trunks. Its incident routes follow it below.
-    feedGeom2d(Math.round((overview ? item.nodeWy : item.wy) * 2));
+    // Keep visual lift out of the grid, fan order and document trunks.
+    feedGeom2d(Math.round((restingPorts ? item.nodeWy : item.wy) * 2));
     feedGeom2d(item.restCardW);
     feedGeom2d(item.restCardH);
   }
@@ -177,16 +210,20 @@ export function routeWorkflowEdges2D(
   const resolvedPortPairByEdgeIdx = reusableResolvedPortPairByEdgeIdx;
 
   const geometryChanged2d = lastSceneStatic2d !== sceneStatic || lastGeometryDigest2d !== geometryDigest2d;
+  let singleCardMoved = false;
   if (geometryChanged2d) {
+    let trackMove = dense && lastSceneStatic2d === sceneStatic;
+    let movedIndex = -1;
+    let oldBox: CardObstacleBox2D | undefined;
     lastSceneStatic2d = sceneStatic;
     lastGeometryDigest2d = geometryDigest2d;
-    bundleRoutes2D.length = 0;
 
     sceneCardObstacles2D.length = 0;
     cardObstacleByMappedIdx.length = mappedNodes.length;
     for (let i = 0; i < mappedNodes.length; i++) {
       const item = placedNodesByMappedIdx[i];
       if (!item || item.temporalPresence < 0.15) {
+        trackMove = false;
         cardObstacleByMappedIdx[i] = undefined;
         continue;
       }
@@ -195,12 +232,31 @@ export function routeWorkflowEdges2D(
       const box: CardObstacleBox2D = {
         id: item.meta.selectionKey,
         x: item.wx + restOffsetX,
-        y: (overview ? item.nodeWy : item.wy) + restOffsetY,
+        y: (restingPorts ? item.nodeWy : item.wy) + restOffsetY,
         w: item.restCardW,
         h: item.restCardH,
       };
+      if (trackMove) {
+        const previous = cardObstacleByMappedIdx[i];
+        if (!previous || previous.id !== box.id || previous.w !== box.w || previous.h !== box.h) {
+          trackMove = false;
+        } else if (previous.x !== box.x || previous.y !== box.y) {
+          if (oldBox) {
+            trackMove = false;
+          } else {
+            movedIndex = i;
+            oldBox = previous;
+          }
+        }
+      }
       sceneCardObstacles2D.push(box);
       cardObstacleByMappedIdx[i] = box;
+    }
+    if (trackMove && oldBox) {
+      singleCardMoved = true;
+      invalidateMovedCardRoutes(sceneStatic, movedIndex, oldBox, cardObstacleByMappedIdx[movedIndex]!);
+    } else {
+      bundleRoutes2D.length = 0;
     }
     obstacleGrid2d.rebuild(sceneCardObstacles2D, cardObstacleBounds2D);
 
@@ -234,14 +290,14 @@ export function routeWorkflowEdges2D(
       const sBox = cardObstacleByMappedIdx[sIdx] ?? {
         id: s.meta.selectionKey,
         x: s.wx + (CARD_W - s.restCardW) * 0.5,
-        y: s.wy + (CARD_H - s.restCardH) * 0.5,
+        y: (restingPorts ? s.nodeWy : s.wy) + (CARD_H - s.restCardH) * 0.5,
         w: s.restCardW,
         h: s.restCardH,
       };
       const tBox = cardObstacleByMappedIdx[tIdx] ?? {
         id: tNode.meta.selectionKey,
         x: tNode.wx + (CARD_W - tNode.restCardW) * 0.5,
-        y: tNode.wy + (CARD_H - tNode.restCardH) * 0.5,
+        y: (restingPorts ? tNode.nodeWy : tNode.wy) + (CARD_H - tNode.restCardH) * 0.5,
         w: tNode.restCardW,
         h: tNode.restCardH,
       };
@@ -371,7 +427,11 @@ export function routeWorkflowEdges2D(
     bundleMix: number;
     bundleRoute: BundleRoute2D | undefined;
   };
-  const denseZoom = edgeCount >= 2000 && wb.zoom !== wb.targetZoom;
+  // Only the frame crossing a card boundary gets priority. A stationary
+  // pointer must let outstanding background routes finish easing.
+  const hoverChanged = lastHoveredNode2d !== wb.hoveredNodeId;
+  lastHoveredNode2d = wb.hoveredNodeId;
+  const denseMotion = dense && (wb.cameraIsMoving || wb.zoom !== wb.targetZoom || singleCardMoved || hoverChanged);
   const candidates2d: PreparedEdge2D[] = [];
   const settled2d: PreparedEdge2D[] = [];
 
@@ -545,7 +605,7 @@ export function routeWorkflowEdges2D(
     const bundleRoute = last && last.mix === bundleMix &&
       last.sx === sx && last.sy === sy && last.tx === tx && last.ty === ty ? last : undefined;
     const settled = (existingMemo?.settled && existingMemo.geometryDigest === geometryDigest2d) ||
-      (denseZoom && !isEdgeHighlighted && bundleRoute);
+      (denseMotion && !isEdgeHighlighted && bundleRoute);
     const distToCenter = settled ? 0 : Math.hypot((sx + tx) * 0.5 - viewCenterWx, (sy + ty) * 0.5 - viewCenterWy);
     const hasSolvedRoute = Boolean(existingMemo && existingMemo.signature !== "");
     (settled ? settled2d : candidates2d).push({
@@ -595,9 +655,9 @@ export function routeWorkflowEdges2D(
 
   for (const edge of settled2d) candidates2d.push(edge);
 
-  // During dense zoom gestures leave time for projection and drawing. Highlighted
+  // During dense navigation and drag gestures leave time for projection and drawing. Highlighted
   // routes bypass the budget and pending background solves resume at full speed on rest.
-  const routeBudgetMs = denseZoom || (indices && !overview?.foreground)
+  const routeBudgetMs = denseMotion || (indices && !overview?.foreground)
     ? Math.min(0.75, getEffectiveRouteBudgetMs())
     : getEffectiveRouteBudgetMs();
   const routeStartMs = performance.now();
@@ -630,10 +690,10 @@ export function routeWorkflowEdges2D(
     }
 
     // A dense graph may still be easing thousands of background splines from
-    // the previous layout. Keep each checked route for the duration of a zoom
-    // while the grid, ports and bundle match. Resume from these offsets on rest.
+    // the previous layout. Keep checked routes outside the moving card's
+    // influence during motion and resume easing from these offsets at rest.
     const cached = item.bundleRoute;
-    if (denseZoom && !isEdgeHighlighted && cached) {
+    if (denseMotion && !isEdgeHighlighted && cached) {
       item.c1x = cached.base1x;
       item.c1y = cached.base1y;
       item.c2x = cached.base2x;
@@ -909,36 +969,41 @@ export function routeWorkflowEdges2D(
         // Otherwise keep the already-solved obstacle-free route in `item.c1x..c2y`
       }
       bundleRoutes2D[orderIdx] = {
+        minX: Math.min(bMinX, item.c1x - 16, item.c2x - 16),
+        minY: Math.min(bMinY, item.c1y - 16, item.c2y - 16),
+        maxX: Math.max(bMaxX, item.c1x + 16, item.c2x + 16),
+        maxY: Math.max(bMaxY, item.c1y + 16, item.c2y + 16),
         sx, sy, tx, ty, mix, base1x, base1y, base2x, base2y,
         c1x: item.c1x, c1y: item.c1y, c2x: item.c2x, c2y: item.c2y,
       };
     }
 
+    if (restingPorts && portPair) {
+      // Translate each port and its tangent together, including temporal entry.
+      const sourceDy = item.s.wy - item.s.nodeWy;
+      const targetDy = item.tNode.wy - item.tNode.nodeWy;
+      item.sy += sourceDy;
+      item.c1y += sourceDy;
+      item.ty += targetDy;
+      item.c2y += targetDy;
+    }
     if (
       !renderCompleteScene &&
       !isEdgeHighlighted &&
       !isBezierControlPolygonVisible(
         sx,
-        sy,
+        item.sy,
         item.c1x,
         item.c1y,
         item.c2x,
         item.c2y,
         tx,
-        ty,
+        item.ty,
         viewRect2d,
         24,
       )
     ) {
       continue;
-    }
-    if (overview && portPair) {
-      // Keep the chosen sides and solve against resting geometry. Translate
-      // each animated port and its tangent together as the card lifts.
-      item.sy -= item.s.hoverLift;
-      item.c1y -= item.s.hoverLift;
-      item.ty -= item.tNode.hoverLift;
-      item.c2y -= item.tNode.hoverLift;
     }
     preparedEdges2d.push(item);
   }

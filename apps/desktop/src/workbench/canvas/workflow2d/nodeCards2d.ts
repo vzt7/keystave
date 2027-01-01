@@ -155,6 +155,8 @@ export function drawWorkflowNodeCards2D(
     sharedCanvasGlyphPass.flush(gl, flushParams);
   };
   let flushedBackgroundRestCards = false;
+  // Share label metrics within this pass only so font changes take effect on the next frame.
+  const typeWidths = gl ? new Map<string, number>() : undefined;
   let visibleNodeCount = 0;
   for (const [, item] of orderedWorkflowEntries) {
     if (item.temporalPresence < 0.012) {
@@ -309,6 +311,7 @@ export function drawWorkflowNodeCards2D(
           isHighlightedEntity: item.isHighlightedEntity,
         },
         dpr,
+        typeWidths,
       );
       continue;
     }

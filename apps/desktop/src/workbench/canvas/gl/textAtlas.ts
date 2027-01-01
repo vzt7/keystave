@@ -78,6 +78,8 @@ export interface TextBlockRequest {
   maxWidth: number;
   maxLines?: number;
   bucket: number;
+  /** Fixed-width, single-line slots can defer measurement along with rasterization. */
+  allowFullWidthPlaceholder?: boolean;
 }
 
 export interface TextBlockLookupResult {
@@ -408,6 +410,17 @@ export class CanvasTextAtlas {
         isPlaceholder: false,
         logicalW: cached.logicalW,
         logicalH: cached.logicalH,
+      };
+    }
+
+    // A zoom can reveal hundreds of card labels at once. Avoid truncating
+    // uncached strings on every frame while they wait for their upload slot.
+    if (this.newBlocksThisFrame >= this.maxNewBlocksPerFrame && maxLines === 1 && req.allowFullWidthPlaceholder) {
+      return {
+        entry: null,
+        isPlaceholder: true,
+        logicalW: Math.max(12, Math.ceil(req.maxWidth)),
+        logicalH: Math.max(Math.ceil(req.fontSizePx + 4), Math.ceil(lineHeight + 2)),
       };
     }
 

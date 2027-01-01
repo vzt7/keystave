@@ -494,6 +494,7 @@ export function enqueueRestNodeCardGl2D(
   measureCtx: CanvasRenderingContext2D,
   input: RestCardGlRenderInput,
   dpr: number,
+  typeWidths?: Map<string, number>,
 ): void {
   const {
     cleanId,
@@ -674,10 +675,12 @@ export function enqueueRestNodeCardGl2D(
   const reducedAlpha = baseAlpha * lodAlphas.reducedAlpha;
   const resolvedType2d = wb.currentLang === "zh" ? meta.resolvedTypeZh : meta.resolvedTypeEn;
   const idLabel = `#${cleanId}`;
-  measureCtx.font = SANS_FONT_TYPE;
-  const typeTextW = measureCtx.measureText(resolvedType2d).width;
-  measureCtx.font = MONO_FONT_ID_FAINT;
-  const idTextW = measureCtx.measureText(idLabel).width;
+  let typeTextW = typeWidths?.get(resolvedType2d);
+  if (typeTextW === undefined) {
+    measureCtx.font = SANS_FONT_TYPE;
+    typeTextW = measureCtx.measureText(resolvedType2d).width;
+    typeWidths?.set(resolvedType2d, typeTextW);
+  }
   const headerMaxW = Math.max(48, w - (meta.dateLabel ? 62 : 22));
   const typeColor = isOtherDoc
     ? "#71717A"
@@ -687,6 +690,7 @@ export function enqueueRestNodeCardGl2D(
   const idColor = isOtherDoc ? "#52525B" : (ink["ink.faint"] ?? ink["ink.muted"]);
   const showIdInHeader = typeTextW + 5 + 16 < headerMaxW;
   const hdrLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
+    allowFullWidthPlaceholder: true,
     text: resolvedType2d,
     font: SANS_FONT_TYPE,
     fontSizePx: 10.6,
@@ -721,6 +725,8 @@ export function enqueueRestNodeCardGl2D(
       preferredBranchId: node.branch_id,
     });
     if (tipText) {
+      measureCtx.font = MONO_FONT_ID_FAINT;
+      const idTextW = measureCtx.measureText(idLabel).width;
       const idStartX = x + 12 + typeTextW + 3;
       const clampedW = Math.max(18, Math.min(idTextW + 6, x + 12 + headerMaxW - idStartX + 4));
       tooltipHits.push({
@@ -764,6 +770,7 @@ export function enqueueRestNodeCardGl2D(
   const bodyAlpha =
     lodAlphas.fullAlpha > 0.01 ? Math.max(fullAlpha, reducedAlpha * 0.9) : reducedAlpha * 0.9;
   const bodyLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
+    allowFullWidthPlaceholder: true,
     text: node.content,
     font: SANS_FONT_PREVIEW,
     fontSizePx: 11.2,

@@ -2285,6 +2285,38 @@ describe("RG8 Text Atlas shelf packing, LRU eviction & 48-block frame cap (T2.3)
     assert.notEqual(k1, kBucketChanged);
   });
 
+  it("defers single-line card measurement past the upload cap and still serves cached labels", () => {
+    const atlas = new CanvasTextAtlas(256, 1);
+    let measurements = 0;
+    const ctx = {
+      font: "",
+      measureText(text: string) {
+        measurements++;
+        return { width: text.length * 6 };
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const request = {
+      text: "Card", font: "11px sans-serif", fontSizePx: 11, maxWidth: 120, bucket: 1,
+      allowFullWidthPlaceholder: true,
+    };
+    atlas.beginFrame();
+    const first = atlas.getOrRasterizeBlock(null, ctx, request);
+    assert.ok(first.entry);
+    const count = measurements;
+    const pending = { ...request, text: "Deferred" };
+    const placeholder = atlas.getOrRasterizeBlock(null, ctx, pending);
+    assert.equal(placeholder.isPlaceholder, true);
+    assert.equal(placeholder.logicalW, request.maxWidth);
+    assert.equal(atlas.getOrRasterizeBlock(null, ctx, request).entry, first.entry);
+    assert.equal(measurements, count);
+    atlas.beginFrame();
+    const ready = atlas.getOrRasterizeBlock(null, ctx, pending);
+    assert.ok(ready.entry && ready.logicalW < request.maxWidth);
+    assert.ok(measurements > count);
+    const exact = atlas.getOrRasterizeBlock(null, ctx, { ...request, text: "Pill", allowFullWidthPlaceholder: false });
+    assert.ok(exact.isPlaceholder && exact.logicalW < request.maxWidth);
+  });
+
   it("packs tiles into shelves, evicts the least-recently-used shelf when full, and caps new blocks at 48/frame", () => {
     const smallAtlas = new CanvasTextAtlas(128, MAX_NEW_TEXT_BLOCKS_PER_FRAME);
     const measureCtx = {
@@ -5683,18 +5715,102 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     }
   });
 
-  it("dense 2D zoom keeps a background bundle on its checked path and resumes easing at rest", () => {
-    const { zoom, targetZoom, activeViewMode, activeViewPreset, activeEdgeIntensity } = wb;
+  it("1,000-node 2D keeps lifted ports attached and rechecks only affected bundle corridors on drag", (t) => {
+    const { zoom, targetZoom, activeViewMode, activeViewPreset, activeEdgeIntensity, activeLayoutAlgo } = wb;
+    const { hoveredNodeId, edgeHighlightMixMap } = wb;
+    const snap = buildP3TestSnapshot(1000, 2, 2);
+    snap.active_project_id = "bundle-drag-dense";
+    snap.scene.edges[0].target_id = "#p3-n2";
+    Object.assign(snap.scene.edges[1], { source_id: "#p3-n3", target_id: "#p3-n4" });
+    const grid = t.mock.method(UniformSpatialGrid.prototype, "rebuild");
+    const corridor = t.mock.method(UniformSpatialGrid.prototype, "queryCorridor");
+    const checks = () => corridor.mock.calls.filter(call => call.arguments[8] === 32).length;
+    try {
+      setHeadlessTestSnapshot(snap as never, { viewMode: "2d", canvasScopeMode: "project" });
+      wb.hoveredNodeId = null;
+      wb.edgeHighlightMixMap = new Map();
+      wb.activeEdgeIntensity = "focus_reactive";
+      wb.activeLayoutAlgo = "dag_layered";
+      wb.zoom = wb.targetZoom = 0.5;
+      const prepare = () => {
+        const scene = prepareWorkflowScene2D(snap as never);
+        placeWorkflowNodes2D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
+        const positions = [[0, 0], [900, 0], [0, 160], [900, 160], [450, 400]];
+        scene.placedNodesByMappedIdx.forEach((node, i) => {
+          const [wx, wy] = positions[i] ?? [4000, i * 120];
+          Object.assign(node!, { wx, wy, nodeWy: wy, temporalPresence: 1, hoverLift: 0 });
+        });
+        return scene;
+      };
+      let scene = prepare();
+      const nodes = scene.placedNodesByMappedIdx;
+      const route = () => routeWorkflowEdges2D(snap as never, scene).preparedEdges2d
+        .sort((a, b) => a.orderIdx - b.orderIdx);
+      const move = (i: number, y: number) => Object.assign(nodes[i]!, { wy: y, nodeWy: y });
+      for (let i = 0; i < 5; i++) route();
+      const resting = route();
+      assert.equal(resting.length, 2);
+      const start = checks();
+      const builds = grid.mock.callCount();
+      assert.ok(start > 0);
+      // The source lifts while the target enters from below. Only their own tangents move.
+      Object.assign(nodes[0]!, { wy: -6.5, hoverLift: 6.5 });
+      nodes[1]!.wy = 4;
+      const lifted = route();
+      assert.equal(grid.mock.callCount(), builds);
+      assert.equal(lifted[0].sy, resting[0].sy - 6.5);
+      assert.equal(lifted[0].c1y, resting[0].c1y - 6.5);
+      assert.equal(lifted[0].ty, resting[0].ty + 4);
+      assert.equal(lifted[0].c2y, resting[0].c2y + 4);
+      assert.equal(lifted[1].c1y, resting[1].c1y);
+      Object.assign(nodes[0]!, { wy: 0, hoverLift: 0 });
+      nodes[1]!.wy = 0;
+
+      move(4, 550);
+      route();
+      assert.equal(checks(), start, "a distant drag should reuse both checked curves");
+      move(4, 80);
+      route();
+      const blocked = checks();
+      assert.ok(blocked > start, "the new obstacle position must invalidate clearance");
+      move(4, 550);
+      route();
+      const cleared = checks();
+      assert.ok(cleared > blocked, "the old obstacle position must invalidate clearance");
+      move(0, -40);
+      const dragged = route();
+      assert.notEqual(dragged[0].sy, resting[0].sy);
+      assert.equal(checks(), cleared + 2, "both members follow a changed trunk");
+      move(4, 650);
+      move(5, 900);
+      route();
+      assert.equal(checks(), cleared + 4, "multiple changes require a fresh pass");
+      wb.activeLayoutAlgo = "chronological";
+      scene = prepare();
+      route();
+      assert.equal(checks(), cleared + 6, "another layout must not inherit checked curves");
+    } finally {
+      Object.assign(wb, { hoveredNodeId, edgeHighlightMixMap });
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+      Object.assign(wb, { zoom, targetZoom, activeViewMode, activeViewPreset, activeEdgeIntensity, activeLayoutAlgo });
+    }
+  });
+
+  it("dense 2D zoom, pan and hover changes keep checked background bundles until input settles", () => {
+    const { zoom, targetZoom, cameraIsMoving, hoveredNodeId, activeViewMode, activeViewPreset, activeEdgeIntensity } = wb;
     const snap = buildP3TestSnapshot(80, 2000, 2);
     snap.active_project_id = "bundle-zoom-dense";
     try {
       setHeadlessTestSnapshot(snap as never, { viewMode: "2d", canvasScopeMode: "project" });
+      wb.hoveredNodeId = null;
+      wb.cameraIsMoving = false;
       wb.activeEdgeIntensity = "focus_reactive";
       wb.zoom = wb.targetZoom = 0.01;
       const scene = prepareWorkflowScene2D(snap as never);
       placeWorkflowNodes2D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
       scene.placedNodesByMappedIdx.forEach((node, i) => {
-        if (node) Object.assign(node, { wx: (i % 2) * 30000, wy: (i >> 1) * 120, temporalPresence: 1 });
+        if (node) Object.assign(node, { wx: (i % 2) * 30000, wy: (i >> 1) * 120, nodeWy: (i >> 1) * 120, temporalPresence: 1 });
       });
       const route = () => routeWorkflowEdges2D(snap as never, scene).preparedEdges2d;
       const wire = route().find(item => item.bundleMix > 0.5 && !item.isEdgeHighlighted)!;
@@ -5708,12 +5824,46 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       assert.equal(anim.offsets, moving);
       assert.equal(held.c1x, wire.c1x);
       wb.zoom = wb.targetZoom;
+      wb.cameraIsMoving = true;
+      const panned = route().find(item => item.orderIdx === wire.orderIdx)!;
+      assert.equal(anim.offsets, moving);
+      assert.equal(panned.c1x, wire.c1x);
+      wb.cameraIsMoving = false;
+      const other = scene.placedNodesByMappedIdx.find(node => node && node !== wire.s && node !== wire.tNode);
+      wb.hoveredNodeId = other!.meta.selectionKey;
       route();
-      assert.notEqual(anim.offsets, moving);
+      assert.equal(anim.offsets, moving);
+      route();
+      assert.notEqual(anim.offsets, moving, "a stationary hover must not starve background routing");
     } finally {
       resetSceneStaticCache();
       setHeadlessTestSnapshot(null);
-      Object.assign(wb, { zoom, targetZoom, activeViewMode, activeViewPreset, activeEdgeIntensity });
+      Object.assign(wb, { zoom, targetZoom, cameraIsMoving, hoveredNodeId, activeViewMode, activeViewPreset, activeEdgeIntensity });
+    }
+  });
+
+  it("rebuilds the 2D obstacle grid when colocated timeline cards swap presence", () => {
+    const { activeViewPreset, activeViewMode } = wb;
+    const snap = buildP3TestSnapshot(4, 1, 1);
+    snap.active_project_id = "coincident-timeline";
+    try {
+      setHeadlessTestSnapshot(snap as never, { viewMode: "2d" });
+      const scene = prepareWorkflowScene2D(snap as never);
+      placeWorkflowNodes2D(stepFrameTheme("cosmos", 1 / 60), null, null, scene);
+      const a = scene.placedNodesByMappedIdx[2]!;
+      const b = scene.placedNodesByMappedIdx[3]!;
+      const obstacleIds = () => routeWorkflowEdges2D(snap as never, scene).sceneCardObstacles2D.map(box => box.id);
+      Object.assign(a, { wx: b.wx, wy: b.wy, restCardW: b.restCardW, restCardH: b.restCardH, temporalPresence: 1 });
+      b.temporalPresence = 0.1;
+      assert.ok(obstacleIds().includes(a.meta.selectionKey));
+      a.temporalPresence = 0.1;
+      b.temporalPresence = 1;
+      const ids = obstacleIds();
+      assert.ok(ids.includes(b.meta.selectionKey) && !ids.includes(a.meta.selectionKey));
+    } finally {
+      resetSceneStaticCache();
+      setHeadlessTestSnapshot(null);
+      Object.assign(wb, { activeViewPreset, activeViewMode });
     }
   });
 
@@ -5752,6 +5902,7 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       const edges2d = routeWorkflowEdges2D(snap as never, workflow);
       const memo2d = solve("2d").solvedRoutes2D[0]![1];
       assert.ok(Math.abs(memo2d.workerOffsets!.dC1y) > 40);
+      assert.equal(edges2d.preparedEdges2d[0]!.edgeMeta.anim2d.memo?.geometryDigest, memo2d.geometryDigest);
       assert.deepEqual(edges2d.preparedEdges2d[0]!.edgeMeta.anim2d.memo?.ctrl, memo2d.ctrl);
 
       setHeadlessTestSnapshot(snap as never, { viewMode: "3d", showAllWhatIf: true });

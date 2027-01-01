@@ -13,9 +13,13 @@ export interface LodDetailAlphas {
 /** Duration in seconds for smooth alpha transitions between LOD tiers (canvas.md §9.5). */
 export const LOD_FADE_DURATION_SEC = 0.15;
 
+export function isDenseCanvasScene(nodeCount: number, edgeCount: number): boolean {
+  return nodeCount >= 1000 || edgeCount >= 2000;
+}
+
 /** Apply motion LOD only to dense 3D views. Culling and picking stay unchanged. */
 export function useDenseMotionLod(moving: boolean, nodeCount: number, edgeCount: number): boolean {
-  return moving && (nodeCount >= 1000 || edgeCount >= 2000);
+  return moving && isDenseCanvasScene(nodeCount, edgeCount);
 }
 
 const lodAlphaStateByKey = new Map<string, { reducedAlpha: number; fullAlpha: number }>();

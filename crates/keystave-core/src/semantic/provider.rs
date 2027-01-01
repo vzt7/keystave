@@ -13,7 +13,10 @@ use crate::graph::{
 };
 use crate::projects;
 
-use super::config::{canonical_or_logical_path, load_semantic_config, SEMANTIC_RECALL_PLUGIN_ID};
+use super::config::{
+    canonical_or_logical_path, is_untrusted_project_ks_home, load_semantic_config,
+    SEMANTIC_RECALL_PLUGIN_ID,
+};
 use super::scheduler::schedule_cli_background_sync;
 use super::search::{collect_query_phrases, search_semantic_seeds_detailed, SemanticQueryVecCache};
 use super::source_index::prefetch_source_vectors;
@@ -81,18 +84,15 @@ pub fn prefetch_mcp_recall_seeds(
         return (None, Vec::new());
     }
 
-    // Fast exit if plugin is disabled globally or `ks_home` points inside a project vault.
-    if !load_semantic_config(ks_home, active_project_root).enabled {
+    // Keep the trust check against the mounted path. Local plugin settings
+    // belong only to the verified targets below, which can differ from it.
+    if is_untrusted_project_ks_home(ks_home, active_project_root)
+        || !load_semantic_config(ks_home, None).enabled
+    {
         return (None, Vec::new());
     }
 
     let (mcp_project_scope, active, ..) = projects::read_mcp_tray_config_in_home(ks_home);
-    let arg_project_id = args
-        .get("project_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
     let mut target_roots: Vec<PathBuf> = Vec::new();
     if let Some(arg_project_ids) =
         crate::mcp::cross_project_ids(&args).filter(|_| mcp_project_scope == "all")
@@ -120,8 +120,8 @@ pub fn prefetch_mcp_recall_seeds(
     } else {
         // The mounted desktop vault can be stale or removed. Only prefetch
         // for the same verified workspace target that MCP will read.
-        let target = arg_project_id
-            .map(|id| projects::sanitize_project_slug(&id, ""))
+        let target = crate::mcp::named_project_id(&args)
+            .map(|id| projects::sanitize_project_slug(id, ""))
             .or(active);
         if let Some(root) = target.and_then(|id| projects::resolve_registered_project(ks_home, &id))
         {

@@ -150,15 +150,19 @@ impl LiveMcpAgentSession {
             "method": method,
             "params": params,
         });
+        let resp = self.exchange(req);
+        assert_eq!(resp["id"], id);
+        resp
+    }
+
+    fn exchange(&mut self, req: Value) -> Value {
         writeln!(self.stdin, "{}", serde_json::to_string(&req).unwrap()).expect("write rpc");
         self.stdin.flush().expect("flush rpc");
 
         let mut line = String::new();
         let read = self.stdout.read_line(&mut line).expect("read rpc line");
-        assert!(read > 0, "unexpected EOF from keystave mcp on {method}");
-        let resp: Value = serde_json::from_str(line.trim()).expect("parse rpc json");
-        assert_eq!(resp["id"], id);
-        resp
+        assert!(read > 0, "unexpected EOF from keystave mcp on {req}");
+        serde_json::from_str(line.trim()).expect("parse rpc json")
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
@@ -188,6 +192,273 @@ fn registered_project(home: &Path, name: &str) -> (PathBuf, String) {
         .unwrap()
         .project_id;
     (root, id)
+}
+
+#[test]
+fn stdio_first_batch_resolves_one_off_targets_independently_of_order() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, offline) = registered_project(&home, "A");
+    let (_, online) = registered_project(&home, "B");
+    keystave_core::update_active_project_id_in_home(&home, &offline).unwrap();
+    fs::rename(&a, tmp.path().join("offline")).unwrap();
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    let recall = |id: &str| {
+        json!({
+            "jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"keystave_recall","arguments":{
+                "project_id":id,"switch_project":false,"query":"notes"
+            }}
+        })
+    };
+    for ids in [[&offline, &online], [&online, &offline]] {
+        let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+        let batch = json!([
+            {"jsonrpc":"2.0","method":"notifications/initialized"},
+            recall(ids[0]), recall(ids[1])
+        ]);
+        for _ in 0..2 {
+            let replies = agent.exchange(batch.clone());
+            assert_eq!(replies.as_array().unwrap().len(), 2);
+            for (index, id) in ids.into_iter().enumerate() {
+                let reply = &replies[index];
+                assert_eq!(reply["id"], *id);
+                assert_eq!(reply["result"]["isError"], *id == offline, "{reply}");
+                if *id == online {
+                    assert_eq!(reply["result"]["structuredContent"]["project_id"], online);
+                } else {
+                    assert!(reply["result"]["content"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&offline));
+                }
+            }
+        }
+        let single = agent.exchange(recall(&online));
+        assert_eq!(single["result"]["structuredContent"]["project_id"], online);
+        let default = agent.call_tool("keystave_overview", json!({}));
+        assert_eq!(default["result"]["isError"], true);
+        agent.close();
+        assert!(!a.exists());
+        assert_eq!(fs::read(&tray).unwrap(), before);
+    }
+}
+
+#[test]
+fn stdio_skips_a_broken_registered_config_for_named_and_wildcard_recall() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, first) = registered_project(&home, "A");
+    let (_, second) = registered_project(&home, "B");
+    keystave_core::update_active_project_id_in_home(&home, &first).unwrap();
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    let config = a.join(".keystave/config.toml");
+    let valid = fs::read(&config).unwrap();
+    fs::write(&config, "schema = 1\nvault = [1, 2, 3]\n").unwrap();
+    for args in [
+        json!({"project_id":second,"switch_project":false}),
+        json!({"project_id":"all"}),
+    ] {
+        let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+        let reply = agent.call_tool("keystave_recall", args);
+        assert_eq!(
+            reply["result"]["structuredContent"]["searched_projects"],
+            json!([second]),
+            "{reply}"
+        );
+        let default = agent.call_tool("keystave_overview", json!({}));
+        assert_eq!(default["result"]["isError"], true, "{default}");
+        agent.close();
+    }
+    let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+    let default = agent.call_tool("keystave_overview", json!({}));
+    assert_eq!(default["result"]["isError"], true);
+    fs::write(&config, valid).unwrap();
+    let recovered = agent.call_tool("keystave_overview", json!({}));
+    let overview = &recovered["result"]["structuredContent"];
+    assert_eq!(overview["active_project_id"], first);
+    let projects = overview["available_projects"].as_array().unwrap();
+    assert_eq!(projects.len(), 2);
+    assert!(projects
+        .iter()
+        .all(|p| p["node_count"].as_u64().unwrap() > 0));
+    agent.close();
+    assert_eq!(fs::read(tray).unwrap(), before);
+}
+
+#[test]
+fn stdio_failed_switch_keeps_the_previous_default_before_and_after_mount() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (_, first) = registered_project(&home, "A");
+    let (b, second) = registered_project(&home, "B");
+    keystave_core::update_active_project_id_in_home(&home, &first).unwrap();
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    let config = b.join(".keystave/config.toml");
+    let valid = fs::read(&config).unwrap();
+    fs::write(&config, "vault = [1, 2, 3]\n").unwrap();
+    let overview = "keystave_overview";
+    for target in [
+        json!({"project_id":second}),
+        json!({"project_id":second, "switch_project":true}),
+        json!({"project_id":second, "switch_project":false}),
+    ] {
+        let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+        // The first default request mounts A. The same failure must leave A
+        // selected when B is retried with the server already running.
+        for _ in 0..2 {
+            let failed = agent.call_tool(overview, target.clone());
+            assert_eq!(failed["result"]["isError"], true, "{failed}");
+            assert_eq!(fs::read(&tray).unwrap(), before);
+            let default = agent.call_tool(overview, json!({}));
+            assert_eq!(
+                default["result"]["structuredContent"]["active_project_id"],
+                first
+            );
+        }
+        agent.close();
+    }
+    fs::write(config, valid).unwrap();
+    let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+    for (args, expected) in [
+        (json!({"project_id":second,"switch_project":false}), &first),
+        (json!({"project_id":second}), &second),
+        (json!({}), &second),
+        (json!({"project_id":first,"switch_project":true}), &first),
+    ] {
+        let reply = agent.call_tool(overview, args);
+        assert_eq!(
+            reply["result"]["structuredContent"]["active_project_id"],
+            *expected
+        );
+        assert_eq!(
+            keystave_core::read_mcp_tray_config_in_home(&home)
+                .1
+                .as_ref(),
+            Some(expected)
+        );
+    }
+    agent.close();
+}
+
+#[test]
+fn mcp_discovery_never_creates_an_unselected_projects_index() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, first) = registered_project(&home, "A");
+    let (_, second) = registered_project(&home, "B");
+    let dir = a.join(".keystave");
+    for file in ["graph.sqlite", "graph.sqlite-shm", "graph.sqlite-wal"] {
+        let path = dir.join(file);
+        if path.exists() {
+            fs::rename(path, tmp.path().join(file)).unwrap();
+        }
+    }
+    let files = || {
+        fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = files();
+    for scope in [second.as_str(), "all"] {
+        keystave_core::write_mcp_tray_config_in_home(&home, scope, Some(&second), "none", false)
+            .unwrap();
+        let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+        if scope != "all" {
+            let denied = agent.call_tool("keystave_overview", json!({"project_id":first}));
+            assert_eq!(denied["result"]["isError"], true);
+            assert!(denied["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("scope"));
+        }
+        let reply = agent.call_tool("keystave_overview", json!({}));
+        let result = &reply["result"]["structuredContent"];
+        assert_eq!(result["active_project_id"], second, "{reply}");
+        let listed = result["available_projects"].as_array().unwrap();
+        assert_eq!(listed.len(), if scope == "all" { 2 } else { 1 });
+        let target = listed.iter().find(|p| p["project_id"] == second).unwrap();
+        assert_eq!(target["case_count"], result["total_cases"]);
+        assert!(target["node_count"].as_u64().unwrap() > 0);
+        assert_eq!(files(), before, "overview changed A in {scope} scope");
+        if scope == "all" {
+            let other = listed.iter().find(|p| p["project_id"] == first).unwrap();
+            assert_eq!(other["node_count"], 0);
+            let recall = agent.call_tool("keystave_recall", json!({"project_ids":[second]}));
+            assert_eq!(
+                recall["result"]["structuredContent"]["searched_projects"],
+                json!([second])
+            );
+            let unknown = agent.call_tool("keystave_overview", json!({"project_id":"missing"}));
+            assert_eq!(unknown["result"]["isError"], true);
+            assert_eq!(files(), before, "discovery changed A");
+        }
+        agent.close();
+    }
+}
+
+#[test]
+fn stdio_prompts_revalidate_the_pin_including_when_it_cannot_mount() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (_, first) = registered_project(&home, "A");
+    let (b, second) = registered_project(&home, "B");
+    let pin = |id: &str| {
+        keystave_core::write_mcp_tray_config_in_home(&home, id, Some(&first), "none", false)
+            .unwrap()
+    };
+    pin(&second);
+    let moved = tmp.path().join("offline");
+    fs::rename(&b, &moved).unwrap();
+    let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+    let prompt = |agent: &mut LiveMcpAgentSession, args: Value| {
+        agent.rpc(
+            "prompts/get",
+            json!({"name":"recall-before-task","arguments":args}),
+        )
+    };
+    for args in [json!({}), json!({"project_id":first})] {
+        let denied = prompt(&mut agent, args);
+        assert_eq!(denied["error"]["code"], -32602, "{denied}");
+        assert!(!b.exists());
+    }
+    fs::rename(&moved, &b).unwrap();
+    for args in [json!({}), json!({"project_id":second})] {
+        let ok = prompt(&mut agent, args);
+        let body = ok["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(body.contains(&second) && !body.contains(&first), "{body}");
+    }
+    for args in [
+        json!({"project_id":first}),
+        json!({"project_id":"all"}),
+        json!({"project_id":"*"}),
+        json!({"cross_project":true}),
+        json!({"project_ids":[second,first]}),
+    ] {
+        let denied = prompt(&mut agent, args);
+        assert_eq!(denied["error"]["code"], -32602, "{denied}");
+        assert!(denied.get("result").is_none());
+    }
+    pin(&first);
+    assert_eq!(
+        prompt(&mut agent, json!({"project_id":second}))["error"]["code"],
+        -32602
+    );
+    pin("all");
+    let denied = prompt(&mut agent, json!({"project_id":"missing"}));
+    assert_eq!(denied["error"]["code"], -32602, "{denied}");
+    let all = prompt(&mut agent, json!({"project_id":"all"}));
+    assert!(all["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("all registered"));
+    agent.close();
 }
 
 #[test]

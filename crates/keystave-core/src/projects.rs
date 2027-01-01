@@ -387,7 +387,13 @@ pub fn read_project_summary(
     default_id: &str,
     default_name: &str,
 ) -> ProjectSummary {
-    project_summary(project_root, default_id, default_name, None)
+    project_summary(
+        project_root,
+        default_id,
+        default_name,
+        None,
+        Listing::Display,
+    )
 }
 
 fn project_summary(
@@ -395,6 +401,7 @@ fn project_summary(
     default_id: &str,
     default_name: &str,
     current: Option<(&str, &OverviewResponse)>,
+    listing: Listing<'_>,
 ) -> ProjectSummary {
     let root_path = canonical_path_string(project_root);
     let path_missing = !is_initialized_vault_dir(project_root);
@@ -415,7 +422,15 @@ fn project_summary(
         .as_str()
         .is_some_and(|id| !id.trim().is_empty());
     let loaded = if identified && !path_missing && active.is_none() {
-        Vault::open(project_root).and_then(|v| v.overview()).ok()
+        match listing {
+            Listing::Display => Vault::open(project_root).and_then(|v| v.overview()).ok(),
+            // MCP discovery cannot initialize or migrate an unrelated index.
+            // Recall and prefetch only need identities, not project counts.
+            Listing::Verified => None,
+            Listing::Overview { .. } => Vault::open_compatible_graph_read_only(project_root)
+                .and_then(|db| db.overview())
+                .ok(),
+        }
     } else {
         None
     };
@@ -447,9 +462,11 @@ pub fn list_projects_in_home(
     project_list(ks_home, current_vault_root, None, Listing::Display)
 }
 
-enum Listing {
+#[derive(Clone, Copy)]
+enum Listing<'a> {
     Display,
     Verified,
+    Overview { scope: &'a str, standalone: bool },
 }
 
 /// The picker can show a directory that needs repair. MCP discovery,
@@ -462,6 +479,25 @@ pub(crate) fn verified_projects_in_home(
 }
 
 impl Vault {
+    /// Reuse the just-synced target's counts even for a read-only projection.
+    pub(crate) fn mcp_overview_projects(
+        &self,
+        home: &Path,
+        scope: &str,
+        standalone: bool,
+        overview: &OverviewResponse,
+    ) -> Vec<ProjectSummary> {
+        project_list(
+            home,
+            Some(self.root()),
+            Some(overview),
+            Listing::Overview { scope, standalone },
+        )
+        .into_iter()
+        .filter(|p| !p.path_missing)
+        .collect()
+    }
+
     /// Read this vault's overview once for both the workspace and its project row.
     /// The result never survives the request as a cache of disk state.
     pub fn overview_with_projects(
@@ -483,7 +519,7 @@ fn project_list(
     ks_home: &Path,
     current_vault_root: Option<&Path>,
     overview: Option<&OverviewResponse>,
-    listing: Listing,
+    listing: Listing<'_>,
 ) -> Vec<ProjectSummary> {
     // IDs can collide across copies and survive relocation. Only reuse counts for
     // the same directory. Read metadata and membership afresh for every row.
@@ -491,13 +527,18 @@ fn project_list(
     let active = current.as_deref().zip(overview);
     let entries = match listing {
         Listing::Display => read_registered_projects_in_home(ks_home),
-        Listing::Verified => match registry::read_strict(ks_home) {
+        Listing::Verified | Listing::Overview { .. } => match registry::read_strict(ks_home) {
             Ok(entries) => entries,
             Err(_) => return Vec::new(),
         },
     };
     let mut list: Vec<ProjectSummary> = entries
         .into_iter()
+        .filter(|entry| match listing {
+            // Filter before reading even the other projects' metadata.
+            Listing::Overview { scope, .. } => scope == "all" || entry.project_id == scope,
+            _ => true,
+        })
         .map(|entry| {
             let p = PathBuf::from(&entry.path);
             // Listing must not open a different project at an old path.
@@ -507,7 +548,8 @@ fn project_list(
                 } else {
                     &entry.name
                 };
-                let mut summary = project_summary(&p, &entry.project_id, fallback_name, active);
+                let mut summary =
+                    project_summary(&p, &entry.project_id, fallback_name, active, listing);
                 summary.project_id = entry.project_id;
                 summary.root_path = entry.path;
                 summary.path_missing = false;
@@ -537,12 +579,21 @@ fn project_list(
         })
         .collect();
 
+    if matches!(
+        listing,
+        Listing::Overview {
+            standalone: false,
+            ..
+        }
+    ) {
+        return list;
+    }
     if let (Some(vr), Some(canon_vr)) = (current_vault_root, current.as_deref()) {
         let already = list.iter().any(|p| paths_match(&p.root_path, canon_vr));
         if !already && is_initialized_vault_dir(vr) {
             let folder_name = vr.file_name().and_then(|s| s.to_str()).unwrap_or("project");
             let pid = resolve_vault_project_id_from_root(vr);
-            list.push(project_summary(vr, &pid, folder_name, active));
+            list.push(project_summary(vr, &pid, folder_name, active, listing));
         }
     }
     list

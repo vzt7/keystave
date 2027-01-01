@@ -735,6 +735,18 @@ fn mcp_prefetch_shares_query_embeddings_but_keeps_project_results_separate() {
         assert!(seeds.seeds_for_root(&mounted).is_none());
         assert!(seeds.seeds_for_root(&selected).is_some());
     }
+    keystave_core::write_mcp_tray_config_in_home(&home, &projects[1], None, "none", false).unwrap();
+    let (seeds, _) = prefetch_mcp_recall_seeds(&home, Some(&mounted), &implicit);
+    let seeds = seeds.unwrap();
+    assert!(seeds.seeds_for_root(&mounted).is_none());
+    assert!(seeds.seeds_for_root(&selected).is_some());
+    let requests = server.embed_requests.load(Ordering::Relaxed);
+    for conflict in [&rpc, &stale] {
+        let (seeds, background) = prefetch_mcp_recall_seeds(&home, Some(&mounted), conflict);
+        assert!(seeds.is_none() && background.is_empty());
+    }
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), requests);
+    keystave_core::write_mcp_tray_config_in_home(&home, "all", None, "none", false).unwrap();
     fs::write(
         selected.join(".keystave/project.json"),
         r#"{"project_id":"different"}"#,

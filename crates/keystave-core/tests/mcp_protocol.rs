@@ -412,6 +412,157 @@ fn prompts_work_in_modern_2026_mode_and_validate_params() {
 }
 
 #[test]
+fn failed_named_tool_calls_keep_the_mounted_project_and_the_tray_in_sync() {
+    use keystave_core::{register_project_in_home, update_active_project_id_in_home};
+
+    let (a, mut mounted) = fresh_vault();
+    let (b, _) = fresh_vault();
+    let home = a.path().join(".keystave");
+    let first = register_project_in_home(&home, a.path())
+        .unwrap()
+        .project_id;
+    let second = register_project_in_home(&home, b.path())
+        .unwrap()
+        .project_id;
+    update_active_project_id_in_home(&home, &first).unwrap();
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    Vault::write_mcp_permission_to_root(a.path(), "allow_writes").unwrap();
+    for (name, args) in [
+        (
+            "keystave_read_document",
+            json!({"project_id":second,"path":"sources/missing.md"}),
+        ),
+        (
+            "keystave_undo",
+            json!({"project_id":second,"mutation_id":"missing"}),
+        ),
+    ] {
+        let reply = rpc(
+            &mut mounted,
+            "tools/call",
+            json!({"name":name,"arguments":args}),
+        );
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(mounted.root(), a.path().canonicalize().unwrap());
+        assert_eq!(fs::read(&tray).unwrap(), before);
+    }
+    let mut args = upsert_args();
+    args["project_id"] = json!(second);
+    let reply = rpc(
+        &mut mounted,
+        "tools/call",
+        json!({"name":"keystave_upsert","arguments":args}),
+    );
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(mounted.root(), b.path().canonicalize().unwrap());
+    assert_eq!(
+        keystave_core::read_mcp_tray_config_in_home(&home).1,
+        Some(second)
+    );
+}
+
+#[test]
+fn direct_prompts_use_the_registered_selection_and_reject_replaced_projects() {
+    use keystave_core::{register_project_in_home, update_active_project_id_in_home};
+
+    let (a, mut mounted) = fresh_vault();
+    let (b, _) = fresh_vault();
+    let home = a.path().join(".keystave");
+    register_project_in_home(&home, a.path()).unwrap();
+    let selected = register_project_in_home(&home, b.path())
+        .unwrap()
+        .project_id;
+    update_active_project_id_in_home(&home, &selected).unwrap();
+    let prompt = |vault: &mut Vault, args: Value| {
+        rpc(
+            vault,
+            "prompts/get",
+            json!({"name":"recall-before-task","arguments":args}),
+        )
+    };
+    let implicit = prompt(&mut mounted, json!({}));
+    assert!(implicit["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .contains(&selected));
+    fs::write(
+        b.path().join(".keystave/project.json"),
+        r#"{"project_id":"replacement"}"#,
+    )
+    .unwrap();
+    let denied = prompt(&mut mounted, json!({"project_id":selected}));
+    assert_eq!(denied["error"]["code"], -32602, "{denied}");
+    assert!(denied.get("result").is_none());
+}
+
+#[test]
+fn http_workspace_prompts_and_overview_honor_the_pin_even_without_a_mount() {
+    use keystave_core::{
+        mcp::handle_workspace_rpc_message, register_project_in_home, write_mcp_tray_config_in_home,
+        McpCallOptions, McpPermission, McpRpcOutcome,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, mut mounted) = fresh_vault();
+    let (b, _) = fresh_vault();
+    let active = register_project_in_home(&home, a.path())
+        .unwrap()
+        .project_id;
+    let pin = register_project_in_home(&home, b.path())
+        .unwrap()
+        .project_id;
+    write_mcp_tray_config_in_home(&home, &pin, Some(&active), "none", false).unwrap();
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    let rpc = |vault: Option<&mut Vault>, method: &str, params: Value| {
+        let request = json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params});
+        let opts = McpCallOptions {
+            channel: "mcp:http-client",
+            permission: McpPermission::ReadOnly,
+            pin_writes_to_vault: false,
+            precomputed_semantic: None,
+        };
+        let McpRpcOutcome::Response(response) =
+            handle_workspace_rpc_message(vault, &home, &request, &opts)
+        else {
+            panic!("expected JSON-RPC response");
+        };
+        serde_json::to_value(response).unwrap()
+    };
+    let prompt = |id: &str| json!({"name":"recall-before-task","arguments":{"project_id":id}});
+    for mut mount in [Some(&mut mounted), None] {
+        let overview = rpc(
+            mount.as_deref_mut(),
+            "tools/call",
+            json!({"name":"keystave_overview","arguments":{}}),
+        );
+        let result = &overview["result"]["structuredContent"];
+        assert_eq!(result["active_project_id"], pin, "{overview}");
+        let projects = result["available_projects"].as_array().unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0]["project_id"], pin);
+        for id in [&active[..], "all", "*"] {
+            let denied = rpc(mount.as_deref_mut(), "prompts/get", prompt(id));
+            assert_eq!(denied["error"]["code"], -32602, "{denied}");
+            assert!(denied.get("result").is_none());
+        }
+        let allowed = rpc(mount, "prompts/get", prompt(&pin));
+        assert!(allowed["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&pin));
+    }
+    fs::rename(b.path(), tmp.path().join("offline")).unwrap();
+    let denied = rpc(None, "prompts/get", prompt(&pin));
+    assert_eq!(denied["error"]["code"], -32602, "{denied}");
+    assert!(!b.path().exists());
+    assert_eq!(fs::read(tray).unwrap(), before);
+    assert_eq!(mounted.root(), a.path().canonicalize().unwrap());
+}
+
+#[test]
 fn read_only_refuses_writes_but_not_reads() {
     let (tmp, mut vault) = fresh_vault();
     Vault::write_mcp_permission_to_root(tmp.path(), "read_only").unwrap();

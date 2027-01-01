@@ -236,36 +236,20 @@ pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
     let mount = |request: Option<&Value>| -> Result<Option<(Vault, Option<PathBuf>)>> {
         use crate::projects::{reopen, workspace_target, WorkspaceTarget};
         let home = resolve_keystave_home_dir();
-        let pin = home
+        let scope = home
             .as_deref()
             .map(read_mcp_tray_config_in_home)
             .map(|(scope, ..)| scope)
-            .filter(|scope| scope != "all");
-        // A configured pin is the only candidate, even if the active project
-        // or the enclosing directory is offline. Never initialize a lost pin.
-        let target = if let (Some(home), Some(id)) = (home.as_ref(), pin) {
-            crate::projects::resolve_registered_project(home, &id).map(|root| {
-                WorkspaceTarget::Registered {
-                    home: home.clone(),
-                    root,
-                }
-            })
+            .unwrap_or_else(|| "all".to_string());
+        // A pin must never initialize or select the enclosing project. Local
+        // CLI targets still validate eagerly, even without a first request.
+        let target = if scope == "all" {
+            workspace_target(explicit_vault)
         } else {
-            workspace_target(explicit_vault).or_else(|| {
-                // A copied reference can still name a healthy project when
-                // the active one is offline. Never make it the new default.
-                let home = home.clone()?;
-                let id = rpc_mount_id(&home, request?)?;
-                let root = crate::projects::resolve_registered_project(&home, &id)?;
-                Some(WorkspaceTarget::Registered { home, root })
-            })
+            None
         };
-        let Some(target) = target else {
-            return Ok(None);
-        };
-        let (mut vault, registry) = match target {
-            WorkspaceTarget::Registered { root, home } => (Vault::open(&root)?, Some(home)),
-            WorkspaceTarget::Local(root) => {
+        let (home, default_root) = match target {
+            Some(WorkspaceTarget::Local(root)) => {
                 let local_home = effective_ks_home_for_vault(&root);
                 let initialized = is_initialized_vault_dir(&root);
                 if explicit_vault.is_some() && initialized && home.as_ref() == Some(&local_home) {
@@ -275,7 +259,7 @@ pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
                 } else {
                     reopen::check_implicit(&local_home, &root)?;
                 }
-                let vault = if initialized {
+                let mut vault = if initialized {
                     Vault::open(&root)?
                 } else if request.is_none() && explicit_vault.is_some() {
                     Vault::init(&root)?
@@ -287,16 +271,36 @@ pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
                 {
                     crate::projects::try_record_default_workspace_vault_path(vault.root())?;
                 }
+                vault.sync_all()?;
                 let registry = home.filter(|app| *app == local_home);
-                (vault, registry)
+                return Ok(Some((vault, registry)));
+            }
+            Some(WorkspaceTarget::Registered { root, home }) => (home, Some(root)),
+            None => {
+                let Some(home) = home else { return Ok(None) };
+                (home, None)
             }
         };
-        vault.sync_all()?;
-        Ok(Some((vault, registry)))
+        // Delay registered projects until the caller names its target. A
+        // broken active project must not terminate the server at startup.
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        let mut vault = mount_workspace_target(&home, &scope, request, || default_root);
+        // Tools sync their own target after dispatch. A first prompt also
+        // needs current inventory, as it did with eager stdio startup.
+        if let Some(vault) = vault
+            .as_mut()
+            .filter(|_| request["method"] == "prompts/get")
+        {
+            vault.sync_all()?;
+        }
+        Ok(vault.map(|vault| (vault, Some(home))))
     };
     let mut initial = mount(None)?;
     serve_mcp_stdio_inner(
         initial.as_mut().map(McpMount::from_owned),
+        resolve_keystave_home_dir().as_deref(),
         |request| mount(Some(request)).ok().flatten(),
         io::stdin().lock(),
         io::stdout().lock(),
@@ -309,6 +313,13 @@ struct McpMount<'a> {
     vault: &'a mut Vault,
     workspace: Option<&'a Path>,
     stdio: bool,
+}
+
+// A missing mount must not erase the workspace pin. In particular,
+// prompts/get can be requested before any project directory is available.
+enum McpBinding<'a> {
+    Mounted(McpMount<'a>),
+    Idle(Option<&'a Path>),
 }
 
 impl<'a> McpMount<'a> {
@@ -372,11 +383,12 @@ pub fn serve_mcp_stdio_optional<R: BufRead, W: Write>(
         workspace: home.as_deref(),
         stdio: true,
     });
-    serve_mcp_stdio_inner(initial, |_| None, reader, writer)
+    serve_mcp_stdio_inner(initial, home.as_deref(), |_| None, reader, writer)
 }
 
 fn serve_mcp_stdio_inner<R: BufRead, W: Write>(
     mut initial: Option<McpMount<'_>>,
+    workspace: Option<&Path>,
     mut resolve: impl FnMut(&Value) -> Option<(Vault, Option<PathBuf>)>,
     mut reader: R,
     mut writer: W,
@@ -408,33 +420,60 @@ fn serve_mcp_stdio_inner<R: BufRead, W: Write>(
                 continue;
             }
         };
-        if initial.is_none() && delayed.is_none() && message_may_need_vault(&message) {
-            delayed = resolve(&message);
+        let items = message
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(&message));
+        if items.is_empty() {
+            write_json_line(
+                &mut writer,
+                &serde_json::to_value(error_response(
+                    Value::Null,
+                    JsonRpcError::new(-32600, "Invalid Request: empty JSON-RPC batch"),
+                ))?,
+            )?;
+            continue;
         }
-        let mounted = initial
-            .as_mut()
-            .map(McpMount::reborrow)
-            .or_else(|| delayed.as_mut().map(McpMount::from_owned));
-        serve_stdio_parsed_message(
-            mounted,
-            &message,
-            &mut session,
-            &mut next_server_req_id,
-            &mut reader,
-            &mut writer,
-        )?;
+        let mut replies = Vec::new();
+        for item in items {
+            // A failed lazy mount belongs only to this request. The next
+            // member of the same batch may name a healthy project.
+            if initial.is_none() && delayed.is_none() && message_may_need_vault(item) {
+                delayed = resolve(item);
+            }
+            let binding = initial
+                .as_mut()
+                .map(McpMount::reborrow)
+                .or_else(|| delayed.as_mut().map(McpMount::from_owned))
+                .map_or(McpBinding::Idle(workspace), McpBinding::Mounted);
+            if let McpRpcOutcome::Response(resp) = dispatch_stdio_single(
+                binding,
+                item,
+                &mut session,
+                &mut next_server_req_id,
+                &mut reader,
+                &mut writer,
+            ) {
+                replies.push(serde_json::to_value(resp)?);
+            }
+        }
+        if !replies.is_empty() {
+            if message.is_array() {
+                write_json_line(&mut writer, &Value::Array(replies))?;
+            } else {
+                write_json_line(&mut writer, &replies[0])?;
+            }
+        }
     }
     Ok(())
 }
 
 fn message_may_need_vault(message: &Value) -> bool {
-    if let Some(arr) = message.as_array() {
-        return arr.iter().any(message_may_need_vault);
-    }
-    matches!(
-        message.get("method").and_then(Value::as_str),
-        Some("tools/call" | "prompts/get")
-    )
+    !is_jsonrpc_notification_or_response(message)
+        && matches!(
+            message.get("method").and_then(Value::as_str),
+            Some("tools/call" | "prompts/get")
+        )
 }
 
 /// None asks for a single project. An empty list means every registered project.
@@ -463,81 +502,50 @@ pub(crate) fn cross_project_ids(args: &Value) -> Option<Vec<String>> {
     (all || !ids.is_empty()).then_some(ids)
 }
 
-/// A requested project can supply a missing mount. An all-project recall
-/// can start on any healthy member. No selection is persisted here, and
-/// every batch item independently resolves and checks its own target.
-fn rpc_mount_id(home: &Path, message: &Value) -> Option<String> {
-    if let Some(items) = message.as_array() {
-        return items.iter().find_map(|item| rpc_mount_id(home, item));
-    }
-    if !message_may_need_vault(message) {
-        return None;
-    }
-    let args = message.pointer("/params/arguments")?;
-    if message["method"] == "tools/call" && message["params"]["name"] == "keystave_recall" {
-        if let Some(ids) = cross_project_ids(args) {
-            if let Some(id) = ids.first() {
-                return Some(sanitize_project_slug(id, ""));
-            }
-            return read_registered_projects_in_home(home)
-                .into_iter()
-                .find(|row| {
-                    crate::projects::project_identity_matches(Path::new(&row.path), &row.project_id)
-                })
-                .map(|row| row.project_id);
-        }
-    }
-    let id = args.get("project_id")?.as_str()?.trim();
-    (!matches!(id, "" | "all" | "*")).then(|| sanitize_project_slug(id, ""))
+pub(crate) fn named_project_id(args: &Value) -> Option<&str> {
+    args.get("project_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !matches!(*id, "" | "*" | "all"))
 }
 
-fn serve_stdio_parsed_message<R: BufRead, W: Write>(
-    mut vault: Option<McpMount<'_>>,
+/// A missing mount can be supplied by this request's own project. Never
+/// adopt it as the default. Wildcard recall can start on any healthy member,
+/// including when a project with a valid identity cannot open its config.
+fn mount_workspace_target(
+    home: &Path,
+    scope: &str,
     message: &Value,
-    session: &mut McpSessionState,
-    next_server_req_id: &mut u64,
-    reader: &mut R,
-    writer: &mut W,
-) -> Result<()> {
-    if let Some(batch) = message.as_array() {
-        if batch.is_empty() {
-            write_json_line(
-                writer,
-                &serde_json::to_value(error_response(
-                    Value::Null,
-                    JsonRpcError::new(-32600, "Invalid Request: empty JSON-RPC batch"),
-                ))?,
-            )?;
-            return Ok(());
-        }
-        let mut replies = Vec::new();
-        for item in batch {
-            if let McpRpcOutcome::Response(resp) = dispatch_stdio_single(
-                vault.as_mut().map(McpMount::reborrow),
-                item,
-                session,
-                next_server_req_id,
-                reader,
-                writer,
-            ) {
-                replies.push(serde_json::to_value(resp)?);
+    default_root: impl FnOnce() -> Option<PathBuf>,
+) -> Option<Vault> {
+    let args = &message["params"]["arguments"];
+    if scope != "all" {
+        return Vault::open(pinned_mcp_target(home, scope, args).ok()?).ok();
+    }
+    let named = |id: &str| {
+        let root =
+            crate::projects::resolve_registered_project(home, &sanitize_project_slug(id, ""))?;
+        Vault::open(root).ok()
+    };
+    if message["method"] == "tools/call" && message["params"]["name"] == "keystave_recall" {
+        if let Some(ids) = cross_project_ids(args) {
+            if !ids.is_empty() {
+                return ids.iter().find_map(|id| named(id));
             }
+            return verified_projects_in_home(home, None)
+                .into_iter()
+                .filter(|p| !p.path_missing)
+                .find_map(|p| Vault::open(p.root_path).ok());
         }
-        if !replies.is_empty() {
-            write_json_line(writer, &Value::Array(replies))?;
-        }
-        return Ok(());
     }
-    if let McpRpcOutcome::Response(resp) =
-        dispatch_stdio_single(vault, message, session, next_server_req_id, reader, writer)
-    {
-        write_json_line(writer, &serde_json::to_value(resp)?)?;
+    match named_project_id(args) {
+        Some(id) => named(id),
+        None => Vault::open(default_root()?).ok(),
     }
-    Ok(())
 }
 
 fn dispatch_stdio_single<R: BufRead, W: Write>(
-    vault: Option<McpMount<'_>>,
+    vault: McpBinding<'_>,
     message: &Value,
     session: &mut McpSessionState,
     next_server_req_id: &mut u64,
@@ -686,7 +694,7 @@ pub fn handle_rpc_request_with_options(
     opts: &McpCallOptions<'_>,
 ) -> JsonRpcResponse {
     handle_rpc_request_internal(
-        Some(McpMount::direct(vault)),
+        McpBinding::Mounted(McpMount::direct(vault)),
         id,
         method,
         params,
@@ -697,7 +705,7 @@ pub fn handle_rpc_request_with_options(
 }
 
 fn handle_rpc_request_internal(
-    vault: Option<McpMount<'_>>,
+    vault: McpBinding<'_>,
     id: Value,
     method: &str,
     params: &Value,
@@ -744,7 +752,7 @@ fn negotiate_legacy_version(requested: &str) -> &'static str {
 }
 
 fn serve(
-    vault: Option<McpMount<'_>>,
+    vault: McpBinding<'_>,
     method: &str,
     params: &Value,
     opts: &McpCallOptions<'_>,
@@ -847,7 +855,7 @@ fn serve(
 
 #[allow(clippy::too_many_arguments)]
 fn dispatch_method(
-    vault: Option<McpMount<'_>>,
+    vault: McpBinding<'_>,
     method: &str,
     params: &Value,
     opts: &McpCallOptions<'_>,
@@ -884,7 +892,7 @@ fn dispatch_method(
     })
 }
 
-fn get_prompt(mount: Option<McpMount<'_>>, params: &Value) -> Result<Value, JsonRpcError> {
+fn get_prompt(binding: McpBinding<'_>, params: &Value) -> Result<Value, JsonRpcError> {
     let Some(name) = params
         .get("name")
         .and_then(Value::as_str)
@@ -906,14 +914,12 @@ fn get_prompt(mount: Option<McpMount<'_>>, params: &Value) -> Result<Value, Json
             "Invalid params: prompts/get `arguments` must be an object",
         ));
     }
-    let workspace = mount.as_ref().and_then(|m| m.workspace);
-    crate::mcp_prompts::render_mcp_prompt_in_home(
-        mount.map(|m| m.vault),
-        workspace,
-        name,
-        &arguments,
-    )
-    .map_err(|msg| JsonRpcError::new(-32602, format!("Invalid params: {msg}")))
+    let (vault, workspace) = match binding {
+        McpBinding::Mounted(mount) => (Some(mount.vault), mount.workspace),
+        McpBinding::Idle(home) => (None, home),
+    };
+    crate::mcp_prompts::render_mcp_prompt_in_home(vault, workspace, name, &arguments)
+        .map_err(|msg| JsonRpcError::new(-32602, format!("Invalid params: {msg}")))
 }
 
 /// Stamps a `2026-07-28` result: `resultType` (unless it is already `input_required`) and
@@ -946,9 +952,43 @@ fn tool_error(text: impl Into<String>) -> Value {
     json!({ "content": [{ "type": "text", "text": text.into() }], "isError": true })
 }
 
+fn unknown_project(home: &Path, standalone: Option<&Path>, id: &str) -> anyhow::Error {
+    let available: Vec<_> = verified_projects_in_home(home, standalone)
+        .into_iter()
+        .filter(|p| !p.path_missing)
+        .map(|p| p.project_id)
+        .collect();
+    anyhow::anyhow!(
+        "Unknown project_id `{id}`. Available projects: {}",
+        available.join(", ")
+    )
+}
+
+// A failed first request should identify its target just like a later call
+// in a session where another project has already mounted successfully.
+fn unavailable_tool_target(home: &Path, args: &Value) -> Value {
+    let (scope, ..) = read_mcp_tray_config_in_home(home);
+    let error = if scope != "all" {
+        pinned_mcp_target(home, &scope, args).err()
+    } else {
+        named_project_id(args).map(|id| {
+            let clean = sanitize_project_slug(id, "");
+            if crate::projects::resolve_registered_project(home, &clean).is_some() {
+                anyhow::anyhow!("Unable to open project `{id}`.")
+            } else {
+                unknown_project(home, None, id)
+            }
+        })
+    };
+    error.map_or_else(
+        || tool_error(NO_ACTIVE_PROJECT_ERROR),
+        |err| tool_error(format!("Error: {err}")),
+    )
+}
+
 /// `tools/call` behind the permission gate.
 fn call_tool(
-    vault: Option<McpMount<'_>>,
+    vault: McpBinding<'_>,
     params: &Value,
     opts: &McpCallOptions<'_>,
     era: McpProtocolEra,
@@ -956,8 +996,12 @@ fn call_tool(
     capabilities: &Value,
     elicit_handler: Option<&mut LegacyElicitationHandler<'_>>,
 ) -> Result<Value, JsonRpcError> {
-    let Some(mount) = vault else {
-        return Ok(tool_error(NO_ACTIVE_PROJECT_ERROR));
+    let mount = match vault {
+        McpBinding::Mounted(mount) => mount,
+        McpBinding::Idle(Some(home)) => {
+            return Ok(unavailable_tool_target(home, &params["arguments"]));
+        }
+        McpBinding::Idle(None) => return Ok(tool_error(NO_ACTIVE_PROJECT_ERROR)),
     };
     let name = params
         .get("name")
@@ -1148,7 +1192,10 @@ pub fn handle_rpc_message_in_session(
     opts: &McpCallOptions<'_>,
     session: Option<&mut McpSessionState>,
 ) -> McpRpcOutcome {
-    handle_rpc_message_with_elicit(vault.map(McpMount::direct), payload, opts, session, None)
+    let binding = vault.map_or(McpBinding::Idle(None), |v| {
+        McpBinding::Mounted(McpMount::direct(v))
+    });
+    handle_rpc_message_with_elicit(binding, payload, opts, session, None)
 }
 
 /// Desktop MCP shares the controller's registry even when its vault is a
@@ -1164,26 +1211,26 @@ pub fn handle_workspace_rpc_message(
     let mut bootstrap =
         if vault.is_none() && !opts.pin_writes_to_vault && message_may_need_vault(payload) {
             let (scope, active, ..) = read_mcp_tray_config_in_home(home);
-            let id = if scope == "all" {
-                rpc_mount_id(home, payload).or(active)
-            } else {
-                Some(scope)
-            };
-            id.and_then(|id| crate::projects::resolve_registered_project(home, &id))
-                .and_then(|root| Vault::open(root).ok())
+            mount_workspace_target(home, &scope, payload, || {
+                crate::projects::resolve_registered_project(home, &active?)
+            })
         } else {
             None
         };
-    let mount = vault.or(bootstrap.as_mut()).map(|vault| McpMount {
-        vault,
-        workspace: Some(home),
-        stdio: false,
-    });
-    handle_rpc_message_with_elicit(mount, payload, opts, None, None)
+    let binding = vault
+        .or(bootstrap.as_mut())
+        .map_or(McpBinding::Idle(Some(home)), |vault| {
+            McpBinding::Mounted(McpMount {
+                vault,
+                workspace: Some(home),
+                stdio: false,
+            })
+        });
+    handle_rpc_message_with_elicit(binding, payload, opts, None, None)
 }
 
 fn handle_rpc_message_with_elicit(
-    vault: Option<McpMount<'_>>,
+    vault: McpBinding<'_>,
     payload: &Value,
     opts: &McpCallOptions<'_>,
     mut session: Option<&mut McpSessionState>,
@@ -1582,12 +1629,19 @@ fn recall_across_projects(
     })
 }
 
+struct ProjectContext {
+    home: PathBuf,
+    scope: String,
+    response_pid: String,
+    standalone: bool,
+}
+
 fn execute_single_vault_tool(
     vault: &mut Vault,
     tool_name: &str,
     args: Value,
     effective_channel: &str,
-    project_context: Option<(String, String, Vec<ProjectSummary>)>,
+    project_context: Option<ProjectContext>,
     precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
     explicit_semantic_ks_home: Option<&Path>,
 ) -> Result<Value> {
@@ -1642,7 +1696,8 @@ fn execute_single_vault_tool(
                 Vec::new()
             };
             res.source_hits = source_hits;
-            if let Some((_, ref queried_pid, _)) = project_context {
+            if let Some(context) = project_context {
+                let queried_pid = context.response_pid;
                 res.project_id = Some(queried_pid.clone());
                 res.searched_projects = vec![queried_pid.clone()];
                 for hit in &mut res.source_hits {
@@ -1711,10 +1766,15 @@ fn execute_single_vault_tool(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let mut res = vault.overview_with_findings(include_findings)?;
-            if let Some((scope, active_pid, available_projects)) = project_context {
-                res.mcp_project_scope = Some(scope);
-                res.active_project_id = Some(active_pid);
-                res.available_projects = available_projects;
+            if let Some(context) = project_context {
+                res.available_projects = vault.mcp_overview_projects(
+                    &context.home,
+                    &context.scope,
+                    context.standalone,
+                    &res,
+                );
+                res.mcp_project_scope = Some(context.scope);
+                res.active_project_id = Some(context.response_pid);
             }
             Ok(serde_json::to_value(res)?)
         }
@@ -1889,6 +1949,27 @@ impl WriteTarget {
     }
 }
 
+fn finish_project_switch(
+    home: &Path,
+    previous: Option<&str>,
+    target: &str,
+    root: &Path,
+) -> Result<()> {
+    // A desktop selection or relocation made while the tool waited for a
+    // project lock takes precedence over this older request.
+    let (scope, active, ..) = read_mcp_tray_config_in_home(home);
+    if scope != "all"
+        || active.as_deref() != previous
+        || crate::projects::resolve_registered_project(home, target)
+            .and_then(|path| fs::canonicalize(path).ok())
+            .as_deref()
+            != Some(root)
+    {
+        anyhow::bail!("The project selection changed while the tool was running.");
+    }
+    update_active_project_id_in_home(home, target)
+}
+
 fn dispatch_tool_call_with_channel_and_semantic(
     mount: McpMount<'_>,
     tool_name: &str,
@@ -1934,7 +2015,7 @@ fn dispatch_tool_call_with_channel_and_semantic(
         }
     };
     let (mcp_project_scope, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
-    let mut current_active_pid = if mcp_project_scope != "all" {
+    let current_active_pid = if mcp_project_scope != "all" {
         mcp_project_scope.clone()
     } else {
         persisted_active_pid
@@ -1948,13 +2029,6 @@ fn dispatch_tool_call_with_channel_and_semantic(
             .unwrap_or_default()
     };
 
-    let arg_project_id = args
-        .get("project_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let arg_switch_project = args.get("switch_project").and_then(Value::as_bool);
     let cross = if tool_name == "keystave_recall" && mcp_project_scope == "all" {
         cross_project_ids(&args)
     } else {
@@ -1978,6 +2052,10 @@ fn dispatch_tool_call_with_channel_and_semantic(
 
     // A long-lived stdio process may outlive its original project directory.
     // Resolve writes at execution time, including after confirmation.
+    let named = named_project_id(&args);
+    let one_off = mcp_project_scope != "all"
+        || args.get("switch_project").and_then(Value::as_bool) == Some(false);
+    let switch = !standalone && !one_off && named.is_some();
     let (target_pid, target_root) = if is_write_tool(tool_name) {
         let target = WriteTarget::resolve(
             &mount,
@@ -1989,39 +2067,15 @@ fn dispatch_tool_call_with_channel_and_semantic(
         if approved.is_some_and(|previous| previous != &target) {
             anyhow::bail!(PROJECT_CHANGED);
         }
-        if mcp_project_scope == "all"
-            && !standalone
-            && arg_project_id.is_some()
-            && arg_switch_project != Some(false)
-        {
-            let _ = update_active_project_id_in_home(&ks_home, &target.id);
-            current_active_pid = target.id.clone();
-        }
         (target.id, target.root)
     } else if mcp_project_scope != "all" {
         let root = pinned_mcp_target(&ks_home, &mcp_project_scope, &args)?;
         (mcp_project_scope.clone(), root)
-    } else if let Some(req_pid) = arg_project_id
-        .as_deref()
-        .filter(|p| *p != "all" && *p != "*")
-    {
+    } else if let Some(req_pid) = named {
         let clean_pid = sanitize_project_slug(req_pid, "");
-        let Some(root) = read_target(&clean_pid) else {
-            let available: Vec<String> = verified_projects_in_home(&ks_home, direct_root)
-                .into_iter()
-                .filter(|p| !p.path_missing)
-                .map(|p| p.project_id)
-                .collect();
-            anyhow::bail!(
-                "Unknown project_id `{req_pid}`. Available projects: {}",
-                available.join(", ")
-            );
-        };
+        let root = read_target(&clean_pid)
+            .ok_or_else(|| unknown_project(&ks_home, direct_root, req_pid))?;
         let resolved_pid = resolve_vault_project_id_from_root(&root);
-        if !standalone && arg_switch_project != Some(false) {
-            let _ = update_active_project_id_in_home(&ks_home, &resolved_pid);
-            current_active_pid = resolved_pid.clone();
-        }
         (resolved_pid, root)
     } else {
         let root = read_target(&current_active_pid).ok_or_else(|| {
@@ -2036,68 +2090,68 @@ fn dispatch_tool_call_with_channel_and_semantic(
     let canon_current =
         fs::canonicalize(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf());
 
-    let visible_projects = if tool_name == "keystave_overview" {
-        let all_projects = verified_projects_in_home(&ks_home, direct_root)
-            .into_iter()
-            .filter(|p| !p.path_missing)
-            .collect::<Vec<_>>();
-        if mcp_project_scope == "all" {
-            all_projects
-        } else {
-            all_projects
-                .into_iter()
-                .filter(|p| p.project_id == mcp_project_scope)
-                .collect()
-        }
-    } else {
-        Vec::new()
-    };
-
     // A one-off recall belongs to the queried project even when the active
     // project reported by overview stays unchanged (`switch_project: false`).
-    let response_pid = if tool_name == "keystave_recall" {
-        target_pid
+    let response_pid = if switch || tool_name == "keystave_recall" {
+        target_pid.clone()
     } else {
         current_active_pid
     };
-    let one_off = arg_switch_project == Some(false) || mcp_project_scope != "all";
-    let project_context = Some((mcp_project_scope, response_pid, visible_projects));
+    let project_context = Some(ProjectContext {
+        home: ks_home.clone(),
+        scope: mcp_project_scope,
+        response_pid,
+        standalone,
+    });
     let vault = mount.vault;
 
-    if canon_current != canon_target {
+    // Keep the current mount and default intact until both opening and
+    // executing succeed. A failed switch must not redirect the next call.
+    let mut candidate = if canon_current != canon_target {
         if !is_initialized_vault_dir(&target_root) {
             anyhow::bail!("The requested MCP project is unavailable.");
         }
-        if one_off {
-            let mut temp_vault = Vault::open(&target_root)?;
-            return execute_single_vault_tool(
-                &mut temp_vault,
-                tool_name,
-                args,
-                effective_channel,
-                project_context,
-                precomputed_semantic,
-                explicit_semantic_ks_home,
-            );
-        }
-        *vault = Vault::open(&target_root)?;
-    } else if mount.stdio {
+        Some(Vault::open(&target_root)?)
+    } else {
         // Stdio has no workbench poll. Only refresh after resolving the
         // target, so a removed or unrelated mount is never re-indexed.
-        if let Some(projection) = vault.read_only_after_upgrade()? {
-            *vault = projection;
+        if mount.stdio {
+            if let Some(projection) = vault.read_only_after_upgrade()? {
+                *vault = projection;
+            }
         }
-    }
+        None
+    };
 
-    execute_single_vault_tool(
-        vault,
+    let result = execute_single_vault_tool(
+        candidate.as_mut().unwrap_or(vault),
         tool_name,
         args,
         effective_channel,
         project_context,
         precomputed_semantic,
         explicit_semantic_ks_home,
-    )
+    )?;
+    if switch {
+        if let Err(error) = finish_project_switch(
+            &ks_home,
+            persisted_active_pid.as_deref(),
+            &target_pid,
+            &canon_target,
+        ) {
+            // A committed write still needs its receipt, even if the user's
+            // later selection prevents us from switching to the destination.
+            return if is_write_tool(tool_name) {
+                Ok(result)
+            } else {
+                Err(error)
+            };
+        }
+    }
+    if let Some(next) = candidate.filter(|_| !one_off) {
+        *vault = next;
+    }
+    Ok(result)
 }
 
 pub fn mcp_tool_definitions() -> Value {
@@ -2309,6 +2363,26 @@ pub fn mcp_tool_definitions() -> Value {
 mod workspace_resolution_tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn completing_a_switch_preserves_a_later_selection_or_pin() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("profile");
+        let root = tmp.path().join("target");
+        Vault::init(&root).unwrap();
+        let id = crate::register_project_in_home(&home, &root)
+            .unwrap()
+            .project_id;
+        let root = fs::canonicalize(root).unwrap();
+        for (scope, active) in [("all", "newer"), ("pinned", "previous")] {
+            crate::write_mcp_tray_config_in_home(&home, scope, Some(active), "none", false)
+                .unwrap();
+            let tray = home.join("tray-config.json");
+            let before = fs::read(&tray).unwrap();
+            assert!(finish_project_switch(&home, Some("previous"), &id, &root).is_err());
+            assert_eq!(fs::read(&tray).unwrap(), before);
+        }
+    }
 
     #[test]
     fn semantic_home_is_isolated_from_ephemeral_and_project_folders() {

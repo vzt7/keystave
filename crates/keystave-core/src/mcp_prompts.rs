@@ -168,49 +168,64 @@ fn format_mode_kinds_summary(vault: &mut Vault) -> Option<(String, String)> {
 fn collect_vault_context(
     vault: Option<&mut Vault>,
     workspace: Option<&Path>,
-    requested_project_id: Option<&str>,
-) -> VaultPromptContext {
-    let Some(vault) = vault else {
-        return VaultPromptContext::default();
-    };
-    let req_pid = requested_project_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "all" && *s != "*");
-
-    let home = workspace
+    arguments: &Value,
+) -> Result<VaultPromptContext, String> {
+    let current = vault.as_deref().map(Vault::root);
+    let Some(home) = workspace
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| effective_ks_home_for_vault(vault.root()));
+        .or_else(|| current.map(effective_ks_home_for_vault))
+    else {
+        return Ok(VaultPromptContext::default());
+    };
+    let req_pid = crate::mcp::named_project_id(arguments);
+    let unavailable = || "The requested MCP project is unavailable.".to_string();
     let (scope, active, ..) = read_mcp_tray_config_in_home(&home);
+    // Direct callers can supply a standalone vault, but once a registry
+    // exists the same ID checks as tool dispatch apply to their prompts.
+    let registered = workspace.is_some() || home.join("projects.json").try_exists().unwrap_or(true);
     let target = if scope != "all" {
-        resolve_registered_project(&home, &scope)
-    } else if workspace.is_some() {
+        // Never combine one project's mode and inventory with instructions
+        // that name a different project or suggest a cross-project call.
+        Some(
+            crate::mcp::pinned_mcp_target(&home, &scope, arguments)
+                .map_err(|err| err.to_string())?,
+        )
+    } else if registered {
         req_pid
             .map(|pid| sanitize_project_slug(pid, ""))
             .or(active)
+            .or_else(|| {
+                current
+                    .filter(|_| workspace.is_none())
+                    .map(resolve_vault_project_id_from_root)
+            })
             .and_then(|pid| resolve_registered_project(&home, &pid))
     } else if let Some(pid) = req_pid {
-        resolve_project_root_in_home(&home, pid, Some(vault.root()))
+        resolve_project_root_in_home(&home, pid, current)
             .filter(|root| is_initialized_vault_dir(root))
     } else {
-        Some(vault.root().to_path_buf())
+        current.map(Path::to_path_buf)
     };
     let Some(root) = target else {
-        return VaultPromptContext::default();
+        if req_pid.is_some() {
+            return Err(unavailable());
+        }
+        return Ok(VaultPromptContext::default());
     };
     let pid = resolve_vault_project_id_from_root(&root);
     let root = std::fs::canonicalize(&root).unwrap_or(root);
-    if root != std::fs::canonicalize(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf()) {
+    let Some(vault) = vault.filter(|v| v.root() == root) else {
         return Vault::open(&root)
             .map(|mut other| collect_from_single_vault(&mut other, Some(pid)))
-            .unwrap_or_default();
-    }
+            .map_err(|_| unavailable());
+    };
     // A prompt can be the first request after a format upgrade. Do not
     // read context from future tables or change the caller's live scene.
-    match vault.read_only_after_upgrade() {
-        Ok(Some(mut projection)) => collect_from_single_vault(&mut projection, Some(pid)),
-        Ok(None) => collect_from_single_vault(vault, Some(pid)),
-        Err(_) => VaultPromptContext::default(),
-    }
+    let mut projection = vault.read_only_after_upgrade().map_err(|_| unavailable())?;
+    Ok(collect_from_single_vault(
+        projection.as_mut().unwrap_or(vault),
+        Some(pid),
+    ))
 }
 
 fn collect_from_single_vault(vault: &mut Vault, project_id: Option<String>) -> VaultPromptContext {
@@ -271,7 +286,7 @@ fn format_mode_clause(ctx: &VaultPromptContext) -> Option<String> {
 }
 
 /// Renders one MCP Prompt (`prompts/get`) into `{ description, messages }`.
-/// Returns `Err(message)` when `name` is unknown (caller maps to `-32602`).
+/// Unknown names and invalid project selections return an error (JSON-RPC `-32602`).
 pub fn render_mcp_prompt(
     vault: Option<&mut Vault>,
     name: &str,
@@ -287,7 +302,7 @@ pub(crate) fn render_mcp_prompt_in_home(
     arguments: &Value,
 ) -> std::result::Result<Value, String> {
     let requested_pid = arg_str(arguments, "project_id");
-    let ctx = collect_vault_context(vault, workspace, requested_pid);
+    let ctx = collect_vault_context(vault, workspace, arguments)?;
     let project_line = format_project_clause(requested_pid, &ctx);
     let mode_line = format_mode_clause(&ctx);
 

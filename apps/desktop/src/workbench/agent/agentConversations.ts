@@ -2,9 +2,9 @@
 // Menu markup (`#agent-conversation-menu`) lives in `workbench/ui/AgentMenusIsland.tsx`.
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
+import type { ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
-import { draftConversationRows, forgetComposerDraft } from "./agentComposerDrafts.ts";
+import { conversationScope, draftConversationRows, forgetComposerDraft, matchesConversationScope } from "./agentComposerDrafts.ts";
 import { buildConversationMenuItems, type ConversationMenuItem } from "./agentConversationModel.ts";
 import {
   forgetAgentConversationFeed,
@@ -54,7 +54,7 @@ export async function switchAgentConversation(conversationId: string): Promise<v
   if (!s) return;
   syncAgentProjectScope();
   closeAgentConversationMenu();
-  const origin = projectScope(wb.SNAP);
+  const origin = conversationScope();
   stashAgentConversationFeed();
   const loading = piAgentRuntime.switchConversation(s.projectId, s.branchId, conversationId);
   if (piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) !== conversationId) return;
@@ -62,16 +62,16 @@ export async function switchAgentConversation(conversationId: string): Promise<v
   // cannot stash the previous transcript under the pending conversation.
   showAgentConversationFeed(conversationId, []);
   const transcript = await loading;
-  if (!matchesScope(origin, wb.SNAP) ||
+  if (!matchesConversationScope(origin) ||
       piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) !== conversationId) return;
   showAgentConversationFeed(conversationId, transcript);
 }
 
 export async function deleteAgentConversation(
-  conversationId: string, origin: ProjectScope = projectScope(wb.SNAP),
+  conversationId: string, origin: ProjectScope = conversationScope(),
 ): Promise<void> {
   const s = scope();
-  if (!s || !matchesScope(origin, wb.SNAP)) return;
+  if (!s || !matchesConversationScope(origin)) return;
   if (piAgentRuntime.isSessionBusy(s.projectId, s.branchId, conversationId)) {
     showToast(t("agent.conversationBusy"), "AGENT");
     return;
@@ -87,7 +87,7 @@ export async function deleteAgentConversation(
     return;
   }
   forgetComposerDraft(origin, conversationId);
-  if (!matchesScope(origin, wb.SNAP)) return;
+  if (!matchesConversationScope(origin)) return;
   forgetAgentConversationFeed(conversationId);
   if (fresh && piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === fresh) {
     openFreshAgentConversationFeed(fresh);
@@ -114,7 +114,7 @@ export function triggerAgentConversationDelete(conversationId: string): void {
   setAgentConversationMenuState({ pendingDeleteId: conversationId });
   pendingDelete = {
     id: conversationId,
-    origin: projectScope(wb.SNAP),
+    origin: conversationScope(),
     timer: setTimeout(clearAgentConversationPendingDelete, DELETE_CONFIRM_MS),
   };
 }
@@ -159,9 +159,9 @@ export async function renderAgentConversationMenu(): Promise<void> {
   const s = scope();
   if (!s) return;
   const token = ++menuRenderToken;
-  const origin = projectScope(wb.SNAP);
+  const origin = conversationScope();
   const rows = await piAgentRuntime.listConversations(s.projectId, s.branchId);
-  if (token !== menuRenderToken || !matchesScope(origin, wb.SNAP)) return;
+  if (token !== menuRenderToken || !matchesConversationScope(origin)) return;
   const activeId = piAgentRuntime.getActiveConversationId(s.projectId, s.branchId);
   const busyIds = piAgentRuntime.getBusyConversationIds(s.projectId, s.branchId);
   const pendingConfirmIds = getPendingConfirmationConversationIds(s.projectId, s.branchId);

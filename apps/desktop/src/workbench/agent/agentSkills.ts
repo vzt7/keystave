@@ -41,6 +41,7 @@ import {
 import { visitAgentTarget } from "./agentGuide.ts";
 import { beginAgentGuideTurn, takeOverAgentGuide } from "./agentGuideStore.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
+import { conversationScope, matchesConversationScope } from "./agentComposerDrafts.ts";
 import { extractionSourceLabel } from "./agentConversationModel.ts";
 import { startAgentConversation } from "./agentConversations.ts";
 import { captureScope, modelIdentity } from "./captureStore.ts";
@@ -198,7 +199,7 @@ async function runStreamingAgentTurn(
   options: { lang: "zh" | "en"; intentOverride: "ask" | "weave"; readOnly?: boolean; selectedSource?: PiSourceSelection },
 ): Promise<CompletedTurn | null> {
   syncAgentProjectScope();
-  const origin = projectScope(wb.SNAP);
+  const origin = conversationScope();
   const candidates = getPrincipleCandidates();
   const projectId = wb.SNAP?.active_project_id ?? "default";
   const branchId = wb.SNAP?.active_branch_id || "main";
@@ -253,6 +254,7 @@ async function runStreamingAgentTurn(
             ...summarizeToolCall(request.tool, request.args, branchId),
           },
           sessionKey,
+          origin,
         ),
     });
     return { piResult, messageId, sessionKey, origin, candidates };
@@ -322,7 +324,7 @@ function extractWriteSummary(toolDetails: PiTurn["toolDetails"]): WriteSummary {
 
 /** Builds up to 2 post-write jump chips (canvas focus/overview + case/doc open), returning `[]` when nothing was written. */
 function buildWriteFollowUps(turn: CompletedTurn, summary: WriteSummary): AgentActionChip[] {
-  if (!matchesScope(turn.origin, wb.SNAP) || summary.writeDets.length === 0) return [];
+  if (!matchesConversationScope(turn.origin) || summary.writeDets.length === 0) return [];
   const chips: AgentActionChip[] = [];
   if (summary.writtenNodeIds.length === 1) {
     const nid = summary.writtenNodeIds[0]!;
@@ -359,7 +361,7 @@ function buildAgentMessageFromPiResult(
   followUps: AgentActionChip[] = [],
 ): Omit<AgentChatMessage, "id" | "timestamp"> {
   const { piResult } = turn;
-  const snap = matchesScope(turn.origin, wb.SNAP) ? wb.SNAP : null;
+  const snap = matchesConversationScope(turn.origin) ? wb.SNAP : null;
   const traces: AgentToolTrace[] = piResult.traces.map(toAgentToolTrace);
   const recallDet = piResult.toolDetails.find((d) => d.details?.kind === "recall")?.details;
   const { writeDets, writtenNodeIds, writtenTargets } = extractWriteSummary(piResult.toolDetails);

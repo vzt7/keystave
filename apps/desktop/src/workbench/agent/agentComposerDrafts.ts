@@ -1,6 +1,7 @@
+import { conversationGeneration } from "../../piAgentRuntime.ts";
 import { getAgentComposerInput } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
-import { projectScope, type ProjectScope } from "../core/projectScope.ts";
+import { branchGeneration, matchesScope, projectScope, type ProjectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type { ConversationRow } from "./agentConversationModel.ts";
 
@@ -20,8 +21,19 @@ interface Draft {
 const parked = new Map<string, Map<string, Draft>>();
 let active: { scope: string; id: string } | null = null;
 
+export function conversationScope(): ProjectScope {
+  const scope = projectScope(wb.SNAP);
+  if (scope.branch_id === "main") return scope;
+  const generation = conversationGeneration(branchGeneration(wb.SNAP, scope.branch_id));
+  return generation ? { ...scope, targetGeneration: generation } : scope;
+}
+
+export function matchesConversationScope(origin: ProjectScope): boolean {
+  return matchesScope(origin, wb.SNAP) && origin.targetGeneration === conversationScope().targetGeneration;
+}
+
 export function bindAgentComposer(id: string) {
-  const scope = JSON.stringify(projectScope(wb.SNAP));
+  const scope = JSON.stringify(conversationScope());
   if (active?.scope === scope && active.id === id) return;
   const input = typeof document === "undefined" ? null : getAgentComposerInput();
   if (active && input && (input.value || wb.agentPinnedContext.length || wb.agentDismissedContext.size)) {

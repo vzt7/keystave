@@ -181,6 +181,7 @@ export interface KeystavePiHostAdapter {
   sessionStore?: PiSessionStore;
   /** Cheap identity lookup for the desktop HUD, without rebuilding the full canvas context. */
   sessionProjectRoot?: (projectId: string) => string;
+  sessionBranchGeneration?: (projectId: string, branchId: string) => string | undefined;
   /**
    * Host tools (`agent_tool_call`): real recall / upsert / invalidate / overview plus document
    * read and edit, against the active project. Without it the assistant answers from the HUD
@@ -250,6 +251,23 @@ export interface PiSessionStore {
 
 /** The conversation a branch starts with; a transcript saved before conversations existed is this one. */
 export const DEFAULT_CONVERSATION_ID = "default";
+
+/** The host accepts 64 ASCII characters per conversation ID. Stable branch
+ * UUIDs fit alongside both the default and newConversationId(). Legacy
+ * generation hashes change on each edit, so those branches retain old IDs. */
+export function conversationGeneration(generation?: string): string {
+  if (!generation || generation.startsWith("legacy-")) return "";
+  // The host accepts simple, hyphenated, braced and URN forms of one UUID.
+  const uuid = generation.replace(/^urn:uuid:|^[{]|[}]$/gi, "").replaceAll("-", "");
+  if (/^[a-f0-9]{32}$/i.test(uuid)) return uuid.toLowerCase();
+  return /^[a-zA-Z0-9-]{1,36}$/.test(generation) ? generation : "";
+}
+
+/** Pre-upgrade ids remain accessible through an explicit menu selection. */
+function belongsToGeneration(branchId: string, id: string, prefix: string): boolean {
+  return !branchId.startsWith("what-if/") || !/^g_[a-zA-Z0-9-]{1,36}_/.test(id) ||
+    (!!prefix && id.startsWith(prefix));
+}
 
 interface SessionRef {
   projectId: string;
@@ -323,6 +341,8 @@ interface RunningTurnState {
 
 const branchKeyOf = (projectId: string, branchId: string, projectRoot?: string) =>
   `${projectId}::${branchId || "main"}${projectRoot ? "::" + encodeURIComponent(projectRoot) : ""}`;
+const conversationGroup = (projectId: string, branchId: string, root: string | undefined, prefix: string) =>
+  `${branchKeyOf(projectId, branchId, root)}::${prefix}`;
 export const sessionKeyOf = (ref: SessionRef) =>
   `${branchKeyOf(ref.projectId, ref.branchId, ref.projectRoot)}::${ref.conversationId}`;
 
@@ -1016,6 +1036,20 @@ export class KeystavePiAgentRuntime {
     return context.project_id === projectId ? context.project_root ?? "" : "";
   }
 
+  public sessionPrefix(projectId: string, branchId: string): string {
+    if (!branchId.startsWith("what-if/")) return "";
+    const lookup = this.adapter.sessionBranchGeneration;
+    let id: string | undefined;
+    if (lookup) {
+      id = lookup(projectId, branchId);
+    } else {
+      const view = this.adapter.getVaultContext();
+      if (view.project_id === projectId) id = view.what_if_generations?.[branchId];
+    }
+    const stable = conversationGeneration(id);
+    return stable ? `g_${stable}_` : "";
+  }
+
   /** The session of `(projectId, branchId)`'s open conversation, registered for saving. */
   private sessionFor(projectId: string, branchId: string, conversationId?: string): { key: string; ref: SessionRef } {
     const branch = branchId || "main";
@@ -1120,8 +1154,19 @@ export class KeystavePiAgentRuntime {
   }
 
   /** The open conversation of `(projectId, branchId)`. */
-  public getActiveConversationId(projectId: string, branchId: string, projectRoot = this.sessionRoot(projectId)): string {
-    return this.activeConversations.get(branchKeyOf(projectId, branchId, projectRoot)) ?? DEFAULT_CONVERSATION_ID;
+  public getActiveConversationId(
+    projectId: string, branchId: string, projectRoot = this.sessionRoot(projectId),
+    prefix = this.sessionPrefix(projectId, branchId),
+  ): string {
+    const group = conversationGroup(projectId, branchId, projectRoot, prefix);
+    const active = this.activeConversations.get(group);
+    // An explicitly opened pre-upgrade thread can be deleted while a
+    // different generation of the same slug is selected.
+    if (active && prefix && !active.startsWith(prefix) &&
+        this.deletedSessions.has(sessionKeyOf({ projectId, projectRoot, branchId, conversationId: active }))) {
+      return prefix + DEFAULT_CONVERSATION_ID;
+    }
+    return active ?? prefix + DEFAULT_CONVERSATION_ID;
   }
 
   /** The currently active session key (`project::branch::conversation`). */
@@ -1135,8 +1180,9 @@ export class KeystavePiAgentRuntime {
    * background.
    */
   public startConversation(projectId: string, branchId: string, title?: string): string {
-    const conversationId = newConversationId();
-    this.activeConversations.set(branchKeyOf(projectId, branchId, this.sessionRoot(projectId)), conversationId);
+    const prefix = this.sessionPrefix(projectId, branchId);
+    const conversationId = prefix + newConversationId();
+    this.activeConversations.set(conversationGroup(projectId, branchId, this.sessionRoot(projectId), prefix), conversationId);
     const { key } = this.sessionFor(projectId, branchId, conversationId);
     const cleanTitle = title?.replace(/\s+/g, " ").trim();
     if (cleanTitle) this.conversationTitles.set(key, cleanTitle);
@@ -1151,9 +1197,11 @@ export class KeystavePiAgentRuntime {
    * the background.
    */
   public async switchConversation(projectId: string, branchId: string, conversationId: string): Promise<AgentMessage[]> {
+    const prefix = this.sessionPrefix(projectId, branchId);
+    if (!belongsToGeneration(branchId, conversationId, prefix)) return [];
     const { key, ref } = this.sessionFor(projectId, branchId, conversationId);
     if (this.deletedSessions.has(key) || this.deletingSessions.has(key)) return [];
-    this.activeConversations.set(branchKeyOf(projectId, branchId, ref.projectRoot), conversationId);
+    this.activeConversations.set(conversationGroup(projectId, branchId, ref.projectRoot, prefix), conversationId);
     if (key !== this.activeSessionKey) {
       this.activateSession(key, this.sessionAgents.has(key) ? undefined : (this.branchSessionTree.get(key) ?? this.systemBaseline()));
     }
@@ -1168,6 +1216,7 @@ export class KeystavePiAgentRuntime {
   public async listConversations(projectId: string, branchId: string): Promise<PiConversationSummary[]> {
     const branch = branchId || "main";
     const projectRoot = this.sessionRoot(projectId);
+    const prefix = this.sessionPrefix(projectId, branch);
     const keyOf = (conversationId: string) => sessionKeyOf({ projectId, projectRoot, branchId: branch, conversationId });
     let stored: PiConversationSummary[] = [];
     try {
@@ -1175,12 +1224,13 @@ export class KeystavePiAgentRuntime {
     } catch {
       // The adapter already reported it; list what this run knows.
     }
-    stored = stored.filter(c => !this.deletedSessions.has(keyOf(c.id)));
+    stored = stored.filter(c => belongsToGeneration(branch, c.id, prefix) && !this.deletedSessions.has(keyOf(c.id)));
     const known = new Set(stored.map((c) => c.id));
     const live: PiConversationSummary[] = [];
     for (const [key, ref] of this.sessionRefs) {
       if (ref.projectId !== projectId || ref.projectRoot !== projectRoot ||
-          ref.branchId !== branch || known.has(ref.conversationId)) continue;
+          ref.branchId !== branch || !belongsToGeneration(branch, ref.conversationId, prefix) ||
+          known.has(ref.conversationId)) continue;
       const messages = this.getSessionMessages(key);
       if (!messages.some((m) => m.role !== "system") && !this.isSessionBusyKey(key)) continue;
       live.push({
@@ -1220,6 +1270,8 @@ export class KeystavePiAgentRuntime {
   public async deleteConversation(
     projectId: string, branchId: string, conversationId: string, projectRoot?: string,
   ): Promise<string | undefined> {
+    const prefix = this.sessionPrefix(projectId, branchId);
+    if (!belongsToGeneration(branchId, conversationId, prefix)) throw new Error("The branch changed before conversation deletion.");
     const { key } = this.sessionFor(projectId, branchId, conversationId);
     this.requireIdleSession(key);
     const origin = this.hostScope(key, "agent_session_delete", false);
@@ -1236,15 +1288,16 @@ export class KeystavePiAgentRuntime {
       this.deletingSessions.delete(key);
     }
     const wasActive = key === this.activeSessionKey;
+    const selected = this.getActiveConversationId(projectId, branchId, origin.project_root, prefix) === conversationId;
     this.deletedSessions.add(key);
     this.clearSessionContent(key);
     this.listedTitles.delete(key);
     this.sessionRefs.delete(key);
     this.unreadSessions.delete(key);
     // The user may have switched projects or branches while the disk was busy.
-    if (this.getActiveConversationId(projectId, branchId, origin.project_root) !== conversationId) return;
-    const fresh = newConversationId();
-    this.activeConversations.set(branchKeyOf(projectId, branchId, origin.project_root), fresh);
+    if (!selected) return;
+    const fresh = prefix + newConversationId();
+    this.activeConversations.set(conversationGroup(projectId, branchId, origin.project_root, prefix), fresh);
     if (wasActive) {
       const ref = { projectId, projectRoot: origin.project_root, branchId: branchId || "main", conversationId: fresh };
       const next = sessionKeyOf(ref);
@@ -1264,12 +1317,15 @@ export class KeystavePiAgentRuntime {
    * project switch). Returns the open conversation's messages without system messages.
    */
   public async openLatestConversation(projectId: string, branchId: string): Promise<AgentMessage[]> {
-    const branchKey = branchKeyOf(projectId, branchId, this.sessionRoot(projectId));
+    const prefix = this.sessionPrefix(projectId, branchId);
+    const branchKey = conversationGroup(projectId, branchId, this.sessionRoot(projectId), prefix);
     const initialSession = this.activeSessionKey;
     const { key: defaultKey } = this.sessionFor(projectId, branchId);
     if (!this.activeConversations.has(branchKey) && !this.isSessionBusyKey(defaultKey)) {
-      const [latest] = await this.listConversations(projectId, branchId);
-      if (branchKey !== branchKeyOf(projectId, branchId, this.sessionRoot(projectId))) return [];
+      const listed = await this.listConversations(projectId, branchId);
+      if (prefix !== this.sessionPrefix(projectId, branchId) ||
+          branchKey !== conversationGroup(projectId, branchId, this.sessionRoot(projectId), prefix)) return [];
+      const latest = listed.find(row => row.id.startsWith(prefix));
       const untouched =
         this.activeSessionKey === initialSession &&
         !this.promptedSessionKeys.has(defaultKey) &&
@@ -1641,11 +1697,13 @@ export class KeystavePiAgentRuntime {
   /** Conversation ids currently answering on `(projectId, branchId)`. */
   public getBusyConversationIds(projectId: string, branchId: string): Set<string> {
     const branch = branchId || "main";
+    const prefix = this.sessionPrefix(projectId, branch);
     const root = this.sessionRoot(projectId);
     const ids = new Set<string>();
     for (const key of this.getBusySessionKeys()) {
       const ref = this.sessionRefs.get(key);
-      if (ref && ref.projectId === projectId && ref.projectRoot === root && ref.branchId === branch) {
+      if (ref && ref.projectId === projectId && ref.projectRoot === root && ref.branchId === branch &&
+          belongsToGeneration(branch, ref.conversationId, prefix)) {
         ids.add(ref.conversationId);
       }
     }
@@ -1691,6 +1749,9 @@ export class KeystavePiAgentRuntime {
       if (opts.session.projectId !== ctx.project_id) {
         throw new Error("Active project changed. Switch back before continuing this conversation.");
       }
+      if (opts.session.conversationId && !belongsToGeneration(
+        opts.session.branchId, opts.session.conversationId, this.sessionPrefix(opts.session.projectId, opts.session.branchId),
+      )) throw new Error("The scenario has changed. Reopen the conversation.");
       const resolved = this.sessionFor(
         opts.session.projectId,
         opts.session.branchId || "main",

@@ -1,7 +1,7 @@
 // Agent panel rendering: context bar, chat feed, result cards.
 import { extractEntityNameFromToken, renderEntityAvatarImgHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
-import { sessionKeyOf } from "../../piAgentRuntime.ts";
+import { conversationGeneration, sessionKeyOf } from "../../piAgentRuntime.ts";
 import {
   formatPiThinkingLabel,
   renderPiThinkingBlockHtml,
@@ -23,7 +23,7 @@ import {
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
-import { matchesScope, projectScope } from "../core/projectScope.ts";
+import { branchGeneration, matchesScope, projectScope } from "../core/projectScope.ts";
 import { wb } from "../core/state.ts";
 import type { ModeChangePreview, ModeDraftValidation } from "../core/types.ts";
 import { syncMutationsUnreadBadge } from "../sidebar/leftSidebar.ts";
@@ -40,7 +40,7 @@ import {
 } from "./agentContext.ts";
 import { captureScope } from "./captureStore.ts";
 import { CONTEXT_CHIP_LIMIT, layoutContextChips } from "./agentContextChipsModel.ts";
-import { bindAgentComposer, resetComposerDraftsForTest } from "./agentComposerDrafts.ts";
+import { bindAgentComposer, conversationScope, resetComposerDraftsForTest } from "./agentComposerDrafts.ts";
 import { feedScrollAfterRender } from "./agentConversationModel.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import {
@@ -64,6 +64,7 @@ import {
 let agentLoadedProjectId = "";
 let agentLoadedProjectRoot = "";
 let agentLoadedBranchId = "main";
+let agentLoadedPrefix = "";
 /** The same directory, project, branch and conversation identity as the runtime. */
 const sessionFeeds = new Map<string, AgentChatMessage[]>();
 
@@ -76,7 +77,7 @@ export function getActiveAgentSessionKey(): string {
   const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
   const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
   const root = agentLoadedProjectId ? agentLoadedProjectRoot : wb.SNAP?.active_project_root ?? "";
-  const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId, root);
+  const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId, root, agentLoadedPrefix);
   return agentSessionFeedKey(projectId, branchId, conversationId, root);
 }
 
@@ -188,6 +189,7 @@ export function resetAgentSessionFeedsForTest() {
   agentLoadedProjectId = "";
   agentLoadedProjectRoot = "";
   agentLoadedBranchId = "main";
+  agentLoadedPrefix = "";
   sessionFeeds.clear();
   resetComposerDraftsForTest();
   pendingConfirms.clear();
@@ -202,12 +204,21 @@ export function syncAgentProjectScope() {
   if (!wb.SNAP) return;
   const activeBranch = wb.SNAP.active_branch_id || "main";
   const activeRoot = wb.SNAP.active_project_root ?? "";
+  const prefix = piAgentRuntime.sessionPrefix(wb.SNAP.active_project_id, activeBranch);
+  // A removed generation no longer has a reachable confirmation card.
+  // Switching views alone keeps background approvals alive.
+  for (const [id, entry] of pendingConfirms) {
+    if (hasLostScenario(entry.origin)) {
+      answerAgentConfirmation(entry.messageId, id, false);
+    }
+  }
   if (agentLoadedProjectId !== wb.SNAP.active_project_id || agentLoadedProjectRoot !== activeRoot) {
     // Preserve the previous project's live feed so background turns finish into it intact.
     stashAgentConversationFeed();
     agentLoadedProjectId = wb.SNAP.active_project_id;
     agentLoadedProjectRoot = activeRoot;
     agentLoadedBranchId = activeBranch;
+    agentLoadedPrefix = prefix;
     // A background reply that finished while another project was open may
     // only retry under its original binding. The adapter reports failures.
     if (piAgentRuntime.hasPendingSessionWrites(agentLoadedProjectId)) {
@@ -223,10 +234,11 @@ export function syncAgentProjectScope() {
     if (!existing || existing.length === 0) {
       void restoreAgentFeed(wb.SNAP.active_project_id, activeBranch);
     }
-  } else if (agentLoadedBranchId !== activeBranch) {
+  } else if (agentLoadedBranchId !== activeBranch || agentLoadedPrefix !== prefix) {
     const from = agentLoadedBranchId;
     stashAgentConversationFeed();
     agentLoadedBranchId = activeBranch;
+    agentLoadedPrefix = prefix;
     const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     const notice = branchSwitchNotice(from, activeBranch, session.forkedFromMain);
     const key = agentSessionFeedKey(wb.SNAP.active_project_id, activeBranch, session.conversationId);
@@ -267,8 +279,9 @@ async function restoreBranchFeed(
  */
 async function restoreAgentFeed(projectId: string, branchId: string) {
   const origin = projectScope(wb.SNAP);
+  const prefix = agentLoadedPrefix;
   await piAgentRuntime.openLatestConversation(projectId, branchId);
-  if (!matchesScope(origin, wb.SNAP) || agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId) return;
+  if (agentLoadedPrefix !== prefix || !matchesScope(origin, wb.SNAP) || agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId) return;
   const convId = piAgentRuntime.getActiveConversationId(projectId, branchId);
   const key = agentSessionFeedKey(projectId, branchId, convId);
   if (piAgentRuntime.getActiveSessionKey() !== key) return;
@@ -1168,6 +1181,7 @@ interface PendingConfirmEntry {
   resolve: (approved: boolean) => void;
   sessionKey: string;
   messageId: string;
+  origin: ReturnType<typeof conversationScope>;
 }
 
 const pendingConfirms = new Map<string, PendingConfirmEntry>();
@@ -1208,12 +1222,21 @@ function getBackgroundPendingConfirmCount(activeKey: string): number {
   return sessions.size;
 }
 
+function hasLostScenario(origin: ReturnType<typeof conversationScope>): boolean {
+  if (!origin.targetGeneration || !wb.SNAP?.overview?.what_if_details ||
+      origin.project_id !== wb.SNAP.active_project_id ||
+      origin.project_root !== (wb.SNAP.active_project_root ?? "")) return false;
+  return conversationGeneration(branchGeneration(wb.SNAP, origin.branch_id)) !== origin.targetGeneration;
+}
+
 /** Shows an approval card in the streaming message (even if running in the background) and resolves with the user's decision. */
 export function askAgentConfirmation(
   messageId: string,
   card: Omit<AgentConfirmCard, "id" | "state">,
   targetSessionKey?: string,
+  origin = conversationScope(),
 ): Promise<boolean> {
+  if (hasLostScenario(origin)) return Promise.resolve(false);
   const activeKey = getActiveAgentSessionKey();
   const key = targetSessionKey ?? activeKey;
   const msg = findAgentMessageInSession(key, messageId);
@@ -1229,7 +1252,7 @@ export function askAgentConfirmation(
     showToast(tf("agent.backgroundConfirmNeeded", { title }), "AGENT");
   }
   return new Promise((resolve) => {
-    pendingConfirms.set(id, { resolve, sessionKey: key, messageId });
+    pendingConfirms.set(id, { resolve, sessionKey: key, messageId, origin });
     notifyConfirmStateChange();
   });
 }

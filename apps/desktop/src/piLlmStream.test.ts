@@ -1091,6 +1091,111 @@ test("a slow branch restore overrides its fork even as the failed main save is d
   assert.doesNotMatch(JSON.stringify(store.saves), /main|abandoned/);
 });
 
+test("reusing a scenario slug forks main again and undo restores the earlier conversations", async () => {
+  const branch = "what-if/scenario-1";
+  const first = "8177f9f310194debbdc0d211f5847f1b";
+  const next = "9c5f14ce-b885-4f1f-9ceb-291af2da5f97";
+  const live = { active_branch_id: branch, what_if_generations: { [branch]: first } };
+  const store = memoryStore();
+  const { requests, relayLlmStream } = sseResponder(
+    ["old reply", "main reply", "new reply"].map(content => [delta({ content }, "stop")]),
+  );
+  const create = () => {
+    const runtime = runtimeWith(relayLlmStream, live);
+    (runtime as any).adapter.sessionStore = store.sessionStore;
+    return runtime;
+  };
+  const runtime = create();
+  const send = async (text: string) => {
+    await runtime.runPrompt(text);
+    await runtime.flushSessionWrites();
+  };
+  await send("旧情景");
+  const oldId = runtime.getActiveConversationId("p", branch);
+  const another = runtime.startConversation("p", branch);
+  live.active_branch_id = "main";
+  await send("main question");
+  live.active_branch_id = branch;
+  live.what_if_generations[branch] = next;
+  const fresh = runtime.syncSessionBranch("p", branch);
+  assert.equal(fresh.forkedFromMain, true);
+  assert.notEqual(fresh.conversationId, oldId);
+  assert.notEqual(fresh.conversationId, another);
+  for (const id of [`{${next}}`, `urn:uuid:${next}`, next.toUpperCase().replaceAll("-", "")]) {
+    live.what_if_generations[branch] = id;
+    assert.equal(runtime.getActiveConversationId("p", branch), fresh.conversationId);
+  }
+  await send("new scenario");
+  assert.deepEqual(requests[2].body.messages.slice(1).map((m: any) => m.content),
+    ["main question", "main reply", "new scenario"]);
+  assert.doesNotMatch(JSON.stringify(store.saves.at(-1)), /旧情景|old reply/);
+  assert.deepEqual((await runtime.listConversations("p", branch)).map(row => row.id), [fresh.conversationId]);
+  assert.deepEqual(await runtime.switchConversation("p", branch, oldId), []);
+  await assert.rejects(runtime.deleteConversation("p", branch, oldId), /branch changed/);
+  await assert.rejects(runtime.runPrompt("late", { session: {
+    projectId: "p", branchId: branch, conversationId: oldId,
+  } }), /scenario has changed/);
+
+  const reopened = create();
+  await reopened.openLatestConversation("p", branch);
+  assert.equal(reopened.getActiveConversationId("p", branch), fresh.conversationId);
+  const replacement = await reopened.deleteConversation("p", branch, fresh.conversationId);
+  assert.ok(replacement);
+  for (const id of [oldId, another, fresh.conversationId, replacement]) assert.match(id, /^[\w-]{1,64}$/);
+  live.what_if_generations[branch] = first;
+  assert.equal(runtime.syncSessionBranch("p", branch).conversationId, another);
+  assert.match(JSON.stringify(await create().openLatestConversation("p", branch)), /旧情景/);
+});
+
+test("old conversations stay available without auto-loading into a new generation", async () => {
+  const branch = "what-if/alt";
+  const legacy = [{ role: "user", content: "saved before generations" }];
+  const store = memoryStore({ [`p::${branch}::default`]: legacy });
+  const live = { active_branch_id: branch, what_if_generations: { [branch]: "generation-1" } };
+  const runtime = runtimeWith(sseResponder([]).relayLlmStream, live);
+  (runtime as any).adapter.sessionStore = store.sessionStore;
+  runtime.syncSessionBranch("p", branch);
+  assert.deepEqual(await runtime.openLatestConversation("p", branch), []);
+  assert.deepEqual((await runtime.listConversations("p", branch)).map(row => row.id), ["default"]);
+  assert.deepEqual(await runtime.switchConversation("p", branch, "default"), legacy);
+  live.what_if_generations[branch] = "generation-2";
+  runtime.syncSessionBranch("p", branch);
+  assert.deepEqual(await runtime.restoreSession("p", branch), []);
+  assert.equal(store.saves.length, 0);
+  live.what_if_generations[branch] = "legacy-before";
+  runtime.syncSessionBranch("p", branch);
+  assert.deepEqual(await runtime.restoreSession("p", branch), legacy);
+  const id = runtime.startConversation("p", branch);
+  live.what_if_generations[branch] = "legacy-after";
+  assert.equal(runtime.syncSessionBranch("p", branch).conversationId, id);
+  await runtime.deleteConversation("p", branch, "default");
+  live.what_if_generations[branch] = "generation-1";
+  assert.notEqual(runtime.syncSessionBranch("p", branch).conversationId, "default");
+});
+
+test("a late save stays with the replaced generation even on retry", async () => {
+  const branch = "what-if/same";
+  const live = { active_branch_id: branch, what_if_generations: { [branch]: "old" } };
+  const store = memoryStore();
+  const { relayLlmStream } = sseResponder(["past", "present"].map(content => [delta({ content }, "stop")]));
+  const runtime = runtimeWith(relayLlmStream, live);
+  (runtime as any).adapter.sessionStore = store.sessionStore;
+  const { recover } = failSessionSaves(store);
+  await runtime.runPrompt("past turn");
+  const old = runtime.getActiveConversationId("p", branch);
+  await assert.rejects(runtime.flushSessionWrites(), /disk full/);
+  live.what_if_generations[branch] = "new";
+  runtime.syncSessionBranch("p", branch);
+  recover();
+  await runtime.runPrompt("present turn");
+  await runtime.flushSessionWrites();
+  const current = runtime.getActiveConversationId("p", branch);
+  assert.notEqual(current, old);
+  assert.match(JSON.stringify(store.files.get(`p::${branch}::${old}`)), /past turn/);
+  assert.doesNotMatch(JSON.stringify(store.files.get(`p::${branch}::${current}`)), /past turn/);
+  assert.deepEqual((await runtime.listConversations("p", branch)).map(row => row.id), [current]);
+});
+
 test("a new fork uses the same bounded history as a fresh restore", async () => {
   const { relayLlmStream } = sseResponder([[delta({ content: "latest reply" }, "stop")]]);
   const original = Array.from({ length: 200 }, (_, i) => [

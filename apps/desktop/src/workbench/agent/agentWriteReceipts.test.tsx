@@ -12,8 +12,12 @@ import type { RuntimeSnapshot } from "../core/types.ts";
 import { wireToolbarControls } from "../toolbar/toolbarControls.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { submitAgentPrompt } from "./agentComposer.ts";
+import { conversationScope } from "./agentComposerDrafts.ts";
 import { startAgentConversation, switchAgentConversation, triggerAgentConversationDelete } from "./agentConversations.ts";
-import { pushAgentMessage, renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope } from "./agentRender.ts";
+import {
+  askAgentConfirmation, getActiveAgentSessionKey, getPendingConfirmationConversationIds, pushAgentMessage,
+  renderAgentChatFeed, resetAgentSessionFeedsForTest, syncAgentProjectScope,
+} from "./agentRender.ts";
 import { onAgentFeedClick, onAgentFeedInput } from "./agentFeedActions.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
@@ -167,6 +171,48 @@ test("a delayed transcript never replaces another project's feed or aliases the 
   syncAgentProjectScope();
   await vi.waitFor(() => expect(wb.agentChatHistory[0]?.htmlBody).toContain("project A transcript"));
   expect(wb.agentChatHistory).toHaveLength(1);
+});
+
+test("a replacement scenario with the same slug gets a separate feed and parked drafts until undo", async () => {
+  const branch = "what-if/scenario-1";
+  const show = (revision: number, generation: string, active = branch) => {
+    const snap = snapshot(revision, "Scenario");
+    snap.active_branch_id = active;
+    snap.overview.what_if_details = [{
+      branch_id: branch, parent_branch_id: "main", pivot_node_id: "base", case_id: "one",
+      title: "访谈", hypothesis: "", node_count: 0, generation_id: generation,
+    }];
+    installHeadlessSnapshot(snap);
+    syncAgentProjectScope();
+  };
+  document.body.innerHTML = '<textarea id="agent-composer-input"></textarea>';
+  const input = document.querySelector("textarea")!;
+  invoke.mockResolvedValue([]);
+  show(2, "original");
+  await piAgentRuntime.restoreSession("Scenario", branch);
+  const old = piAgentRuntime.getActiveConversationId("Scenario", branch);
+  pushAgentMessage({ role: "user", htmlBody: "original history" });
+  pushAgentMessage({ id: "request", role: "agent", htmlBody: "", streaming: true });
+  const origin = conversationScope();
+  const key = getActiveAgentSessionKey();
+  const card = { risk: "write" as const, title: "Apply", detail: "original" };
+  input.value = "original draft";
+  show(3, "original", "main");
+  const approval = askAgentConfirmation("request", card, key, origin);
+  syncAgentProjectScope();
+  expect(getPendingConfirmationConversationIds("Scenario", branch)).toContain(old);
+  show(4, "replacement");
+  expect(await approval).toBe(false);
+  expect(await askAgentConfirmation("request", card, key, origin)).toBe(false);
+  expect(piAgentRuntime.getActiveConversationId("Scenario", branch)).not.toBe(old);
+  expect(wb.agentChatHistory.some(m => m.htmlBody === "original history")).toBe(false);
+  expect(input.value).toBe("");
+  input.value = "new draft";
+  show(5, "original");
+  expect(wb.agentChatHistory.some(m => m.htmlBody === "original history")).toBe(true);
+  expect(input.value).toBe("original draft");
+  show(6, "replacement");
+  expect(input.value).toBe("new draft");
 });
 
 test("desktop transcript reads retry on the same selection and cannot follow an ID to a new root", async () => {

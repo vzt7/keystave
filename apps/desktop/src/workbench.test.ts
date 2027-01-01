@@ -688,8 +688,9 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
   // 3. Fork session to `what-if/escrow-milestone-audit` and weave a new node (`/织入`)
   activeBranch = "what-if/escrow-milestone-audit";
   const branchInfo = runtime.syncSessionBranch("2025-risk-audit", activeBranch);
-  assert.equal(branchInfo.sessionKey, "2025-risk-audit::what-if/escrow-milestone-audit::default");
-  assert.equal(branchInfo.conversationId, "default");
+  assert.equal(branchInfo.sessionKey, "2025-risk-audit::what-if/escrow-milestone-audit::g_gen-1_default");
+  assert.equal(runtime.getActiveConversationId("2025-risk-audit", "main"), "default");
+  assert.equal(branchInfo.conversationId, "g_gen-1_default");
   assert.equal(branchInfo.forkedFromMain, true);
 
   const weaveTurn = await runtime.runPrompt("2026-06-29 决定与 @W女士 启动共管账户止损交割", {

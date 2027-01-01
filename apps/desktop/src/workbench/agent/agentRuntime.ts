@@ -11,6 +11,7 @@ import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { hooks, installWorkbenchHooks } from "../core/hooks.ts";
+import { branchGeneration } from "../core/projectScope.ts";
 import {
   callDynamicIpcResult,
   callIpcResult,
@@ -94,6 +95,8 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   // Inside the desktop shell the host attaches the BYOK key; the browser preview has no relay.
   relayLlmStream,
   sessionProjectRoot: projectId => wb.SNAP?.active_project_id === projectId ? wb.SNAP.active_project_root ?? "" : "",
+  sessionBranchGeneration: (projectId, branchId) =>
+    wb.SNAP?.active_project_id === projectId ? branchGeneration(wb.SNAP, branchId) : undefined,
   sessionStore: getTauriInvoke() ? sessionStore : undefined,
   // Host tools apply their snapshot like any IPC call, so the canvas and docs follow the edit.
   callTool: getTauriInvoke()
